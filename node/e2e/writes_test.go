@@ -51,7 +51,7 @@ func TestWrites(t *testing.T) {
 			for _, w := range writes {
 				owner := strings.TrimSuffix(w.path, "/Actions/ComputerSystem.Reset")
 				want, _ := r.store.Resource(owner)
-				got := r.fetch(t, w.method, w.path, w.body)
+				got := r.Fetch(t, w.method, w.path, w.body)
 				suffix := "GeneralError"
 				if w.method == "DELETE" {
 					suffix = "ResourceCannotBeDeleted"
@@ -85,15 +85,15 @@ func TestWrites(t *testing.T) {
 				if owner == w.path && !strings.Contains(allow, m.Resource(t, owner).Allow) {
 					t.Errorf("%s Allow %q lacks the machine's %q", w.path, allow, m.Resource(t, owner).Allow)
 				}
-				asCaptured(t, "GET "+owner+" after "+w.method, r.fetch(t, "GET", owner), want)
+				asCaptured(t, "GET "+owner+" after "+w.method, r.Fetch(t, "GET", owner), want)
 			}
 			sessionsWork(t, r)
 		})
 		c := newCraftedForms(t)
 		refusal := failureAt(t, c.r.store, c.failed)
 		for _, method := range []string{"PATCH", "POST", "DELETE"} {
-			asCaptured(t, method+" "+c.failed, c.r.fetch(t, method, c.failed, "{}"), refusal)
-			asCaptured(t, "GET "+c.failed+" after "+method, c.r.fetch(t, "GET", c.failed), refusal)
+			asCaptured(t, method+" "+c.failed, c.r.Fetch(t, method, c.failed, "{}"), refusal)
+			asCaptured(t, "GET "+c.failed+" after "+method, c.r.Fetch(t, "GET", c.failed), refusal)
 		}
 	})
 }

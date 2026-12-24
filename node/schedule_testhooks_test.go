@@ -29,10 +29,10 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
 			next := scheduled(t, r.n, "90s", "clock-scale", scaleAct(5))
 			s := stopping(t, "redfish", "drain", "left")
-			under := r.later(t, "GET", levelsImage)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", levelsImage)
+			nodetest.Within(t, s.At["redfish"])
 			first := advanceLater(r.n, "2m")
-			s.draining(t)
+			s.Draining(t)
 			// The move is parked at its drain, fired by the first advance. Another act takes the operator lock without
 			// waiting for the move, and another advance moves the clock; the entry due within the second advance waits for
 			// the move, which fires one entry at a time, and the second advance answers once that entry has been made.
@@ -54,7 +54,7 @@ func TestScheduleLevelBarrier(t *testing.T) {
 					scaleOf(t, r.n))
 			}
 			adminWant(t, r.n, 409, "POST", "/admin/v1/schedule/clear", fmt.Sprintf(`{"id":%d}`, move), "not-pending")
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, first); got != 200 {
 				t.Errorf("the advance that fired the move = %d, want 200", got)
 			}
@@ -82,10 +82,10 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
 			s := stopping(t, "redfish", "drain", "left")
-			under := r.later(t, "GET", levelsImage)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", levelsImage)
+			nodetest.Within(t, s.At["redfish"])
 			first := advanceLater(r.n, "2m")
-			s.draining(t)
+			s.Draining(t)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/schedule/clear", `{"all":true}`)
 			if e := slotOf(t, r.n, move); e.State != "pending" {
 				t.Errorf("the entry being fired is %s after a clear of every entry, want pending", e.State)
@@ -98,7 +98,7 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			if !waiting(t, stopped, "sync.(*Cond).Wait", "node.(*schedule).stop") {
 				t.Error("the schedule stopped while an entry was being fired")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, stopped)
 			nodetest.Within(t, first)
 			nodetest.Within(t, under)
@@ -112,7 +112,7 @@ func TestScheduleLevelBarrier(t *testing.T) {
 					"    allAfter: {value: 10m, from: manual}\n")))
 			move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
 			waiting := r.clk.Waiters()
-			c, req := wireClient(t, r.n.RedfishAddr().String()), r.request("GET", levelsHost+"?$select=Id", r.extra)
+			c, req := wireClient(t, r.n.RedfishAddr().String()), r.Request("GET", levelsHost+"?$select=Id", r.Extra)
 			req.Once = true
 			ctx, cancel := context.WithCancel(context.Background())
 			gone := make(chan struct{})
@@ -225,14 +225,14 @@ func advancedLater(n *Node, by string) (code <-chan int, done <-chan struct{}) {
 func TestScheduleAtOnceJoins(t *testing.T) {
 	t.Run("T-MODEL-446", func(t *testing.T) {
 		// held parks a level entry at its drain, fired by an advance, with a request under way.
-		held := func(t *testing.T) (*replay, stops, <-chan int, <-chan int) {
+		held := func(t *testing.T) (*replay, nodetest.Stops, <-chan int, <-chan int) {
 			r := modelServed(t, levelsRig(t))
 			scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
 			s := stopping(t, "redfish", "drain", "left")
-			under := r.later(t, "GET", levelsImage)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", levelsImage)
+			nodetest.Within(t, s.At["redfish"])
 			first := advanceLater(r.n, "2m")
-			s.draining(t)
+			s.Draining(t)
 			return r, s, under, first
 		}
 		t.Run("an add due at once while another entry is being made answers once its own has been made", func(t *testing.T) {
@@ -241,7 +241,7 @@ func TestScheduleAtOnceJoins(t *testing.T) {
 			if !waiting(t, done, "sync.(*Cond).Wait", "node.(*schedule).join") {
 				t.Fatal("the add answered while the entry before it was being made")
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, code); got != 200 {
 				t.Errorf("the add = %d, want 200", got)
 			}
@@ -306,7 +306,7 @@ func TestScheduleAtOnceJoins(t *testing.T) {
 			if !waiting(t, stopped, "sync.(*Cond).Wait", "node.(*schedule).stop") {
 				t.Fatal("the schedule stopped while an entry was being made")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, stopped)
 			if got := nodetest.Within(t, code); got != 200 {
 				t.Errorf("the add = %d, want 200", got)
@@ -321,10 +321,10 @@ func TestScheduleAtOnceJoins(t *testing.T) {
 			func(t *testing.T) {
 				r := modelServed(t, levelsRig(t))
 				s := stopping(t, "redfish", "drain", "left")
-				under := r.later(t, "GET", levelsImage)
-				nodetest.Within(t, s.at["redfish"])
+				under := r.Later(t, "GET", levelsImage)
+				nodetest.Within(t, s.At["redfish"])
 				code, done := addedLater(r.n, "0s", "level", `{"bundle":"b2"}`)
-				s.draining(t)
+				s.Draining(t)
 				select {
 				case <-done:
 					t.Error("the add answered before its level was made")
@@ -332,7 +332,7 @@ func TestScheduleAtOnceJoins(t *testing.T) {
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
 				advancedBy(t, r.n, "1m")
-				s.letAll()
+				s.LetAll()
 				if got := nodetest.Within(t, code); got != 200 {
 					t.Errorf("the add = %d, want 200", got)
 				}

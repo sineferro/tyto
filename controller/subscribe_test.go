@@ -230,9 +230,10 @@ func TestEventReadLooksAtItsOwnPathsAlone(t *testing.T) {
 	looked := &lookedAt{history: history{whole: true}}
 	s := &Sim{src: collections{}, book: &logbook{m: looked, clk: clock.NewDriven(time.Unix(0, 0)),
 		sent: &sender{svc: &Events{Subscriptions: "/subscriptions", Stream: "/stream"}}}}
-	for path, want := range map[string]int{"/elsewhere": 0, "/subscriptions/9": 1} {
+	for path, want := range map[string]int{"/elsewhere": 0, "*": 0, "/subscriptions//": 0, "/subscriptions/9/more": 0,
+		"/subscriptions/9": 1} {
 		looked.events = 0
-		s.eventRead(&Request{Method: "GET", Path: path}, seqAt(0))
+		s.eventRead(&Request{Method: "GET", Path: path}, Live(seqAt(0)))
 		if looked.events != want {
 			t.Errorf("%s: the logs looked %d times, want %d", path, looked.events, want)
 		}

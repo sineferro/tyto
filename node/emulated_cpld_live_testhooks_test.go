@@ -265,7 +265,7 @@ func bootCounted(t *testing.T, qemu, image string) *liveBMC {
 	done := make(chan error, 1)
 	go func() { done <- n.Serve(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	at := n.bmc.(*emulatedBMC).c.Addr()
+	at := n.bmc.(*emulatedBMC).Emulator().Addr()
 	f := &liveBMC{e: &emuNode{n: n}, base: "https://127.0.0.1",
 		client: &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

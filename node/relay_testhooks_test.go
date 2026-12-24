@@ -33,13 +33,13 @@ func TestRelayedHalt(t *testing.T) {
 		rep, id := relayedEntry(t, r, relayed)
 		_, held, _ := rep.Read(id)
 		armed.Store(true)
-		if got := r.fetch(t, "GET", behind); got.Status != 503 {
+		if got := r.Fetch(t, "GET", behind); got.Status != 503 {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		// A relayed controller has no manager reset of its own, so a write is the request that could reach it: one that got
 		// through to a down controller would be answered by it, not in the BMC's not-ready form.
 		want := m.NotReady(t)
-		if got := r.fetch(t, "POST", behind, `{"ResetType":"ForceRestart"}`); got.Status != 503 || !bytes.Equal(got.Body, want) {
+		if got := r.Fetch(t, "POST", behind, `{"ResetType":"ForceRestart"}`); got.Status != 503 || !bytes.Equal(got.Body, want) {
 			t.Errorf("a write sent to the down relayed controller = %d %.200s, want the not-ready form", got.Status, got.Body)
 		}
 		clk.Advance(10 * bootOf(t, m, m.RelayAnswerer(t)))
@@ -89,7 +89,7 @@ func TestHaltBeforeListed(t *testing.T) {
 		_, held, _ := rep.Read(id)
 		armed.Store(true)
 		panicked := make(chan int, 1)
-		go func() { panicked <- r.statusOf("GET", behind) }()
+		go func() { panicked <- r.StatusOf("GET", behind) }()
 		select {
 		case <-listed:
 		case <-time.After(failsafe):
@@ -143,11 +143,11 @@ func TestRelayedPanicEndsUpdates(t *testing.T) {
 		}
 		clk := clock.NewDriven(epoch)
 		r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
-		if got := r.fetch(t, "GET", behind); got.Status != 200 || len(seenNow()) != 0 {
+		if got := r.Fetch(t, "GET", behind); got.Status != 200 || len(seenNow()) != 0 {
 			t.Fatalf("a relayed read = %d, ending %v, want 200 and nothing ended", got.Status, seenNow())
 		}
 		armed.Store(true)
-		if got := r.fetch(t, "GET", behind); got.Status != 503 {
+		if got := r.Fetch(t, "GET", behind); got.Status != 503 {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		if got, want := seenNow(), []string{"ending", "listed"}; !slices.Equal(got, want) {
@@ -185,11 +185,11 @@ func TestRelayedResetKeeps(t *testing.T) {
 			})
 			clk := clock.NewDriven(epoch)
 			r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
-			if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
 				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 			}
 			armed.Store(true)
-			if got := r.fetch(t, "GET", dimm); got.Status != 503 {
+			if got := r.Fetch(t, "GET", dimm); got.Status != 503 {
 				t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 			}
 			reset := `{"controller":"` + relayed + `"}`

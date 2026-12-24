@@ -11,7 +11,12 @@ The ones to meet first. Each package's own doc comment says more.
 
 Simulator:
 
-- `node`: composes one node, its machine, controllers, views and operator listener; `serve` is `tyto serve` on top of it.
+- `node`: runs one node, its machine, controllers, views and operator listener, through its lives and its moves between
+  levels; `serve` is `tyto serve` on top of it.
+- `node/blueprint`: what a node is made from: a start turned into a machine, the controllers of a life over it, and the
+  rows that status says of them.
+- `node/board`: an emulated controller wired to a node's machine and sockets, which knows its node by a few values and
+  functions.
 - `controller`, `machine`: the simulated management controller, and what every machine offers its observers.
 - `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
@@ -69,6 +74,8 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
 ## Test layers
 
 - **Unit tests** sit beside the code, in each package. Most take no network and no files outside `t.TempDir()`.
+  What several test files of `node` share is in its `rig_*_test.go` files, by what it serves: a machine, an act, IPMI, an
+  emulated controller, a host. What it shares with `node/e2e` is in `node/nodetest`.
 - **Gate cases** are subtests named by a case id (`t.Run("T-CAP-042", ...)`), or scenarios that a case line names. The
   files under `testing/gates/` list them: a package line for each suite of Go cases, with the packages they run in, and
   a case line, `NAME T-X-001: scenario [scenario...]`, for each case the scenarios carry. An id has one carrier.
@@ -111,13 +118,13 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
   the one installed is another, or another build of the same release: a move of that toolchain makes the recordings
   again. The cases that run without
   QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
-  `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys on every push to
-  `main` and every pull request, on a release of the project's QEMU build that it pins by URL and sha256.
+  `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys
+  ([make targets and CI](#make-targets-and-ci)).
   [host-vm.md](guides/host-vm.md) is the guide to the host itself.
 - **Fixtures built from a seed**, roost's `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
-  fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public
-  mockups and hand-written synthetic files.
+  fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the
+  public DMTF mockups (`dmtf/`).
 - **Scenarios and machines.** `make scenarios` runs every scenario of a roost (`ROOST=<dir>`; the test roost without it)
   on every machine that has what it needs, with the same runner `make gate` uses (`internal/dev/gaterun`). It runs the
   scenario and machine pairs in parallel, one worker for each processor, and prints them in name order. It needs
@@ -187,6 +194,15 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   `main`, a binary carries no stamp and reports its commit's hash, from Go's build information. The unit and race jobs
   print the CPUs they have, and keep Go's build and module caches keyed on `go.sum` and the pinned client's `go.sum`, so
   that the client's build is kept too.
+- The `emulation` workflow (`emulation.yml`) runs what needs QEMU, on every push to `main` and every pull request but those
+  that change only documentation. Neither `full suite` nor a release waits on it. Its jobs run side by side: one runs
+  `make journeys`, and seven `make emulation JOURNEY=<journey>`, each on one public firmware image: `sdk-emulated`,
+  `sdk-node` and `sdk-scenarios`, the parts of the longest journey, then `catalina`, `romulus`, `gb200nvl` and `cpld`.
+  `make emulation` boots that image in an emulated board, runs the live tests of the journey's packages, judges them
+  against its suite of `testing/gates/emulated-live.txt`, and for the SDK image runs the scenarios on the emulated BMC;
+  `make help` names the variables it needs. The QEMU, a release of the project's build, and the images are pinned in the
+  workflow by URL and sha256. A job that fails keeps its recordings, or the consoles of its live tests, as an
+  artifact for two weeks.
 - A release is published from the releases page. `release.yml` then re-runs no test, but refuses unless the tagged
   commit is on `main` and already passed all four, and unless the version stamp (`scripts/version.sh`) is the tag and
   its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and attaches the seven

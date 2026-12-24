@@ -20,15 +20,15 @@ func TestStaleTaskRunning(t *testing.T) {
 	r := phasedNode(t, "", "", machines.Replace(phasedSet, "capabilities:\n", "capabilities:\n"+staleLife))
 	at, _ := wire.Get(pushImage(t, r, imageGood).Headers, "Location")
 	runOf(t, r, update.RunRunning, update.PhaseVerify)
-	was := r.fetch(t, "GET", at)
+	was := r.Fetch(t, "GET", at)
 	wantSet(t, r.n, "stale", "")
 	r.clk.Advance(verifyTime)
 	runOf(t, r, update.RunRunning, update.PhaseApply)
-	if got := r.fetch(t, "GET", at); got.Status != 200 || !bytes.Equal(got.Body, was.Body) {
+	if got := r.Fetch(t, "GET", at); got.Status != 200 || !bytes.Equal(got.Body, was.Body) {
 		t.Errorf("a stale surface reads the Task as %d %s, want the %s it held", got.Status, got.Body, was.Body)
 	}
 	wantSet(t, r.n, "up", "")
-	if got := r.fetch(t, "GET", at); got.Status != 200 || bytes.Equal(got.Body, was.Body) {
+	if got := r.Fetch(t, "GET", at); got.Status != 200 || bytes.Equal(got.Body, was.Body) {
 		t.Errorf("a surface set up reads the Task as %d %s, want it in its next phase", got.Status, got.Body)
 	}
 }
@@ -47,12 +47,12 @@ func TestStaleTagSeed(t *testing.T) {
 	})
 	r := modelServed(t, cfg)
 	r.clk.Advance(bootOf(t, m, answerer.ID(id))) // by which the counters have moved from the capture's
-	was := r.fetch(t, "GET", path)
+	was := r.Fetch(t, "GET", path)
 	seen, _ := wire.Get(was.Headers, "ETag")
 	wantSet(t, r.n, "stale", "")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"`+id+`"}`)
 	r.clk.Advance(bootOf(t, m, answerer.ID(id)))
-	got := r.fetch(t, "GET", path)
+	got := r.Fetch(t, "GET", path)
 	if now, _ := wire.Get(got.Headers, "ETag"); seen == "" || now != seen || !bytes.Equal(got.Body, was.Body) {
 		t.Errorf("after the relayed controller's reset a stale surface serves %s under %s, want the %s under %s it held",
 			got.Body, now, was.Body, seen)

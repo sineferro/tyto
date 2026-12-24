@@ -34,11 +34,11 @@ func (g bootGated) Open(snap machine.Instant) bool {
 	return machine.BootComplete(snap, g.host, g.complete)
 }
 
-func (g bootGated) Relay(ctx context.Context, r *controller.Request, snap machine.Instant) controller.Answer {
-	return g.owner.Answer(ctx, r, snap)
+func (g bootGated) Relay(ctx context.Context, r *controller.Request, view controller.View) controller.Answer {
+	return g.owner.Answer(ctx, r, view)
 }
 
-func (g bootGated) Failure(path string, status int, _ machine.Instant) controller.Answer {
+func (g bootGated) Failure(path string, status int, _ controller.View) controller.Answer {
 	return g.owner.Failure(path, status)
 }
 

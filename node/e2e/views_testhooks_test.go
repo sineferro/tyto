@@ -151,7 +151,7 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 	bodies := map[string]*wire.Response{}
 	body := func(path string) *wire.Response {
 		if bodies[path] == nil {
-			bodies[path] = cv.r.fetch(t, "GET", path)
+			bodies[path] = cv.r.Fetch(t, "GET", path)
 		}
 		return bodies[path]
 	}

@@ -4,9 +4,10 @@ name: emulation
 # The emulated controller: a job for each journey that has cases, each booting its own public firmware image, judged against
 # its suite of testing/gates/emulated-live.txt. The SDK image's journey, the longest, runs in three jobs, the last of them the
 # scenarios on an emulated BMC. An image is fetched by the URL pinned below, checked by its sha256 and cached by it.
-# Nothing else waits on this run, so a change of documentation alone starts none. A run that fails keeps what the journeys
-# recorded, which a developer copies over the committed recordings when the change is meant, and the console of each live
-# test of an emulated controller. The QEMU is a release of the project's QEMU build, pinned below by its
+# Nothing else waits on this run, so a change of documentation alone starts none. While paths are ignored no job here may be made
+# a required check: a workflow that is skipped reports nothing, and the pull request would wait for ever. A run that fails
+# keeps what the journeys recorded, which a developer copies over the committed recordings when the change is meant, and the
+# console of each live test of an emulated controller. The QEMU is a release of the project's QEMU build, pinned below by its
 # archive and the archive's sha256; the archive holds one directory, with bin/ and share/ in it. The archive is cached by
 # that sha256, and the packages the test guest is built from by the script that pins theirs; each is checked again on
 # every run.

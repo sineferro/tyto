@@ -20,16 +20,13 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 const (
 	setLAN = 0x01
-	getLAN = 0x02
 
-	theManager   = "/redfish/v1/Managers/1"
-	theOnlyLAN   = theManager + "/EthernetInterfaces/1"
 	firstAddress = theOnlyLAN + "#/IPv4Addresses/0"
 )
 
@@ -76,28 +73,10 @@ func wiredServed(t *testing.T, lan string, more ...machines.Change) (*replay, *l
 	return r, lanOf(t, r)
 }
 
-// sets has the administrator's session set a parameter, which must be answered with the completion code.
-func (l *lan) sets(what string, s *ipmiclient.Session, code, number uint8, data ...byte) {
-	l.t.Helper()
-	l.answers(what, s, code, ipmitable.NetFnTransport, setLAN, append([]byte{0x0e, number}, data...)...)
-}
-
-// wantLAN checks parameters of the LAN configuration, each by its number.
-func (l *lan) wantLAN(what string, s *ipmiclient.Session, want map[uint8][]byte) {
-	l.t.Helper()
-	for number, data := range want {
-		got := l.answers(fmt.Sprintf("%s: parameter %d", what, number), s, 0, ipmitable.NetFnTransport, getLAN, 0x0e,
-			number, 0, 0)
-		if !bytes.Equal(got, append([]byte{0x11}, data...)) {
-			l.t.Errorf("%s: parameter %d is % x, want 11 % x", what, number, got, data)
-		}
-	}
-}
-
 // wantPort checks what Redfish shows of the first address of the interface, and of its MAC and VLAN.
 func wantPort(t *testing.T, r *replay, what, want string) {
 	t.Helper()
-	body := r.fetch(t, "GET", theOnlyLAN).Body
+	body := r.Fetch(t, "GET", theOnlyLAN).Body
 	var got []string
 	for _, pointer := range []string{"/IPv4Addresses/0/Address", "/IPv4Addresses/0/SubnetMask", "/IPv4Addresses/0/Gateway",
 		"/IPv4Addresses/0/AddressOrigin", "/MACAddress", "/VLAN/VLANId", "/VLAN/VLANEnable", "/IPv4Addresses/1/Address"} {
@@ -123,7 +102,7 @@ func portShown(t *testing.T, r *replay) map[uint8][]byte {
 		}
 		IPv4Addresses []struct{ Address, SubnetMask, AddressOrigin, Gateway string }
 	}
-	if err := json.Unmarshal(r.fetch(t, "GET", theOnlyLAN).Body, &port); err != nil || len(port.IPv4Addresses) == 0 {
+	if err := json.Unmarshal(r.Fetch(t, "GET", theOnlyLAN).Body, &port); err != nil || len(port.IPv4Addresses) == 0 {
 		t.Fatalf("the interface shows no address: %v", err)
 	}
 	address := func(text string) []byte {
@@ -141,13 +120,6 @@ func portShown(t *testing.T, r *replay) map[uint8][]byte {
 	a := port.IPv4Addresses[0]
 	return map[uint8][]byte{3: address(a.Address), 4: {map[string]byte{"Static": 1, "DHCP": 2}[a.AddressOrigin]}, 5: mac,
 		6: address(a.SubnetMask), 12: address(a.Gateway), 20: vlan}
-}
-
-func wantPatched(t *testing.T, r *replay, path, body string) {
-	t.Helper()
-	if got := r.fetch(t, "PATCH", path, body); got.Status/100 != 2 {
-		t.Fatalf("PATCH of %s = %d %s", path, got.Status, got.Body)
-	}
 }
 
 func communityOf(text string) []byte { return append([]byte(text), make([]byte, 18-len(text))...) }
@@ -237,7 +209,7 @@ func lanSet(t *testing.T) {
 	shown("in lockdown")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/unlock", `{"controller":"bmc"}`)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	s = l.as(replayAccount, proto.PrivilegeAdministrator) // at the address that the node was dialled at
 	shown("after a reset")
 	snap := snapshotOf(t, r.n)
@@ -329,16 +301,16 @@ func TestIPMILANProgress(t *testing.T) {
 	}
 	l.sets("complete after them", s, 0, 0, 0)
 	begun("before a reset of the system")
-	powered(t, r, "ForceRestart")
-	advanced(t, r.n, "30s")
+	resetAs(t, r, "ForceRestart")
+	clockAdvanced(t, r.n, "30s")
 	ended("after a reset of the system")
 	begun("before the system is off")
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "30s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "30s")
 	ended("after the system is off")
 	begun("before a reset of the controller")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	s = l.as(replayAccount, proto.PrivilegeAdministrator)
 	ended("after a reset of the controller")
 	begun("before a restore")
@@ -528,7 +500,7 @@ func TestIPMILANRefused(t *testing.T) {
 			cfg := levelRig(t, "surface", wired(c.lan, portBody, c.more...)...)
 			fits := func(what string, err error) {
 				t.Helper()
-				var p *ParameterError
+				var p *blueprint.ParameterError
 				if !errors.Is(err, c.want) || c.want != nil && (!errors.As(err, &p) || p.Set != "bmc/L1" || p.Key != c.key) {
 					t.Errorf("%s: %v, want %v of %q", what, err, c.want, c.key)
 				}
@@ -536,7 +508,7 @@ func TestIPMILANRefused(t *testing.T) {
 			fits("a check", cfg.Check(t))
 			n, err := cfg.New(t, clock.NewDriven(epoch))
 			fits("a start", err)
-			var u *ModelError
+			var u *blueprint.ModelError
 			if err == nil {
 				n.Close()
 			} else if !errors.As(err, &u) {
@@ -581,8 +553,8 @@ func TestIPMILANBesideRow(t *testing.T) {
 	shows("as captured", "On", 192, 0, 2, 10)
 	l.sets("an address", s, 0, 3, 198, 51, 100, 20)
 	shows("set beside the row", "On", 198, 51, 100, 20)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "30s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "30s")
 	shows("with the machine off", "Off", 198, 51, 100, 20)
 }
 
@@ -623,7 +595,7 @@ func TestIPMILANMoveRefused(t *testing.T) {
 		"backupGateway: {value: 192.0.2.254}", `mac: {at: "`+theOnlyLAN+`#/Name"}`))...))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
-	var bad *ParameterError
+	var bad *blueprint.ParameterError
 	err := r.n.level("b2")
 	if want := "controllers/bmc/L2.yaml: /ipmi/lan/mac: " + controller.ErrLANValue.Error(); !errors.As(err, &bad) ||
 		bad.Error() != want {

@@ -73,7 +73,7 @@ func TestConsoleDuringMove(t *testing.T) {
 	r.n.Machine().Type("host", []byte("typed"))
 	s := stopping(t, "saved")
 	moved := levelLater(r.n, "b2")
-	nodetest.Within(t, s.at["saved"])
+	nodetest.Within(t, s.At["saved"])
 	var got string
 	done := make(chan struct{})
 	go func() {
@@ -83,7 +83,7 @@ func TestConsoleDuringMove(t *testing.T) {
 	if !waiting(t, done, "[sync.Mutex.Lock", "node.(*Node).console") {
 		t.Error("the act read the console while the move was taking the machine's state")
 	}
-	s.letAll()
+	s.LetAll()
 	nodetest.Within(t, done)
 	if code := nodetest.Within(t, moved); code != 204 || strings.TrimSpace(got) != `{"text":"typed"}` {
 		t.Errorf("the move = %d and the act reads %s, want 204 and what was typed", code, got)

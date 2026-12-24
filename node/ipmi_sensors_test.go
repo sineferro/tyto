@@ -5,14 +5,12 @@ package node
 import (
 	"bytes"
 	"encoding/hex"
-	"errors"
 	"math"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -21,16 +19,13 @@ import (
 // The sensor and the storage functions, their commands, and what the counted machine serves by them.
 const (
 	sensorFn          = 0x04
-	storageFn         = 0x0a
 	getThresholds     = 0x27
 	getReading        = 0x2d
 	getRepository     = 0x20
 	reserveRepository = 0x22
 	getRecord         = 0x23
 
-	countedSet    = "platforms/counted/controllers/bmc/L1.yaml"
-	countedFamily = "families/counted.yaml"
-	countedForm   = "    invalidSensor: {value: {raw: 0x7f, unavailable: true}, from: manual}\n"
+	countedForm = "    invalidSensor: {value: {raw: 0x7f, unavailable: true}, from: manual}\n"
 
 	cardTemp  = 0x30
 	inletTemp = 0x31
@@ -68,11 +63,6 @@ func temperature(t *testing.T, r *replay, name string) float64 {
 		t.Fatalf("%s reads %s", name, literal)
 	}
 	return v
-}
-
-func holds(t *testing.T, r *replay, signal, value string) {
-	t.Helper()
-	operated(t, r.n, "hold", `{"signal":"`+signal+`","value":"`+value+`"}`)
 }
 
 // alike holds both temperatures over IPMI to those over Redfish, and gives the raw values.
@@ -116,8 +106,8 @@ func TestIPMISensors(t *testing.T) {
 		var cards, inlets []uint8
 		for _, at := range [][2]string{{"0", "-31.9"}, {"12.3", "-0.2"}, {"37.75", "0.1"}, {"61.5", "12.47"},
 			{"127.5", "31.85"}} {
-			holds(t, r, "card1.temp0", at[0])
-			holds(t, r, "chassis.inlet0", at[1])
+			signalHeld(t, r, "card1.temp0", at[0])
+			signalHeld(t, r, "chassis.inlet0", at[1])
 			card, inlet := alike(t, r, l, s)
 			cards, inlets = append(cards, card), append(inlets, inlet)
 		}
@@ -137,7 +127,7 @@ func TestIPMISensors(t *testing.T) {
 		for range 20 {
 			card, inlet := alike(t, r, l, s)
 			cards[card], inlets[inlet] = true, true
-			advanced(t, r.n, "7s")
+			clockAdvanced(t, r.n, "7s")
 		}
 		if len(cards) < 3 || len(inlets) < 3 {
 			t.Errorf("over 20 readings the card has %d values and the inlet %d, want them to move", len(cards), len(inlets))
@@ -160,9 +150,9 @@ func TestIPMISensors(t *testing.T) {
 				l := lanOf(t, r)
 				s := l.in(replayAccount)
 				alike(t, r, l, s)
-				powered(t, r, "ForceOff")
-				advanced(t, r.n, "2s")
-				if got := r.fetch(t, "GET", countedSensors+"CardTemp").Status; got != 404 {
+				resetAs(t, r, "ForceOff")
+				clockAdvanced(t, r.n, "2s")
+				if got := r.Fetch(t, "GET", countedSensors+"CardTemp").Status; got != 404 {
 					t.Fatalf("off, Redfish answers the card's sensor with %d, want 404", got)
 				}
 				if got, want := l.reading(s, cardTemp), []byte{c.raw, c.says, 0xc0}; !bytes.Equal(got, want) {
@@ -171,8 +161,8 @@ func TestIPMISensors(t *testing.T) {
 				if got := l.reading(s, inletTemp); got[1] != told {
 					t.Errorf("off, the sensor of the inlet, which has power, answers % x", got)
 				}
-				powered(t, r, "On")
-				advanced(t, r.n, "2s")
+				resetAs(t, r, "On")
+				clockAdvanced(t, r.n, "2s")
 				alike(t, r, l, s)
 			})
 		}
@@ -275,7 +265,7 @@ func sensorStatus(t *testing.T) {
 	}{{"44.5", within}, {"45", upperNonCritical}, {"49.5", upperNonCritical}, {"50", upperCritical}, {"48", upperCritical},
 		{"47.5", upperNonCritical}, {"43", upperNonCritical}, {"42.5", within}, {"44.5", within}, {"90", upperCritical},
 		{"20", within}} {
-		holds(t, r, "card1.temp0", at.value)
+		signalHeld(t, r, "card1.temp0", at.value)
 		alike(t, r, l, s)
 		l.wantStatus("held at "+at.value, s, cardTemp, at.status)
 	}
@@ -284,7 +274,7 @@ func sensorStatus(t *testing.T) {
 		value  string
 		status uint8
 	}{{"-7.65", within}, {"-7.9", lowerNonCritical}, {"-20", lowerNonCritical}, {"-7.65", within}} {
-		holds(t, r, "chassis.inlet0", at.value)
+		signalHeld(t, r, "chassis.inlet0", at.value)
 		alike(t, r, l, s)
 		l.wantStatus("held at "+at.value, s, inletTemp, at.status)
 	}
@@ -307,10 +297,10 @@ func TestIPMIStatusUnwatched(t *testing.T) {
 	remembered, let := 0, 0
 	for range 25 {
 		for range 20 {
-			advanced(t, nodes[0].n, "1s")
+			clockAdvanced(t, nodes[0].n, "1s")
 			lans[0].reading(in[0], cardTemp)
 		}
-		advanced(t, nodes[1].n, "20s")
+		clockAdvanced(t, nodes[1].n, "20s")
 		watched, unwatched := lans[0].reading(in[0], cardTemp), lans[1].reading(in[1], cardTemp)
 		if !bytes.Equal(watched, unwatched) {
 			t.Fatalf("watched the sensor answers % x, and unwatched % x", watched, unwatched)
@@ -340,62 +330,62 @@ func TestIPMIStatusForgets(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 		}, upperNonCritical},
 		"a reading that is not valid": {func(t *testing.T, r *replay) {
-			powered(t, r, "ForceOff")
-			advanced(t, r.n, "2s")
-			powered(t, r, "On")
-			advanced(t, r.n, "2s")
+			resetAs(t, r, "ForceOff")
+			clockAdvanced(t, r.n, "2s")
+			resetAs(t, r, "On")
+			clockAdvanced(t, r.n, "2s")
 		}, within},
 		"a reset": {func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 		}, within},
 		"a boot past the threshold": {func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			advanced(t, r.n, "1s")
-			holds(t, r, "card1.temp0", "46")
-			advanced(t, r.n, "1s")
-			holds(t, r, "card1.temp0", "44")
-			booted(t, r.n)
+			clockAdvanced(t, r.n, "1s")
+			signalHeld(t, r, "card1.temp0", "46")
+			clockAdvanced(t, r.n, "1s")
+			signalHeld(t, r, "card1.temp0", "44")
+			bmcBooted(t, r.n)
 		}, within},
 		"a move to another level in a boot past the threshold": {func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
-			holds(t, r, "card1.temp0", "46")
-			holds(t, r, "card1.temp0", "44")
-			booted(t, r.n)
+			signalHeld(t, r, "card1.temp0", "46")
+			signalHeld(t, r, "card1.temp0", "44")
+			bmcBooted(t, r.n)
 		}, within},
 		"a restore": {func(t *testing.T, r *replay) {
 			snap := snapshotOf(t, r.n)
-			holds(t, r, "card1.temp0", "40")
+			signalHeld(t, r, "card1.temp0", "40")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
-			advanced(t, r.n, "1s")
+			clockAdvanced(t, r.n, "1s")
 		}, upperNonCritical},
 		"a restore of none past a threshold": {func(t *testing.T, r *replay) {
-			holds(t, r, "card1.temp0", "40")
-			holds(t, r, "card1.temp0", "44")
+			signalHeld(t, r, "card1.temp0", "40")
+			signalHeld(t, r, "card1.temp0", "44")
 			snap := snapshotOf(t, r.n)
-			holds(t, r, "card1.temp0", "45")
+			signalHeld(t, r, "card1.temp0", "45")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 		}, within},
 		"a restore in a boot": {func(t *testing.T, r *replay) {
 			snap := snapshotOf(t, r.n)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
-			advanced(t, r.n, "90s")
+			clockAdvanced(t, r.n, "90s")
 		}, upperNonCritical},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := modelServed(t, levelRig(t, "counted", countedApart()...))
-			holds(t, r, "card1.temp0", "45")
-			holds(t, r, "card1.temp0", "44")
+			signalHeld(t, r, "card1.temp0", "45")
+			signalHeld(t, r, "card1.temp0", "44")
 			l := lanOf(t, r)
 			l.wantStatus("before", l.in(replayAccount), cardTemp, upperNonCritical)
 			c.act(t, r)
 			l = lanOf(t, r)
 			l.wantStatus("after it", l.in(replayAccount), cardTemp, c.want)
-			holds(t, r, "card1.temp0", "45")
-			holds(t, r, "card1.temp0", "44")
+			signalHeld(t, r, "card1.temp0", "45")
+			signalHeld(t, r, "card1.temp0", "44")
 			l.wantStatus("past the threshold again", l.in(replayAccount), cardTemp, upperNonCritical)
 		})
 	}
@@ -424,11 +414,11 @@ func TestIPMIStateSensors(t *testing.T) {
 		}
 	}
 	shows("on", 1, 1)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "2s")
 	shows("off", 0x40, 1)
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	shows("without the card", 1, 2)
 }
@@ -437,40 +427,6 @@ func TestIPMIStateSensors(t *testing.T) {
 var fixedRate = machines.Replace("platforms/counted/hardware.yaml", "signals:\n",
 	"signals:\n  chassis.rate0: {from: \" 1.5e-254\"}\n")
 
-// What a reading names must be of the machine, at the check of a roost and at a start alike.
-func TestIPMIReadingsRefused(t *testing.T) {
-	t.Parallel()
-	const temp, card, power = `"q:card1.temp0"}`, `"c:card1", states: {present: 1, absent: 2}}`,
-		`host.power, states: {"on": 1, "off": 0x40}}`
-	for _, c := range []struct {
-		was, stated string
-		at          string
-		want        error
-	}{
-		{temp, `"q:chassis.rate0"}`, "/ipmi/sdr/0/reading/source", errFixed},
-		{temp, `"q:card1.temp9"}`, "/ipmi/sdr/0/reading/source", errNoSource},
-		{card, `"c:card9", states: {present: 1}}`, "/ipmi/sdr/2/reading/source", errNoPart},
-		{card, `"c:card1", states: {gone: 1}}`, "/ipmi/sdr/2/reading/states", errNoWord},
-		{power, `card9.power, states: {"on": 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},
-		{power, `host.link-set, states: {"4": 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},
-		{power, `host.bios.active, states: {"1.0": 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},
-		{power, `card9.boot-enabled, states: {once: 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},
-		{power, `nothing, states: {"on": 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},
-		{power, `host.power, states: {"On": 1}}`, "/ipmi/sdr/3/reading/states", errNoWord},
-	} {
-		at := "controllers/bmc/L1.yaml: " + c.at
-		cfg := levelRig(t, "counted", machines.Replace(countedSet, "reading: {source: "+c.was, "reading: {source: "+c.stated),
-			fixedRate)
-		_, started := cfg.New(t, clock.NewDriven(epoch))
-		for what, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-			var r *ReadingError
-			if !errors.As(err, &r) || r.Error() != at+": "+c.want.Error() {
-				t.Errorf("%s of %s: %v, want %v at %s", what, c.stated, err, c.want, at)
-			}
-		}
-	}
-}
-
 // The first second that the controller has booted by is judged with nothing of the boot: the signal was past the threshold up to
 // then, and is now within a hysteresis wide enough to hold it there.
 func TestIPMIStatusBooted(t *testing.T) {
@@ -478,18 +434,18 @@ func TestIPMIStatusBooted(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "positiveHysteresis: 4", "positiveHysteresis: 20")))
 	boot := r.n.model.bootTime("bmc")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	holds(t, r, "card1.temp0", "46")
+	signalHeld(t, r, "card1.temp0", "46")
 	testkit.Must(t, r.n.clk.Advance(boot-time.Second))
 	operated(t, r.n, "release", `{"signal":"card1.temp0"}`)
-	advanced(t, r.n, "1s")
+	clockAdvanced(t, r.n, "1s")
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	if raw := l.reading(s, cardTemp)[0]; raw < 70 || raw >= 90 {
 		t.Fatalf("released, the sensor reads %d, want it below the threshold within the hysteresis", raw)
 	}
 	l.wantStatus("booted", s, cardTemp, within)
-	holds(t, r, "card1.temp0", "45")
-	holds(t, r, "card1.temp0", "36")
+	signalHeld(t, r, "card1.temp0", "45")
+	signalHeld(t, r, "card1.temp0", "36")
 	l.wantStatus("past the threshold since", s, cardTemp, upperNonCritical)
 }
 
@@ -519,9 +475,9 @@ func TestIPMIStatusOfAnother(t *testing.T) {
 				changes = append([]machines.Change{machines.Replace(countedSet, source, c.both)}, changes...)
 			}
 			r := modelServed(t, levelRig(t, "counted", changes...))
-			holds(t, r, "card1.temp0", "45")
-			holds(t, r, "card1.temp0", "44")
-			holds(t, r, "chassis.inlet0", "44")
+			signalHeld(t, r, "card1.temp0", "45")
+			signalHeld(t, r, "card1.temp0", "44")
+			signalHeld(t, r, "chassis.inlet0", "44")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			l := lanOf(t, r)
 			s := l.in(replayAccount)
@@ -550,14 +506,14 @@ func TestIPMIReadingsStale(t *testing.T) {
 		"\n  surface-life: {ipmi: {restart: 30s}}\nipmi:\n")))
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
-	holds(t, r, "card1.temp0", "44")
+	signalHeld(t, r, "card1.temp0", "44")
 	ipmiSet(t, r.n, "stale", 204)
-	holds(t, r, "card1.temp0", "45")
+	signalHeld(t, r, "card1.temp0", "45")
 	l.wantStatus("stale", s, cardTemp, within)
 	if got := l.reading(s, cardTemp); got[0] != 88 {
 		t.Errorf("stale, the sensor reads %d, want the 88 that it read before", got[0])
 	}
-	holds(t, r, "card1.temp0", "44.5")
+	signalHeld(t, r, "card1.temp0", "44.5")
 	ipmiSet(t, r.n, "up", 204)
 	l.wantStatus("up again", s, cardTemp, upperNonCritical)
 }
@@ -581,23 +537,23 @@ func TestIPMISensorsBelieve(t *testing.T) {
 			t.Errorf("%s: Redfish shows %s and the sensor % x, want %s and the states %02x", what, got, reads, state, bit)
 		}
 	}
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "2s")
 	both("off", "Off", 2)
 	adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"power-on"}`)
-	powered(t, r, "On")
+	resetAs(t, r, "On")
 	both("a power-on lost", "Off", 2)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	both("a power-on lost a while ago", "Off", 2)
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
 	both("on", "On", 1)
 
 	if got := l.reading(s, 0x42); got[1] != 0xe0 {
 		t.Errorf("a sensor of an override that nothing set answers % x, want no valid reading", got)
 	}
 	adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-override"}`)
-	got := r.fetch(t, "PATCH", theSystem, `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
+	got := r.Fetch(t, "PATCH", theSystem, `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
 	if got.Status/100 != 2 {
 		t.Fatalf("the override = %d %s", got.Status, got.Body)
 	}

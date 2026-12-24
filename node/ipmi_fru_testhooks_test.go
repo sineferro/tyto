@@ -13,9 +13,9 @@ import (
 // A part's serial number that no area can hold does not stop a node that restarts after a crash, which keeps the machine.
 func TestIPMIDeviceUnfitAfterCrash(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted"))
-	replaces(t, r, "card1", "7")
+	partReplaced(t, r, "card1", "7")
 	lives := r.n.Lives()
-	crashes(t, r)
+	nodeCrashed(t, r)
 	if r.n.Lives() == lives {
 		t.Fatal("the node did not restart")
 	}
@@ -40,7 +40,7 @@ func TestIPMIDeviceUnsetAfterCrash(t *testing.T) {
 	operated(t, r.n, "firmware", `{"component":"bmc","firmware":"image","slot":"pending","version":"2.0"}`)
 	has("with an image staged", "2.0")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	booted(t, r.n)
-	crashes(t, r)
+	bmcBooted(t, r.n)
+	nodeCrashed(t, r)
 	has("realised, and after a crash", "")
 }

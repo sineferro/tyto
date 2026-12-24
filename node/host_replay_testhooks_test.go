@@ -21,7 +21,7 @@ import (
 // of it plays through the node's own VM, the move and the controller update made as they were.
 func TestHostReplay(t *testing.T) {
 	t.Run("T-HOST-019", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		recording, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "level.rec"))
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +72,7 @@ func TestHostReplay(t *testing.T) {
 		m := n.Machine()
 		for {
 			_, more, _ := m.Events(m.View().Seq())
-			got, _ := m.View().Value(machine.Region(computer, machine.PowerRegion))
+			got, _ := m.View().Value(machine.Region(theComputer, machine.PowerRegion))
 			if got.Text == "off" {
 				break
 			}
@@ -82,7 +82,7 @@ func TestHostReplay(t *testing.T) {
 			}
 			nodetest.Within(t, more)
 		}
-		if got := string(r.fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
+		if got := string(r.Fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
 			t.Errorf("the new machine reads %s after the guest turned itself off", got)
 		}
 		if host.Mismatch() != "" {
@@ -95,7 +95,7 @@ func TestHostReplay(t *testing.T) {
 // sent one plays through the node's own VM, driven by the machine.
 func TestHostNMIReplay(t *testing.T) {
 	t.Run("T-HOST-015", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		recording, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "nmi.rec"))
 		testkit.Must(t, err)
 		p.Configure(p.Path, qemutest.Conf{Recording: recording})
@@ -135,13 +135,13 @@ func TestHostNMIReplay(t *testing.T) {
 		testkit.Must(t, n.Host().Type("nmi\n"))
 		until("nmi 0")
 		power := func() string {
-			got, _ := n.Machine().View().Value(machine.Region(computer, machine.PowerRegion))
+			got, _ := n.Machine().View().Value(machine.Region(theComputer, machine.PowerRegion))
 			return got.Text
 		}
 		if got := power(); got != machine.PowerOn {
 			t.Fatalf("the computer is %q before the NMI", got)
 		}
-		nmi := machine.Command{From: replayBMC, Act: machine.Power{Computer: computer, Op: machine.NMI}}
+		nmi := machine.Command{From: bmcSource, Act: machine.Power{Computer: theComputer, Op: machine.NMI}}
 		if got := n.Machine().Do(nmi); got.Outcome != machine.Applied {
 			t.Fatalf("the NMI = %+v", got)
 		}

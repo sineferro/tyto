@@ -23,43 +23,23 @@ func (h fixed) Value(k machine.Key) (machine.Value, bool) {
 	return v, ok
 }
 
-func TestFrozen(t *testing.T) {
-	t.Run("a frozen view is dated by the clock, holds its samples, and keeps the beliefs under Truth", func(t *testing.T) {
+func TestTruthOfACopy(t *testing.T) {
+	t.Run("a view over a truth that goes on is dated by the clock, and keeps the beliefs apart from it", func(t *testing.T) {
 		w := worldOf(t, "s", asked(rule("boot-order", platform.DesyncDropped)))
 		w.arm("boot-order", 1)
 		w.write("b", "a")
-		view := w.b.View()
-		if v, _ := view.Value(hostOrder); v.Text != orderBA {
-			t.Fatalf("the controller sees %s, want the order it believes", v.Text)
-		}
-		samples := map[string]belief.Sample{"e": {Value: valid("5"), At: epoch}}
-		f := belief.Frozen(view, w.clk, samples, nil)
+		view := w.b.Beliefs().Over(controller.Ongoing(w.core.View(), w.clk))
 		w.clk.Advance(time.Hour)
-		if got := f.Now(); !got.Equal(w.clk.Now()) {
-			t.Errorf("a frozen view is dated %s, want the clock's %s", got, w.clk.Now())
-		}
-		if v, _ := f.Value(hostOrder); v.Text != orderBA {
-			t.Errorf("a frozen view shows %s, want the belief it held", v.Text)
-		}
-		s, ok := f.(controller.Sampled)
-		if !ok {
-			t.Fatal("a frozen view holds no samples")
-		}
-		if v, at, known := s.Sample("e"); !known || v.Text != "5" || !at.Equal(epoch) {
-			t.Errorf("sample e = %+v %s %v, want the 5 it held", v, at, known)
-		}
-		if _, _, known := s.Sample("other"); known {
-			t.Error("a frozen view knows an entry it holds none of")
-		}
-		truth := belief.Truth(f)
-		if v, _ := truth.Value(hostOrder); v.Text != orderAB {
-			t.Errorf("the truth under a frozen view shows %s, want the machine's %s", v.Text, orderAB)
-		}
-		if !truth.Now().Equal(w.clk.Now()) {
-			t.Error("the truth under a frozen view is not dated by the clock")
-		}
-		if _, ok := truth.(controller.Sampled); !ok {
-			t.Error("the truth under a frozen view lost its samples")
+		for what, c := range map[string]struct {
+			snap machine.Instant
+			want string
+		}{"the view": {view, orderBA}, "the truth beneath it": {belief.Truth(view), orderAB}} {
+			if v, _ := c.snap.Value(hostOrder); v.Text != c.want {
+				t.Errorf("%s shows %s, want %s", what, v.Text, c.want)
+			}
+			if got := c.snap.Now(); !got.Equal(w.clk.Now()) {
+				t.Errorf("%s is dated %s, want the clock's %s", what, got, w.clk.Now())
+			}
 		}
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/ingest/replica"
+	"github.com/sineferro/tyto/node/blueprint"
 )
 
 // Replicas are the nodes Bind binds of one configuration: how many, and the deployment their identities are drawn
@@ -49,7 +50,9 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 			return nil, ErrIdentities
 		}
 		captured = recorded.New(r.Store())
-		cfg.blueprint = sync.OnceValues(func() (*blueprint, error) { return blueprintOf(r, captured) })
+		cfg.blueprint = sync.OnceValues(func() (*blueprint.Blueprint, error) {
+			return blueprint.Of(r, captured, writeClasses())
+		})
 	}
 	// Every replica's addresses are settled before any is bound, so a range past the last port fails the same way
 	// whatever holds the first.

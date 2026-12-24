@@ -51,9 +51,9 @@ func consoleRig(t *testing.T, changes ...machines.Change) (*emuNode, net.Conn) {
 func TestHostConsoleJoinsFirmwarePort(t *testing.T) {
 	e, conn := consoleRig(t)
 	powerHost(e)
-	e.clk.Advance(step)
-	e.clk.Advance(step) // two POST states, then the host runs
-	until(t, e, "a running host", func(v machine.Instant) bool {
+	e.clk.Advance(clockStep)
+	e.clk.Advance(clockStep) // two POST states, then the host runs
+	machineReaches(t, e, "a running host", func(v machine.Instant) bool {
 		on, _ := e.n.Machine().Running("host")
 		return on
 	})
@@ -121,7 +121,7 @@ func TestHostIPMIFollowsFirmware(t *testing.T) {
 			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 			cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 			e := emuServed(t, cfg, p)
-			got := e.n.bmc.hostIPMI()
+			got := e.n.bmc.HostIPMI()
 			if (got != nil) != c.want || got != nil && (got.Address != c.address || got.Ask == nil) {
 				t.Errorf("the host's interface is %+v", got)
 			}

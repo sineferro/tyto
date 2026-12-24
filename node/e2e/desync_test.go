@@ -17,7 +17,6 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/node"
 )
 
@@ -25,7 +24,7 @@ import (
 func desyncEdited(t *testing.T, m *machines.M, controller, from, to string) rig {
 	t.Helper()
 	cfg := modelledCfg(t, m, m.Bundles(t)[0])
-	cfg.roost = m.EditedRoost(t, func(tree string) {
+	cfg.Roost = m.EditedRoost(t, func(tree string) {
 		at := filepath.Join(tree, "controllers", controller, "L1.yaml")
 		b, err := os.ReadFile(at)
 		testkit.Must(t, err)
@@ -63,12 +62,6 @@ func drops(t *testing.T, r *replay, m *machines.M) string {
 		}
 	}
 	return dropped.String()
-}
-
-// bootOf is how long m's controller c boots, as its platform states it or by default.
-func bootOf(t *testing.T, m *machines.M, c answerer.ID) time.Duration {
-	t.Helper()
-	return generate.BootTime(&m.PlatformAt(t, m.Bundles(t)[0]).Hardware, string(c))
 }
 
 // desyncOf is the desync block of the node's status, none where status has no such member.
@@ -115,7 +108,7 @@ func orderOf(t *testing.T, r *replay, m *machines.M) string {
 // reordered asks the node, as a client, for the boot order given as a JSON list.
 func reordered(t *testing.T, r *replay, m *machines.M, order string) {
 	t.Helper()
-	if got := r.fetch(t, "PATCH", m.System(), `{"Boot":{"BootOrder":`+order+`}}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", m.System(), `{"Boot":{"BootOrder":`+order+`}}`); got.Status/100 != 2 {
 		t.Fatalf("PATCH of the boot order = %d %s", got.Status, got.Body)
 	}
 }
@@ -123,7 +116,7 @@ func reordered(t *testing.T, r *replay, m *machines.M, order string) {
 // powerCycled is a power cycle a client asks of m's system.
 func powerCycled(t *testing.T, r *replay, m *machines.M) {
 	t.Helper()
-	if got := r.fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"PowerCycle"}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"PowerCycle"}`); got.Status/100 != 2 {
 		t.Fatalf("PowerCycle = %d %s", got.Status, got.Body)
 	}
 	r.clk.Advance(time.Minute)

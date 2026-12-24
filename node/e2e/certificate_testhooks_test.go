@@ -166,7 +166,7 @@ func replacingAt(t *testing.T, r *replay, certificate, uri string) (int, string)
 	body, err := json.Marshal(map[string]any{"CertificateString": certificate, "CertificateType": "PEM",
 		"CertificateUri": map[string]string{"@odata.id": uri}})
 	testkit.Must(t, err)
-	got := r.fetch(t, "POST", replaceCert, string(body))
+	got := r.Fetch(t, "POST", replaceCert, string(body))
 	return got.Status, string(got.Body)
 }
 
@@ -174,7 +174,7 @@ func replacingAt(t *testing.T, r *replay, certificate, uri string) (int, string)
 func readBack(t *testing.T, r *replay) string {
 	t.Helper()
 	var s string
-	testkit.Must(t, json.Unmarshal([]byte(pointed(t, r.fetch(t, "GET", servedCert).Body, "/CertificateString")), &s))
+	testkit.Must(t, json.Unmarshal([]byte(pointed(t, r.Fetch(t, "GET", servedCert).Body, "/CertificateString")), &s))
 	return s
 }
 
@@ -204,7 +204,7 @@ func TestCertificateReplace(t *testing.T) {
 			`{"@odata.id":` + jsonOf(t, key) + `}`,
 			`{"Name":"HTTPS Certificate","CertificateString":` + jsonOf(t, key) + `}`,
 		} {
-			got := r.fetch(t, "PATCH", servedCert, body)
+			got := r.Fetch(t, "PATCH", servedCert, body)
 			if leak := leaks(string(got.Body), key); got.Status/100 == 2 || leak != "" {
 				t.Errorf("a PATCH of %.40s... = %d, showing %q; want refused, showing none of it", body, got.Status, leak)
 			}
@@ -288,7 +288,7 @@ func TestCertificateReplace(t *testing.T) {
 			t.Errorf("a replace of a certificate the service does not present = %d %s, want the family's 400 "+
 				"PropertyValueNotInList naming CertificateUri", code, body)
 		}
-		patched := r.fetch(t, "PATCH", servedCert, `{"CertificateString":`+jsonOf(t, other)+`}`)
+		patched := r.Fetch(t, "PATCH", servedCert, `{"CertificateString":`+jsonOf(t, other)+`}`)
 		if leak := leaks(string(patched.Body), other); patched.Status/100 == 2 || leak != "" {
 			t.Errorf("a PATCH of the certificate with a key = %d, showing %q; want refused, showing none of it",
 				patched.Status, leak)

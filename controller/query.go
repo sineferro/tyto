@@ -23,7 +23,6 @@ import (
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/machine"
 )
 
 // Reader is what a controller reads of the whole capture, beyond the answers it owns, to answer a query.
@@ -104,17 +103,17 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 			return s.booting(r), true
 		}
 	}
-	snap := s.timing(s.view(r))
+	view := s.timing(s.view(r))
 	a, ok := Answer{}, false
 	if c, held := s.reads.From.Asked(r.Path, r.RawQuery); held && !InSessions(r.Path, s.sessions) {
-		c, pinned, _, _ := s.asServed(r.Path, c, snap)
+		c, pinned, _, _ := s.asServed(r.Path, c, view)
 		a, ok = answerOf(c), true
 		a.Pinned = len(pinned) > 0
 	}
 	if !ok {
 		a = s.queryRefusal(s.reads.Queries.All.V, r, Answer{})
 	}
-	a.Header = Dated(a.Header, s.Time(snap))
+	a.Header = Dated(a.Header, s.Time(view))
 	return a, true
 }
 
@@ -201,7 +200,7 @@ func expansion(q profile.Queries, typ string) profile.Expansion {
 // binding writes it, ahead of any refusal the rules make of the query, but for a body the pins or the store changed,
 // which gets none.
 func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []string, kept, changed bool,
-	snap machine.Instant) (Answer, bool) {
+	view View) (Answer, bool) {
 	rd, plain := s.reads, answerOf(res)
 	plain.Pinned = len(pinned) > 0
 	if r.RawQuery == "" {
@@ -218,7 +217,7 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 	// very query comes first, one the rules would refuse included.
 	if r.RawQuery != "" && !InSessions(r.Path, s.sessions) && !kept && len(pinned) == 0 {
 		if c, ok := rd.From.Asked(r.Path, r.RawQuery); ok {
-			return answerOf(s.rendered(r.Path, c, snap)), false
+			return answerOf(s.rendered(r.Path, c, view)), false
 		}
 	}
 	q, err := rfbody.ParseQuery(r.RawQuery)
@@ -254,9 +253,9 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 	var a Answer
 	relayed := false
 	if q.Only {
-		a, relayed = s.only(ctx, r, res, plain, snap, release)
+		a, relayed = s.only(ctx, r, res, plain, view, release)
 	} else {
-		a = s.derive(r, res, plain, pinned, q, typ, snap)
+		a = s.derive(r, res, plain, pinned, q, typ, view)
 	}
 	if relayed {
 		return a, true
@@ -267,7 +266,7 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 
 // only is the answer to ?only: the one member of a collection that holds one, in its own head, as the relay answers
 // it where it is relayed, its token given back by release first.
-func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, snap machine.Instant,
+func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, view View,
 	release func()) (Answer, bool) {
 	rule := s.reads.Queries.Only.V
 	switch rule.Support {
@@ -297,7 +296,7 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 	}
 	one, ok := s.reads.From.Resource(path)
 	rl := s.relayOf(path)
-	logged, held, grown := s.logged(path, snap)
+	logged, held, grown := s.logged(path, view)
 	switch {
 	case grown && !held:
 		return plain, false
@@ -311,13 +310,13 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 		return s.derived(path, plain, b), false
 	case !ok:
 		return plain, false
-	case rl != nil && !rl.Open(snap):
-		return s.notReady(rl, snap), false
+	case rl != nil && !rl.Open(view.Machine):
+		return s.notReady(rl, view.Machine), false
 	case rl != nil:
 		release()
-		return rl.Relay(ctx, &Request{Method: http.MethodGet, Path: path, frozen: r.frozen}, snap), true
+		return rl.Relay(ctx, &Request{Method: http.MethodGet, Path: path, frozen: r.frozen}, view), true
 	}
-	one, touched, _, _ := s.asServed(path, one, snap)
+	one, touched, _, _ := s.asServed(path, one, view)
 	a := answerOf(one)
 	a.Pinned = len(touched) > 0
 	return a, false
@@ -337,7 +336,7 @@ func (s *Sim) derived(path string, plain Answer, body []byte) Answer {
 // derive applies the parameters of q, each by its rule in the profile, to the resource res of type typ. A body the
 // readers refuse, a name given twice in it say, is answered as captured.
 func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q rfbody.Query,
-	typ string, snap machine.Instant) Answer {
+	typ string, view View) Answer {
 	rules := s.reads.Queries
 	ex := expansion(rules, typ)
 	if q.Expand != nil && (ex.Levels == 0 || q.Expand.Levels > ex.Levels) {
@@ -365,7 +364,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 	body, applied, next := res.Body, windowed, -1 // next is where the next page starts, or -1 for none
 	if size := rules.PerPage[typ].V; windowed || size > 0 {
 		var changed bool
-		body, next, changed = s.window(r, res.Body, members, q, windowed, size, snap)
+		body, next, changed = s.window(r, res.Body, members, q, windowed, size, view)
 		applied = applied || changed
 	}
 	if q.Select != nil && rules.Select.V.Support == profile.Served {
@@ -388,7 +387,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 		return s.queryRefusal(ex.Refusal, r, plain)
 	}
 	if q.Expand != nil && q.Expand.Levels > 0 {
-		return s.expanded(r, plain, body, *q.Expand, typ, ex, snap)
+		return s.expanded(r, plain, body, *q.Expand, typ, ex, view)
 	}
 	if !applied && q.Expand == nil {
 		return plain
@@ -398,14 +397,14 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 
 // expanded is the answer to the expand e of body, a resource of type typ, written in parts.
 func (s *Sim) expanded(r *Request, plain Answer, body []byte, e rfbody.Expand, typ string, ex profile.Expansion,
-	snap machine.Instant) Answer {
+	view View) Answer {
 	if ex.Checked && !s.checked(typ) {
 		return s.queryRefusal(ex.Refusal, r, plain)
 	}
 	if s.inBody(r.Path) {
 		body = withoutMember(body, tagName)
 	}
-	parts, inlined, err := s.inline(body, e, typ, ex.Checked, snap)
+	parts, inlined, err := s.inline(body, e, typ, ex.Checked, view)
 	switch {
 	case errors.Is(err, rfbody.ErrBounds):
 		s.reads.Bounded()
@@ -452,31 +451,31 @@ func (s *Sim) takeToken(ctx context.Context) (func(), bool) {
 // inline is body, a resource of type typ, with the references e takes inlined, a resource of a relayed
 // controller expanded no further below it than its relay's profile serves for typ. Where checked is set, every
 // reference taken must name a captured object. Where there is a view each body inlined is as the pins and then
-// the machine as of snap make it, and pinned says whether a pin applied to any; a resource a relay owns is inlined
+// the machine as of view make it, and pinned says whether a pin applied to any; a resource a relay owns is inlined
 // in that relay's not-ready form while it is shut.
-func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, snap machine.Instant) (parts [][]byte,
+func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, view View) (parts [][]byte,
 	pinned bool, err error) {
 	rd := s.reads
-	unresolved := false
+	unresolved, shown := false, view.Machine != nil
 	parts, err = rfbody.InlineAt(body, e, func(path string, _ int) ([]byte, int, bool) {
 		rl := s.relayOf(path)
-		if snap != nil && rl != nil && !rl.Open(snap) {
-			return s.notReady(rl, snap).Body, 0, true
+		if shown && rl != nil && !rl.Open(view.Machine) {
+			return s.notReady(rl, view.Machine).Body, 0, true
 		}
-		if snap != nil && s.table != nil && InSessions(path, s.sessions) {
+		if shown && s.table != nil && InSessions(path, s.sessions) {
 			b, ok := s.live(path)
 			return b, e.Levels, ok
 		}
-		if b, held, grown := s.logged(path, snap); snap != nil && grown {
+		if b, held, grown := s.logged(path, view); shown && grown {
 			if !held && checked {
 				unresolved = true
 			}
 			return b, e.Levels, held
 		}
 		res, ok := rd.From.Resource(path)
-		if ok && snap != nil {
+		if ok && shown {
 			var touched []string
-			res, touched, _, _ = s.asServed(path, res, snap)
+			res, touched, _, _ = s.asServed(path, res, view)
 			pinned = pinned || len(touched) > 0
 		}
 		switch {
@@ -546,7 +545,7 @@ func (s *Sim) rebuilt(typ string) bool {
 			q.Expand == nil {
 			continue
 		}
-		parts, _, err := s.inline(res.Body, *q.Expand, typ, true, nil) // the bodies as captured, as the expand was
+		parts, _, err := s.inline(res.Body, *q.Expand, typ, true, View{}) // the bodies as captured, as the expand was
 		if errors.Is(err, rfbody.ErrBounds) {
 			s.reads.Bounded()
 		}
@@ -560,11 +559,11 @@ func (s *Sim) rebuilt(typ string) bool {
 
 // window is body, a collection with members, with its Members cut to those $skip and $top take, counting the
 // members of the captured pages its nextLink leads to, when the profile serves them, and to the page size where
-// it pages the collection, those left out as of snap left out of them. It gives where the next page starts when the
+// it pages the collection, those left out as of view left out of them. It gives where the next page starts when the
 // page size left members out, else -1, and whether it changed the body or took a window. A skip past the end of a
 // paged collection leaves its last member.
 func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q rfbody.Query, windowed bool,
-	page int, snap machine.Instant) ([]byte, int, bool) {
+	page int, view View) ([]byte, int, bool) {
 	i := rfbody.Index(members, "Members")
 	if i < 0 {
 		return body, -1, false
@@ -587,7 +586,7 @@ func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q rfbody.
 		link := body[members[l].Value.Start:members[l].Value.End]
 		joined := s.pages(r.Path, own(body, r.Path), link, slices.Clip(items), before)
 		for _, it := range joined[len(items):] {
-			if s.unlisting(memberID(it), snap) == 0 {
+			if s.unlisting(memberID(it), view.Machine) == 0 {
 				items = append(items, it)
 			}
 		}

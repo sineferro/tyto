@@ -176,8 +176,8 @@ func (f *liveBMC) hostless(t *testing.T) {
 		return err == nil
 	})
 	f.await(t, "the firmware to give up its boot retries", liveSettle, func() bool {
-		f.redfish("PATCH", system, `{"Boot":{"AutomaticRetryConfig":"Disabled"}}`)
-		_, body := f.redfish("GET", system, "")
+		f.redfish("PATCH", liveSystem, `{"Boot":{"AutomaticRetryConfig":"Disabled"}}`)
+		_, body := f.redfish("GET", liveSystem, "")
 		boot, _ := body["Boot"].(map[string]any)
 		return boot["AutomaticRetryConfig"] == "Disabled"
 	})

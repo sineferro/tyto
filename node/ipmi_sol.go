@@ -113,7 +113,7 @@ func (v *ipmiLife) serves(cfg *ipmi.Config, set *platform.IPMI, port func() net.
 		Port: func() uint16 { return uint16(port().(*net.UDPAddr).Port) }, //nolint:gosec // a port
 		Console: func() ipmi.Console {
 			if kept, stale := v.surface.Copy(); stale {
-				return kept.(*tableCopy).console
+				return kept.(staleIPMI).console
 			}
 			return v.console
 		}}

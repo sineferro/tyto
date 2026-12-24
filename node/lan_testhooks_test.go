@@ -26,48 +26,6 @@ import (
 	surf "github.com/sineferro/tyto/view/life"
 )
 
-// wantSilent checks that the node reads whatever l sends and answers none of it: a ping, an Open Session and a command in the
-// session s, or the first two where s is nil. The node's hook tells that each was dropped, and then the console that nothing
-// came.
-func (l *lan) wantSilent(what string, s *ipmiclient.Session) {
-	l.t.Helper()
-	l.wantSilentAt(what, s, "ipmi-dropped")
-}
-
-// wantSilentAt is wantSilent where what comes is dropped at unit.
-func (l *lan) wantSilentAt(what string, s *ipmiclient.Session, at string) {
-	l.t.Helper()
-	dropped := make(chan struct{}, 8)
-	faulting(l.t, func(_ int, unit string) {
-		if unit == at {
-			dropped <- struct{}{}
-		}
-	})
-	defer onCrashPoint(nil)
-	type call struct {
-		name string
-		do   func() error
-	}
-	calls := []call{{"a ping", func() error { _, err := l.c.Ping(l.ctx); return err }},
-		{"an Open Session", func() error {
-			u, err := l.c.Setup(ipmiclient.Login{Suite: cipherSuite(17), Role: 0x14, User: replayAccount.UserName,
-				Password: replayAccount.Password})
-			if err == nil {
-				_, err = u.Open(l.ctx)
-			}
-			return err
-		}}}
-	if s != nil {
-		calls = append(calls, call{"a command of a session",
-			func() error { _, err := s.Command(l.ctx, 0x06, 0x3d, 0); return err }})
-	}
-	for _, c := range calls {
-		if err := l.unanswered(func() { nodetest.Within(l.t, dropped) }, c.do); err != ipmiclient.ErrSilent {
-			l.t.Errorf("%s: %s ends %v, want no answer", what, c.name, err)
-		}
-	}
-}
-
 // ipmiHolds checks how many IPMI sessions the node tells of, with no datagram sent to it.
 func ipmiHolds(t *testing.T, what string, n *Node, want int) {
 	t.Helper()
@@ -78,7 +36,7 @@ func ipmiHolds(t *testing.T, what string, n *Node, want int) {
 
 // Sessions that ended are gone from what the node tells before anything comes after.
 func TestIPMISessionsGone(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", append(switched("true"), ipmiLifed)...))
+	r := modelServed(t, levelRig(t, "surface", append(ipmiSwitchable("true"), ipmiWithLife)...))
 	snap := nodetest.AdminRead(t, r.n, "/admin/v1/snapshot")
 	posts := func(path, body string) func() {
 		return func() { t.Helper(); adminWant(t, r.n, 204, "POST", "/admin/v1/"+path, body) }
@@ -100,8 +58,8 @@ func TestIPMISessionsGone(t *testing.T) {
 		}, sets("up")},
 		{"a reset of the controller", posts("controller/reset", `{"controller":"bmc"}`),
 			func() { testkit.Must(t, r.n.clk.Advance(r.n.model.bootTime("bmc"))) }},
-		{"a turn off", func() { r.fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":false}}`) },
-			func() { r.fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":true}}`) }},
+		{"a turn off", func() { r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":false}}`) },
+			func() { r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":true}}`) }},
 	} {
 		lanOf(t, r).in(replayAccount)
 		ipmiHolds(t, "before "+c.name, r.n, 1)
@@ -114,17 +72,17 @@ func TestIPMISessionsGone(t *testing.T) {
 func TestIPMISilent(t *testing.T) {
 	protocol := func(t *testing.T, r *replay, on string) {
 		t.Helper()
-		if got := r.fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":`+on+`}}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":`+on+`}}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH of the setting to %s = %d %s", on, got.Status, got.Body)
 		}
 	}
 	t.Run("turned off it answers nothing, and turned on again it opens sessions", func(t *testing.T) {
-		r := modelServed(t, levelRig(t, "surface", switched("true")...))
+		r := modelServed(t, levelRig(t, "surface", ipmiSwitchable("true")...))
 		l := lanOf(t, r)
 		s := l.in(replayAccount)
 		protocol(t, r, "false")
 		l.wantSilent("turned off", s)
-		if got := r.fetch(t, "GET", protocolsPath); !bytes.Contains(got.Body, []byte(`"ProtocolEnabled":false`)) {
+		if got := r.Fetch(t, "GET", protocolsPath); !bytes.Contains(got.Body, []byte(`"ProtocolEnabled":false`)) {
 			t.Errorf("Redfish shows %s", got.Body)
 		}
 		protocol(t, r, "true")
@@ -132,7 +90,7 @@ func TestIPMISilent(t *testing.T) {
 		l.works("turned on again", l.in(replayAccount))
 	})
 	t.Run("a controller whose capture has it off serves none until it is turned on, over a reset too", func(t *testing.T) {
-		r := modelServed(t, levelRig(t, "surface", switched("false")...))
+		r := modelServed(t, levelRig(t, "surface", ipmiSwitchable("false")...))
 		l := lanOf(t, r)
 		l.wantSilent("captured off", nil)
 		protocol(t, r, "true")
@@ -159,7 +117,7 @@ func TestIPMISilent(t *testing.T) {
 		l.in(replayAccount)
 	})
 	t.Run("a stuck surface reads and drops, and answers none of it once it is up", func(t *testing.T) {
-		r := modelServed(t, levelRig(t, "surface", ipmiLifed))
+		r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 		l := lanOf(t, r)
 		s := l.in(replayAccount)
 		ipmiSet(t, r.n, "stuck", 204)
@@ -288,14 +246,14 @@ func TestIPMIRecordedLogin(t *testing.T) {
 		}},
 		{"a turn off and on", func(t *testing.T, r *replay) {
 			for _, on := range []string{"false", "true"} {
-				r.fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":`+on+`}}`)
+				r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":`+on+`}}`)
 			}
 		}},
 		{"a second restart", func(t *testing.T, r *replay) { sets("crashed")(t, r); sets("up")(t, r) }},
 	}
 	t.Run("of the node's lives", func(t *testing.T) { wantFresh(t, levelsAccounts(t, "L1", "L2"), ofNode) })
 	t.Run("of the surface's", func(t *testing.T) {
-		wantFresh(t, levelRig(t, "surface", append(switched("true"), ipmiLifed)...), ofSurface)
+		wantFresh(t, levelRig(t, "surface", append(ipmiSwitchable("true"), ipmiWithLife)...), ofSurface)
 	})
 }
 
@@ -351,7 +309,7 @@ func TestIPMICrash(t *testing.T) {
 				want = unit
 			}
 			servingAgain(t, addr)
-			if got := tokened(t, r.n, token); got != 401 {
+			if got := tokenStatus(t, r.n, token); got != 401 {
 				t.Errorf("a read in the Redfish session from before the crash = %d, want 401", got)
 			}
 			if f := r.n.Validity().Failures; len(f) != 1 || f[0].Unit != want || f[0].Marker != "crash-1" {
@@ -371,7 +329,7 @@ func TestIPMICrash(t *testing.T) {
 
 // A crash of the node is a restart of its IPMI service too, so one that was restarting serves again, and leaves no timer.
 func TestIPMICrashedNode(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", ipmiLifed))
+	r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 	l := lanOf(t, r)
 	waiting := r.clk.Waiters()
 	ipmiSet(t, r.n, "restarting", 204)
@@ -388,7 +346,7 @@ func TestIPMICrashedNode(t *testing.T) {
 
 // An act that changes what the IPMI port does is answered once the port does it.
 func TestIPMIPortSuits(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", ipmiLifed))
+	r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 	l := lanOf(t, r)
 	l.in(replayAccount)
 	snap := snapshotOf(t, r.n)
@@ -466,7 +424,7 @@ func TestIPMIPortUnkept(t *testing.T) {
 	holdPackets = func(*net.UDPConn) (*held, error) { return nil, errHold }
 	t.Cleanup(func() { holdPackets = was })
 	log := &guardedBuffer{}
-	cfg := levelRig(t, "surface", ipmiLifed)
+	cfg := levelRig(t, "surface", ipmiWithLife)
 	cfg.Log = log
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
@@ -505,7 +463,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 		if !u.Login(true) || u.Standing() != ipmi.PrivilegeOperator {
 			t.Errorf("after %s the account has no login or not the level of its role", c.what)
 		}
-		if got := r.fetch(t, "DELETE", paths[1], ""); got.Status/100 != 2 {
+		if got := r.Fetch(t, "DELETE", paths[1], ""); got.Status/100 != 2 {
 			t.Fatalf("DELETE = %d", got.Status)
 		}
 		if u.Login(true) || u.Standing() != 0 {
@@ -617,19 +575,19 @@ func TestIPMIPartReplacedAtOnce(t *testing.T) {
 	r := replaceable(t)
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
-	brick(t, r)
+	bmcBricked(t, r)
 	at := stopping(t, "act")
 	done := make(chan int, 1)
 	go func() {
 		code, _ := adminSend(t, r.n, "POST", "/admin/v1/machine/replace", `{"component":"bmc","serial":"SN-0002"}`)
 		done <- code
 	}()
-	nodetest.Within(t, at.at["act"])
+	nodetest.Within(t, at.At["act"])
 	if !r.n.current().Down() {
 		t.Error("the BMC answers before its boot")
 	}
 	l.wantSilent("the part replaced, its boot to come", s)
-	at.letAll()
+	at.LetAll()
 	if code := nodetest.Within(t, done); code != 204 {
 		t.Errorf("the replace = %d, want 204", code)
 	}

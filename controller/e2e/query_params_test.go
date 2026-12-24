@@ -14,7 +14,6 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
@@ -28,8 +27,8 @@ const relayDate = "Mon, 01 Dec 2025 08:00:00 GMT"
 // datedRelay answers with a Date of its own, as a relayed controller does.
 type datedRelay struct{ answering }
 
-func (r *datedRelay) Relay(ctx context.Context, req *controller.Request, snap machine.Instant) controller.Answer {
-	a := r.answering.Relay(ctx, req, snap)
+func (r *datedRelay) Relay(ctx context.Context, req *controller.Request, view controller.View) controller.Answer {
+	a := r.answering.Relay(ctx, req, view)
 	a.Header = hdr("Date", relayDate)
 	return a
 }
@@ -122,7 +121,7 @@ func TestQueryParameters(t *testing.T) {
 			if relay.paths == nil || relay.paths[0] != qCPU {
 				t.Errorf("the relay was asked for %v, want %s", relay.paths, qCPU)
 			}
-			copied := &controller.Frozen{Own: datedAt{machinetest.New(r.clk, nil).View(), epoch.Add(-time.Hour)}}
+			copied := &controller.Frozen{Own: controller.Live(datedAt{machinetest.New(r.clk, nil).View(), epoch.Add(-time.Hour)})}
 			r.sim.Do(context.Background(), &controller.Request{Method: "GET", Path: qCPUs, RawQuery: "only",
 				Stale: func() *controller.Frozen { return copied }})
 			if len(relay.frozen) != 2 || relay.frozen[0] != nil || relay.frozen[1] != copied {
@@ -349,7 +348,7 @@ func TestQueriesUnread(t *testing.T) {
 			}{"went stale": {true, held}, "caught up": {false, epoch.Add(delay)}} {
 				t.Run(name, func(t *testing.T) {
 					r := qsim(t, capture(), asked, redirects)
-					copied := &controller.Frozen{Own: datedAt{machinetest.New(r.clk, nil).View(), held}}
+					copied := &controller.Frozen{Own: controller.Live(datedAt{machinetest.New(r.clk, nil).View(), held})}
 					stale := func() *controller.Frozen {
 						if r.clk.Now().Before(epoch.Add(delay)) != c.staleAfter {
 							return copied

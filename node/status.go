@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -41,11 +42,7 @@ func (n *Node) Validity() operator.Validity {
 		v.Divergences = []operator.Divergence{{Kind: operator.ExpandBounds, Count: int(c)}}
 	}
 	if mo != nil {
-		if u := mo.unvalidated(held); u != nil {
-			v.Unvalidated = append(v.Unvalidated, *u)
-		}
-		v.Fixtures = mo.fixtures(n.clk.Now())
-		v.Divergences = append(v.Divergences, mo.divergences()...)
+		mo.made.Now(&v, n.clk.Now(), held)
 		if n.vm != nil {
 			for _, what := range n.vm.Unmet() {
 				v.Divergences = append(v.Divergences,
@@ -55,7 +52,7 @@ func (n *Node) Validity() operator.Validity {
 		if set := mo.ipmi(); set != nil {
 			ctl := n.current()
 			channel, _ := ctl.IPMITable(context.Background(), nil).Channel()
-			limitNow(v.Source, set.Channel, channel.Limit)
+			blueprint.LimitInForce(v.Source, set.Channel, channel.Limit)
 			mo.solNow(v.Source, ctl)
 			for _, r := range ctl.IPMIRefusals() {
 				v.Divergences = append(v.Divergences,

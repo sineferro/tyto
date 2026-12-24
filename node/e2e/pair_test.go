@@ -23,7 +23,7 @@ func TestPairAttribution(t *testing.T) {
 	marks := marksOf(m.Families(t), r.store)
 	seen := map[answerer.ID]int{}
 	for _, res := range r.store.Resources() {
-		got := r.fetch(t, "GET", res.Path)
+		got := r.Fetch(t, "GET", res.Path)
 		if got.Status != 200 {
 			t.Errorf("GET %s = %d, want 200", res.Path, got.Status)
 		}
@@ -54,12 +54,12 @@ func TestPairDating(t *testing.T) {
 				t.Fatalf("the skew of %s is %v, the family's %v", id, skew, fam.Relays[id].Skew.V)
 			}
 			want, _ := r.store.Resource(p)
-			got := r.fetch(t, "GET", p)
+			got := r.Fetch(t, "GET", p)
 			asCaptured(t, "GET "+p, got, want)
 			if d := date(t, got); !d.Equal(epoch.Add(-skew)) {
 				t.Errorf("GET %s: Date %v, want %v behind the clock", p, d, skew)
 			}
-			miss := r.fetch(t, "GET", p+"/TytoAbsent")
+			miss := r.Fetch(t, "GET", p+"/TytoAbsent")
 			code, msgID := errorObject(t, miss.Body)
 			errs := fam.Relays[id].Errors
 			if miss.Status != 404 || code != errs.Code.V+"ResourceNotFound" || msgID != errs.MessageID.V+"ResourceNotFound" {
@@ -70,7 +70,7 @@ func TestPairDating(t *testing.T) {
 			}
 		})
 	}
-	if d := date(t, r.fetch(t, "GET", m.System())); !d.Equal(epoch) {
+	if d := date(t, r.Fetch(t, "GET", m.System())); !d.Equal(epoch) {
 		t.Errorf("the BMC's own Date %v, want the clock's", d)
 	}
 }

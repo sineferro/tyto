@@ -73,7 +73,7 @@ func TestOEMWriteKinds(t *testing.T) {
 		if err := i.RunOEM(0, []byte(c.value)); !errors.Is(err, c.refused) {
 			t.Errorf("%s: the write ends %v, want %v", c.name, err, c.refused)
 		}
-		body := s.foundAt(boundsPath, s.m.View())
+		body := s.foundAt(boundsPath, Live(s.m.View()))
 		at, err := rfbody.Locate(body, c.at)
 		if err != nil {
 			t.Fatal(err)

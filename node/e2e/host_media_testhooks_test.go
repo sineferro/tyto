@@ -145,14 +145,14 @@ func imageAt(t *testing.T, path string, data []byte) string {
 func (h *hosted) insert(slot, address string) {
 	h.t.Helper()
 	body, _ := json.Marshal(map[string]string{"Image": address, "TransferProtocolType": "HTTP"})
-	if got := h.fetch(h.t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", string(body)); got.Status/100 != 2 {
+	if got := h.Fetch(h.t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", string(body)); got.Status/100 != 2 {
 		h.t.Fatalf("InsertMedia %s = %d %s", slot, got.Status, got.Body)
 	}
 }
 
 func (h *hosted) eject(slot string) {
 	h.t.Helper()
-	if got := h.fetch(h.t, "POST", slot+"/Actions/VirtualMedia.EjectMedia", `{}`); got.Status/100 != 2 {
+	if got := h.Fetch(h.t, "POST", slot+"/Actions/VirtualMedia.EjectMedia", `{}`); got.Status/100 != 2 {
 		h.t.Fatalf("EjectMedia %s = %d %s", slot, got.Status, got.Body)
 	}
 }

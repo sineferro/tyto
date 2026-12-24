@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -28,7 +29,6 @@ const (
 	cardCommand  = 0x01 // under the maker's integer: what the card is
 	resetCommand = 0x02 // under the maker's integer: 1 and the host is reset
 
-	countedOEM    = 0x32
 	countedOff    = 0x80
 	countedNone   = 0xd5
 	countedLength = 0xc8
@@ -79,10 +79,10 @@ func TestIPMIOEMReads(t *testing.T) {
 	if got := l.answers("a constant", s, 0, countedOEM, boardCommand); !bytes.Equal(got, []byte{0x0a, 1}) {
 		t.Errorf("a constant is % x", got)
 	}
-	holds(t, r, "card1.temp0", "41.6")
+	signalHeld(t, r, "card1.temp0", "41.6")
 	l.wantCard("as it starts", s, 1, 42, "SYN-CRD-0001")
-	replaces(t, r, "card1", "SYN-CRD-0002")
-	holds(t, r, "card1.temp0", "-3")
+	partReplaced(t, r, "card1", "SYN-CRD-0002")
+	signalHeld(t, r, "card1.temp0", "-3")
 	l.wantCard("another card, colder than the field can say", s, 1, 0, "SYN-CRD-0002")
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	l.wantCard("without the card", s, 0, 0, shownText(t, r, countedCard, "/SerialNumber"))
@@ -123,13 +123,13 @@ func TestIPMIOEMPlaces(t *testing.T) {
 			t.Errorf("%s it is % x, want % x", what, got, want)
 		}
 	}
-	holds(t, r, "card1.temp0", "41.6")
+	signalHeld(t, r, "card1.temp0", "41.6")
 	shows("with the card", 42, 0, 0, 0, 42, 1, 3, 'O', 'n', 0, 7, 8)
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	wantPatched(t, r, theManager, `{"ServiceIdentification":"nightly"}`)
 	shows("without it", 0, 0, 0, 0, 0, 1, 3, 'O', 'n', 0, 0, 0)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "30s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "30s")
 	shows("with the host off", 0, 0, 0, 0, 0, 2, 4, 'O', 'f', 'f', 0, 0)
 }
 
@@ -157,8 +157,8 @@ func TestIPMIOEMActs(t *testing.T) {
 	acts("on", s, 0, true)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
 	acts("in lockdown", s, 0, true)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "30s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "30s")
 	acts("off", s, countedOff, false)
 }
 
@@ -174,11 +174,11 @@ func TestIPMIOEMGuards(t *testing.T) {
 	if got := l.answers("an act with an answer", s, 0x82, 0x34, 2); !bytes.Equal(got, []byte{7}) {
 		t.Errorf("it answers % x", got)
 	}
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "30s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "30s")
 	l.answers("on", s, 0, 0x34, 1)
 	l.answers("on again, which the machine refuses", s, countedState, 0x34, 1)
-	advanced(t, r.n, "30s")
+	clockAdvanced(t, r.n, "30s")
 	const on, byIPMI = 1, 0x10
 	if got := l.chassis("put on", s, 0, chassisStatus); len(got) < 2 || got[0]&on == 0 || got[1]&byIPMI == 0 {
 		t.Errorf("the chassis status is % x, want it on by a command", got)
@@ -203,7 +203,7 @@ func TestIPMIOEMWrites(t *testing.T) {
 	shows("set", "<made-up> & 12")
 	byRedfish := modelServed(t, levelRig(t, "counted"))
 	wantPatched(t, byRedfish, theManager, `{"ServiceIdentification":"<made-up> & 12"}`)
-	a, b := r.fetch(t, "GET", theManager), byRedfish.fetch(t, "GET", theManager)
+	a, b := r.Fetch(t, "GET", theManager), byRedfish.Fetch(t, "GET", theManager)
 	aTag, _ := wire.Get(a.Headers, "ETag")
 	if bTag, ok := wire.Get(b.Headers, "ETag"); !ok || aTag != bTag || !bytes.Equal(a.Body, b.Body) {
 		t.Errorf("it leaves %s of\n%s, want %s of\n%s as a PATCH does", aTag, a.Body, bTag, b.Body)
@@ -233,7 +233,7 @@ func TestIPMIOEMWrites(t *testing.T) {
 // A lockdown that lets a client find the machine by its light lets a command do so too.
 func TestIPMIOEMIdentify(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "surface", append(indicated(true),
+	r := modelServed(t, levelRig(t, "surface", append(identifiable(true),
 		machines.Replace(surfaceSet, ", identify: {at: \""+theSystem+"#/LocationIndicatorActive\", lit: true, off: false}", ""),
 		machines.Replace("families/plain.yaml", "defaults:\n",
 			"defaults:\n  ipmi: {oem: {from: manual, value: [{netFn: 0x34, command: 1, level: operator, write: {at: \""+
@@ -277,7 +277,7 @@ func TestIPMIOEMLevels(t *testing.T) {
 		_, started := at2.New(t, clock.NewDriven(epoch))
 		want := "families/levels.yaml: /ipmi/oem/value/0/answer/0/source: " + controller.ErrOEMValue.Error()
 		for by, err := range map[string]error{"a move": r.n.level("b2"), "a check": at2.Check(t), "a start": started} {
-			var bad *CommandError
+			var bad *blueprint.CommandError
 			if !errors.As(err, &bad) || bad.Error() != want {
 				t.Errorf("%s: %v, want %q", by, err, want)
 			}
@@ -303,7 +303,7 @@ func TestIPMIOEMStale(t *testing.T) {
 		"\n  surface-life: {ipmi: {restart: 30s}}\nipmi:\n")))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
-	holds(t, r, "card1.temp0", "40")
+	signalHeld(t, r, "card1.temp0", "40")
 	ipmiSet(t, r.n, "stale", 204)
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	l.answers("set while it is stale", s, 0, countedOEM, rackCommand, racked("row 9")...)
@@ -323,11 +323,11 @@ func TestIPMIOEMFault(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
-	armed(t, r.n, `{"kind":"ipmi-code","netFn":50,"command":17,"code":195,"count":1}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-code","netFn":50,"command":17,"code":195,"count":1}`)
 	l.answers("another command", s, 0, countedOEM, boardCommand)
 	l.answers("under the fault", s, 0xc3, countedOEM, rackCommand, racked("row 9")...)
 	l.wantRack("after the fault", s, "rack 7 unit 3")
-	wantApplied(t, r.n, "the fault", 1)
+	wantFaultsApplied(t, r.n, "the fault", 1)
 }
 
 func TestIPMIOEMListed(t *testing.T) {
@@ -342,87 +342,15 @@ func TestIPMIOEMListed(t *testing.T) {
 	}
 }
 
-// capturedAccount has the capture hold an account, and the set keep every user name that it may as a setting.
-func capturedAccount() []machines.Change {
-	const managers = "{resources: [/redfish/v1/Managers/1]"
-	return append(withAccounts("counted"),
-		machines.Replace(countedSet, managers+"}", managers+", pointers: [{pointer: /UserName, kind: string}]}"),
-		machines.Replace(countedMachine, "name: Accounts, members: []}\n",
-			"name: Accounts, members: ["+accountsPath+"/2]}\n  - path: "+accountsPath+"/2\n    style: bmc\n"+
-				"    allow: GET, PATCH\n    build: ManagerAccount\n    version: v1_14_1\n"+
-				"    body: {Name: Account, UserName: made, Password: \"****\", RoleId: Operator, Enabled: true}\n"))
-}
-
 // An answer says a signal fixed in exponent form as a text, which takes it whole.
 func TestIPMIOEMFixed(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted", fixedRate, machines.Replace(countedFamily, oemFrom,
 		oemFrom+"        - {netFn: 0x34, command: 1, level: user, answer: [{source: \"q:chassis.rate0\", text: 10}]}\n")))
-	advanced(t, r.n, "1s")
+	clockAdvanced(t, r.n, "1s")
 	l := lanOf(t, r)
 	if got := l.answers("a signal's text", l.in(replayAccount), 0, 0x34, 1); string(got) != "1.5e-254\x00\x00" {
 		t.Errorf("the signal is % x, want its text and two zeros", got)
-	}
-}
-
-// What the machine can never have, or the capture does not, is refused by a check and by a start alike.
-func TestIPMIOEMRefused(t *testing.T) {
-	t.Parallel()
-	shows := func(source, form string) string {
-		return "answer: [{value: \"00\"}, {source: \"" + source + "\", " + form + "}]"
-	}
-	sets := func(at, form string) string { return "write: {at: \"" + at + "\", " + form + "}" }
-	const source, at = "answer/1/source", "write/at"
-	for _, c := range []struct {
-		name, row, key string
-		want           error
-	}{
-		{"an act there is not", "act: controller-reset", "act", errNoAct},
-		{"a key that is none", shows("card1", "integer: 1"), source, errNoSource},
-		{"a key that the machine never holds", shows("q:card9.temp0", "integer: 1"), source, errNoSource},
-		{"a number of a signal fixed in exponent form", shows("q:chassis.rate0", "integer: 1"), source, errFixed},
-		{"a part there is not", shows("c:card9", "words: {present: 1}"), source, errNoPart},
-		{"a word of no presence", shows("c:card1", "words: {Enabled: 1}"), "answer/1/words", errNoWord},
-		{"words that leave out a state", shows("host.power", "words: {\"off\": 0, \"on\": 1}"), "answer/1/words", errFewWords},
-		{"words that leave out a presence", shows("c:card1", "words: {present: 1}"), "answer/1/words", errFewWords},
-		{"a word that the key never has", shows("host.power", "words: {\\\"On\\\": 1}"), "answer/1/words", errNoWord},
-		{"a key that starts with no number", shows("host.power", "integer: 1"), source, controller.ErrOEMValue},
-		{"a key that starts with another word", shows("q:card1.serial", "words: {other: 0}"), source, controller.ErrOEMValue},
-		{"a key that starts with no version", shows("host.power", "version: device"), source, controller.ErrOEMValue},
-		{"a place of no version", shows(theManager+"#/Name", "version: device"), source, controller.ErrOEMValue},
-		{"no such resource", shows("/redfish/v1/Managers/2#/Name", "text: 8"), source, controller.ErrOEMPlace},
-		{"an object", shows(theManager+"#/LogServices", "text: 8"), source, controller.ErrOEMPlace},
-		{"a text that is no number", shows(theManager+"#/Name", "integer: 1"), source, controller.ErrOEMValue},
-		{"a number past its bytes", shows("/redfish/v1/Chassis/1/Sensors/CardErrors#/Reading", "integer: 2"), source,
-			controller.ErrOEMValue},
-		{"a write at no property", sets(theManager+"#/Nothing", "text: 8"), at, controller.ErrOEMPlace},
-		{"a write that no PATCH makes", sets(countedChassis+"#/AssetTag", "text: 8"), at, controller.ErrOEMSet},
-		{"a write of an account's name", sets(accountsPath+"/2#/UserName", "text: 8"), at, controller.ErrOEMLive},
-		{"a write of an account's password", sets(accountsPath+"/2#/Password", "text: 20"), at, controller.ErrOEMLive},
-		{"an account's password", shows(accountsPath+"/2#/Password", "text: 20"), source, controller.ErrOEMLive},
-		{"how many accounts there are", shows(accountsPath+"#/Members@odata.count", "integer: 1"), source, controller.ErrOEMLive},
-		{"how many sessions there are", shows("/redfish/v1/SessionService/Sessions#/Members@odata.count", "integer: 1"), source,
-			controller.ErrOEMLive},
-		{"an entry of a log", shows(theManager+"/LogServices/Events/Entries/3#/Message", "text: 8"), source,
-			controller.ErrOEMLive},
-		{"how many entries a log has", shows(theManager+"/LogServices/Events/Entries#/Members@odata.count", "integer: 1"), source,
-			controller.ErrOEMLive},
-		{"an entity tag", shows(theManager+"#/@odata.etag", "text: 8"), source, controller.ErrOEMLive},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := levelRig(t, "counted", append(capturedAccount(), machines.Replace(countedFamily, oemFrom,
-				oemFrom+"        - {netFn: 0x34, command: 1, level: user, "+strings.ReplaceAll(c.row, "\\\"", "\"")+"}\n"),
-				fixedRate)...)
-			_, started := cfg.New(t, clock.NewDriven(epoch))
-			want := "families/counted.yaml: /ipmi/oem/value/0/" + c.key + ": " + c.want.Error()
-			for by, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-				var bad *CommandError
-				if !errors.As(err, &bad) || bad.Error() != want {
-					t.Errorf("%s: %v, want %q", by, err, want)
-				}
-			}
-		})
 	}
 }
 
@@ -470,7 +398,7 @@ func TestIPMIOEMMoveRefused(t *testing.T) {
 		machines.Replace(countedMachine, dated+"rack 7 unit 3", dated+"null"))...))
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
-	var bad *CommandError
+	var bad *blueprint.CommandError
 	err := r.n.level("b2")
 	want := "families/counted.yaml: /ipmi/oem/value/3/answer/0/source: " + controller.ErrOEMPlace.Error()
 	if !errors.As(err, &bad) || bad.Error() != want {

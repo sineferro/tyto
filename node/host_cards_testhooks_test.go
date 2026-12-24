@@ -99,7 +99,7 @@ func TestHostCards(t *testing.T) {
 			}
 		})
 		t.Run("a system that shows none has one card, its address the default's plus the node's number", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			replicasOf(t, hostCfg(t), "lab")
 			got := fs.opened()
 			if len(got) != 2 {
@@ -119,7 +119,7 @@ func TestHostCards(t *testing.T) {
 			}
 		})
 		t.Run("each replica has the addresses its own tree serves", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			nodes := replicasOf(t, cardedRig(t, nic{"1", `, MACAddress: "02:00:5E:00:10:01"`},
 				nic{"2", `, MACAddress: "02:00:5E:00:10:02"`}), "lab")
 			got := fs.opened()
@@ -130,7 +130,7 @@ func TestHostCards(t *testing.T) {
 				var served []vm.Card
 				for _, id := range []string{"1", "2"} {
 					var body struct{ MACAddress string }
-					testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", nicsAt+"/"+id).Body, &body))
+					testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nicsAt+"/"+id).Body, &body))
 					hw, err := net.ParseMAC(body.MACAddress)
 					testkit.Must(t, err)
 					served = append(served, vm.Card{ID: id, MAC: [6]byte(hw)})
@@ -157,7 +157,7 @@ func TestHostNetwork(t *testing.T) {
 	t.Run("each node's VM has the network with its own number in the tap's name, the settings left alone", func(t *testing.T) {
 		cfg := hostCfg(t)
 		cfg.Host.Network = &vm.Network{Tap: "tap%n", HTTP: ""}
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		replicasOf(t, cfg, "lab")
 		got := fs.opened()
 		if len(got) != 2 || got[0].cfg.Network == nil || got[1].cfg.Network == nil {

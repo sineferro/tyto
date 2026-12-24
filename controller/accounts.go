@@ -86,8 +86,11 @@ func (t *table) values(at func(Place) (json.RawMessage, bool)) map[string]int {
 }
 
 // policy is the policy in force: the captured one with the store's values in their places.
-func (t *table) policy() policy {
-	p, _ := policyOf(t.values(lookup(t.kept())))
+func (t *table) policy() policy { return t.policyIn(t.kept()) }
+
+// policyIn is the policy with what store holds of it.
+func (t *table) policyIn(store []StoredValue) policy {
+	p, _ := policyOf(t.values(lookup(store)))
 	return p
 }
 

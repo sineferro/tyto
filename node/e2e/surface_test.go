@@ -120,14 +120,14 @@ func TestSurfaceStale(t *testing.T) {
 			r := surfaced(t, m)
 			held, other := swapped(t, r, m)
 			tagOf := func() string {
-				tag, n := value(r.fetch(t, "GET", m.System()).Headers, "ETag")
+				tag, n := value(r.Fetch(t, "GET", m.System()).Headers, "ETag")
 				if n != 1 {
 					t.Fatalf("the system carries %d ETags, want one", n)
 				}
 				return tag
 			}
 			patch := func(order, tag string) *wire.Response {
-				return r.send(t, r.request("PATCH", m.System(), slices.Concat(r.extra,
+				return r.Send(t, r.Request("PATCH", m.System(), slices.Concat(r.Extra,
 					[]wire.Header{{Name: "If-Match", Value: tag}}),
 					`{"Boot":{"BootOrder":`+order+`}}`))
 			}
@@ -178,7 +178,7 @@ func TestSurfaceStuckEnds(t *testing.T) {
 			if row := wantState(t, r.n, "up"); !row.Since.Equal(epoch.Add(2*time.Minute + 45*time.Second)) {
 				t.Errorf("status lists %+v, want up from 2m45s", row)
 			}
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Errorf("GET /redfish/v1 after the restart = %d, want 200", got.Status)
 			}
 		})
@@ -187,7 +187,7 @@ func TestSurfaceStuckEnds(t *testing.T) {
 			wantSet(t, r.n, "stuck", "2m")
 			advancedBy(t, r.n, "2m45s")
 			wantState(t, r.n, "up")
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Errorf("GET /redfish/v1 = %d, want 200", got.Status)
 			}
 		})
@@ -257,13 +257,13 @@ func TestSurfaceRestored(t *testing.T) {
 			r := modelServed(t, rigs("{restart: 45s, triggers: [{when: {requests: 3, within: 1h}, state: stuck}]}"))
 			snap := snapshotOf(t, r.n)
 			for range 3 {
-				r.fetch(t, "GET", "/redfish/v1")
+				r.Fetch(t, "GET", "/redfish/v1")
 			}
 			wantSet(t, r.n, "crashed", "")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 			wantState(t, r.n, "up")
 			for range 3 {
-				if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+				if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 					t.Fatalf("GET after the restore = %d, want 200", got.Status)
 				}
 			}

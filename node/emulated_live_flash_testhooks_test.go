@@ -20,7 +20,6 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/machine"
 )
@@ -29,9 +28,6 @@ import (
 const ahead = 400 * 24 * time.Hour
 
 const manager = "/redfish/v1/Managers/bmc"
-
-// emulatedOf is the node's emulated controller.
-func (f *liveBMC) emulatedOf() *emulated.Controller { return f.e.n.bmc.(*emulatedBMC).c }
 
 // date is how far the firmware's DateTime is from the wall clock.
 func (f *liveBMC) date() (offset, bool) {
@@ -69,7 +65,7 @@ func (f *liveBMC) dated(t *testing.T, after string) {
 	}
 }
 
-func (f *liveBMC) up() bool { code, _ := f.redfish("GET", system, ""); return code == 200 }
+func (f *liveBMC) up() bool { code, _ := f.redfish("GET", liveSystem, ""); return code == 200 }
 
 // offer pushes the update file to the firmware's service and returns the status it answered.
 func (f *liveBMC) offer(t *testing.T, update []byte) (int, error) {
@@ -183,7 +179,7 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		started := latchOn(days...)
 		f := bootMachine(parent, "host", qemu, path, recipe, started, func(n *Node) {
 			n.current().SetTime(n.clk.Now().Add(ahead))
-			dir = n.bmc.(*emulatedBMC).c.Directory()
+			dir = n.bmc.(*emulatedBMC).Emulator().Directory()
 		})
 		fw, flash = f, filepath.Join(dir, "flash0.img")
 		if !started.seen() {

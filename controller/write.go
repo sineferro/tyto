@@ -786,7 +786,7 @@ func (s *Sim) current(path, tags string, snap machine.Instant) bool {
 	if !ok {
 		return true
 	}
-	res, _, _, _ = s.asServed(path, res, snap)
+	res, _, _, _ = s.asServed(path, res, Live(snap))
 	tag, _ := header(res.Header, "ETag")
 	if tag == "" {
 		return true
@@ -845,12 +845,16 @@ func lands(body []byte, pointer string) bool {
 // parentOf is the pointer to the object holding the value pointer names.
 func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(pointer, '/')] }
 
-// keptAt is what the controller holds for path as of now, the store's values and the identify state, and the chassis as it was
+// keptAt is what the controller holds for path as of view, the store's values and the identify state, and the chassis as it was
 // in the same hold.
-func (s *Sim) keptAt(path string, now time.Time) ([]StoredValue, chassis) {
+func (s *Sim) keptAt(path string, view View) ([]StoredValue, chassis) {
+	if m := s.remembered(view); m != nil {
+		return heldAt(m.store, path), m.marks.chassis
+	}
+	now := view.Machine.Now()
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.ipmi.chassis.over(path, heldAt(s.store, path), now), s.ipmi.chassis
+	return s.ipmi.chassis.over(path, heldAt(s.store, path), now), s.ipmi.chassis.at(now)
 }
 
 // heldAt is what store holds for path.
@@ -864,15 +868,15 @@ func heldAt(store []StoredValue, path string) []StoredValue {
 	return ks
 }
 
-// stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from snap
+// stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from view
 // spliced into their places, and whether that changed it.
-func (s *Sim) stored(path string, body []byte, ks []StoredValue, pinned []string, snap machine.Instant) ([]byte, bool) {
+func (s *Sim) stored(path string, body []byte, ks []StoredValue, pinned []string, view View) ([]byte, bool) {
 	out, changed := spliced(body, ks, pinned)
 	if s.writeRules == nil || s.writeRules.Behaviour == nil {
 		return out, changed
 	}
 	var shown []StoredValue
-	for _, p := range s.writeRules.Behaviour.Shown(path, body, s.storeOf(path, snap, false)) {
+	for _, p := range s.writeRules.Behaviour.Shown(path, body, s.storeOf(path, view, false)) {
 		shown = append(shown, StoredValue{Place: Place{path, p.Pointer}, Value: p.Value})
 	}
 	out, more := spliced(out, shown, pinned)

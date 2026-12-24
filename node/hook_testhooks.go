@@ -7,13 +7,10 @@ package node
 import (
 	"errors"
 	"net"
-	"sync"
 	"sync/atomic"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -152,56 +149,6 @@ func hostConfig(c vm.Config, index int) vm.Config {
 	return c
 }
 
-// fed is the seq of the machine that partsFed last saw the parts set to, and a channel closed at the next.
-var fed struct {
-	sync.Mutex
-	seq  uint64
-	next chan struct{}
-}
-
-func partsFed(seq uint64) {
-	fed.Lock()
-	defer fed.Unlock()
-	fed.seq = seq
-	if fed.next != nil {
-		close(fed.next)
-	}
-	fed.next = make(chan struct{})
-}
-
-// partsFedNow is the seq the parts were last set to, and a channel closed when they are set again.
-func partsFedNow() (uint64, <-chan struct{}) {
-	fed.Lock()
-	defer fed.Unlock()
-	if fed.next == nil {
-		fed.next = make(chan struct{})
-	}
-	return fed.seq, fed.next
-}
-
-// takingLines is what lineTaken calls: a test's hook on the node having taken a word of a line, and the act it ordered. A test
-// sets it with onLineTaken, and nil undoes it.
-var takingLines hook[func(emulated.Word, machine.Act)]
-
-func lineTaken(w emulated.Word, a machine.Act) {
-	if f := takingLines.get(); f != nil {
-		f(w, a)
-	}
-}
-
-func onLineTaken(f func(emulated.Word, machine.Act)) { takingLines.set(f) }
-
-// readingPower is what powerRead calls. A test sets it with onPowerRead, and nil undoes it.
-var readingPower hook[func()]
-
-func powerRead() {
-	if f := readingPower.get(); f != nil {
-		f()
-	}
-}
-
-func onPowerRead(f func()) { readingPower.set(f) }
-
 // askingLinks is what linkAsked calls. A test sets it, and nil undoes it.
 var askingLinks hook[func(string)]
 
@@ -210,23 +157,3 @@ func linkAsked(path string) {
 		f(path)
 	}
 }
-
-// splicingLinks is what linkSpliced calls. A test sets it, and nil undoes it.
-var splicingLinks hook[func(int)]
-
-func linkSpliced(port int) {
-	if f := splicingLinks.get(); f != nil {
-		f(port)
-	}
-}
-
-// takenRestarts is what restartTaken calls. A test sets it with onRestartTaken, and nil undoes it.
-var takenRestarts hook[func()]
-
-func restartTaken() {
-	if f := takenRestarts.get(); f != nil {
-		f()
-	}
-}
-
-func onRestartTaken(f func()) { takenRestarts.set(f) }

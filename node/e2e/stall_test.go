@@ -48,7 +48,7 @@ func armStall(t *testing.T, r *replay, body string) int {
 // taskRead is the Task at loc as a client reads it: its state, its percent complete, and whether it states an end.
 func taskRead(t *testing.T, r *replay, loc string) (state string, percent int, ended bool) {
 	t.Helper()
-	got := r.fetch(t, "GET", loc)
+	got := r.Fetch(t, "GET", loc)
 	var tk struct {
 		TaskState       string
 		PercentComplete int
@@ -154,7 +154,7 @@ func TestUpdateStall(t *testing.T) {
 					if again := pushImage(t, r, imageGood); again.Status == 202 {
 						t.Error("an update while one is stalled was taken")
 					}
-					patch := r.send(t, r.request("PATCH", "/redfish/v1/Systems/1", r.extra, `{"AssetTag":"x"}`)).Status
+					patch := r.Send(t, r.Request("PATCH", "/redfish/v1/Systems/1", r.Extra, `{"AssetTag":"x"}`)).Status
 					if (patch == 409) != c.locked {
 						t.Errorf("a PATCH in the stall = %d, want the lock of writes held %v, as in the phase unstalled",
 							patch, c.locked)
@@ -179,7 +179,7 @@ func TestUpdateStall(t *testing.T) {
 		})
 		t.Run("a realising reset in an activation stall leaves the Task running and the controller busy", func(t *testing.T) {
 			r, loc, _ := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
-			reset := r.fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
+			reset := r.Fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 			if reset.Status/100 != 2 {
 				t.Fatalf("a host reset = %d, want it taken", reset.Status)
 			}
@@ -256,7 +256,7 @@ func TestUpdateStall(t *testing.T) {
 					if v, p := machineAt(t, r.n, biosApplying), machineAt(t, r.n, biosPending); v.Text != "" || p.Text != "" {
 						t.Errorf("the BIOS holds %+v applying and %+v pending after the reset, want no image", v, p)
 					}
-					if got := r.fetch(t, "GET", loc); got.Status != 404 {
+					if got := r.Fetch(t, "GET", loc); got.Status != 404 {
 						t.Errorf("the Task after the reset = %d, want gone", got.Status)
 					}
 					if again := pushImage(t, r, imageGood); again.Status != 202 {
@@ -285,7 +285,7 @@ func TestUpdateStall(t *testing.T) {
 				hostOnly := machines.Replace(phasedHW, "  bmc.image: {realisedBy: controller-reset",
 					"  bmc.image: {realisedBy: host-reset")
 				r, loc, _ := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`, hostOnly)
-				reset := r.fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
+				reset := r.Fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 				if reset.Status/100 != 2 {
 					t.Fatalf("a host reset = %d, want it taken", reset.Status)
 				}
@@ -296,7 +296,7 @@ func TestUpdateStall(t *testing.T) {
 					t.Errorf("the run is %+v, want it ended and no longer stalled", run)
 				}
 				r.clk.Advance(bootTimeOf(t))
-				if got := r.fetch(t, "GET", loc); got.Status != 404 {
+				if got := r.Fetch(t, "GET", loc); got.Status != 404 {
 					t.Errorf("the Task after the reset = %d, want gone", got.Status)
 				}
 			})

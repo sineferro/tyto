@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/blueprint"
 )
 
 // reasons are the sentinels whose own words may follow a refusal's: the errors of what was read, never the bytes of it.
@@ -84,10 +85,10 @@ func describe(ref *admission.Refusal, where string) string {
 	if where != "" {
 		text = where + " is refused: " + text
 	}
-	why := cmp.Or(said[*importer.Refusal](ref), said[*admission.UsersError](ref), said[*node.FirmwareError](ref),
-		said[*node.ReadingError](ref), said[*node.DeviceError](ref), said[*node.ParameterError](ref),
-		said[*node.CommandError](ref), rowWords(ref), wordsOf(ref, reasons))
-	if m, ok := errors.AsType[*node.ModelError](ref); ok && why == "" {
+	why := cmp.Or(said[*importer.Refusal](ref), said[*admission.UsersError](ref), said[*blueprint.FirmwareError](ref),
+		said[*blueprint.ReadingError](ref), said[*blueprint.DeviceError](ref), said[*blueprint.ParameterError](ref),
+		said[*blueprint.CommandError](ref), rowWords(ref), wordsOf(ref, reasons))
+	if m, ok := errors.AsType[*blueprint.ModelError](ref); ok && why == "" {
 		why = m.Step
 	}
 	if why == "" {

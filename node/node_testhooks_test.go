@@ -30,6 +30,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/admitted"
@@ -442,7 +443,8 @@ func TestSettledStart(t *testing.T) {
 			dir := machines.Crafted(t, machines.Replace("platforms/boot/controllers/bmc/L1.yaml",
 				`source: host.power}`, "source: host.power}\n  - {at: \"/redfish/v1/Nowhere#/Reading\", source: host.power}"))
 			_, err := bootStart(t, dir, epoch)
-			if m, ok := errors.AsType[*ModelError](err); !ok || m.Step != stepDerive {
+			if m, ok := errors.AsType[*blueprint.ModelError](err); !ok ||
+				m.Step != "the tree's rows and hosts derive no start from the capture" {
 				t.Errorf("New = %v, want the model refused at its derive", err)
 			}
 		})
@@ -700,16 +702,16 @@ func TestPairCrashIsolation(t *testing.T) {
 	bmc0, near0, far0 := held()
 
 	armed.Store(true)
-	if got := r.fetch(t, "GET", nearPath); got.Status != 503 {
+	if got := r.Fetch(t, "GET", nearPath); got.Status != 503 {
 		t.Errorf("the request near panicked in = %d, want 503", got.Status)
 	}
 	if armed.Load() {
 		t.Fatal("near was never entered")
 	}
-	if got := r.fetch(t, "GET", nearPath); got.Status != 503 || !bytes.Equal(got.Body, notReadyFor(t, m, nearID)) {
+	if got := r.Fetch(t, "GET", nearPath); got.Status != 503 || !bytes.Equal(got.Body, notReadyFor(t, m, nearID)) {
 		t.Errorf("near once down = %d %.120s, want 503 in its own not-ready form", got.Status, got.Body)
 	}
-	far := r.fetch(t, "GET", farPath)
+	far := r.Fetch(t, "GET", farPath)
 	if far.Status != 200 {
 		t.Errorf("far while near is down = %d, want it answering", far.Status)
 	}
@@ -724,11 +726,11 @@ func TestPairCrashIsolation(t *testing.T) {
 	if code := adminReset(t, r.n, nearID); code != 204 {
 		t.Fatalf("reset of near = %d", code)
 	}
-	if got := r.fetch(t, "GET", nearPath); got.Status != 503 || !bytes.Equal(got.Body, notReadyFor(t, m, nearID)) {
+	if got := r.Fetch(t, "GET", nearPath); got.Status != 503 || !bytes.Equal(got.Body, notReadyFor(t, m, nearID)) {
 		t.Errorf("near while its revived controller boots = %d %.120s, want its not-ready form", got.Status, got.Body)
 	}
 	clk.Advance(bootOf(t, m, nearID))
-	if got := r.fetch(t, "GET", nearPath); got.Status != 200 {
+	if got := r.Fetch(t, "GET", nearPath); got.Status != 200 {
 		t.Errorf("near once booted = %d, want it relaying", got.Status)
 	}
 	bmc1, near1, far1 := held()

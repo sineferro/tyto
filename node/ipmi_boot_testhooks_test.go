@@ -19,18 +19,18 @@ func TestIPMIBootCrashed(t *testing.T) {
 	r := booting(t, splitForRedfish, expiring)
 	l := lanOf(t, r)
 	s := l.operates()
-	l.chassis("begin", s, 0, setBootOptions, progress, 1)
-	l.chassis("PXE once, with a CMOS clear", s, 0, setBootOptions, flags, onceUEFI, 0x80|toPXE, 0x40, 0, 0)
-	advanced(t, r.n, "20s")
+	l.chassis("begin", s, 0, setBootOptions, bootProgress, 1)
+	l.chassis("PXE once, with a CMOS clear", s, 0, setBootOptions, bootFlags, onceUEFI, 0x80|toPXE, 0x40, 0, 0)
+	clockAdvanced(t, r.n, "20s")
 	panicsOnce(t, 1, "redfish")
 	addr := r.n.RedfishAddr().String()
 	tried(t, addr, "/redfish/v1")
 	servingAgain(t, addr)
-	l.wantOption("after a crash", l.operates(), progress, 0)
-	advanced(t, r.n, "39s")
+	l.wantOption("after a crash", l.operates(), bootProgress, 0)
+	clockAdvanced(t, r.n, "39s")
 	l.wantFlags("before the end of its countdown", l.operates(), onceUEFI, 0x80|toPXE)
-	advanced(t, r.n, "1s")
-	l.wantFlags("at its end", l.operates(), spent, toPXE)
+	clockAdvanced(t, r.n, "1s")
+	l.wantFlags("at its end", l.operates(), bootSpent, toPXE)
 }
 
 // A crashed controller's countdown ends nothing that the one after it has.
@@ -43,7 +43,7 @@ func TestIPMIBootCrashedCountdown(t *testing.T) {
 	tried(t, addr, "/redfish/v1")
 	servingAgain(t, addr)
 	overrides(t, r, "Once", "Pxe", "UEFI")
-	advanced(t, r.n, "1m")
+	clockAdvanced(t, r.n, "1m")
 	wantOverride(t, r, "at the end of the first countdown", "Once Pxe UEFI")
 }
 
@@ -80,7 +80,7 @@ func TestIPMIBootSavedWhole(t *testing.T) {
 	<-ended
 	wantOverride(t, r, "once the snapshot is taken", "Disabled Pxe UEFI")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
-	advanced(t, r.n, "1m")
+	clockAdvanced(t, r.n, "1m")
 	wantOverride(t, r, "a minute after its restore", "Disabled Pxe UEFI")
 }
 
@@ -119,13 +119,13 @@ func TestIPMIBootStale(t *testing.T) {
 			ipmiSet(t, r.n, "stale", 204)
 			overrides(t, r, "Once", "Hdd", "UEFI")
 			wantOverride(t, r, "over a stale IPMI", redfish.as)
-			l.chassis("keep the flags", s, 0, setBootOptions, clearing, 8)
+			l.chassis("keep the flags", s, 0, setBootOptions, bootClearing, 8)
 			l.setsFlags("a menu once", s, onceUEFI, toBIOS)
 			l.wantFlags("stale", s, onceUEFI, toPXE)
-			l.wantOption("stale", s, clearing, 0)
+			l.wantOption("stale", s, bootClearing, 0)
 			ipmiSet(t, r.n, "up", 204)
 			l.wantFlags("up again", s, onceUEFI, toBIOS)
-			l.wantOption("up again", s, clearing, 8)
+			l.wantOption("up again", s, bootClearing, 8)
 
 			adminWant(t, r.n, 204, "POST", "/admin/v1/surface/set",
 				`{"controller":"bmc","surface":"redfish","state":"stale","for":"1h"}`)

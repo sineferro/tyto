@@ -35,7 +35,7 @@ import (
 func (r *replay) wantNone(t *testing.T, what string) {
 	t.Helper()
 	read := func(*wire.Response, io.Reader) error { return nil }
-	if got, _, err := r.client.Do(context.Background(), r.request("GET", theSystem, nil), read); err == nil {
+	if got, _, err := r.Client.Do(context.Background(), r.Request("GET", theSystem, nil), read); err == nil {
 		t.Errorf("%s: Redfish answers %d, want no answer", what, got.Status)
 	}
 }
@@ -88,8 +88,8 @@ func TestIPMIChassisControl(t *testing.T) {
 			s := l.as(replayAccount, proto.PrivilegeOperator)
 			done := since(r.n.model.m)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			l.unanswers("down", s, ipmitable.NetFnChassis, chassisControl, down)
-			booted(t, r.n)
+			l.unanswers("down", s, ipmitable.NetFnChassis, chassisControl, chassisDown)
+			bmcBooted(t, r.n)
 			if got := powerState(t, r); got != "On" || len(done()) != 0 {
 				t.Errorf("the system is %s and the machine did %+v, want it on and nothing", got, done())
 			}
@@ -104,11 +104,11 @@ func cyclesOff(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}", "ipmi: {control: {cycle: "+act+"}}")))
 		l := lanOf(t, r)
 		s := l.as(replayAccount, proto.PrivilegeOperator)
-		powered(t, r, "ForceOff")
-		advanced(t, r.n, "2s")
+		resetAs(t, r, "ForceOff")
+		clockAdvanced(t, r.n, "2s")
 		done := since(r.n.model.m)
-		l.chassis(act, s, 0xd5, chassisControl, cycle)
-		advanced(t, r.n, "30s")
+		l.chassis(act, s, 0xd5, chassisControl, chassisCycle)
+		clockAdvanced(t, r.n, "30s")
 		if got := powerState(t, r); got != "Off" || len(done()) != 0 {
 			t.Errorf("%s: the system is %s and the machine did %+v, want it off and nothing", act, got, done())
 		}
@@ -118,7 +118,7 @@ func cyclesOff(t *testing.T) {
 
 // managed is the surface machine with a manager that a client can reset.
 func managed() []machines.Change {
-	return append(switched("true"), machines.Replace(surfaceMachine, "{Name: Manager, ",
+	return append(ipmiSwitchable("true"), machines.Replace(surfaceMachine, "{Name: Manager, ",
 		"{Name: Manager, Actions: {\"#Manager.Reset\": {target: "+managerReset+", "+
 			"\"ResetType@Redfish.AllowableValues\": [GracefulRestart]}}, "),
 		machines.Replace(surfaceMachine, "      Name: System\n",
@@ -131,19 +131,19 @@ func controlsLocked(t *testing.T) {
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
-	l.chassis("down", s, 0, chassisControl, down)
-	advanced(t, r.n, "2s")
+	l.chassis("down", s, 0, chassisControl, chassisDown)
+	clockAdvanced(t, r.n, "2s")
 	if got := powerState(t, r); got != "Off" {
 		t.Errorf("after a power down over IPMI the system is %s", got)
 	}
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
 	if got := powerState(t, r); got != "On" {
 		t.Errorf("after a power on over Redfish the system is %s", got)
 	}
 	l.runs("Cold Reset", s, 0xd5, coldReset)
-	locked := r.fetch(t, "PATCH", theSystem, `{"AssetTag":"a"}`)
-	got := r.fetch(t, "POST", managerReset, `{"ResetType":"GracefulRestart"}`)
+	locked := r.Fetch(t, "PATCH", theSystem, `{"AssetTag":"a"}`)
+	got := r.Fetch(t, "POST", managerReset, `{"ResetType":"GracefulRestart"}`)
 	if got.Status != locked.Status || !bytes.Equal(got.Body, locked.Body) || got.Status/100 != 4 {
 		t.Errorf("a reset of the manager = %d %s, want the refusal of a lockdown, %d", got.Status, got.Body, locked.Status)
 	}
@@ -152,7 +152,7 @@ func controlsLocked(t *testing.T) {
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/unlock", `{"controller":"bmc"}`)
 	l.last("Cold Reset, unlocked", s, proto.NetFnApp, coldReset)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 }
 
 func controlsDo(t *testing.T) {
@@ -176,22 +176,22 @@ func controlsDo(t *testing.T) {
 				l := lanOf(t, r)
 				s := l.as(replayAccount, proto.PrivilegeOperator)
 				before, going, after := "On", "PoweringOff", "Off"
-				if n == up {
+				if n == chassisUp {
 					before, going, after = "Off", "PoweringOn", "On"
-					powered(t, r, "ForceOff")
-					advanced(t, r.n, "7s")
+					resetAs(t, r, "ForceOff")
+					clockAdvanced(t, r.n, "7s")
 				}
 				done := since(r.n.model.m)
 				resets, _ := r.n.model.m.View().Value(machine.Region("host", machine.Resets))
 				l.chassis("the control", s, 0, chassisControl, byte(n))
-				if n == diagnostic && want == nil || n == cycle || n == hardReset {
+				if n == chassisDiagnostic && want == nil || n == chassisCycle || n == chassisReset {
 					going, after = before, before
 				}
 				if want == power(machine.Shutdown) || want == power(machine.Restart) {
 					if got := powerState(t, r); got != before {
 						t.Errorf("as the OS is asked the system is %s", got)
 					}
-					advanced(t, r.n, "1s")
+					clockAdvanced(t, r.n, "1s")
 				}
 				if want == power(machine.Restart) {
 					going, after = before, before
@@ -199,16 +199,16 @@ func controlsDo(t *testing.T) {
 				if got := powerState(t, r); got != going {
 					t.Errorf("at once the system is %s, want %s", got, going)
 				}
-				advanced(t, r.n, "6s")
+				clockAdvanced(t, r.n, "6s")
 				if got := powerState(t, r); got != going {
 					t.Errorf("a second before its time the system is %s, want %s", got, going)
 				}
-				advanced(t, r.n, "1s")
+				clockAdvanced(t, r.n, "1s")
 				if got := powerState(t, r); got != after {
 					t.Errorf("after its time the system is %s, want %s", got, after)
 				}
 				if got := l.chassis("the last power event", s, 0, chassisStatus); (got[1] == 0x10) !=
-					(n == up || want == reset(machine.DCCycle)) {
+					(n == chassisUp || want == reset(machine.DCCycle)) {
 					t.Errorf("the last power event is %02x", got[1])
 				}
 				// Which changes nothing until the OS acts.
@@ -217,7 +217,7 @@ func controlsDo(t *testing.T) {
 					t.Errorf("the machine did %+v, want %+v", acts, want)
 				}
 				now, _ := r.n.model.m.View().Value(machine.Region("host", machine.Resets))
-				if reset := now != resets; reset != (want != nil && n != up) {
+				if reset := now != resets; reset != (want != nil && n != chassisUp) {
 					t.Errorf("the host was reset: %v", reset)
 				}
 			})
@@ -240,12 +240,12 @@ func controlsRefused(t *testing.T) {
 			machines.Replace(surfaceHardware, "{feed-a: []}", "{feed-a: [psu1]}")},
 			func(t *testing.T, r *replay) {
 				operated(t, r.n, "condition", `{"component":"psu1","health":"critical"}`)
-			}, down},
-		{"a transition under way", nil, func(t *testing.T, r *replay) { powered(t, r, "ForceOff") }, up},
+			}, chassisDown},
+		{"a transition under way", nil, func(t *testing.T, r *replay) { resetAs(t, r, "ForceOff") }, chassisUp},
 		{"a cycle of a host that is off", nil, func(t *testing.T, r *replay) {
-			powered(t, r, "ForceOff")
-			advanced(t, r.n, "2s")
-		}, cycle},
+			resetAs(t, r, "ForceOff")
+			clockAdvanced(t, r.n, "2s")
+		}, chassisCycle},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -264,7 +264,7 @@ func controlsRefused(t *testing.T) {
 }
 
 func TestIPMIColdReset(t *testing.T) {
-	cfg := levelRig(t, "surface", ipmiLifed)
+	cfg := levelRig(t, "surface", ipmiWithLife)
 	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
 	t.Run("T-IPMI-012", func(t *testing.T) {
 		r := modelServed(t, cfg)
@@ -291,7 +291,7 @@ func TestIPMIColdReset(t *testing.T) {
 			if got := r.n.surfaceNow().Status().State; got != surf.Up {
 				t.Errorf("after the boot Redfish is %s, want it up", got)
 			}
-			if got := tokened(t, r.n, token); got != 401 {
+			if got := tokenStatus(t, r.n, token); got != 401 {
 				t.Errorf("after the boot the Redfish session reads with %d, want 401", got)
 			}
 			l.ended("after the boot", s)
@@ -303,7 +303,7 @@ func TestIPMIColdReset(t *testing.T) {
 		}
 	})
 	t.Run("a platform's Redfish sessions that a reset keeps outlast it, but not out of a stuck service", func(t *testing.T) {
-		keeps := levelRig(t, "surface", ipmiLifed,
+		keeps := levelRig(t, "surface", ipmiWithLife,
 			machines.Replace(surfaceSet, "  surface-life:", "  reset-keeps-sessions: {}\n  surface-life:"))
 		keeps.Accounts = append(keeps.Accounts, nodeAdmin)
 		r := modelServed(t, keeps)
@@ -315,8 +315,8 @@ func TestIPMIColdReset(t *testing.T) {
 				wantSet(t, r.n, "stuck", "")
 			}
 			l.last("Cold Reset", s, proto.NetFnApp, coldReset)
-			booted(t, r.n)
-			if got := tokened(t, r.n, token); got != want {
+			bmcBooted(t, r.n)
+			if got := tokenStatus(t, r.n, token); got != want {
 				t.Errorf("the Redfish session reads with %d, want %d", got, want)
 			}
 			l.ended("after the reset", s)
@@ -330,7 +330,7 @@ func TestIPMIColdReset(t *testing.T) {
 		s := l.as(replayAccount, proto.PrivilegeAdministrator)
 		l.last("Warm Reset", s, proto.NetFnApp, warmReset)
 		l.wantSilent("as the controller boots", s)
-		booted(t, r.n)
+		bmcBooted(t, r.n)
 		l.works("after the boot", l.in(replayAccount))
 
 		l = lanOf(t, modelServed(t, levelRig(t, "surface")))
@@ -344,7 +344,7 @@ func TestIPMIColdReset(t *testing.T) {
 		r := modelServed(t, rig)
 		l := lanOf(t, r)
 		s := l.as(replayAccount, proto.PrivilegeAdministrator)
-		advanced(t, r.n, "1m")
+		clockAdvanced(t, r.n, "1m")
 		before := hostState(r)
 		l.last("Cold Reset", s, proto.NetFnApp, coldReset)
 		if after := hostState(r); !maps.Equal(before, after) {
@@ -352,10 +352,10 @@ func TestIPMIColdReset(t *testing.T) {
 		}
 		// Beside it a node whose controller is never reset, whose signals tell what the host's are to be.
 		beside := modelServed(t, rig)
-		advanced(t, beside.n, "1m")
+		clockAdvanced(t, beside.n, "1m")
 		for range int(r.n.model.bootTime("bmc")/time.Second) + 1 {
-			advanced(t, r.n, "1s")
-			advanced(t, beside.n, "1s")
+			clockAdvanced(t, r.n, "1s")
+			clockAdvanced(t, beside.n, "1s")
 			if a, b := hostState(r), hostState(beside); !maps.Equal(a, b) {
 				t.Fatalf("as the controller boots the machine is\n%v\nwant\n%v", a, b)
 			}
@@ -374,15 +374,15 @@ func TestIPMIStuckReset(t *testing.T) {
 	reset := func(t *testing.T, r *replay) {
 		t.Helper()
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-		booted(t, r.n)
+		bmcBooted(t, r.n)
 	}
 	acCycle := func(t *testing.T, r *replay) {
 		t.Helper()
 		operated(t, r.n, "ac-cycle", `{"computer":"host"}`)
-		booted(t, r.n)
+		bmcBooted(t, r.n)
 	}
 	const graceful = `{"ResetType":"GracefulRestart"}`
-	managed := append(managed(), ipmiLifed)
+	managed := append(managed(), ipmiWithLife)
 	laddered := func(t *testing.T, scope, clears string) (*replay, *lan, *ipmiclient.Session, *tls.Conn) {
 		t.Helper()
 		r := modelServed(t, levelRig(t, "surface", append(slices.Clone(managed),
@@ -403,10 +403,10 @@ func TestIPMIStuckReset(t *testing.T) {
 		t.Helper()
 		l.unanswers("Cold Reset", s, proto.NetFnApp, coldReset)
 		testkit.Must(t, c.SetDeadline(time.Now().Add(nodetest.Failsafe)))
-		testkit.Must(t, wire.WriteRequestHead(c, r.request("POST", managerReset, r.extra, graceful)))
+		testkit.Must(t, wire.WriteRequestHead(c, r.Request("POST", managerReset, r.Extra, graceful)))
 		_, err := io.WriteString(c, graceful)
 		testkit.Must(t, err)
-		advanced(t, r.n, "1h")
+		clockAdvanced(t, r.n, "1h")
 		if got := r.n.surfaceNow().Status().State; got != surf.Stuck || r.n.current().Down() {
 			t.Errorf("Redfish is %s, and the controller down: %v; want it stuck, and not reset", got, r.n.current().Down())
 		}
@@ -424,10 +424,10 @@ func TestIPMIStuckReset(t *testing.T) {
 		s := l.in(replayAccount)
 		l.works("after it", s)
 		// Which the Redfish reset does that had no answer.
-		if got := r.fetch(t, "POST", managerReset, graceful); got.Status/100 != 2 || !r.n.current().Down() {
+		if got := r.Fetch(t, "POST", managerReset, graceful); got.Status/100 != 2 || !r.n.current().Down() {
 			t.Errorf("a reset of the manager = %d, and the controller down: %v", got.Status, r.n.current().Down())
 		}
-		booted(t, r.n)
+		bmcBooted(t, r.n)
 		l.ended("after a reset of the manager", s)
 	}
 	t.Run("T-IPMI-013", func(t *testing.T) {
@@ -466,7 +466,7 @@ func TestIPMIStuckReset(t *testing.T) {
 			r, l, s, _ := laddered(t, "surface", "ac-cycle")
 			l.works("with Redfish stuck", s)
 			l.last("Cold Reset", s, proto.NetFnApp, coldReset)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 			works(t, r, l)
 		})
 	})
@@ -477,9 +477,9 @@ func TestIPMIControlACCycle(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}", "ipmi: {control: {cycle: ac-cycle}}")))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
-	l.last("cycle", s, ipmitable.NetFnChassis, chassisControl, cycle)
+	l.last("cycle", s, ipmitable.NetFnChassis, chassisControl, chassisCycle)
 	l.wantSilent("as the controller boots", s)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	l.ended("after the cycle", s)
 	l.wantChassis("after the cycle", l.in(replayAccount), 0x61, 1, 0x40, 0)
 }
@@ -492,10 +492,10 @@ func TestIPMIChassisStale(t *testing.T) {
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	ipmiSet(t, r.n, "stale", 204)
-	l.chassis("down", s, 0, chassisControl, down)
+	l.chassis("down", s, 0, chassisControl, chassisDown)
 	l.chassis("identify", s, 0, chassisIdentify, 0, 1)
 	operated(t, r.n, "firmware", `{"component":"bmc","firmware":"image","slot":"active","version":"7.8"}`)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	if got := powerState(t, r); got != "Off" {
 		t.Errorf("the system that a stale IPMI put off is %s", got)
 	}
@@ -510,7 +510,7 @@ func TestIPMIChassisStale(t *testing.T) {
 	}
 	ipmiSet(t, r.n, "stale", 204)
 	l.last("Cold Reset", s, proto.NetFnApp, coldReset)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	wantIPMI(t, r.n, "after the reset", "up", "", 0)
 }
 
@@ -520,14 +520,14 @@ func TestIPMIChassisFaults(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface"))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
-	armed(t, r.n, `{"kind":"ipmi-code","netFn":0,"command":2,"code":195,"count":1}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-code","netFn":0,"command":2,"code":195,"count":1}`)
 	l.wantChassis("a command that the fault does not name", s, 0x61, 0, 0x40, 0)
-	l.chassis("under the fault", s, 0xc3, chassisControl, down)
+	l.chassis("under the fault", s, 0xc3, chassisControl, chassisDown)
 	if got := powerState(t, r); got != "On" {
 		t.Errorf("a control that a fault took is done: the system is %s", got)
 	}
-	cleared(t, r.n)
-	armed(t, r.n, `{"kind":"ipmi-drop","netFn":6,"command":2,"count":1}`)
+	faultsCleared(t, r.n)
+	faultArmed(t, r.n, `{"kind":"ipmi-drop","netFn":6,"command":2,"count":1}`)
 	if _, err := s.Command(l.ctx, ipmitable.NetFnChassis, chassisStatus); err != nil {
 		t.Errorf("a command of another function: %v", err)
 	}
@@ -550,21 +550,21 @@ func TestIPMIChassisFaults(t *testing.T) {
 		t.Error("a Cold Reset whose answer is lost resets nothing")
 	}
 	onCrashPoint(nil)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	l.ended("after the reset", s)
 	l.in(replayAccount)
-	cleared(t, r.n)
+	faultsCleared(t, r.n)
 
 	// One that a fault delays comes once its wait is over, and is answered.
 	c := patientOf(t, r)
 	testkit.Must(t, nodetest.Within(t, c.asks(l, sessionLevel, 4)))
-	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":2,"delay":"3s","count":1}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":2,"delay":"3s","count":1}`)
 	done := c.asks(l, coldReset)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	if len(done) != 0 || r.n.current().Down() {
 		t.Error("a Cold Reset that a fault delays is done before its time")
 	}
-	advanced(t, r.n, "1s")
+	clockAdvanced(t, r.n, "1s")
 	if err := nodetest.Within(t, done); err != nil || !r.n.current().Down() {
 		t.Errorf("at its time a Cold Reset ends with %v, and the controller down: %v", err, r.n.current().Down())
 	}
@@ -611,11 +611,11 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 			"    lock: ["+lock+"]\n    phases: {verify: {for: 10s}, apply: {for: 90s}}\n"))
 	l := lanOf(t, r)
 	image := "tyto-synthetic-image-A"
-	req := r.request("POST", "/redfish/v1/UpdateService/update", r.extra)
+	req := r.Request("POST", "/redfish/v1/UpdateService/update", r.Extra)
 	req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 		wire.Header{Name: "Content-Length", Value: "22"})
 	req.Body = strings.NewReader(image)
-	if got := r.send(t, req); got.Status != 202 {
+	if got := r.Send(t, req); got.Status != 202 {
 		t.Fatalf("the update = %d %s", got.Status, got.Body)
 	}
 	runs := func(phase string) {
@@ -629,13 +629,13 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	runs(update.PhaseApply)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
-	l.chassis("boot flags", s, writes, setBootOptions, flags, onceUEFI, toPXE, 0, 0, 0)
+	l.chassis("boot flags", s, writes, setBootOptions, bootFlags, onceUEFI, toPXE, 0, 0, 0)
 	l.sets("LAN parameters being set", s, writes, 0, 1)
 	l.answers("an OEM command that writes", s, writes, countedOEM, 1, 'b')
 	l.adds("a record", s, writes, "eeee02aaaaaaaa20000412406f01ffff")
 	l.setsTime("a time", s, writes, epoch)
 	l.clears("a clear", s, writes, l.reserves(s))
-	l.chassis("a control", s, writes, chassisControl, down)
+	l.chassis("a control", s, writes, chassisControl, chassisDown)
 	want := []byte{0x61, 0, 0x60, 0}
 	if writes != 0 {
 		want[2] = 0x40
@@ -659,7 +659,7 @@ func TestIPMIIdentifyLost(t *testing.T) {
 		for _, c := range []struct {
 			changes []machines.Change
 			kept    byte
-		}{{indicated(true), 0x60}, {indicated(false), 0x40}} {
+		}{{identifiable(true), 0x60}, {identifiable(false), 0x40}} {
 			r := modelServed(t, levelRig(t, "surface", c.changes...))
 			l := lanOf(t, r)
 			for _, set := range []struct {
@@ -667,7 +667,7 @@ func TestIPMIIdentifyLost(t *testing.T) {
 				want byte
 			}{{[]byte{200}, 0x40}, {[]byte{0, 1}, c.kept}} {
 				s := l.as(replayAccount, proto.PrivilegeOperator)
-				l.chassis("cycle", s, 0, chassisControl, cycle)
+				l.chassis("cycle", s, 0, chassisControl, chassisCycle)
 				l.chassis("set", s, 0, chassisIdentify, set.data...)
 				panicsOnce(t, 1, "redfish")
 				addr := r.n.RedfishAddr().String()

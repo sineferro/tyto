@@ -13,9 +13,10 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/framing"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/ipmi"
 	surf "github.com/sineferro/tyto/view/life"
@@ -48,10 +49,10 @@ type ipmiLife struct {
 	lost    uint64    // the characters of it that the engine had lost
 }
 
-// ipmiOf is the IPMI that l serves of mo, its family's profile p and its records sdr, or nil for a level that serves none. Its
-// engine draws from seed, which is the life's own.
-func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredRecord, seed []byte,
-	clk clock.Clock) (*ipmiLife, error) {
+// ipmiOf is the IPMI that l serves of mo, as made has it, or nil for a level that serves none. Its engine draws from seed, which
+// is the life's own, and it goes stale with what freeze gives.
+func (n *Node) ipmiOf(l *life, mo *model, made *blueprint.Composition, seed []byte, clk clock.Clock,
+	freeze func() *controller.Frozen) (*ipmiLife, error) {
 	set := mo.ipmi()
 	if set == nil {
 		return nil, nil
@@ -62,22 +63,19 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil {
 		surface, v.stated = *sl.IPMI, true
 	}
-	revision := revisionsOf(p)
+	revision := made.Revision
 	v.surface = surf.New(clk, surface, func() any {
-		return frozenTable(liveTable{l.ctl.IPMITable(context.Background(), nil), revision}, set.SEL != nil, v.console)
+		return staleIPMI{freeze(), v.console.frozen()}
 	}, nil)
-	cfg := ipmiConfig(p, *set)
+	cfg := made.IPMI
 	v.serves(&cfg, set, n.IPMIAddr)
-	for _, r := range sdr {
-		cfg.Records = append(cfg.Records, r.Stored)
-	}
-	cfg.Seed, cfg.Handlers = seedOf(seed, "ipmi"), ipmiHandlers()
+	cfg.Seed, cfg.Handlers = framing.Seed(seed, "ipmi"), ipmiHandlers()
 	cfg.Table = func(may func() error) ipmi.Table {
-		live := liveTable{l.ctl.IPMITable(v.serving, may), revision}
+		t := ipmiTable{IPMITable: l.ctl.IPMITable(v.serving, may), revision: revision}
 		if kept, stale := v.surface.Copy(); stale {
-			return staleTable{live, kept.(*tableCopy)}
+			t.IPMITable, t.stale = t.Stale(kept.(staleIPMI).Frozen), true
 		}
-		return live
+		return t
 	}
 	cfg.Came = func(c ipmi.Command, inSession bool) (f ipmi.Fault, served bool) {
 		if !answering(v.surface.Request(v.restarts).State) {
@@ -108,7 +106,7 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 	}
 	var err error
 	if v.engine, err = ipmi.New(cfg, ipmiAccounts{n}, clk); err != nil {
-		return nil, modelRefused(stepIPMI, err)
+		return nil, blueprint.RefuseIPMI(err)
 	}
 	return v, nil
 }

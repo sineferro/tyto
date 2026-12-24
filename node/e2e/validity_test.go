@@ -103,7 +103,7 @@ func TestModelValidity(t *testing.T) {
 			if err := json.Unmarshal(header, &v); err != nil {
 				t.Fatal(err)
 			}
-			res, err := cfg.resolved(t)
+			res, err := cfg.Resolved(t)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +233,7 @@ func TestValidity(t *testing.T) {
 		}
 		m := machines.Named(t, "levels")
 		cfg.Capture = importedAs(t, m.Crawl(t, fixtures.CrawlDir), m.Machine.Family, cfg.Profiles)
-		res, err := cfg.resolved(t)
+		res, err := cfg.Resolved(t)
 		testkit.Must(t, err)
 		block = statusBlock(t, serving(t, cfg))
 		unknown := res.Report().Unknown
@@ -272,9 +272,9 @@ func TestValidity(t *testing.T) {
 func TestQueriesInValidity(t *testing.T) {
 	t.Parallel()
 	r := replaying(t, qryRaw(t), qryServed(t))
-	id := relayedBy(r.profile)
-	queries := profile.Profile{Queries: r.profile.Queries,
-		Relays: map[string]profile.Relay{id: {Queries: relayOf(r.profile).Queries}}}
+	id := relayedBy(r.Profile)
+	queries := profile.Profile{Queries: r.Profile.Queries,
+		Relays: map[string]profile.Relay{id: {Queries: relayOf(r.Profile).Queries}}}
 	rows := queries.Sourced(profile.Scope{Relays: []string{id}})
 	if len(rows) == 0 {
 		t.Fatal("the shipped reference level lists no query rule as uncaptured")

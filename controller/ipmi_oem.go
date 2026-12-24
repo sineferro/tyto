@@ -171,54 +171,45 @@ func literalAs(held json.RawMessage, text string) json.RawMessage {
 	return b
 }
 
-// OEMAnswer is what a command answers now, with zeros for what its sources have no value for.
-func (i IPMITable) OEMAnswer(row int) []byte { return i.s.oemAnswers(i.s.ipmi.oem[row : row+1])[0] }
-
-// OEMAnswers are those of every command, at one instant.
-func (i IPMITable) OEMAnswers() [][]byte { return i.s.oemAnswers(i.s.ipmi.oem) }
-
-func (s *Sim) oemAnswers(commands []OEMCommand) [][]byte {
-	snap := s.m.View()
+// OEMAnswer is what a command answers, with zeros for what its sources have no value for.
+func (i IPMITable) OEMAnswer(row int) (out []byte) {
+	s, view, fields := i.s, i.view(), i.s.ipmi.oem[row].Answer
 	var places []Place
-	for _, c := range commands {
-		for _, f := range c.Answer {
-			if f.Place != (Place{}) {
-				places = append(places, f.Place)
-			}
+	for _, f := range fields {
+		if f.Place != (Place{}) {
+			places = append(places, f.Place)
 		}
 	}
-	values, out := s.valuesAt(places, snap), make([][]byte, len(commands))
-	for n, c := range commands {
-		for _, f := range c.Answer {
-			if f.Data != nil {
-				out[n] = append(out[n], f.Data...)
-				continue
-			}
-			field := make([]byte, f.Form.Size())
-			if text, ok := s.oemText(f, values, snap); ok {
-				if b, ok := OEMBytes(f.Form, text, s.ipmi.revision); ok {
-					field = b
-				}
-			}
-			out[n] = append(out[n], field...)
+	values := s.valuesAt(places, view)
+	for _, f := range fields {
+		if f.Data != nil {
+			out = append(out, f.Data...)
+			continue
 		}
+		field := make([]byte, f.Form.Size())
+		if text, ok := s.oemText(f, values, view); ok {
+			if b, ok := OEMBytes(f.Form, text, s.ipmi.revision); ok {
+				field = b
+			}
+		}
+		out = append(out, field...)
 	}
 	return out
 }
 
 // oemText is what the source of f has, of the values at places and of the machine.
-func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, snap machine.Instant) (string, bool) {
+func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, view View) (string, bool) {
 	switch {
 	case f.Part != "":
-		if goneIn(f.Part, snap) {
+		if goneIn(f.Part, view.Machine) {
 			return PartAbsent, true
 		}
 		return PartPresent, true
 	case f.Key == "":
 		return scalar(values[f.Place])
 	}
-	v, ok := snap.Value(f.Key)
-	return f.Text(s.ownText(f.Key, v.Text, snap)), ok && v.Validity == machine.Valid
+	v, ok := view.Machine.Value(f.Key)
+	return f.Text(s.ownText(f.Key, v.Text, view)), ok && v.Validity == machine.Valid
 }
 
 // RunOEM does what a command does: an act as Control does one, refused with ipmitable.ErrGuard while the host is in the other

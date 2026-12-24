@@ -22,9 +22,8 @@ import (
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/board"
 )
-
-const countedEmulation = "platforms/counted/emulation/bmc.yaml"
 
 // partsRig is the counted machine with an emulation file for its BMC that puts a sensor of a card's temperature, an EEPROM of
 // the BMC's FRU device and a register file of a card's presence and the host's power on its buses; of the test roost with
@@ -45,45 +44,7 @@ func partsRig(t *testing.T, size string, changes ...machines.Change) (*emuNode, 
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, _ := emuUp(t, cfg, p)
-	return e, e.n.bmc.(*emulatedBMC).c
-}
-
-// settles waits until what part answers is what want says of it, looking again each time the parts are set.
-func settles(t *testing.T, what string, want func() bool) {
-	t.Helper()
-	failed := time.After(failsafe)
-	for {
-		_, again := partsFedNow()
-		if want() {
-			return
-		}
-		select {
-		case <-again:
-		case <-failed:
-			t.Fatalf("%s never came", what)
-		}
-	}
-}
-
-// fedAfter has the machine of e carry out act and waits until the parts are set to the machine as it was after it.
-func fedAfter(t *testing.T, e *emuNode, act machine.Act) {
-	t.Helper()
-	_, again := partsFedNow()
-	m := e.n.Machine()
-	m.Do(machine.Command{From: byOperator(), Act: act})
-	after := m.View().Seq()
-	failed := time.After(failsafe)
-	for {
-		select {
-		case <-again:
-		case <-failed:
-			t.Fatal("the parts were never set to the machine after the act")
-		}
-		var seq uint64
-		if seq, again = partsFedNow(); seq >= after {
-			return
-		}
-	}
+	return e, e.n.bmc.(*emulatedBMC).Emulator()
 }
 
 // warmth is a batch of the machine that leaves the FRU device as it was: the card's temperature, at c.
@@ -105,8 +66,6 @@ func readOf(d i2c.Device, pointer []byte, n int) []byte {
 	return out
 }
 
-func byOperator() machine.Source { return machine.Source{Kind: machine.Operator} }
-
 // hostOff turns the host off and lets the machine take as long as that does.
 func hostOff(t *testing.T, e *emuNode) {
 	t.Helper()
@@ -122,9 +81,9 @@ func TestEmulatedParts(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
 		sensor := c.Parts()[0]
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.SetSignal{Quantity: "card1.temp0", Text: "55.5"}})
-		settles(t, "55.5 C", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x37\x80" })
+		partsSettle(t, "55.5 C", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x37\x80" })
 		hostOff(t, e)
-		settles(t, "a sensor that does not answer", func() bool { return readOf(sensor, []byte{0}, 2) == nil })
+		partsSettle(t, "a sensor that does not answer", func() bool { return readOf(sensor, []byte{0}, 2) == nil })
 	})
 	t.Run("the EEPROM holds the FRU device, as the controller's IPMI serves it, and follows it", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
@@ -134,25 +93,27 @@ func TestEmulatedParts(t *testing.T) {
 			want := fruNow()
 			return want != nil && string(readOf(eeprom, []byte{0, 0}, len(want))) == string(want)
 		}
-		settles(t, "the FRU device", holds)
+		partsSettle(t, "the FRU device", holds)
 		before := fruNow()
 		hostOff(t, e)
-		settles(t, "the FRU device of a host that is off", func() bool { return string(fruNow()) != string(before) && holds() })
+		partsSettle(t, "the FRU device of a host that is off", func() bool {
+			return string(fruNow()) != string(before) && holds()
+		})
 	})
 	t.Run("a register file reads a card's presence and the host's power", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
 		cpld := c.Parts()[2]
 		reads := func() string { return string(readOf(cpld, []byte{0}, 2)) }
-		settles(t, "a card that is there, and a host that is on", func() bool { return reads() == "\x01\x01" })
+		partsSettle(t, "a card that is there, and a host that is on", func() bool { return reads() == "\x01\x01" })
 		hostOff(t, e)
-		settles(t, "a host that is off", func() bool { return reads() == "\x01\x00" })
+		partsSettle(t, "a host that is off", func() bool { return reads() == "\x01\x00" })
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
-		settles(t, "a card that is gone", func() bool { return reads() == "\x00\x00" })
+		partsSettle(t, "a card that is gone", func() bool { return reads() == "\x00\x00" })
 	})
 	t.Run("the EEPROM keeps what the firmware wrote across a batch that leaves the FRU device as it was", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
 		eeprom := c.Parts()[1]
-		settles(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
+		partsSettle(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
 		if !eeprom.Start(false) || !eeprom.Write(0x0f) || !eeprom.Write(0xf0) || !eeprom.Write(0x5a) {
 			t.Fatal("the EEPROM refused the firmware's write")
 		}
@@ -185,17 +146,17 @@ func TestEmulatedParts(t *testing.T) {
 		e, c := partsRig(t, "256", filled...)
 		eeprom := c.Parts()[1]
 		log := e.n.cfg.Log.(*guardedBuffer)
-		settles(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0}, 1) != nil })
+		partsSettle(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0}, 1) != nil })
 		hostOff(t, e)
 		awaitLog(t, log, "cannot hold")
-		settles(t, "the EEPROM left out", func() bool { return readOf(eeprom, []byte{0}, 1) == nil })
+		partsSettle(t, "the EEPROM left out", func() bool { return readOf(eeprom, []byte{0}, 1) == nil })
 	})
 	t.Run("across a level move the parts follow the machine the node runs at the new level", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB", countedApart()...)
 		sensor := c.Parts()[0]
 		testkit.Must(t, e.n.level("b2"))
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: warmth("66")})
-		settles(t, "66 C at the new level", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x42\x00" })
+		partsSettle(t, "66 C at the new level", func() bool { return string(readOf(sensor, []byte{0}, 2)) == "\x42\x00" })
 	})
 	t.Run("an EEPROM at a level whose set serves none of its FRU device is not there, said once, and back where it is",
 		func(t *testing.T) {
@@ -204,7 +165,7 @@ func TestEmulatedParts(t *testing.T) {
 			e, c := partsRig(t, "4KiB", append(countedApart(), unserved)...)
 			eeprom := c.Parts()[1]
 			log := e.n.cfg.Log.(*guardedBuffer)
-			settles(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
+			partsSettle(t, "the FRU device", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
 			testkit.Must(t, e.n.level("b2"))
 			awaitLog(t, log, "not served at this level")
 			fedAfter(t, e, warmth("44"))
@@ -216,58 +177,10 @@ func TestEmulatedParts(t *testing.T) {
 				t.Errorf("the log says %d times that the device is not served, want once", n)
 			}
 			testkit.Must(t, e.n.level("b1"))
-			settles(t, "the FRU device back at the first level", func() bool { return readOf(eeprom, []byte{0, 0}, 1) != nil })
+			partsSettle(t, "the FRU device back at the first level", func() bool {
+				return readOf(eeprom, []byte{0, 0}, 1) != nil
+			})
 		})
-}
-
-func TestVersionNumber(t *testing.T) {
-	for _, c := range []struct {
-		version string
-		field   int
-		want    byte
-	}{{"1.2.3", 0, 1}, {"1.2.3", 2, 3}, {"1.2", 2, 0}, {"v1.2", 0, 0}, {"2.10-rc1", 1, 10}, {"256.1", 0, 0}, {"255.1", 0, 255},
-		{"", 0, 0}, {"1..3", 1, 0}, {"0x10", 0, 0}} {
-		if got := versionNumber(c.version, c.field); got != c.want {
-			t.Errorf("versionNumber(%q, %d) = %d, want %d", c.version, c.field, got, c.want)
-		}
-	}
-}
-
-type fakeView map[machine.Key]machine.Value
-
-func (fakeView) Now() time.Time { return time.Time{} }
-func (fakeView) Seq() uint64    { return 0 }
-func (v fakeView) Value(k machine.Key) (machine.Value, bool) {
-	x, ok := v[k]
-	return x, ok
-}
-
-func TestRegisterOf(t *testing.T) {
-	valid := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
-	version := platform.RecipeRegister{Reads: platform.ReadsVersion, Of: "bmc", Firmware: "image", Field: 1}
-	for _, c := range []struct {
-		name string
-		reg  platform.RecipeRegister
-		view fakeView
-		want byte
-	}{
-		{"a version is the active slot's", version, fakeView{machine.Slot("bmc", "image", machine.Active): valid("1.7.3")}, 7},
-		{"a version of another slot is not", version, fakeView{machine.Slot("bmc", "image", machine.Pending): valid("1.7.3")}, 0},
-		{"a version that cannot be read is 0", version, fakeView{machine.Slot("bmc", "image", machine.Active): {
-			Text: "1.7.3", Validity: machine.Unpowered}}, 0},
-		{"presence of a dark part is 0", platform.RecipeRegister{Reads: platform.ReadsPresence, Of: "card1"},
-			fakeView{machine.Faulted("card1", machine.FaultDark): valid("")}, 0},
-		{"presence of a part nothing is said of is 1", platform.RecipeRegister{Reads: platform.ReadsPresence, Of: "card1"},
-			fakeView{}, 1},
-		{"power of a part that is turning off is 1", platform.RecipeRegister{Reads: platform.ReadsPower, Of: "host"},
-			fakeView{machine.Region("host", machine.PowerRegion): valid(machine.PoweringOff)}, 1},
-		{"power of a part that is off is 0", platform.RecipeRegister{Reads: platform.ReadsPower, Of: "host"},
-			fakeView{machine.Region("host", machine.PowerRegion): valid("off")}, 0},
-	} {
-		if got := registerOf(c.reg, c.view); got != c.want {
-			t.Errorf("%s: read %d, want %d", c.name, got, c.want)
-		}
-	}
 }
 
 func TestEmulatedClockChip(t *testing.T) {
@@ -282,7 +195,7 @@ func TestEmulatedClockChip(t *testing.T) {
 		cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 		cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 		e, f := emuUp(t, cfg, p)
-		chip := e.n.bmc.(*emulatedBMC).c.Parts()[0]
+		chip := e.n.bmc.(*emulatedBMC).Emulator().Parts()[0]
 		// shows is the chip's seconds, minutes, hours, day, month and year against what they are to be.
 		shows := func(when string, want time.Time) {
 			t.Helper()
@@ -307,13 +220,13 @@ func TestEmulatedClockChip(t *testing.T) {
 			chip.(*i2c.Clock).Stop()
 		}
 		by := set.Sub(e.n.clk.Now()).Round(time.Second)
-		if got := e.n.bmc.(*emulatedBMC).date(); !got.Equal(set) {
+		if got := e.n.bmc.(*emulatedBMC).Date(); !got.Equal(set) {
 			t.Fatalf("the controller's time is %v, want %v", got, set)
 		}
 		e.clk.Advance(time.Minute)
 		shows("a minute after the set", e.n.clk.Now().Add(by))
 		operated(t, e.n, "ac-loss", feedA)
-		gone(t, f)
+		processGone(t, f)
 		e.clk.Advance(time.Minute)
 		operated(t, e.n, "ac-restore", feedA)
 		e.run(t)
@@ -344,7 +257,7 @@ func pmbusRig(t *testing.T) (*emuNode, i2c.Device) {
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, _ := emuUp(t, cfg, p)
-	return e, e.n.bmc.(*emulatedBMC).c.Parts()[0]
+	return e, e.n.bmc.(*emulatedBMC).Emulator().Parts()[0]
 }
 
 // word reads a register of two bytes, and false where the part refused its address or the command.
@@ -361,12 +274,22 @@ func word(d i2c.Device, cmd byte) (uint16, bool) {
 	return v, ok
 }
 
+// darkCard is a view of the machine in which the card is dark.
+type darkCard struct{ machine.Instant }
+
+func (v darkCard) Value(k machine.Key) (machine.Value, bool) {
+	if k == machine.Faulted("card1", machine.FaultDark) {
+		return machine.Value{Validity: machine.Valid}, true
+	}
+	return v.Instant.Value(k)
+}
+
 func TestEmulatedPowerParts(t *testing.T) {
 	t.Run("T-EMUC-121", func(t *testing.T) {
 		e, part := pmbusRig(t)
 		shows := func(what string, cmd byte, want uint16) {
 			t.Helper()
-			settles(t, what, func() bool { v, ok := word(part, cmd); return ok && v == want })
+			partsSettle(t, what, func() bool { v, ok := word(part, cmd); return ok && v == want })
 		}
 		set := func(q, v string) {
 			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.SetSignal{Quantity: q, Text: v}})
@@ -382,9 +305,9 @@ func TestEmulatedPowerParts(t *testing.T) {
 		}
 		shows("a status with power on", 0x79, 0)
 		set("card1.temp0", "170")
-		settles(t, "a temperature past the default limits", func() bool { v, ok := word(part, 0x79); return ok && v == 4 })
+		partsSettle(t, "a temperature past the default limits", func() bool { v, ok := word(part, 0x79); return ok && v == 4 })
 		hostOff(t, e)
-		settles(t, "OFF and POWER_GOOD# of a card with no power", func() bool {
+		partsSettle(t, "OFF and POWER_GOOD# of a card with no power", func() bool {
 			v, ok := word(part, 0x79)
 			return ok && v&(1<<11|1<<6) == 1<<11|1<<6
 		})
@@ -392,12 +315,14 @@ func TestEmulatedPowerParts(t *testing.T) {
 			t.Error("a reading of a part with no power was answered")
 		}
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
-		settles(t, "a part that refuses its address once its card is gone", func() bool { _, ok := word(part, 0x79); return !ok })
+		partsSettle(t, "a part that refuses its address once its card is gone", func() bool {
+			_, ok := word(part, 0x79)
+			return !ok
+		})
 		e.n.Machine().Do(machine.Command{From: byOperator(),
 			Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent, Clear: true}})
-		settles(t, "the part back with its card", func() bool { _, ok := word(part, 0x79); return ok })
-		if powerOf(platform.RecipeI2C{Of: "card1"}, fakeView{machine.Faulted("card1", machine.FaultDark): {
-			Validity: machine.Valid}}).Present {
+		partsSettle(t, "the part back with its card", func() bool { _, ok := word(part, 0x79); return ok })
+		if board.PowerOf(platform.RecipeI2C{Of: "card1"}, darkCard{e.n.Machine().View()}).Present {
 			t.Error("the part of a dark card is there")
 		}
 	})

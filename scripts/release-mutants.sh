@@ -69,6 +69,8 @@ mutant 'an emulated controller stops at a hook' emulated/hook.go \
   's/func \(\*Controller\) hookQueued\(Word\)   \{\}/func (*Controller) hookQueued(Word) { panic("hook") }/'
 mutant 'an emulated controller stops at its turn hook' emulated/hook.go \
   's/func \(\*Controller\) hookTurn\(\)         \{\}/func (*Controller) hookTurn() { panic("hook") }/'
+mutant 'a relay of an emulated controller stops at its hook' node/board/hook.go \
+  's/func relayAt\(string\) \{\}/func relayAt(string) { panic("hook") }/'
 mutant 'a program runs under a reaper on Linux' internal/qemu/reaped_linux.go \
   's/const reaped = false/const reaped = true/'
 exit $survived

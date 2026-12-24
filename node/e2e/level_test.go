@@ -63,8 +63,7 @@ func levelledIn(t *testing.T, dir, platform string, through func(to leveller) le
 	n, err := node.New(res, cfg.config(), clk)
 	testkit.Must(t, err)
 	nodetest.Serving(t, n)
-	return &replay{n: n, clk: clk, store: res.Store(), client: wireClient(t, n.RedfishAddr().String()),
-		account: replayAccount}
+	return &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk, store: res.Store()}
 }
 
 // unfit is a resolver whose levels are of a platform that holds a computer the machine does not, which no state of the
@@ -93,7 +92,7 @@ func unfit(t *testing.T) func(leveller) leveller {
 // version is the firmware version the machine's image resource shows.
 func (r *replay) version(t *testing.T) string {
 	t.Helper()
-	got := r.fetch(t, "GET", activeAt)
+	got := r.Fetch(t, "GET", activeAt)
 	var body struct{ Version string }
 	if got.Status != 200 || json.Unmarshal(got.Body, &body) != nil {
 		t.Fatalf("GET %s = %d %q, want the image", activeAt, got.Status, got.Body)
@@ -137,12 +136,12 @@ func TestLevelAct(t *testing.T) {
 			r := levelled(t, nil)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/firmware",
 				`{"component":"bmc","firmware":"image","slot":"pending","version":"IMG-KEPT.bin"}`)
-			off := r.fetch(t, "POST", hostAt+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceOff"}`)
+			off := r.Fetch(t, "POST", hostAt+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceOff"}`)
 			if off.Status/100 != 2 {
 				t.Fatalf("ForceOff = %d %q", off.Status, off.Body)
 			}
 			for range 60 {
-				if strings.Contains(string(r.fetch(t, "GET", hostAt).Body), `"Off"`) {
+				if strings.Contains(string(r.Fetch(t, "GET", hostAt).Body), `"Off"`) {
 					break
 				}
 				r.clk.Advance(5 * time.Second)
@@ -157,7 +156,7 @@ func TestLevelAct(t *testing.T) {
 			if got := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", ""); got != want {
 				t.Errorf("the snapshot after the act is not the one before it with b2's image active: the state was not kept")
 			}
-			if got := r.fetch(t, "GET", hostAt); !strings.Contains(string(got.Body), `"PowerState":"Off"`) {
+			if got := r.Fetch(t, "GET", hostAt); !strings.Contains(string(got.Body), `"PowerState":"Off"`) {
 				t.Errorf("after the act the host reads %q, want it off as it was left", got.Body)
 			}
 		})
@@ -196,7 +195,7 @@ func TestLevelAct(t *testing.T) {
 			r := levelled(t, nil)
 			r.version(t)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
-			r.fetch(t, "GET", hostAt)
+			r.Fetch(t, "GET", hostAt)
 			var paths []string
 			for _, e := range requestsAt(t, r.n) {
 				paths = append(paths, e.Path)
@@ -230,11 +229,11 @@ func TestLevelAct(t *testing.T) {
 				}) {
 					t.Errorf("after the act the fixtures are %+v, want the BMC at L2", f)
 				}
-				if got := r.fetch(t, "GET", nearAt); got.Status != 200 || !strings.Contains(string(got.Body), `"2.0"`) {
+				if got := r.Fetch(t, "GET", nearAt); got.Status != 200 || !strings.Contains(string(got.Body), `"2.0"`) {
 					t.Errorf("after the act the near controller's inventory reads %d %.200s, want its version", got.Status,
 						got.Body)
 				}
-				if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+				if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 					t.Errorf("after the act the system reads %d, want 200", got.Status)
 				}
 			})
@@ -305,7 +304,7 @@ func TestLevelDark(t *testing.T) {
 					"capturedIn: bmc/L1\ncapabilities:\n  stored-settings: {resources: ["+dimm+"]}\n"),
 					machines.Replace("machines/pair.yaml", at+"\n", at+", PATCH\n"))
 				r := levelledIn(t, dir, "pair", nil)
-				if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":4096}`); got.Status/100 != 2 {
+				if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":4096}`); got.Status/100 != 2 {
 					t.Fatalf("PATCH of the far controller's setting = %d %.200s", got.Status, got.Body)
 				}
 				if got := r.status(t).Dark; len(got) != 0 {
@@ -315,14 +314,14 @@ func TestLevelDark(t *testing.T) {
 				if got := r.status(t).Dark; !slices.Equal(got, []string{"far"}) {
 					t.Errorf("at b2 status shows %v dark, want the far controller", got)
 				}
-				if got := r.fetch(t, "GET", dimm).Status; got == 200 {
+				if got := r.Fetch(t, "GET", dimm).Status; got == 200 {
 					t.Error("at b2 the far controller's setting answers 200, want it dark")
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
 				if got := r.status(t).Dark; len(got) != 0 {
 					t.Errorf("back at b1 status shows %v dark, want none", got)
 				}
-				got := r.fetch(t, "GET", dimm)
+				got := r.Fetch(t, "GET", dimm)
 				if got.Status != 200 || !strings.Contains(string(got.Body), `"CapacityMiB":4096`) {
 					t.Errorf("back at b1 the far controller's setting reads %d %.200s, want the value written before", got.Status,
 						got.Body)
@@ -357,12 +356,12 @@ func armedOff(t *testing.T, r *replay) int {
 func (r *replay) powerWithin(t *testing.T, state string) {
 	t.Helper()
 	for range 12 {
-		if strings.Contains(string(r.fetch(t, "GET", hostAt).Body), `"PowerState":"`+state+`"`) {
+		if strings.Contains(string(r.Fetch(t, "GET", hostAt).Body), `"PowerState":"`+state+`"`) {
 			return
 		}
 		r.clk.Advance(5 * time.Second)
 	}
-	t.Errorf("the host reads %.200s, want it %s", r.fetch(t, "GET", hostAt).Body, state)
+	t.Errorf("the host reads %.200s, want it %s", r.Fetch(t, "GET", hostAt).Body, state)
 }
 
 func TestLevelDesync(t *testing.T) {
@@ -376,7 +375,7 @@ func TestLevelDesync(t *testing.T) {
 			r := levelledIn(t, dir, "levels", nil)
 			reset := hostAt + "/Actions/ComputerSystem.Reset"
 			adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"power-off"}`)
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"ForceOff"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"ForceOff"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceOff = %d %.200s", got.Status, got.Body)
 			}
 			last := armedOff(t, r)
@@ -393,18 +392,18 @@ func TestLevelDesync(t *testing.T) {
 				t.Fatalf("at b2 the BMC holds %+v deferred, want the power-off until a host reset", got)
 			}
 			r.powerWithin(t, "On")
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceRestart = %d %.200s", got.Status, got.Body)
 			}
 			r.powerWithin(t, "Off")
 			if got := r.deferredOf(t); len(got) != 0 {
 				t.Errorf("after the host reset the BMC still holds %+v deferred, want the power-off landed", got)
 			}
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
 				t.Fatalf("On = %d %.200s", got.Status, got.Body)
 			}
 			r.powerWithin(t, "On")
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 				t.Fatalf("the second ForceRestart = %d %.200s", got.Status, got.Body)
 			}
 			r.powerWithin(t, "On") // a power-off carried twice would land again here
@@ -526,7 +525,7 @@ func TestLevelDesyncHistory(t *testing.T) {
 		const reset = levelsHost + "/Actions/ComputerSystem.Reset"
 		forceOff := func(t *testing.T, r *replay) {
 			t.Helper()
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"ForceOff"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"ForceOff"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceOff = %d %.200s", got.Status, got.Body)
 			}
 		}
@@ -563,7 +562,7 @@ func TestLevelDesyncHistory(t *testing.T) {
 			second := `{effect: power-off, outcome: dropped, pattern: {every: 2}}`
 			r := modelServed(t, levelRig(t, "levels", desyncing(levelsL1, second), desyncing(levelsL2, second)))
 			forceOff(t, r)
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
 				t.Fatalf("On = %d %.200s", got.Status, got.Body)
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
@@ -585,7 +584,7 @@ func TestLevelDesyncHistory(t *testing.T) {
 		}
 		believedOff := func(t *testing.T, r *replay) bool {
 			t.Helper()
-			return strings.Contains(string(r.fetch(t, "GET", levelsHost).Body), `"PowerState":"Off"`)
+			return strings.Contains(string(r.Fetch(t, "GET", levelsHost).Body), `"PowerState":"Off"`)
 		}
 		t.Run("a value believed by a rule the new level lacks is dropped, the truth read again", func(t *testing.T) {
 			r := modelServed(t, levelRig(t, "levels", desyncing(levelsL1, asked)))
@@ -670,7 +669,7 @@ func TestLevelDarkDesync(t *testing.T) {
 					t.Errorf("after the AC cycle the far controller still holds %+v deferred, want it landed", got)
 				}
 				r.clk.Advance(10 * bootOf(t, machines.Named(t, "pair"), "bmc")) // the BMC boots again after the cycle
-				if got := r.fetch(t, "GET", "/redfish/v1/Systems/1"); !strings.Contains(string(got.Body), `"PowerState":"On"`) {
+				if got := r.Fetch(t, "GET", "/redfish/v1/Systems/1"); !strings.Contains(string(got.Body), `"PowerState":"On"`) {
 					t.Errorf("after the AC cycle the host reads %d %.200s, want it on, the deferred power-on landed",
 						got.Status, got.Body)
 				}

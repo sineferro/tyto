@@ -63,30 +63,6 @@ type Request struct {
 	by     string  // the id of the account it was authenticated as
 }
 
-// Frozen is the views a surface froze as it went stale, at At: the exposing controller's own, and that of each relayed
-// controller that keeps a view of its own, by id. A relayed controller that keeps none answers on the truth beneath
-// the exposing controller's. Each view is a Remembering one, where a read is to show what its controller held too.
-type Frozen struct {
-	At      time.Time
-	Own     machine.Instant
-	Relayed map[string]machine.Instant
-}
-
-// Frozen is what r answers on in place of the machine, as Stale gave it when r last took its view; nil for none.
-func (r *Request) Frozen() *Frozen { return r.frozen }
-
-// view is the machine as a read of r is answered on.
-func (s *Sim) view(r *Request) machine.Instant {
-	r.frozen = nil
-	if r.Stale != nil {
-		r.frozen = r.Stale()
-	}
-	if r.frozen != nil {
-		return r.frozen.Own
-	}
-	return s.m.View()
-}
-
 // Answer is what the controller says, before any protocol framing.
 type Answer struct {
 	Status int
@@ -151,9 +127,9 @@ func (o opaque) Captured(path string) (Resource, bool) {
 // Relayer answers for another controller's tree, on the exposing controller's view of the machine, while it is open.
 type Relayer interface {
 	Open(snap machine.Instant) bool
-	Relay(ctx context.Context, r *Request, snap machine.Instant) Answer
+	Relay(ctx context.Context, r *Request, view View) Answer
 	// Failure is the relayed controller's error at status for path, as the relay passes it on.
-	Failure(path string, status int, snap machine.Instant) Answer
+	Failure(path string, status int, view View) Answer
 	// NotReady is the body the exposing controller answers a path the relay owns with while it is shut; empty for
 	// the exposing controller's own general error.
 	NotReady() []byte
@@ -441,16 +417,16 @@ func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 			return s.booting(r)
 		}
 	}
-	snap := s.view(r)
+	view := s.view(r)
 	if s.table == nil {
-		if a, refused := s.gate(r, snap); refused {
+		if a, refused := s.gate(r, view.Machine); refused {
 			return a
 		}
-		return s.dispatch(ctx, r, snap)
+		return s.dispatch(ctx, r, view)
 	}
 	c := presented(r.Header)
 	e := s.table.arrive(r, c.kind)
-	a := s.authorised(ctx, r, c, snap)
+	a := s.authorised(ctx, r, c, view)
 	s.table.finish(e, a.Status, a.Pinned)
 	return a
 }
@@ -467,7 +443,7 @@ func (s *Sim) booting(r *Request) Answer {
 	return s.reply(s.writeRules.Forms.NotReady.V, s.clk.Now(), "")
 }
 
-func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap machine.Instant) Answer {
+func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, view View) Answer {
 	if r.Method == http.MethodGet && open[r.Path] {
 		if c.kind == "none" || !s.known(c) {
 			// Without credentials an open path is read alone: a query must not reach what credentials guard.
@@ -475,20 +451,20 @@ func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, snap ma
 			alone.RawQuery = ""
 			r = &alone
 		}
-		return s.dispatch(ctx, r, snap)
+		return s.dispatch(ctx, r, view)
 	}
 	a, ok, p := s.serveSessions(r, c)
 	if ok {
 		return a
 	}
 	r.by = p.id
-	if a, refused := s.gate(r, snap); refused {
+	if a, refused := s.gate(r, view.Machine); refused {
 		return a
 	}
-	if a, ok := s.serveAccounts(r, p, snap.Now()); ok {
+	if a, ok := s.serveAccounts(r, p, view.Machine.Now()); ok {
 		return a
 	}
-	return s.dispatch(ctx, r, snap)
+	return s.dispatch(ctx, r, view)
 }
 
 func (s *Sim) known(c credentials) bool {
@@ -498,18 +474,18 @@ func (s *Sim) known(c credentials) bool {
 	return ok
 }
 
-func (s *Sim) dispatch(ctx context.Context, r *Request, snap machine.Instant) Answer {
+func (s *Sim) dispatch(ctx context.Context, r *Request, view View) Answer {
 	if a, ok := s.unreadQuery(ctx, r); ok {
 		return a
 	}
 	rl := s.relayOf(r.Path)
 	switch {
 	case rl == nil:
-		return s.Answer(ctx, r, snap)
-	case rl.Open(snap):
-		return rl.Relay(ctx, r, snap)
+		return s.Answer(ctx, r, view)
+	case rl.Open(view.Machine):
+		return rl.Relay(ctx, r, view)
 	}
-	return s.notReady(rl, snap)
+	return s.notReady(rl, view.Machine)
 }
 
 // Relays says whether the controller would relay r rather than answer it itself: it is up, a relay owns r's path, and
@@ -553,49 +529,49 @@ func (s *Sim) notReady(rl Relayer, snap machine.Instant) Answer {
 		Body: slices.Clone(body), Standin: rl != nil}
 }
 
-// Answer answers one request as of snap. A read gets what was captured, as the pins make it. A write has no binding
+// Answer answers one request as of view. A read gets what was captured, as the pins make it. A write has no binding
 // behind it in a replay: a path captured as a failure answers it with that failure, and a captured resource refuses
 // it, or in pin mode stores a PATCH of it as pins. Answer is the controller's answer alone: it skips the down check,
 // the sessions and their gate, and the writer turn Do takes, so a write it answers does not wait for an operator's
 // Reset or Restore of this controller and may land in the middle of one. Only a caller that already holds the
 // requester's own turn and credentials, as a relay answering for its owner does, may use it.
-func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answer {
+func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 	if s.updates != nil {
 		switch {
 		case r.Method == http.MethodPost && (s.isPush(r.Path) || s.isFormURI(r.Path)):
-			return s.image(ctx, r, snap)
+			return s.image(ctx, r, view.Machine)
 		case r.Method == http.MethodPost && s.fetches(r.Path) && (r.Stream != nil || r.Unread):
-			return s.simple(ctx, r, snap)
+			return s.simple(ctx, r, view.Machine)
 		case r.Method == http.MethodGet:
-			if a, ok := s.taskAnswer(r, snap); ok {
+			if a, ok := s.taskAnswer(r, view); ok {
 				return a
 			}
 		}
 	}
 	if s.writeRules != nil && writes[r.Method] {
 		reset := s.writeRules.Manager != "" && r.Path == s.writeRules.Manager+"/Actions/Manager.Reset"
-		if a, refused := s.lockedOut(reset, snap.Now()); refused {
+		if a, refused := s.lockedOut(reset, view.Machine.Now()); refused {
 			return a
 		}
-		if a, taken := s.write(r, snap); taken {
+		if a, taken := s.write(r, view.Machine); taken {
 			return a
 		}
 	}
-	if a, ok := s.eventRead(r, snap); ok {
+	if a, ok := s.eventRead(r, view); ok {
 		return a
 	}
-	snap = s.timing(snap)
-	gone := s.unlisting(r.Path, snap) == profile.Dropped // not found while its reading cannot be read
+	view = s.timing(view)
+	gone := s.unlisting(r.Path, view.Machine) == profile.Dropped // not found while its reading cannot be read
 	res, ok := s.src.Captured(r.Path)
 	if res.Defect && r.Method == http.MethodGet {
 		res, ok = s.captured.Captured(r.Path)
 	}
 	grown := false // a grown log answers it in place of the capture
 	if r.Method == http.MethodGet {
-		if g, held, mine := s.grownAt(r.Path, snap); mine && (!held || g.Status != 0) {
+		if g, held, mine := s.grownAt(r.Path, view); mine && (!held || g.Status != 0) {
 			res, ok, grown = g, held, true
 			if c, captured := s.src.Captured(r.Path); captured && held {
-				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, snap)
+				res = s.tagged(r.Path, Resource{Status: g.Status, Header: c.Header, Body: c.Body}, c.Body, g.Body, view)
 			}
 		}
 	}
@@ -604,7 +580,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if grown {
 		kept, changed = true, true
 	} else if ok && !gone && r.Method == http.MethodGet && res.Status/100 == 2 {
-		res, pinned, kept, changed = s.asServed(r.Path, res, snap)
+		res, pinned, kept, changed = s.asServed(r.Path, res, view)
 	}
 	var a Answer
 	switch {
@@ -620,14 +596,14 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 			a = s.notFound(r.Path)
 			break
 		}
-		c, pinned, _, _ := s.asServed(r.Path, c, snap)
+		c, pinned, _, _ := s.asServed(r.Path, c, view)
 		a = answerOf(c)
 		a.Pinned = len(pinned) > 0
 	case !ok:
 		a = s.notFound(r.Path)
 	case r.Method == http.MethodGet && res.Status/100 == 2 && s.reads != nil:
 		var relayed bool
-		if a, relayed = s.read(ctx, r, res, pinned, kept, changed, snap); relayed {
+		if a, relayed = s.read(ctx, r, res, pinned, kept, changed, view); relayed {
 			return a
 		}
 	case r.Method == http.MethodGet || res.Status/100 != 2:
@@ -638,7 +614,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, snap machine.Instant) Answ
 	default:
 		a = s.notAllowed(r.Method, res)
 	}
-	a.Header = Dated(firstDate(a.Header), s.Time(snap))
+	a.Header = Dated(firstDate(a.Header), s.Time(view))
 	return a
 }
 
@@ -878,7 +854,7 @@ func (s *Sim) Failure(path string, status int) Answer {
 		if !rl.Open(snap) {
 			return s.notReady(rl, snap)
 		}
-		return rl.Failure(path, status, snap)
+		return rl.Failure(path, status, Live(snap))
 	}
 	return s.unavailable(status, snap.Now())
 }

@@ -32,11 +32,11 @@ const (
 // pushImage sends image to the update service's push URI as a client does, as the body of a request.
 func pushImage(t *testing.T, r *replay, image string) *wire.Response {
 	t.Helper()
-	req := r.request("POST", pushURI, r.extra)
+	req := r.Request("POST", pushURI, r.Extra)
 	req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 		wire.Header{Name: "Content-Length", Value: fmt.Sprint(len(image))})
 	req.Body = strings.NewReader(image)
-	return r.send(t, req)
+	return r.Send(t, req)
 }
 
 // updatesOf is the ledger of the node's updates as the operator API serves it.
@@ -71,7 +71,7 @@ func TestUpdateNode(t *testing.T) {
 			if got.Status != 202 || loc == "" {
 				t.Fatalf("push of an image the images name = %d, Location %q, want 202 and a Location", got.Status, loc)
 			}
-			task := r.fetch(t, "GET", loc)
+			task := r.Fetch(t, "GET", loc)
 			var tk struct{ TaskState, TaskStatus string }
 			if err := json.Unmarshal(task.Body, &tk); task.Status != 200 || err != nil || tk.TaskState != "Completed" {
 				t.Errorf("the Task = %d %s (%v), want a completed one", task.Status, task.Body, err)
@@ -94,7 +94,7 @@ func TestUpdateNode(t *testing.T) {
 			}
 			got := pushImage(t, r, imageNone)
 			loc, _ := wire.Get(got.Headers, "Location")
-			task := r.fetch(t, "GET", loc)
+			task := r.Fetch(t, "GET", loc)
 			if got.Status != 202 || !strings.Contains(string(task.Body), "Exception") ||
 				!strings.Contains(string(task.Body), "ImageVerificationFailed") {
 				t.Errorf("push of an image no digest names = %d, Task %s, want a Task that ends in an exception", got.Status,
@@ -134,7 +134,7 @@ func TestUpdateNode(t *testing.T) {
 				t.Fatalf("reset = %d", code)
 			}
 			r.clk.Advance(bootOf(t, m, "bmc"))
-			if got := r.fetch(t, "GET", loc); got.Status != 404 {
+			if got := r.Fetch(t, "GET", loc); got.Status != 404 {
 				t.Errorf("the Task after the reset = %d, want 404", got.Status)
 			}
 			if rep := updatesOf(t, r); len(rep.Runs) != 1 {
@@ -175,7 +175,7 @@ func TestUpdateAcrossLevels(t *testing.T) {
 	t.Run("a move abandons an upload under way rather than wait for it", func(t *testing.T) {
 		r := uplevelled(t)
 		c, _ := raw(t, r.n)
-		req := r.request("POST", pushURI, r.extra)
+		req := r.Request("POST", pushURI, r.Extra)
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
 		testkit.Must(t, wire.WriteRequestHead(c, req))
 		_, err := io.WriteString(c, "0123456789") // and then nothing: a client stalled mid-image
@@ -193,7 +193,7 @@ func TestUpdateAcrossLevels(t *testing.T) {
 		r := uplevelled(t)
 		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`)
 		c, _ := raw(t, r.n)
-		req := r.request("POST", pushURI, r.extra)
+		req := r.Request("POST", pushURI, r.Extra)
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
 		testkit.Must(t, wire.WriteRequestHead(c, req))
 		_, err := io.WriteString(c, "0123456789")
@@ -269,7 +269,7 @@ func simpleOf(t *testing.T, r *replay) string {
 	var svc struct {
 		Actions map[string]struct{ Target string }
 	}
-	got := r.fetch(t, "GET", "/redfish/v1/UpdateService")
+	got := r.Fetch(t, "GET", "/redfish/v1/UpdateService")
 	if err := json.Unmarshal(got.Body, &svc); err != nil || svc.Actions["#UpdateService.SimpleUpdate"].Target == "" {
 		t.Fatalf("the update service = %d %.200s (%v), want a SimpleUpdate action", got.Status, got.Body, err)
 	}
@@ -302,16 +302,16 @@ func TestSimpleUpdateNode(t *testing.T) {
 			})
 			r := firstModelled(t, m)
 			simple := simpleOf(t, r)
-			got := r.fetch(t, "POST", simple, simpleBody(srv, imageGood))
+			got := r.Fetch(t, "POST", simple, simpleBody(srv, imageGood))
 			loc, _ := wire.Get(got.Headers, "Location")
-			task := r.fetch(t, "GET", loc)
+			task := r.Fetch(t, "GET", loc)
 			if got.Status != 202 || !strings.Contains(string(task.Body), "Completed") {
 				t.Fatalf("a SimpleUpdate of an image the images name = %d, Task %s, want 202 and a completed one", got.Status,
 					task.Body)
 			}
-			got = r.fetch(t, "POST", simple, simpleBody(srv, "missing"))
+			got = r.Fetch(t, "POST", simple, simpleBody(srv, "missing"))
 			loc, _ = wire.Get(got.Headers, "Location")
-			task = r.fetch(t, "GET", loc)
+			task = r.Fetch(t, "GET", loc)
 			if got.Status != 202 || !strings.Contains(string(task.Body), "Update.1.0.TransferFailed") ||
 				strings.Contains(string(task.Body), srv.Listener.Addr().String()) {
 				t.Errorf("a SimpleUpdate of an image the server lacks = %d, Task %s, want a Task that ended in a failed transfer",
@@ -333,7 +333,7 @@ func TestSimpleUpdateNode(t *testing.T) {
 			r := firstModelled(t, m)
 			for _, body := range []string{`{"ImageURI":"https://192.0.2.1/x","TransferProtocol":"FTP"}`,
 				`{"ImageURI":"not an address"}`, `{}`} {
-				if got := r.fetch(t, "POST", simpleOf(t, r), body); got.Status != 400 {
+				if got := r.Fetch(t, "POST", simpleOf(t, r), body); got.Status != 400 {
 					t.Errorf("a SimpleUpdate of %s = %d %.200s, want 400", body, got.Status, got.Body)
 				}
 			}
@@ -353,7 +353,7 @@ func stalledFetch(t *testing.T, r *replay) (c *tls.Conn, entered, gone chan stru
 	})
 	c, _ = raw(t, r.n)
 	body := simpleBody(srv, "image")
-	req := r.request("POST", simpleOf(t, r), r.extra, body)
+	req := r.Request("POST", simpleOf(t, r), r.Extra, body)
 	testkit.Must(t, wire.WriteRequestHead(c, req))
 	_, err := io.WriteString(c, body)
 	testkit.Must(t, err)
@@ -427,7 +427,7 @@ func TestSimpleUpdateClientGone(t *testing.T) {
 	})
 	c, _ := raw(t, r.n)
 	body := simpleBody(srv, "stalled")
-	testkit.Must(t, wire.WriteRequestHead(c, r.request("POST", simpleOf(t, r), r.extra, body)))
+	testkit.Must(t, wire.WriteRequestHead(c, r.Request("POST", simpleOf(t, r), r.Extra, body)))
 	_, err := io.WriteString(c, body)
 	testkit.Must(t, err)
 	select {
@@ -447,7 +447,7 @@ func TestSimpleUpdateClientGone(t *testing.T) {
 		rep.Runs[0].Task != "" || len(rep.Runs[0].Sets) != 0 {
 		t.Errorf("the ledger holds %+v, want the SimpleUpdate abandoned with no Task and no slot written", rep.Runs)
 	}
-	if got := r.fetch(t, "POST", simpleOf(t, r), simpleBody(srv, imageGood)); got.Status != 202 {
+	if got := r.Fetch(t, "POST", simpleOf(t, r), simpleBody(srv, imageGood)); got.Status != 202 {
 		t.Errorf("a SimpleUpdate once the first client went = %d %.200s, want taken", got.Status, got.Body)
 	}
 }

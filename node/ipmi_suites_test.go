@@ -64,7 +64,7 @@ func TestIPMISuiteLevelsKept(t *testing.T) {
 			}
 			l.sets("levels", l.as(replayAccount, proto.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
 			c.ends(t, r, l)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 			l.wantLAN("after "+name, l.operates(), map[uint8][]byte{24: c.want})
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", before)
 			l.wantLAN("restored from before they were set", l.operates(), map[uint8][]byte{24: levelsOf(0x44, 0)})

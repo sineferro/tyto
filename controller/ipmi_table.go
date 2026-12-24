@@ -23,21 +23,54 @@ const defaultAccess = ipmitable.AccessMessaging
 // sessions or silences it, and ipmitable.ErrState on a controller that takes no writes and, but for Control and Identify, in
 // lockdown.
 type IPMITable struct {
-	s   *Sim
-	ctx context.Context
-	may func() error
+	s     *Sim
+	ctx   context.Context
+	may   func() error
+	stale *Frozen // nil for a surface that is not stale
 }
 
 // IPMITable is the table of a controller that serves IPMI. Each write asks may in its turn, when no other can change an
 // account, whether the one who asked for it still may, and changes nothing where it gives an error, which the write then
 // returns.
 func (s *Sim) IPMITable(ctx context.Context, may func() error) IPMITable {
-	return IPMITable{s, ctx, may}
+	return IPMITable{s: s, ctx: ctx, may: may}
+}
+
+// Stale is i as a surface that went stale with f has it: it reads f, and judges a password and writes as i does.
+func (i IPMITable) Stale(f *Frozen) IPMITable {
+	i.stale = f
+	return i
+}
+
+// view is what a read is answered from.
+func (i IPMITable) view() View {
+	if i.stale != nil {
+		return i.stale.Own
+	}
+	return Live(i.s.m.View())
+}
+
+// memory is that of the controller which a read shows, nil where it shows what the controller holds now.
+func (i IPMITable) memory() *Memory {
+	if i.stale == nil {
+		return nil
+	}
+	return i.s.remembered(i.stale.Own)
 }
 
 // Users are the users, by their ids.
 func (i IPMITable) Users() ipmitable.UserTable {
-	t := i.s.ipmi.users
+	if m := i.memory(); m != nil {
+		return m.users
+	}
+	return i.s.ipmi.users.userTable()
+}
+
+// userTable is t as IPMI shows it, of no user for a nil one.
+func (t *table) userTable() ipmitable.UserTable {
+	if t == nil {
+		return ipmitable.UserTable{}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := ipmitable.UserTable{Max: lastUser}
@@ -246,6 +279,9 @@ func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error 
 
 // Channel is how the channel may be used.
 func (i IPMITable) Channel() (active, kept ipmitable.ChannelAccess) {
+	if m := i.memory(); m != nil {
+		return m.active, m.kept
+	}
 	return i.s.ipmi.channel.access(i.s.lives.Load())
 }
 

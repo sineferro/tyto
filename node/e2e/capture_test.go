@@ -67,7 +67,7 @@ func TestCapturedNodeSanitizes(t *testing.T) {
 			cfg := planted(t, m, modelledCfg(t, m, m.Bundles(t)[0]),
 				map[string]map[string]any{m.System(): {"/SerialNumber": plantedSystemSerial}})
 			r := modelServed(t, cfg)
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 || !bytes.Contains(got.Body, []byte(plantedSystemSerial)) {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 || !bytes.Contains(got.Body, []byte(plantedSystemSerial)) {
 				t.Fatalf("GET %s = %d %.200q, want the node to serve the planted serial", m.System(), got.Status, got.Body)
 			}
 			dir := filepath.Join(t.TempDir(), "roost")

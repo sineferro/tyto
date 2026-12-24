@@ -65,12 +65,6 @@ type Binding struct {
 	Apart map[machine.Key]string
 }
 
-// Sampled is a view that holds the metric report entries as they stood when it was taken, which a read of it shows in
-// place of the entries' present values.
-type Sampled interface {
-	Sample(id string) (machine.Value, time.Time, bool)
-}
-
 // WithBinding has the controller write the properties b binds from the machine as of each request's view, and
 // tag by b a body they or the pins changed. A binding with no At binds nothing, and one with no ETag tags nothing.
 func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b } }
@@ -78,20 +72,17 @@ func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b }
 // maxScalars bounds the scalars of a body the controller writes into.
 const maxScalars = 1 << 20
 
-// asServed is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
+// asServed is res, captured at path, as the pins, the store and what the family shows, then the binding as of view
 // make it, with the pointers of the pins applied, whether the store or the family changed it, and whether anything but the
 // clock did. A pin wins over the store, the family and the binding at its place and below it. A body changed is tagged by the
 // rule of the controller that owns it, once. A defect is as captured, since nothing reads it.
-func (s *Sim) asServed(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
-	if m := s.remembered(snap); m != nil {
-		return s.asServedWith(path, res, heldAt(m.store, path), snap)
-	}
-	ks, _ := s.keptAt(path, snap.Now())
-	return s.asServedWith(path, res, ks, snap)
+func (s *Sim) asServed(path string, res Resource, view View) (_ Resource, pinned []string, kept, changed bool) {
+	ks, _ := s.keptAt(path, view)
+	return s.asServedWith(path, res, ks, view)
 }
 
 // asServedWith is asServed with ks as what the controller holds for path.
-func (s *Sim) asServedWith(path string, res Resource, ks []StoredValue, snap machine.Instant) (_ Resource, pinned []string,
+func (s *Sim) asServedWith(path string, res Resource, ks []StoredValue, view View) (_ Resource, pinned []string,
 	kept, changed bool) {
 	if res.Defect {
 		return res, nil, false, false
@@ -100,27 +91,27 @@ func (s *Sim) asServedWith(path string, res Resource, ks []StoredValue, snap mac
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
 	}
-	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
-	res = s.tagged(path, res, was, s.withReadings(path, res.Body, snap, pinned), snap)
+	res.Body, kept = s.stored(path, res.Body, ks, pinned, view)
+	res = s.tagged(path, res, was, s.withReadings(path, res.Body, view, pinned), view)
 	changed = !bytes.Equal(res.Body, was)
-	res.Body = s.run(path, res.Body, pinned, snap)
+	res.Body = s.run(path, res.Body, pinned, view)
 	return res, pinned, kept, changed
 }
 
-// rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
+// rendered is res, the capture's answer at path to a query, with the binding written as of view into the resource
 // and into every object within it that names a bound resource, tagged once where that changed it. A defect is as captured.
-func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
+func (s *Sim) rendered(path string, res Resource, view View) Resource {
 	if res.Defect {
 		return res
 	}
-	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, snap, nil), snap)
-	res.Body = s.run(path, res.Body, nil, snap)
+	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, view, nil), view)
+	res.Body = s.run(path, res.Body, nil, view)
 	return res
 }
 
 // tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ, as of snap.
-func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.Instant) Resource {
+// where they differ, as of view.
+func (s *Sim) tagged(path string, res Resource, was, body []byte, view View) Resource {
 	if bytes.Equal(body, was) {
 		return res
 	}
@@ -137,7 +128,7 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.I
 		}
 	}
 	key := s.tagKey()
-	if m := s.remembered(snap); m != nil {
+	if m := s.remembered(view); m != nil {
 		key = m.tagKey
 	}
 	rule := s.binding.ETag(path)
@@ -164,7 +155,7 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.I
 
 const idSuffix = "/@odata.id"
 
-// withReadings is body, captured at path, with each place the binding holds there written from snap, but those at or
+// withReadings is body, captured at path, with each place the binding holds there written from view, but those at or
 // below a pinned pointer, and a report entry a pin meets left whole. The places are the resource's own, and those of
 // each resource an object below its top names by its @odata.id, an expanded member say, at that object; where two
 // claim one place, the resource's own or the outer object's is written. Each resource's places are looked up once,
@@ -172,13 +163,16 @@ const idSuffix = "/@odata.id"
 // element that links one is looked up too, to leave out those left out, and a collection's count is lessened by those
 // on its other pages. A report entry's stale mark is written where its forms place one and the entry was captured
 // holding it as true or false. A body the controller cannot read is left as it is.
-func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinned []string) []byte {
+func (s *Sim) withReadings(path string, body []byte, view View, pinned []string) []byte {
 	if s.binding == nil || s.binding.At == nil {
 		return body
 	}
 	report := s.binding.Report
-	if f, ok := beneath(snap).(Sampled); ok {
-		report = f.Sample
+	if view.Copy != nil {
+		report = func(id string) (machine.Value, time.Time, bool) {
+			held, ok := view.Copy.Samples[id]
+			return held.Value, held.At, ok
+		}
 	}
 	byID := map[string]map[string]BoundProperty{}
 	places := func(id string) map[string]BoundProperty {
@@ -256,7 +250,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 		if !found || b.Kind == Member || slices.ContainsFunc(pinned, func(p string) bool { return under(pointer, p) }) {
 			continue
 		}
-		v, ok := snap.Value(b.Key)
+		v, ok := view.Machine.Value(b.Key)
 		if b.Entry != "" && report != nil {
 			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
 			if meets(entry, pinned) {
@@ -288,8 +282,8 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 				continue
 			}
 		}
-		v.Text = s.shownText(of, b.Key, lit, v.Text, snap)
-		if text, written := s.placed(b, lit, v, ok, snap); written {
+		v.Text = s.shownText(of, b.Key, lit, v.Text, view)
+		if text, written := s.placed(b, lit, v, ok, view); written {
 			cuts = append(cuts, overwrite{at, text, b.Part != ""})
 		}
 	}
@@ -328,7 +322,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	member := func(prefix string, m map[string]BoundProperty) {
 		for _, b := range m {
 			b.Pointer = prefix + b.Pointer
-			if b.Kind == Member && !meets(b.Pointer, pinned) && s.gone(b, snap) {
+			if b.Kind == Member && !meets(b.Pointer, pinned) && s.gone(b, view.Machine) {
 				listed = append(listed, b)
 			}
 		}
@@ -339,13 +333,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	if s.binding.Drops {
 		for at, id := range named {
-			if indexed(at) && !meets(at, pinned) && s.unlisting(id, snap) != 0 {
+			if indexed(at) && !meets(at, pinned) && s.unlisting(id, view.Machine) != 0 {
 				listed = append(listed, BoundProperty{Pointer: at})
 			}
 		}
 	}
 	// A stale mark stated over a bound place yields to the place's own value, which was cut first.
-	return unlisted(omitted(splice(body, cuts), omit), listed, s.elsewhere(path, body, snap))
+	return unlisted(omitted(splice(body, cuts), omit), listed, s.elsewhere(path, body, view.Machine))
 }
 
 // unlisting is how the resource at path is left out as of snap, or 0 where it is not: its own reading, at its top,
@@ -536,9 +530,9 @@ func goneIn(part string, snap machine.Instant) bool {
 // and whether it writes one. A state shown by a part reads Absent while the part is absent. A value the machine
 // cannot read is written as a report entry's forms say, or null where b asks for it over a number; any other is left
 // as captured.
-func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, snap machine.Instant) ([]byte, bool) {
+func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, view View) ([]byte, bool) {
 	if b.Part != "" {
-		if lit[0] == '"' && s.gone(b, snap) {
+		if lit[0] == '"' && s.gone(b, view.Machine) {
 			return []byte(`"Absent"`), true
 		}
 		if b.Key == "" {
@@ -546,7 +540,7 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, sn
 		}
 	}
 	switch {
-	case !held, b.Apart && s.unmoved(b.Key, snap):
+	case !held, b.Apart && s.unmoved(b.Key, view):
 		return nil, false
 	case v.Validity != machine.Valid && b.Entry != "" && b.Forms.Invalid != "" && lit[0] == '"':
 		q, err := jsontext.AppendQuote(nil, b.Forms.Invalid)

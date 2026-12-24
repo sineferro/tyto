@@ -24,44 +24,6 @@ import (
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
-// The user and channel commands.
-const (
-	setChannelAccess = 0x40
-	getChannelAccess = 0x41
-	setUserAccess    = 0x43
-	getUserAccess    = 0x44
-	setUserName      = 0x45
-	getUserName      = 0x46
-	setUserPassword  = 0x47
-)
-
-// as is a session of the account at a level.
-func (l *lan) as(a controller.Account, level proto.Privilege) *ipmiclient.Session {
-	l.t.Helper()
-	s := l.in(a)
-	if got, err := s.SetPrivilege(l.ctx, level); err != nil || got != level {
-		l.t.Fatalf("level %d of %s: %d, %v", level, a.UserName, got, err)
-	}
-	return s
-}
-
-// runs is what an App command of the session answers, which must be answered with the completion code.
-func (l *lan) runs(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
-	l.t.Helper()
-	return l.answers(what, s, code, proto.NetFnApp, command, data...)
-}
-
-// answers is runs of any command.
-func (l *lan) answers(what string, s *ipmiclient.Session, code, netFn, command uint8, data ...byte) []byte {
-	l.t.Helper()
-	m, err := s.Command(l.ctx, netFn, command, data...)
-	var got ipmiclient.CompletionError
-	if err != nil && !errors.As(err, &got) || uint8(got) != code {
-		l.t.Errorf("%s: %v, want the completion code %02x", what, err, code)
-	}
-	return m.Data
-}
-
 // setting is a request that sets the password of a user, in the size of 20 bytes.
 func setting(id uint8, password string) []byte {
 	return append([]byte{0x80 | id, 2}, append([]byte(password), make([]byte, 20-len(password))...)...)
@@ -88,13 +50,13 @@ func joinedUsers(t *testing.T) {
 	l.works("made over Redfish", l.in(made))
 	admin := l.as(replayAccount, proto.PrivilegeAdministrator)
 
-	after := named(made, "after-pw-0123")
+	after := withPassword(made, "after-pw-0123")
 	l.runs("a password set", admin, 0, setUserPassword, setting(3, after.Password)...)
 	if a, b := r.redfish(t, after), r.redfish(t, made); a != 200 || b != 401 {
 		t.Errorf("Redfish answers the password set %d and the one before %d, want 200 and 401", a, b)
 	}
 	l.works("the password set", l.in(after))
-	l.wantRefused("the password before", made, rmcp.ErrIntegrity, rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
+	l.wantRefused("the password before", made, rmcp.ErrIntegrity, rakpRefused(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 	l.runs("the same password", admin, 0, setUserPassword, setting(3, after.Password)...)
 	l.runs("a password of 21 bytes", admin, 0xcc, setUserPassword, append(setting(3, after.Password), 'x')...)
 	wrong := setting(3, "wrong-pw-0123")
@@ -105,7 +67,7 @@ func joinedUsers(t *testing.T) {
 
 	// An account made over IPMI is one of Redfish's, over a level move and a restore.
 	ours := controller.Account{UserName: "ours", Password: "ours-pw-0123"}
-	l.runs("a name", admin, 0, setUserName, naming(9, ours.UserName)...)
+	l.runs("a name", admin, 0, setUserName, nameRequest(9, ours.UserName)...)
 	l.runs("its password", admin, 0, setUserPassword, setting(9, ours.Password)...)
 	l.runs("its level", admin, 0, setUserAccess, 0x91, 9, 3)
 	if got := r.redfish(t, ours); got != 401 {
@@ -166,20 +128,6 @@ func (l *lan) walks(s *ipmiclient.Session, enabled, fixed byte, users map[uint8]
 	}
 }
 
-// naming is a request that names a user.
-func naming(id uint8, name string) []byte {
-	return append([]byte{id}, append([]byte(name), make([]byte, 16-len(name))...)...)
-}
-
-// enrols makes an enabled operator over IPMI.
-func (l *lan) enrols(s *ipmiclient.Session, id uint8, a controller.Account) {
-	l.t.Helper()
-	l.runs("a name", s, 0, setUserName, naming(id, a.UserName)...)
-	l.runs("its password", s, 0, setUserPassword, setting(id, a.Password)...)
-	l.runs("its level", s, 0, setUserAccess, 0x91, id, 3)
-	l.runs("enabled", s, 0, setUserPassword, id, 1)
-}
-
 // Where IPMI's users are a table of their own it starts as the accounts do, and what either surface sets changes nothing of
 // the other's, over a level move and a restore.
 func usersSplit(t *testing.T) {
@@ -193,8 +141,8 @@ func usersSplit(t *testing.T) {
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
 	admin := l.as(replayAccount, proto.PrivilegeAdministrator)
-	unknown := rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)
-	wrong := rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue)
+	unknown := rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)
+	wrong := rakpRefused(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue)
 	both := func(what string, here *lan, redfish, ipmi controller.Account) {
 		t.Helper()
 		if a, b := r.redfish(t, redfish), r.redfish(t, ipmi); a != 200 || b != 401 {
@@ -206,19 +154,19 @@ func usersSplit(t *testing.T) {
 	made := controller.Account{UserName: "made", Password: "made-pw-0123", RoleID: "Operator"}
 	r.enrolled(t, made)
 	l.wantRefused("made over Redfish", made, unknown, nil)
-	ours := named(made, "ours-pw-0123")
+	ours := withPassword(made, "ours-pw-0123")
 	l.enrols(admin, 4, ours)
 	both("one name on both surfaces", l, made, ours)
 	l.wantRefused("the Redfish password of the name", made, rmcp.ErrIntegrity, wrong)
 
 	first := l.in(ipmiOperator)
-	changed := named(ipmiOperator, "changed-pw-012")
-	if got := r.fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+changed.Password+`"}`); got.Status/100 != 2 {
+	changed := withPassword(ipmiOperator, "changed-pw-012")
+	if got := r.Fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+changed.Password+`"}`); got.Status/100 != 2 {
 		t.Fatalf("a password change = %d", got.Status)
 	}
 	l.works("the Redfish password changed", first)
 	both("the Redfish password changed", l, changed, ipmiOperator)
-	after := named(ipmiOperator, "after-pw-0123")
+	after := withPassword(ipmiOperator, "after-pw-0123")
 	l.runs("a password set", admin, 0, setUserPassword, setting(3, after.Password)...)
 	l.ended("the IPMI password changed", first)
 	both("the IPMI password changed", l, changed, after)
@@ -226,7 +174,7 @@ func usersSplit(t *testing.T) {
 	l.runs("a password of 21 bytes", admin, 0xcc, setUserPassword, append(setting(3, after.Password), 'x')...)
 	l.runs("another level of a configured user", admin, 0xd5, setUserAccess, 0x01, 3, 2)
 	for range 3 {
-		l.wantRefused("a wrong password", named(after, "wrong-pw-0123"), rmcp.ErrIntegrity, wrong)
+		l.wantRefused("a wrong password", withPassword(after, "wrong-pw-0123"), rmcp.ErrIntegrity, wrong)
 	}
 	l.wantRefused("locked", after, unknown, nil)
 	if got := r.redfish(t, changed); got != 200 {
@@ -244,11 +192,11 @@ func usersSplit(t *testing.T) {
 	if got := there.userID(there.in(ours)); got != 4 {
 		t.Errorf("at another level the user has the id %d, want 4", got)
 	}
-	if got := lostKeys(r.n); len(got) != 0 {
+	if got := withoutIPMI(r.n); len(got) != 0 {
 		t.Errorf("the status lists %q without a key", got)
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
-	if got := lostKeys(r.n); !slices.Equal(got, []string{"IPMI user 3", "IPMI user 4"}) {
+	if got := withoutIPMI(r.n); !slices.Equal(got, []string{"IPMI user 3", "IPMI user 4"}) {
 		t.Errorf("restored, the status lists %q without a key, want the two whose passwords were set", got)
 	}
 	there.wantRefused("restored", ours, unknown, nil)
@@ -257,7 +205,7 @@ func usersSplit(t *testing.T) {
 	both("restored, and its password set again", there, made, ours)
 	wantUntold(t, r, log, snap, made.Password, ours.Password, changed.Password, after.Password, "wrong-pw-0123")
 
-	if got := r.fetch(t, "DELETE", accountsPath+"/3", ""); got.Status/100 != 2 {
+	if got := r.Fetch(t, "DELETE", accountsPath+"/3", ""); got.Status/100 != 2 {
 		t.Fatalf("a delete = %d", got.Status)
 	}
 	there.in(ours)
@@ -311,11 +259,11 @@ func TestIPMISplitThroughALevelWithout(t *testing.T) {
 
 			to(c.without)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
-			if got := lostKeys(r.n); len(got) != 0 {
+			if got := withoutIPMI(r.n); len(got) != 0 {
 				t.Errorf("where no IPMI is served the status lists %q", got)
 			}
 			to(c.serves)
-			if got := lostKeys(r.n); !slices.Equal(got, []string{"IPMI user 5"}) {
+			if got := withoutIPMI(r.n); !slices.Equal(got, []string{"IPMI user 5"}) {
 				t.Errorf("after a restore where no IPMI is served the status lists %q, want the user made", got)
 			}
 		})
@@ -422,7 +370,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 	resets := func(kind string) func(t *testing.T, r *replay) {
 		return func(t *testing.T, r *replay) {
 			t.Helper()
-			got := r.fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"`+kind+`"}`)
+			got := r.Fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"`+kind+`"}`)
 			if got.Status/100 != 2 {
 				t.Fatalf("the reset = %d", got.Status)
 			}
@@ -552,22 +500,22 @@ func surfacesAtOnce(t *testing.T, split bool, changes ...machines.Change) {
 		})
 	}
 	for range 20 {
-		if got := r.fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+over["Redfish"]+`"}`).Status; got/100 != 2 {
+		if got := r.Fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+over["Redfish"]+`"}`).Status; got/100 != 2 {
 			t.Errorf("a password set over Redfish = %d", got)
 		}
 	}
 	wg.Wait()
 	if split {
-		if got := r.redfish(t, named(first, over["Redfish"])); got != 200 {
+		if got := r.redfish(t, withPassword(first, over["Redfish"])); got != 200 {
 			t.Errorf("Redfish answers its own password %d, want 200", got)
 		}
-		lanOf(t, r).in(named(first, over["IPMI"]))
+		lanOf(t, r).in(withPassword(first, over["IPMI"]))
 		return
 	}
 	right := 0
 	for _, password := range over {
-		if r.redfish(t, named(first, password)) == 200 {
-			lanOf(t, r).in(named(first, password))
+		if r.redfish(t, withPassword(first, password)) == 200 {
+			lanOf(t, r).in(withPassword(first, password))
 			right++
 		}
 	}

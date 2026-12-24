@@ -66,7 +66,7 @@ func levelsDisks() []machines.Change {
 // shown is the string at key of the body the node serves at path.
 func (h *hosted) shown(path string, keys ...string) []string {
 	h.t.Helper()
-	got := h.fetch(h.t, "GET", path)
+	got := h.Fetch(h.t, "GET", path)
 	if got.Status != 200 {
 		h.t.Fatalf("GET %s = %d", path, got.Status)
 	}

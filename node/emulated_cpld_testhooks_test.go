@@ -21,6 +21,7 @@ import (
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // configRig is the counted machine whose card has a CPLD design, at version, with a register file of the card's presence
@@ -46,7 +47,7 @@ func configRig(t *testing.T, version string, changes ...machines.Change) (*emuNo
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, _ := emuUp(t, cfg, p)
-	return e, e.n.bmc.(*emulatedBMC).c
+	return e, e.n.bmc.(*emulatedBMC).Emulator()
 }
 
 // command writes a command to a configuration port and returns the n bytes of its answer.
@@ -132,20 +133,20 @@ func cycles(t *testing.T, e *emuNode) []struct {
 // refreshed since and its word of that is yet to be met, or it runs the design already and what it was given is not seen.
 func (e *emulatedBMC) pushedAgain(t *testing.T) {
 	t.Helper()
-	view, x := e.n.modelNow().m.View(), e.i2c[1]
-	part, _ := i2c.NewCPLDConfig(x.Chip, func() {})
-	was := &image{}
-	e.pushDesign(part, x, view, was)
+	view, chip := e.n.Machine().View(), e.n.model.pl.Emulation["bmc"].Recipes[0].I2C[1].Chip
+	part, _ := i2c.NewCPLDConfig(chip, func() {})
+	push := e.Designs(1, part, view)
+	push()
 	programmed(part, 0x41, true)
 	command(part, 0, 0x79, 0, 0)
-	e.pushDesign(part, x, view, was)
+	push()
 	if got := userCode(part); got != "00000041" {
 		t.Errorf("a batch met before the part's word of its refresh: the part holds %s", got)
 	}
-	part, _ = i2c.NewCPLDConfig(x.Chip, func() {})
-	e.pushDesign(part, x, view, &image{})
+	part, _ = i2c.NewCPLDConfig(chip, func() {})
+	e.Designs(1, part, view)()
 	programmed(part, 0x42, true)
-	e.pushDesign(part, x, view, &image{})
+	e.Designs(1, part, view)()
 	if got := userCode(part); got != "00000042" {
 		t.Errorf("a design the part runs already was given again: the part holds %s", got)
 	}
@@ -155,14 +156,14 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 	t.Run("T-EMUC-164", func(t *testing.T) {
 		e, c := configRig(t, "0000000a")
 		port := c.Parts()[1]
-		settles(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
+		partsSettle(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
 		programmed(port, 0x0b, true)
 		fedAfter(t, e, warmth("44"))
 		if got := design(e); got != "0000000a" || userCode(port) != "0000000b" {
 			t.Fatalf("before any reconfigure the machine holds %q and the port %q", got, userCode(port))
 		}
 		acCycle(t, e)
-		settles(t, "the design in force after an AC cycle", func() bool { return design(e) == "0000000b" })
+		partsSettle(t, "the design in force after an AC cycle", func() bool { return design(e) == "0000000b" })
 		fedAfter(t, e, warmth("45"))
 		command(port, 0, 0x74, 8, 0, 0)
 		command(port, 0, 0x46, 0, 0, 0)
@@ -177,7 +178,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 				programmed(port, usercode, true)
 				c.cycle()
 				want := fmt.Sprintf("%08x", usercode)
-				settles(t, "the design in force", func() bool { return design(e) == want && userCode(port) == want })
+				partsSettle(t, "the design in force", func() bool { return design(e) == want && userCode(port) == want })
 			})
 		}
 		programmed(port, 0x30, true)
@@ -190,7 +191,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 				t.Fatalf("Power %s = %+v", step.op, r)
 			}
 			e.clk.Advance(time.Minute)
-			settles(t, "the host "+step.want, func() bool {
+			partsSettle(t, "the host "+step.want, func() bool {
 				v, _ := e.n.Machine().View().Value(machine.Region("host", machine.PowerRegion))
 				return v.Text == step.want
 			})
@@ -202,10 +203,10 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 		e.n.bmc.(*emulatedBMC).pushedAgain(t)
 		programmed(port, 0x0c, true)
 		command(port, 0, 0x79, 0, 0)
-		settles(t, "the design in force after a refresh", func() bool { return design(e) == "0000000c" })
+		partsSettle(t, "the design in force after a refresh", func() bool { return design(e) == "0000000c" })
 		t.Run("a version written into the slot reaches the part", func(t *testing.T) {
 			fedAfter(t, e, machine.WriteSlot{Component: "card1", Firmware: "cfg", Slot: machine.Active, Version: "0d"})
-			settles(t, "the new version in the part", func() bool { return userCode(port) == "0000000d" })
+			partsSettle(t, "the new version in the part", func() bool { return userCode(port) == "0000000d" })
 			acCycle(t, e)
 			if got := design(e); got != "0d" {
 				t.Errorf("an AC cycle with nothing programmed rewrote the version to %q", got)
@@ -218,7 +219,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 				t.Fatalf("Found = %+v", r)
 			}
 			regs := c.Parts()[0]
-			settles(t, "a part with no design", func() bool { return userCode(port) == "00000000" && !portAnswers(regs) })
+			partsSettle(t, "a part with no design", func() bool { return userCode(port) == "00000000" && !portAnswers(regs) })
 			acCycle(t, e)
 			if got := design(e); got != "0d!" {
 				t.Errorf("an AC cycle gives %q", got)
@@ -226,15 +227,15 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 		})
 		t.Run("a card that is gone has no port", func(t *testing.T) {
 			fedAfter(t, e, machine.Fault{Target: "card1", Name: machine.FaultAbsent})
-			settles(t, "a port that is gone", func() bool { return !portAnswers(port) })
+			partsSettle(t, "a port that is gone", func() bool { return !portAnswers(port) })
 			fedAfter(t, e, machine.Fault{Target: "card1", Name: machine.FaultAbsent, Clear: true})
-			settles(t, "a port that is back", func() bool { return portAnswers(port) })
+			partsSettle(t, "a port that is back", func() bool { return portAnswers(port) })
 		})
 	})
 	t.Run("a level move is no power cycle of the card", func(t *testing.T) {
 		e, c := configRig(t, "0000000a", countedApart()...)
 		port := c.Parts()[1]
-		settles(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
+		partsSettle(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
 		acCycle(t, e)
 		programmed(port, 0x0b, true)
 		testkit.Must(t, e.n.level("b2"))
@@ -243,13 +244,35 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 			t.Errorf("after the move the machine holds %q and the port %q: what waited took force", got, userCode(port))
 		}
 	})
+	t.Run("a design that a refresh puts in force as the level moves is the one after the move", func(t *testing.T) {
+		e, c := configRig(t, "0000000a", countedApart()...)
+		port := c.Parts()[1]
+		partsSettle(t, "the machine's version in the part", func() bool { return userCode(port) == "0000000a" })
+		programmed(port, 0x0b, true)
+		OnCrashPoint(func(_ int, unit string) {
+			if unit != "saved" { // the state is taken and the new machine not yet the node's
+				return
+			}
+			command(port, 0, 0x79, 0, 0)
+			nodetest.Parked(t, make(chan struct{}), "board.(*Controller).report")
+		})
+		defer OnCrashPoint(nil)
+		testkit.Must(t, e.n.level("b2"))
+		partsSettle(t, "the design in force after the move", func() bool {
+			return design(e) == "0000000b" && userCode(port) == "0000000b"
+		})
+		fedAfter(t, e, warmth("44"))
+		if got := design(e); got != "0000000b" || userCode(port) != "0000000b" {
+			t.Errorf("after the move the machine holds %q and the port %q", got, userCode(port))
+		}
+	})
 	t.Run("T-EMUC-165", func(t *testing.T) {
 		e, c := configRig(t, "0000000a")
 		regs, port := c.Parts()[0], c.Parts()[1]
-		settles(t, "the parts", func() bool { return userCode(port) == "0000000a" && portAnswers(regs) })
+		partsSettle(t, "the parts", func() bool { return userCode(port) == "0000000a" && portAnswers(regs) })
 		programmed(port, 0x0b, false)
 		acCycle(t, e)
-		settles(t, "a CPLD with no design", func() bool { return design(e) == "0000000a!" && !portAnswers(regs) })
+		partsSettle(t, "a CPLD with no design", func() bool { return design(e) == "0000000a!" && !portAnswers(regs) })
 		if got := userCode(port); got != "0000000b" {
 			t.Errorf("the blank part's port answers %q", got)
 		}
@@ -259,7 +282,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 		}
 		programmed(port, 0x0e, true)
 		command(port, 0, 0x79, 0, 0)
-		settles(t, "a recovered CPLD", func() bool { return design(e) == "0000000e" && portAnswers(regs) })
+		partsSettle(t, "a recovered CPLD", func() bool { return design(e) == "0000000e" && portAnswers(regs) })
 	})
 	t.Run("T-EMUC-166", func(t *testing.T) {
 		for _, version := range []string{"1.2-not-hex", "00000000a"} {

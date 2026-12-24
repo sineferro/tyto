@@ -62,7 +62,7 @@ func (s *Sim) newChassis(c Chassis) (chassis, error) {
 		if pl == (Place{}) {
 			continue
 		}
-		if _, ok := s.valueAt(pl, s.m.View()); !ok {
+		if _, ok := s.valueAt(pl, Live(s.m.View())); !ok {
 			return chassis{}, ErrChassis
 		}
 	}
@@ -112,47 +112,47 @@ func (s *Sim) unbound(at Place) bool {
 	})
 }
 
-// valueAt is the value at a place of a resource of the controller's own as of snap, as Redfish shows it where nothing is pinned.
-func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
-	ks, _ := s.keptAt(pl.Path, snap.Now())
-	return s.valueWith(pl, ks, snap)
+// valueAt is the value at a place of a resource of the controller's own as of view, as Redfish shows it where nothing is pinned.
+func (s *Sim) valueAt(pl Place, view View) (json.RawMessage, bool) {
+	ks, _ := s.keptAt(pl.Path, view)
+	return s.valueWith(pl, ks, view)
 }
 
 // valueWith is valueAt with ks as what the controller holds for the resource.
-func (s *Sim) valueWith(pl Place, ks []StoredValue, snap machine.Instant) (json.RawMessage, bool) {
-	c := capturedFor(s.unpinned(pl.Path, ks, snap), []Property{{Pointer: pl.Pointer}})[0]
+func (s *Sim) valueWith(pl Place, ks []StoredValue, view View) (json.RawMessage, bool) {
+	c := capturedFor(s.unpinned(pl.Path, ks, view), []Property{{Pointer: pl.Pointer}})[0]
 	return c.value, c.isValue
 }
 
-// unpinned is the body of the resource at path as the controller has it as of snap, with ks as what it holds for it: that of
+// unpinned is the body of the resource at path as the controller has it as of view, with ks as what it holds for it: that of
 // Redfish but for the pins, which are of Redfish's view alone. It is nil where the capture holds no such resource.
-func (s *Sim) unpinned(path string, ks []StoredValue, snap machine.Instant) []byte {
+func (s *Sim) unpinned(path string, ks []StoredValue, view View) []byte {
 	res, ok := s.src.Captured(path)
 	if !ok || res.Status/100 != http.StatusOK/100 {
 		return nil
 	}
-	body, _ := s.stored(path, res.Body, ks, nil, snap)
-	return s.run(path, s.withReadings(path, body, snap, nil), nil, snap)
+	body, _ := s.stored(path, res.Body, ks, nil, view)
+	return s.run(path, s.withReadings(path, body, view, nil), nil, view)
 }
 
-// foundAt is the body of the resource at path as the controller has it as of snap, nil where the family drops it for now.
-func (s *Sim) foundAt(path string, snap machine.Instant) []byte {
-	if s.leaving(path, snap, nil) == profile.Dropped {
+// foundAt is the body of the resource at path as the controller has it as of view, nil where the family drops it for now.
+func (s *Sim) foundAt(path string, view View) []byte {
+	if s.leaving(path, view.Machine, nil) == profile.Dropped {
 		return nil
 	}
-	ks, _ := s.keptAt(path, snap.Now())
-	return s.unpinned(path, ks, snap)
+	ks, _ := s.keptAt(path, view)
+	return s.unpinned(path, ks, view)
 }
 
-// valuesAt are the values at places as of snap, but for those that hold none or whose resource the family drops for now. Each
+// valuesAt are the values at places as of view, but for those that hold none or whose resource the family drops for now. Each
 // resource is read once, so that no write to it lands between two of its values.
-func (s *Sim) valuesAt(places []Place, snap machine.Instant) map[Place]json.RawMessage {
+func (s *Sim) valuesAt(places []Place, view View) map[Place]json.RawMessage {
 	by, out := map[string][]rfbody.Address{}, map[Place]json.RawMessage{}
 	for _, pl := range places {
 		by[pl.Path] = append(by[pl.Path], rfbody.Address{Pointer: pl.Pointer})
 	}
 	for path, at := range by {
-		body := s.foundAt(path, snap)
+		body := s.foundAt(path, view)
 		spans, found, err := rfbody.LocateAll(body, at)
 		if err != nil {
 			continue
@@ -167,9 +167,9 @@ func (s *Sim) valuesAt(places []Place, snap machine.Instant) map[Place]json.RawM
 }
 
 // textsAt are those of valuesAt that are texts.
-func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
+func (s *Sim) textsAt(places []Place, view View) map[Place]string {
 	out := map[Place]string{}
-	for pl, v := range s.valuesAt(places, snap) {
+	for pl, v := range s.valuesAt(places, view) {
 		var text string
 		if json.Unmarshal(v, &text) == nil {
 			out[pl] = text
@@ -179,7 +179,7 @@ func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
 }
 
 // textAt is the text at a place, empty where it holds none.
-func (s *Sim) textAt(pl Place, snap machine.Instant) string { return s.textsAt([]Place{pl}, snap)[pl] }
+func (s *Sim) textAt(pl Place, view View) string { return s.textsAt([]Place{pl}, view)[pl] }
 
 // resets is the computer's count of its resets and of the times its power went.
 func (c *chassis) resets(snap machine.Instant) string {
@@ -215,16 +215,24 @@ func with(ks, over []StoredValue) []StoredValue {
 	}), over...)
 }
 
+// at is c at now, with no end of an identify that is over.
+func (c chassis) at(now time.Time) chassis {
+	if !now.Before(c.until) {
+		c.until = time.Time{}
+	}
+	return c
+}
+
 // forget has the controller alone hold nothing that was set.
 func (c *chassis) forget() { c.until, c.held, c.lit = time.Time{}, false, false }
 
 // identified is the identify state: what the place shows, whichever surface set it, or what was set where there is no place.
-func (s *Sim) identified(snap machine.Instant) ipmitable.IdentifyState {
-	ks, c := s.keptAt(s.ipmi.chassis.Identify.Path, snap.Now())
-	timed := snap.Now().Before(c.until)
+func (s *Sim) identified(view View) ipmitable.IdentifyState {
+	ks, c := s.keptAt(s.ipmi.chassis.Identify.Path, view)
+	timed := !c.until.IsZero()
 	lit := timed || c.lit
 	if c.Identify != (Place{}) {
-		v, _ := s.valueWith(c.Identify, ks, snap)
+		v, _ := s.valueWith(c.Identify, ks, view)
 		lit = sameValue(v, c.Lit)
 	}
 	switch {
@@ -248,28 +256,26 @@ var restorePolicies = map[string]ipmitable.RestorePolicy{"AlwaysOff": ipmitable.
 
 // Version is the version of the firmware the controller runs, empty where nothing tells it.
 func (i IPMITable) Version() string {
-	s, snap := i.s, i.s.m.View()
-	if v, ok := snap.Value(s.ipmi.chassis.Version); ok && v.Validity == machine.Valid {
+	s, view := i.s, i.view()
+	if v, ok := view.Machine.Value(s.ipmi.chassis.Version); ok && v.Validity == machine.Valid {
 		return v.Text
 	}
 	if s.writeRules == nil || s.writeRules.Manager == "" {
 		return ""
 	}
-	return s.textAt(Place{s.writeRules.Manager, "/FirmwareVersion"}, snap)
+	return s.textAt(Place{s.writeRules.Manager, "/FirmwareVersion"}, view)
 }
 
-// Chassis is the state of the chassis, as the controller has it now.
+// Chassis is the state of the chassis.
 func (i IPMITable) Chassis() ipmitable.ChassisState {
-	s, snap := i.s, i.s.m.View()
-	st := ipmitable.ChassisState{Identify: s.identified(snap)}
-	s.wmu.Lock()
-	c := s.ipmi.chassis
-	s.wmu.Unlock()
+	s, view := i.s, i.view()
+	st := ipmitable.ChassisState{Identify: s.identified(view)}
+	c, snap := s.marksAt(view).chassis, view.Machine
 	power := c.power(snap)
 	st.On = isOn(power)
 	st.ByIPMI, st.ACFailed = st.On && c.byIPMI == c.resets(snap), c.lostAC == c.resets(snap)
 	if c.Restore != (Place{}) {
-		st.Restore = restorePolicies[s.textAt(c.Restore, snap)]
+		st.Restore = restorePolicies[s.textAt(c.Restore, view)]
 	}
 	return st
 }

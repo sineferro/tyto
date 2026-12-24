@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/node/nodetest"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -106,7 +107,8 @@ func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNo
 // firmwareUp waits for the firmware of c to have answered.
 func firmwareUp(t *testing.T, e *emuNode, c *emulatedBMC) {
 	t.Helper()
-	(&liveBMC{e: e}).await(t, "the firmware of the "+c.name(), liveBoot, func() bool { return c.sf.Status().State == surf.Up })
+	(&liveBMC{e: e}).await(t, "the firmware of the "+string(c.id), liveBoot,
+		func() bool { return c.Surface().Status().State == surf.Up })
 }
 
 func TestLiveHMC(t *testing.T) {
@@ -155,11 +157,11 @@ func TestLiveHMC(t *testing.T) {
 				map[string]string{"hmc": env[1]})
 			firmwareUp(t, e, e.n.behind)
 			addr := e.n.RedfishAddr().String()
-			// The BMC gives the firmware askBound to answer, longer than nodetest.GetWith waits.
+			// The BMC gives the firmware board.AskBound to answer, longer than nodetest.GetWith waits.
 			req, err := http.NewRequest("GET", "https://"+addr+hmcPath, http.NoBody)
 			testkit.Must(t, err)
 			req.Header.Set("X-Auth-Token", nodetest.LoginAt(t, addr, replayAccount))
-			client := &http.Client{Timeout: 2 * askBound, Transport: &http.Transport{DisableKeepAlives: true,
+			client := &http.Client{Timeout: 2 * board.AskBound, Transport: &http.Transport{DisableKeepAlives: true,
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the node's own certificate
 			resp, err := client.Do(req)
 			testkit.Must(t, err)
@@ -188,8 +190,8 @@ func TestLiveHMC(t *testing.T) {
 					default:
 					}
 				}
-				splicingLinks.set(note)
-				defer splicingLinks.set(nil)
+				board.OnSpliced(note)
+				defer board.OnSpliced(nil)
 				e := liveNode(t, env[0], map[string]string{"bmc": liveRecipe(t, "catalina.yaml", "i2c"),
 					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
 				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))

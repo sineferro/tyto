@@ -86,7 +86,10 @@ beside it when one is given. A line for each notice follows:
 ```
 $ tyto roost check --roost-revision v1.4-2-g9c1d site
 roost sha256:5f0c...e1 revision v1.4-2-g9c1d
+scenario is no directory that a roost has, so nothing in it was checked
 ```
+
+That notice is of a stray directory, or link, at the roost's top, which may be a kind's name misspelled: here `scenarios/`.
 
 `tyto serve --roost` reports the same digest in its status, as `roostDigest`, and the reports of `make scenarios` and
 `make gate` name it. The status lists in `captures` each sanitized capture the node has served, the one it started on and

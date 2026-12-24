@@ -14,16 +14,6 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
-// runnable is the levels machine's settings, its host run by the fake program.
-func runnable(t *testing.T) (rig, *qemutest.Program) {
-	t.Helper()
-	p := qemutest.NewProgram(t)
-	cfg := levelsRig(t)
-	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: qemutest.NoSandbox},
-		Directory: filepath.Join(p.Root, "vms")}
-	return cfg, p
-}
-
 // hostServed is a node that serves, its host's process running: the process, and what ends the node.
 func hostServed(t *testing.T, cfg rig, p *qemutest.Program) (n *Node, host *qemutest.Proc, serve context.CancelFunc,
 	done chan error) {
@@ -44,7 +34,7 @@ func hostServed(t *testing.T, cfg rig, p *qemutest.Program) (n *Node, host *qemu
 
 func TestHostProcess(t *testing.T) {
 	t.Run("Serve returning ends the host's process", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		_, host, cancel, done := hostServed(t, cfg, p)
 		if !host.Alive() {
 			t.Fatal("the host's process is not running")
@@ -58,7 +48,7 @@ func TestHostProcess(t *testing.T) {
 		}
 	})
 	t.Run("Close of a node that never served ends it", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		n, err := cfg.New(t, clock.NewDriven(epoch))
 		if err != nil {
 			t.Fatal(err)
@@ -71,7 +61,7 @@ func TestHostProcess(t *testing.T) {
 		}
 	})
 	t.Run("a second node on the directory of the first refuses to start, naming the step", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		first, _, cancel, done := hostServed(t, cfg, p)
 		defer func() { cancel(); nodetest.Within(t, done) }()
 		_ = first
@@ -80,7 +70,7 @@ func TestHostProcess(t *testing.T) {
 		}
 	})
 	t.Run("a program that is not there refuses the start, naming the step", func(t *testing.T) {
-		cfg, _ := runnable(t)
+		cfg, _ := hostRunnable(t)
 		cfg.Host.QEMU = filepath.Join(t.TempDir(), "absent")
 		if _, err := cfg.New(t, clock.NewDriven(epoch)); !errors.Is(err, ErrHost) || !errors.Is(err, vm.ErrNoQEMU) {
 			t.Errorf("the start = %v, want ErrHost naming the program", err)

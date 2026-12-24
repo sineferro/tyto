@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package blueprint
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/controller"
+)
+
+// ModelError is why a platform cannot model a capture: the step of the model that refused it, in fixed words, for its
+// cause.
+type ModelError struct {
+	Step string
+	Err  error
+}
+
+func (e *ModelError) Error() string { return "node: " + e.Step }
+
+func (e *ModelError) Unwrap() error { return e.Err }
+
+// The steps of the model a refusal names.
+const (
+	stepSets         = "the tree holds no set of the BMC, or of a relay that answered"
+	stepDerive       = "the tree's rows and hosts derive no start from the capture"
+	stepStart        = "the machine does not start at the state the capture shows"
+	stepMachine      = "the hardware is not one the machine can run"
+	stepBelief       = "a set's desync rules are not ones its controller can run"
+	stepReports      = "a metric report entry is not one the machine can refresh"
+	stepShown        = "the binding writes a resource the staged settings show"
+	stepCapabilities = "a set's capabilities do not build over the capture"
+	stepIPMI         = "the IPMI the BMC's set states cannot be served over the capture"
+)
+
+// modelRefused is the refusal of a platform that cannot model the capture, at step, for cause.
+func modelRefused(step string, cause error) error {
+	return admission.Refuse(admission.KindModel, &ModelError{Step: step, Err: cause})
+}
+
+// RefuseIPMI is the refusal of a start whose IPMI the engine that answers it cannot serve, for cause.
+func RefuseIPMI(cause error) error { return modelRefused(stepIPMI, cause) }
+
+// built is err, the failure of a controller to build, as a refusal where it is a family with no form for a write.
+func (mo *Model) built(err error) error {
+	if errors.Is(err, controller.ErrWrites) {
+		return admission.Refuse(admission.KindWrites, err)
+	}
+	if l, ok := errors.AsType[*controller.LANError](err); ok {
+		return modelRefused(stepIPMI, &ParameterError{mo.pl.Sets[string(answerer.BMC)].ID, l})
+	}
+	if c, ok := errors.AsType[*controller.OEMError](err); ok {
+		return mo.oemRefused(c)
+	}
+	if slices.ContainsFunc([]error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
+		controller.ErrIdentifyValue, controller.ErrBootStore, controller.ErrClockPlace,
+		controller.ErrNTPPlace}, func(refusal error) bool {
+		return errors.Is(err, refusal)
+	}) {
+		return modelRefused(stepIPMI, err)
+	}
+	return err
+}

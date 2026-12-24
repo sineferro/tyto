@@ -379,14 +379,8 @@ func (h Beliefs) Over(truth machine.Instant) machine.Instant {
 
 // Truth is snap without any controller's beliefs over it.
 func Truth(snap machine.Instant) machine.Instant {
-	switch v := snap.(type) {
-	case believed:
+	if v, ok := snap.(believed); ok {
 		return v.Instant
-	case frozen:
-		v.Instant = Truth(v.Instant)
-		return v
-	case interface{ Beneath() machine.Instant }: // a view that a controller has timed
-		return Truth(v.Beneath())
 	}
 	return snap
 }

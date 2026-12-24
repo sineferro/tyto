@@ -537,11 +537,6 @@ func TestDesyncPassesThrough(t *testing.T) {
 	}
 }
 
-// over is a view over another.
-type over struct{ machine.Instant }
-
-func (o over) Beneath() machine.Instant { return o.Instant }
-
 // The truth beneath a controller's view is the machine's, whatever the controller believes; an instant no controller
 // believes anything of is its own truth.
 func TestDesyncTruth(t *testing.T) {
@@ -550,9 +545,6 @@ func TestDesyncTruth(t *testing.T) {
 	w.write("b", "a")
 	if v, _ := belief.Truth(w.b.View()).Value(hostOrder); v.Text != orderAB {
 		t.Errorf("the truth beneath the controller's view holds %q, want the machine's %s", v.Text, orderAB)
-	}
-	if v, _ := belief.Truth(over{w.b.View()}).Value(hostOrder); v.Text != orderAB {
-		t.Errorf("the truth beneath a view over the controller's holds %q, want the machine's %s", v.Text, orderAB)
 	}
 	if truth := w.core.View(); belief.Truth(truth) != truth {
 		t.Error("the truth of the machine's own view is not that view")

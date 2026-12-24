@@ -277,15 +277,15 @@ func (g gated) Open(s machine.Instant) bool {
 	return machine.BootComplete(s, g.host, g.complete)
 }
 
-func (g gated) Relay(ctx context.Context, req *controller.Request, s machine.Instant) controller.Answer {
-	a := g.owner.Answer(ctx, req, s)
-	a.Header = controller.Dated(a.Header, s.Now().Add(-g.skew))
+func (g gated) Relay(ctx context.Context, req *controller.Request, view controller.View) controller.Answer {
+	a := g.owner.Answer(ctx, req, view)
+	a.Header = controller.Dated(a.Header, view.Machine.Now().Add(-g.skew))
 	return a
 }
 
-func (g gated) Failure(path string, status int, s machine.Instant) controller.Answer {
+func (g gated) Failure(path string, status int, view controller.View) controller.Answer {
 	a := g.owner.Failure(path, status)
-	a.Header = controller.Dated(a.Header, s.Now().Add(-g.skew))
+	a.Header = controller.Dated(a.Header, view.Machine.Now().Add(-g.skew))
 	return a
 }
 

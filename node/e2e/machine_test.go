@@ -71,7 +71,7 @@ func TestModelReset(t *testing.T) {
 			})
 			cfg := planted(t, m, bare, map[string]map[string]any{
 				m.System(): {allowable: []string{"On", "ForceOff"}}})
-			got := modelServed(t, cfg).fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceOff"}`)
+			got := modelServed(t, cfg).Fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceOff"}`)
 			if got.Status/100 == 2 {
 				t.Errorf("a reset with no reset capability = %d, want refused", got.Status)
 			}
@@ -103,7 +103,7 @@ func ruleOf(t *testing.T, cfg rig) profile.ETag {
 	if !cfg.Profiles.Has(cfg.Capture.Family()) {
 		t.Fatalf("no profile of family %q", cfg.Capture.Family())
 	}
-	res, err := cfg.resolved(t)
+	res, err := cfg.Resolved(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestModelTags(t *testing.T) {
 			read := func(r *replay, rule profile.ETag, steps int) (changed int, tags map[string]string, same int) {
 				tags = map[string]string{}
 				for range steps {
-					a := r.fetch(t, "GET", sensor)
+					a := r.Fetch(t, "GET", sensor)
 					tag, _ := value(a.Headers, "ETag")
 					if lastRead(t, requestsAt(t, r.n), sensor).Pinned {
 						t.Error("a body only the binding moved is marked as a pin's")
@@ -206,7 +206,7 @@ func TestModelledIdentity(t *testing.T) {
 					k+1, order)
 			}
 			swap := `{"Boot":{"BootOrder":["Boot000B","Boot000A"]}}`
-			if got := r.fetch(t, "PATCH", m.System(), swap); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", m.System(), swap); got.Status/100 != 2 {
 				t.Fatalf("replica %d: PATCH of its own boot order = %d %s", k+1, got.Status, got.Body)
 			}
 			if got := servedLiteral(t, r, mirror, "/Order"); !strings.HasPrefix(got, `["Device `+bare+`"`) {
@@ -229,7 +229,7 @@ func TestModelUnmodelled(t *testing.T) {
 				t.Fatalf("before any write status lists %+v and %d", rows, over)
 			}
 			sys := m.System()
-			if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"tag-1"}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", sys, `{"AssetTag":"tag-1"}`); got.Status/100 == 2 {
 				t.Fatalf("an unmodelled PATCH = %d, want refused", got.Status)
 			}
 			rows, over := unmodelledOf(t, r.n)
@@ -243,7 +243,7 @@ func TestModelUnmodelled(t *testing.T) {
 				for j := range 64 {
 					props = append(props, fmt.Sprintf(`"P%02d_%02d":1`, i, j))
 				}
-				if got := r.fetch(t, "PATCH", sys, "{"+strings.Join(props, ",")+"}"); got.Status/100 == 2 {
+				if got := r.Fetch(t, "PATCH", sys, "{"+strings.Join(props, ",")+"}"); got.Status/100 == 2 {
 					t.Fatalf("PATCH %d = %d", i, got.Status)
 				}
 			}
@@ -453,7 +453,7 @@ func TestPostCodeFollowsPost(t *testing.T) {
 		r := firstModelled(t, m)
 		shown := func() string {
 			t.Helper()
-			return pointed(t, r.fetch(t, "GET", path).Body, code.Pointer)
+			return pointed(t, r.Fetch(t, "GET", path).Body, code.Pointer)
 		}
 		want := []string{quoted(code.Off)}
 		for i := range posted(t, m) {
@@ -524,7 +524,7 @@ func progressing(t *testing.T, m *machines.M, withTime bool) rig {
 // the body shows none.
 func progressOf(t *testing.T, m *machines.M, r *replay) (state, at string) {
 	t.Helper()
-	got := r.fetch(t, "GET", m.System())
+	got := r.Fetch(t, "GET", m.System())
 	if got.Status != 200 {
 		t.Fatalf("GET the system = %d", got.Status)
 	}

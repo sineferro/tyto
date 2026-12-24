@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/tyto/controller/belief"
 )
 
 // FuzzReadSnapshot holds the node's snapshot reader to its form: what it takes it reads back the same once written
@@ -80,28 +77,27 @@ func FuzzReadSnapshot(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	limits := map[string]bounds{"bmc": {store: 4, reports: 4, logs: 4}, "satellite": {store: 4, reports: 4}}
-	believers := map[answerer.ID]*belief.Machine{answerer.BMC: nil}
-	held := map[string]bool{"satellite": true}
+	desyncs := map[string]bool{"bmc": true, "satellite": true}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		m, ds, states, aside, err := readSnapshot(b, limits, believers, held)
+		got, err := readSnapshot(b, limits, desyncs)
 		if err != nil {
-			if m != nil || ds != nil || states != nil || aside != nil {
-				t.Fatalf("a refused snapshot handed back %q and %+v", m, ds)
+			if got.machine != nil || got.controllers != nil || got.desync != nil {
+				t.Fatalf("a refused snapshot handed back %q and %+v", got.machine, got.controllers)
 			}
 			return
 		}
-		if len(ds) != len(limits) || !json.Valid(m) || len(states) > len(believers) || states[answerer.BMC] == nil &&
-			len(states) > 0 {
-			t.Fatalf("an accepted snapshot read as %q and %+v", m, ds)
+		if len(got.controllers) != len(limits) || !json.Valid(got.machine) {
+			t.Fatalf("an accepted snapshot read as %q and %+v", got.machine, got.controllers)
 		}
-		for id, st := range aside {
-			if !held[id] || st == nil {
-				t.Fatalf("an accepted snapshot held %v aside for %s", st, id)
+		for id, st := range got.desync {
+			if !desyncs[id] || st == nil {
+				t.Fatalf("an accepted snapshot held %v out of step for %s", st, id)
 			}
 		}
-		out := saidAgain(t, m, ds)
-		m2, ds2, _, _, err := readSnapshot(out, limits, believers, held)
-		if err != nil || string(m2) != string(m) || string(saidAgain(t, m2, ds2)) != string(out) {
+		out := snapshotAgain(t, got.machine, got.controllers)
+		again, err := readSnapshot(out, limits, desyncs)
+		if err != nil || string(again.machine) != string(got.machine) ||
+			string(snapshotAgain(t, again.machine, again.controllers)) != string(out) {
 			t.Fatalf("an accepted snapshot reads otherwise once written again: %v", err)
 		}
 	})

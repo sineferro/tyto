@@ -103,7 +103,7 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 	const secondID = 3
 	over := func(method, body string) func(q *turns) error {
 		return func(q *turns) error {
-			if got := q.fetch(q.t, method, accountsPath+"/2", body).Status; got/100 != 2 {
+			if got := q.Fetch(q.t, method, accountsPath+"/2", body).Status; got/100 != 2 {
 				return fmt.Errorf("%s = %d", method, got)
 			}
 			return nil

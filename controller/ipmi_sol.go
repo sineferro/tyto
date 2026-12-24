@@ -22,7 +22,13 @@ type serial struct {
 
 // SOL is how serial over LAN is served, zero where it is not.
 func (i IPMITable) SOL() ipmitable.SOLSettings {
-	s := i.s
+	if m := i.memory(); m != nil {
+		return m.serial
+	}
+	return i.s.solNow()
+}
+
+func (s *Sim) solNow() ipmitable.SOLSettings {
 	if s.ipmi.serial == nil {
 		return ipmitable.SOLSettings{}
 	}

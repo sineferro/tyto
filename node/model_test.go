@@ -3,7 +3,6 @@
 package node
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/fixtures"
@@ -25,7 +23,6 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -84,15 +81,6 @@ func TestReplicasApart(t *testing.T) {
 		part, serialAt := machines.Replaceable(t, m.PlatformAt(t, m.Bundles(t)[0]))
 		nodes := replicasOf(t, identified(t, m), "lab")
 		one, other := nodes[0], nodes[1]
-		for i, r := range nodes {
-			d, err := generate.Derive(inputsOf(r.n.res, r.n.tree))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if mo := r.n.model; !maps.Equal(mo.b.State, d.Binding.State) || !slices.Equal(mo.b.Entries(), d.Binding.Entries()) {
-				t.Errorf("replica %d does not start as its own bodies say", i+1)
-			}
-		}
 		was, others := identityOf(t, m, one), identityOf(t, m, other)
 		if len(was) == 0 || was[serialAt] == others[serialAt] {
 			t.Fatalf("both replicas show the serial %s at the part, want each its own", was[serialAt])
@@ -155,14 +143,6 @@ func TestModelListeners(t *testing.T) {
 			}
 		})
 	})
-}
-
-// editedCfg is capturedCfg modelled on a copy of m's platform tree that edit has changed, at bundle.
-func editedCfg(t *testing.T, m *machines.M, bundle string, edit func(tree string)) rig {
-	t.Helper()
-	cfg := capturedCfg(t, m)
-	cfg.roost, cfg.Platform, cfg.Bundle = m.EditedRoost(t, edit), m.Machine.Platform, bundle
-	return cfg
 }
 
 // A host and a controller run on the timings the hardware states, listed as stated; where it states none, on the
@@ -253,20 +233,6 @@ func TestPostStateWords(t *testing.T) {
 	}
 }
 
-// derivedRows are the rows Derive gives in, by name.
-func derivedRows(t *testing.T, in generate.Inputs) map[string]string {
-	t.Helper()
-	d, err := generate.Derive(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, s := range d.Rows {
-		out[s.Name] = fmt.Sprint(s.Value)
-	}
-	return out
-}
-
 // Each row is absent on a machine that lacks what it stands in for: the scenarios have the machines that have it list it.
 func TestStandInRows(t *testing.T) {
 	t.Parallel()
@@ -286,27 +252,6 @@ func TestStandInRows(t *testing.T) {
 			if strings.HasSuffix(name, " settings stored") && !m.Has("stored-settings") {
 				t.Errorf("with no stored settings the node lists %q", name)
 			}
-		}
-		if !m.Has("host-off") {
-			return
-		}
-		pl := *r.n.model.pl
-		pl.Hardware.Signals = map[string]platform.Signal{}
-		gating := 0
-		for id, s := range r.n.model.pl.Hardware.Signals {
-			if strings.HasPrefix(s.From, "on(") {
-				gating++
-			} else {
-				pl.Hardware.Signals[id] = s
-			}
-		}
-		if gating == 0 {
-			t.Fatal("the platform gates no signal by the host's power")
-		}
-		in := inputsOf(r.n.res, r.n.tree)
-		in.Platform = &pl
-		if v, ok := derivedRows(t, in)["host-off readings"]; ok {
-			t.Errorf("with no signal gated by the host's power the node lists %q", v)
 		}
 	})
 }
@@ -355,7 +300,7 @@ func TestAliasesAreTheFamilys(t *testing.T) {
 			cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 				Seed:    []byte("aliases"),
 				Capture: importedAs(t, dump, m.Machine.Family, table), Profiles: table, Platform: m.Machine.Platform,
-				Bundle: m.Bundles(t)[0], roost: m.Roost}
+				Bundle: m.Bundles(t)[0], Roost: m.Roost}
 			return len(servingOn(t, cfg, clock.NewDriven(epoch)).model.b.Table.Quantities)
 		}
 		// A family that names the member its legacy sensors are joined by has them joined without the pointer asked for;
@@ -372,30 +317,6 @@ func TestAliasesAreTheFamilys(t *testing.T) {
 			t.Errorf("%d quantities bound with the family's number pointer and %d without it, want more without", a, b)
 		}
 	})
-}
-
-func TestShownKeys(t *testing.T) {
-	t.Parallel()
-	t.Run("each controller compares the keys its own bodies show, and the absent and dark faults of each part shown",
-		func(t *testing.T) {
-			power, temp := machine.Region("host", machine.PowerRegion), machine.Quantity("temp")
-			mo := &blueprint{derived: generate.Derived{Binding: generate.Binding{Rows: []generate.Row{
-				{Controller: "bmc", Source: generate.Source(power.String())},
-				{Controller: "bmc", Source: "c:fan1"},
-				{Controller: "sat", Source: generate.Source(temp.String())},
-			}}}}
-			want := []machine.Key{machine.Faulted("fan1", machine.FaultAbsent), machine.Faulted("fan1", machine.FaultDark), power}
-			slices.SortFunc(want, cmp.Compare[machine.Key])
-			if got := mo.shownKeys("bmc"); !slices.Equal(got, want) {
-				t.Errorf("the BMC compares %v, want %v", got, want)
-			}
-			if got := mo.shownKeys("sat"); !slices.Equal(got, []machine.Key{temp}) {
-				t.Errorf("the relay compares %v, want only %v", got, temp)
-			}
-			if got := mo.shownKeys("none"); len(got) != 0 {
-				t.Errorf("a controller with no bodies compares %v", got)
-			}
-		})
 }
 
 func TestSamples(t *testing.T) {

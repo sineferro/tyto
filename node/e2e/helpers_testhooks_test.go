@@ -17,10 +17,44 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
+
+// supervisedConfig is the settings of the node supervised serves.
+func supervisedConfig(t *testing.T, index int) rig {
+	t.Helper()
+	return rig{Rig: nodetest.SupervisedRig(t, index)}
+}
+
+// panicsOnce panics the first time node index enters unit.
+func panicsOnce(t *testing.T, index int, unit string) {
+	t.Helper()
+	faulting(t, nodetest.PanicsAfter(index, unit, 0))
+}
+
+// panicsAfter lets node index enter unit pass times, then panics the next time it does.
+func panicsAfter(t *testing.T, index int, unit string, pass int) {
+	t.Helper()
+	faulting(t, nodetest.PanicsAfter(index, unit, pass))
+}
+
+// stopping holds node 1 at units, until the test lets it go.
+func stopping(t *testing.T, units ...string) nodetest.Stops {
+	t.Helper()
+	return nodetest.Stopping(t, faulting, units...)
+}
+
+// stoppable serves cfg on clk until stop is called or the test ends.
+func stoppable(t *testing.T, cfg rig, clk clock.Clock) (*replay, func()) {
+	t.Helper()
+	n, err := cfg.New(t, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := nodetest.Serving(t, n)
+	return &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n}, stop
+}
 
 const imageL2 = "IMG-ALPHA-STD-L2.bin"
 
@@ -35,14 +69,14 @@ type watch struct {
 // it waits for the machine), the watcher is held there the first time it comes to it, until the release given is
 // called, which the test defers so that it runs before the node is shut down. Each of units holds the node there
 // the first time it comes to it, as stopping does.
-func watched(t *testing.T, at string, units ...string) (watch, stops, func()) {
+func watched(t *testing.T, at string, units ...string) (watch, nodetest.Stops, func()) {
 	t.Helper()
 	decided, held, let := make(chan struct{}, 64), make(chan struct{}), make(chan struct{})
-	s := stops{at: map[string]chan struct{}{}, let: map[string]func(){}}
+	s := nodetest.Stops{At: map[string]chan struct{}{}, Let: map[string]func(){}}
 	gates, taken := map[string]chan struct{}{}, map[string]*atomic.Bool{}
 	for _, u := range units {
 		gate := make(chan struct{})
-		s.at[u], gates[u], taken[u], s.let[u] = make(chan struct{}), gate, &atomic.Bool{}, sync.OnceFunc(func() { close(gate) })
+		s.At[u], gates[u], taken[u], s.Let[u] = make(chan struct{}), gate, &atomic.Bool{}, sync.OnceFunc(func() { close(gate) })
 	}
 	var once sync.Once
 	faulting(t, func(node int, unit string) {
@@ -56,11 +90,11 @@ func watched(t *testing.T, at string, units ...string) (watch, stops, func()) {
 				<-let
 			})
 		case gates[unit] != nil && taken[unit].CompareAndSwap(false, true):
-			close(s.at[unit])
+			close(s.At[unit])
 			<-gates[unit]
 		}
 	})
-	t.Cleanup(s.letAll)
+	t.Cleanup(s.LetAll)
 	return watch{decided: decided, held: held}, s, sync.OnceFunc(func() { close(let) })
 }
 
@@ -98,91 +132,6 @@ func faulting(t *testing.T, f func(node int, unit string)) {
 	t.Cleanup(func() { node.OnCrashPoint(nil) })
 }
 
-// panicsAfter lets node index enter unit pass times, then panics the next time it does.
-func panicsAfter(t *testing.T, index int, unit string, pass int) {
-	t.Helper()
-	var left atomic.Int32
-	left.Store(int32(pass) + 1)
-	faulting(t, func(node int, u string) {
-		if node == index && u == unit && left.Add(-1) == 0 {
-			panic("a bug in the " + u)
-		}
-	})
-}
-
-// panicsOnce panics the first time node index enters unit.
-func panicsOnce(t *testing.T, index int, unit string) {
-	t.Helper()
-	panicsAfter(t, index, unit, 0)
-}
-
-// stoppable serves cfg on clk until stop is called or the test ends.
-func stoppable(t *testing.T, cfg rig, clk clock.Clock) (*replay, func()) {
-	t.Helper()
-	n, err := cfg.New(t, clk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop := nodetest.Serving(t, n)
-	return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
-}
-
-func stopping(t *testing.T, units ...string) stops {
-	t.Helper()
-	s := stops{at: map[string]chan struct{}{}, let: map[string]func(){}}
-	gates, taken := map[string]chan struct{}{}, map[string]*atomic.Bool{}
-	for _, u := range units {
-		gate := make(chan struct{})
-		s.at[u], gates[u], taken[u], s.let[u] = make(chan struct{}), gate, &atomic.Bool{}, sync.OnceFunc(func() { close(gate) })
-	}
-	faulting(t, func(node int, u string) {
-		if gate, ok := gates[u]; ok && node == 1 && taken[u].CompareAndSwap(false, true) {
-			close(s.at[u])
-			<-gate
-		}
-	})
-	t.Cleanup(s.letAll)
-	return s
-}
-
-// stops holds node 1 the first time it enters each unit named, until the test lets it go: at is closed once it is held
-// there. Whatever is still held is let go when the test ends.
-type stops struct {
-	at  map[string]chan struct{}
-	let map[string]func()
-}
-
-func (s stops) letAll() {
-	for _, let := range s.let {
-		let()
-	}
-}
-
-// draining waits for the level s holds to wait for the requests under way, and fails the test where it moved the node
-// first.
-func (s stops) draining(t *testing.T) {
-	t.Helper()
-	select {
-	case <-s.at["drain"]:
-	case <-s.at["left"]:
-		t.Error("the act moved the node with a request under way")
-	case <-time.After(failsafe):
-		t.Fatal("the act neither waited for the requests under way nor moved the node")
-	}
-}
-
-// movedBut lets every unit s holds go but last, and waits for the level to hold there: the old life still serves,
-// its door decided.
-func (s stops) movedBut(t *testing.T, last string) {
-	t.Helper()
-	for u, let := range s.let {
-		if u != last {
-			let()
-		}
-	}
-	nodetest.Within(t, s.at[last])
-}
-
 // storedAt is the node's settings that classify the system's asset tag as a stored value, the one place a write of the
 // machine's own is kept.
 func storedAt(t *testing.T, m *machines.M) rig {
@@ -197,15 +146,6 @@ func storedAt(t *testing.T, m *machines.M) rig {
 func supervised(t *testing.T, index int) *node.Node {
 	t.Helper()
 	return servingOn(t, supervisedConfig(t, index), clock.NewDriven(epoch))
-}
-
-// supervisedConfig is the settings of the node supervised serves.
-func supervisedConfig(t *testing.T, index int) rig {
-	t.Helper()
-	cfg := rootCfg(t, testkit.Loopback())
-	cfg.Capture, cfg.Profiles, cfg.Index = sessionStore(t, sessionCapture(300)), withRules(t, nil), index
-	cfg.Accounts = []controller.Account{nodeAdmin}
-	return cfg
 }
 
 // withClasses lands the BMC's writes where classes say, in every node the test starts.

@@ -18,13 +18,13 @@ import (
 
 // aheadBy is the guest of the host's start setting its RTC so far ahead of the node's clock.
 func aheadBy(start uint64, by time.Duration) machine.Act {
-	return machine.GuestClock{Computer: computer, Start: start, Offset: by}
+	return machine.GuestClock{Computer: theComputer, Start: start, Offset: by}
 }
 
 // hostRig is the machine named, its host in a virtual machine that the test's fake stands in for.
 func hostRig(t *testing.T, name string, more ...machines.Change) (*replay, *fakeHost) {
 	t.Helper()
-	fs := hosted(t)
+	fs := hostsFaked(t)
 	cfg := levelRig(t, name, more...)
 	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
 	r := modelServed(t, cfg)
@@ -44,7 +44,7 @@ func TestHostClockFollows(t *testing.T) {
 			t.Fatalf("the guest's set = %+v", got)
 		}
 		l.showsTime("the guest set its RTC ten years ahead", r, decade)
-		wantDate(t, "the answer", r.fetch(t, "GET", theManager), r.n.clk.Now().Add(decade))
+		wantDate(t, "the answer", r.Fetch(t, "GET", theManager), r.n.clk.Now().Add(decade))
 		h.tell(aheadBy(1, decade+time.Second))
 		l.showsTime("a second more", r, decade)
 
@@ -75,7 +75,7 @@ func TestHostClockFollows(t *testing.T) {
 // stateSince is when the computer came to its state on the node's clock, as the machine has it and not the controller.
 func stateSince(t *testing.T, r *replay) time.Time {
 	t.Helper()
-	v, _ := r.n.Machine().View().Value(machine.Region(computer, machine.BootProgressSince))
+	v, _ := r.n.Machine().View().Value(machine.Region(theComputer, machine.BootProgressSince))
 	date, _, _ := strings.Cut(v.Text, " ")
 	at, err := time.Parse(time.RFC3339, date)
 	testkit.Must(t, err)
@@ -94,9 +94,9 @@ func TestHostClockStamped(t *testing.T) {
 	t.Run("the system's last state, reached after a set", func(t *testing.T) {
 		for _, unread := range []time.Duration{10 * time.Minute, 3 * time.Hour} { // the second is past the history kept
 			r, h := hostRig(t, "counted", ticking...)
-			powered(t, r, "ForceOff")
+			resetAs(t, r, "ForceOff")
 			r.clk.Advance(time.Minute)
-			powered(t, r, "On")
+			resetAs(t, r, "On")
 			for range 60 { // until it runs, which is in its POST
 				if h.tell(aheadBy(2, decade)).Outcome == machine.Applied {
 					break
@@ -118,18 +118,18 @@ func TestHostClockStamped(t *testing.T) {
 	t.Run("the system's last state over a move to another level and a restore", func(t *testing.T) {
 		r, h := hostRig(t, "counted", append(countedApart(), ticking...)...)
 		sets(t, h, 1, decade)
-		powered(t, r, "ForceOff")
+		resetAs(t, r, "ForceOff")
 		r.clk.Advance(time.Minute)
 		off := stateSince(t, r)
 		snap := adminOf(t, r.n, "GET", "/admin/v1/snapshot")
-		powered(t, r, "On")
+		resetAs(t, r, "On")
 		r.clk.Advance(time.Minute)
 		on := stateSince(t, r)
 		sets(t, h, 2, 2*decade)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 		wantReached(t, "on the next level", r, on.Add(decade))
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
-		powered(t, r, "ForceOff")
+		resetAs(t, r, "ForceOff")
 		r.clk.Advance(time.Minute)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 		wantReached(t, "restored", r, off.Add(decade))
@@ -147,9 +147,9 @@ func TestHostClockStamped(t *testing.T) {
 	t.Run("the entries of a log", func(t *testing.T) {
 		r, h := hostRig(t, "counted", ticking...)
 		at := r.n.clk.Now()
-		pulls(t, r)
+		cardPulled(t, r)
 		sets(t, h, 1, decade)
-		reseats(t, r)
+		cardReseated(t, r)
 		sets(t, h, 1, 0)
 		got := shownEntries(t, r)
 		if n := len(got); n < 2 || !got[n-2].Created.Equal(at) || !got[n-1].Created.Equal(at.Add(decade)) {
@@ -170,13 +170,13 @@ func TestHostClockNTPComesAndGoes(t *testing.T) {
 	on := adminOf(t, r.n, "GET", "/admin/v1/snapshot")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", on)
 	l.showsTime("restored with NTP on", r, 0)
-	powered(t, r, "On")
+	resetAs(t, r, "On")
 	hostSettled(t, r)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/factory-default", `{"controller":"bmc"}`)
-	booted(t, r.n)
-	wantDate(t, "NTP off by a factory default, an answer", r.fetch(t, "GET", theManager), r.n.clk.Now())
+	bmcBooted(t, r.n)
+	wantDate(t, "NTP off by a factory default, an answer", r.Fetch(t, "GET", theManager), r.n.clk.Now())
 	h.tell(aheadBy(2, decade+time.Hour))
-	wantDate(t, "the RTC an hour on, an answer", r.fetch(t, "GET", theManager), r.n.clk.Now().Add(time.Hour))
+	wantDate(t, "the RTC an hour on, an answer", r.Fetch(t, "GET", theManager), r.n.clk.Now().Add(time.Hour))
 	l.showsTime("the RTC an hour on", r, time.Hour)
 }
 
@@ -192,7 +192,7 @@ func TestHostClockStale(t *testing.T) {
 	if got := managerTime(t, r); got != was {
 		t.Errorf("stale, the manager shows %s, want %s", got, was)
 	}
-	wantDate(t, "stale, the answer", r.fetch(t, "GET", theManager), r.n.clk.Now().Add(2*decade))
+	wantDate(t, "stale, the answer", r.Fetch(t, "GET", theManager), r.n.clk.Now().Add(2*decade))
 }
 
 // A relayed controller's clock is that of the same RTC.
@@ -256,7 +256,7 @@ func TestHostClockRefused(t *testing.T) {
 func TestHostClockKept(t *testing.T) {
 	dated := func(what string, r *replay, ahead time.Duration) {
 		t.Helper()
-		wantDate(t, what, r.fetch(t, "GET", levelsHost), r.n.clk.Now().Add(ahead))
+		wantDate(t, what, r.Fetch(t, "GET", levelsHost), r.n.clk.Now().Add(ahead))
 	}
 	r, h := hostRig(t, "levels")
 	starts := func(what string, ahead time.Duration) {
@@ -272,7 +272,7 @@ func TestHostClockKept(t *testing.T) {
 	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 	dated("on the next level", r, decade)
 	starts("on the next level", decade)
-	if got := machine.ClockOffsetOf(r.n.Machine().View(), computer); got != decade {
+	if got := machine.ClockOffsetOf(r.n.Machine().View(), theComputer); got != decade {
 		t.Errorf("the new machine holds %v, want %v", got, decade)
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)

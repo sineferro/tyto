@@ -39,10 +39,10 @@ func TestReadSnapshotForm(t *testing.T) {
 	kept := func(v string) string { return `[{"path":"/p","pointer":"/a","value":` + v + `}]` }
 	report := `{"id":"r","text":"1","validity":"valid","at":"2026-03-04T05:06:07Z"}`
 	good := snapshotBody(kept(valueOf(4<<10)), "["+report+","+report+"]", `false`, oneAccount, `2`)
-	_, ds, _, _, err := readSnapshot(good, lim, nil, nil)
-	if err != nil || len(ds["bmc"].Accounts) != 1 || ds["bmc"].NextAccount != 2 || len(ds["bmc"].Accounts[0].Digest) != 32 ||
-		len(ds["bmc"].Store[0].Value) != 4<<10 {
-		t.Fatalf("a snapshot within every bound reads as %+v, %v", ds, err)
+	got, err := readSnapshot(good, lim, nil)
+	if d := got.controllers["bmc"]; err != nil || len(d.Accounts) != 1 || d.NextAccount != 2 ||
+		len(d.Accounts[0].Digest) != 32 || len(d.Store[0].Value) != 4<<10 {
+		t.Fatalf("a snapshot within every bound reads as %+v, %v", got.controllers, err)
 	}
 	edited := func(old, repl string) string { return strings.Replace(oneAccount, old, repl, 1) }
 	accounts := func(n int) string {
@@ -66,8 +66,8 @@ func TestReadSnapshotForm(t *testing.T) {
 		"a store entry past its bound": snapshotBody(`[{"path":"/p","pointer":"/a","value":1},{"path":"/p","pointer":"/b",`+
 			`"value":1},{"path":"/p","pointer":"/c","value":1}]`, `[]`, `false`, oneAccount, `2`),
 	} {
-		if m, ds, _, _, err := readSnapshot(b, lim, nil, nil); !errors.Is(err, errSnapshot) || m != nil || ds != nil {
-			t.Errorf("%s: read as %v, %v", name, ds, err)
+		if got, err := readSnapshot(b, lim, nil); !errors.Is(err, errSnapshot) || got.machine != nil || got.controllers != nil {
+			t.Errorf("%s: read as %v, %v", name, got.controllers, err)
 		}
 	}
 }
@@ -95,7 +95,7 @@ func TestReadSnapshotHostile(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)
-		_, _, _, _, err := readSnapshot(b, lim, nil, nil)
+		_, err := readSnapshot(b, lim, nil)
 		runtime.ReadMemStats(&after)
 		if !errors.Is(err, errSnapshot) {
 			t.Errorf("%s: read: %v", name, err)
@@ -109,13 +109,13 @@ func TestReadSnapshotHostile(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	m, _, _, _, err := readSnapshot(keyed, lim, nil, nil)
+	got, err := readSnapshot(keyed, lim, nil)
 	runtime.ReadMemStats(&after)
-	if err != nil || len(m) < size/2 {
-		t.Errorf("a machine part of many keys, for the machine to judge: %d bytes, %v", len(m), err)
+	if err != nil || len(got.machine) < size/2 {
+		t.Errorf("a machine part of many keys, for the machine to judge: %d bytes, %v", len(got.machine), err)
 	}
 	if spent := after.TotalAlloc - before.TotalAlloc; spent > size/8 {
-		t.Errorf("handing on a machine part of %d bytes allocated %d", len(m), spent)
+		t.Errorf("handing on a machine part of %d bytes allocated %d", len(got.machine), spent)
 	}
 }
 
@@ -126,11 +126,11 @@ func TestReadSnapshotDurableBytes(t *testing.T) {
 	pad := strings.Repeat(" ", maxDurable)
 	durable := `{"bmc":{"store":[],"reports":[],"lockdown":false,"accounts":[],"nextAccount":1}}`
 	padded := []byte(`{"format":1,"machine":{` + pad + `},"controllers":` + durable + `}`)
-	if _, _, _, _, err := readSnapshot(padded, lim, nil, nil); err != nil {
+	if _, err := readSnapshot(padded, lim, nil); err != nil {
 		t.Errorf("a machine part of %d bytes: %v", len(pad), err)
 	}
 	bad := []byte(`{"format":1,"machine":{},"controllers":{` + pad + durable[1:] + `}`)
-	if _, _, _, _, err := readSnapshot(bad, lim, nil, nil); !errors.Is(err,
+	if _, err := readSnapshot(bad, lim, nil); !errors.Is(err,
 		errSnapshot) {
 		t.Errorf("a controllers part of %d bytes: %v", len(pad)+len(durable), err)
 	}
@@ -154,7 +154,7 @@ func TestReadSnapshotFieldUnits(t *testing.T) {
 		"a path escaped to the bound":        kept(quoted(`\u003c`, (field-2)/6)),
 		"a validity of the bound as written": held(quoted("v", 30)),
 	} {
-		if _, _, _, _, err := readSnapshot(b, lim, nil, nil); err != nil {
+		if _, err := readSnapshot(b, lim, nil); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -163,8 +163,8 @@ func TestReadSnapshotFieldUnits(t *testing.T) {
 		"a path escaped past the bound":      kept(quoted(`\u003c`, (field-2)/6+1)),
 		"a validity one byte past the bound": held(quoted("v", 31)),
 	} {
-		if m, ds, _, _, err := readSnapshot(b, lim, nil, nil); !errors.Is(err, errSnapshot) || m != nil || ds != nil {
-			t.Errorf("%s: read as %v, %v", name, ds, err)
+		if got, err := readSnapshot(b, lim, nil); !errors.Is(err, errSnapshot) || got.machine != nil || got.controllers != nil {
+			t.Errorf("%s: read as %v, %v", name, got.controllers, err)
 		}
 	}
 }
@@ -186,11 +186,11 @@ func TestSnapshotWrittenAsRead(t *testing.T) {
 		`{"name":"other","captured":0,"next":1,"entries":[]}]`
 	logged := strings.Replace(in, `"nextAccount":9}`, `"nextAccount":9,`+logs+`}`, 1)
 	for _, in := range []string{in, moved, logged} {
-		m, ds, _, _, err := readSnapshot([]byte(in), lim, nil, nil)
+		got, err := readSnapshot([]byte(in), lim, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out := saidAgain(t, m, ds); string(out) != in {
+		if out := snapshotAgain(t, got.machine, got.controllers); string(out) != in {
 			t.Errorf("written again as\n%s\nwant\n%s", out, in)
 		}
 	}
@@ -213,7 +213,7 @@ func TestSnapshotWrittenAsRead(t *testing.T) {
 		"logs not a list": {`"nextAccount":9}`, `"nextAccount":9,"logs":{}}`},
 	} {
 		bad := strings.Replace(in, edit[0], edit[1], 1)
-		if _, _, _, _, err := readSnapshot([]byte(bad), lim, nil, nil); !errors.Is(err, errSnapshot) {
+		if _, err := readSnapshot([]byte(bad), lim, nil); !errors.Is(err, errSnapshot) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -229,8 +229,8 @@ func TestReadSnapshotEnvelope(t *testing.T) {
 		return []byte(`{"format":` + format + `,"machine":` + machine + `,"controllers":` + controllers + `}`)
 	}
 	good := envelope("1", `{"a": 1}`, `{`+bmc+`,`+satellite+`}`)
-	if m, ds, _, _, err := readSnapshot(good, lim, nil, nil); err != nil || string(m) != `{"a": 1}` || len(ds) != 2 {
-		t.Fatalf("a snapshot of every controller reads as %q, %v, %v", m, ds, err)
+	if got, err := readSnapshot(good, lim, nil); err != nil || string(got.machine) != `{"a": 1}` || len(got.controllers) != 2 {
+		t.Fatalf("a snapshot of every controller reads as %q, %v, %v", got.machine, got.controllers, err)
 	}
 	for name, b := range map[string][]byte{
 		"a controller twice":        envelope("1", `{}`, `{`+bmc+`,`+satellite+`,`+bmc+`}`),
@@ -246,11 +246,11 @@ func TestReadSnapshotEnvelope(t *testing.T) {
 		"another value after":       append(append([]byte{}, good...), `{}`...),
 		"a stray byte after":        append(append([]byte{}, good...), 'x'),
 	} {
-		if m, ds, _, _, err := readSnapshot(b, lim, nil, nil); !errors.Is(err, errSnapshot) || m != nil || ds != nil {
-			t.Errorf("%s: read as %q, %v, %v", name, m, ds, err)
+		if got, err := readSnapshot(b, lim, nil); !errors.Is(err, errSnapshot) || got.machine != nil || got.controllers != nil {
+			t.Errorf("%s: read as %q, %v, %v", name, got.machine, got.controllers, err)
 		}
 	}
-	if _, _, _, _, err := readSnapshot(append(append([]byte{}, good...), " \n"...), lim, nil, nil); err != nil {
+	if _, err := readSnapshot(append(append([]byte{}, good...), " \n"...), lim, nil); err != nil {
 		t.Errorf("space after the snapshot: %v", err)
 	}
 }
@@ -263,10 +263,10 @@ func TestReadSnapshotNameBounds(t *testing.T) {
 		stamp := instant + strings.Repeat("0", raw-3-len(instant)) + "Z"
 		return snapshotBody(`[]`, `[{"id":"r","text":"1","validity":"valid","at":"`+stamp+`"}]`, `false`, oneAccount, `2`)
 	}
-	if _, _, _, _, err := readSnapshot(at(64), lim, nil, nil); err != nil {
+	if _, err := readSnapshot(at(64), lim, nil); err != nil {
 		t.Errorf("an instant of 64 bytes as written: %v", err)
 	}
-	if _, _, _, _, err := readSnapshot(at(65), lim, nil, nil); !errors.Is(err, errSnapshot) {
+	if _, err := readSnapshot(at(65), lim, nil); !errors.Is(err, errSnapshot) {
 		t.Errorf("an instant of 65 bytes as written: %v", err)
 	}
 	const size = 8 << 20
@@ -274,7 +274,7 @@ func TestReadSnapshotNameBounds(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	_, _, _, _, err := readSnapshot(body, lim, nil, nil)
+	_, err := readSnapshot(body, lim, nil)
 	runtime.ReadMemStats(&after)
 	if !errors.Is(err, errSnapshot) {
 		t.Errorf("a controller id of %d bytes: %v", size, err)
@@ -288,14 +288,14 @@ func TestReadSnapshotNameBounds(t *testing.T) {
 func TestReadSnapshotValuesOwnTheirBytes(t *testing.T) {
 	t.Parallel()
 	b := snapshotBody(`[{"path":"/p","pointer":"/a","value":{"k":"held"}}]`, `[]`, `false`, oneAccount, `2`)
-	_, ds, _, _, err := readSnapshot(b, map[string]bounds{"bmc": {store: 2, reports: 2}}, nil, nil)
-	if err != nil || len(ds["bmc"].Store) != 1 {
-		t.Fatalf("read as %v, %v", ds, err)
+	held, err := readSnapshot(b, map[string]bounds{"bmc": {store: 2, reports: 2}}, nil)
+	if err != nil || len(held.controllers["bmc"].Store) != 1 {
+		t.Fatalf("read as %v, %v", held.controllers, err)
 	}
 	for i := range b {
 		b[i] = '#'
 	}
-	if got := string(ds["bmc"].Store[0].Value); got != `{"k":"held"}` {
+	if got := string(held.controllers["bmc"].Store[0].Value); got != `{"k":"held"}` {
 		t.Errorf("after the snapshot's bytes changed the value reads %s", got)
 	}
 }
@@ -306,12 +306,12 @@ func TestReadSnapshotMachineBound(t *testing.T) {
 	const head, tail = `{"format":1,"machine":{"x":"`, `"},"controllers":{}}`
 	part := len(`{"x":""}`)
 	b := []byte(head + strings.Repeat("x", machine.MaxSnapshot+1-part) + tail)
-	if m, _, _, _, err := readSnapshot(b, map[string]bounds{}, nil, nil); !errors.Is(err, errSnapshot) || m != nil {
-		t.Errorf("a machine part a byte past the bound reads %d bytes, %v", len(m), err)
+	if got, err := readSnapshot(b, map[string]bounds{}, nil); !errors.Is(err, errSnapshot) || got.machine != nil {
+		t.Errorf("a machine part a byte past the bound reads %d bytes, %v", len(got.machine), err)
 	}
 	b = append(b[:len(head)], b[len(head)+1:]...)
-	if m, _, _, _, err := readSnapshot(b, map[string]bounds{}, nil, nil); err != nil || len(m) != machine.MaxSnapshot {
-		t.Errorf("a machine part at the bound reads %d bytes, %v", len(m), err)
+	if got, err := readSnapshot(b, map[string]bounds{}, nil); err != nil || len(got.machine) != machine.MaxSnapshot {
+		t.Errorf("a machine part at the bound reads %d bytes, %v", len(got.machine), err)
 	}
 }
 
@@ -354,10 +354,10 @@ func TestACLossOutlivesLife(t *testing.T) {
 // the one member that may be left out.
 func TestReadSnapshotDesync(t *testing.T) {
 	t.Parallel()
-	believers := map[answerer.ID]*belief.Machine{answerer.BMC: nil}
+	desyncs := map[string]bool{"bmc": true}
 	read := func(rest string) error {
-		_, _, _, _, err := readSnapshot([]byte(`{"format":1,"machine":{},"controllers":{}`+rest+`}`), map[string]bounds{},
-			believers, nil)
+		_, err := readSnapshot([]byte(`{"format":1,"machine":{},"controllers":{}`+rest+`}`), map[string]bounds{},
+			desyncs)
 		return err
 	}
 	if err := read(`,"desync":{"bmc":` + heldState + `}`); err != nil {
@@ -376,10 +376,10 @@ func TestReadSnapshotDesync(t *testing.T) {
 		}
 	}
 	aside := func(rest string) (map[string]*belief.State, error) {
-		_, _, _, raw, err := readSnapshot([]byte(`{"format":1,"machine":{},"controllers":{"satellite":{"store":[],"reports":[],`+
+		got, err := readSnapshot([]byte(`{"format":1,"machine":{},"controllers":{"satellite":{"store":[],"reports":[],`+
 			`"lockdown":false,"accounts":[],"nextAccount":1}}`+rest+`}`),
-			map[string]bounds{"satellite": {}}, believers, map[string]bool{"satellite": true})
-		return raw, err
+			map[string]bounds{"satellite": {}}, map[string]bool{"bmc": true, "satellite": true})
+		return got.desync, err
 	}
 	held, err := aside(`,"desync":{"satellite":` + heldState + `}`)
 	testkit.Must(t, err)
@@ -396,7 +396,7 @@ func TestReadSnapshotDesync(t *testing.T) {
 	}
 	for _, missing := range []string{`{"machine":{},"controllers":{}}`, `{"format":1,"controllers":{}}`,
 		`{"format":1,"machine":{}}`} {
-		if _, _, _, _, err := readSnapshot([]byte(missing), map[string]bounds{}, believers, nil); !errors.Is(err, errSnapshot) {
+		if _, err := readSnapshot([]byte(missing), map[string]bounds{}, desyncs); !errors.Is(err, errSnapshot) {
 			t.Errorf("%s: %v, want errSnapshot", missing, err)
 		}
 	}

@@ -4,7 +4,6 @@ package node
 
 import (
 	"errors"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -36,8 +35,10 @@ var (
 // call from outside; a status outside 2xx fails the entry, and the entries after it still fire. Entries fall due in
 // order of their due instant, equal ones in the order they were added, one at a time and outside every lock of the
 // node, so that an act that takes them (a move to another level) waits as any other client of the operator does.
+//
+// It knows no more of the node than its scheduling says, and its lock is never held together with one of the node's.
 type schedule struct {
-	n *Node
+	scheduling
 
 	mu      sync.Mutex
 	idle    *sync.Cond // signalled when an entry has answered or the firing ends
@@ -52,6 +53,19 @@ type schedule struct {
 	// advancing is how many of the operator's advances of the clock are stepping it. A timer that fires inside one does
 	// not fire its entry: the advance does, once the step has ended and its lock is let go.
 	advancing atomic.Int32
+	draining  atomic.Int32 // how many of them are firing what a step brought due
+}
+
+// scheduling is what a schedule asks of its node.
+type scheduling struct {
+	index int // the node's, for the test's hook
+	clk   clock.Clock
+	// make has the operator API do act with body: the status it answers, and the reason it gives with a refusal.
+	make func(act string, body []byte) (status int, reason string)
+	// refuses is why the node never takes act from a schedule, nil where it may.
+	refuses func(act string) error
+	crashed func() // is told of a panic in a firing that a timer began
+	log     func(format string, a ...any)
 }
 
 type entry struct {
@@ -61,8 +75,8 @@ type entry struct {
 	at      time.Time // the node clock when it was claimed
 }
 
-func newSchedule(n *Node) *schedule {
-	s := &schedule{n: n}
+func newSchedule(of scheduling) *schedule {
+	s := &schedule{scheduling: of}
 	s.idle = sync.NewCond(&s.mu)
 	return s
 }
@@ -76,14 +90,14 @@ func (s *schedule) Add(after time.Duration, act string, body []byte) (int, time.
 
 // AddAt is Add for the wait until at, none where at has gone by: its entry is then due now.
 func (s *schedule) AddAt(at time.Time, act string, body []byte) (int, time.Time, error) {
-	if at.Sub(s.n.clk.Now()) > operator.MaxAfter {
+	if at.Sub(s.clk.Now()) > operator.MaxAfter {
 		return 0, time.Time{}, errTooFar
 	}
 	return s.add(func(now time.Time) time.Duration { return max(at.Sub(now), 0) }, act, body)
 }
 
 func (s *schedule) add(wait func(now time.Time) time.Duration, act string, body []byte) (int, time.Time, error) {
-	now := s.n.clk.Now()
+	now := s.clk.Now()
 	after := wait(now)
 	e, err := s.hold(now, after, act, body)
 	if err != nil {
@@ -98,10 +112,11 @@ func (s *schedule) add(wait func(now time.Time) time.Duration, act string, body 
 func (s *schedule) hold(now time.Time, after time.Duration, act string, body []byte) (*entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refuses(act); err != nil {
+		return nil, err
+	}
 	due := now.Add(after)
 	switch {
-	case act == "clock-scale" && s.n.hostTime() != nil:
-		return nil, s.n.hostTime()
 	case s.stopped:
 		return nil, operator.ErrUnavailable
 	case due.After(nodeclock.Last):
@@ -111,7 +126,7 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 	}
 	s.next++
 	e := &entry{Entry: operator.Entry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due, State: operator.StatePending}}
-	e.timer = s.n.clk.AfterFuncAt(due, s.wake)
+	e.timer = s.clk.AfterFuncAt(due, s.wake)
 	s.rows = append(s.rows, e)
 	s.pending++
 	return e, nil
@@ -174,7 +189,7 @@ func (s *schedule) trim() {
 func (s *schedule) List() operator.Scheduled {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := operator.Scheduled{Now: s.n.clk.Now(), Entries: make([]operator.Entry, len(s.rows)), Dropped: s.dropped}
+	out := operator.Scheduled{Now: s.clk.Now(), Entries: make([]operator.Entry, len(s.rows)), Dropped: s.dropped}
 	for i, e := range s.rows {
 		out.Entries[i] = e.Entry
 	}
@@ -205,11 +220,12 @@ func (s *schedule) after(now time.Time) (time.Time, bool) {
 	return due, found
 }
 
-// wake is what the clock calls when an entry falls due of itself: by the base clock reaching it.
+// wake is what the clock calls when an entry falls due: of itself, by the base clock reaching it, or inside an advance's step.
+// It takes no lock, since the step holds the operator's.
 func (s *schedule) wake() {
 	if s.advancing.Load() == 0 {
 		go func() {
-			defer caught(func() { s.n.crashNow("schedule") })
+			defer caught(s.crashed)
 			s.fire()
 		}()
 	}
@@ -236,7 +252,7 @@ func (s *schedule) fire() {
 		}
 	}()
 	for e := s.claim(); e != nil; e = s.claim() {
-		status, reason := s.n.make(e.Act, e.Body)
+		status, reason := s.make(e.Act, e.Body)
 		s.finish(e, status, reason)
 	}
 	ended = true
@@ -249,7 +265,7 @@ func (s *schedule) drain() {
 	s.fire()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.n.clk.Now()
+	now := s.clk.Now()
 	due := slices.DeleteFunc(slices.Clone(s.rows), func(e *entry) bool {
 		return e.State != operator.StatePending || e.running || e.Due.After(now)
 	})
@@ -257,6 +273,44 @@ func (s *schedule) drain() {
 		s.idle.Wait()
 	}
 }
+
+// advance steps the clock by d as step does, which takes the operator's lock for it.
+//
+// One past the due instant of an entry is made in steps, each ending at the next instant an entry falls due, where that lock
+// has been let go of and what is due is fired, waiting for what another goroutine's firing makes of it: so the act sees the
+// clock at its entry's instant, what it starts counts from there, and the advance answers once every entry it brought due
+// has answered. With nothing due in the advance it is one step. stepped is called after each step, before what is due fires.
+func (s *schedule) advance(d time.Duration, step func(time.Duration) error, stepped func()) error {
+	for {
+		by := d
+		now := s.clk.Now()
+		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
+		if due, ok := s.after(now); ok && !now.Add(d).After(nodeclock.Last) {
+			by = min(d, due.Sub(now))
+		}
+		err := s.step(by, step)
+		stepped()
+		// Fired on a refused step too: the base clock may have reached an entry while the step waited.
+		s.draining.Add(1)
+		s.drain()
+		s.draining.Add(-1)
+		if err != nil {
+			return err
+		}
+		if d -= by; d <= 0 {
+			return nil
+		}
+	}
+}
+
+func (s *schedule) step(d time.Duration, step func(time.Duration) error) error {
+	s.advancing.Add(1)
+	defer s.advancing.Add(-1)
+	return step(d)
+}
+
+// inAdvance says whether an advance is firing what it brought due, whose acts it settles.
+func (s *schedule) inAdvance() bool { return s.draining.Load() > 0 }
 
 // done ends the firing. It requires s.mu held.
 func (s *schedule) done() {
@@ -268,7 +322,7 @@ func (s *schedule) done() {
 func (s *schedule) claim() *entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.n.clk.Now()
+	now := s.clk.Now()
 	var next *entry
 	if !s.stopped {
 		for _, e := range s.rows {
@@ -294,7 +348,7 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 		if said != "" {
 			said = " " + said
 		}
-		s.n.log("schedule entry %d: the act %s answered %d%s", e.ID, e.Act, status, said)
+		s.log("schedule entry %d: the act %s answered %d%s", e.ID, e.Act, status, said)
 	}
 	s.mu.Lock()
 	e.running = false
@@ -308,7 +362,7 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 	s.trim()
 	s.idle.Broadcast()
 	s.mu.Unlock()
-	crashPoint(s.n.index, "scheduled")
+	crashPoint(s.index, "scheduled")
 }
 
 // stop ends the schedule: no entry falls due again, and the one being fired has answered when it returns.
@@ -324,21 +378,4 @@ func (s *schedule) stop() {
 	for s.firing {
 		s.idle.Wait()
 	}
-}
-
-// make is the status the node's own operator API answers act with body with, and the reason it gives where it refuses
-// with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
-func (n *Node) make(act string, body []byte) (status int, reason string) {
-	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
-	status, reason, err := operator.Do(n.handler(), n.token, act, body)
-	if err != nil {
-		return http.StatusInternalServerError, ""
-	}
-	return status, reason
-}
-
-// handler is the node's operator API, built once.
-func (n *Node) handler() http.Handler {
-	n.apiOnce.Do(func() { n.api = n.guarded(operator.Handler(n.token, n.backend())) })
-	return n.api
 }

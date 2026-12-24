@@ -123,7 +123,7 @@ func TestACActsBootRelayed(t *testing.T) {
 					clk.Advance(bmcBoot)
 					for _, at := range []time.Duration{0, own - bmcBoot - time.Nanosecond} {
 						clk.Advance(at)
-						if got := r.fetch(t, "GET", behind); got.Status != 503 || !bytes.Equal(got.Body, want) {
+						if got := r.Fetch(t, "GET", behind); got.Status != 503 || !bytes.Equal(got.Body, want) {
 							t.Errorf("a relayed read %v after the BMC booted = %d %.200s, want the not-ready form",
 								clk.Now().Sub(epoch), got.Status, got.Body)
 						}
@@ -139,7 +139,7 @@ func TestACActsBootRelayed(t *testing.T) {
 						t.Error("the relayed controller is down once its own boot has ended")
 					}
 					clk.Advance(own)
-					if got := r.fetch(t, "GET", behind); got.Status != 200 {
+					if got := r.Fetch(t, "GET", behind); got.Status != 200 {
 						t.Errorf("a relayed read once its controller and host booted = %d, want 200", got.Status)
 					}
 					if _, refreshed, _ := rep.Read(id); !refreshed.After(held) {
@@ -179,7 +179,7 @@ func TestACActsKeepPanicHalted(t *testing.T) {
 			computer := fmt.Sprintf(`{"computer":%q}`, nodetest.OnlyKey(t, "computers", pl.Hardware.Computers))
 			armed.Store(true)
 			read := make(chan int, 1)
-			go func() { read <- r.statusOf("GET", behind) }()
+			go func() { read <- r.StatusOf("GET", behind) }()
 			nodetest.Within(t, inside)
 			operated(t, r.n, "ac-cycle", computer)
 			if got := nodetest.Within(t, read); got != 503 {
@@ -207,7 +207,7 @@ func TestActPanicReleases(t *testing.T) {
 		t.Run(c.what, func(t *testing.T) {
 			r := replaceable(t)
 			if c.bricked {
-				brick(t, r)
+				bmcBricked(t, r)
 			}
 			restarting, goOn := make(chan struct{}), make(chan struct{})
 			var once atomic.Bool
@@ -288,24 +288,24 @@ func twoStatesOf(t *testing.T, m *machines.M) (r *replay, sys, on, off string) {
 		Class: controller.WriteStored}})
 	r = firstModelled(t, m)
 	tagged := func(tag string) {
-		if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"`+tag+`"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", sys, `{"AssetTag":"`+tag+`"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
 	}
 	tagged("a")
-	if on = snapshotOf(t, r.n); seenOf(t, r.fetch(t, "GET", sys).Body) != "On/a" {
+	if on = snapshotOf(t, r.n); seenOf(t, r.Fetch(t, "GET", sys).Body) != "On/a" {
 		t.Fatal("the first state is not On/a")
 	}
 	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
 	operated(t, r.n, "button-hold", `{"computer":"`+computer+`"}`)
 	for range 120 {
-		if strings.HasPrefix(seenOf(t, r.fetch(t, "GET", sys).Body), "Off/") {
+		if strings.HasPrefix(seenOf(t, r.Fetch(t, "GET", sys).Body), "Off/") {
 			break
 		}
 		r.clk.Advance(time.Second)
 	}
 	tagged("b")
-	if off = snapshotOf(t, r.n); seenOf(t, r.fetch(t, "GET", sys).Body) != "Off/b" {
+	if off = snapshotOf(t, r.n); seenOf(t, r.Fetch(t, "GET", sys).Body) != "Off/b" {
 		t.Fatal("the second state is not Off/b")
 	}
 	return r, sys, on, off
@@ -324,7 +324,7 @@ func seenOf(t *testing.T, body []byte) string {
 // readLater reads path on a connection of its own, and gives what seenOf makes of the answer: "" for none.
 func (r *replay) readLater(t *testing.T, path string) <-chan string {
 	t.Helper()
-	c, req := wireClient(t, r.n.RedfishAddr().String()), r.request("GET", path, r.extra)
+	c, req := wireClient(t, r.n.RedfishAddr().String()), r.Request("GET", path, r.Extra)
 	req.Once = true
 	got := make(chan string, 1)
 	go func() {
@@ -376,10 +376,10 @@ func TestRestoreBarrier(t *testing.T) {
 			r, sys, on, _ := twoStates(t)
 			s := stopping(t, "redfish", "drain", "barred")
 			under := r.readLater(t, sys)
-			nodetest.Within(t, s.at["redfish"])
+			nodetest.Within(t, s.At["redfish"])
 			restored := restoreLater(r.n, on)
 			select {
-			case <-s.at["drain"]:
+			case <-s.At["drain"]:
 			case code := <-restored:
 				t.Fatalf("the restore answered %d with a request under way", code)
 			case <-time.After(failsafe):
@@ -389,8 +389,8 @@ func TestRestoreBarrier(t *testing.T) {
 				t.Errorf("a clock advance while the restore waits = %d, want 200", got)
 			}
 			next := r.readLater(t, sys)
-			nodetest.Within(t, s.at["barred"])
-			s.letAll()
+			nodetest.Within(t, s.At["barred"])
+			s.LetAll()
 			if got := nodetest.Within(t, restored); got != 204 {
 				t.Errorf("the restore = %d, want 204", got)
 			}
@@ -418,18 +418,18 @@ func TestRestoreBarrier(t *testing.T) {
 		for name, body := range bodies {
 			s := stopping(t, "redfish", "drain")
 			under := r.readLater(t, m.System())
-			nodetest.Within(t, s.at["redfish"])
+			nodetest.Within(t, s.At["redfish"])
 			select {
 			case code := <-restoreLater(r.n, body):
 				if code != 400 {
 					t.Errorf("%s: the restore = %d, want 400", name, code)
 				}
-			case <-s.at["drain"]:
+			case <-s.At["drain"]:
 				t.Errorf("%s: the restore waited for the request under way, which it would cut", name)
 			case <-time.After(failsafe):
 				t.Fatalf("%s: the restore never answered", name)
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, under); got == "" {
 				t.Errorf("%s: the request under way was not answered", name)
 			}
@@ -452,7 +452,7 @@ func TestRestoreBarrier(t *testing.T) {
 		})
 		free := sync.OnceFunc(func() { close(let) })
 		defer free()
-		under := r.later(t, "GET", "/redfish/v1")
+		under := r.Later(t, "GET", "/redfish/v1")
 		nodetest.Within(t, held)
 		restored := restoreLater(r.n, on)
 		nodetest.Within(t, draining)
@@ -464,7 +464,7 @@ func TestRestoreBarrier(t *testing.T) {
 			t.Errorf("the restore a crash overtook = %d, want 500", got)
 		}
 		servingAgain(t, r.n.RedfishAddr().String())
-		if got := seenOf(t, r.fetch(t, "GET", sys).Body); got != "Off/b" {
+		if got := seenOf(t, r.Fetch(t, "GET", sys).Body); got != "Off/b" {
 			t.Errorf("after the refused restore the node reads %s, want the state before it", got)
 		}
 	})
@@ -472,10 +472,10 @@ func TestRestoreBarrier(t *testing.T) {
 		r := modelServed(t, levelsRig(t))
 		snap, image := snapshotOf(t, r.n), imageOf(t, r)
 		s := stopping(t, "redfish", "drain")
-		under := r.later(t, "GET", "/redfish/v1")
-		nodetest.Within(t, s.at["redfish"])
+		under := r.Later(t, "GET", "/redfish/v1")
+		nodetest.Within(t, s.At["redfish"])
 		moved := levelLater(r.n, "b2")
-		nodetest.Within(t, s.at["drain"])
+		nodetest.Within(t, s.At["drain"])
 		done, code := make(chan struct{}), 0
 		go func() {
 			defer close(done)
@@ -484,7 +484,7 @@ func TestRestoreBarrier(t *testing.T) {
 		if !parked(t, done, "node.(*Node).restore") {
 			t.Error("the restore went on while a level move held the node")
 		}
-		s.letAll()
+		s.LetAll()
 		if got := nodetest.Within(t, under); got != 200 {
 			t.Errorf("the request under way = %d, want 200", got)
 		}
@@ -503,10 +503,10 @@ func TestRestoreBarrier(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			snap := snapshotOf(t, r.n)
 			s := stopping(t, "redfish", "drain")
-			under := r.later(t, "GET", "/redfish/v1")
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", "/redfish/v1")
+			nodetest.Within(t, s.At["redfish"])
 			restored := restoreLater(r.n, snap)
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			acted := make(chan int, 1)
 			go func() {
 				code, _, _ := nodetest.AdminSent(r.n, "POST", "/admin/v1/machine/firmware",
@@ -516,7 +516,7 @@ func TestRestoreBarrier(t *testing.T) {
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Errorf("the act while the restore waits = %d, want 204", got)
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, under); got != 200 {
 				t.Errorf("the request under way = %d, want 200", got)
 			}
@@ -543,16 +543,16 @@ func TestRestoreBarrier(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			served := make(chan error, 1)
 			go func() { served <- n.Serve(ctx) }()
-			r := &replay{n: n, clk: clk, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}
+			r := &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk}
 			snap := snapshotOf(t, n)
 			s := stopping(t, "redfish", "drain")
-			under := r.later(t, "GET", "/redfish/v1")
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", "/redfish/v1")
+			nodetest.Within(t, s.At["redfish"])
 			restored := make(chan error, 1)
 			go func() { restored <- n.restore([]byte(snap)) }()
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			cancel()
-			s.letAll()
+			s.LetAll()
 			if err := nodetest.Within(t, restored); !errors.Is(err, operator.ErrUnavailable) || !errors.Is(err, errShutdown) {
 				t.Errorf("the restore = %v, want it refused as the node's shutdown", err)
 			}
@@ -566,20 +566,20 @@ func TestRestoreBarrier(t *testing.T) {
 			r, sys, on, _ := twoStatesOf(t, m)
 			wantSet(t, r.n, "stale", "")
 			s := stopping(t, "redfish", "drain", "barred", "reopened")
-			under := r.later(t, "GET", sys)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", sys)
+			nodetest.Within(t, s.At["redfish"])
 			restored := restoreLater(r.n, on)
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			next := r.readLater(t, sys)
-			nodetest.Within(t, s.at["barred"])
-			s.let["barred"]()
-			s.let["drain"]()
-			s.let["redfish"]()
-			nodetest.Within(t, s.at["reopened"])
+			nodetest.Within(t, s.At["barred"])
+			s.Let["barred"]()
+			s.Let["drain"]()
+			s.Let["redfish"]()
+			nodetest.Within(t, s.At["reopened"])
 			if got := nodetest.Within(t, next); !strings.HasPrefix(got, "On/") {
 				t.Errorf("the request let in as the door opened read %q, want the restored On", got)
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, under)
 			if got := nodetest.Within(t, restored); got != 204 {
 				t.Errorf("the restore = %d, want 204", got)

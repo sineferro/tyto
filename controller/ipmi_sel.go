@@ -284,11 +284,16 @@ func (b *logbook) sel() *grown {
 	if b == nil {
 		return nil
 	}
-	return first(b.logs, func(g *grown) bool { return g.sel != nil })
+	return selOf(b.logs)
 }
 
-// EventLog is the system event log as the controller has it now. The controller has one.
+func selOf(logs []*grown) *grown { return first(logs, func(g *grown) bool { return g.sel != nil }) }
+
+// EventLog is the system event log. The controller has one.
 func (i IPMITable) EventLog() ipmitable.EventLog {
+	if m := i.memory(); m != nil {
+		return &selNow{*selOf(m.logs)}
+	}
 	b := i.s.book
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -330,7 +335,12 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 }
 
 // Clock is the time on the controller's clock.
-func (i IPMITable) Clock() time.Time { return i.s.Clock() }
+func (i IPMITable) Clock() time.Time {
+	if m := i.memory(); m != nil {
+		return m.at
+	}
+	return i.s.Clock()
+}
 
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
 // refused with ipmitable.ErrState while NTP is on, and then with ipmitable.ErrField where t is zero, for no time.
@@ -354,7 +364,7 @@ func (s *Sim) ntpOn(store []StoredValue, snap machine.Instant) bool {
 	if s.ntpAt == (Place{}) {
 		return false
 	}
-	v, shown := s.valueWith(s.ntpAt, heldAt(store, s.ntpAt.Path), snap)
+	v, shown := s.valueWith(s.ntpAt, heldAt(store, s.ntpAt.Path), Live(snap))
 	if !shown {
 		captured, _ := s.capturedAt([]Place{s.ntpAt}) // which newSEL saw there
 		v = captured[0]

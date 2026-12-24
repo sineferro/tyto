@@ -4,9 +4,7 @@ package node
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -34,6 +32,7 @@ import (
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/machine/vm"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -54,7 +53,7 @@ type Config struct {
 	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
 	view        *recorded.Tree // the capture under the node's own identity; nil serves it as captured
 	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
-	blueprint func() (*blueprint, error)
+	blueprint func() (*blueprint.Blueprint, error)
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool
@@ -100,7 +99,7 @@ var (
 // again as after an AC restore, keeping nothing. Either way the node's listeners, certificate, clock, identity, operator
 // overrides and run validity carry on.
 type Node struct {
-	// Who waits for more than one of a node's locks takes them in the order levelmu, opmu, mu. Its fields stand by their guard.
+	// The fields stand by their guard; the package comment has the order of the locks.
 
 	// Set before the node serves, and fixed from then on.
 	redfish, admin net.Listener
@@ -118,22 +117,22 @@ type Node struct {
 	hostDisks      int            // the drives the VM was given
 	bmc            bmc            // how the node drives the controller that answers as its BMC
 	behind         *emulatedBMC   // the emulated controller behind it, nil for none
-	att            attestation    // what the controllers attest with, and the symptoms the operator armed
-	sched          *schedule      // operator state: a restart keeps it, and a snapshot does not hold it
-	levels         bool           // the node levels itself: modelled, with a tree to move in
-	retry          chan struct{}  // wakes the watch of the node's firmware after a restart
-	levelled       *sync.Cond     // on mu: signalled as a move or a restore begins to drain, and as it ends
+	// att is what the controllers attest with, which outlives each life and each model: the test CA, the node's number, the
+	// symptoms the operator armed, which a restart keeps and a snapshot does not hold, and the machine's state as the node
+	// first started, which the captured measurements are of. The parts stay the ones measured then across a level move.
+	att    capability.Attesting
+	sched  *schedule     // operator state: a restart keeps it, and a snapshot does not hold it
+	levels bool          // the node levels itself: modelled, with a tree to move in
+	retry  chan struct{} // wakes the watch of the node's firmware after a restart
 
 	// Safe for use without a lock of the node's.
 	refusedExpands atomic.Int64  // expands refused at the node's own bounds
 	solLost        atomic.Uint64 // the characters that serial over LAN lost
-	firing         atomic.Int32  // the schedule's firings an advance makes, whose acts the advance settles
 	apiOnce        sync.Once
 	api            http.Handler
 
-	// opmu serialises the operator's acts, calls, snapshots and restores, and each restart. levelmu serialises the level
-	// moves and restores, which hold opmu only to take the state.
-	opmu, levelmu sync.Mutex
+	turn *turn
+	opmu sync.Mutex
 
 	// Guarded by mu; those of the node's level are written by a move with opmu held too, so that either reads them.
 	mu       sync.Mutex
@@ -156,11 +155,9 @@ type Node struct {
 	// dropped and ipmiDropped are the entries of each request log that the controllers of the lives before this one gave way.
 	dropped, ipmiDropped int
 	// seen is the active firmware versions the node last took into account, and held the status row of those that its bundle
-	// does not state, nil for none; both are set under levelmu too, by a move or a self-levelling.
-	seen map[fw.Slot]string
-	held *operator.Unvalidated
-	// drains says a move or a restore waits for the requests under way.
-	drains bool
+	// does not state, nil for none; both are set in the turn too, by a move or a self-levelling.
+	seen   map[fw.Slot]string
+	held   *operator.Unvalidated
 	served context.Context // Serve's: a node it has ended moves no more
 }
 
@@ -225,24 +222,24 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		}
 	}
 	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1),
-		tree: treeOf(r, cfg), ledger: update.NewLedger()}
+		tree: treeOf(r, cfg), ledger: update.NewLedger(), turn: newTurn()}
 	n.bmc = &simBMC{n}
-	n.att = attestation{ca: cfg.TestCA, node: max(cfg.Index, 1), armed: capability.NewArmed()}
+	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
-	n.sched = newSchedule(n)
+	n.sched = newSchedule(n.scheduling())
 	if r.Platform() != nil {
 		derive := cfg.blueprint
 		if derive == nil {
-			derive = func() (*blueprint, error) { return blueprintOf(r, n.tree) }
+			derive = func() (*blueprint.Blueprint, error) { return blueprint.Of(r, n.tree, writeClasses()) }
 		}
 		bp, err := derive()
 		if err != nil {
 			return nil, err
 		}
-		if n.model, err = modelOf(bp, r, n.tree, n.clk, n.index, cfg.Seed, n.ledger, n.att); err != nil {
+		if n.model, err = n.modelOf(bp, r, n.tree); err != nil {
 			return nil, err
 		}
-		n.att.start = n.model.att.start
+		n.att = n.model.made.Attesting
 	}
 	if cfg.TestCA != nil && !n.attestsAny() {
 		n.Close()
@@ -253,7 +250,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 
 // bind composes the node's first life and binds its listeners.
 func (n *Node) bind(clk clock.Clock) error {
-	l, lim, v, err := n.compose(n.res, n.tree, n.model, 0)
+	l, made, err := n.compose(n.res, n.tree, n.model, 0)
 	if err != nil {
 		return err
 	}
@@ -262,8 +259,8 @@ func (n *Node) bind(clk clock.Clock) error {
 		return err
 	}
 	n.captures = capturesWith(nil, c)
-	n.life, n.limits, n.validity = l.begin(0), lim, v
-	n.levelled, n.retry = sync.NewCond(&n.mu), make(chan struct{}, 1)
+	n.life, n.limits, n.validity = l.begin(0), made.Limits, made.Validity(l.ctl)
+	n.retry = make(chan struct{}, 1)
 	if n.levels = n.model != nil && n.cfg.Level != nil && n.cfg.view == nil; n.levels {
 		n.seen = n.model.actives()
 	}
@@ -307,9 +304,7 @@ func wantsIPMI(r *admission.Resolved, cfg Config) bool {
 
 // lifeSeed is the seed of the node's life number: its own for each node and life, so no two hand out one session's token.
 func (n *Node) lifeSeed(number int) []byte {
-	h := hmac.New(sha256.New, n.cfg.Seed)
-	h.Write(framing.Message("node", strconv.Itoa(n.index), strconv.Itoa(number)))
-	return h.Sum(nil)
+	return framing.Seed(n.cfg.Seed, "node", strconv.Itoa(n.index), strconv.Itoa(number))
 }
 
 // treeOf is the capture of r as cfg's node serves it: with the node's own identity where it has one.
@@ -321,13 +316,8 @@ func treeOf(r *admission.Resolved, cfg Config) *recorded.Tree {
 }
 
 // faultSeed is the seed a node's fault draws take from the node's seed, its own for each node.
-func faultSeed(seed []byte, index int) []byte { return seedOf(seed, "faults", strconv.Itoa(index)) }
-
-// seedOf is the seed for the draws named by words, taken from the node's seed.
-func seedOf(seed []byte, words ...string) []byte {
-	h := hmac.New(sha256.New, seed)
-	h.Write(framing.Message(words...))
-	return h.Sum(nil)
+func faultSeed(seed []byte, index int) []byte {
+	return framing.Seed(seed, "faults", strconv.Itoa(index))
 }
 
 // Close releases a node that will not be served, one that New could not finish among them.
@@ -343,7 +333,7 @@ func (n *Node) Close() {
 	}
 	n.closeHost()
 	n.closeHMC()
-	n.bmc.close()
+	n.bmc.Close()
 }
 
 // listenAdmin binds a TCP address or, given unix:<path>, a socket only its owner may open.

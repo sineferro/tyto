@@ -41,7 +41,7 @@ const (
 
 // serialOf gives the IPMI of the surface machine's BMC a life and serial over LAN, as keys state it.
 func serialOf(keys string) []machines.Change {
-	return []machines.Change{ipmiLifed, machines.Replace(surfaceSet, "\nipmi: {", "\nipmi: {sol: {"+keys+"}, ")}
+	return []machines.Change{ipmiWithLife, machines.Replace(surfaceSet, "\nipmi: {", "\nipmi: {sol: {"+keys+"}, ")}
 }
 
 // noticed is serialOf with the host's power and another's end of the payload told.
@@ -223,8 +223,8 @@ func serialChannel(t *testing.T) {
 	c.runs("no messages, kept", c.s, 0, setChannelAccess, 1, 0x40, 0)
 	hostWrites(t, r, "still")
 	c.shows("with messages in force", "still")
-	powered(t, r, "PowerCycle")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "PowerCycle")
+	clockAdvanced(t, r.n, "10s")
 	if _, err := lanOf(t, r).login(replayAccount); !errors.Is(err, ipmiclient.ErrSilent) {
 		t.Errorf("as the host's reset puts what is kept in force a login ends %v, want no answer", err)
 	}
@@ -233,13 +233,13 @@ func serialChannel(t *testing.T) {
 }
 
 func serialSwitched(t *testing.T) {
-	changes := append(switched("true"), ipmiLifed,
+	changes := append(ipmiSwitchable("true"), ipmiWithLife,
 		machines.Replace(surfaceSet, "\nipmi: {", "\nipmi: {sol: {}, "))
 	r := modelServed(t, levelRig(t, "surface", changes...))
 	c := terminalOf(t, r)
 	patch := func(on bool) {
 		t.Helper()
-		if got := r.fetch(t, "PATCH", protocolsPath, fmt.Sprintf(`{"IPMI":{"ProtocolEnabled":%v}}`, on)); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", protocolsPath, fmt.Sprintf(`{"IPMI":{"ProtocolEnabled":%v}}`, on)); got.Status/100 != 2 {
 			t.Fatalf("the PATCH = %d", got.Status)
 		}
 	}
@@ -270,7 +270,7 @@ func serialFlows(t *testing.T) {
 	hostWrites(t, r, "ok")
 	nodetest.Within(t, armed)
 	c.wantQuiet("under the threshold")
-	advanced(t, r.n, "50ms")
+	clockAdvanced(t, r.n, "50ms")
 	c.shows("once it waited for long enough", "ok")
 
 	c.types("in a packet", "ro", 2)
@@ -287,7 +287,7 @@ func serialFlows(t *testing.T) {
 		c.c.Fence = true
 		c.wantQuiet("before the retry")
 		c.c.Fence = false
-		advanced(t, r.n, "200ms")
+		clockAdvanced(t, r.n, "200ms")
 		if again, err := c.p.Next(c.ctx); err != nil || string(first.Data) != "lost" || again.Sequence != first.Sequence ||
 			string(again.Data) != "lost" {
 			t.Errorf("a packet lost comes again as the number %d of %d characters, %v", again.Sequence, len(again.Data), err)
@@ -317,12 +317,12 @@ func serialLives(t *testing.T) {
 	c.wantQuiet("deactivated")
 	c.p = c.activates("again", c.s)
 
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "10s")
 	c.wantQuiet("as the host goes off")
 	c.typed("to a host that is off", "lost", 4, 0)
-	powered(t, r, "On")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "10s")
 	c.wantQuiet("as the host comes on")
 	wantTyped(t, r, "typed while it was off", "")
 	hostWrites(t, r, "POST")
@@ -331,7 +331,7 @@ func serialLives(t *testing.T) {
 
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 	hostWrites(t, r, "as it boots")
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	c.wantQuiet("after the reset of the controller")
 	c.ended("after the reset of the controller", c.s)
 	terminalOf(t, r)
@@ -427,14 +427,14 @@ func TestIPMISerialEnds(t *testing.T) {
 	again("restored", c)
 
 	c = terminalOf(t, r)
-	advanced(t, r.n, "2m")
+	clockAdvanced(t, r.n, "2m")
 	again("its session timed out", c)
 
 	r.enrolled(t, made)
 	c = &terminal{lan: lanOf(t, r), r: r}
 	c.s = c.as(made, proto.PrivilegeAdministrator)
 	c.p = c.activates("of an account made", c.s)
-	if got := r.fetch(t, "DELETE", accountsPath+"/2", ""); got.Status/100 != 2 {
+	if got := r.Fetch(t, "DELETE", accountsPath+"/2", ""); got.Status/100 != 2 {
 		t.Fatalf("a delete = %d", got.Status)
 	}
 	again("its account gone", c)
@@ -483,7 +483,7 @@ func TestIPMISerialPeer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 			beside, a, b := lanOf(t, r), patientOf(t, r), patientOf(t, r)
-			armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":2}`)
+			faultArmed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":2}`)
 			done := make(chan *ipmiclient.SOL, 1)
 			go func() {
 				p, err := a.s.Activate(a.ctx)
@@ -499,10 +499,10 @@ func TestIPMISerialPeer(t *testing.T) {
 				moved = speaks(t, r, beside, a.s)
 			}
 			other := b.asks(beside, sessionLevel, 4)
-			advanced(t, r.n, "3s") // at which both are due, the other console's last
+			clockAdvanced(t, r.n, "3s") // at which both are due, the other console's last
 			c := &terminal{a.lan, r, a.s, nodetest.Within(t, done)}
 			testkit.Must(t, nodetest.Within(t, other))
-			cleared(t, r.n)
+			faultsCleared(t, r.n)
 			if moves.active {
 				moved = speaks(t, r, beside, a.s)
 			}
@@ -537,7 +537,7 @@ func TestIPMISerialRestarted(t *testing.T) {
 	ipmiSet(t, r.n, "up", 204)
 
 	beside, a := lanOf(t, r), patientOf(t, r)
-	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":1}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":1}`)
 	done := make(chan *ipmiclient.SOL, 1)
 	go func() {
 		p, err := a.s.Activate(a.ctx)
@@ -555,9 +555,9 @@ func TestIPMISerialRestarted(t *testing.T) {
 	_, err = old.Write(b) // the session moves to the address that the node streamed to before
 	testkit.Must(t, err)
 	beside.pings("after it moved")
-	advanced(t, r.n, "3s")
+	clockAdvanced(t, r.n, "3s")
 	nodetest.Within(t, done)
-	cleared(t, r.n)
+	faultsCleared(t, r.n)
 	hostWrites(t, r, "seen")
 	testkit.Must(t, old.SetReadDeadline(time.Now().Add(surfaceWait)))
 	got := make([]byte, 1024)
@@ -569,7 +569,7 @@ func TestIPMISerialRestarted(t *testing.T) {
 
 // A life that ended sends nothing more and waits for nothing, whether its context or its door says so.
 func TestIPMISerialLeft(t *testing.T) {
-	r := modelServed(t, levelRig(t, "levels", append(withAccounts("levels"), machines.Replace(
+	r := modelServed(t, levelRig(t, "levels", append(nodetest.WithAccounts("levels"), machines.Replace(
 		"platforms/levels/controllers/bmc/L1.yaml", "stated:", "ipmi: {sol: {}}\nstated:"))...))
 	terminalOf(t, r)
 	l := r.n.lifeNow()
@@ -594,14 +594,14 @@ func TestIPMISerialLeft(t *testing.T) {
 func TestIPMISerialNotices(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", noticed("")...))
 	c := terminalOf(t, r)
-	powered(t, r, "ForceOff")
+	resetAs(t, r, "ForceOff")
 	c.types("to a host that is going off", "x", 1)
 	c.wantQuiet("as the host is going off")
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	c.told("as the host goes off", rmcp.SOLNACK|rmcp.SOLUnavailable)
 	c.typed("to a host that is off", "x", 0, rmcp.SOLNACK|rmcp.SOLUnavailable)
-	powered(t, r, "On")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "10s")
 	c.told("as the host comes on", rmcp.SOLNACK)
 	other := lanOf(t, r)
 	other.runs("a deactivation by another", other.as(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
@@ -626,8 +626,8 @@ func TestIPMISerialStale(t *testing.T) {
 	testkit.Must(t, c.p.Deactivate(c.ctx))
 	c.p = c.activates("stale", c.s)
 	hostWrites(t, r, " and more")
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "10s")
 	c.typed("to a host that has gone off since", "x", 0, rmcp.SOLNACK)
 	c.typed("nothing to it", "", 0, 0)
 	c.answers("a setting", c.s, 0, ipmitable.NetFnTransport, setSerial, 1, 1, 0)
@@ -643,8 +643,8 @@ func TestIPMISerialStale(t *testing.T) {
 	}
 
 	ipmiSet(t, r.n, "stale", 204)
-	powered(t, r, "On")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "10s")
 	c.typed("to a host that has come on since", "x", 1, rmcp.SOLUnavailable)
 	c.typed("nothing to it", "", 0, rmcp.SOLUnavailable)
 	wantTyped(t, r, "typed to a host that has come on since", "x")
@@ -714,7 +714,7 @@ func TestIPMISerialFaults(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
-	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":72,"delay":"3s","count":1}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":72,"delay":"3s","count":1}`)
 	done := make(chan *ipmiclient.SOL, 1)
 	l.c.Fence = false
 	beside := lanOf(t, r)
@@ -729,16 +729,16 @@ func TestIPMISerialFaults(t *testing.T) {
 	testkit.Must(t, r.clk.BlockUntil(waiting+1, surfaceWait))
 	hostWrites(t, r, "unseen")
 	beside.pings("as the activation waits")
-	advanced(t, r.n, "3s")
+	clockAdvanced(t, r.n, "3s")
 	c := &terminal{l, r, s, nodetest.Within(t, done)}
 	l.c.Fence = true
-	cleared(t, r.n)
+	faultsCleared(t, r.n)
 
-	armed(t, r.n, `{"kind":"ipmi-drop"}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-drop"}`)
 	hostWrites(t, r, "seen")
 	c.shows("while each request is dropped", "seen")
 	c.types("while each request is dropped", "x", 1)
-	wantApplied(t, r.n, "after the packets", 0)
+	wantFaultsApplied(t, r.n, "after the packets", 0)
 }
 
 // roamer is a socket that asks at any address of the node, and knows where what it read last came from.
@@ -760,7 +760,7 @@ func (a *roamer) Read(b []byte) (int, error) {
 // Output comes from the address that the console asked, at a node of every address.
 func TestIPMISerialFrom(t *testing.T) {
 	cfg := levelRig(t, "surface", serialOf("")...)
-	res, err := cfg.resolved(t)
+	res, err := cfg.Resolved(t)
 	testkit.Must(t, err)
 	made := cfg.config()
 	made.IPMIAddr = "0.0.0.0:0"
@@ -856,7 +856,7 @@ func TestIPMISerialRows(t *testing.T) {
 	changed[6] = "retries=2 client"
 	want(r.n, "set by a client", changed...)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	want(r.n, "after a reset of the controller", changed...)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 	want(r.n, "restored", defaults...)

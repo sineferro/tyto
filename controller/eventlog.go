@@ -461,9 +461,9 @@ func logAt(logs []*grown, p string) (g *grown, member bool) {
 	return nil, false
 }
 
-// grownAt is the answer a grown log gives at p as of snap, as resourceOf gives it.
-func (s *Sim) grownAt(p string, snap machine.Instant) (res Resource, held, mine bool) {
-	if m := s.remembered(snap); m != nil {
+// grownAt is the answer a grown log gives at p as of view, as resourceOf gives it.
+func (s *Sim) grownAt(p string, view View) (res Resource, held, mine bool) {
+	if m := s.remembered(view); m != nil {
 		return resourceOf(m.logs, p)
 	}
 	b := s.book
@@ -507,10 +507,10 @@ func resourceOf(logs []*grown, p string) (res Resource, held, mine bool) {
 	return Resource{}, false, true
 }
 
-// logged is the body a grown log answers at p as of snap with in place of the capture, and whether it holds one there; mine is
+// logged is the body a grown log answers at p as of view with in place of the capture, and whether it holds one there; mine is
 // false where the capture answers.
-func (s *Sim) logged(p string, snap machine.Instant) (body []byte, held, mine bool) {
-	g, held, mine := s.grownAt(p, snap)
+func (s *Sim) logged(p string, view View) (body []byte, held, mine bool) {
+	g, held, mine := s.grownAt(p, view)
 	if !mine || held && g.Status == 0 {
 		return nil, false, false
 	}

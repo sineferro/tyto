@@ -26,7 +26,7 @@ func threeControllers() *Node {
 	fwOf := platform.Component{Firmware: []string{"fw"}}
 	pl.Hardware.Components = map[string]platform.Component{"gpu1": fwOf, "nic1": fwOf, "board1": fwOf}
 	pl.Hardware.Wiring = map[string]platform.Wiring{"one": {Flash: []string{"gpu*"}}, "none": {Flash: []string{"nic1"}}}
-	return &Node{model: &model{blueprint: &blueprint{pl: pl}}, ledger: update.NewLedger(),
+	return &Node{model: &model{pl: pl}, ledger: update.NewLedger(),
 		clk: nodeclock.NewScaled(clock.NewDriven(time.Unix(0, 0)))}
 }
 

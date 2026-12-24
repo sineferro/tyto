@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
@@ -70,7 +70,7 @@ func (n *Node) Power(on bool) error {
 // for any other node, for a level line (asserted for as long as the computer is to be on), and where the emulator does not say.
 // The scenario runner reads it.
 func (n *Node) HoldsPower() bool {
-	return n.bmc.holdsPower()
+	return n.bmc.HoldsPower()
 }
 
 // notHeld is err, of a clear that fails only where the node holds nothing under the id or the target it was given, as the
@@ -105,7 +105,7 @@ func (n *Node) cycle(computer string) {
 
 // actHeld is act with the node's operations already held.
 func (n *Node) actHeld(a machine.Act) machine.Result {
-	if c, ok := a.(machine.Cable); ok && !n.model.cabled(c) {
+	if c, ok := a.(machine.Cable); ok && !n.model.made.Cabled(c) {
 		return machine.Result{Outcome: machine.Invalid}
 	}
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
@@ -116,7 +116,7 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
 		r := n.model.m.Do(c)
-		n.bmc.pressed(a)
+		n.bmc.Pressed(a)
 		return r
 	}
 	return n.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
@@ -132,7 +132,7 @@ func (n *Node) replace(c machine.Command, part string) machine.Result {
 	}
 	r := n.model.m.Do(c)
 	if r.Outcome == machine.Applied {
-		n.att.armed.ClearPart(part)
+		n.att.Armed.ClearPart(part)
 	}
 	crashPoint(n.index, "act")
 	if !n.model.dark(answerer.BMC) {
@@ -351,118 +351,6 @@ func (d desyncs) Report() []belief.Report {
 	return reports
 }
 
-// updates is the node's firmware updates as the operator reads them: its ledger, which a level move keeps.
-func (n *Node) updates() *operator.Updates {
-	takes := func() bool { return n.model.updates() }
-	phases := func() bool { return n.model.phased("") }
-	l, none, unphased := n.ledger, operator.Conflict("no-updates"), operator.Conflict("no-phases")
-	return &operator.Updates{
-		Expected: ledgerTable[update.Expectation]{n, takes, none, n.expect, l.ClearExpect, l.ClearExpects},
-		Refusals: ledgerTable[update.Arming]{n, takes, none, n.refuse, l.ClearRefuse, l.ClearRefuses},
-		Stalls:   ledgerTable[update.Stalling]{n, phases, unphased, n.stall, l.ClearStall, l.ClearStalls},
-		Report:   l.Report, Counts: l.Counts,
-	}
-}
-
-// ledgerTable is a table of the node's ledger as the operator arms and clears it.
-type ledgerTable[A any] struct {
-	n     *Node
-	used  func() bool // whether a controller of the node could use an entry
-	none  error       // the conflict where none could
-	arm   func(A) (int, error)
-	clear func(id int) error
-	all   func()
-}
-
-// do is f, waiting for the operator's other acts, on a node a controller of which could use an entry; on any other, a
-// conflict.
-func (t ledgerTable[A]) do(f func() error) error {
-	t.n.opmu.Lock()
-	defer t.n.opmu.Unlock()
-	if !t.used() {
-		return t.none
-	}
-	return f()
-}
-
-func (t ledgerTable[A]) Arm(a A) (id int, err error) {
-	err = t.do(func() error { id, err = t.arm(a); return err })
-	return id, err
-}
-
-func (t ledgerTable[A]) Clear(id int) error {
-	return t.do(func() error { return notHeld(t.clear(id)) })
-}
-
-func (t ledgerTable[A]) ClearAll() error { return t.do(func() error { t.all(); return nil }) }
-
-// errNoRefusal is an expectation of a refusal no controller of the node states.
-var errNoRefusal = operator.Invalid("no-refusal", errors.New("node: a refusal no controller states"))
-
-// errComponent is a refusal armed for a component no controller it may apply to flashes.
-var errComponent = operator.Invalid("no-component",
-	errors.New("node: no such component flashed by a controller that takes updates"))
-
-// expect has the ledger hold e. One it cannot take for want of room, or of a digest already held, is a conflict.
-func (n *Node) expect(e update.Expectation) (int, error) {
-	if e.Refuse != "" && !n.model.refusesAs("", e.Refuse) {
-		return 0, errNoRefusal
-	}
-	id, err := n.ledger.Expect(e)
-	switch {
-	case errors.Is(err, update.ErrExpectFull):
-		err = operator.Conflict("expectations-full", err)
-	case errors.Is(err, update.ErrExpectRepeat):
-		err = operator.Conflict("already-expected", err)
-	}
-	return id, err
-}
-
-// refuse arms the refusal a names, at the node's time. The form must be one a controller that takes updates states, and
-// the controller and component, where given, ones of the node's, the component flashed by a controller the refusal may
-// apply to: any other is a bad request. A controller that takes no updates, and a node that holds all the refusals it can,
-// are conflicts.
-func (n *Node) refuse(a update.Arming) (int, error) {
-	mo := n.model
-	set, ok := mo.pl.Sets[a.Controller]
-	switch {
-	case a.Controller != "" && !ok:
-		return 0, errController
-	case ok && set.Capabilities.FirmwareUpdate == nil:
-		return 0, operator.Conflict("no-capability")
-	case a.Component != "" && !mo.flashes(a.Controller, a.Component):
-		return 0, errComponent
-	case !mo.refusesAs(a.Controller, a.Form):
-		return 0, errNoRefusal
-	}
-	id, err := n.ledger.Refuse(a, n.clk.Now())
-	if errors.Is(err, update.ErrArmFull) {
-		err = operator.Conflict("arms-full", err)
-	}
-	return id, err
-}
-
-// stall arms the stall s names, at the node's time, as refuse arms a refusal: the controller and component, where given,
-// must be the node's, the component flashed by a controller the stall may apply to. A node no controller of which, of
-// those it may apply to, runs its updates in phases is a conflict.
-func (n *Node) stall(s update.Stalling) (int, error) {
-	mo := n.model
-	_, ok := mo.pl.Sets[s.Controller]
-	switch {
-	case s.Controller != "" && !ok:
-		return 0, errController
-	case !mo.phased(s.Controller):
-		return 0, operator.Conflict("no-phases")
-	case s.Component != "" && !mo.flashes(s.Controller, s.Component):
-		return 0, errComponent
-	}
-	id, err := n.ledger.Stall(s, n.clk.Now())
-	if errors.Is(err, update.ErrArmFull) {
-		err = operator.Conflict("arms-full", err)
-	}
-	return id, err
-}
-
 // backend is the node as the operator API reads and acts on it.
 func (n *Node) backend() operator.Backend {
 	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: readable(n.requests),
@@ -495,13 +383,38 @@ func (n *Node) backend() operator.Backend {
 	return b
 }
 
+// make is the status the node's own operator API answers act with body with, and the reason it gives where it refuses
+// with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
+func (n *Node) make(act string, body []byte) (status int, reason string) {
+	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
+	status, reason, err := operator.Do(n.handler(), n.token, act, body)
+	if err != nil {
+		return http.StatusInternalServerError, ""
+	}
+	return status, reason
+}
+
+// handler is the node's operator API, built once.
+func (n *Node) handler() http.Handler {
+	n.apiOnce.Do(func() { n.api = n.guarded(operator.Handler(n.token, n.backend())) })
+	return n.api
+}
+
+// scheduling is the node as its schedule knows it.
+func (n *Node) scheduling() scheduling {
+	return scheduling{index: n.index, clk: n.clk, make: n.make, log: n.log,
+		crashed: func() { n.crashNow("schedule") },
+		refuses: func(act string) error {
+			if act == "clock-scale" {
+				return n.hostTime()
+			}
+			return nil
+		}}
+}
+
 // acted is the node clock as the operator drives it: an advance waits for the operator's other acts, so that none
-// steps the clock between a level's taking of the machine's state and its new machine's taking it up.
-//
-// An advance past the due instant of an entry of the schedule is made in steps, each ending at the next instant an entry
-// falls due, where it lets go of the operator's lock and fires what is due, waiting for what another goroutine's firing
-// makes of it: so the act sees the clock at its entry's instant, what it starts counts from there, and the advance
-// answers once every entry it brought due has answered. With nothing due in the advance it is one step.
+// steps the clock between a level's taking of the machine's state and its new machine's taking it up. The schedule makes
+// the steps, and its entries that they bring due.
 type acted struct {
 	*nodeclock.Scaled
 	n *Node
@@ -513,7 +426,8 @@ func (c acted) Advance(d time.Duration) error {
 		return err
 	}
 	before := c.n.activesNow()
-	err := c.advance(d)
+	// The sockets are suited outside the operator's lock: each follows its surface by itself, and a move needs that lock.
+	err := c.n.sched.advance(d, c.step, c.n.suitNow)
 	if !maps.Equal(before, c.n.activesNow()) {
 		c.n.settle()
 	}
@@ -528,33 +442,7 @@ func (c acted) SetScale(f float64) error {
 	return c.Scaled.SetScale(f)
 }
 
-func (c acted) advance(d time.Duration) error {
-	for {
-		step := d
-		now := c.Now()
-		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
-		if due, ok := c.n.sched.after(now); ok && !now.Add(d).After(nodeclock.Last) {
-			step = min(d, due.Sub(now))
-		}
-		err := c.step(step)
-		// Outside the operator's lock: the socket follows the surface by itself, and a move needs that lock.
-		c.n.suitNow()
-		// Fired on a refused step too: the base clock may have reached an entry while the step waited.
-		c.n.firing.Add(1)
-		c.n.sched.drain()
-		c.n.firing.Add(-1)
-		if err != nil {
-			return err
-		}
-		if d -= step; d <= 0 {
-			return nil
-		}
-	}
-}
-
 func (c acted) step(d time.Duration) error {
-	c.n.sched.advancing.Add(1)
-	defer c.n.sched.advancing.Add(-1)
 	c.n.opmu.Lock()
 	defer c.n.opmu.Unlock()
 	return c.Scaled.Advance(d)

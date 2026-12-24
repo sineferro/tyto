@@ -77,17 +77,17 @@ func TestRunningInCapturedAnswers(t *testing.T) {
 		"/all": `{"DateTime":` + captured + `,"Members":[{"@odata.id":"/log","DateTime":` + now + `},{"DateTime":` + now +
 			`,"@odata.id":"/m"}]}`,
 	} {
-		got := s.Answer(context.Background(), &Request{Method: http.MethodGet, Path: path, RawQuery: "$q=1"}, s.m.View())
+		got := s.Answer(context.Background(), &Request{Method: http.MethodGet, Path: path, RawQuery: "$q=1"}, Live(s.m.View()))
 		if string(got.Body) != want {
 			t.Errorf("a captured answer to a query of %s is %s, want %s", path, got.Body, want)
 		}
 	}
-	if got := s.valuesAt([]Place{{"/log", "/DateTime"}}, s.m.View()); string(got[Place{"/log", "/DateTime"}]) != now {
+	if got := s.valuesAt([]Place{{"/log", "/DateTime"}}, Live(s.m.View())); string(got[Place{"/log", "/DateTime"}]) != now {
 		t.Errorf("a command that reads the date of the log's service has %s, want %s", got, now)
 	}
 	for what, want := range map[[2]string]int{{"/log", `"t"`}: 304, {"/log", `"u"`}: 200, {"/m", `"t"`}: 304} {
 		got := s.Answer(context.Background(), &Request{Method: http.MethodGet, Path: what[0],
-			Header: []wire.Header{{Name: "If-None-Match", Value: what[1]}}}, s.m.View())
+			Header: []wire.Header{{Name: "If-None-Match", Value: what[1]}}}, Live(s.m.View()))
 		if got.Status != want {
 			t.Errorf("a read under a tag, %s = %d, want %d", what, got.Status, want)
 		}
@@ -106,7 +106,7 @@ func TestRunningCost(t *testing.T) {
 		const link, shown = `{"@odata.id":"/log"},`, `{"@odata.id":"/log","DateTime":"1970-01-01T00:33:20Z"}]}`
 		body := []byte(`{"Members":[` + strings.Repeat(link, links) + `{"@odata.id":"/log","DateTime":"2026-01-01T00:00:00Z"}]}`)
 		var got []byte
-		n := testing.AllocsPerRun(1, func() { got = s.run("/all", body, nil, s.m.View()) })
+		n := testing.AllocsPerRun(1, func() { got = s.run("/all", body, nil, Live(s.m.View())) })
 		if want := `{"Members":[` + strings.Repeat(link, links) + shown; string(got) != want {
 			t.Fatalf("with %d links the body is %s", links, got)
 		}
@@ -145,14 +145,14 @@ func TestRunningNowhere(t *testing.T) {
 	}
 	for _, id := range []string{"/log", "/far", `\/log`, `\u002ffar`} {
 		for what, s := range map[string]*Sim{"every relay is known": s, "they are not": made(oneLog, WithRelays(route))} {
-			if got := s.run("/all", body(id, "2026-01-01T00:00:00Z"), nil, s.m.View()); string(got) !=
+			if got := s.run("/all", body(id, "2026-01-01T00:00:00Z"), nil, Live(s.m.View())); string(got) !=
 				string(body(id, "1970-01-01T00:33:20Z")) {
 				t.Errorf("where %s a member named %s is shown as %s, want it at the time of its clock", what, id, got)
 			}
 		}
 	}
 	none, view := body("/y", "then"), s.m.View()
-	if n := testing.AllocsPerRun(10, func() { s.run("/all", none, nil, view) }); n > 8 {
+	if n := testing.AllocsPerRun(10, func() { s.run("/all", none, nil, Live(view)) }); n > 8 {
 		t.Errorf("an answer that shows no clock takes %v allocations, as many as its reading", n)
 	}
 }
@@ -199,7 +199,7 @@ func TestRunningRelayed(t *testing.T) {
 		return nil
 	}}))
 	s.clock.now.Store(&reading{ahead: time.Hour})
-	got := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/all", RawQuery: "$q=1"}, s.m.View())
+	got := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/all", RawQuery: "$q=1"}, Live(s.m.View()))
 	if want := fmt.Sprintf(whole, "1970-01-01T01:33:20Z", "1970-01-01T01:10:00Z", "1970-01-01T00:33:20Z",
 		"1970-01-01T00:10:00Z"); string(got.Body) != want {
 		t.Errorf("the answer is %s, want %s", got.Body, want)
@@ -222,7 +222,7 @@ func TestClockIdentify(t *testing.T) {
 	testkit.Must(t, i.Identify(true, 15*time.Second))
 	testkit.Must(t, i.SetClock(time.Unix(90000, 0)))
 	for _, want := range []string{"true", "false"} {
-		if got, _ := s.valueAt(lit, s.m.View()); string(got) != want {
+		if got, _ := s.valueAt(lit, Live(s.m.View())); string(got) != want {
 			t.Errorf("at %v the light is %s, want %s", clk.Now(), got, want)
 		}
 		clk.Advance(15 * time.Second)
@@ -268,7 +268,7 @@ func TestRunningPlaces(t *testing.T) {
 			{"claimed", claimed.Path, claimed.Path + "/Entries", platform.LogModel{Capacity: 8}}}}))
 	testkit.Must(t, err)
 	for pl, want := range map[Place]string{own: now, claimed: captured} {
-		got := s.Answer(context.Background(), &Request{Method: http.MethodGet, Path: pl.Path}, s.m.View())
+		got := s.Answer(context.Background(), &Request{Method: http.MethodGet, Path: pl.Path}, Live(s.m.View()))
 		if string(got.Body) != `{"@odata.id":"`+pl.Path+`","DateTime":`+want+`}` {
 			t.Errorf("%s = %d %s, want its date %s", pl.Path, got.Status, got.Body, want)
 		}
@@ -407,13 +407,13 @@ func TestDatingsRefused(t *testing.T) {
 	for text, want := range map[string]string{"1970-01-01T00:10:00Z": "1970-01-01T00:00:07Z",
 		"1970-01-01T00:10:01Z": "1970-01-01T00:10:01Z", "1970-01-01T00:10:00.7Z": "1970-01-01T00:10:00Z", "none": "none"} {
 		testkit.Must(t, s.Restore(Durable{Dated: []Dating{one}}))
-		if got := s.shownText("/a", since, []byte("null"), text, m.View()); got != want {
+		if got := s.shownText("/a", since, []byte("null"), text, Live(m.View())); got != want {
 			t.Errorf("%s shows as %s, want %s", text, got, want)
 		}
 	}
 	const text = "1970-01-01T00:10:01Z"
 	s.clock.now.Store(&reading{ahead: time.Hour})
-	if got := s.shownText("/a", machine.Region("host", machine.BootTarget), nil, text, m.View()); got != text {
+	if got := s.shownText("/a", machine.Region("host", machine.BootTarget), nil, text, Live(m.View())); got != text {
 		t.Errorf("another key's text shows as %s", got)
 	}
 }
@@ -474,11 +474,11 @@ func TestClockKept(t *testing.T) {
 	shown("synchronised", 0, 7, 4200)
 	s.setClock(func(time.Time) time.Duration { return time.Minute })
 	view, other := m.View(), made()
-	if got := other.Time(s.timing(view)); got.Unix() != 2000 {
+	if got := other.Time(s.timing(Live(view))); got.Unix() != 2000 {
 		t.Errorf("on a view that another controller timed the clock is at %v", got)
 	}
-	if _, hidden := beneath(other.timing(s.timing(view))).(timed); hidden {
-		t.Error("a view that two controllers timed hides the one beneath")
+	if got := other.timing(s.timing(Live(view))); got.told.of != other {
+		t.Error("a view that two controllers timed does not tell the time of the second")
 	}
 }
 
@@ -527,7 +527,7 @@ func TestClockLearnsLate(t *testing.T) {
 		testkit.Must(t, err)
 		s.setClock(func(time.Time) time.Duration { return time.Hour })
 		m.hidden = false
-		got := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/a"}, s.m.View())
+		got := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/a"}, Live(s.m.View()))
 		if string(got.Body) != `{"Since":"`+want+`"}` {
 			t.Errorf("hidden %v as the clock is set, the event is shown as %s, want %s", hidden, got.Body, want)
 		}

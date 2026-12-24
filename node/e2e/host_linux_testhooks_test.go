@@ -32,6 +32,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/guest/agent"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -289,8 +290,8 @@ func serveHostOn(t *testing.T, cfg rig, img guest.Image, name string, clk clock.
 	h.real = true
 	n, stop := servingStoppable(t, cfg, clk)
 	h.stop = stop
-	h.replay = &replay{n: n, store: cfg.Capture, account: replayAccount}
-	h.client = wireClient(t, h.n.RedfishAddr().String())
+	h.replay = &replay{Replay: nodetest.Replay{Account: replayAccount}, n: n, store: cfg.Capture}
+	h.Client = wireClient(t, h.n.RedfishAddr().String())
 	return h
 }
 
@@ -497,7 +498,7 @@ func (h *hosted) pid() int {
 // powerOf is the power state the Redfish system shows.
 func (h *hosted) powerOf() string {
 	h.t.Helper()
-	body := string(h.fetch(h.t, "GET", h.system).Body)
+	body := string(h.Fetch(h.t, "GET", h.system).Body)
 	for _, state := range []string{"On", "Off"} {
 		if strings.Contains(body, `"PowerState":"`+state+`"`) {
 			return state
@@ -512,7 +513,7 @@ const countedSystem = "/redfish/v1/Systems/1"
 // reset asks the system for resetType over Redfish.
 func (h *hosted) reset(resetType string) {
 	h.t.Helper()
-	got := h.fetch(h.t, "POST", h.system+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
+	got := h.Fetch(h.t, "POST", h.system+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
 	if got.Status/100 != 2 {
 		h.t.Fatalf("Reset %s = %d %s", resetType, got.Status, got.Body)
 	}

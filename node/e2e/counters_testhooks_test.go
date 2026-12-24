@@ -238,7 +238,7 @@ func TestCounters(t *testing.T) {
 				button(t)
 			}},
 			{name: "a host reset", evs: []string{"host-reset"}, do: func(t *testing.T) {
-				got := tl.r.fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
+				got := tl.r.Fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 				if got.Status/100 != 2 {
 					t.Fatalf("the reset = %d %s", got.Status, got.Body)
 				}
@@ -343,7 +343,7 @@ func TestInvalidSignals(t *testing.T) {
 			for p, rp := range places {
 				v, _ := view.Value(machine.Quantity(rp.signal))
 				form := fam.Bodies.Invalid[rp.surface].V
-				body := tl.r.fetch(t, "GET", p.path)
+				body := tl.r.Fetch(t, "GET", p.path)
 				// A sensor its form drops while its own reading cannot be read is not found.
 				gone := v.Validity != machine.Valid && form.Resource == profile.Dropped && strings.Count(p.pointer, "/") == 1
 				if gone {
@@ -414,7 +414,7 @@ func TestInvalidSignals(t *testing.T) {
 		tl.advance(t, time.Minute)
 		check(t, "with the host on again", nil)
 		host := m.System()
-		got := tl.r.fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
+		got := tl.r.Fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 		if got.Status/100 != 2 {
 			t.Fatalf("the reset = %d %s", got.Status, got.Body)
 		}
@@ -468,7 +468,7 @@ func listedIn(t *testing.T, tl *tally, when string, places map[spot]readingPlace
 			}
 			Count int `json:"Members@odata.count"`
 		}
-		got := tl.r.fetch(t, "GET", coll)
+		got := tl.r.Fetch(t, "GET", coll)
 		testkit.Must(t, json.Unmarshal(got.Body, &c))
 		if c.Count != len(c.Members) {
 			t.Errorf("%s: %s counts %d of its %d members", when, coll, c.Count, len(c.Members))

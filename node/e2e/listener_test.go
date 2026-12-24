@@ -40,11 +40,11 @@ func TestSlashedRoot(t *testing.T) {
 	}
 	r := replaying(t, s, table)
 	for _, p := range []string{"/redfish/v1/", "/redfish/v1"} {
-		if got := r.fetch(t, "GET", p); got.Status != 200 || string(got.Body) != body {
+		if got := r.Fetch(t, "GET", p); got.Status != 200 || string(got.Body) != body {
 			t.Errorf("GET %s = %d %q, want the captured root", p, got.Status, got.Body)
 		}
 	}
-	if got := r.fetch(t, "GET", "/redfish/v1/Absent"); got.Status != 404 {
+	if got := r.Fetch(t, "GET", "/redfish/v1/Absent"); got.Status != 404 {
 		t.Errorf("GET under the root = %d, want 404", got.Status)
 	}
 }

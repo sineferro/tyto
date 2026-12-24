@@ -38,7 +38,7 @@ func TestACLossTakesControllersDark(t *testing.T) {
 			if got := readWith(t, r, m.System(), token); got != 401 {
 				t.Errorf("the session made before the AC loss = %d once booted, want 401: it went with the power", got)
 			}
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 				t.Errorf("a read once booted after the AC restore = %d, want 200", got.Status)
 			}
 		})
@@ -61,7 +61,7 @@ func TestACLossRestored(t *testing.T) {
 			operated(t, r.n, "ac-loss", feed)
 			dark := snapshotOf(t, r.n)
 			restore(t, r, lit)
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 				t.Errorf("a snapshot taken with AC restored onto a node without it: a read = %d, want 200 at once",
 					got.Status)
 			}
@@ -85,7 +85,7 @@ func TestACLossRestored(t *testing.T) {
 			if got := readWith(t, r, m.System(), token); got != 401 {
 				t.Errorf("a session made before a restore that took the AC = %d once booted, want 401", got)
 			}
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 				t.Errorf("a read once booted after the AC restore = %d, want 200", got.Status)
 			}
 		})
@@ -115,7 +115,7 @@ func TestACCycleTakesControllersDark(t *testing.T) {
 			if got := readWith(t, r, m.System(), token); got != 401 {
 				t.Errorf("the session made before the AC cycle = %d once booted, want 401: it went with the power", got)
 			}
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 				t.Errorf("a read once booted after the AC cycle = %d, want 200", got.Status)
 			}
 			feed := feedBody(t, m)
@@ -174,7 +174,7 @@ func TestReviveCarries(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay", "stored-settings"}, func(t *testing.T, m *machines.M) {
 			relayed, board := m.RelayID(t), m.Relayed(0)
 			r := modelServed(t, modelledCfg(t, m, m.Bundles(t)[0]))
-			if got := r.fetch(t, "PATCH", board, `{"Name":"x"}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", board, `{"Name":"x"}`); got.Status/100 == 2 {
 				t.Fatalf("an unclassed relayed PATCH = %d, want refused", got.Status)
 			}
 			want := controller.UnmodelledWrite{Method: "PATCH", Path: board, Property: "Name", Count: 1}
@@ -186,7 +186,7 @@ func TestReviveCarries(t *testing.T) {
 					panic("the relayed controller")
 				}
 			})
-			r.fetch(t, "GET", m.Path("PortMetrics", 0))
+			r.Fetch(t, "GET", m.Path("PortMetrics", 0))
 			faulting(t, nil)
 			reset := `{"controller":"` + relayed + `"}`
 			if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", reset); code != 204 {
@@ -208,10 +208,10 @@ func TestCrashKeepsDurable(t *testing.T) {
 		var log guardedBuffer
 		cfg.Log = &log
 		r := modelServed(t, cfg)
-		if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"kept-tag"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", sys, `{"AssetTag":"kept-tag"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
-		if got := r.fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH the password = %d %s", got.Status, got.Body)
 		}
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
@@ -232,16 +232,16 @@ func TestCrashKeepsDurable(t *testing.T) {
 			t.Errorf("after the crash the controllers hold %s, want %s", got, before)
 		}
 		changed := *r
-		changed.client, changed.account.Password = wireClient(t, addr), "changed-pw-4567"
+		changed.Client, changed.Account.Password = wireClient(t, addr), "changed-pw-4567"
 		if got := servedLiteral(t, &changed, sys, "/AssetTag"); got != `"kept-tag"` {
 			t.Errorf("after the crash AssetTag reads %s, want the stored value", got)
 		}
-		if got := changed.fetch(t, "PATCH", sys, `{"AssetTag":"other"}`); got.Status != 403 {
+		if got := changed.Fetch(t, "PATCH", sys, `{"AssetTag":"other"}`); got.Status != 403 {
 			t.Errorf("a write after the crash = %d, want the lockdown refusal", got.Status)
 		}
 		old := changed
-		old.account.Password = replayAccount.Password
-		if got := old.fetch(t, "GET", sys); got.Status != 401 {
+		old.Account.Password = replayAccount.Password
+		if got := old.Fetch(t, "GET", sys); got.Status != 401 {
 			t.Errorf("the password from before the change reads %d after the crash, want 401", got.Status)
 		}
 		if !strings.Contains(log.String(), "with what they keep across one") {

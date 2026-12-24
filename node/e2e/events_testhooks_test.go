@@ -95,7 +95,7 @@ func TestEventsAcrossLives(t *testing.T) {
 		panicsOnce(t, 98, "admin")
 		_, _, _ = nodetest.AdminSent(r.n, "POST", "/admin/v1/machine/remove", `{"component":"board"}`)
 		nodetest.ServingAgain(t, r.n.RedfishAddr().String())
-		if got := r.fetch(t, "GET", at); got.Status != 404 {
+		if got := r.Fetch(t, "GET", at); got.Status != 404 {
 			t.Errorf("GET of a subscription after the restart = %d, want 404", got.Status)
 		}
 	})
@@ -114,7 +114,7 @@ func TestEventsAcrossLives(t *testing.T) {
 			}
 		})
 		armed.Store(true)
-		if got := r.fetch(t, "GET", boardMgr); got.Status != 503 {
+		if got := r.Fetch(t, "GET", boardMgr); got.Status != 503 {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/reseat", `{"component":"psu2"}`)
@@ -175,7 +175,7 @@ func relayed(path, build, body string) string {
 // subscribeAt subscribes dest at the subscriptions at path.
 func subscribeAt(t *testing.T, r *replay, path, dest string) {
 	t.Helper()
-	if got := r.fetch(t, "POST", path, fmt.Sprintf(`{"Destination":%q}`, dest)); got.Status != 201 {
+	if got := r.Fetch(t, "POST", path, fmt.Sprintf(`{"Destination":%q}`, dest)); got.Status != 201 {
 		t.Fatalf("the subscription at %s = %d %.300q, want 201", path, got.Status, got.Body)
 	}
 }
@@ -183,7 +183,7 @@ func subscribeAt(t *testing.T, r *replay, path, dest string) {
 // entriesAt are the members the log entries at path list.
 func entriesAt(t *testing.T, r *replay, path string) []string {
 	t.Helper()
-	got := r.fetch(t, "GET", path)
+	got := r.Fetch(t, "GET", path)
 	if got.Status != 200 {
 		t.Fatalf("GET %s = %d %.300q, want 200", path, got.Status, got.Body)
 	}

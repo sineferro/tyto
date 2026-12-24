@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -43,7 +44,7 @@ func CheckRoost(dir string) (report []string, err error) {
 		req.Room = &room
 		res, err := admission.Resolve(r, req)
 		if err == nil {
-			var got []node.Remark
+			var got []blueprint.Remark
 			got, err = node.Remarks(res)
 			for _, g := range got {
 				line := "platforms/" + s.Tree + "/controllers/" + res.Platform().Sets[g.Controller].ID + ".yaml " + g.Text

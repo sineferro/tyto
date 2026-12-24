@@ -61,7 +61,7 @@ func TestRelayDatesTheOwnersAnswers(t *testing.T) {
 	clk.Advance(time.Minute)
 	now := clk.Now()
 	do := func(req *controller.Request) controller.Answer {
-		return r.Relay(context.Background(), req, m.View())
+		return r.Relay(context.Background(), req, controller.Live(m.View()))
 	}
 	t.Run("the owner's head, ETag and bytes pass through, and only the Date is the relay's", func(t *testing.T) {
 		got := do(&controller.Request{Method: "GET", Path: "/gpu"})

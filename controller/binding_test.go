@@ -33,7 +33,7 @@ func TestWrittenScalars(t *testing.T) {
 				Report: func(string) (machine.Value, time.Time, bool) {
 					return machine.Value{Text: c.v, Validity: machine.Valid}, at, true
 				}}}
-			if got := string(s.withReadings("/x", []byte(c.body), m.View(), nil)); got != c.want {
+			if got := string(s.withReadings("/x", []byte(c.body), Live(m.View()), nil)); got != c.want {
 				t.Errorf("written %s = %s, want %s", c.body, got, c.want)
 			}
 		})
@@ -49,11 +49,11 @@ func TestDefectUnbound(t *testing.T) {
 	s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return []BoundProperty{{Pointer: "/A", Key: "q"}} }}}
 	for body, want := range map[string]string{twice: twice, `{"A":44,"B":1}`: `{"A":46,"B":1}`} {
 		res := Resource{Status: 200, Body: []byte(body), Defect: body == twice}
-		served, _, _, changed := s.asServedWith("/x", res, nil, m.View())
+		served, _, _, changed := s.asServedWith("/x", res, nil, Live(m.View()))
 		if string(served.Body) != want || changed != (body != want) {
 			t.Errorf("%s is served as %s, changed %v; want %s", body, served.Body, changed, want)
 		}
-		if got := s.rendered("/x", res, m.View()); string(got.Body) != want {
+		if got := s.rendered("/x", res, Live(m.View())); string(got.Body) != want {
 			t.Errorf("%s, the answer to a query, is written as %s; want %s", body, got.Body, want)
 		}
 	}

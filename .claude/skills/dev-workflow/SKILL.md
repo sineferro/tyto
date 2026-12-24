@@ -13,7 +13,7 @@ description: Use when changing tyto's Go code, tests, goldens or gates files.
   comment of the one you change; `docs/architecture.md` has the layers, and `internal/dev/layers/layers_test.go` holds
   the import rules.
 - `testing/` is test support: `roost` (the artificial test roost), `gates` (the gate case lists), `testdata` (public
-  mockups and synthetic files only). Synthetic captures (`fixtures`), the scripted BMC (`stubbmc`) and the machines of the
+  mockups only). Synthetic captures (`fixtures`), the scripted BMC (`stubbmc`) and the machines of the
   test roost (`machines`) come from roost's `testing/`.
 - What reads or makes the data is in roost, a module of its own: `docs/development.md` lists what tyto takes from it.
 - Goldens sit in each package's `testdata/`; the generated references sit in `docs/reference/`.
@@ -76,10 +76,11 @@ Regenerate only what the change moves, then `git diff` it and read every line be
 | CLI and exit-code references | `go test ./internal/command -run '^TestReferences$' -update` |
 | Operator document and encodings | `go test -tags testhooks ./operator -update` |
 
-Node's start, snapshot and derive goldens each take their own flag:
+The goldens of node, and that of what a start derives, each take their own flag:
 
 ```
-go test -tags testhooks ./node -run '^Test(Start|Snapshot|Derive)Golden$' -start.update -snapshot.update -derive.update
+go test -tags testhooks ./node -run '^Test(Start|Snapshot)Golden$' -start.update -snapshot.update
+go test ./node/blueprint -run '^TestDeriveGolden$' -derive.update
 ```
 
 - The schemas of a roost's files, `roost.md` and `capabilities.md` are in the roost repository, with their tests.

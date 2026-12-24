@@ -101,7 +101,7 @@ func TestHostHangReplay(t *testing.T) {
 			m := n.Machine()
 			for {
 				_, more, _ := m.Events(m.View().Seq())
-				if got, _ := m.View().Value(machine.Region(computer, region)); got.Text == text {
+				if got, _ := m.View().Value(machine.Region(theComputer, region)); got.Text == text {
 					return
 				}
 				nodetest.Within(t, more)
@@ -111,12 +111,12 @@ func TestHostHangReplay(t *testing.T) {
 		adminWant(t, n, 204, "POST", "/admin/v1/machine/host-fault",
 			`{"computer":"host","fault":"post-hang","state":"MemoryInitializationStarted"}`)
 		const reset = "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"
-		if got := r.fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
 			t.Fatalf("Reset On = %d %s", got.Status, got.Body)
 		}
-		for got, _ := n.Machine().View().Value(machine.Region(computer, machine.PowerRegion)); got.Text != "on"; {
+		for got, _ := n.Machine().View().Value(machine.Region(theComputer, machine.PowerRegion)); got.Text != "on"; {
 			r.clk.Advance(time.Second)
-			got, _ = n.Machine().View().Value(machine.Region(computer, machine.PowerRegion))
+			got, _ = n.Machine().View().Value(machine.Region(theComputer, machine.PowerRegion))
 		}
 		host := p.Next()
 		// The machine arms the timer of its POST's next step after it shows the computer on.

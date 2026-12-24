@@ -169,6 +169,20 @@ func TestAccountReach(t *testing.T) {
 			w.wantDone(name+": UserAdmin's delete", w.write("DELETE", loc, "", basicFor(keeper)))
 		}
 	})
+	t.Run("a map that needs an empty set of privileges for a create or a delete grants it to no one", func(t *testing.T) {
+		none := []privSet{{Privilege: []string{}}}
+		w := acctRig(t, families[0], acctTree(withEntity("ManagerAccountCollection", map[string][]privSet{"POST": none}),
+			acctRoles, policyA))
+		for _, who := range []controller.Account{viewer, admin} {
+			w.wantForbidden(who.UserName+"'s create", w.enrol(who, "no-"+who.UserName, "pw-n-01234", "ReadOnly"))
+		}
+		w = acctRig(t, families[0], acctTree(withEntity("ManagerAccount", map[string][]privSet{"DELETE": none}), acctRoles,
+			policyA))
+		loc := w.enrolled("tgt-a", "pw-t-01234", "ReadOnly")
+		for _, who := range []controller.Account{viewer, admin} {
+			w.wantForbidden(who.UserName+"'s delete", w.write("DELETE", loc, "", basicFor(who)))
+		}
+	})
 	t.Run("with no map, ConfigureUsers manages the accounts it covers and each account its own password", func(t *testing.T) {
 		w := acctRig(t, families[0], acctTree(nil, acctRoles, policyA))
 		low := w.enrolled("low-a", "pw-low-0123", "ReadOnly")

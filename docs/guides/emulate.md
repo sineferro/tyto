@@ -37,9 +37,9 @@ Beside this guide you will want:
 
 ## Unpack the image
 
-Published images often come compressed, and `--image` takes the flash image itself, not the download. The two that
-`.github/workflows/emulation.yml` pins come as an `.xz` file and as a `.tar.gz` archive that holds the image among other
-files:
+Published images often come compressed, and `--image` takes the flash image itself, not the download. Of the five
+that `.github/workflows/emulation.yml` pins, three come as an `.xz` file, one as a `.tar.gz` archive that holds the image
+among other files, and one as it is:
 
 ```
 xz -dc image.static.mtd.xz > image-bmc

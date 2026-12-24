@@ -119,7 +119,7 @@ and handed over.
 ## Firmware update
 
 **Guarantee.** An update runs in phases on the node clock, under a lock the roost states, and the platform's firmware
-steps judge it at acceptance. See [package controller](../controller/doc.go) and `Allowed` in
+steps judge it at acceptance. See [package update](../controller/update/doc.go) and `Allowed` in
 [machine/fw](../machine/fw/fw.go).
 
 **Why.** The Redfish standard requires no lock, so a lock in code would be one machine's behaviour forced on all. An
@@ -157,13 +157,14 @@ the copy hides as `desync` rows `by: stale`. See `Request.Stale` in [package con
 **Trap.** Deciding when the request arrives breaks a read that waits on node time: it would answer as the surface
 stood when it came, not when it reads.
 
-**Trap.** A view holds the machine alone. What a controller holds of its own and a read shows belongs in its memory, which
-the copy keeps, and a read takes it by the view it answers on. See `Memory` in
-[package controller](../controller/memory.go).
+**Trap.** An instant of the machine holds the machine alone. What a controller holds of its own and a read shows belongs in its
+memory, which the copy keeps, and a read takes it by the view it answers from. See `View` in
+[package controller](../controller/view.go).
 
-A stale IPMI surface has its table of users, channel, device, chassis, boot options, sensors, FRU devices, LAN
-configuration, event log, serial over LAN and OEM commands read a copy and write the controller. What a later command reads of the
-machine belongs in that copy. See `tableCopy` in [package node](../node/ipmi_stale.go).
+A stale IPMI surface keeps such a copy of its own, and where the serial console stood. Its table reads the copy and writes the
+controller. A command that reads what the controller holds of its own takes it from the memory, as a read over Redfish does. The
+two differ in one thing: IPMI shows the users that it went stale with, and Redfish the accounts as they are. See
+`IPMITable.Stale` in [package controller](../controller/ipmi_table.go).
 
 ## Desync
 

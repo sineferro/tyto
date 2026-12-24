@@ -7,7 +7,6 @@ package node
 import (
 	"context"
 	"errors"
-	"io"
 	"runtime"
 	"slices"
 	"strings"
@@ -19,76 +18,11 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 )
-
-// stops holds node 1 the first time it enters each unit named, until the test lets it go: at is closed once it is held
-// there. Whatever is still held is let go when the test ends.
-type stops struct {
-	at  map[string]chan struct{}
-	let map[string]func()
-}
-
-func stopping(t *testing.T, units ...string) stops {
-	t.Helper()
-	s := stops{at: map[string]chan struct{}{}, let: map[string]func(){}}
-	gates, taken := map[string]chan struct{}{}, map[string]*atomic.Bool{}
-	for _, u := range units {
-		gate := make(chan struct{})
-		s.at[u], gates[u], taken[u], s.let[u] = make(chan struct{}), gate, &atomic.Bool{}, sync.OnceFunc(func() { close(gate) })
-	}
-	faulting(t, func(node int, u string) {
-		if gate, ok := gates[u]; ok && node == 1 && taken[u].CompareAndSwap(false, true) {
-			close(s.at[u])
-			<-gate
-		}
-	})
-	t.Cleanup(s.letAll)
-	return s
-}
-
-func (s stops) letAll() {
-	for _, let := range s.let {
-		let()
-	}
-}
-
-// draining waits for the level s holds to wait for the requests under way, and fails the test where it moved the node
-// first.
-func (s stops) draining(t *testing.T) {
-	t.Helper()
-	select {
-	case <-s.at["drain"]:
-	case <-s.at["left"]:
-		t.Error("the act moved the node with a request under way")
-	case <-time.After(failsafe):
-		t.Fatal("the act neither waited for the requests under way nor moved the node")
-	}
-}
-
-// later sends method on path with body, on a connection of its own, and gives the status it was answered: 0 for none.
-func (r *replay) later(t *testing.T, method, path string, body ...string) <-chan int {
-	t.Helper()
-	c, req := wireClient(t, r.n.RedfishAddr().String()), r.request(method, path, r.extra, body...)
-	req.Once = true
-	got := make(chan int, 1)
-	go func() {
-		resp, _, err := c.Do(context.Background(), req, func(_ *wire.Response, b io.Reader) error {
-			_, err := io.Copy(io.Discard, b)
-			return err
-		})
-		if err != nil {
-			got <- 0
-			return
-		}
-		got <- resp.Status
-	}()
-	return got
-}
 
 func TestLevelHooks(t *testing.T) {
 	t.Run("T-MODEL-321", func(t *testing.T) {
@@ -114,7 +48,7 @@ func TestLevelHooks(t *testing.T) {
 			panicsOnce(t, 1, "redfish")
 			tried(t, r.n.RedfishAddr().String(), systemsAt)
 			servingAgain(t, r.n.RedfishAddr().String())
-			if got := r.fetch(t, "POST", levelsHost, `{}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "POST", levelsHost, `{}`); got.Status/100 == 2 {
 				t.Fatalf("an unmodelled POST = %d, want refused", got.Status)
 			}
 			row := controller.UnmodelledWrite{Method: "POST", Path: levelsHost, Count: 1}
@@ -188,9 +122,9 @@ func TestLevelHooks(t *testing.T) {
 				nodetest.Within(t, entered)
 				s := stopping(t, "shutdown")
 				cancel()
-				nodetest.Within(t, s.at["shutdown"])
+				nodetest.Within(t, s.At["shutdown"])
 				close(resolve)
-				s.letAll()
+				s.LetAll()
 				testkit.Must(t, nodetest.Within(t, served))
 				if err := nodetest.Within(t, moved); !errors.Is(err, operator.ErrUnavailable) {
 					t.Errorf("the level under way = %v, want it refused as the node's failure", err)
@@ -210,11 +144,11 @@ func TestLevelHooks(t *testing.T) {
 			served := make(chan error, 1)
 			go func() { served <- n.Serve(ctx) }()
 			// A move that took the state before the node served would hold off its start, not its stop.
-			nodetest.Within(t, s.at["sockets-made"])
-			s.let["sockets-made"]()
+			nodetest.Within(t, s.At["sockets-made"])
+			s.Let["sockets-made"]()
 			moved := make(chan error, 1)
 			go func() { moved <- n.level("b2") }()
-			nodetest.Within(t, s.at["saved"])
+			nodetest.Within(t, s.At["saved"])
 			stopped := make(chan struct{})
 			go func() {
 				defer close(stopped)
@@ -226,7 +160,7 @@ func TestLevelHooks(t *testing.T) {
 			if !parked(t, stopped, "node.(*Node).stop") {
 				t.Error("the node shut down while the level held its state")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, stopped)
 			testkit.Must(t, nodetest.Within(t, moved))
 			if _, more, _ := n.modelNow().m.Events(0); more != nil {
@@ -268,7 +202,7 @@ func TestLevelRestart(t *testing.T) {
 					}
 				})
 				defer close(let)
-				if got := nodetest.Within(t, r.later(t, "GET", "/redfish/v1")); got != 0 {
+				if got := nodetest.Within(t, r.Later(t, "GET", "/redfish/v1")); got != 0 {
 					t.Errorf("the read whose answer panicked = %d, want none", got)
 				}
 				nodetest.Within(t, restarting)
@@ -306,7 +240,7 @@ func TestLevelRestart(t *testing.T) {
 			free, freeEnded := sync.OnceFunc(func() { close(let) }), sync.OnceFunc(func() { close(letEnded) })
 			defer freeEnded()
 			defer free()
-			under := r.later(t, "GET", "/redfish/v1")
+			under := r.Later(t, "GET", "/redfish/v1")
 			nodetest.Within(t, held)
 			life := r.n.lifeNow()
 			done := make(chan struct{})
@@ -328,7 +262,7 @@ func TestLevelRestart(t *testing.T) {
 			if nodetest.Within(t, done); got != 500 {
 				t.Errorf("the act a restart overtook = %d, want 500", got)
 			}
-			if got := r.fetch(t, "GET", levelsImage); got.Status != 200 || !strings.Contains(string(got.Body), "L1") {
+			if got := r.Fetch(t, "GET", levelsImage); got.Status != 200 || !strings.Contains(string(got.Body), "L1") {
 				t.Errorf("after the refused act the image reads %d %.100s, want the old level's", got.Status, got.Body)
 			}
 		})
@@ -371,7 +305,7 @@ func TestRelayedDownMovedFollowsNothing(t *testing.T) {
 			r := modelServed(t, nearLogged(t))
 			if c.panics {
 				panicsOnce(t, 1, "near")
-				if got := r.fetch(t, "GET", "/redfish/v1/Managers/Near_0").Status; got != 503 {
+				if got := r.Fetch(t, "GET", "/redfish/v1/Managers/Near_0").Status; got != 503 {
 					t.Fatalf("the near controller's panic answered %d, want 503", got)
 				}
 			}

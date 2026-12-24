@@ -3,10 +3,8 @@
 package node
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,24 +14,20 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The commands of the event log, and where the counted machine shows the log and the controller's clock.
 const (
-	getLogInfo  = 0x40
-	reserveLog  = 0x42
-	getLogEntry = 0x43
-	addLogEntry = 0x44
-	clearLog    = 0x47
-	getLogTime  = 0x48
-	setLogTime  = 0x49
+	getLogInfo = 0x40
+	reserveLog = 0x42
+	clearLog   = 0x47
+	getLogTime = 0x48
+	setLogTime = 0x49
 
-	eventLog    = theManager + "/LogServices/Events"
-	eventsAt    = eventLog + "/Entries"
 	clearAction = eventLog + "/Actions/LogService.ClearLog"
 
 	selLine    = "  sel: {log: events, clockAt: \"/redfish/v1/Managers/1#/DateTime\"}\n"
@@ -51,13 +45,6 @@ const (
 	powerOffRecord = "20010422416f86a1b2"
 )
 
-// dated is a record of type 02h under an id, of an instant and of what follows.
-func dated(id uint16, at time.Time, rest string) string {
-	b := binary.LittleEndian.AppendUint16(nil, id)
-	b = binary.LittleEndian.AppendUint32(append(b, 2), uint32(at.Unix())) //nolint:gosec // a test's time
-	return hex.EncodeToString(b) + rest
-}
-
 // selInfo is what Get SEL Info tells.
 type selInfo struct {
 	entries       int
@@ -73,105 +60,6 @@ func (l *lan) logInfo(s *ipmiclient.Session) selInfo {
 	}
 	return selInfo{int(binary.LittleEndian.Uint16(b[1:])),
 		binary.LittleEndian.Uint32(b[5:]), binary.LittleEndian.Uint32(b[9:]), b[13]}
-}
-
-// records are those of the log, each read whole by the id that the one before gives, in hex.
-func (l *lan) records(s *ipmiclient.Session) []string {
-	l.t.Helper()
-	if l.logInfo(s).entries == 0 {
-		l.answers("the first of an empty log", s, 0xcb, storageFn, getLogEntry, 0, 0, 0, 0, 0, 0xff)
-		l.answers("the last of an empty log", s, 0xcb, storageFn, getLogEntry, 0, 0, 0xff, 0xff, 0, 0xff)
-		return nil
-	}
-	var out []string
-	for id := []byte{0, 0}; !bytes.Equal(id, []byte{0xff, 0xff}); {
-		b := l.answers("a record", s, 0, storageFn, getLogEntry, 0, 0, id[0], id[1], 0, 0xff)
-		if len(b) != 18 || len(out) > 4096 {
-			l.t.Fatalf("record %d is % x", len(out), b)
-		}
-		id, out = b[:2], append(out, hex.EncodeToString(b[2:]))
-	}
-	return out
-}
-
-func (l *lan) wantRecords(what string, s *ipmiclient.Session, want ...string) {
-	l.t.Helper()
-	if got := l.records(s); !slices.Equal(got, want) {
-		l.t.Errorf("%s the records are\n%s\nwant\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-func (l *lan) reserves(s *ipmiclient.Session) []byte {
-	l.t.Helper()
-	return l.answers("a reservation", s, 0, storageFn, reserveLog)
-}
-
-// clears is a Clear SEL under a reservation, with the code wanted.
-func (l *lan) clears(what string, s *ipmiclient.Session, code uint8, reservation []byte) {
-	l.t.Helper()
-	l.answers(what, s, code, storageFn, clearLog, append(bytes.Clone(reservation), 'C', 'L', 'R', 0xaa)...)
-}
-
-// adds is an Add SEL Entry of a record in hex, with the code wanted, and gives the id.
-func (l *lan) adds(what string, s *ipmiclient.Session, code uint8, record string) uint16 {
-	l.t.Helper()
-	b, err := hex.DecodeString(record)
-	testkit.Must(l.t, err)
-	id := l.answers(what, s, code, storageFn, addLogEntry, b...)
-	if code != 0 {
-		return 0
-	}
-	return binary.LittleEndian.Uint16(id)
-}
-
-func (l *lan) time(s *ipmiclient.Session) time.Time {
-	l.t.Helper()
-	return time.Unix(int64(binary.LittleEndian.Uint32(l.answers("the time", s, 0, storageFn, getLogTime))), 0).UTC()
-}
-
-func (l *lan) setsTime(what string, s *ipmiclient.Session, code uint8, at time.Time) {
-	l.t.Helper()
-	stamp := uint32(at.Unix()) //nolint:gosec // a test's time
-	l.answers(what, s, code, storageFn, setLogTime, binary.LittleEndian.AppendUint32(nil, stamp)...)
-}
-
-// shownEntry is an entry of the log as Redfish shows it.
-type shownEntry struct {
-	ID                                                               string `json:"Id"`
-	Created                                                          time.Time
-	EntryType, Severity, Message, GeneratorID, SensorType, EntryCode string
-	MessageID, OemSensorType                                         string
-	SensorNumber                                                     int
-}
-
-// shownEntries are those of the log, in the order of its collection.
-func shownEntries(t *testing.T, r *replay) []shownEntry {
-	t.Helper()
-	var coll struct {
-		Members []struct {
-			ID string `json:"@odata.id"`
-		}
-	}
-	testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", eventsAt).Body, &coll))
-	var out []shownEntry
-	for _, m := range coll.Members {
-		got := r.fetch(t, "GET", m.ID)
-		var e shownEntry
-		if got.Status != 200 || json.Unmarshal(got.Body, &e) != nil {
-			t.Fatalf("GET %s = %d %s", m.ID, got.Status, got.Body)
-		}
-		out = append(out, e)
-	}
-	return out
-}
-
-func pulls(t *testing.T, r *replay)   { operated(t, r.n, "remove", `{"component":"card1"}`) }
-func reseats(t *testing.T, r *replay) { operated(t, r.n, "reseat", `{"component":"card1"}`) }
-
-// managerTime is the manager's DateTime.
-func managerTime(t *testing.T, r *replay) string {
-	t.Helper()
-	return strings.Trim(servedLiteral(t, r, theManager, "/DateTime"), `"`)
 }
 
 func TestIPMIEventLog(t *testing.T) {
@@ -208,7 +96,7 @@ func TestIPMIEventLog(t *testing.T) {
 			r, l, s := full(t)
 			before := l.records(s)
 			l.adds("one more", s, 0xd0, event)
-			pulls(t, r)
+			cardPulled(t, r)
 			l.wantRecords("past its capacity", s, before...)
 			if got := l.logInfo(s); got.support != 0x82 {
 				t.Errorf("past its capacity the log is %+v, want its overflow", got)
@@ -224,9 +112,9 @@ func TestIPMIEventLog(t *testing.T) {
 			if got := l.adds("one more", s, 0, event); got != 9 {
 				t.Errorf("one more has the id %d, want 9", got)
 			}
-			pulls(t, r) // which drops the captured entry that has no record
-			if got := l.records(s); len(got) != 6 || got[0] != dated(5, epoch, event[14:]) ||
-				got[5] != dated(10, epoch, cardOutRecord) {
+			cardPulled(t, r) // which drops the captured entry that has no record
+			if got := l.records(s); len(got) != 6 || got[0] != datedRecord(5, epoch, event[14:]) ||
+				got[5] != datedRecord(10, epoch, cardOutRecord) {
 				t.Errorf("past its capacity the records are %q", got)
 			}
 			if got := l.logInfo(s); got.entries != 6 || got.support != 0x02 {
@@ -249,16 +137,17 @@ func readsEvents(t *testing.T) {
 		t.Errorf("at first the log is %+v, want %+v", got, want)
 	}
 	l.wantRecords("at first", s, capturedRecord)
-	advanced(t, r.n, "10s")
-	pulls(t, r)
-	advanced(t, r.n, "20s")
-	reseats(t, r)
-	advanced(t, r.n, "5s")
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
+	cardPulled(t, r)
+	clockAdvanced(t, r.n, "20s")
+	cardReseated(t, r)
+	clockAdvanced(t, r.n, "5s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "10s")
 	out, in := epoch.Add(10*time.Second), epoch.Add(30*time.Second)
 	off := epoch.Add(35*time.Second + powerDown)
-	want := []string{capturedRecord, dated(5, out, cardOutRecord), dated(6, in, cardInRecord), dated(7, off, powerOffRecord)}
+	want := []string{capturedRecord, datedRecord(5, out, cardOutRecord), datedRecord(6, in, cardInRecord),
+		datedRecord(7, off, powerOffRecord)}
 	l.wantRecords("after three events", s, want...)
 	added := uint32(off.Unix()) //nolint:gosec // a test's time
 	if got, want := l.logInfo(s), (selInfo{4, added, 0xffffffff, 0x02}); got != want {
@@ -284,7 +173,7 @@ func pastLastID(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
-	pulls(t, r)
+	cardPulled(t, r)
 	snap := snapshotOf(t, r.n)
 	// The ids from 65534 on: the last of a record, and then 1 and on, past that of the captured entry, 3.
 	high := strings.Replace(strings.Replace(snap, `"next":6`, `"next":65536`, 1), `{"id":5,"entry":"card-out"`,
@@ -294,13 +183,13 @@ func pastLastID(t *testing.T) {
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", high)
 	s := l.operates()
-	l.wantRecords("with a high id", s, capturedRecord, dated(65534, epoch, cardOutRecord))
+	l.wantRecords("with a high id", s, capturedRecord, datedRecord(65534, epoch, cardOutRecord))
 	if got := l.adds("a record", s, 0, "eeee02aaaaaaaa20000412406f01ffff"); got != 2 {
 		t.Errorf("the entry 65536 is the record %d, want 2", got)
 	}
-	reseats(t, r)
-	l.wantRecords("past the last id", s, dated(65534, epoch, cardOutRecord), dated(2, epoch, "20000412406f01ffff"),
-		dated(3, epoch, cardInRecord))
+	cardReseated(t, r)
+	l.wantRecords("past the last id", s, datedRecord(65534, epoch, cardOutRecord), datedRecord(2, epoch, "20000412406f01ffff"),
+		datedRecord(3, epoch, cardInRecord))
 	if got := l.logInfo(s); got.entries != 3 {
 		t.Errorf("past the last id the log is %+v, want 3 records", got)
 	}
@@ -310,7 +199,7 @@ func pastLastID(t *testing.T) {
 func addsAndClears(t *testing.T, entry string) {
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, noteLine, entry+noteLine)))
 	l := lanOf(t, r)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	user, s := l.in(replayAccount), l.operates()
 	at := epoch.Add(10 * time.Second)
 	for n, record := range []string{"eeee02aaaaaaaa4100042148efa1b2c3", "eeee02ffffffff010203040506070809"} {
@@ -318,7 +207,7 @@ func addsAndClears(t *testing.T, entry string) {
 			t.Errorf("record %d added has the id %d", n, got)
 		}
 	}
-	added := []string{capturedRecord, dated(5, at, "4100042148efa1b2c3"), dated(6, at, "010203040506070809")}
+	added := []string{capturedRecord, datedRecord(5, at, "4100042148efa1b2c3"), datedRecord(6, at, "010203040506070809")}
 	for _, kind := range []string{"03", "c0", "ff"} {
 		if got := l.adds("of type "+kind, s, 0, "eeab"+kind+"aaaaaaaa010203040506070809"); got != 0xabee {
 			t.Errorf("a record of type %s has the id %#x, want the one that it came with", kind, got)
@@ -328,7 +217,7 @@ func addsAndClears(t *testing.T, entry string) {
 
 	stale := l.reserves(s)
 	l.adds("another", s, 0, "eeee02aaaaaaaa20000412406f01ffff")
-	added = append(added, dated(7, at, "20000412406f01ffff"))
+	added = append(added, datedRecord(7, at, "20000412406f01ffff"))
 	l.clears("a clear after a record was added", s, 0xc5, stale)
 	lockdown := func(act string) {
 		t.Helper()
@@ -342,8 +231,8 @@ func addsAndClears(t *testing.T, entry string) {
 	}
 	lockdown("unlock")
 	stale = l.reserves(s)
-	pulls(t, r)
-	added = append(added, dated(8, at, cardOutRecord))
+	cardPulled(t, r)
+	added = append(added, datedRecord(8, at, cardOutRecord))
 	held := l.reserves(user)
 	l.clears("a clear under the reservation before", s, 0xc5, stale)
 	l.clears("a clear as a user", user, 0xd6, held)
@@ -353,13 +242,13 @@ func addsAndClears(t *testing.T, entry string) {
 	lockdown("unlock")
 	l.wantRecords("after what was refused", s, added...)
 
-	advanced(t, r.n, "5s")
+	clockAdvanced(t, r.n, "5s")
 	l.clears("a clear", s, 0, held)
 	erased := uint32(epoch.Add(15 * time.Second).Unix()) //nolint:gosec // a test's time
 	next := uint16(9)
 	var want []string
 	if entry != "" {
-		want, next = []string{dated(9, epoch.Add(15*time.Second), "20000410516f02ffff")}, 10
+		want, next = []string{datedRecord(9, epoch.Add(15*time.Second), "20000410516f02ffff")}, 10
 	}
 	l.wantRecords("cleared", s, want...)
 	stamp := uint32(at.Unix()) //nolint:gosec // a test's time
@@ -376,7 +265,7 @@ func addsAndClears(t *testing.T, entry string) {
 		t.Errorf("after a clear a record has the id %d, want %d", got, next)
 	}
 	held = l.reserves(s)
-	if got := r.fetch(t, "POST", clearAction, "{}"); got.Status/100 != 2 {
+	if got := r.Fetch(t, "POST", clearAction, "{}"); got.Status/100 != 2 {
 		t.Fatalf("ClearLog = %d %s", got.Status, got.Body)
 	}
 	if got := len(l.records(s)); got != len(want) {
@@ -403,16 +292,16 @@ func TestIPMILogReservationHolds(t *testing.T) {
 		return hex.EncodeToString(b[2:])
 	}
 	first := part("the first half", 0, 0)
-	pulls(t, r)
+	cardPulled(t, r)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"events","entry":"note"}`)
 	if got := first + part("the second half", 0, 8); got != capturedRecord {
 		t.Errorf("read across two entries the record is %s, want %s", got, capturedRecord)
 	}
-	if got := r.fetch(t, "POST", clearAction, "{}"); got.Status/100 != 2 {
+	if got := r.Fetch(t, "POST", clearAction, "{}"); got.Status/100 != 2 {
 		t.Fatalf("ClearLog = %d %s", got.Status, got.Body)
 	}
 	part("the half of a record that is gone", 0xcb, 8)
-	reseats(t, r)
+	cardReseated(t, r)
 	l.clears("a clear after all that", s, 0, held)
 	l.wantRecords("cleared", s)
 }
@@ -423,11 +312,11 @@ func sameOnBoth(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "capacity: 6", "capacity: 20")))
 	l := lanOf(t, r)
 	s := l.operates()
-	advanced(t, r.n, "10s")
-	pulls(t, r)
+	clockAdvanced(t, r.n, "10s")
+	cardPulled(t, r)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/log", `{"controller":"bmc","log":"events","entry":"note"}`)
-	advanced(t, r.n, "10s")
-	reseats(t, r)
+	clockAdvanced(t, r.n, "10s")
+	cardReseated(t, r)
 	l.adds("a threshold", s, 0, "eeee02aaaaaaaa41000401300159a1b2")
 	l.adds("an OEM's sensor", s, 0, "eeee02aaaaaaaa200004c1ff8301ffff")
 	l.adds("an OEM's record, which is dropped", s, 0, "eeeed5aaaaaaaa010203040506070809")
@@ -492,38 +381,39 @@ func oneClock(t *testing.T) {
 		}
 	}
 	both("at first", epoch)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	both("after 10 s", epoch.Add(10*time.Second))
-	pulls(t, r)
+	cardPulled(t, r)
 
 	later := epoch.Add(1000 * time.Hour)
 	l.setsTime("forward", s, 0, later)
 	both("set forward", later)
-	advanced(t, r.n, "5s")
+	clockAdvanced(t, r.n, "5s")
 	both("5 s on", later.Add(5*time.Second))
-	reseats(t, r)
+	cardReseated(t, r)
 
 	earlier := time.Date(1999, 1, 2, 3, 4, 5, 0, time.UTC)
-	got := r.fetch(t, "PATCH", theManager, `{"DateTime":"1999-01-02T03:04:05Z"}`)
+	got := r.Fetch(t, "PATCH", theManager, `{"DateTime":"1999-01-02T03:04:05Z"}`)
 	if got.Status/100 != 2 {
 		t.Fatalf("a PATCH of DateTime = %d %s", got.Status, got.Body)
 	}
 	both("set back over Redfish", earlier)
-	advanced(t, r.n, "7s")
+	clockAdvanced(t, r.n, "7s")
 	both("7 s on", earlier.Add(7*time.Second))
 	if strings.Contains(snapshotOf(t, r.n), "/DateTime") {
 		t.Error("a snapshot keeps the time that was set, which goes on")
 	}
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "10s")
-	l.wantRecords("with the clock set twice", s, capturedRecord, dated(5, epoch.Add(10*time.Second), cardOutRecord),
-		dated(6, later.Add(5*time.Second), cardInRecord), dated(7, earlier.Add(7*time.Second+powerDown), powerOffRecord))
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "10s")
+	l.wantRecords("with the clock set twice", s, capturedRecord, datedRecord(5, epoch.Add(10*time.Second), cardOutRecord),
+		datedRecord(6, later.Add(5*time.Second), cardInRecord),
+		datedRecord(7, earlier.Add(7*time.Second+powerDown), powerOffRecord))
 	if got := shownEntries(t, r); len(got) != 5 || !got[4].Created.Equal(earlier.Add(7*time.Second+powerDown)) {
 		t.Errorf("Redfish shows %+v, want the last dated by the controller's clock", got)
 	}
 
 	for _, v := range []string{`"noon"`, `"2106-02-07T06:28:16Z"`, `"1969-12-31T23:59:59Z"`, `"0xff"`} {
-		if got := r.fetch(t, "PATCH", theManager, `{"DateTime":`+v+`}`); got.Status != 400 {
+		if got := r.Fetch(t, "PATCH", theManager, `{"DateTime":`+v+`}`); got.Status != 400 {
 			t.Errorf("a PATCH of DateTime to %s = %d %s, want 400", v, got.Status, got.Body)
 		}
 	}
@@ -540,16 +430,16 @@ func TestIPMIEventLogKept(t *testing.T) {
 	for name, c := range map[string]func(t *testing.T, r *replay, snap string){
 		"a reset of the controller": func(t *testing.T, r *replay, _ string) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 		},
 		"a loss of AC": func(t *testing.T, r *replay, _ string) {
 			operated(t, r.n, "ac-loss", `{"feed":"feed-a"}`)
 			operated(t, r.n, "ac-restore", `{"feed":"feed-a"}`)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 		},
 		"a factory default": func(t *testing.T, r *replay, _ string) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/factory-default", `{"controller":"bmc"}`)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 		},
 		"a restart of the IPMI service": func(t *testing.T, r *replay, _ string) {
 			ipmiSet(t, r.n, "crashed", 204)
@@ -626,7 +516,7 @@ func TestIPMIClockMovedUnderNTP(t *testing.T) {
 	}
 	one, two := epoch.Add(time.Hour), epoch.Add(2*time.Hour)
 	sets("NTP off", 0, one, one)
-	if got := r.fetch(t, "PATCH", theManager, `{"DateTime":"2031-01-01T00:00:00Z","AutoDSTEnabled":true}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", theManager, `{"DateTime":"2031-01-01T00:00:00Z","AutoDSTEnabled":true}`); got.Status/100 != 2 {
 		t.Fatalf("the clock set and NTP turned on at once = %d %s", got.Status, got.Body)
 	}
 	sets("NTP on", 0xcd, one, epoch)
@@ -645,7 +535,7 @@ func TestIPMIClockStale(t *testing.T) {
 	l.setsTime("forward", l.operates(), 0, epoch.Add(time.Hour))
 	before := managerTime(t, r)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"stale"}`)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	if got := managerTime(t, r); got != before {
 		t.Errorf("stale, the manager shows %s, want %s", got, before)
 	}
@@ -670,8 +560,8 @@ func wantKept(t *testing.T, r *replay, meets func(t *testing.T, r *replay, snap 
 	l.clears("a clear", s, 0, l.reserves(s))
 	l.adds("an event", s, 0, "eeee02aaaaaaaa20000412406f01ffff")
 	l.adds("another", s, 0, "eeee02ffffffffa5a6a7a8a9aaabacad")
-	pulls(t, r)
-	reseats(t, r)
+	cardPulled(t, r)
+	cardReseated(t, r)
 	l.adds("an event", s, 0, "eeee02aaaaaaaa20000412406f02ffff")
 	l.adds("one too many", s, 0xd0, "eeee02aaaaaaaa20000412406f02ffff")
 	records, info := l.records(s), l.logInfo(s)
@@ -702,7 +592,7 @@ func TestIPMIEventLogRestored(t *testing.T) {
 	if strings.Count(first, captured) != 1 {
 		t.Fatalf("the snapshot holds no date of the last entry captured: %s", first)
 	}
-	pulls(t, r)
+	cardPulled(t, r)
 	snap := snapshotOf(t, r.n)
 	at := epoch.UTC().Format(time.RFC3339Nano)
 	was := `"added":"` + at + `"`
@@ -739,7 +629,7 @@ func TestIPMIEventLogStale(t *testing.T) {
 	s := l.operates()
 	before := l.logInfo(s)
 	ipmiSet(t, r.n, "stale", 204)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	if got := l.adds("a record", s, 0, "eeee02aaaaaaaa20000412406f01ffff"); got != 5 {
 		t.Errorf("stale, a record has the id %d, want 5", got)
 	}
@@ -755,7 +645,7 @@ func TestIPMIEventLogStale(t *testing.T) {
 		t.Errorf("Redfish shows %d entries, want 3", got)
 	}
 	ipmiSet(t, r.n, "up", 204)
-	l.wantRecords("up again", s, capturedRecord, dated(5, epoch.Add(10*time.Second), "20000412406f01ffff"))
+	l.wantRecords("up again", s, capturedRecord, datedRecord(5, epoch.Add(10*time.Second), "20000412406f01ffff"))
 	if got := l.time(s); !got.Equal(epoch.Add(time.Hour)) {
 		t.Errorf("up again, the time is %v, want what was set", got)
 	}
@@ -773,11 +663,11 @@ func TestIPMINoEventLog(t *testing.T) {
 	if got := l.runs("the device", s, 0, 0x01); got[5] != 0x8b {
 		t.Errorf("the device supports %#x, want no event log", got[5])
 	}
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	if got := managerTime(t, r); got != "2026-01-01T02:00:00+02:00" {
 		t.Errorf("the manager shows %s, want what was captured", got)
 	}
-	pulls(t, r)
+	cardPulled(t, r)
 	if got := len(shownEntries(t, r)); got != 3 {
 		t.Errorf("Redfish shows %d entries, want 3", got)
 	}
@@ -849,7 +739,7 @@ func TestIPMIClockRefused(t *testing.T) {
 			cfg := levelRig(t, "counted", changes...)
 			_, started := cfg.New(t, clock.NewDriven(epoch))
 			for what, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-				var u *ModelError
+				var u *blueprint.ModelError
 				if !errors.Is(err, controller.ErrClockPlace) || !errors.As(err, &u) {
 					t.Errorf("%s: %v, want %v", what, err, controller.ErrClockPlace)
 				}

@@ -125,7 +125,7 @@ func TestCapturedNewestFirst(t *testing.T) {
 	t.Parallel()
 	s, i, _ := logKeeper(t, 3, entryAt("3", 30), entryAt("2", 20), entryAt("1", 10))
 	listed := func() string {
-		body := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/log/Entries"}, s.m.View()).Body
+		body := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/log/Entries"}, Live(s.m.View())).Body
 		var ids []string
 		for _, item := range memberItems(body) {
 			ids = append(ids, lastSegment(memberID(item)))
@@ -302,7 +302,7 @@ func TestClockSetOnTheSecond(t *testing.T) {
 		}
 	}
 	// The capture's date has an escape, which is nothing of its form.
-	body := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/m"}, s.m.View()).Body
+	body := s.Answer(t.Context(), &Request{Method: http.MethodGet, Path: "/m"}, Live(s.m.View())).Body
 	if got, want := string(body), `{"DateTime":"1970-01-01T03:23:21+02:00"}`; got != want {
 		t.Errorf("the manager is %s, want %s", got, want)
 	}

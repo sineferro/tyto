@@ -53,7 +53,7 @@ func (h *hosted) setRTC(at time.Time) {
 func (h *hosted) redfishTime() time.Time {
 	h.t.Helper()
 	var body struct{ DateTime time.Time }
-	got := h.fetch(h.t, "GET", managerAt)
+	got := h.Fetch(h.t, "GET", managerAt)
 	if got.Status != 200 || json.Unmarshal(got.Body, &body) != nil || body.DateTime.IsZero() {
 		h.t.Fatalf("the manager = %d %s", got.Status, got.Body)
 	}

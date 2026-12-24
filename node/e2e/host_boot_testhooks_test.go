@@ -90,7 +90,7 @@ const slirpHost = "10.0.2.2"
 // patchBoot writes the system's Boot over Redfish.
 func (h *hosted) patchBoot(members string) {
 	h.t.Helper()
-	if got := h.fetch(h.t, "PATCH", h.system, `{"Boot":{`+members+`}}`); got.Status/100 != 2 {
+	if got := h.Fetch(h.t, "PATCH", h.system, `{"Boot":{`+members+`}}`); got.Status/100 != 2 {
 		h.t.Fatalf("PATCH the boot with %s = %d %s", members, got.Status, got.Body)
 	}
 }
@@ -108,7 +108,7 @@ func (h *hosted) bootShown() (b struct {
 	h.t.Helper()
 	var sys struct{ Boot any }
 	sys.Boot = &b
-	testkit.Must(h.t, json.Unmarshal(h.fetch(h.t, "GET", h.system).Body, &sys))
+	testkit.Must(h.t, json.Unmarshal(h.Fetch(h.t, "GET", h.system).Body, &sys))
 	return b
 }
 

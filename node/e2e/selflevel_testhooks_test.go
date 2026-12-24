@@ -63,7 +63,7 @@ func parkedRig(t *testing.T) rig {
 func parkedQuery(t *testing.T, r *replay) <-chan int {
 	t.Helper()
 	waiting := r.clk.Waiters()
-	query := r.later(t, "GET", levelsHost+"?$select=Id")
+	query := r.Later(t, "GET", levelsHost+"?$select=Id")
 	testkit.Must(t, r.clk.BlockUntil(waiting+1, failsafe))
 	return query
 }
@@ -186,11 +186,11 @@ func TestSelfLevel(t *testing.T) {
 			defer release()
 			r := modelServed(t, levelRig(t, "uplevels"))
 			image := "tyto-synthetic-image-A"
-			req := r.request("POST", "/redfish/v1/UpdateService/update", r.extra)
+			req := r.Request("POST", "/redfish/v1/UpdateService/update", r.Extra)
 			req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 				wire.Header{Name: "Content-Length", Value: fmt.Sprint(len(image))})
 			req.Body = strings.NewReader(image)
-			if got := r.send(t, req); got.Status != 202 {
+			if got := r.Send(t, req); got.Status != 202 {
 				t.Fatalf("the push = %d %.200s, want 202", got.Status, got.Body)
 			}
 			if at, got := r.n.Bundle(), imageOf(t, r); at != "b1" || got != imageL1 {
@@ -307,14 +307,14 @@ func TestSelfLevel(t *testing.T) {
 		t.Run("a change that lands while a move drains is taken once the move is done, once", func(t *testing.T) {
 			w, s, release := watched(t, "", "redfish", "drain")
 			defer release()
-			defer s.letAll() // before the node stops: the cleanup watched registers runs after the node's
+			defer s.LetAll() // before the node stops: the cleanup watched registers runs after the node's
 			r := modelServed(t, levelsRig(t))
-			under := r.later(t, "GET", levelsImage)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", levelsImage)
+			nodetest.Within(t, s.At["redfish"])
 			written(t, r.n, imageL2)
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			written(t, r.n, imageL3)
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, under)
 			for r.n.Bundle() != "b3" {
 				nodetest.Within(t, w.decided)
@@ -327,13 +327,13 @@ func TestSelfLevel(t *testing.T) {
 	t.Run("operator calls go on while a self-levelling waits on a query parked on the node clock", func(t *testing.T) {
 		w, s, release := watched(t, "", "drain")
 		defer release()
-		defer s.letAll()
+		defer s.LetAll()
 		r := modelServed(t, parkedRig(t))
 		query := parkedQuery(t, r)
 		act := operatorLater(r.n, "/admin/v1/machine/firmware",
 			fmt.Sprintf(`{"component":"bmc","firmware":"image","slot":"active","version":%q}`, imageL2))
-		nodetest.Within(t, s.at["drain"])
-		s.letAll()
+		nodetest.Within(t, s.At["drain"])
+		s.LetAll()
 		if got := nodetest.Within(t, advanceLater(r.n, "1s")); got != 200 {
 			t.Errorf("an advance short of the query = %d, want 200", got)
 		}
@@ -481,7 +481,7 @@ func TestSelfLevel(t *testing.T) {
 			defer free()
 			activate(t, r, imageL2)
 			failing.Store(false)
-			under := r.later(t, "GET", "/redfish/v1")
+			under := r.Later(t, "GET", "/redfish/v1")
 			nodetest.Within(t, held)
 			free()
 			nodetest.Within(t, under)
@@ -518,7 +518,7 @@ func TestSelfLevel(t *testing.T) {
 			served.Store(r)
 			free := sync.OnceFunc(func() { close(let) })
 			defer free()
-			under := r.later(t, "GET", "/redfish/v1")
+			under := r.Later(t, "GET", "/redfish/v1")
 			nodetest.Within(t, held)
 			written(t, r.n, imageL2)
 			nodetest.Within(t, draining)
@@ -541,13 +541,12 @@ func TestSelfLevel(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		served := make(chan error, 1)
 		go func() { served <- n.Serve(ctx) }()
-		r := &replay{n: n, clk: clk, store: cfg.Capture, client: wireClient(t, n.RedfishAddr().String()),
-			account: replayAccount}
+		r := &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk, store: cfg.Capture}
 		query := parkedQuery(t, r)
 		written(t, n, imageL2)
-		nodetest.Within(t, s.at["drain"])
+		nodetest.Within(t, s.At["drain"])
 		cancel()
-		s.letAll()
+		s.LetAll()
 		testkit.Must(t, nodetest.Within(t, served))
 		nodetest.Within(t, query)
 		if at := n.Bundle(); at != "b1" {
@@ -566,7 +565,7 @@ func TestSelfLevel(t *testing.T) {
 					t.Errorf("the firmware act = %d, want 204", code)
 				}
 				adminSend(t, r.n, "POST", "/admin/v1/level", fmt.Sprintf(`{"bundle":"b%d"}`, i%3+1))
-				reads[i] = r.later(t, "GET", levelsHost) // answered or cut by a move, as it falls
+				reads[i] = r.Later(t, "GET", levelsHost) // answered or cut by a move, as it falls
 			})
 		}
 		nodetest.Joined(t, &wg)

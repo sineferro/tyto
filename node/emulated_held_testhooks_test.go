@@ -23,6 +23,7 @@ import (
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/board"
 )
 
 const heldBytes = 16 * kib
@@ -51,7 +52,7 @@ func heldRig(t *testing.T, edit func(string) string, changes ...machines.Change)
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, f := emuUp(t, cfg, p)
 	e.clk.AwaitArms(t, 20*time.Millisecond, 1)
-	return e, f, filepath.Join(e.n.bmc.(*emulatedBMC).c.Directory(), "flash2.img")
+	return e, f, filepath.Join(e.n.bmc.(*emulatedBMC).Emulator().Directory(), "flash2.img")
 }
 
 func TestEmulatedHeldFlash(t *testing.T) {
@@ -86,7 +87,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 	seconds := func(t *testing.T, e *emuNode) {
 		t.Helper()
 		for range 5 {
-			pass(t, e, step)
+			pass(t, e, clockStep)
 		}
 	}
 	// set sets the firmware's power line, and returns once it has been read: the first poll may end one begun before.
@@ -102,7 +103,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		seconds(t, e) // a host that is coming on takes no off until it is on
 		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
 		seconds(t, e)
-		until(t, e, "the host off", powerIs(machine.PowerOff))
+		machineReaches(t, e, "the host off", powerIs(machine.PowerOff))
 	}
 	// started has the poll read the released level line of a controller that was just powered, and returns once the
 	// computer that ran is off for it.
@@ -110,9 +111,9 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		t.Helper()
 		pass(t, e, 20*time.Millisecond)
 		words.await(t, emulated.PowerDropped)
-		until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+		machineReaches(t, e, "the host powering off", powerIs(machine.PoweringOff))
 		seconds(t, e)
-		until(t, e, "the host off", powerIs(machine.PowerOff))
+		machineReaches(t, e, "the host off", powerIs(machine.PowerOff))
 	}
 	// pressed has the firmware assert its power line and release it, and returns once the node has taken the press.
 	pressed := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
@@ -176,7 +177,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			off(t, e)
 			pressed(t, e, f, words)
 			seconds(t, e)
-			until(t, e, "the host on", powerIs(machine.PowerOn))
+			machineReaches(t, e, "the host on", powerIs(machine.PowerOn))
 			was := active(e)
 			write(t, path, "9.9.9")
 			pressed(t, e, f, words)
@@ -284,11 +285,11 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				t.Errorf("found at %v, %d orders to power on", at, ordersOf(e, on))
 			}
 			seconds(t, e) // longer than a press is held before it forces the computer off
-			until(t, e, "the host on", powerIs(machine.PowerOn))
+			machineReaches(t, e, "the host on", powerIs(machine.PowerOn))
 			set(t, e, f, true)
 			words.awaitPast(t, emulated.PowerDropped, 1)
 			seconds(t, e)
-			until(t, e, "the host off", powerIs(machine.PowerOff))
+			machineReaches(t, e, "the host off", powerIs(machine.PowerOff))
 			if n := ordersOf(e, machine.Power{Computer: "host", Op: machine.Off}); n != 2 {
 				t.Errorf("%d orders to power off, want the start's and the fall's", n)
 			}
@@ -297,14 +298,14 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		through := func(t *testing.T, e *emuNode) {
 			t.Helper()
 			for range 2 {
-				pass(t, e, step)
+				pass(t, e, clockStep)
 			}
 		}
 		// ended is through, awaiting the order that the end brings; the round trip to the writer has its timer armed.
 		ended := func(t *testing.T, e *emuNode, then string) {
 			t.Helper()
 			through(t, e)
-			until(t, e, then, powerIs(then))
+			machineReaches(t, e, then, powerIs(then))
 			e.n.modelNow().m.Takes(machine.Command{From: byOperator(), Act: press})
 		}
 		// raised has the level line raised and the computer on its way on.
@@ -313,7 +314,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			started(t, e, words)
 			set(t, e, f, false)
 			words.await(t, emulated.PowerRaised)
-			until(t, e, "the host powering on", powerIs(machine.PoweringOn))
+			machineReaches(t, e, "the host powering on", powerIs(machine.PoweringOn))
 		}
 		t.Run("a level line that falls while the computer powers on is followed as the power on ends", func(t *testing.T) {
 			e, f, _ := heldRig(t, levelled)
@@ -331,7 +332,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			ended(t, e, machine.PowerOn)
 			set(t, e, f, true)
 			words.awaitPast(t, emulated.PowerDropped, 1)
-			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+			machineReaches(t, e, "the host powering off", powerIs(machine.PoweringOff))
 			set(t, e, f, false)
 			if w := words.awaitPast(t, emulated.PowerRaised, 1); w.act != nil {
 				t.Errorf("the raise ordered %+v while the computer powered off, want nothing until its end", w.act)
@@ -354,13 +355,13 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				if unit == "left" && !moved {
 					moved = true
 					for range 2 {
-						e.clk.Advance(step)
+						e.clk.Advance(clockStep)
 					}
 				}
 			})
 			t.Cleanup(func() { onCrashPoint(nil) })
 			testkit.Must(t, e.n.level("b2"))
-			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+			machineReaches(t, e, "the host powering off", powerIs(machine.PoweringOff))
 			if n := ordersOf(e, machine.Power{Computer: "host", Op: machine.Off}); n != 1 {
 				t.Errorf("%d orders to power off on the new machine, want the one owed", n)
 			}
@@ -380,7 +381,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				words.awaitPast(t, emulated.PowerDropped, 1)
 				reset(t, e, f)
 				through(t, e)
-				until(t, e, "the host on", powerIs(machine.PowerOn))
+				machineReaches(t, e, "the host on", powerIs(machine.PowerOn))
 				// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
 				for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
 					fedAfter(t, e, machine.Condition{Component: "board", Health: health})
@@ -396,7 +397,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			started(t, e, words)
 			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.On}})
 			seconds(t, e)
-			until(t, e, "the host on", powerIs(machine.PowerOn))
+			machineReaches(t, e, "the host on", powerIs(machine.PowerOn))
 		}
 		// unordered has the lines of f read and requires that the released power line told and ordered nothing more. The NMI
 		// line is read after the power line, so its word is taken after any that the power line told.
@@ -411,7 +412,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			if drops, offs := words.count(emulated.PowerDropped), ordersOf(e, off); drops != 1 || offs != 1 {
 				t.Errorf("%d drops were told and %d orders to power off given, want only the start's", drops, offs)
 			}
-			until(t, e, "the host on", powerIs(machine.PowerOn))
+			machineReaches(t, e, "the host on", powerIs(machine.PowerOn))
 		}
 		// moving has the machine end, once, the power transition under way between the node's read of the power for an order
 		// of a line and the order, as a transition that falls due then does; at is where the transition left the computer.
@@ -419,17 +420,17 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			var once sync.Once
 			var left atomic.Value
 			left.Store("")
-			onPowerRead(func() {
+			board.OnPowerRead(func() {
 				once.Do(func() {
 					act()
 					for range 2 {
-						e.clk.Advance(step)
+						e.clk.Advance(clockStep)
 					}
 					v, _ := e.n.Machine().View().Value(machine.Region("host", machine.PowerRegion))
 					left.Store(v.Text)
 				})
 			})
-			t.Cleanup(func() { onPowerRead(nil) })
+			t.Cleanup(func() { board.OnPowerRead(nil) })
 			return func() string { return left.Load().(string) }
 		}
 		// foundFirst requires the flash read once, and before the controller's order on.
@@ -456,10 +457,10 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			e, f, path := heldRig(t, nil)
 			words := logLines(t)
 			seconds(t, e)
-			until(t, e, "the host on", powerIs(machine.PowerOn))
+			machineReaches(t, e, "the host on", powerIs(machine.PowerOn))
 			write(t, path, "9.9.9")
 			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
-			until(t, e, "the host powering off", powerIs(machine.PoweringOff))
+			machineReaches(t, e, "the host powering off", powerIs(machine.PoweringOff))
 			at := moving(t, e, func() {})
 			before := words.count(emulated.PowerOut)
 			pressed(t, e, f, words)
@@ -500,7 +501,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				f.SetPin(pinPowerOut, false)
 				poll(t, e)
 				words.await(t, emulated.PowerRaised)
-				until(t, e, "the host powering on", powerIs(machine.PoweringOn))
+				machineReaches(t, e, "the host powering on", powerIs(machine.PoweringOn))
 			})
 			t.Run("released after an AC restore, the order is given again", func(t *testing.T) {
 				e, _, _ := heldRig(t, levelled)

@@ -50,7 +50,7 @@ type entryRow struct {
 // entriesOf are the ids the log lists, in order, and its count.
 func entriesOf(t *testing.T, r *replay) ([]string, int) {
 	t.Helper()
-	got := r.fetch(t, "GET", logEntries)
+	got := r.Fetch(t, "GET", logEntries)
 	var coll struct {
 		Members []struct {
 			ID string `json:"@odata.id"`
@@ -70,7 +70,7 @@ func entriesOf(t *testing.T, r *replay) ([]string, int) {
 // entryAt is the log's entry of id.
 func entryAt(t *testing.T, r *replay, id string) entryRow {
 	t.Helper()
-	got := r.fetch(t, "GET", logEntries+"/"+id)
+	got := r.Fetch(t, "GET", logEntries+"/"+id)
 	var e entryRow
 	if got.Status != 200 || json.Unmarshal(got.Body, &e) != nil {
 		t.Fatalf("GET entry %s = %d %.300q, want 200 and an entry", id, got.Status, got.Body)
@@ -144,7 +144,7 @@ func TestEventLog(t *testing.T) {
 		t.Run("an entry stated for a value is appended for that value alone", func(t *testing.T) {
 			r := logged(t)
 			reset := levelsHost + "/Actions/ComputerSystem.Reset"
-			if got := r.fetch(t, "POST", reset, `{"ResetType":"ForceOff"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", reset, `{"ResetType":"ForceOff"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceOff = %d %.200q, want done", got.Status, got.Body)
 			}
 			r.clk.Advance(time.Minute)
@@ -178,7 +178,7 @@ func TestEventLog(t *testing.T) {
 			subscribe(t, r, d.URL, "")
 			note(t, r)
 			const lit = `"Message":"Operator <note> & co"`
-			if got := r.fetch(t, "GET", logEntries+"/3"); !strings.Contains(string(got.Body), lit) {
+			if got := r.Fetch(t, "GET", logEntries+"/3"); !strings.Contains(string(got.Body), lit) {
 				t.Errorf("the entry = %d %.300q, want %s", got.Status, got.Body, lit)
 			}
 			if body := nodetest.Within(t, d.got); !strings.Contains(body, lit) {
@@ -203,7 +203,7 @@ func TestEventLog(t *testing.T) {
 			note(t, r)
 			note(t, r)
 			wantEntries(t, r, "2", "3", "4")
-			if got := r.fetch(t, "GET", logEntries+"/1"); got.Status != 404 {
+			if got := r.Fetch(t, "GET", logEntries+"/1"); got.Status != 404 {
 				t.Errorf("GET of the dropped entry 1 = %d, want 404", got.Status)
 			}
 		})
@@ -213,7 +213,7 @@ func TestEventLog(t *testing.T) {
 					"    topSkip: {value: {support: served}, from: manual}\n"))
 			note(t, r)
 			note(t, r)
-			got := r.fetch(t, "GET", logEntries)
+			got := r.Fetch(t, "GET", logEntries)
 			var page struct {
 				Members []json.RawMessage
 				Next    string `json:"Members@odata.nextLink"`
@@ -223,7 +223,7 @@ func TestEventLog(t *testing.T) {
 				t.Fatalf("the first page holds %d members and links %q, want 3 and the page at 3", len(page.Members),
 					page.Next)
 			}
-			second := r.fetch(t, "GET", page.Next)
+			second := r.Fetch(t, "GET", page.Next)
 			var last struct {
 				Members []json.RawMessage
 				Next    string `json:"Members@odata.nextLink"`
@@ -239,17 +239,17 @@ func TestEventLog(t *testing.T) {
 					"    only: {value: {support: served}, from: manual}\n"))
 			note(t, r)
 			var expanded struct{ Members []entryRow }
-			got := r.fetch(t, "GET", logEntries+"?$expand=.")
+			got := r.Fetch(t, "GET", logEntries+"?$expand=.")
 			if err := json.Unmarshal(got.Body, &expanded); err != nil || len(expanded.Members) != 3 ||
 				expanded.Members[2].Message != "Operator note" || expanded.Members[0].Message != "Captured entry one" {
 				t.Errorf("the expanded log = %d %.400q, want both captured entries and the note", got.Status, got.Body)
 			}
-			if got := r.fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
 				t.Fatalf("ClearLog = %d, want done", got.Status)
 			}
 			note(t, r)
 			var one entryRow
-			got = r.fetch(t, "GET", logEntries+"?only")
+			got = r.Fetch(t, "GET", logEntries+"?only")
 			if err := json.Unmarshal(got.Body, &one); err != nil || one.ID != "4" || one.Message != "Operator note" {
 				t.Errorf("only of the log of one entry = %d %.300q, want entry 4", got.Status, got.Body)
 			}
@@ -266,13 +266,13 @@ func TestEventLog(t *testing.T) {
 		t.Run("ClearLog by an allowed account empties the log and the next entry takes the next id", func(t *testing.T) {
 			r := logged(t)
 			note(t, r)
-			if got := r.fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
 				t.Fatalf("ClearLog = %d %.300q, want done", got.Status, got.Body)
 			}
 			wantEntries(t, r)
 			note(t, r)
 			wantEntries(t, r, "4")
-			if got := r.fetch(t, "GET", logEntries+"/1"); got.Status != 404 {
+			if got := r.Fetch(t, "GET", logEntries+"/1"); got.Status != 404 {
 				t.Errorf("GET of a cleared captured entry = %d, want 404", got.Status)
 			}
 		})
@@ -281,19 +281,19 @@ func TestEventLog(t *testing.T) {
 			reader := controller.Account{UserName: "log-reader", Password: "pw-reader-0123", RoleID: "ReadOnly"}
 			cfg.Accounts = append(cfg.Accounts, reader)
 			r := modelServed(t, cfg)
-			r.account = reader
+			r.Account = reader
 			// The family's refusal of a reader's write, as it refuses one of another action.
-			want := r.fetch(t, "POST", levelsHost+"/Actions/ComputerSystem.Reset", `{"ResetType":"On"}`)
-			if got := r.fetch(t, "POST", clearLog, `{}`); got.Status != 403 || want.Status != 403 ||
+			want := r.Fetch(t, "POST", levelsHost+"/Actions/ComputerSystem.Reset", `{"ResetType":"On"}`)
+			if got := r.Fetch(t, "POST", clearLog, `{}`); got.Status != 403 || want.Status != 403 ||
 				string(got.Body) != string(want.Body) {
 				t.Errorf("ClearLog by a reader = %d %.300q, want 403 %.300q", got.Status, got.Body, want.Body)
 			}
-			r.account = replayAccount
+			r.Account = replayAccount
 			wantEntries(t, r, "1", "2")
 		})
 		t.Run("a ClearLog body that sets anything is malformed and clears nothing", func(t *testing.T) {
 			r := logged(t)
-			if got := r.fetch(t, "POST", clearLog, `{"Everything":true}`); got.Status != 400 {
+			if got := r.Fetch(t, "POST", clearLog, `{"Everything":true}`); got.Status != 400 {
 				t.Errorf("ClearLog with a body = %d %.300q, want 400", got.Status, got.Body)
 			}
 			wantEntries(t, r, "1", "2")
@@ -383,7 +383,7 @@ func TestEventLog(t *testing.T) {
 			if ids, _ := entriesOf(t, r); len(ids) != 1 || entryAt(t, r, "1").Message != "Controller reset" {
 				t.Errorf("the log lists %q after the change, want the reset alone, none of cursor %q", ids, cursor)
 			}
-			if got := r.fetch(t, "GET", logEntries+"/3"); got.Status != 404 {
+			if got := r.Fetch(t, "GET", logEntries+"/3"); got.Status != 404 {
 				t.Errorf("GET of entry 3, held before the change, = %d, want 404", got.Status)
 			}
 			note(t, r)
@@ -622,7 +622,7 @@ func accepting(int) int { return 204 }
 // subscribe subscribes dest with ctx, and gives where the subscription is.
 func subscribe(t *testing.T, r *replay, dest, ctx string) string {
 	t.Helper()
-	got := r.fetch(t, "POST", subscriptions, fmt.Sprintf(`{"Destination":%q,"Protocol":"Redfish","Context":%q}`, dest, ctx))
+	got := r.Fetch(t, "POST", subscriptions, fmt.Sprintf(`{"Destination":%q,"Protocol":"Redfish","Context":%q}`, dest, ctx))
 	at, _ := wire.Get(got.Headers, "Location")
 	if got.Status != 201 || !strings.HasPrefix(at, subscriptions+"/") {
 		t.Fatalf("the subscription = %d %.300q at %q, want 201 and its place", got.Status, got.Body, at)
@@ -680,10 +680,10 @@ func TestEventService(t *testing.T) {
 				ct != "application/json" {
 				t.Errorf("the push named User-Agent %q and Content-Type %q, want the service's own and JSON", ua, ct)
 			}
-			if got := r.fetch(t, "DELETE", gone); got.Status/100 != 2 {
+			if got := r.Fetch(t, "DELETE", gone); got.Status/100 != 2 {
 				t.Fatalf("DELETE %s = %d, want done", gone, got.Status)
 			}
-			if got := r.fetch(t, "GET", gone); got.Status != 404 {
+			if got := r.Fetch(t, "GET", gone); got.Status != 404 {
 				t.Errorf("GET of the subscription deleted = %d, want 404", got.Status)
 			}
 			boardIn(t, r)
@@ -733,7 +733,7 @@ func TestEventService(t *testing.T) {
 			at := subscribe(t, r, d.URL, "")
 			boardOut(t, r)
 			nodetest.Within(t, d.got)
-			if got := r.fetch(t, "DELETE", at); got.Status/100 != 2 {
+			if got := r.Fetch(t, "DELETE", at); got.Status/100 != 2 {
 				t.Fatalf("DELETE %s = %d, want done", at, got.Status)
 			}
 			nodetest.Within(t, d.gone)
@@ -751,7 +751,7 @@ func TestEventService(t *testing.T) {
 			boardOut(t, r)
 			nodetest.Within(t, silent.got)
 			nodetest.Within(t, other.got)
-			if got := r.fetch(t, "GET", levelsHost); got.Status != 200 {
+			if got := r.Fetch(t, "GET", levelsHost); got.Status != 200 {
 				t.Errorf("GET %s while a destination is silent = %d, want 200", levelsHost, got.Status)
 			}
 			wantEntries(t, r, "1", "2", "3")
@@ -767,7 +767,7 @@ func TestEventService(t *testing.T) {
 			n, err := cfg.New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
 			stop := nodetest.Serving(t, n)
-			r := &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}
+			r := &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n}
 			d := newSink(t, func(int) int { return 0 })
 			subscribe(t, r, d.URL, "")
 			boardOut(t, r)
@@ -789,27 +789,27 @@ func TestEventService(t *testing.T) {
 				{`{"Destination":7}`, "PropertyValueTypeError"},
 				{`[]`, "MalformedJSON"},
 			} {
-				if got := r.fetch(t, "POST", subscriptions, c.body); got.Status != 400 || messageID(got.Body) != c.id {
+				if got := r.Fetch(t, "POST", subscriptions, c.body); got.Status != 400 || messageID(got.Body) != c.id {
 					t.Errorf("POST %.80s = %d %.300q, want 400 and %s", c.body, got.Status, got.Body, c.id)
 				}
 			}
 			at := subscribe(t, r, "http://example.invalid/a", "")
 			subscribe(t, r, "http://example.invalid/b", "")
-			if got := r.fetch(t, "POST", subscriptions, `{"Destination":"http://example.invalid/c"}`); got.Status/100 == 2 ||
+			if got := r.Fetch(t, "POST", subscriptions, `{"Destination":"http://example.invalid/c"}`); got.Status/100 == 2 ||
 				messageID(got.Body) == "" {
 				t.Errorf("a subscription past the bound = %d %.300q, want the family's refusal", got.Status, got.Body)
 			}
-			r.account = reader
+			r.Account = reader
 			for _, c := range []struct{ method, path, body string }{
 				{"POST", subscriptions, `{"Destination":"http://example.invalid/r"}`}, {"DELETE", at, ""},
 			} {
-				if got := r.fetch(t, c.method, c.path, c.body); got.Status != 403 {
+				if got := r.Fetch(t, c.method, c.path, c.body); got.Status != 403 {
 					t.Errorf("%s %s by a reader = %d, want 403", c.method, c.path, got.Status)
 				}
 			}
-			r.account = replayAccount
+			r.Account = replayAccount
 			var coll struct{ Members []json.RawMessage }
-			testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", subscriptions).Body, &coll))
+			testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", subscriptions).Body, &coll))
 			if len(coll.Members) != 2 {
 				t.Errorf("the service lists %d subscriptions, want the 2 it took", len(coll.Members))
 			}
@@ -829,7 +829,7 @@ func TestEventService(t *testing.T) {
 						ID string `json:"@odata.id"`
 					}
 				}
-				testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", subscriptions).Body, &coll))
+				testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", subscriptions).Body, &coll))
 				var ids []string
 				for _, m := range coll.Members {
 					ids = append(ids, m.ID)
@@ -839,7 +839,7 @@ func TestEventService(t *testing.T) {
 				}
 			}
 			listed(captured)
-			if got := r.fetch(t, "GET", captured); got.Status != 200 || !strings.Contains(string(got.Body), "Captured") {
+			if got := r.Fetch(t, "GET", captured); got.Status != 200 || !strings.Contains(string(got.Body), "Captured") {
 				t.Errorf("GET of the subscription captured = %d %.200q, want it as captured", got.Status, got.Body)
 			}
 			made := subscribe(t, r, "http://example.invalid/a", "")
@@ -847,10 +847,10 @@ func TestEventService(t *testing.T) {
 				t.Errorf("the subscription made is at %s, want the id after the captured one", made)
 			}
 			listed(captured, made)
-			if got := r.fetch(t, "DELETE", captured); got.Status/100 != 2 {
+			if got := r.Fetch(t, "DELETE", captured); got.Status/100 != 2 {
 				t.Errorf("DELETE of the subscription captured = %d, want done", got.Status)
 			}
-			if got := r.fetch(t, "GET", captured); got.Status != 404 {
+			if got := r.Fetch(t, "GET", captured); got.Status != 404 {
 				t.Errorf("GET of the subscription captured once deleted = %d, want 404", got.Status)
 			}
 			listed(made)
@@ -863,7 +863,7 @@ func TestEventService(t *testing.T) {
 			nodetest.Within(t, s.open)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 			nodetest.Within(t, s.ended)
-			if got := r.fetch(t, "GET", at); got.Status != 404 {
+			if got := r.Fetch(t, "GET", at); got.Status != 404 {
 				t.Errorf("GET of a subscription after the restore = %d, want 404", got.Status)
 			}
 		})
@@ -931,7 +931,7 @@ func TestEventService(t *testing.T) {
 							ID string `json:"@odata.id"`
 						}
 					}
-					testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", subscriptions).Body, &got))
+					testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", subscriptions).Body, &got))
 					var ids []string
 					for _, m := range got.Members {
 						ids = append(ids, strings.TrimPrefix(m.ID, subscriptions+"/"))
@@ -944,7 +944,7 @@ func TestEventService(t *testing.T) {
 						if slices.Contains(want, id) {
 							status = 200
 						}
-						if got := r.fetch(t, "GET", subscriptions+"/"+id); got.Status != status {
+						if got := r.Fetch(t, "GET", subscriptions+"/"+id); got.Status != status {
 							t.Errorf("%s GET of subscription %s = %d, want %d", when, id, got.Status, status)
 						}
 					}
@@ -958,14 +958,14 @@ func TestEventService(t *testing.T) {
 				holds("once subscribed", "7", "8")
 				move("b2")
 				holds("at b2", "9", "8")
-				if got := r.fetch(t, "GET", made); !strings.Contains(string(got.Body), "http://example.invalid/a") {
+				if got := r.Fetch(t, "GET", made); !strings.Contains(string(got.Body), "http://example.invalid/a") {
 					t.Errorf("GET %s = %.300q, want the client's subscription, not the captured one", made, got.Body)
 				}
 				if at := subscribe(t, r, "http://example.invalid/b", ""); at != subscriptions+"/10" {
 					t.Errorf("the subscription made at b2 is at %s, want an id past its captured ones", at)
 				}
 				for _, id := range []string{"10", "9", "8"} {
-					if got := r.fetch(t, "DELETE", subscriptions+"/"+id); got.Status/100 != 2 {
+					if got := r.Fetch(t, "DELETE", subscriptions+"/"+id); got.Status/100 != 2 {
 						t.Errorf("DELETE of subscription %s = %d, want done", id, got.Status)
 					}
 				}
@@ -996,15 +996,15 @@ func TestEventService(t *testing.T) {
 		t.Run("the stream is at its path in either slash form, and refused to a client of no account", func(t *testing.T) {
 			r := logged(t)
 			nodetest.Within(t, streamAt(t, r, eventStream+"/").open)
-			r.account = controller.Account{}
-			if got := r.fetch(t, "GET", eventStream); got.Status != 401 {
+			r.Account = controller.Account{}
+			if got := r.Fetch(t, "GET", eventStream); got.Status != 401 {
 				t.Errorf("the stream with no credentials = %d, want 401", got.Status)
 			}
 		})
 		t.Run("a client that sent bytes once its stream opened and then went frees its place", func(t *testing.T) {
 			r := logged(t)
 			conn, br := raw(t, r.n)
-			testkit.Must(t, wire.WriteRequestHead(conn, r.request("GET", eventStream, nil)))
+			testkit.Must(t, wire.WriteRequestHead(conn, r.Request("GET", eventStream, nil)))
 			if line, err := br.ReadString('\n'); err != nil || !strings.Contains(line, " 200 ") {
 				t.Fatalf("the stream answered %q, %v; want 200", line, err)
 			}
@@ -1017,7 +1017,7 @@ func TestEventService(t *testing.T) {
 			r := logged(t)
 			s := streamAt(t, r, eventStream)
 			nodetest.Within(t, s.open)
-			if got := r.fetch(t, "GET", eventStream); got.Status != 503 {
+			if got := r.Fetch(t, "GET", eventStream); got.Status != 503 {
 				t.Fatalf("a stream past the bound = %d, want 503", got.Status)
 			}
 			s.drop()
@@ -1042,7 +1042,7 @@ func TestEventService(t *testing.T) {
 			n, err := cfg.New(t, clock.NewDriven(epoch))
 			testkit.Must(t, err)
 			stop := nodetest.Serving(t, n)
-			s := streamAt(t, &replay{n: n, account: replayAccount}, eventStream)
+			s := streamAt(t, &replay{Replay: nodetest.Replay{Account: replayAccount}, n: n}, eventStream)
 			nodetest.Within(t, s.open)
 			stop()
 			nodetest.Within(t, s.ended)
@@ -1115,7 +1115,7 @@ func streamAt(t *testing.T, r *replay, path string) *stream {
 	})
 	go func() {
 		defer close(s.ended)
-		_, _, s.err = c.Do(ctx, r.request("GET", path, nil), func(resp *wire.Response, b io.Reader) error {
+		_, _, s.err = c.Do(ctx, r.Request("GET", path, nil), func(resp *wire.Response, b io.Reader) error {
 			if resp.Status != 200 {
 				return nil
 			}

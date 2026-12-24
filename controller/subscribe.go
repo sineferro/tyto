@@ -21,7 +21,6 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/machine"
 )
 
 // Events is the event service that sends what the logs append: its subscriptions and its server-sent event stream, ""
@@ -415,9 +414,9 @@ func (snd *sender) destination(sub *subscription) []byte {
 	return b
 }
 
-// eventRead is the answer to a GET of the subscription collection, a subscription, or the stream, as of snap; false for
+// eventRead is the answer to a GET of the subscription collection, a subscription, or the stream, as of view; false for
 // any other path. The stream answers, past its bound, in the family's general error, 503.
-func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
+func (s *Sim) eventRead(r *Request, view View) (Answer, bool) {
 	b := s.book
 	if b == nil || b.sent == nil || r.Method != http.MethodGet {
 		return Answer{}, false
@@ -428,13 +427,13 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 	if !collection && !member && !streamed {
 		return Answer{}, false
 	}
-	now := snap.Now()
+	now := view.Machine.Now()
 	head := s.dated(typed(s.src.Head(), profile.Redfish), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
 	subs, captured := snd.subs, snd.captured
-	if m := s.remembered(snap); m != nil {
+	if m := s.remembered(view); m != nil {
 		subs, captured = m.subs, m.captured
 	}
 	if collection {
@@ -447,7 +446,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 		}
 		c, _ := s.src.Captured(snd.svc.Subscriptions)
 		res := s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
-			withMembers(snd.shell, items), snap)
+			withMembers(snd.shell, items), view)
 		return Answer{Status: http.StatusOK, Header: s.dated(res.Header, now), Body: res.Body}, true
 	}
 	if member {

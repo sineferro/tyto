@@ -3,13 +3,11 @@
 package roostcheck
 
 import (
-	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/format/roostdir"
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 )
@@ -19,9 +17,6 @@ const (
 	pairSet = "platforms/pair/controllers/bmc/L1.yaml"
 	pairOne = "captures: [{machine: pair, levels: {near: L1, far: L1}}]"
 )
-
-// switches gives the stage machine two switches that change nothing, so that it holds captures of its own with them on.
-var switches = machines.Replace("machines/stage.yaml", "\nplatform: stage\n", "\nplatform: stage\nswitches: [alpha, beta]\n")
 
 // declared writes the states of the stage tree, each with a word of what it is.
 func declared(names ...string) machines.Change {
@@ -33,215 +28,31 @@ func declared(names ...string) machines.Change {
 	return machines.Write("platforms/stage/states.yaml", b.String())
 }
 
-// checkedOnly is what reading the roost as a check does before any start: its error, if the roost is refused.
-func checkedOnly(t *testing.T, dir string) error {
-	t.Helper()
-	r, err := roostdir.Open(dir)
-	if err != nil {
-		t.Fatal(err)
+// A list of the most captures a set takes is checked, those the checkout does not hold told of once, by their set.
+func TestAbsentCaptures(t *testing.T) {
+	t.Parallel()
+	var list strings.Builder
+	list.WriteString("[{machine: stage}")
+	for i := 1; i < 16; i++ {
+		fmt.Fprintf(&list, ", {sanitized: far%d, unit: u%d}", i, i)
 	}
-	defer r.Close()
-	_, err = r.Checked()
-	return err
-}
-
-// shape is a roost that the check refuses with want, in a file whose path holds at, or takes when want is nil.
-type shape struct {
-	name string
-	dir  func(t *testing.T) string
-	want error
-	at   string
-}
-
-func holds(t *testing.T, cases ...shape) {
-	t.Helper()
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			err := checkedOnly(t, c.dir(t))
-			switch {
-			case c.want == nil && err != nil:
-				t.Errorf("Checked = %v, want the roost taken", err)
-			case c.want != nil && (!errors.Is(err, c.want) || !strings.Contains(err.Error(), c.at)):
-				t.Errorf("Checked = %v, want %v at %s", err, c.want, c.at)
-			}
-		})
+	report, err := CheckRoost(machines.Crafted(t, machines.Replace(setOf("stage"), listed, "captures: "+list.String()+"]")))
+	if want := []string{setOf("stage") + " names a capture this checkout does not hold"}; err != nil ||
+		!slices.Equal(report, want) {
+		t.Errorf("CheckRoost = %v, %v; want it taken, %v listed", report, err, want)
 	}
 }
 
-// onStage is a case of the stage tree whose set lists captures as list.
-func onStage(name, list string, want error, more ...machines.Change) shape {
-	return shape{name, func(t *testing.T) string {
-		return machines.Crafted(t,
-			append([]machines.Change{machines.Replace(setOf("stage"), listed, "captures: "+list)}, more...)...)
-	}, want, "bmc/L1"}
-}
-
-// inFile is c, refused in the file at.
-func inFile(c shape, at string) shape {
-	c.at = at
-	return c
-}
-
-// onPair is a case of the pair tree whose BMC set lists captures as list.
-func onPair(name, list string, want error, more ...machines.Change) shape {
-	return shape{name, func(t *testing.T) string {
-		return machines.Crafted(t, append([]machines.Change{machines.Replace(pairSet, pairOne, "captures: "+list)}, more...)...)
-	}, want, "bmc/L1"}
-}
-
-func absent(n int) string {
-	var b strings.Builder
-	b.WriteString("[{machine: stage}")
-	for i := 1; i <= n; i++ {
-		fmt.Fprintf(&b, ", {sanitized: far%d, unit: u%d}", i, i)
+// The entries of one machine on different switches are each started by the check.
+func TestCapturesOnSwitches(t *testing.T) {
+	t.Parallel()
+	switches := machines.Replace("machines/stage.yaml", "\nplatform: stage\n", "\nplatform: stage\nswitches: [alpha, beta]\n")
+	dir := machines.Crafted(t, switches, machines.Replace(setOf("stage"), listed,
+		"captures: [{machine: stage}, {machine: stage, on: [alpha], unit: a}, {machine: stage, on: [beta], unit: b}]"))
+	if report, err := CheckRoost(dir); err != nil || len(report) != 0 {
+		t.Errorf("CheckRoost = %v, %v; want it taken in silence", report, err)
 	}
-	return b.String() + "]"
 }
-
-func TestCapturesList(t *testing.T) {
-	t.Parallel()
-	t.Run("T-MODEL-304", func(t *testing.T) {
-		holds(t,
-			onStage("one entry", "[{machine: stage}]", nil),
-			onStage("the most entries", absent(15), nil),
-			onStage("one entry more", absent(16), platform.ErrMalformed),
-			onStage("no entry", "[]", platform.ErrMalformed),
-			shape{"the old key", func(t *testing.T) string {
-				return machines.Crafted(t, machines.Replace(setOf("stage"), listed, "capture: {machine: stage}"))
-			}, platform.ErrMalformed, "bmc/L1"})
-		t.Run("a list of the most entries is checked, its absent captures listed by their set", func(t *testing.T) {
-			report, err := CheckRoost(machines.Crafted(t, machines.Replace(setOf("stage"), listed, "captures: "+absent(15))))
-			if want := []string{setOf("stage") + " names a capture this checkout does not hold"}; err != nil ||
-				strings.Join(report, "\n") != strings.Join(want, "\n") {
-				t.Errorf("CheckRoost = %v, %v; want it taken, %v listed", report, err, want)
-			}
-		})
-	})
-}
-
-func TestCaptureEntryShape(t *testing.T) {
-	t.Parallel()
-	var nine []string
-	for i := 1; i <= 9; i++ {
-		nine = append(nine, fmt.Sprintf("s%d", i))
-	}
-	one := func(name, entry string, want error, more ...machines.Change) shape {
-		return onStage(name, "[{machine: stage}, {sanitized: far1, "+entry+"}]", want, more...)
-	}
-	t.Run("T-MODEL-305", func(t *testing.T) {
-		holds(t,
-			one("a well-formed entry", "hostPower: off, unit: u1, states: [s1]", nil, declared("s1")),
-			one("switches of a sanitized capture", "on: [alpha]", platform.ErrMalformed),
-			one("a power the entry states as the default", "hostPower: on", platform.ErrMalformed),
-			one("a power that is no word", "hostPower: standby", platform.ErrMalformed),
-			onStage("a power of a machine", "[{machine: stage, hostPower: off}]", platform.ErrMalformed),
-			one("a unit with upper case", "unit: U1", platform.ErrMalformed),
-			one("a unit that starts with a digit", "unit: 1u", platform.ErrMalformed),
-			one("a unit of the most characters", "unit: a"+strings.Repeat("b", 31), nil),
-			one("a unit of one character more", "unit: a"+strings.Repeat("b", 32), platform.ErrMalformed),
-			onStage("eight states", "[{machine: stage}, {sanitized: far1, states: [s1, s2, s3, s4, s5, s6, s7, s8]}, "+
-				"{sanitized: far2, states: [s9]}]", nil, declared(nine...)),
-			one("nine states", "states: [s1, s2, s3, s4, s5, s6, s7, s8, s9]", platform.ErrMalformed, declared(nine...)),
-			one("a state twice", "states: [s1, s1]", platform.ErrMalformed, declared("s1")),
-			onStage("the same machine on a switch, untagged", "[{machine: stage}, {machine: stage, on: [alpha], unit: a}]", nil,
-				switches))
-	})
-}
-
-func TestCaptureTwice(t *testing.T) {
-	t.Parallel()
-	t.Run("T-MODEL-306", func(t *testing.T) {
-		holds(t,
-			onStage("the same sanitized capture twice", "[{machine: stage}, {sanitized: far1, unit: a}, "+
-				"{sanitized: far1, unit: b}]", platform.ErrMalformed),
-			onStage("the same machine on the same switches in another order", "[{machine: stage, on: [alpha, beta]}, "+
-				"{machine: stage, on: [beta, alpha], unit: b}]", platform.ErrMalformed, switches),
-			onStage("the same machine on switches that differ", "[{machine: stage, on: [alpha]}, "+
-				"{machine: stage, on: [beta], unit: b}, {machine: stage, unit: c}]", nil, switches),
-			onStage("two sanitized captures", "[{machine: stage}, {sanitized: far1, unit: a}, {sanitized: far2, unit: b}]",
-				nil))
-		t.Run("the machine's entries on switches are started by the check", func(t *testing.T) {
-			dir := machines.Crafted(t, switches, machines.Replace(setOf("stage"), listed,
-				"captures: [{machine: stage}, {machine: stage, on: [alpha], unit: a}, {machine: stage, on: [beta], unit: b}]"))
-			if report, err := CheckRoost(dir); err != nil || len(report) != 0 {
-				t.Errorf("CheckRoost = %v, %v; want it taken in silence", report, err)
-			}
-		})
-	})
-}
-
-func TestCaptureConditions(t *testing.T) {
-	t.Parallel()
-	t.Run("T-MODEL-307", func(t *testing.T) {
-		holds(t,
-			onStage("equal conditions of a machine and a capture", "[{machine: stage}, {sanitized: far1}]", nil),
-			onStage("equal conditions of two captures", "[{machine: stage}, {sanitized: far1, unit: u1}, "+
-				"{sanitized: far2, unit: u1}]", platform.ErrMalformed),
-			onStage("a power alone", "[{machine: stage}, {sanitized: far1, hostPower: off}]", nil),
-			onStage("a unit alone", "[{machine: stage}, {sanitized: far1, unit: u1}]", nil),
-			onStage("states alone", "[{machine: stage}, {sanitized: far1, states: [s1]}]", nil, declared("s1")),
-			onStage("states that are one set in two orders", "[{machine: stage}, {sanitized: far1, states: [s1, s2]}, "+
-				"{sanitized: far2, states: [s2, s1]}]", platform.ErrMalformed, declared("s1", "s2")),
-			onStage("states that differ in one", "[{machine: stage}, {sanitized: far1, states: [s1, s2]}, "+
-				"{sanitized: far2, states: [s1]}]", nil, declared("s1", "s2")),
-			onPair("levels alone", "[{machine: pair, levels: {near: L1, far: L1}}, {sanitized: far1, levels: {near: L1}}]", nil),
-			onPair("the same levels of a machine and a capture", "[{machine: pair, levels: {near: L1, far: L1}}, "+
-				"{sanitized: far1, levels: {near: L1, far: L1}}]", nil),
-			onPair("the same levels and another unit", "[{machine: pair, levels: {near: L1, far: L1}}, "+
-				"{sanitized: far1, levels: {near: L1, far: L1}, unit: u1}]", nil))
-	})
-}
-
-func TestCaptureStates(t *testing.T) {
-	t.Parallel()
-	t.Run("T-MODEL-308", func(t *testing.T) {
-		const states = "platforms/stage/states.yaml"
-		named := "[{machine: stage}, {sanitized: far1, states: [s1]}]"
-		holds(t,
-			onStage("a state declared and named", named, nil, declared("s1")),
-			onStage("a state named and not declared", named, platform.ErrReference),
-			inFile(onStage("a state declared and named by none", "[{machine: stage}]", roostdir.ErrUnusedState, declared("s1")),
-				states),
-			inFile(onStage("a state declared among those named", named, roostdir.ErrUnusedState, declared("s1", "s2")), states),
-			inFile(onStage("a state that is no id", "[{machine: stage}, {sanitized: far1, states: [Bad_Name]}]",
-				platform.ErrMalformed, declared("Bad_Name")), "states.yaml"),
-			inFile(onStage("a file with a member it has not", "[{machine: stage}, {sanitized: far1, states: [s1]}]",
-				platform.ErrMalformed, machines.Write(states, "apiVersion: tyto/v1\nkind: States\nentries:\n"+
-					"  s1: {what: a state, because: none}\n")), "states.yaml"),
-			inFile(onStage("a file of another kind", "[{machine: stage}]", platform.ErrVersion,
-				machines.Write(states, "apiVersion: tyto/v1\nkind: Divergences\nentries: {}\n")), "states.yaml"))
-	})
-}
-
-// farTwo gives the pair tree's far controller a second level that no bundle takes, and what a bundle that takes it needs.
-var farTwo = []machines.Change{
-	machines.Replace("platforms/pair/topology.yaml", "far: {exposed: [], levels: [L1]}", "far: {exposed: [], levels: [L1, L2]}"),
-	machines.Write("platforms/pair/controllers/far/L2.yaml", "apiVersion: tyto/v1\nkind: ControllerSet\ntemplatesFrom: far/L1\n"),
-}
-
-var thirdBundle = machines.Write("platforms/pair/bundles/b3.yaml", "apiVersion: tyto/v1\nkind: Bundle\n"+
-	"controllers: {bmc: L1, near: L1, far: L2}\ncomponents: {bmc.image: PAIR-ALPHA-STD-L1.img, relay-controller.fw: \"2.0\"}\n")
-
-func TestCaptureReachable(t *testing.T) {
-	t.Parallel()
-	t.Run("T-MODEL-309", func(t *testing.T) {
-		farL2 := "[{machine: pair, levels: {near: L1, far: L1}}, {sanitized: far1, levels: {far: L2}, unit: u1}]"
-		unreached := func(name, list string, want error, more ...machines.Change) shape {
-			s := onPair(name, list, want, append(slicesOf(farTwo), more...)...)
-			s.at = "platforms/pair"
-			return s
-		}
-		holds(t,
-			unreached("an entry no bundle agrees with", farL2, roostdir.ErrUnreachable),
-			unreached("the same entry, a bundle that agrees", farL2, nil, thirdBundle),
-			unreached("a primary no bundle agrees with", pairOne[len("captures: "):], roostdir.ErrUnreachable,
-				machines.Replace("platforms/pair/bundles/b1.yaml", "far: L1", "far: L2")),
-			unreached("the same primary, a bundle that agrees", pairOne[len("captures: "):], nil, thirdBundle))
-	})
-}
-
-func slicesOf(c []machines.Change) []machines.Change { return append([]machines.Change(nil), c...) }
 
 // twoPowers is the pair tree with a capture of it host on and one host off, beside the primary machine.
 func twoPowers(entry string, more ...machines.Change) []machines.Change {

@@ -18,7 +18,7 @@ import (
 )
 
 func TestIPMIEventLogCrash(t *testing.T) {
-	wantKept(t, modelServed(t, levelRig(t, "counted", overflows)), func(t *testing.T, r *replay, _ string) { crashes(t, r) })
+	wantKept(t, modelServed(t, levelRig(t, "counted", overflows)), func(t *testing.T, r *replay, _ string) { nodeCrashed(t, r) })
 }
 
 // A restart and a crash of one surface end its own sessions, and one of the controller or the node ends both's. None changes the
@@ -45,7 +45,7 @@ func surfacesEnd(t *testing.T) {
 	l.enrols(admin, 4, made)
 	l.sets("a VLAN", admin, 0, 20, 43, 0x80)
 	l.adds("a record", admin, 0, "eeee02aaaaaaaa20000412406f01ffff")
-	pulls(t, r)
+	cardPulled(t, r)
 	log := l.records(admin)
 	if len(log) != 3 {
 		t.Fatalf("the log is %q, want three records", log)
@@ -65,14 +65,14 @@ func surfacesEnd(t *testing.T) {
 	opens := func() { s, token = l.operates(), loginToken(t, r.n) }
 	redfish := func(what string, want int) {
 		t.Helper()
-		if got := tokened(t, r.n, token); got != want {
+		if got := tokenStatus(t, r.n, token); got != want {
 			t.Errorf("%s: a read in the Redfish session = %d, want %d", what, got, want)
 		}
 	}
 	stays := func(what string) {
 		t.Helper()
 		admin := l.as(replayAccount, proto.PrivilegeAdministrator)
-		if got := l.runs(what, admin, 0, getUserName, 4); !bytes.Equal(got, naming(4, made.UserName)[1:]) {
+		if got := l.runs(what, admin, 0, getUserName, 4); !bytes.Equal(got, nameRequest(4, made.UserName)[1:]) {
 			t.Errorf("%s: the user made over IPMI is %q", what, got)
 		}
 		l.wantLAN(what, admin, map[uint8][]byte{20: {43, 0x80}})
@@ -86,7 +86,7 @@ func surfacesEnd(t *testing.T) {
 	l.works("as opened", s)
 	ipmiSet(t, r.n, "restarting", 204)
 	redfish("as IPMI restarts", 200)
-	advanced(t, r.n, "30s")
+	clockAdvanced(t, r.n, "30s")
 	l.ended("IPMI restarted", s)
 	redfish("IPMI restarted", 200)
 	stays("IPMI restarted")
@@ -101,14 +101,14 @@ func surfacesEnd(t *testing.T) {
 
 	opens()
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	l.ended("the controller reset", s)
 	redfish("the controller reset", 401)
 	stays("the controller reset")
 	l.in(made)
 
 	opens()
-	crashes(t, r)
+	nodeCrashed(t, r)
 	l = lanOf(t, r)
 	l.ended("the node crashed", s)
 	redfish("the node crashed", 401)
@@ -123,7 +123,7 @@ func surfacesEnd(t *testing.T) {
 		t.Error("the snapshot tells of sessions")
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	admin = l.as(replayAccount, proto.PrivilegeAdministrator)
 	l.clears("a clear", admin, 0, l.reserves(admin))
 	l.sets("another VLAN", admin, 0, 20, 44, 0x80)

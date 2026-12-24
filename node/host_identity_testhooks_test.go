@@ -19,8 +19,6 @@ import (
 	"github.com/sineferro/tyto/operator"
 )
 
-const levelsFile = "machines/levels.yaml"
-
 // storedRig is the levels machine with an identity and two chassis the system links, and groups of drives in its storage,
 // its identity planted so that a replica has its own, and a host in a virtual machine.
 func storedRig(t *testing.T, groups ...[]machines.Drive) rig {
@@ -50,7 +48,7 @@ func serials(ds ...string) []machines.Drive {
 // openedWith is the configuration of the one VM the node of cfg opened.
 func openedWith(t *testing.T, cfg rig) vm.Config {
 	t.Helper()
-	fs := hosted(t)
+	fs := hostsFaked(t)
 	modelServed(t, cfg)
 	got := fs.opened()
 	if len(got) != 1 {
@@ -63,11 +61,11 @@ func TestHostIdentity(t *testing.T) {
 	t.Run("T-HOST-060", func(t *testing.T) {
 		t.Run("the VM is opened with what Redfish shows of the system and of the first chassis it links", func(t *testing.T) {
 			cfg := storedRig(t)
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			r := modelServed(t, cfg)
 			got := fs.opened()[0].cfg.Identity
 			var sys struct{ Manufacturer, Model, SerialNumber, UUID, SKU string }
-			testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", nodetest.LevelsSystem).Body, &sys))
+			testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nodetest.LevelsSystem).Body, &sys))
 			want := vm.Identity{Manufacturer: sys.Manufacturer, Product: sys.Model, Serial: sys.SerialNumber, UUID: sys.UUID,
 				SKU: sys.SKU, ChassisManufacturer: "Synthetic Frames", ChassisSerial: "CHS-77", ChassisAsset: "tag 9"}
 			if got != want || got.Manufacturer != "Synthetic Maker" || got.Serial != plantedSystemSerial ||
@@ -76,7 +74,7 @@ func TestHostIdentity(t *testing.T) {
 			}
 		})
 		t.Run("each replica has the identity its own tree serves", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			nodes := replicasOf(t, storedRig(t), "lab")
 			got := fs.opened()
 			if len(got) != 2 {
@@ -84,7 +82,7 @@ func TestHostIdentity(t *testing.T) {
 			}
 			for i, r := range nodes {
 				var sys struct{ SerialNumber, UUID string }
-				testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", nodetest.LevelsSystem).Body, &sys))
+				testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nodetest.LevelsSystem).Body, &sys))
 				if id := got[i].cfg.Identity; id.Serial != sys.SerialNumber || id.UUID != sys.UUID {
 					t.Errorf("replica %d serves %+v and its VM was given %q and %q", i+1, sys, id.Serial, id.UUID)
 				}
@@ -141,7 +139,7 @@ func TestHostIdentity(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				cfg := storedRig(t, c.groups...)
-				fs := hosted(t)
+				fs := hostsFaked(t)
 				n, err := cfg.New(t, clock.NewDriven(epoch))
 				if err == nil {
 					n.Close()
@@ -243,7 +241,7 @@ func TestHostBootOptions(t *testing.T) {
 
 // What the last boot was asked for and could not be given is in the run's validity.
 func TestHostBootUnmet(t *testing.T) {
-	fs := hosted(t)
+	fs := hostsFaked(t)
 	r := modelServed(t, hostCfg(t))
 	listed := func() []operator.Divergence {
 		var out []operator.Divergence
@@ -258,8 +256,8 @@ func TestHostBootUnmet(t *testing.T) {
 		t.Errorf("listed %+v", got)
 	}
 	fs.opened()[0].unmet = []string{vm.NoTarget, vm.StorePending}
-	want := []operator.Divergence{{Kind: operator.HostBoot, Where: computer, What: vm.NoTarget},
-		{Kind: operator.HostBoot, Where: computer, What: vm.StorePending}}
+	want := []operator.Divergence{{Kind: operator.HostBoot, Where: theComputer, What: vm.NoTarget},
+		{Kind: operator.HostBoot, Where: theComputer, What: vm.StorePending}}
 	if got := listed(); !slices.Equal(got, want) {
 		t.Errorf("listed %+v, want %+v", got, want)
 	}

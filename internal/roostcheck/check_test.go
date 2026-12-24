@@ -19,7 +19,7 @@ import (
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/blueprint"
 )
 
 // What a node refuses of a machine's start, the check of the roost refuses, naming the machine and the kind's words, and
@@ -70,8 +70,9 @@ func TestDescribe(t *testing.T) {
 				", at requests.jsonl line 3"},
 		"a platform's sentinel": {admission.Refuse(admission.KindPlatform, fmt.Errorf("%s: %w", canary, platform.ErrReference)),
 			"m.yaml is refused: the platform tree does not load: " + platform.ErrReference.Error()},
-		"a row of a set, not the step of the model": {admission.Refuse(admission.KindModel, &node.ModelError{Step: "the step",
-			Err: &generate.StatedError{Set: "bmc/L1", Row: 3, Err: fmt.Errorf("%s %w", canary, generate.ErrWord)}}),
+		"a row of a set, not the step of the model": {admission.Refuse(admission.KindModel, &blueprint.ModelError{
+			Step: "the step",
+			Err:  &generate.StatedError{Set: "bmc/L1", Row: 3, Err: fmt.Errorf("%s %w", canary, generate.ErrWord)}}),
 			"m.yaml is refused: " + model + ": row 3 of controllers/bmc/L1.yaml " + generate.ErrWord.Error()},
 		"a row of no index": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, generate.ErrQuantity)),
 			"m.yaml is refused: " + model + ": a row " + generate.ErrQuantity.Error()},
@@ -83,26 +84,27 @@ func TestDescribe(t *testing.T) {
 			generate.ErrManyPlaces, generate.ErrTooLarge)),
 			"m.yaml is refused: " + model + ": " + generate.ErrManyPlaces.Error()},
 		"the step of the model where its cause is no sentinel": {admission.Refuse(admission.KindModel,
-			&node.ModelError{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
+			&blueprint.ModelError{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
 		"the firmware that IPMI tells of": {admission.Refuse(admission.KindModel,
-			&node.ModelError{Step: "the step", Err: &node.FirmwareError{Among: []string{"a.b", "a.c"}}}),
+			&blueprint.ModelError{Step: "the step", Err: &blueprint.FirmwareError{Among: []string{"a.b", "a.c"}}}),
 			"m.yaml is refused: " + model + ": /ipmi/firmware: left out, where it could be any of a.b, a.c"},
 		"what a sensor of IPMI reads": {admission.Refuse(admission.KindModel,
-			&node.ModelError{Step: "the step", Err: &node.ReadingError{Set: "bmc/L2", Record: 3, Key: "source",
+			&blueprint.ModelError{Step: "the step", Err: &blueprint.ReadingError{Set: "bmc/L2", Record: 3, Key: "source",
 				Err: errors.New("the reason")}}),
 			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/sdr/3/reading/source: the reason"},
-		"what a FRU device of IPMI has": {admission.Refuse(admission.KindModel, &node.ModelError{Step: "the step",
-			Err: &node.DeviceError{Set: "bmc/L2", Device: 2, Key: "board/serialNumber", Err: errors.New("the reason")}}),
+		"what a FRU device of IPMI has": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.DeviceError{Set: "bmc/L2", Device: 2, Key: "board/serialNumber", Err: errors.New("the reason")}}),
 			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/fru/2/board/serialNumber: the reason"},
-		"a parameter of the LAN": {admission.Refuse(admission.KindModel, &node.ModelError{Step: "the step",
-			Err: &node.ParameterError{Set: "bmc/L2", LANError: &controller.LANError{Key: "mask", Err: controller.ErrLANPlace}}}),
+		"a parameter of the LAN": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.ParameterError{Set: "bmc/L2",
+				LANError: &controller.LANError{Key: "mask", Err: controller.ErrLANPlace}}}),
 			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/lan/mask: " + controller.ErrLANPlace.Error()},
-		"an OEM command of the family": {admission.Refuse(admission.KindModel, &node.ModelError{Step: "the step",
-			Err: &node.CommandError{Family: "fam", OEMError: &controller.OEMError{Row: 3, Key: "write/at",
+		"an OEM command of the family": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.CommandError{Family: "fam", OEMError: &controller.OEMError{Row: 3, Key: "write/at",
 				Err: controller.ErrOEMSet}}}),
 			"m.yaml is refused: " + model + ": families/fam.yaml: /ipmi/oem/value/3/write/at: " + controller.ErrOEMSet.Error()},
 		"a sentinel, not the step of the model": {admission.Refuse(admission.KindModel,
-			&node.ModelError{Step: "the step", Err: machine.ErrStandby}),
+			&blueprint.ModelError{Step: "the step", Err: machine.ErrStandby}),
 			"m.yaml is refused: " + model + ": " + machine.ErrStandby.Error()},
 	} {
 		if got := describe(c.ref, "m.yaml"); got != c.want || strings.Contains(got, canary) {
@@ -111,7 +113,7 @@ func TestDescribe(t *testing.T) {
 	}
 	for _, place := range []error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
 		controller.ErrIdentifyValue, controller.ErrBootStore} {
-		ref := admission.Refuse(admission.KindModel, &node.ModelError{Step: "the step", Err: place})
+		ref := admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step", Err: place})
 		if got, want := describe(ref, "m.yaml"), "m.yaml is refused: "+model+": "+place.Error(); got != want {
 			t.Errorf("a place of IPMI's: %q, want %q", got, want)
 		}

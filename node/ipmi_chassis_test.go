@@ -13,51 +13,23 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
-// The device and chassis commands, and the controls of Chassis Control.
-const (
-	getDeviceID = 0x01
-	coldReset   = 0x02
-	warmReset   = 0x03
-	getWatchdog = 0x25
-
-	chassisStatus   = 0x01
-	chassisControl  = 0x02
-	chassisIdentify = 0x04
-
-	down       = 0
-	up         = 1
-	cycle      = 2
-	hardReset  = 3
-	diagnostic = 4
-	soft       = 5
-)
-
 const (
 	surfaceHardware = "platforms/surface/hardware.yaml"
 
-	theSystem   = "/redfish/v1/Systems/1"
 	systemReset = theSystem + "/Actions/ComputerSystem.Reset"
-	updateSet   = "platforms/update/controllers/bmc/L1.yaml"
 	bmcImage    = "/redfish/v1/UpdateService/FirmwareInventory/BMC"
-	plainFamily = "families/plain.yaml"
 )
-
-// chassis is runs of a Chassis command.
-func (l *lan) chassis(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
-	l.t.Helper()
-	return l.answers(what, s, code, ipmitable.NetFnChassis, command, data...)
-}
 
 // last is a command that the controller answers nothing after.
 func (l *lan) last(what string, s *ipmiclient.Session, netFn, command uint8, data ...byte) {
@@ -65,52 +37,6 @@ func (l *lan) last(what string, s *ipmiclient.Session, netFn, command uint8, dat
 	l.c.Fence = false
 	defer func() { l.c.Fence = true }()
 	l.answers(what, s, 0, netFn, command, data...)
-}
-
-func (l *lan) wantChassis(what string, s *ipmiclient.Session, want ...byte) {
-	l.t.Helper()
-	if got := l.chassis(what, s, 0, chassisStatus); !bytes.Equal(got, want) {
-		l.t.Errorf("%s: the chassis status is % x, want % x", what, got, want)
-	}
-}
-
-// revision is the firmware revision of Get Device ID.
-func (l *lan) revision(s *ipmiclient.Session) [2]byte {
-	l.t.Helper()
-	got := l.runs("Get Device ID", s, 0, getDeviceID)
-	if len(got) < 11 {
-		l.t.Fatalf("Get Device ID gives % x", got)
-	}
-	return [2]byte(got[2:4])
-}
-
-// booted has the controller of n boot to its end.
-func booted(t *testing.T, n *Node) {
-	t.Helper()
-	testkit.Must(t, n.clk.Advance(n.model.bootTime("bmc")))
-}
-
-func powerState(t *testing.T, r *replay) string {
-	t.Helper()
-	return strings.Trim(servedLiteral(t, r, theSystem, "/PowerState"), `"`)
-}
-
-func powered(t *testing.T, r *replay, kind string) {
-	t.Helper()
-	if got := r.fetch(t, "POST", systemReset, `{"ResetType":"`+kind+`"}`); got.Status/100 != 2 {
-		t.Fatalf("%s = %d %s", kind, got.Status, got.Body)
-	}
-}
-
-// updating is the machine whose controller has an image of its own, with what its family says of IPMI.
-func updating(t *testing.T, ipmi string, more ...machines.Change) *replay {
-	t.Helper()
-	more = append([]machines.Change{machines.Replace(updateSet, "stated:\n",
-		"ipmi: {}\nstated:\n  - {at: \""+bmcImage+"#/Version\", source: bmc.image.active}\n")}, more...)
-	if ipmi != "" {
-		more = append(more, machines.Replace(plainFamily, "defaults:\n", "defaults:\n  ipmi: "+ipmi+"\n"))
-	}
-	return modelServed(t, levelRig(t, "update", more...))
 }
 
 func TestIPMIDeviceID(t *testing.T) {
@@ -179,13 +105,13 @@ func TestIPMIDeviceID(t *testing.T) {
 			staged(t, r, c.version)
 			both("staged", version, was)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			booted(t, r.n)
+			bmcBooted(t, r.n)
 			both("realised", c.version, c.want)
 		}
 	})
 	t.Run("a controller of no image has the version that its manager shows", func(t *testing.T) {
 		t.Parallel()
-		r := modelServed(t, levelRig(t, "surface", append(switched("true"),
+		r := modelServed(t, levelRig(t, "surface", append(ipmiSwitchable("true"),
 			machines.Replace(surfaceMachine, "{Name: Manager, ", `{Name: Manager, FirmwareVersion: "3.21", `),
 			machines.Replace(surfaceMachine, "      Name: System\n",
 				"      Name: System\n      Links: {ManagedBy: [{\"@odata.id\": /redfish/v1/Managers/1}]}\n"))...))
@@ -226,7 +152,7 @@ func TestIPMIWatchdog(t *testing.T) {
 			if got := l.runs("Get Watchdog Timer", s, 0, getWatchdog); !bytes.Equal(got, make([]byte, 8)) {
 				t.Errorf("Get Watchdog Timer gives % x, want a timer that is stopped and was never set", got)
 			}
-			advanced(t, r.n, "1s")
+			clockAdvanced(t, r.n, "1s")
 		}
 	})
 }
@@ -253,41 +179,41 @@ func powerMoves(t *testing.T) {
 	}
 	const on, off, byIPMI = 0x61, 0x60, 0x10
 	both("as captured", "On", on, 0, 0x40, 0)
-	powered(t, r, "ForceOff")
+	resetAs(t, r, "ForceOff")
 	both("going off", "PoweringOff", on, 0, 0x40, 0)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	both("off", "Off", off, 0, 0x40, 0)
-	powered(t, r, "On")
+	resetAs(t, r, "On")
 	both("going on", "PoweringOn", off, 0, 0x40, 0)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	both("on by Redfish", "On", on, 0, 0x40, 0)
-	l.chassis("cycle", s, 0, chassisControl, cycle)
+	l.chassis("cycle", s, 0, chassisControl, chassisCycle)
 	both("cycled over IPMI", "On", on, byIPMI, 0x40, 0)
-	powered(t, r, "PowerCycle")
+	resetAs(t, r, "PowerCycle")
 	both("cycled over Redfish", "On", on, 0, 0x40, 0)
-	l.chassis("down", s, 0, chassisControl, down)
-	advanced(t, r.n, "2s")
-	l.chassis("up", s, 0, chassisControl, up)
+	l.chassis("down", s, 0, chassisControl, chassisDown)
+	clockAdvanced(t, r.n, "2s")
+	l.chassis("up", s, 0, chassisControl, chassisUp)
 	both("going on over IPMI", "PoweringOn", off, 0, 0x40, 0)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	both("on over IPMI", "On", on, byIPMI, 0x40, 0)
-	l.chassis("up when on", s, 0, chassisControl, up)
+	l.chassis("up when on", s, 0, chassisControl, chassisUp)
 	both("still", "On", on, byIPMI, 0x40, 0)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "2s")
-	l.chassis("cycle when off", s, 0xd5, chassisControl, cycle)
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "2s")
+	l.chassis("cycle when off", s, 0xd5, chassisControl, chassisCycle)
 	both("off again", "Off", off, 0, 0x40, 0)
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
-	l.chassis("up when on", s, 0, chassisControl, up)
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
+	l.chassis("up when on", s, 0, chassisControl, chassisUp)
 	both("on by Redfish, and then asked for", "On", on, 0, 0x40, 0)
 
 	operated(t, r.n, "ac-cycle", `{"computer":"host"}`)
-	booted(t, r.n)
+	bmcBooted(t, r.n)
 	s = l.as(replayAccount, proto.PrivilegeOperator)
 	l.wantChassis("after a loss of AC", s, on, 1, 0x40, 0)
 	snap := snapshotOf(t, r.n)
-	l.chassis("cycle", s, 0, chassisControl, cycle)
+	l.chassis("cycle", s, 0, chassisControl, chassisCycle)
 	l.wantChassis("cycled after it", s, on, byIPMI, 0x40, 0)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 	l.wantChassis("restored, which tells of no power event", l.in(replayAccount), on, 0, 0x40, 0)
@@ -308,19 +234,19 @@ func powerBelieved(t *testing.T) {
 			t.Errorf("%s: Redfish shows %s and the chassis status is % x, want %s and %d", what, got, status, state, bit)
 		}
 	}
-	l.chassis("down", s, 0, chassisControl, down)
-	advanced(t, r.n, "2s")
+	l.chassis("down", s, 0, chassisControl, chassisDown)
+	clockAdvanced(t, r.n, "2s")
 	both("off", "Off", 0)
 	adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"power-on"}`)
-	l.chassis("up, lost", s, 0, chassisControl, up)
-	advanced(t, r.n, "2s")
+	l.chassis("up, lost", s, 0, chassisControl, chassisUp)
+	clockAdvanced(t, r.n, "2s")
 	both("a power-on lost", "Off", 0)
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
 	both("on", "On", 1)
 	l.wantChassis("a power-on lost, and then one of Redfish's", s, 0x61, 0, 0x40, 0)
 	adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"power-cycle"}`)
-	l.chassis("cycle, lost", s, 0, chassisControl, cycle)
+	l.chassis("cycle, lost", s, 0, chassisControl, chassisCycle)
 	l.wantChassis("a cycle lost", s, 0x61, 0, 0x40, 0)
 
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", believedOff(t, r.n))
@@ -371,17 +297,17 @@ func TestIPMIControlSatisfied(t *testing.T) {
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
 	done := since(r.n.model.m)
-	l.chassis("up when on", s, 0, chassisControl, up)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "2s")
+	l.chassis("up when on", s, 0, chassisControl, chassisUp)
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "2s")
 	if got := done(); len(got) != 1 {
 		t.Errorf("up when on, and then Redfish's power off, did %+v", got)
 	}
 	done = since(r.n.model.m)
-	for _, c := range []byte{down, hardReset, diagnostic, soft} {
+	for _, c := range []byte{chassisDown, chassisReset, chassisDiagnostic, chassisSoft} {
 		l.chassis(fmt.Sprintf("control %d when off", c), s, 0, chassisControl, c)
 	}
-	advanced(t, r.n, "1m")
+	clockAdvanced(t, r.n, "1m")
 	if got := powerState(t, r); got != "Off" {
 		t.Errorf("a system that is off is %s after every control but up and cycle", got)
 	}
@@ -397,32 +323,15 @@ func TestIPMILastOn(t *testing.T) {
 		"ipmi: {control: {soft: \"on\", hardReset: button}}")))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
-	for _, control := range []byte{soft, hardReset} {
-		powered(t, r, "ForceOff")
-		advanced(t, r.n, "2s")
+	for _, control := range []byte{chassisSoft, chassisReset} {
+		resetAs(t, r, "ForceOff")
+		clockAdvanced(t, r.n, "2s")
 		l.chassis("the control", s, 0, chassisControl, control)
-		advanced(t, r.n, "2s")
+		clockAdvanced(t, r.n, "2s")
 		l.wantChassis(fmt.Sprintf("put on by control %d", control), s, 0x61, 0x10, 0x40, 0)
-		powered(t, r, "PowerCycle")
+		resetAs(t, r, "PowerCycle")
 		l.wantChassis("cycled by Redfish", s, 0x61, 0, 0x40, 0)
 	}
-}
-
-// indicated is the surface machine with a place for the identify state and one for the restore policy, which Redfish can write
-// where stored says so.
-func indicated(stored bool, more ...machines.Change) []machines.Change {
-	out := append(slices.Clone(more), machines.Replace(surfaceMachine, "      PowerState: \"On\"\n",
-		"      PowerState: \"On\"\n      LocationIndicatorActive: false\n      PowerRestorePolicy: LastState\n"),
-		machines.Replace(surfaceSet, "ipmi: {}", "ipmi: {restorePolicyAt: \""+theSystem+"#/PowerRestorePolicy\", "+
-			"identify: {at: \""+theSystem+"#/LocationIndicatorActive\", lit: true, off: false}}"),
-		machines.Replace(surfaceMachine, "/Systems/1\n    style: bmc\n    allow: GET\n",
-			"/Systems/1\n    style: bmc\n    allow: GET, PATCH\n"))
-	if stored {
-		out = append(out, machines.Replace(surfaceSet, "  surface-life:", "  stored-settings: {pointers: ["+
-			"{pointer: /LocationIndicatorActive, kind: boolean}, {pointer: /PowerRestorePolicy, kind: string}]}\n"+
-			"  surface-life:"))
-	}
-	return out
 }
 
 // worded is the surface machine with an indicator of three words, which the set names where named says so, beside an asset tag.
@@ -444,7 +353,7 @@ func worded(named bool) []machines.Change {
 // A pin is of what Redfish shows alone: IPMI has the identify state and the restore policy that the controller has.
 func TestIPMIChassisPinned(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "surface", indicated(true)...))
+	r := modelServed(t, levelRig(t, "surface", identifiable(true)...))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
 	for _, c := range [][3]string{{theSystem, "/LocationIndicatorActive", "true"},
@@ -467,17 +376,17 @@ func TestIPMIIdentifyLocked(t *testing.T) {
 	t.Parallel()
 	for _, named := range []bool{true, false} {
 		r := modelServed(t, levelRig(t, "surface", worded(named)...))
-		if got := r.fetch(t, "PATCH", theSystem, `{"AssetTag":"c"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", theSystem, `{"AssetTag":"c"}`); got.Status/100 != 2 {
 			t.Fatalf("a PATCH of the asset tag = %d", got.Status)
 		}
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
-		locked := r.fetch(t, "PATCH", theSystem, `{"AssetTag":"b"}`)
+		locked := r.Fetch(t, "PATCH", theSystem, `{"AssetTag":"b"}`)
 		if locked.Status/100 != 4 {
 			t.Fatalf("a PATCH of the asset tag in lockdown = %d", locked.Status)
 		}
 		patched := func(path, body string, passes bool) {
 			t.Helper()
-			got := r.fetch(t, "PATCH", path, body)
+			got := r.Fetch(t, "PATCH", path, body)
 			if refused := got.Status == locked.Status && bytes.Equal(got.Body, locked.Body); refused == passes {
 				t.Errorf("named %v: a PATCH of %s = %d %s", named, body, got.Status, got.Body)
 			}
@@ -507,12 +416,12 @@ func TestIPMIIdentifyLocked(t *testing.T) {
 
 func TestIPMIRestorePolicy(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "surface", indicated(true)...))
+	r := modelServed(t, levelRig(t, "surface", identifiable(true)...))
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	l.wantChassis("as captured", s, 0x21, 0, 0x40, 0)
 	for text, want := range map[string]byte{"AlwaysOff": 0x01, "AlwaysOn": 0x41, "Elsewhere": 0x61, "LastState": 0x21} {
-		if got := r.fetch(t, "PATCH", theSystem, `{"PowerRestorePolicy":"`+text+`"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", theSystem, `{"PowerRestorePolicy":"`+text+`"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH of %s = %d %s", text, got.Status, got.Body)
 		}
 		l.wantChassis(text, s, want, 0, 0x40, 0)
@@ -535,8 +444,8 @@ func TestIPMIIdentify(t *testing.T) {
 			changes []machines.Change
 			stated  bool
 		}{
-			{"a set that states a place Redfish writes", indicated(true), true},
-			{"a set that states a place Redfish does not write", indicated(false), true},
+			{"a set that states a place Redfish writes", identifiable(true), true},
+			{"a set that states a place Redfish does not write", identifiable(false), true},
 			{"a set that states none", nil, false},
 		} {
 			t.Run(c.name, func(t *testing.T) {
@@ -545,7 +454,7 @@ func TestIPMIIdentify(t *testing.T) {
 				divergent(t, r.n, !c.stated)
 				l := lanOf(t, r)
 				s := l.as(replayAccount, proto.PrivilegeOperator)
-				first := string(r.fetch(t, "GET", theSystem).Body)
+				first := string(r.Fetch(t, "GET", theSystem).Body)
 				is := func(what string, state byte) {
 					t.Helper()
 					if got := l.chassis(what, s, 0, chassisStatus); len(got) != 4 || got[2] != state {
@@ -555,32 +464,32 @@ func TestIPMIIdentify(t *testing.T) {
 					if c.stated && servedLiteral(t, r, theSystem, "/LocationIndicatorActive") != lit {
 						t.Errorf("%s: Redfish does not show the indicator %s", what, lit)
 					}
-					if got := string(r.fetch(t, "GET", theSystem).Body); !c.stated && got != first {
+					if got := string(r.Fetch(t, "GET", theSystem).Body); !c.stated && got != first {
 						t.Errorf("%s: Redfish shows %s", what, got)
 					}
 				}
 				is("at first", isOff)
 				l.chassis("for the time it has", s, 0, chassisIdentify)
 				is("at once", timed)
-				advanced(t, r.n, "14s")
+				clockAdvanced(t, r.n, "14s")
 				is("a second before its end", timed)
-				advanced(t, r.n, "1s")
+				clockAdvanced(t, r.n, "1s")
 				is("at its end", isOff)
 				l.chassis("for 15 s", s, 0, chassisIdentify, 15)
-				advanced(t, r.n, "10s")
+				clockAdvanced(t, r.n, "10s")
 				l.chassis("for 15 s again", s, 0, chassisIdentify, 15, 0)
-				advanced(t, r.n, "14s")
+				clockAdvanced(t, r.n, "14s")
 				is("begun again", timed)
 				l.chassis("off", s, 0, chassisIdentify, 0)
 				is("told off", isOff)
 				l.chassis("forced", s, 0, chassisIdentify, 5, 1)
 				is("forced", forced)
-				advanced(t, r.n, "24h")
+				clockAdvanced(t, r.n, "24h")
 				s = l.as(replayAccount, proto.PrivilegeOperator)
 				is("a day later", forced)
 				l.chassis("for 3 s", s, 0, chassisIdentify, 3)
 				is("for a time, once forced", timed)
-				advanced(t, r.n, "3s")
+				clockAdvanced(t, r.n, "3s")
 				is("which ends the one that was forced", isOff)
 				l.chassis("forced again", s, 0, chassisIdentify, 0, 1)
 				is("forced again", forced)
@@ -591,13 +500,13 @@ func TestIPMIIdentify(t *testing.T) {
 	})
 	t.Run("what Redfish writes and what IPMI sets are one state", func(t *testing.T) {
 		t.Parallel()
-		r := modelServed(t, levelRig(t, "surface", indicated(true, machines.Replace(surfaceMachine,
+		r := modelServed(t, levelRig(t, "surface", identifiable(true, machines.Replace(surfaceMachine,
 			"      Name: Account Service\n", "      Name: Account Service\n      LocationIndicatorActive: false\n"))...))
 		l := lanOf(t, r)
 		s := l.as(replayAccount, proto.PrivilegeOperator)
 		patched := func(on bool) {
 			t.Helper()
-			if got := r.fetch(t, "PATCH", theSystem, fmt.Sprintf(`{"LocationIndicatorActive":%v}`, on)); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", theSystem, fmt.Sprintf(`{"LocationIndicatorActive":%v}`, on)); got.Status/100 != 2 {
 				t.Fatalf("PATCH of the indicator = %d %s", got.Status, got.Body)
 			}
 		}
@@ -616,7 +525,7 @@ func TestIPMIIdentify(t *testing.T) {
 		l.chassis("for a time", s, 0, chassisIdentify, 100)
 		patched(true)
 		l.wantChassis("lit by Redfish over a time", s, 0x21, 0, forced, 0)
-		advanced(t, r.n, "101s")
+		clockAdvanced(t, r.n, "101s")
 		l.wantChassis("past that time", l.in(replayAccount), 0x21, 0, forced, 0)
 	})
 	for _, c := range []struct {
@@ -624,8 +533,8 @@ func TestIPMIIdentify(t *testing.T) {
 		changes []machines.Change
 		keeps   byte // of an identify that was forced
 	}{
-		{"in the store", indicated(true), forced},
-		{"in memory", indicated(false), isOff},
+		{"in the store", identifiable(true), forced},
+		{"in memory", identifiable(false), isOff},
 		{"without a place", nil, isOff},
 	} {
 		t.Run("held "+c.name+" it outlasts", func(t *testing.T) {
@@ -633,7 +542,7 @@ func TestIPMIIdentify(t *testing.T) {
 			for what, end := range map[string]func(t *testing.T, r *replay){
 				"a reset": func(t *testing.T, r *replay) {
 					adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-					booted(t, r.n)
+					bmcBooted(t, r.n)
 				},
 				"a restore": func(t *testing.T, r *replay) {
 					adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snapshotOf(t, r.n))
@@ -700,7 +609,7 @@ func TestIPMIPlacesRefused(t *testing.T) {
 			modelServed(t, cfg)
 			continue
 		}
-		var u *ModelError
+		var u *blueprint.ModelError
 		if _, err := cfg.New(t, clock.NewDriven(epoch)); !errors.As(err, &u) || !errors.Is(err, c.want) {
 			t.Errorf("%s starts with %v, want it unmodelled for %v", c.key, err, c.want)
 		}
@@ -799,31 +708,12 @@ func TestIPMIFirmware(t *testing.T) {
 			cfg := levelRig(t, "update", parted(c.ipmi, c.firmware, c.parts)...)
 			_, started := cfg.New(t, clock.NewDriven(epoch))
 			for what, err := range map[string]error{"a start": started, "a check": cfg.Check(t)} {
-				var f *FirmwareError
+				var f *blueprint.FirmwareError
 				if !errors.As(err, &f) || f.Error() != c.want {
 					t.Errorf("%s: %v, want %q", what, err, c.want)
 				}
 			}
 		})
-	}
-}
-
-func TestIPMIChassisRows(t *testing.T) {
-	t.Parallel()
-	at, cycles := "/redfish/v1/Systems/1#/A", platform.ActACCycle
-	var got []string
-	for _, r := range chassisRows(&platform.IPMI{RestorePolicyAt: &at, Control: platform.IPMIControl{Cycle: &cycles},
-		Identify: &platform.IPMIIdentify{At: at + "B", Lit: "true", Off: "false"}}, &platform.Hardware{}) {
-		got = append(got, fmt.Sprintf("%s: %s from %s", r.Name, r.Value, r.From))
-	}
-	want := []string{"IPMI firmware revision: the manager's FirmwareVersion from provisional",
-		"IPMI chassis control down: off from provisional", "IPMI chassis control up: on from provisional",
-		"IPMI chassis control cycle: ac-cycle from manual", "IPMI chassis control hardReset: host-reset from provisional",
-		"IPMI chassis control diagnostic: nmi from provisional", "IPMI chassis control soft: shutdown from provisional",
-		"IPMI restore policy place: " + at + " from manual",
-		"IPMI identify place: " + at + "B, lit true and off false from manual"}
-	if !slices.Equal(got, want) {
-		t.Errorf("the rows are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -838,11 +728,11 @@ func TestIPMISoftShutdown(t *testing.T) {
 			{`"response":"delays","delay":"40s"`, 40 * time.Second}} {
 			r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceHardware, "statechart:",
 				"hosts: {host: {shutdownTime: 4s}}\nstatechart:")))
-			advanced(t, r.n, "1m") // past its POST
+			clockAdvanced(t, r.n, "1m") // past its POST
 			l := lanOf(t, r)
 			s := l.as(replayAccount, proto.PrivilegeOperator)
 			operated(t, r.n, "os", `{"computer":"host",`+c.os+`}`)
-			l.chassis("soft shutdown", s, 0, chassisControl, soft)
+			l.chassis("soft shutdown", s, 0, chassisControl, chassisSoft)
 			is := func(what, want string, bit byte) {
 				t.Helper()
 				if got, st := powerState(t, r), l.chassis(what, s, 0, chassisStatus); got != want || st[0]&1 != bit {
@@ -851,7 +741,7 @@ func TestIPMISoftShutdown(t *testing.T) {
 			}
 			if c.off == 0 {
 				for range 60 {
-					advanced(t, r.n, "30s")
+					clockAdvanced(t, r.n, "30s")
 					is("later", "On", 1)
 				}
 				continue
@@ -860,7 +750,7 @@ func TestIPMISoftShutdown(t *testing.T) {
 			is("a second before", "On", 1)
 			testkit.Must(t, r.n.clk.Advance(time.Second))
 			is("at its time", "PoweringOff", 1)
-			advanced(t, r.n, "2s")
+			clockAdvanced(t, r.n, "2s")
 			is("after the power", "Off", 0)
 		}
 	})
@@ -869,7 +759,7 @@ func TestIPMISoftShutdown(t *testing.T) {
 // Both surfaces set the indicator and read it at once, and have one state of it in the end.
 func TestIPMIIdentifyAtOnce(t *testing.T) {
 	t.Parallel()
-	r := modelServed(t, levelRig(t, "surface", indicated(true)...))
+	r := modelServed(t, levelRig(t, "surface", identifiable(true)...))
 	l := lanOf(t, r)
 	s := l.as(replayAccount, proto.PrivilegeOperator)
 	const writes = 15 // whose reads beside them stay below what makes the surface machine stick
@@ -878,10 +768,10 @@ func TestIPMIIdentifyAtOnce(t *testing.T) {
 		refused := 0
 		for n := range writes {
 			body := fmt.Sprintf(`{"LocationIndicatorActive":%v}`, n%2 == 0)
-			if got := r.fetch(t, "PATCH", theSystem, body); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", theSystem, body); got.Status/100 != 2 {
 				refused++
 			}
-			r.fetch(t, "GET", theSystem)
+			r.Fetch(t, "GET", theSystem)
 		}
 		done <- refused
 	}()
@@ -901,11 +791,11 @@ func TestIPMIIdentifyAtOnce(t *testing.T) {
 // What is set of the identify state is set whole: nothing reads between a state and the next one that neither is. It is
 // not parallel, as other tests would keep the readers from the instant between.
 func TestIPMIIdentifyWhole(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", indicated(true)...))
+	r := modelServed(t, levelRig(t, "surface", identifiable(true)...))
 	ctl := r.n.current()
 	table := ctl.IPMITable(t.Context(), func() error { return nil })
 	lit := func() bool {
-		got := ctl.Answer(t.Context(), &controller.Request{Method: "GET", Path: theSystem}, r.n.model.m.View())
+		got := ctl.Answer(t.Context(), &controller.Request{Method: "GET", Path: theSystem}, controller.Live(r.n.model.m.View()))
 		return bytes.Contains(got.Body, []byte(`"LocationIndicatorActive":true`))
 	}
 	const readers = 4 // which a state set in two holds would let in between them

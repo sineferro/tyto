@@ -118,14 +118,14 @@ func (r *rtcRig) wantLog(what string, want ...int64) {
 
 func (r *rtcRig) wantTime(what string, want int64) {
 	r.t.Helper()
-	if got := r.s.Time(r.m.View()).Unix(); got != want {
+	if got := r.s.Time(Live(r.m.View())).Unix(); got != want {
 		r.t.Errorf("%s: the clock is at %d, want %d", what, got, want)
 	}
 }
 
 func (r *rtcRig) wantSince(what, want string) {
 	r.t.Helper()
-	got := r.s.Answer(r.t.Context(), &Request{Method: http.MethodGet, Path: "/a"}, r.m.View())
+	got := r.s.Answer(r.t.Context(), &Request{Method: http.MethodGet, Path: "/a"}, Live(r.m.View()))
 	if string(got.Body) != `{"Since":"`+want+`"}` {
 		r.t.Errorf("%s: the answer is %s, want %s", what, got.Body, want)
 	}
@@ -165,7 +165,7 @@ func TestClockMachine(t *testing.T) {
 	})
 	t.Run("a view is timed once, however the RTC is set while an answer is made on it", func(t *testing.T) {
 		r := newRTCRig(t)
-		timed := r.s.timing(r.m.View())
+		timed := r.s.timing(Live(r.m.View()))
 		r.holds("3600")
 		if got := r.s.Time(timed).Unix(); got != 2000 {
 			t.Errorf("a view that was timed before the set tells %d, want 2000", got)
@@ -180,7 +180,7 @@ func TestClockMachine(t *testing.T) {
 		r.wantTime("a new controller", 5600)
 		r.publishes("fan.power", "off")
 		r.wantLog("a new controller", 5600)
-		if got := made("true").Time(r.m.View()).Unix(); got != 2000 {
+		if got := made("true").Time(Live(r.m.View())).Unix(); got != 2000 {
 			t.Errorf("a new controller under NTP has its clock at %d, want 2000", got)
 		}
 	})
@@ -223,7 +223,7 @@ func TestClockMachine(t *testing.T) {
 			WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{oneLog}}))
 		testkit.Must(t, err)
 		r.holds("3600")
-		if got := bare.Time(r.m.View()).Unix(); got != 2000 {
+		if got := bare.Time(Live(r.m.View())).Unix(); got != 2000 {
 			t.Errorf("the clock is at %d, want 2000", got)
 		}
 	})
@@ -357,7 +357,7 @@ func TestClockReadAcrossSets(t *testing.T) {
 	r.clk.Advance(time.Second)
 	r.holds("3600")
 	r.s.setClock(func(time.Time) time.Duration { return time.Minute })
-	if view, at := r.s.Time(snap).Unix(), r.s.clock.tell(snap.Now()).Unix(); view != 2060 || at != 2060 {
+	if view, at := r.s.Time(Live(snap)).Unix(), r.s.clock.tell(snap.Now()).Unix(); view != 2060 || at != 2060 {
 		t.Errorf("a view and an instant of before the sets tell %d and %d, want 2060", view, at)
 	}
 	late := newRTCRig(t)

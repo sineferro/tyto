@@ -67,7 +67,7 @@ status). That report, not the feature list, is the difference.
 ## Three layers
 
 - **Redfish facts**: standard paths, schema and registry text, privileges, `ResetType` values, query semantics. They
-  live in tyto's code and its embedded **baseline**, the standard behaviour a family starts from.
+  live in tyto's code and in the **baseline** that roost embeds, the standard behaviour a family starts from.
 - **Machine facts**: resource ids, relay prefixes, member names, header and ETag forms, key formats, firmware levels,
   capability parameters. They live in configuration with generic defaults: a family, a platform tree, a machine file.
 - **Vendor and site facts**: a named product, a named controller family and its levels, a named client's flow, real

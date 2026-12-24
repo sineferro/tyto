@@ -84,7 +84,7 @@ func (tm *telemetry) due(t *testing.T) time.Time {
 // body is the report as the node serves it.
 func (tm *telemetry) body(t *testing.T) []byte {
 	t.Helper()
-	got := tm.r.fetch(t, "GET", tm.report)
+	got := tm.r.Fetch(t, "GET", tm.report)
 	if got.Status != 200 {
 		t.Fatalf("GET %s = %d %.200s", tm.report, got.Status, got.Body)
 	}
@@ -114,7 +114,7 @@ func TestReportsThroughControllerReset(t *testing.T) {
 			tm := telemetryOf(t, m)
 			seq := tm.r.n.Machine().View().Seq()
 			adminWant(t, tm.r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"`+tm.relayed+`"}`)
-			if got := tm.r.fetch(t, "GET", tm.report); got.Status != 503 || !bytes.Equal(got.Body, m.NotReady(t)) {
+			if got := tm.r.Fetch(t, "GET", tm.report); got.Status != 503 || !bytes.Equal(got.Body, m.NotReady(t)) {
 				t.Errorf("while its controller boots the report = %d %.200s, want the not-ready form", got.Status, got.Body)
 			}
 			tm.advance(t, bootOf(t, m, m.RelayAnswerer(t)))
@@ -142,7 +142,7 @@ func TestReportsStopEnded(t *testing.T) {
 			panicsOnce(t, 1, "redfish")
 			tried(t, addr, systemsAt)
 			servingAgain(t, addr)
-			tm.r.client = wireClient(t, addr)
+			tm.r.Client = wireClient(t, addr)
 			tm.advance(t, bootOf(t, m, m.RelayAnswerer(t)))
 		}},
 		{"an AC cycle", nil, func(t *testing.T, m *machines.M, tm *telemetry) {
@@ -201,14 +201,14 @@ func TestReportsStoppedDown(t *testing.T) {
 					}
 				})
 				armed.Store(true)
-				if got := tm.r.fetch(t, "GET", tm.report); got.Status != 503 || armed.Load() {
+				if got := tm.r.Fetch(t, "GET", tm.report); got.Status != 503 || armed.Load() {
 					t.Fatalf("the request the relayed controller was to panic in = %d (entered %v), want 503", got.Status,
 						!armed.Load())
 				}
 				tm.stop(t)
 				boot := bootOf(t, m, m.RelayAnswerer(t))
 				tm.advance(t, boot+tm.every)
-				if got := tm.r.fetch(t, "GET", tm.report); got.Status != 503 {
+				if got := tm.r.Fetch(t, "GET", tm.report); got.Status != 503 {
 					t.Errorf("a boot after the stop, the crashed controller's report = %d, want it still down", got.Status)
 				}
 				adminWant(t, tm.r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"`+tm.relayed+`"}`)

@@ -21,7 +21,7 @@ func TestSnapshotAccounts(t *testing.T) {
 	machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 		account := path.Dir(m.Path("ManagerAccount", 0)) + "/1" // the node's own account, beside the capture's
 		r := firstModelled(t, m)
-		if got := r.fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH the password = %d %s", got.Status, got.Body)
 		}
 		snap := snapshotOf(t, r.n)
@@ -29,20 +29,20 @@ func TestSnapshotAccounts(t *testing.T) {
 			t.Fatalf("snapshot %.600s, want the accounts by digest alone", snap)
 		}
 		changed := *r
-		changed.account.Password = "changed-pw-4567"
-		if got := changed.fetch(t, "PATCH", account, `{"Password":"third-pw-8901"}`); got.Status/100 != 2 {
+		changed.Account.Password = "changed-pw-4567"
+		if got := changed.Fetch(t, "PATCH", account, `{"Password":"third-pw-8901"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH again = %d %s", got.Status, got.Body)
 		}
 		if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
 			t.Fatalf("restore = %d %s", code, body)
 		}
-		if got := changed.fetch(t, "GET", m.System()); got.Status != 200 {
+		if got := changed.Fetch(t, "GET", m.System()); got.Status != 200 {
 			t.Errorf("after the restore the snapshot's password reads %d, want 200", got.Status)
 		}
 		for _, pw := range []string{replayAccount.Password, "third-pw-8901"} {
 			other := *r
-			other.account.Password = pw
-			if got := other.fetch(t, "GET", m.System()); got.Status != 401 {
+			other.Account.Password = pw
+			if got := other.Fetch(t, "GET", m.System()); got.Status != 401 {
 				t.Errorf("after the restore %s reads %d, want 401", pw, got.Status)
 			}
 		}
@@ -107,7 +107,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	t.Run("a snapshot taken after a stored setting restores whole", func(t *testing.T) {
 		r, manager := storedOffset(t)
-		if got := r.fetch(t, "PATCH", manager, `{"DateTimeLocalOffset":"+04:00"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", manager, `{"DateTimeLocalOffset":"+04:00"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
 		restored(t, r)
@@ -121,7 +121,7 @@ func TestStoreRoundTrip(t *testing.T) {
 		slot := m.Path("VirtualMedia", 0)
 		const image = "http://192.0.2.9/a.iso"
 		body := `{"Image":"` + image + `","TransferProtocolType":"HTTP"}`
-		if got := r.fetch(t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", body); got.Status/100 != 2 {
+		if got := r.Fetch(t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", body); got.Status/100 != 2 {
 			t.Fatalf("insert = %d %s", got.Status, got.Body)
 		}
 		restored(t, r)

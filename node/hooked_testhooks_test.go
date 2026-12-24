@@ -96,11 +96,11 @@ func TestSlowReaders(t *testing.T) {
 		},
 	} {
 		// begun starts the act, and returns once it waits for the requests under way.
-		begun := func(t *testing.T, act func() error, s stops) <-chan error {
+		begun := func(t *testing.T, act func() error, s nodetest.Stops) <-chan error {
 			acted := make(chan error, 1)
 			go func() { acted <- act() }()
-			s.draining(t)
-			s.let["drain"]()
+			s.Draining(t)
+			s.Let["drain"]()
 			return acted
 		}
 		t.Run(name+" cuts a client that has not read its answer within one guard", func(t *testing.T) {
@@ -135,14 +135,14 @@ func TestSlowReaders(t *testing.T) {
 			addr := servingLong(t, r.n, guard, 1) // short, so that a loaded machine sends it well within the guard
 			s := stopping(t, "redfish", "drain")
 			br := readLong(t, addr)
-			nodetest.Within(t, s.at["redfish"])
+			nodetest.Within(t, s.At["redfish"])
 			acted := begun(t, act, s)
 			// A guard that began after the wait did has passed once the listener cuts a silent client.
 			silent, err := net.Dial("tcp", addr)
 			testkit.Must(t, err)
 			defer silent.Close()
 			_, _ = io.Copy(io.Discard, silent)
-			s.let["redfish"]()
+			s.Let["redfish"]()
 			resp := longAnswer(t, br)
 			if got, err := io.Copy(io.Discard, resp.Body); err != nil || got != resp.ContentLength {
 				t.Errorf("the client read %d bytes, %v; want all %d", got, err, resp.ContentLength)
@@ -155,9 +155,9 @@ func TestSlowReaders(t *testing.T) {
 			addr := servingLong(t, r.n, guard, endless)
 			s := stopping(t, "redfish", "drain")
 			br := readLong(t, addr)
-			nodetest.Within(t, s.at["redfish"])
+			nodetest.Within(t, s.At["redfish"])
 			acted := begun(t, act, s)
-			s.let["redfish"]()
+			s.Let["redfish"]()
 			resp := longAnswer(t, br)
 			go func() { _, _ = io.Copy(io.Discard, resp.Body) }()
 			testkit.Must(t, nodetest.Within(t, acted))

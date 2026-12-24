@@ -30,9 +30,9 @@ func TestEmulatedDevicePart(t *testing.T) {
 	t.Run("a running node's device part", func(t *testing.T) {
 		t.Run("the running node gives the device its part, which is silent once gone", func(t *testing.T) {
 			e, _, d, _ := deviceNode(t)
-			settles(t, "a device that answers its address", func() bool { return d.Start(false) })
+			partsSettle(t, "a device that answers its address", func() bool { return d.Start(false) })
 			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
-			settles(t, "a device that is gone with its part", func() bool { return !d.Start(false) })
+			partsSettle(t, "a device that is gone with its part", func() bool { return !d.Start(false) })
 		})
 		t.Run("a flash that meets a level move lands on the machine the node runs after it", func(t *testing.T) {
 			r, d := deviceRig(t, "{realisedBy: none}")
@@ -45,7 +45,7 @@ func TestEmulatedDevicePart(t *testing.T) {
 					defer close(done)
 					took <- d.Flash("3.2", stillWanted) // b2 states 3.1, so what is left of this flash shows
 				}()
-				nodetest.Parked(t, done, "node.devicePart.Flash")
+				nodetest.Parked(t, done, "board.devicePart.Flash")
 			})
 			defer OnCrashPoint(nil)
 			testkit.Must(t, r.n.level("b2"))
@@ -61,13 +61,13 @@ func TestEmulatedDevicePart(t *testing.T) {
 		}{
 			{"an AC loss takes the device's endpoint ID", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				operated(t, e.n, "ac-loss", feedA)
-				gone(t, f)
+				processGone(t, f)
 				operated(t, e.n, "ac-restore", feedA)
 				e.run(t)
 			}, 0},
 			{"an AC cycle takes it", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				operated(t, e.n, "ac-cycle", hostBody)
-				gone(t, f)
+				processGone(t, f)
 				e.run(t)
 			}, 0},
 			{"a reset of the BMC leaves it", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
@@ -108,7 +108,7 @@ func deviceNode(t *testing.T) (*emuNode, *qemutest.Proc, i2c.Device, <-chan []by
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 	e, f := emuUp(t, cfg, p)
 	got := controllerBus(t, filepath.Join(cfg.Emulate.Directory, "node-1", "bmc", "i2c0c.sock"))
-	return e, f, e.n.bmc.(*emulatedBMC).c.Parts()[0], got
+	return e, f, e.n.bmc.(*emulatedBMC).Emulator().Parts()[0], got
 }
 
 // controllerBus is the emulator's controller socket at path, which takes every byte and gives each frame written to it.

@@ -5,7 +5,11 @@
 // pseudonyms of package identity frame theirs alike, with a function of their own.
 package framing
 
-import "strconv"
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"strconv"
+)
 
 // Message is fields one after another, each as its length in decimal, a colon and its bytes.
 func Message(fields ...string) []byte {
@@ -15,4 +19,11 @@ func Message(fields ...string) []byte {
 		m = append(append(m, ':'), f...)
 	}
 	return m
+}
+
+// Seed is the seed for the draws that words name, taken from seed.
+func Seed(seed []byte, words ...string) []byte {
+	h := hmac.New(sha256.New, seed)
+	h.Write(Message(words...))
+	return h.Sum(nil)
 }

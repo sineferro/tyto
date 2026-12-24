@@ -328,7 +328,7 @@ func TestScheduleACRestore(t *testing.T) {
 			}
 			r.wantDropped(t, "GET", "/redfish/v1")
 			advancedBy(t, r.n, "1ns")
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 				t.Errorf("a read as the boot after the restore ends = %d, want 200", got.Status)
 			}
 		}

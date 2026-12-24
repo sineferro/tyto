@@ -297,8 +297,9 @@ journeys:
 ## JOURNEY=gb200nvl that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE), JOURNEY=cpld that of a CPLD, on a later image of
 ## the second board (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all, which needs those five images. A journey runs the
 ## packages of its own suites of the gates file, and judges those alone. The live tests are those named TestLive* or
-## TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there. The one that
-## waits for the second board's firmware to ask its peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
+## TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there, and with
+## TYTO_TEST_TRACE_I2C=1 the I2C trace of the device over PLDM. The one that waits for the second board's firmware to ask its
+## peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
 emulation:
 	@test -n '$(LIVEIMAGES)' || { echo 'emulation: JOURNEY is one of $(LIVEJOURNEYS) $(SDKPARTS), or none'; exit 2; }
 	@scripts/quiet-host.sh emulation

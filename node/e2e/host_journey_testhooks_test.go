@@ -152,7 +152,7 @@ func (h *hosted) powerAndLoss(t *testing.T) {
 func (h *hosted) serving() {
 	h.t.Helper()
 	for range 20 {
-		resp, _, err := h.client.Do(h.t.Context(), h.request("GET", h.system, h.extra),
+		resp, _, err := h.Client.Do(h.t.Context(), h.Request("GET", h.system, h.Extra),
 			func(_ *wire.Response, b io.Reader) error { _, err := io.Copy(io.Discard, b); return err })
 		if err == nil && resp.Status != 503 {
 			return

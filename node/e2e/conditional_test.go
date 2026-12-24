@@ -31,13 +31,13 @@ func TestStaleChangedTag(t *testing.T) {
 		armed(t, r.n, `{"kind":"stale-etag","path":"`+sensor+`"}`)
 		captured := resourceAt(t, r.store, sensor)
 		was := capturedTag(captured.Headers)
-		rule := r.profile.Bodies.ETag.V
+		rule := r.Profile.Bodies.ETag.V
 		staleOf := map[string]string{}
 		for _, v := range []string{"71", "72"} {
 			if code := pinAt(t, r.n, "set", pinJSON("bmc", sensor, "/Reading", "", "", v)); code != 204 {
 				t.Fatalf("pin %s = %d, want 204", v, code)
 			}
-			got := r.fetch(t, "GET", sensor)
+			got := r.Fetch(t, "GET", sensor)
 			tag, _ := value(got.Headers, "ETag")
 			fresh := rule.Tag(nil, "", was, captured.Body, got.Body)
 			if fresh == was || tag == fresh || tag == was || len(tag) != len(fresh) {

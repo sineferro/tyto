@@ -7,6 +7,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/node/blueprint"
 )
 
 // Check says whether a node can start the start r: it starts the node as New does, its model and its first life, and stops
@@ -17,18 +18,16 @@ func Check(r *admission.Resolved) error {
 	return err
 }
 
-// Remark is what the set of a controller states that its capture makes no thing of, its Text to be read after the set's name.
-type Remark struct{ Controller, Text string }
-
 // Remarks checks the start r as Check does, and returns what it remarks on the sets of its controllers: no refusal.
-func Remarks(r *admission.Resolved) ([]Remark, error) {
+func Remarks(r *admission.Resolved) ([]blueprint.Remark, error) {
 	n, err := start(r, Config{}, clock.NewDriven(time.Unix(0, 0).UTC()))
 	if err != nil {
 		return nil, err
 	}
 	defer n.Close()
-	if _, _, _, err = n.compose(n.res, n.tree, n.model, 0); err != nil || n.model == nil {
+	_, c, err := n.compose(n.res, n.tree, n.model, 0)
+	if err != nil {
 		return nil, err
 	}
-	return n.model.remarks, nil
+	return c.Remarks, nil
 }

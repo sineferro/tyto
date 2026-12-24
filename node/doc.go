@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package node composes one node: its machine, controllers, views and operator listener, and binds and serves nodes.
+// Package node runs one node: its machine, controllers, views and operator listener, and binds and serves nodes. What the
+// machine and the controllers are made of, from the start's platform and capture, is package blueprint's.
 //
 // A node lives one life after another. A panic in any of its units ends the life, and the next starts as after a reset
 // of its controllers, which keep their durable state (on a replay, as after an AC restore); a level move ends it too.
@@ -18,8 +19,9 @@
 // the same door, but the life goes on: a request that waited for it is answered on the state restored, or on the old
 // one where it fails.
 //
-// A node with an emulated BMC still composes its simulated life behind the firmware: that life answers the firmware's
-// links, keeps the clock the firmware reads and sets, and is what status reads of the BMC's controller.
+// What wires an emulated controller to the node is package board's: the node hands it a few values and functions, and drives
+// it as it does the simulated one. A node with an emulated BMC still composes its simulated life behind the firmware: that life
+// answers the firmware's links, keeps the clock the firmware reads and sets, and is what status reads of the BMC's controller.
 //
 // The Redfish socket outlives every life and suits the state of the surface it serves before whoever changed that state
 // goes on. While the surface is stuck the socket accepts nothing, so a client's connect completes and nothing reads
@@ -27,4 +29,31 @@
 // not listen, so connections are refused and no other process takes the port; a connection taken before a crash or
 // restart is reset. Keeping a port without listening is proved on Linux only, so elsewhere the node accepts each
 // connection and resets it, and logs that it does.
+//
+// # Files
+//
+// New and the Node it builds are in node.go, the place to begin; nodes.go has several nodes at once. From there:
+//
+//   - compose.go, model.go: the controllers of a life, and the machine they run on; relay.go: the way from one controller to
+//     another
+//   - lives.go: a life from its start to its end, and what follows a panic; surface.go: the lives of its surfaces
+//   - gate.go: the sockets, with the port_ and socket_ files for what each system can do; hooked.go: a request from the door of
+//     a life to its answer; query.go: the bounds of an expand; lan.go and the ipmi files: IPMI over LAN
+//   - level.go, selflevel.go: a move to another level, asked for or found; snapshot.go, snapshot_form.go: a snapshot and its
+//     restore; turn.go: what takes these one at a time
+//   - admin.go: the operator listener; operate.go: the operator's acts, with those of a kind of their own in pins.go, updates.go,
+//     attest.go, schedule.go and preload.go; status.go, machine_reads.go: what the operator reads; refused.go: what a node
+//     with an emulated BMC refuses
+//   - host.go, host_identity.go: the virtual machine that runs the host, and what it is told it is
+//   - bmc.go: what a node asks of whatever answers as its BMC; emulated.go, emulated_link.go: one run from its firmware, which
+//     package board wires to the machine
+//   - check.go: what a node would refuse, found with none bound
+//
+// # Locks
+//
+// Who waits for more than one of a node's locks takes them in the order turn, opmu, mu. The turn is held by a level move, a
+// restore or a self-levelling, one at a time, and through its wait for the requests under way. opmu is held by the operator's
+// acts, calls and snapshots, by each restart, and by the holder of the turn only while it takes the state. mu guards fields
+// alone. What settles an operator's act gives up its wait for a turn whose holder waits for requests, since one of those may
+// wait on node time that only the operator moves.
 package node

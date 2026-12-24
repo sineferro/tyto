@@ -69,6 +69,12 @@ func crossing(from, to string) string {
 	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "compare" &&
 		from != "internal/roostcheck" && from != "testing/roostrun" && !within(from, "node"):
 		return "only serve, the roost's check and compare, and the scenario runner compose nodes"
+	case within(from, "node/blueprint") && (within(to, "view/life") || within(to, "view/fault") || within(to, "machine/vm") ||
+		within(to, "emulated") || within(to, "node/board")):
+		return "what a node is made from knows nothing of how the node runs"
+	case within(from, "node/board") && (within(to, "node") && !within(to, "node/board") || within(to, "operator") ||
+		within(to, "admission") || within(to, "ingest")):
+		return "an emulated controller's board knows of its node what it is handed"
 	case within(to, "serve") && !within(from, "serve") && !within(from, "internal/command") && !within(from, "testing"):
 		return "serve is a command's wiring, which only the command line and the harness call"
 	case (within(from, "view/https") || within(from, "view/ipmi")) && within(to, "roost/platform"):
@@ -187,7 +193,7 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"internal/jsonwalk", "internal/jsonwalk", "jsonwalk_test.go", false},
 		{"machine", "internal/jsonwalk", "snapio.go", false},
 		{"controller", "internal/jsonwalk", "durable_form.go", false},
-		{"node", "internal/jsonwalk", "snapshot.go", false},
+		{"node", "internal/jsonwalk", "snapshot_form.go", false},
 		{"machine", "roost/platform/registry", "machine.go", true},
 		{"machine", "internal/rfbody", "machine.go", true},
 		{"controller", "roost/platform/registry", "errors.go", false},
@@ -201,6 +207,20 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"machine", "roost/redfish", "machine.go", true},
 		{"machine", "roost/platform", "machine.go", false},
 		{"node", "roost/format/roostdir", "node.go", true},
+		{"node/blueprint", "roost/format/roostdir", "blueprint.go", true},
+		{"node/blueprint", "view/life", "composition.go", true},
+		{"node/blueprint", "view/ipmi", "ipmi.go", false},
+		{"node/blueprint", "node/board", "blueprint.go", true},
+		{"node", "node/board", "emulated.go", false},
+		{"compare/sub", "node/board", "compare.go", true},
+		{"node/board", "emulated/forward", "forward.go", false},
+		{"node/board", "machine/vm", "inband.go", false},
+		{"node/board", "node/blueprint", "board.go", true},
+		{"node/board", "operator", "board.go", true},
+		{"node/board", "ingest/recorded", "board.go", true},
+		{"node", "view/life", "compose.go", false},
+		{"serve", "node/blueprint", "serve.go", false},
+		{"scenario", "node/blueprint", "scenario.go", true},
 		{"node", "roost/format/machinefile", "node.go", true},
 		{"ingest/replica", "roost/errobj", "replica_test.go", true},
 		{"admission", "roost/format/roostdir", "resolve.go", false},
@@ -490,8 +510,8 @@ func calls(root, path string, names []string) (found []string, err error) {
 	return found, err
 }
 
-// reads says whether file may start a read of what a start is made of: admission resolves a start, and the importer is what it
-// reads with.
+// reads says whether file may start a read of what a start is made of: admission resolves a start, the importer is what it
+// reads with, and the node tests' double imports the captures that they make.
 func reads(file string, allowed ...string) bool {
 	return slices.ContainsFunc(allowed, func(dir string) bool { return strings.HasPrefix(file, dir+"/") })
 }
@@ -502,7 +522,7 @@ func TestStartsAreResolvedNotRead(t *testing.T) {
 		names   []string
 		allowed []string
 	}{
-		{module + "/ingest/importer", importerCalls, []string{"admission", "ingest/importer"}},
+		{module + "/ingest/importer", importerCalls, []string{"admission", "ingest/importer", "node/nodetest"}},
 		{"github.com/sineferro/roost/platform", platformCalls, []string{"admission"}},
 	} {
 		found, err := calls("../../..", c.path, c.names)

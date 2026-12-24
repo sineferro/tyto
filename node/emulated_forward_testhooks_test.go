@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
+	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 )
@@ -31,7 +32,7 @@ type firmware struct {
 
 func playFirmware(t *testing.T, e *emuNode) *firmware {
 	t.Helper()
-	c := e.n.bmc.(*emulatedBMC).c
+	c := e.n.bmc.(*emulatedBMC).Emulator()
 	ln, err := net.Listen("unix", c.Addr().String())
 	testkit.Must(t, err)
 	pc, err := net.ListenUDP("udp", c.PacketAddr().(*net.UDPAddr))
@@ -81,24 +82,14 @@ func socketed(t *testing.T) (*emuNode, *qemutest.Proc) {
 	return e, f
 }
 
-// startedRun is the number of the run of the controller that the node started last.
-func (e *emuNode) startedRun() uint64 {
-	e.n.opmu.Lock()
-	defer e.n.opmu.Unlock()
-	return e.n.bmc.(*emulatedBMC).run
-}
-
 // answers has the firmware answer, as the controller tells when the service of the run it started last does.
 func (e *emuNode) answers() {
-	e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Ready, Run: e.startedRun()})
+	e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Ready, Run: e.startedRun()})
 }
 
 // heldBack is how many datagrams a latency holds back.
 func (e *emuNode) heldBack() int {
-	d := &e.n.bmc.(*emulatedBMC).fw.delayed
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.timers)
+	return e.n.bmc.(*emulatedBMC).HeldBack()
 }
 
 func (e *emuNode) dial(t *testing.T) net.Conn {
@@ -192,7 +183,7 @@ func TestEmulatedForward(t *testing.T) {
 		if got := echoed(t, open, "a"); got != "a" {
 			t.Fatalf("echo %q", got)
 		}
-		flows := e.n.bmc.(*emulatedBMC).fw.flows
+		flows := e.n.bmc.(*emulatedBMC).Flows()
 		answeredOn(t, e.dialPackets(t), "p")
 		if flows.Len() != 1 {
 			t.Fatalf("%d flows after a datagram was answered", flows.Len())
@@ -228,7 +219,7 @@ func TestEmulatedForward(t *testing.T) {
 			if e.startedRun() == ended {
 				t.Fatal("the cycle started no run of its own")
 			}
-			e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Ready, Run: ended})
+			e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Ready, Run: ended})
 			nodetest.WantRefused(t, e.n.RedfishAddr().String(), "the ended run answered")
 			e.answers()
 			if got := echoed(t, e.dial(t), "a"); got != "a" {
@@ -243,7 +234,7 @@ func TestEmulatedForward(t *testing.T) {
 		e.answers()
 		open := e.dial(t)
 		echoed(t, open, "a")
-		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost, Run: ended})
+		e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Lost, Run: ended})
 		if got := echoed(t, open, "b"); got != "b" {
 			t.Errorf("echo on the connection open at the ended run's loss %q", got)
 		}
@@ -251,7 +242,7 @@ func TestEmulatedForward(t *testing.T) {
 	t.Run("a start that finds the UDP port taken moves the forward, and the datagrams after it reach the firmware there",
 		func(t *testing.T) {
 			e, _ := socketed(t)
-			c := e.n.bmc.(*emulatedBMC).c
+			c := e.n.bmc.(*emulatedBMC).Emulator()
 			old := c.PacketAddr().String()
 			e.p.Configure(e.p.Path, qemutest.Conf{Dies: 1,
 				Die: "qemu-system-arm: -netdev user,id=n0: Could not set up host forwarding rule 'udp:" + old + "-:623'\n"})
@@ -287,8 +278,8 @@ func TestEmulatedForward(t *testing.T) {
 			testkit.Must(t, err)
 			e.clk.AwaitArms(t, 7*time.Second, 1)
 			b := e.n.bmc.(*emulatedBMC)
-			if b.fw.flows.Len() != 1 || e.heldBack() != 1 {
-				t.Fatalf("%d flows and %d datagrams held before the stop, want one of each", b.fw.flows.Len(), e.heldBack())
+			if b.Flows().Len() != 1 || e.heldBack() != 1 {
+				t.Fatalf("%d flows and %d datagrams held before the stop, want one of each", b.Flows().Len(), e.heldBack())
 			}
 			e.stop()
 			_ = c.SetReadDeadline(time.Now().Add(failsafe))
@@ -298,11 +289,11 @@ func TestEmulatedForward(t *testing.T) {
 			if l := e.n.faults.List(); l[0].Holding != 0 {
 				t.Errorf("the faults are %+v, want none held after the stop", l)
 			}
-			if b.fw.conns.Len() != 0 || b.fw.flows.Len() != 0 || e.heldBack() != 0 {
-				t.Errorf("%d connections, %d flows and %d held datagrams outlived the stop", b.fw.conns.Len(), b.fw.flows.Len(),
+			if b.Carried().Len() != 0 || b.Flows().Len() != 0 || e.heldBack() != 0 {
+				t.Errorf("%d connections, %d flows and %d held datagrams outlived the stop", b.Carried().Len(), b.Flows().Len(),
 					e.heldBack())
 			}
-			if b.fw.flows.Forward(netip.MustParseAddrPort("192.0.2.1:623"), []byte("c"), nil) {
+			if b.Flows().Forward(netip.MustParseAddrPort("192.0.2.1:623"), []byte("c"), nil) {
 				t.Error("a datagram was carried after the stop")
 			}
 		})
@@ -311,7 +302,7 @@ func TestEmulatedForward(t *testing.T) {
 		e.answers()
 		open := e.dial(t)
 		echoed(t, open, "a")
-		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost, Run: e.startedRun()})
+		e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Lost, Run: e.startedRun()})
 		nodetest.WantRefused(t, e.n.RedfishAddr().String(), "the firmware was lost")
 		_, err := open.Read(make([]byte, 1))
 		nodetest.WantReset(t, err, "the connection open at the loss")
@@ -334,14 +325,14 @@ func TestEmulatedForward(t *testing.T) {
 	t.Run("a connection past the cap is reset, and a place freed is taken again", func(t *testing.T) {
 		e, _ := forwarding(t)
 		e.answers()
-		table := e.n.bmc.(*emulatedBMC).fw.conns
+		table := e.n.bmc.(*emulatedBMC).Carried()
 		var frees []func()
 		t.Cleanup(func() {
 			for _, free := range frees {
 				free()
 			}
 		})
-		for range maxRelayed {
+		for range board.MaxRelayed {
 			a, b := net.Pipe()
 			t.Cleanup(func() { a.Close(); b.Close() })
 			done, ok := table.Add(a)
@@ -358,18 +349,21 @@ func TestEmulatedForward(t *testing.T) {
 	})
 }
 
-// unitsAt has a channel for each unit that gets a value each time a node enters that unit.
+// unitsAt has a channel for each unit that gets a value each time a node, or a relay of its board, enters that unit.
 func unitsAt(t *testing.T, units ...string) map[string]chan struct{} {
 	t.Helper()
 	got := map[string]chan struct{}{}
 	for _, u := range units {
 		got[u] = make(chan struct{}, 16)
 	}
-	faulting(t, func(_ int, unit string) {
+	enters := func(unit string) {
 		if ch, ok := got[unit]; ok {
 			ch <- struct{}{}
 		}
-	})
+	}
+	faulting(t, func(_ int, unit string) { enters(unit) })
+	board.OnRelay(enters)
+	t.Cleanup(func() { board.OnRelay(nil) })
 	return got
 }
 
@@ -420,7 +414,7 @@ func TestEmulatedConnectionFaults(t *testing.T) {
 		addFault(t, e.n, `{"kind":"hang"}`)
 		c := e.dial(t)
 		nodetest.Within(t, at["relay-held"])
-		e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Lost, Run: e.startedRun()})
+		e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Lost, Run: e.startedRun()})
 		_ = c.SetReadDeadline(time.Now().Add(failsafe))
 		_, err := c.Read(make([]byte, 1))
 		nodetest.WantReset(t, err, "the held connection")
@@ -478,16 +472,16 @@ func TestEmulatedConnectionFaults(t *testing.T) {
 		e.answers()
 		addFault(t, e.n, `{"kind":"ipmi-latency","delay":"7s"}`)
 		b := e.n.bmc.(*emulatedBMC)
-		for range maxDelayed {
-			b.fw.delayed.after(e.n.clk, time.Hour, func() {})
+		for range board.MaxDelayed {
+			b.HoldBack(time.Hour)
 		}
-		in := &datagram{from: netip.MustParseAddrPort("192.0.2.1:623"), b: []byte("a")}
-		b.packet(in)
+		in := board.Packet{From: netip.MustParseAddrPort("192.0.2.1:623"), Body: []byte("a")}
+		b.Packet(in)
 		if l := listedFaults(t, e.n); l[0].Applied != 0 {
 			t.Errorf("the faults are %+v, want none applied to a datagram there was no room for", l)
 		}
-		b.fw.delayed.stop()
-		b.packet(in)
+		b.DropHeld()
+		b.Packet(in)
 		if l := listedFaults(t, e.n); l[0].Applied != 1 || e.heldBack() != 1 {
 			t.Errorf("the faults are %+v and %d datagrams are held, want the one held once there was room", l, e.heldBack())
 		}

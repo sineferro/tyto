@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sineferro/roost/format/machinefile"
@@ -228,6 +229,22 @@ func TestResolveTo(t *testing.T) {
 					t.Errorf("to %s serves a capture other than the reference's: %v", bundle, err)
 				}
 			}
+		})
+		t.Run("one answer serves calls for several bundles at once, as the nodes of a start share it", func(t *testing.T) {
+			var wg sync.WaitGroup
+			begin := make(chan struct{})
+			for range 4 {
+				for _, bundle := range []string{"b1", "b2"} {
+					wg.Go(func() {
+						<-begin
+						if got, err := to(bundle); err != nil || got.Bundle() != bundle {
+							t.Errorf("to %s among others = %v, %v, want the tree at %s", bundle, got, err, bundle)
+						}
+					})
+				}
+			}
+			close(begin)
+			wg.Wait()
 		})
 		t.Run("a start is at the bundle it names, the tree's only one where it names none, and a replay at none",
 			func(t *testing.T) {

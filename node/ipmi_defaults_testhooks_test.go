@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
@@ -75,8 +76,8 @@ func TestIPMIDefaults(t *testing.T) {
 			t.Errorf("%s: the console is told %+v, %v", what, m, err)
 		}
 	}
-	l.chassis("down", s, 0, chassisControl, down)
-	advanced(t, r.n, "10s")
+	l.chassis("down", s, 0, chassisControl, chassisDown)
+	clockAdvanced(t, r.n, "10s")
 	silent("the host gone off")
 	if m, err := p.Type(l.ctx, "lost"); err != nil || m.Accepted != 4 || m.Status != 0 {
 		t.Errorf("typed to a host that is off: %+v, %v, want it acknowledged whole", m, err)
@@ -125,7 +126,7 @@ func TestIPMINTPPlace(t *testing.T) {
 				machines.Replace(storedMachine, "{Name: Protocols, ", "{Name: Protocols, HostName: null, "))
 			_, started := cfg.New(t, clock.NewDriven(epoch))
 			for what, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-				var u *ModelError
+				var u *blueprint.ModelError
 				if !errors.Is(err, controller.ErrNTPPlace) || !errors.As(err, &u) {
 					t.Errorf("%s: %v, want %v", what, err, controller.ErrNTPPlace)
 				}
@@ -167,9 +168,9 @@ func TestIPMINTPMerged(t *testing.T) {
 	const enabled = "/NTP/ProtocolEnabled"
 	r := modelServed(t, levelRig(t, "stored", capturedNTP("true")))
 	l := lanOf(t, r)
-	was := r.fetch(t, "GET", storedProtocols)
+	was := r.Fetch(t, "GET", storedProtocols)
 	wantPatched(t, r, storedProtocols, `{"NTP":{}}`)
-	now := r.fetch(t, "GET", storedProtocols)
+	now := r.Fetch(t, "GET", storedProtocols)
 	old, _ := wire.Get(was.Headers, "ETag")
 	if tag, ok := wire.Get(now.Headers, "ETag"); string(now.Body) != string(was.Body) || !ok || tag != old {
 		t.Errorf("after it the resource is %s under %s, want it as captured", now.Body, tag)
@@ -202,7 +203,7 @@ func TestIPMIClockRefusalNamed(t *testing.T) {
 		"  ipmi: {oem: {from: manual, value: [{netFn: 0x32, command: 1, level: operator, "+
 			"write: {at: \"/redfish/v1/Managers/1#/DateTime\", text: 20}}]}}\n"+
 			"  writes:\n    annotated: {value: true, from: manual}\n")))
-	got := r.fetch(t, "PATCH", theManager, `{"DateTimeLocalOffset":"+01:00","DateTime":"2031-01-01T00:00:00Z"}`)
+	got := r.Fetch(t, "PATCH", theManager, `{"DateTimeLocalOffset":"+01:00","DateTime":"2031-01-01T00:00:00Z"}`)
 	var body map[string]json.RawMessage
 	testkit.Must(t, json.Unmarshal(got.Body, &body))
 	if len(body) != 1 || body["DateTime@Message.ExtendedInfo"] == nil {
@@ -222,7 +223,7 @@ func TestIPMIClockUnderNTP(t *testing.T) {
 	s := l.operates()
 	patch := func(what, body string, want int) string {
 		t.Helper()
-		got := r.fetch(t, "PATCH", theManager, body)
+		got := r.Fetch(t, "PATCH", theManager, body)
 		if got.Status != want {
 			t.Errorf("%s, a PATCH of the clock = %d %s, want %d", what, got.Status, got.Body, want)
 		}
@@ -239,7 +240,7 @@ func TestIPMIClockUnderNTP(t *testing.T) {
 	}
 	sets("at first")
 	setsNTP(t, r, "true")
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	for _, pinned := range []bool{false, true} {
 		if pinned {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/pins/set", pin+`,"value":false}`)
@@ -265,7 +266,7 @@ func TestIPMIClockUnderNTP(t *testing.T) {
 
 func setsNTP(t *testing.T, r *replay, on string) {
 	t.Helper()
-	if got := r.fetch(t, "PATCH", storedProtocols, `{"NTP":{"ProtocolEnabled":`+on+`}}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", storedProtocols, `{"NTP":{"ProtocolEnabled":`+on+`}}`); got.Status/100 != 2 {
 		t.Fatalf("NTP set to %s = %d %s", on, got.Status, got.Body)
 	}
 }
@@ -292,16 +293,16 @@ func TestIPMINTPSynchronises(t *testing.T) {
 	const event = "20000412406f01ffff"
 	l.setsTime("an hour behind", s, 0, epoch.Add(-time.Hour))
 	l.adds("a record", s, 0, "eeee02aaaaaaaa"+event)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	l.showsTime("set", r, -time.Hour)
-	records := []string{dated(1, epoch.Add(-time.Hour), event)}
+	records := []string{datedRecord(1, epoch.Add(-time.Hour), event)}
 	for n, on := range []string{"true", "true", "false"} { // the second changes nothing
 		setsNTP(t, r, on)
 		l.showsTime("NTP set to "+on, r, 0)
 		l.adds("a record", s, 0, "eeee02aaaaaaaa"+event)
-		records = append(records, dated(uint16(n+2), epoch.Add(time.Duration(n+1)*10*time.Second), event))
+		records = append(records, datedRecord(uint16(n+2), epoch.Add(time.Duration(n+1)*10*time.Second), event))
 		l.wantRecords("NTP set to "+on, s, records...)
-		advanced(t, r.n, "10s")
+		clockAdvanced(t, r.n, "10s")
 		l.showsTime("10 s on", r, 0)
 	}
 }
@@ -323,7 +324,7 @@ func TestIPMINTPComesOn(t *testing.T) {
 	reset := func(act string) {
 		t.Helper()
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/"+act, `{"controller":"bmc"}`)
-		booted(t, r.n)
+		bmcBooted(t, r.n)
 	}
 	reset("reset")
 	l.showsTime("after a reset", r, -time.Hour)

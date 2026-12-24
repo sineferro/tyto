@@ -506,12 +506,12 @@ type shutRelay struct {
 
 func (s *shutRelay) Open(machine.Instant) bool { return s.open }
 
-func (s *shutRelay) Relay(context.Context, *controller.Request, machine.Instant) controller.Answer {
+func (s *shutRelay) Relay(context.Context, *controller.Request, controller.View) controller.Answer {
 	s.asked++
 	return controller.Answer{Status: 200}
 }
 
-func (s *shutRelay) Failure(string, int, machine.Instant) controller.Answer {
+func (s *shutRelay) Failure(string, int, controller.View) controller.Answer {
 	return controller.Answer{Status: 598}
 }
 

@@ -84,7 +84,7 @@ func TestClockDates(t *testing.T) {
 			{"PUT", theManager, []string{"{}"}, 405}, {"PATCH", theManager, []string{`{"Absent":1}`}, 400},
 			{"PATCH", theManager, []string{`{"ServiceIdentification":"row"}`}, 204},
 		} {
-			got := r.fetch(t, c.method, c.path, c.body...)
+			got := r.Fetch(t, c.method, c.path, c.body...)
 			if got.Status != c.status {
 				t.Errorf("%s %s = %d %s, want %d", c.method, c.path, got.Status, got.Body, c.status)
 			}
@@ -94,7 +94,7 @@ func TestClockDates(t *testing.T) {
 	dates("at first", epoch)
 	l.ahead(r, -time.Hour)
 	dates("an hour behind", epoch.Add(-time.Hour))
-	set := r.fetch(t, "PATCH", theManager, `{"DateTime":"2031-01-01T00:00:00Z"}`)
+	set := r.Fetch(t, "PATCH", theManager, `{"DateTime":"2031-01-01T00:00:00Z"}`)
 	wantDate(t, "the answer to the PATCH that sets the clock", set, time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
 }
 
@@ -107,17 +107,17 @@ func TestClockLogService(t *testing.T) {
 	shows := func(what string, want time.Time) {
 		t.Helper()
 		wantShown(t, what, r, eventLog, "/DateTime", want.In(time.FixedZone("", 7200)).Format(offsetForm))
-		tag, _ := wire.Get(r.fetch(t, "GET", eventLog).Headers, "ETag")
+		tag, _ := wire.Get(r.Fetch(t, "GET", eventLog).Headers, "ETag")
 		if tags = append(tags, tag); tag == "" || tag != tags[0] {
 			t.Errorf("%s the service is under the tag %q, want %q", what, tag, tags[0])
 		}
 	}
 	shows("at first", epoch)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	shows("10 s on", epoch.Add(10*time.Second))
 	l.ahead(r, time.Hour)
 	shows("set an hour ahead", epoch.Add(time.Hour+10*time.Second))
-	if got := r.fetch(t, "PATCH", eventLog, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 405 {
+	if got := r.Fetch(t, "PATCH", eventLog, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 405 {
 		t.Errorf("a PATCH of the service = %d %s", got.Status, got.Body)
 	}
 	if strings.Contains(snapshotOf(t, r.n), "/DateTime") {
@@ -137,7 +137,7 @@ func TestClockLogServiceStored(t *testing.T) {
 		machines.Replace(countedSet, "resources: ["+theManager+"]", "resources: ["+theManager+", "+eventLog+"]"))
 	l.ahead(r, time.Hour)
 	wantShown(t, "set", r, eventLog, "/DateTime", "2026-01-01T02:00:00+02:00")
-	if got := r.fetch(t, "PATCH", eventLog, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 {
+	if got := r.Fetch(t, "PATCH", eventLog, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 {
 		t.Errorf("a PATCH of the service = %d %s", got.Status, got.Body)
 	}
 	wantShown(t, "written", r, eventLog, "/DateTime", "2030-01-01T00:00:00Z")
@@ -151,20 +151,20 @@ func TestClockReports(t *testing.T) {
 	t.Parallel()
 	r, l := clocked(t)
 	last := time.Date(2026, 3, 4, 5, 6, 10, 0, time.UTC)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	l.ahead(r, time.Hour) // nothing has read the report, so that the set itself has it refreshed
 	wantStamp(t, "set", r, last)
-	advanced(t, r.n, "2s")
+	clockAdvanced(t, r.n, "2s")
 	wantStamp(t, "before it is due", r, last)
 	value := servedLiteral(t, r, countersAt, "/MetricValues/0/MetricValue")
-	advanced(t, r.n, "1s")
+	clockAdvanced(t, r.n, "1s")
 	wantStamp(t, "due", r, last.Add(time.Hour+10*time.Second))
 	if got := servedLiteral(t, r, countersAt, "/MetricValues/0/MetricValue"); got == value {
 		t.Errorf("due, the entry's value is %s still", got)
 	}
 	l.ahead(r, -48*time.Hour)
 	wantStamp(t, "set back", r, last.Add(time.Hour+10*time.Second))
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	wantStamp(t, "refreshed after that", r, last.Add(20*time.Second-48*time.Hour))
 }
 
@@ -181,8 +181,8 @@ func TestClockBootProgressForm(t *testing.T) {
 			t.Parallel()
 			r, _ := clocked(t, machines.Replace(countedMachine, "2025-12-01T07:00:00Z", captured))
 			wantShown(t, "as captured", r, theSystem, "/BootProgress/LastStateTime", captured)
-			powered(t, r, "ForceOff")
-			advanced(t, r.n, "10s")
+			resetAs(t, r, "ForceOff")
+			clockAdvanced(t, r.n, "10s")
 			got := servedLiteral(t, r, theSystem, "/BootProgress/LastStateTime")
 			at, err := time.Parse(`"`+layout+`"`, got)
 			testkit.Must(t, err)
@@ -201,8 +201,8 @@ func TestClockBootProgressForm(t *testing.T) {
 func TestClockBootProgress(t *testing.T) {
 	t.Parallel()
 	r, l := clocked(t)
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "10s")
 	at, err := time.Parse(`"`+time.RFC3339+`"`, servedLiteral(t, r, theSystem, "/BootProgress/LastStateTime"))
 	testkit.Must(t, err)
 	if at.Before(epoch) || at.After(r.n.clk.Now()) {
@@ -214,9 +214,9 @@ func TestClockBootProgress(t *testing.T) {
 	wantReached(t, "set again", r, at)
 	snap := snapshotOf(t, r.n)
 
-	advanced(t, r.n, "10s")
-	powered(t, r, "On")
-	advanced(t, r.n, "10m")
+	clockAdvanced(t, r.n, "10s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "10m")
 	booted, err := time.Parse(`"`+time.RFC3339+`"`, servedLiteral(t, r, theSystem, "/BootProgress/LastStateTime"))
 	testkit.Must(t, err)
 	if now := r.n.clk.Now().Add(2 * time.Hour); booted.After(now) || now.Sub(booted) > 10*time.Minute {
@@ -232,11 +232,11 @@ func TestClockBootProgress(t *testing.T) {
 func TestClockBootProgressFraction(t *testing.T) {
 	t.Parallel()
 	r, l := clocked(t)
-	advanced(t, r.n, "600ms")
+	clockAdvanced(t, r.n, "600ms")
 	l.ahead(r, time.Hour) // in whole seconds, so that it is 3599.4 s ahead
-	advanced(t, r.n, "200ms")
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, powerDown.String())
+	clockAdvanced(t, r.n, "200ms")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, powerDown.String())
 	reached := epoch.Add(time.Hour + powerDown)
 	wantReached(t, "set", r, reached)
 	l.ahead(r, 2*time.Hour)
@@ -280,11 +280,11 @@ func TestClockTasks(t *testing.T) {
 					"    collection: {type: LogEntryCollection, name: Entries, members: []}\n"))
 			l := lanOf(t, r)
 			l.ahead(r, time.Hour)
-			req := r.request("POST", "/redfish/v1/UpdateService/update", r.extra)
+			req := r.Request("POST", "/redfish/v1/UpdateService/update", r.Extra)
 			req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 				wire.Header{Name: "Content-Length", Value: strconv.Itoa(len(c.image))})
 			req.Body = strings.NewReader(c.image)
-			got := r.send(t, req)
+			got := r.Send(t, req)
 			wantDate(t, "the answer", got, epoch.Add(time.Hour))
 			type made struct {
 				TaskState          string
@@ -300,7 +300,7 @@ func TestClockTasks(t *testing.T) {
 				t.Errorf("the update = %d, its Task %+v, want %+v", got.Status, task, want)
 			}
 			if strings.Contains(c.phases, "lock:") {
-				busy := r.fetch(t, "PATCH", theManager, "{}")
+				busy := r.Fetch(t, "PATCH", theManager, "{}")
 				if busy.Status != 409 {
 					t.Errorf("a write during the update = %d %s", busy.Status, busy.Body)
 				}
@@ -310,10 +310,10 @@ func TestClockTasks(t *testing.T) {
 			l.ahead(r, -time.Hour)
 			at, _ := wire.Get(got.Headers, "Location")
 			if c.running != "" {
-				advanced(t, r.n, c.ends.String())
+				clockAdvanced(t, r.n, c.ends.String())
 				want.TaskState, want.EndTime = c.running, epoch.Add(c.ends-time.Hour)
 			}
-			read := r.fetch(t, "GET", at)
+			read := r.Fetch(t, "GET", at)
 			task = made{}
 			testkit.Must(t, json.Unmarshal(read.Body, &task))
 			if task != want {
@@ -343,13 +343,13 @@ func TestClockMeasuresNothing(t *testing.T) {
 			t.Parallel()
 			r, l := clocked(t)
 			none := *r
-			none.account.UserName = ""
-			login := none.fetch(t, "POST", sessionsAt,
+			none.Account.UserName = ""
+			login := none.Fetch(t, "POST", sessionsAt,
 				`{"UserName":"`+replayAccount.UserName+`","Password":"`+replayAccount.Password+`"}`)
 			token, _ := wire.Get(login.Headers, "X-Auth-Token")
 			s := l.operates()
 			l.setsTime("the clock", s, 0, r.n.clk.Now().Add(by))
-			if got := tokened(t, r.n, token); got != 200 {
+			if got := tokenStatus(t, r.n, token); got != 200 {
 				t.Errorf("a read in the session of before = %d", got)
 			}
 			l.time(s)
@@ -363,7 +363,7 @@ func TestClockMeasuresNothing(t *testing.T) {
 			if !r.n.current().Down() {
 				t.Error("a second before its boot ends the controller is up")
 			}
-			wantDate(t, "its not-ready answer", r.fetch(t, "PATCH", theManager, `{"ServiceIdentification":"a"}`),
+			wantDate(t, "its not-ready answer", r.Fetch(t, "PATCH", theManager, `{"ServiceIdentification":"a"}`),
 				r.n.clk.Now().Add(by))
 			testkit.Must(t, r.n.clk.Advance(time.Second))
 			if r.n.current().Down() {
@@ -378,12 +378,12 @@ func TestClockMeasuresNothing(t *testing.T) {
 func TestClockRestored(t *testing.T) {
 	t.Parallel()
 	r, l := clocked(t)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	if snap := snapshotOf(t, r.n); strings.Contains(snap, `"shown"`) || strings.Contains(snap, `"dated"`) {
 		t.Errorf("with the clock never set the snapshot has stamps of it: %s", snap)
 	}
 	l.ahead(r, time.Hour)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	stamp := time.Date(2026, 3, 4, 6, 6, 20, 0, time.UTC)
 	wantStamp(t, "refreshed", r, stamp)
 	snap := snapshotOf(t, r.n)
@@ -403,13 +403,13 @@ func TestClockRestored(t *testing.T) {
 
 	clk := clock.NewDriven(epoch.Add(-24 * time.Hour))
 	cfg := levelRig(t, "counted", ticking...)
-	early := &replay{n: servingOn(t, cfg, clk), clk: clk, store: cfg.Capture, account: replayAccount}
-	early.client = wireClient(t, early.n.RedfishAddr().String())
+	early := &replay{Replay: nodetest.Replay{Account: replayAccount}, n: servingOn(t, cfg, clk), clk: clk, store: cfg.Capture}
+	early.Client = wireClient(t, early.n.RedfishAddr().String())
 	adminWant(t, early.n, 204, "POST", "/admin/v1/restore", snap)
 	wantStamp(t, "on an earlier node", early, stamp)
 	lanOf(t, early).ahead(early, 3*time.Hour)
 	wantStamp(t, "on an earlier node, set", early, stamp)
-	advanced(t, early.n, "10s")
+	clockAdvanced(t, early.n, "10s")
 	wantStamp(t, "on an earlier node, refreshed", early, time.Date(2026, 3, 3, 8, 6, 10, 0, time.UTC))
 }
 
@@ -417,25 +417,25 @@ func TestClockRestored(t *testing.T) {
 func TestClockStaleDates(t *testing.T) {
 	t.Parallel()
 	r, l := clocked(t, machines.Replace(countedSet, "\nipmi:\n", "\n  surface-life: {redfish: {restart: 30s}}\nipmi:\n"))
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "10s")
 	l.ahead(r, time.Hour)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	before := map[string]string{}
 	for path, pointer := range map[string]string{eventLog: "/DateTime", theSystem: "/BootProgress/LastStateTime",
 		countersAt: "/MetricValues/0/Timestamp", theManager: "/DateTime"} {
 		before[path+"#"+pointer] = servedLiteral(t, r, path, pointer)
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"stale"}`)
-	powered(t, r, "On")
-	advanced(t, r.n, "10s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "10s")
 	l.ahead(r, 5*time.Hour)
 	for at, want := range before {
 		path, pointer, _ := strings.Cut(at, "#")
 		if got := servedLiteral(t, r, path, pointer); got != want {
 			t.Errorf("stale, %s shows %s, want %s", at, got, want)
 		}
-		wantDate(t, "stale, "+path, r.fetch(t, "GET", path), r.n.clk.Now().Add(5*time.Hour))
+		wantDate(t, "stale, "+path, r.Fetch(t, "GET", path), r.n.clk.Now().Add(5*time.Hour))
 	}
 }
 
@@ -496,19 +496,19 @@ func TestClockOfEachController(t *testing.T) {
 		shown := want.clock.In(time.FixedZone("", 7200)).Format(offsetForm)
 		wantShown(t, "the BMC's clock set", r, path, "/DateTime", shown)
 		wantShown(t, "the BMC's clock set", r, path+"/Entries/1", "/Created", shown)
-		wantDate(t, path, r.fetch(t, "GET", path), want.date)
-		wantDate(t, "a miss below "+path, r.fetch(t, "GET", path+"/Absent"), want.date)
+		wantDate(t, path, r.Fetch(t, "GET", path), want.date)
+		wantDate(t, "a miss below "+path, r.Fetch(t, "GET", path+"/Absent"), want.date)
 	}
 
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, powerDown.String())
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, powerDown.String())
 	same := func() {
 		t.Helper()
 		for path, held := range map[string][]string{"/redfish/v1/Managers/1?$expand=.": {own, notes},
 			"/redfish/v1/Systems?$expand=.": {farSystem}} {
-			whole := r.fetch(t, "GET", path)
+			whole := r.Fetch(t, "GET", path)
 			for _, at := range held {
-				if one := string(r.fetch(t, "GET", at).Body); !strings.Contains(string(whole.Body), strings.TrimSpace(one)) {
+				if one := string(r.Fetch(t, "GET", at).Body); !strings.Contains(string(whole.Body), strings.TrimSpace(one)) {
 					t.Errorf("%s = %d %s, which does not hold %s as that is read, %s", path, whole.Status, whole.Body, at, one)
 				}
 			}
@@ -516,7 +516,7 @@ func TestClockOfEachController(t *testing.T) {
 	}
 	same()
 	adminWant(t, r.n, 204, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"stale"}`)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	same()
 	wantShown(t, "stale", r, farSystem, "/BootProgress/LastStateTime", epoch.Add(powerDown).UTC().Format(time.RFC3339))
 }
@@ -546,7 +546,7 @@ func TestClockOneReading(t *testing.T) {
 		testkit.Must(t, <-done)
 	}()
 	for range 300 {
-		got := r.fetch(t, "GET", theManager)
+		got := r.Fetch(t, "GET", theManager)
 		var body struct{ DateTime time.Time }
 		testkit.Must(t, json.Unmarshal(got.Body, &body))
 		if date, _ := wire.Get(got.Headers, "Date"); date != body.DateTime.UTC().Format(http.TimeFormat) {

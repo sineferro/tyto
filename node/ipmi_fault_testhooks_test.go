@@ -19,7 +19,7 @@ import (
 // What waits is lost at once as the process that held it ends, with no datagram to tell of that, and at the end of its wait
 // where its surface is stuck then.
 func TestIPMIDelayedLost(t *testing.T) {
-	cfg := levelRig(t, "surface", append(switched("true"), ipmiLifed)...)
+	cfg := levelRig(t, "surface", append(ipmiSwitchable("true"), ipmiWithLife)...)
 	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
 	const delay = `{"kind":"ipmi-latency","netFn":6,"command":59,"delay":"3s"}`
 	for what, c := range map[string]struct {
@@ -28,7 +28,7 @@ func TestIPMIDelayedLost(t *testing.T) {
 	}{
 		"a surface stuck": {func(t *testing.T, r *replay) {
 			ipmiSet(t, r.n, "stuck", 204)
-			advanced(t, r.n, "3s")
+			clockAdvanced(t, r.n, "3s")
 		}, 3 * time.Second},
 		"a surface that crashes":  {func(t *testing.T, r *replay) { ipmiSet(t, r.n, "crashed", 204) }, 0},
 		"a surface that restarts": {func(t *testing.T, r *replay) { ipmiSet(t, r.n, "restarting", 204) }, 0},
@@ -36,7 +36,7 @@ func TestIPMIDelayedLost(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 		}, 0},
 		"a controller whose IPMI is turned off, once a datagram comes": {func(t *testing.T, r *replay) {
-			got := r.fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":false}}`)
+			got := r.Fetch(t, "PATCH", protocolsPath, `{"IPMI":{"ProtocolEnabled":false}}`)
 			if got.Status/100 != 2 {
 				t.Fatalf("turning IPMI off = %d", got.Status)
 			}
@@ -49,7 +49,7 @@ func TestIPMIDelayedLost(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			r := modelServed(t, cfg)
 			l, p := lanOf(t, r), patientOf(t, r)
-			armed(t, r.n, delay)
+			faultArmed(t, r.n, delay)
 			done := p.asks(l, sessionLevel, 4)
 			dropped := make(chan struct{}, 8)
 			faulting(t, func(_ int, unit string) {
@@ -75,7 +75,7 @@ func TestIPMIDueFirst(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface"))
 	l, p := lanOf(t, r), patientOf(t, r)
 	s := l.in(replayAccount)
-	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":59,"delay":"3s"}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":59,"delay":"3s"}`)
 	late := p.asks(l, sessionLevel, 4)
 	taken, free := make(chan struct{}, 1), make(chan struct{})
 	var first atomic.Bool
@@ -90,7 +90,7 @@ func TestIPMIDueFirst(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := s.Command(l.ctx, 6, sessionInfo, 0); done <- err }()
 	nodetest.Within(t, taken)
-	advanced(t, r.n, "3s")
+	clockAdvanced(t, r.n, "3s")
 	release()
 	testkit.Must(t, errors.Join(nodetest.Within(t, late), nodetest.Within(t, done)))
 	if rows := r.n.ipmiLog(); len(rows) != 2 || rows[0].Command != sessionLevel {

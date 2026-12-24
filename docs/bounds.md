@@ -37,7 +37,8 @@ before it reads the next, so its peak is one capture's, not the roost's.
 
 A node that serves IPMI over LAN reads one datagram at a time, of at most 1024 bytes (`ipmi.MaxDatagram` of `view/ipmi`),
 and drops a longer one. Those that come faster than it answers wait in the socket's buffer, and the kernel drops what does
-not fit. At most 256 wait for an `ipmi-latency` fault (`node.maxDelayed`), and one more is dropped.
+not fit. At most 256 wait for an `ipmi-latency` fault (`node.maxDelayed`, and `maxDelayed` of `node/board` for a node whose
+BMC is emulated), and one more is dropped.
 
 The protocol faults armed on a node are at most 64, over every surface (`fault.MaxFaults` of `view/fault`).
 
@@ -105,14 +106,12 @@ changes of one body (`compare.maxChanges`), the rest as the class `more`, and li
 A surface that goes stale keeps one copy, until it catches up or ends: the views the machine already holds of the
 controllers it answers for, which cost the state they hold and no more, a sample of each metric report entry, and what
 each controller shows of its own, which is no more than the controller itself may hold of it: its settings, the entries
-its logs appended, its Tasks, its subscriptions and the boot store it holds aside. A request keeps nothing of it. The
+its logs appended, its Tasks, its subscriptions and what it holds for IPMI: the users, of whom there are 16 at most, the
+channel's access, the marks of the chassis, the boot options and the LAN configuration, and the readings of the sensors. A request keeps nothing of it. The
 samples are at most 16384, each of at most 4 KiB of text (`node.maxSamples`, `node.maxSampleText`); an entry past either
 shows the value its key held in the copy, with the stamp it was captured with. Setting a stale surface stale again keeps
 its copy, so it never holds two. The rows that status lists for it are at most 256 for each controller behind it
-(`belief.maxDiffers`), and `unlisted` counts the rest. One of IPMI keeps the users, of whom there are 16 at most, the
-channel's access, the firmware revision, the state of the chassis, the boot options, the readings of the sensors, the 16
-parameters of the LAN configuration that are not its family's, of at most 18 bytes each, and the entries that the event log
-appended.
+(`belief.maxDiffers`), and `unlisted` counts the rest. IPMI and Redfish go stale apart, each with a copy of its own.
 
 ## Snapshots and restores
 
@@ -128,7 +127,7 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - Network cables pulled out, per computer: 64 (`machine.maxCables`).
 - The event history: 262144 events and 16 MiB (`machine.maxHistEvents`, `machine.maxHistBytes`).
 - The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
-- The controllers' durable state beside the machine's snapshot: 16 MiB (`operator.MaxDurable`), checked entry by entry.
+- The controllers' durable state beside the machine's snapshot: 16 MiB (`node.maxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
 
 A restore is whole or changes nothing.
@@ -216,6 +215,11 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   - 10 s to read a request's head;
   - 1 min to read the whole request, a restore's body included;
   - 30 s for an idle connection.
+
+What an advance costs grows with the signals that move, since the machine samples them at every second of the node's clock. An
+hour over 2000 signals, nearly all of them noise, takes about 0.85 s, some 0.24 ms a tick, so an advance of 24 h takes about
+20 s; the sensors that IPMI reads from them come on top. That is `BenchmarkAdvanceLong` of the `machine` package on a desktop
+processor of 2025, which was busy with other work.
 
 ## Firmware updates
 

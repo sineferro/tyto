@@ -23,17 +23,6 @@ func adminRead[T any](t *testing.T, n *Node, path string) T {
 	return out
 }
 
-func machineHolds(t *testing.T, n *Node) (operator.MachineState, map[string]string) {
-	t.Helper()
-	s, held := adminRead[operator.MachineState](t, n, "machine"), map[string]string{}
-	for _, v := range s.State {
-		if v.Value != nil {
-			held[v.Key] = *v.Value
-		}
-	}
-	return s, held
-}
-
 func TestMachineReads(t *testing.T) {
 	t.Parallel()
 	t.Run("the state read, with the changes since taken over it, is the state read again", func(t *testing.T) {

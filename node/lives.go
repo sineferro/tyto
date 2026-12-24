@@ -69,7 +69,7 @@ func (n *Node) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer n.closeHost() // after the machine has stopped, and with no lock held
-	defer n.bmc.close()
+	defer n.bmc.Close()
 	defer n.closeHMC()
 	if n.model != nil {
 		defer n.stop()
@@ -80,9 +80,9 @@ func (n *Node) Serve(ctx context.Context) error {
 	n.gates = gates
 	n.mu.Unlock()
 	n.opmu.Lock()
-	n.bmc.begin()
+	n.bmc.Begin()
 	if n.behind != nil {
-		n.behind.begin()
+		n.behind.Begin()
 	}
 	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
@@ -298,7 +298,7 @@ func (n *Node) relive() (err error) {
 			kept[id] = h.kept
 		}
 	}
-	l, _, _, err := n.compose(n.res, n.tree, n.model, number)
+	l, _, err := n.compose(n.res, n.tree, n.model, number)
 	if err != nil {
 		return errors.Join(errRestart, err)
 	}

@@ -13,20 +13,17 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-)
-
-const (
-	capturedDate = `DateTime: "2026-01-01T02:00:00+02:00"`
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // tagged is what the manager's resource answers method under a conditional header, and the entity tag that it has.
 func tagged(t *testing.T, r *replay, method, name, value string, body ...string) (int, string) {
 	t.Helper()
-	extra := slices.Clone(r.extra)
+	extra := slices.Clone(r.Extra)
 	if name != "" {
 		extra = append(extra, wire.Header{Name: name, Value: value})
 	}
-	got := r.send(t, r.request(method, theManager, extra, body...))
+	got := r.Send(t, r.Request(method, theManager, extra, body...))
 	tag, _ := wire.Get(got.Headers, "ETag")
 	return got.Status, tag
 }
@@ -45,7 +42,7 @@ func TestClockETag(t *testing.T) {
 		t.Helper()
 		for _, name := range []string{"", "If-None-Match"} {
 			before := managerTime(t, r)
-			advanced(t, r.n, "2s")
+			clockAdvanced(t, r.n, "2s")
 			status, tag := tagged(t, r, "GET", name, want)
 			if status != 200 || tag != want || managerTime(t, r) == before {
 				t.Errorf("%s, 2 s on, GET %s answers %d under %s, want %s", what, name, status, tag, want)
@@ -95,8 +92,8 @@ func TestClockPinned(t *testing.T) {
 	_, before := tagged(t, r, "GET", "", "")
 	const pin = `{"controller":"bmc","path":"` + theManager + `","pointer":"/DateTime"`
 	adminWant(t, r.n, 204, "POST", "/admin/v1/pins/set", pin+`,"value":"2040-01-01T00:00:00Z"}`)
-	advanced(t, r.n, "10s")
-	pulls(t, r)
+	clockAdvanced(t, r.n, "10s")
+	cardPulled(t, r)
 	if got := managerTime(t, r); got != "2040-01-01T00:00:00Z" {
 		t.Errorf("pinned, the manager shows %s", got)
 	}
@@ -106,8 +103,8 @@ func TestClockPinned(t *testing.T) {
 	if got := l.time(s); !got.Equal(epoch.Add(10 * time.Second)) {
 		t.Errorf("pinned, the time over IPMI is %v", got)
 	}
-	l.wantRecords("pinned", s, capturedRecord, dated(5, epoch.Add(10*time.Second), cardOutRecord))
-	if got := r.fetch(t, "PATCH", theManager, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 {
+	l.wantRecords("pinned", s, capturedRecord, datedRecord(5, epoch.Add(10*time.Second), cardOutRecord))
+	if got := r.Fetch(t, "PATCH", theManager, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 {
 		t.Errorf("a PATCH under the pin = %d %s", got.Status, got.Body)
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/pins/clear", pin+"}")
@@ -132,7 +129,7 @@ func TestClockOverStored(t *testing.T) {
 					t.Helper()
 					adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"`+bundle+`"}`)
 				}
-				if got := r.fetch(t, "PATCH", theManager, `{"DateTime":"`+stored+`"}`); got.Status != 204 {
+				if got := r.Fetch(t, "PATCH", theManager, `{"DateTime":"`+stored+`"}`); got.Status != 204 {
 					t.Fatalf("a PATCH at a level that shows no clock = %d %s", got.Status, got.Body)
 				}
 				snap := snapshotOf(t, r.n)
@@ -172,14 +169,13 @@ func TestClockOutOfRange(t *testing.T) {
 			t.Parallel()
 			cfg, clk := levelRig(t, "counted"), clock.NewDriven(c.at)
 			n := servingOn(t, cfg, clk)
-			r := &replay{n: n, clk: clk, store: cfg.Capture, client: wireClient(t, n.RedfishAddr().String()),
-				account: replayAccount}
+			r := &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk, store: cfg.Capture}
 			l := lanOf(t, r)
 			s := l.operates()
 			if got := l.time(s); got.Unix() != c.says {
 				t.Errorf("the time is %v, want %v", got, time.Unix(c.says, 0).UTC())
 			}
-			pulls(t, r)
+			cardPulled(t, r)
 			if got := shownEntries(t, r); !got[len(got)-1].Created.Equal(c.at) {
 				t.Errorf("an entry is dated %v, want %v", got[len(got)-1].Created, c.at)
 			}
@@ -194,9 +190,9 @@ func TestClockOutOfRange(t *testing.T) {
 			if got := l.time(s); !got.Equal(epoch) {
 				t.Errorf("set, the time is %v, want %v", got, epoch)
 			}
-			l.wantRecords("set", s, capturedRecord, dated(5, time.Unix(c.says, 0), cardOutRecord),
-				dated(6, epoch, "20000412406f01ffff"))
-			if got := r.fetch(t, "PATCH", theManager, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 ||
+			l.wantRecords("set", s, capturedRecord, datedRecord(5, time.Unix(c.says, 0), cardOutRecord),
+				datedRecord(6, epoch, "20000412406f01ffff"))
+			if got := r.Fetch(t, "PATCH", theManager, `{"DateTime":"2030-01-01T00:00:00Z"}`); got.Status != 204 ||
 				l.time(s).Year() != 2030 {
 				t.Errorf("a PATCH of the clock = %d %s, and the time is %v", got.Status, got.Body, l.time(s))
 			}

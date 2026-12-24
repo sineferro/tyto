@@ -127,7 +127,7 @@ func (s *Sim) Save() Durable {
 	}
 	var flags AsideBoot
 	if s.BootFlags() {
-		flags = s.flagWords(s.m.View())
+		flags = s.flagWords(Live(s.m.View()))
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()

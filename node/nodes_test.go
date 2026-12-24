@@ -53,7 +53,7 @@ func TestPairReplay(t *testing.T) {
 	r := replayMachine(t, m, fixtures.CrawlDir)
 	marks := marksOf(m.Families(t), r.store)
 	for id, p := range map[answerer.ID]string{nearID: nearPath, farID: farPath} {
-		got := r.fetch(t, "GET", p)
+		got := r.Fetch(t, "GET", p)
 		if got.Status != 200 {
 			t.Errorf("GET %s = %d, want 200", p, got.Status)
 		}

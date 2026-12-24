@@ -59,7 +59,7 @@ func expects(t *testing.T, r *replay, image string, sets string) {
 // realise resets the host and then the BMC, which makes active every image staged for either.
 func realise(t *testing.T, r *replay) {
 	t.Helper()
-	if got := r.fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 		t.Fatalf("ForceRestart = %d %.200s", got.Status, got.Body)
 	}
 	r.clk.Advance(10 * time.Minute)
@@ -151,7 +151,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			r.clk.Advance(10 * time.Minute)
-			if got := r.fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceRestart = %d %.200s", got.Status, got.Body)
 			}
 			r.clk.Advance(10 * time.Minute) // the BIOS lands, and the node would move to b2

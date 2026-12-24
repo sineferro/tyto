@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -30,12 +29,10 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/local"
 )
 
@@ -180,14 +177,6 @@ type logRow struct {
 
 func manual[T any](v T) profile.Value[T] { return nodetest.Manual(v) }
 
-// editedCfg is capturedCfg modelled on a copy of m's platform tree that edit has changed, at bundle.
-func editedCfg(t *testing.T, m *machines.M, bundle string, edit func(tree string)) rig {
-	t.Helper()
-	cfg := capturedCfg(t, m)
-	cfg.roost, cfg.Platform, cfg.Bundle = m.EditedRoost(t, edit), m.Machine.Platform, bundle
-	return cfg
-}
-
 // dupText is a body that is JSON to a tolerant reader and no JSON to a strict one, which a BMC served.
 const dupText = `{"@odata.type":"#Thing.v1_0_0.Thing","Name":"first","Name":"second","Note":"kept as captured"}`
 
@@ -204,19 +193,9 @@ func servedOf(t *testing.T, res *admission.Resolved, replicas int) []*replay {
 	var out []*replay
 	for _, n := range nodes {
 		nodetest.Serving(t, n)
-		out = append(out, &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount})
+		out = append(out, &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n})
 	}
 	return out
-}
-
-// captured defects, by the row of run validity that names each.
-func rowsOf(r *replay) (rows []string) {
-	for _, s := range r.n.Validity().Source {
-		if s.Name == "captured defect" {
-			rows = append(rows, s.Controller+": "+s.Value.(string)+" from "+s.From)
-		}
-	}
-	return rows
 }
 
 func failureAt(t *testing.T, s *importer.Store, p string) importer.Resource {
@@ -233,33 +212,18 @@ func failureAt(t *testing.T, s *importer.Store, p string) importer.Resource {
 // sessionsWork fails unless a session create and its delete, writes both, still work on r.
 func sessionsWork(t *testing.T, r *replay) {
 	t.Helper()
-	login, _ := json.Marshal(map[string]string{"UserName": r.account.UserName, "Password": r.account.Password})
-	created := r.fetch(t, "POST", "/redfish/v1/SessionService/Sessions", string(login))
+	login, _ := json.Marshal(map[string]string{"UserName": r.Account.UserName, "Password": r.Account.Password})
+	created := r.Fetch(t, "POST", "/redfish/v1/SessionService/Sessions", string(login))
 	loc, _ := value(created.Headers, "Location")
 	if _, n := value(created.Headers, "X-Auth-Token"); created.Status != 201 || n != 1 || loc == "" {
 		t.Fatalf("a session create = %d, want 201 with a token and a Location", created.Status)
 	}
-	if got := r.fetch(t, "DELETE", loc); got.Status/100 != 2 {
+	if got := r.Fetch(t, "DELETE", loc); got.Status/100 != 2 {
 		t.Errorf("DELETE %s = %d, want 2xx", loc, got.Status)
 	}
-	if got := r.fetch(t, "GET", loc); got.Status != 404 {
+	if got := r.Fetch(t, "GET", loc); got.Status != 404 {
 		t.Errorf("GET %s after its delete = %d, want 404", loc, got.Status)
 	}
-}
-
-// qryEdited is the machine's records as edit leaves its records, imported as its family.
-func qryEdited(t *testing.T, edit func([]answerer.Record) []answerer.Record) *importer.Store {
-	t.Helper()
-	return qryImport(t, redumped(t, qryDump(t), edit))
-}
-
-// fanned is the reference capture with the system linking target n times, a pad of pad bytes beside, and target's
-// body padded to its own size.
-func fanned(t *testing.T, target string, n, pad, size int) *importer.Store {
-	t.Helper()
-	return qryEdited(t, func(recs []answerer.Record) []answerer.Record {
-		return nodetest.Fanned(t, recs, qrySystem, target, n, pad, size)
-	})
 }
 
 // wantDark fails unless r's node answers nothing at all on m: no read, no write, no login.
@@ -268,7 +232,7 @@ func wantDark(t *testing.T, r *replay, m *machines.M) {
 	r.wantDropped(t, "GET", "/redfish/v1")
 	r.wantDropped(t, "GET", m.System())
 	r.wantDropped(t, "PATCH", m.System(), `{"AssetTag":"dark"}`)
-	login, _ := json.Marshal(map[string]string{"UserName": r.account.UserName, "Password": r.account.Password})
+	login, _ := json.Marshal(map[string]string{"UserName": r.Account.UserName, "Password": r.Account.Password})
 	r.wantDropped(t, "POST", "/redfish/v1/SessionService/Sessions", string(login))
 }
 
@@ -362,8 +326,8 @@ func jsonString(s string) string {
 // head and where it repeats the captured tag.
 func servedAs(t *testing.T, r *replay, what string, got *wire.Response, want importer.Resource, body []byte) {
 	t.Helper()
-	rule := r.profile.Bodies.ETag.V
-	if rl, ok := r.profile.Relays[string(want.Controller)]; ok {
+	rule := r.Profile.Bodies.ETag.V
+	if rl, ok := r.Profile.Relays[string(want.Controller)]; ok {
 		rule = rl.Bodies.ETag.V
 	}
 	captured := capturedTag(want.Headers)
@@ -423,8 +387,8 @@ func requestLog(t *testing.T, n served) []controller.LogEntry {
 // tokenOf logs r's account in by a session and returns its token.
 func tokenOf(t *testing.T, r *replay) string {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"UserName": r.account.UserName, "Password": r.account.Password})
-	created := r.fetch(t, "POST", "/redfish/v1/SessionService/Sessions", string(body))
+	body, _ := json.Marshal(map[string]string{"UserName": r.Account.UserName, "Password": r.Account.Password})
+	created := r.Fetch(t, "POST", "/redfish/v1/SessionService/Sessions", string(body))
 	token, _ := value(created.Headers, "X-Auth-Token")
 	if created.Status != 201 || token == "" {
 		t.Fatalf("a session create = %d, want 201 with a token", created.Status)
@@ -437,7 +401,7 @@ func readWith(t *testing.T, r *replay, path, token string) int {
 	t.Helper()
 	req := &wire.Request{Method: "GET", Target: path, Proto: "HTTP/1.1",
 		Headers: []wire.Header{{Name: "Host", Value: "bmc"}, {Name: "X-Auth-Token", Value: token}}}
-	return r.send(t, req).Status
+	return r.Send(t, req).Status
 }
 
 func pinsOf(t *testing.T, raw json.RawMessage) []pinRow {
@@ -458,80 +422,22 @@ type pinRow struct {
 	At                        string
 }
 
-// feedBody is the operator's body naming m's one external feed.
-func feedBody(t *testing.T, m *machines.M) string {
-	t.Helper()
-	pl := m.PlatformAt(t, m.Bundles(t)[0])
-	return fmt.Sprintf(`{"feed":%q}`, nodetest.OnlyKey(t, "power sources", pl.Hardware.Power.Sources))
-}
-
 var getWith = nodetest.GetWith
-
-// imageOf is the version the machine's image resource shows.
-func imageOf(t *testing.T, r *replay) string {
-	t.Helper()
-	got := r.fetch(t, "GET", levelsImage)
-	var body struct{ Version string }
-	if got.Status != 200 || json.Unmarshal(got.Body, &body) != nil {
-		t.Fatalf("GET %s = %d %q, want the image", levelsImage, got.Status, got.Body)
-	}
-	return body.Version
-}
-
-// levelRig is the machine named modelled on b1, its roost's bundles one act away; of a copy of the test roost with
-// changes made, where any are given.
-func levelRig(t *testing.T, name string, changes ...machines.Change) rig {
-	t.Helper()
-	m := machines.CraftedNamed(t, name, changes...)
-	cfg := modelledCfg(t, m, "b1")
-	cfg.Level = admitted.LevelIn(t, m.Roost, admission.Request{Platform: m.Machine.Platform})
-	cfg.Seed = []byte("level")
-	return cfg
-}
 
 // levelsRig is the levels machine modelled on b1, its roost's bundles one act away.
 func levelsRig(t *testing.T) rig { return levelRig(t, "levels") }
 
 var loginAt = nodetest.LoginAt
 
-func pairOf(t *testing.T) *machines.M {
-	t.Helper()
-	return machines.Named(t, "pair")
-}
-
 var readWhole = nodetest.ReadWhole
 
 type served = nodetest.Served
 
-// surfaceRig is the levels machine, its BMC given the surface life at both its levels.
-func surfaceRig(t *testing.T, life string) rig {
-	t.Helper()
-	return levelRig(t, "levels", surfacing(levelsL1, life), surfacing(levelsL2, life))
-}
-
-// surfaceRigs gives the levels machine with its BMC's surface given a life, built once for each life t asks for: building
-// it costs far more than serving a node of it, and a node leaves it as it was.
-func surfaceRigs(t *testing.T) func(life string) rig {
-	t.Helper()
-	built := map[string]rig{}
-	return func(life string) rig {
-		if _, ok := built[life]; !ok {
-			built[life] = surfaceRig(t, life)
-		}
-		return built[life]
-	}
-}
-
-// surfacing is an edit giving the levels BMC's set at file the life of its Redfish surface, as a flow mapping.
-func surfacing(file, life string) machines.Change {
-	return machines.Replace(file, levelsReset, levelsReset+"  surface-life: {redfish: "+life+"}\n")
-}
-
 // wantDropped fails unless r's node drops method on path unanswered: its controller down while it boots.
 func (r *replay) wantDropped(t *testing.T, method, path string, body ...string) {
 	t.Helper()
-	req := r.request(method, path, nil, body...)
-	if resp, _, err := r.client.Do(context.Background(), req, func(*wire.Response, io.Reader) error { return nil }); err ==
+	req := r.Request(method, path, nil, body...)
+	if resp, _, err := r.Client.Do(context.Background(), req, func(*wire.Response, io.Reader) error { return nil }); err ==
 		nil {
 		t.Errorf("%s %s = %d, want the connection dropped unanswered", method, path, resp.Status)
 	}
@@ -540,40 +446,9 @@ func (r *replay) wantDropped(t *testing.T, method, path string, body ...string) 
 // wantWriteNotReady fails unless r's node answers a write to path with a 503 while its controller boots.
 func (r *replay) wantWriteNotReady(t *testing.T, method, path, body string) {
 	t.Helper()
-	if got := r.fetch(t, method, path, body); got.Status != http.StatusServiceUnavailable {
+	if got := r.Fetch(t, method, path, body); got.Status != http.StatusServiceUnavailable {
 		t.Errorf("%s %s = %d, want 503 while the controller boots", method, path, got.Status)
 	}
-}
-
-// statusOf is the status r's node answers method on path with, sent as fetch sends it: 0 for none, so that a
-// goroutine that may outlive its test can call it.
-func (r *replay) statusOf(method, path string) int {
-	drain := func(_ *wire.Response, b io.Reader) error { _, err := io.Copy(io.Discard, b); return err }
-	resp, _, err := r.client.Do(context.Background(), r.request(method, path, r.extra), drain)
-	if err != nil {
-		return 0
-	}
-	return resp.Status
-}
-
-// later sends method on path with body, on a connection of its own, and gives the status it was answered: 0 for none.
-func (r *replay) later(t *testing.T, method, path string, body ...string) <-chan int {
-	t.Helper()
-	c, req := wireClient(t, r.n.RedfishAddr().String()), r.request(method, path, r.extra, body...)
-	req.Once = true
-	got := make(chan int, 1)
-	go func() {
-		resp, _, err := c.Do(context.Background(), req, func(_ *wire.Response, b io.Reader) error {
-			_, err := io.Copy(io.Discard, b)
-			return err
-		})
-		if err != nil {
-			got <- 0
-			return
-		}
-		got <- resp.Status
-	}()
-	return got
 }
 
 // launchedNodes binds r's nodes of cfg, on loopback with the test's token, a driven clock and one shared log, and
@@ -618,19 +493,5 @@ func machineAt(t *testing.T, n served, key machine.Key) machine.Value {
 // as it came off the wire.
 func fetchWith(t *testing.T, r *replay, method, target string, hs ...wire.Header) *wire.Response {
 	t.Helper()
-	return r.send(t, r.request(method, target, hs))
-}
-
-// servedLiteral is the literal at pointer in the body r serves at path, which must answer 200.
-func servedLiteral(t *testing.T, r *replay, path, pointer string) string {
-	t.Helper()
-	got := r.fetch(t, "GET", path)
-	if got.Status != 200 {
-		t.Fatalf("GET %s = %d %s", path, got.Status, got.Body)
-	}
-	at, err := rfbody.Locate(got.Body, pointer)
-	if err != nil {
-		t.Fatalf("%s holds nothing at %s: %s", path, pointer, got.Body)
-	}
-	return string(got.Body[at.Start:at.End])
+	return r.Send(t, r.Request(method, target, hs))
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/machine"
 )
 
 type taskMessage struct {
@@ -56,16 +55,16 @@ func ended(t update.Task) string {
 	return t.End.UTC().Format(time.RFC3339)
 }
 
-// taskAnswer answers a GET of the Task collection or a member of it as of snap, and reports whether the path is one of those.
-func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
+// taskAnswer answers a GET of the Task collection or a member of it as of view, and reports whether the path is one of those.
+func (s *Sim) taskAnswer(r *Request, view View) (Answer, bool) {
 	u := s.writeRules.Update
 	rest, below := strings.CutPrefix(r.Path, u.Collection)
 	if !below || rest != "" && !strings.HasPrefix(rest, "/") {
 		return Answer{}, false
 	}
-	head := s.dated(typed(s.src.Head(), profile.Redfish), snap.Now())
+	head := s.dated(typed(s.src.Head(), profile.Redfish), view.Machine.Now())
 	tasks := s.updates.Tasks()
-	if m := s.remembered(snap); m != nil {
+	if m := s.remembered(view); m != nil {
 		tasks = m.tasks
 	}
 	if rest == "" {
@@ -82,7 +81,7 @@ func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
 			return Answer{Status: 200, Header: head, Body: taskView(t, r.Path, u.Type)}, true
 		}
 	}
-	return s.missing(r.Path, snap.Now()), true
+	return s.missing(r.Path, view.Machine.Now()), true
 }
 
 // accepted is the answer to an update that made a Task: 202, naming the Task and holding it.

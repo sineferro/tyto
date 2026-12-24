@@ -75,12 +75,16 @@ and cleans up on every exit path. The one hard line: no real secret may leak fro
 
 ## Checks
 
-CI judges each check by its exit code. To run what CI runs:
+CI judges each check by its exit code. Before a pull request, run:
 
 ```
 make check                                   # lint, SPDX headers, tests with and without testhooks, race, scenarios
-make gate-ci                                 # every gates file CI judges, listed as CIGATES in the Makefile
+make gate-ci                                 # the gates files CI's unit run judges, listed as CIGATES in the Makefile
 ```
+
+CI runs more: the build for every system, the tests of what starts QEMU with it under the reaper, and the emulation lanes,
+which boot guests and firmware. Run `make cross`, `make reaper`, `make journeys` or `make emulation` where a change touches
+what they cover; `make help` says what each needs.
 
 `make scenarios` runs the test roost's scenarios; [`docs/guides/run-scenarios.md`](docs/guides/run-scenarios.md) says how to run
 any roost's. `make fuzz` runs every fuzz target for a while; it is slow, so CI runs only their seeds, as ordinary tests.

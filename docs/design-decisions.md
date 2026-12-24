@@ -35,7 +35,7 @@ its captures show is for that site to check, by running against the roost that h
 
 ## Data over code
 
-**Differences between machines are data.** Redfish facts live in tyto's code and its `dmtf` baseline; machine facts
+**Differences between machines are data.** Redfish facts live in tyto's code and in roost's `dmtf` baseline; machine facts
 (resource ids, relay prefixes, member names, header and ETag forms, key formats, levels) live in configuration with
 generic defaults; anything tied to a named product, controller family or site lives only in a roost. A branch per
 vendor grows with every product and is proved only on that product; a parameter is checked once, on every machine. See

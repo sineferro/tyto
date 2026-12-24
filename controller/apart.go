@@ -64,9 +64,9 @@ func (a *apart) holds(k machine.Key) bool {
 	return !a.moved[k]
 }
 
-// unmoved says whether k, the quantity of a place held apart, had not moved as of snap.
-func (s *Sim) unmoved(k machine.Key, snap machine.Instant) bool {
-	if m := s.remembered(snap); m != nil {
+// unmoved says whether k, the quantity of a place held apart, had not moved as of view.
+func (s *Sim) unmoved(k machine.Key, view View) bool {
+	if m := s.remembered(view); m != nil {
 		_, moved := slices.BinarySearch(m.moved, k)
 		return !moved
 	}

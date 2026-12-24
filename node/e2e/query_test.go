@@ -89,13 +89,13 @@ func followPages(t *testing.T, r *replay, target, p string, n int, c answerer.ID
 		if to < total {
 			link = p + "?$skip=" + strconv.Itoa(to)
 		}
-		got := r.fetch(t, "GET", next)
+		got := r.Fetch(t, "GET", next)
 		answers = append(answers, got)
 		if want := wantPage(t, captured, from, to, link); got.Status != 200 || !bytes.Equal(got.Body, want) {
 			t.Errorf("GET %s = %d %.300q;\nwant 200 %.300q", next, got.Status, got.Body, want)
 			return answers
 		}
-		answeredBy(t, r.marks, "GET "+next, got, c)
+		answeredBy(t, r.Marks, "GET "+next, got, c)
 		derived(t, "GET "+next, got)
 		from, next = to, link
 	}
@@ -245,7 +245,7 @@ func TestQueriesServed(t *testing.T) {
 		expandsAs(t, served, qryEntries+"?$top=2&$skip=1", wantPage(t, entries, 1, 3, ""), answerer.BMC)
 	})
 	t.Run("only", func(t *testing.T) {
-		asCaptured(t, "GET "+qryCPUs+"?only", served.fetch(t, "GET", qryCPUs+"?only"), resourceAt(t, s, qryCPUs+"/1"))
+		asCaptured(t, "GET "+qryCPUs+"?only", served.Fetch(t, "GET", qryCPUs+"?only"), resourceAt(t, s, qryCPUs+"/1"))
 	})
 	t.Run("$expand, each controller under its own profile", func(t *testing.T) {
 		expandsAs(t, served, qryCPUs+"?"+levelsTwo, wantInlined(t, s, resourceAt(t, s, qryCPUs).Body, 2), answerer.BMC)
@@ -253,23 +253,23 @@ func TestQueriesServed(t *testing.T) {
 		relayServes := replaying(t, s, qryQueries(t, refusedQueries(), servedQueries(2)))
 		expandsAs(t, relayServes, target, wantInlined(t, s, resourceAt(t, s, qryLinkSet(2)).Body, 2), relayedAs(relayServes))
 		relayRefuses := replaying(t, s, qryQueries(t, servedQueries(2), refusedQueries()))
-		refusedAs(t, "GET "+target+" where the relay serves no expand", relayRefuses.fetch(t, "GET", target),
-			relayOf(relayRefuses.profile).Errors, relayOf(relayRefuses.profile).Queries.Expand[""].V.Refusal)
+		refusedAs(t, "GET "+target+" where the relay serves no expand", relayRefuses.Fetch(t, "GET", target),
+			relayOf(relayRefuses.Profile).Errors, relayOf(relayRefuses.Profile).Queries.Expand[""].V.Refusal)
 	})
 	t.Run("paging, each controller under its own profile", func(t *testing.T) {
 		paged := qryReplay(t, s, pagedAt(servedQueries(2), entriesType, 3), pagedAt(servedQueries(2), "PortCollection", 2))
 		followPages(t, paged, qryEntries, qryEntries, 3, answerer.BMC)
 		followPages(t, paged, qryLinkSet(2), qryLinkSet(2), 2, relayedAs(paged))
 		bmcOnly := qryReplay(t, s, pagedAt(servedQueries(2), "PortCollection", 2), servedQueries(2))
-		asCaptured(t, "GET the ports paged by the BMC alone", bmcOnly.fetch(t, "GET", qryLinkSet(2)),
+		asCaptured(t, "GET the ports paged by the BMC alone", bmcOnly.Fetch(t, "GET", qryLinkSet(2)),
 			resourceAt(t, s, qryLinkSet(2)))
 	})
 	t.Run("a parameter the profile refuses is refused with its own refusal", func(t *testing.T) {
 		off := replaying(t, s, qryQueries(t, refusedQueries(), refusedQueries()))
-		q := off.profile.Queries
+		q := off.Profile.Queries
 		for target, want := range map[string]profile.Refusal{qrySystem + "?$select=Id": q.Select.V.Refusal,
 			qryEntries + "?$top=1": q.TopSkip.V.Refusal, qryCPUs + "?only": q.Only.V.Refusal} {
-			refusedAs(t, "GET "+target, off.fetch(t, "GET", target), off.profile.Errors, want)
+			refusedAs(t, "GET "+target, off.Fetch(t, "GET", target), off.Profile.Errors, want)
 		}
 	})
 }
@@ -285,10 +285,10 @@ func TestQueriesProbed(t *testing.T) {
 		if !ok {
 			t.Fatalf("the capture holds no %s probe", id)
 		}
-		asCaptured(t, "GET "+p.Target+"?"+query, probed.fetch(t, "GET", p.Target+"?"+query), *p.Answer)
+		asCaptured(t, "GET "+p.Target+"?"+query, probed.Fetch(t, "GET", p.Target+"?"+query), *p.Answer)
 	}
 	p := probes["ports-expand-2"]
-	derived(t, "the captured query with another parameter", probed.fetch(t, "GET", p.Target+"?"+levelsTwo+"&tyto=1"))
+	derived(t, "the captured query with another parameter", probed.Fetch(t, "GET", p.Target+"?"+levelsTwo+"&tyto=1"))
 }
 
 // Whole machines of the test roost answer an expand as the capture builds it, with the relay's levels capping its members.
@@ -346,13 +346,13 @@ func TestExpandBoundsListed(t *testing.T) {
 	// The system linking itself twenty times: six levels would inline it 64 million times.
 	s := fanned(t, qrySystem, 20, 0, 0)
 	r := replaying(t, s, qryQueries(t, servedQueries(6), servedQueries(6)))
-	refusedAs(t, "GET the exploding expand", r.fetch(t, "GET", qrySystem+"?$expand=.($levels=6)"), r.profile.Errors,
-		r.profile.Queries.Expand[""].V.Refusal)
-	if d := divergences(r); d != 1 {
+	refusedAs(t, "GET the exploding expand", r.Fetch(t, "GET", qrySystem+"?$expand=.($levels=6)"), r.Profile.Errors,
+		r.Profile.Queries.Expand[""].V.Refusal)
+	if d := divergences(r.n); d != 1 {
 		t.Errorf("the refused expand lists %d divergences, want 1", d)
 	}
-	if got := r.fetch(t, "GET", qrySystem+"?"+levelsOne); got.Status != 200 || divergences(r) != 1 {
-		t.Errorf("a served expand = %d with %d divergences listed, want 200 and the one", got.Status, divergences(r))
+	if got := r.Fetch(t, "GET", qrySystem+"?"+levelsOne); got.Status != 200 || divergences(r.n) != 1 {
+		t.Errorf("a served expand = %d with %d divergences listed, want 200 and the one", got.Status, divergences(r.n))
 	}
 }
 
@@ -362,9 +362,9 @@ func TestQueryLineCap(t *testing.T) {
 	r := replaying(t, qryRaw(t), qryServed(t))
 	prefix := qryEntries + "?$" + plantedMark + "="
 	target := prefix + strings.Repeat("a", requestLineCap-len("GET  HTTP/1.1")-len(prefix))
-	refusedAs(t, "GET at the cap", r.fetch(t, "GET", target), r.profile.Errors, r.profile.Queries.Unknown.V)
+	refusedAs(t, "GET at the cap", r.Fetch(t, "GET", target), r.Profile.Errors, r.Profile.Queries.Unknown.V)
 	drain := func(_ *wire.Response, b io.Reader) error { _, err := io.Copy(io.Discard, b); return err }
-	if resp, _, err := r.client.Do(context.Background(), r.request("GET", target+"a", nil), drain); err == nil {
+	if resp, _, err := r.Client.Do(context.Background(), r.Request("GET", target+"a", nil), drain); err == nil {
 		t.Errorf("a request line one byte over the cap was answered %d", resp.Status)
 	}
 }
@@ -380,7 +380,7 @@ func machineExpanded(t *testing.T, m *machines.M, bmc, relay profile.Queries, ta
 		t.Fatal(err)
 	}
 	r := replaying(t, s, queriedTable(table, bmc, relay))
-	got := r.fetch(t, "GET", target)
+	got := r.Fetch(t, "GET", target)
 	if w := want(s); got.Status != 200 || !bytes.Equal(got.Body, w) {
 		i := 0
 		for i < len(w) && i < len(got.Body) && w[i] == got.Body[i] {
@@ -454,7 +454,7 @@ func TestExpandNotReadyMatch(t *testing.T) {
 		inline bool
 	}{"by status": {profile.ByStatus, true}, "by MessageId": {profile.ByMessageID, false}} {
 		t.Run(name, func(t *testing.T) {
-			got := replaying(t, shut, matching(c.match)).fetch(t, "GET", qrySystems+"?"+levelsOne)
+			got := replaying(t, shut, matching(c.match)).Fetch(t, "GET", qrySystems+"?"+levelsOne)
 			if inlined := bytes.Contains(got.Body, notReady); inlined != c.inline {
 				t.Errorf("an empty 503 member is inlined as not ready: %v, want %v (%.300q)", inlined, c.inline, got.Body)
 			}

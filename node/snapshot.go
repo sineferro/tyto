@@ -5,7 +5,6 @@ package node
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"maps"
@@ -14,29 +13,12 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
 
-// A snapshot of a modelled node is one JSON object:
-//
-//	{"format": 1, "machine": <the machine's snapshot>,
-//	 "controllers": {"<id>": <the controller's durable state>},
-//	 "desync": {"<id>": <what the controller holds out of step with the machine>}}
-//
-// It holds each controller the node serves, and each it holds aside, dark at its level. desync is there only where a
-// controller holds something out of step, so the snapshot of a node that never desynced is as it was before desync was.
-//
-// It bears credentials: each account's password as its digest. It holds no pin: pins bypass the node, and a restore
-// drops them.
-type snapshotForm struct {
-	Format      int                       `json:"format"`
-	Machine     jsontext.Value            `json:"machine"`
-	Controllers map[string]jsontext.Value `json:"controllers"`
-	Desync      map[string]jsontext.Value `json:"desync,omitempty"`
-}
-
+// snapshot is the node's snapshot at an instant, as the operator takes it. A node with a VM has none while the computer is on
+// or changing its power: the VM's process is no part of what one holds.
 func (n *Node) snapshot() ([]byte, error) {
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
@@ -85,7 +67,6 @@ func (n *Node) save(of func(io.Writer, func()) error) ([]byte, error) {
 		return nil, errors.Join(err, held)
 	}
 	crashPoint(n.index, "machine saved")
-	s := snapshotForm{Format: 1, Machine: m.Bytes(), Controllers: map[string]jsontext.Value{}, Desync: desync}
 	states := map[string]controller.Durable{}
 	for id, sim := range l.controllers() {
 		states[id] = sim.Save()
@@ -103,98 +84,7 @@ func (n *Node) save(of func(io.Writer, func()) error) ([]byte, error) {
 			desync[id] = d
 		}
 	}
-	for id, d := range states {
-		b, err := d.Encode()
-		if err != nil {
-			return nil, err
-		}
-		s.Controllers[id] = b
-	}
-	return jsonv2.Marshal(s, jsonv2.Deterministic(true))
-}
-
-// bounds are the most entries a controller's state may hold: values in its store, and report entries.
-type bounds struct{ store, reports, logs int }
-
-// maxDurable is the most bytes a restore's body may hold beside the machine's snapshot: the controllers' states, which
-// are also bounded entry by entry.
-const maxDurable = 16 << 20
-
-// The most bytes of a controller's id, and of the snapshot's format number, as written, quotes included.
-const (
-	maxID     = 8 << 10
-	maxFormat = 32
-)
-
-// readSnapshot reads a node's snapshot of the controllers limits names, each list within its bound: the machine's
-// part, raw, each controller's durable state, what each controller believers names holds out of step, and that of each
-// controller aside names, for a level that serves it. Every member but desync must be there once, and no other.
-// It reads the snapshot once, in place, refusing what breaks a bound as soon as it is met.
-func readSnapshot(b []byte, limits map[string]bounds, believers map[answerer.ID]*belief.Machine,
-	held map[string]bool) ([]byte, map[string]controller.Durable, map[answerer.ID]*belief.State,
-	map[string]*belief.State, error) {
-	w := jsonwalk.New(b)
-	var (
-		format int
-		m      []byte
-		out    = map[string]controller.Durable{}
-		states = map[answerer.ID]*belief.State{}
-		aside  = map[string]*belief.State{}
-		seen   = map[string]bool{}
-	)
-	fields := map[string]func() error{
-		"format": func() (err error) { format, err = w.Int(maxFormat); return err },
-		"machine": func() (err error) {
-			if w.Kind() != '{' {
-				return jsonwalk.ErrShape
-			}
-			m, err = w.Raw(machine.MaxSnapshot)
-			return err
-		},
-		"controllers": func() error {
-			return w.Members(maxID, func(id string) error {
-				lim, ok := limits[id]
-				if _, twice := out[id]; !ok || twice {
-					return jsonwalk.ErrShape
-				}
-				d, err := controller.ReadDurable(w, lim.store, lim.reports, lim.logs)
-				out[id] = d
-				return err
-			})
-		},
-		"desync": func() error {
-			return w.Members(maxID, func(id string) error {
-				_, believes := believers[answerer.ID(id)]
-				_, twice := states[answerer.ID(id)]
-				if _, again := aside[id]; twice || again || !believes && !held[id] {
-					return jsonwalk.ErrShape
-				}
-				st, err := belief.Read(w)
-				if believes {
-					states[answerer.ID(id)] = st
-				} else {
-					aside[id] = st
-				}
-				return err
-			})
-		},
-	}
-	err := w.Members(maxFormat, func(name string) error {
-		f, ok := fields[name]
-		if !ok || seen[name] {
-			return jsonwalk.ErrShape
-		}
-		seen[name] = true
-		return f()
-	})
-	if err == nil {
-		err = w.End()
-	}
-	if err != nil || !seen["machine"] || !seen["controllers"] || format != 1 ||
-		len(out) != len(limits) || len(b)-len(m) > maxDurable {
-		return nil, nil, nil, nil, errSnapshot
-	}
-	return m, out, states, aside, nil
+	return writeSnapshot(m.Bytes(), states, desync)
 }
 
 // restore makes a snapshot the node's state, whole, or changes nothing. Every pin is dropped: a pin bypasses the
@@ -209,14 +99,14 @@ func readSnapshot(b []byte, limits map[string]bounds, believers map[answerer.ID]
 // requests under way alone. The operator's acts are held off only while the state is checked and taken. A panic while it
 // is taken may leave the machine restored and the controllers not; the crash then restarts them with the state they held.
 func (n *Node) restore(b []byte) error {
-	n.levelmu.Lock()
-	defer n.unlockLevel()
+	n.turn.take()
+	defer n.turn.end()
 	l := n.lifeNow()
 	if err := n.restorable(l, b); err != nil {
 		return err
 	}
-	open := l.door.close(func() { n.draining(true) })
-	n.draining(false)
+	open := l.door.close(func() { n.turn.draining(true) })
+	n.turn.draining(false)
 	defer open(false)
 	changed, err := func() (bool, error) {
 		n.opmu.Lock()
@@ -307,7 +197,7 @@ func (n *Node) restoreIn(l *life, b []byte) error {
 	n.dark = dark
 	n.mu.Unlock()
 	n.dropPins()
-	n.att.armed.ClearAll()
+	n.att.Armed.ClearAll()
 	return nil
 }
 
@@ -374,15 +264,26 @@ type staged struct {
 // stage reads and checks the snapshot b as install would take it, changing nothing.
 func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool) (staged, error) {
 	cs := l.controllers()
-	held := map[string]bool{}
-	for id := range limits {
-		_, served := cs[id]
-		_, believes := mo.beliefs[answerer.ID(id)]
-		held[id] = !served || moving && !believes
+	desyncs := map[string]bool{}
+	for id := range mo.beliefs {
+		desyncs[string(id)] = true
 	}
-	m, ds, states, aside, err := readSnapshot(b, limits, mo.beliefs, held)
+	for id := range limits {
+		if _, served := cs[id]; moving || !served {
+			desyncs[id] = true
+		}
+	}
+	read, err := readSnapshot(b, limits, desyncs)
 	if err != nil {
 		return staged{}, err
+	}
+	states, aside := map[answerer.ID]*belief.State{}, map[string]*belief.State{}
+	for id, s := range read.desync {
+		if _, believes := mo.beliefs[answerer.ID(id)]; believes {
+			states[answerer.ID(id)] = s
+		} else {
+			aside[id] = s
+		}
 	}
 	for id, s := range states {
 		if moving {
@@ -400,7 +301,7 @@ func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool)
 			delete(aside, id)
 		}
 	}
-	img, err := mo.m.Prepare(bytes.NewReader(m))
+	img, err := mo.m.Prepare(bytes.NewReader(read.machine))
 	if err != nil {
 		return staged{}, errors.Join(errSnapshot, err)
 	}
@@ -410,8 +311,8 @@ func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool)
 		}
 	}
 	st := staged{img: img, states: states, aside: aside, dark: map[string]darkState{}}
-	for _, id := range slices.Sorted(maps.Keys(ds)) {
-		d := ds[id]
+	for _, id := range slices.Sorted(maps.Keys(read.controllers)) {
+		d := read.controllers[id]
 		// A controller's form states no instant of its own: it was saved with the machine. State held aside is stamped
 		// again at each install and never shifted, which holds because no controller that can go dark holds pending time.
 		d.Saved = img.Saved()

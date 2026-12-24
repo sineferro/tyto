@@ -27,7 +27,7 @@ const staleSerie = "SN-STALE-9"
 func staleRig(t *testing.T, m *machines.M, bmc, satellite string) rig {
 	t.Helper()
 	cfg := modelledCfg(t, m, m.Bundles(t)[0])
-	cfg.roost = m.EditedRoost(t, func(tree string) {
+	cfg.Roost = m.EditedRoost(t, func(tree string) {
 		for id, extra := range map[string]string{"bmc": bmc, m.RelayID(t): satellite} {
 			if extra == "" {
 				continue
@@ -95,7 +95,7 @@ func TestStaleDesync(t *testing.T) {
 			b, _ := json.Marshal(order)
 			other := string(b)
 			adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"boot-order"}`)
-			if got := r.fetch(t, "PATCH", m.System(), `{"Boot":{"BootOrder":`+other+`}}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", m.System(), `{"Boot":{"BootOrder":`+other+`}}`); got.Status/100 != 2 {
 				t.Fatalf("PATCH of the boot order = %d %s", got.Status, got.Body)
 			}
 			rows := desyncRows(t, r.n, "bmc")
@@ -159,14 +159,14 @@ func TestStaleRelays(t *testing.T) {
 				if got := servedLiteral(t, r, board, "/PowerState"); got != `"On"` {
 					t.Errorf("a stale relay reads %s after the host went off, want the On the copy holds", got)
 				}
-				if got := r.statusOf("HEAD", board); got != 405 {
+				if got := r.StatusOf("HEAD", board); got != 405 {
 					t.Errorf("a HEAD through a stale surface = %d, want the relay's 405, open as the copy holds the host", got)
 				}
 				if got := servedLiteral(t, r, m.System(), "/PowerState"); got != `"Off"` {
 					t.Errorf("the BMC reads %s, want the Off it believes, kept by its copy", got)
 				}
 				r.clk.Advance(10 * time.Minute)
-				if got := r.fetch(t, "GET", board); got.Status == 200 {
+				if got := r.Fetch(t, "GET", board); got.Status == 200 {
 					t.Errorf("a relay caught up answers %d with the host off, want it shut", got.Status)
 				}
 			})

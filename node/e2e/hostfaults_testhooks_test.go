@@ -61,7 +61,7 @@ func clearHost(t *testing.T, r *replay, fault string) {
 // resetTo asks the system m serves for the reset type named, failing unless it is taken.
 func resetTo(t *testing.T, r *replay, m *machines.M, resetType string) {
 	t.Helper()
-	got := r.fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
+	got := r.Fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
 	if got.Status/100 != 2 {
 		t.Fatalf("reset %s = %d %s", resetType, got.Status, got.Body)
 	}
@@ -77,7 +77,7 @@ func hourOn(t *testing.T, r *replay) {
 func overridden(t *testing.T, r *replay, m *machines.M, target string) {
 	t.Helper()
 	body := `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"` + target + `"}}`
-	if got := r.fetch(t, "PATCH", m.System(), body); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", m.System(), body); got.Status/100 != 2 {
 		t.Fatalf("PATCH the override = %d %s", got.Status, got.Body)
 	}
 }
@@ -89,7 +89,7 @@ func biosAt(t *testing.T, r *replay, m *machines.M, settings bool, name string) 
 	if settings {
 		path += "/Settings"
 	}
-	return pointed(t, r.fetch(t, "GET", path).Body, "/Attributes/"+name)
+	return pointed(t, r.Fetch(t, "GET", path).Body, "/Attributes/"+name)
 }
 
 func TestHostFaults(t *testing.T) {
@@ -98,7 +98,7 @@ func TestHostFaults(t *testing.T) {
 		r, m := hostServed(t, "stage")
 		complete := quoted(hostComplete(t, m))
 		armHost(t, r, "settings-unconsumed", "")
-		if got := r.fetch(t, "PATCH", m.System()+"/Bios/Settings", `{"Attributes":{"BootMode":"Hybrid"}}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", m.System()+"/Bios/Settings", `{"Attributes":{"BootMode":"Hybrid"}}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH the settings = %d %s", got.Status, got.Body)
 		}
 		resetTo(t, r, m, "ForceRestart")

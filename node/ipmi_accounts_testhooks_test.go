@@ -57,7 +57,7 @@ func surfaceEdited(t *testing.T, edit func(p *profile.IPMI), more ...controller.
 func TestIPMIAccounts(t *testing.T) {
 	stranger := controller.Account{UserName: "stranger", Password: "stranger-pw-01"}
 	t.Run("T-IPMI-002", func(t *testing.T) {
-		integrity := rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue)
+		integrity := rakpRefused(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue)
 		for _, c := range []struct {
 			name                   string
 			stated                 bool // by a machine whose family states it, and not by edit
@@ -66,11 +66,11 @@ func TestIPMIAccounts(t *testing.T) {
 			wrong, locked, locked3 error
 			locks                  bool
 		}{
-			{name: "default", unknown: rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), wrong: integrity,
-				locked: rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)},
+			{name: "default", unknown: rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), wrong: integrity,
+				locked: rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)},
 			{name: "where failures count", edit: func(p *profile.IPMI) { p.Lockout.V = true },
-				unknown: rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), wrong: integrity,
-				locked: rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), locks: true},
+				unknown: rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), wrong: integrity,
+				locked: rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), locks: true},
 			{name: "hiding unknown users", edit: func(p *profile.IPMI) { p.HideUsers.V, p.Lockout.V = true, true },
 				unknown: rmcp.ErrIntegrity, unknown3: integrity, wrong: integrity,
 				locked: rmcp.ErrIntegrity, locked3: integrity, locks: true},
@@ -78,23 +78,24 @@ func TestIPMIAccounts(t *testing.T) {
 				p.Statuses.UnknownUser = manual[uint8](0x0e)
 				p.Statuses.Integrity = manual[uint8](0x10)
 				p.Statuses.Disabled = manual[uint8](0x02)
-			}, unknown: rakp(rmcp.PayloadRAKP2, 0x0e), wrong: rakp(rmcp.PayloadRAKP4, 0x10),
-				locked: rakp(rmcp.PayloadRAKP2, 0x02)},
+			}, unknown: rakpRefused(rmcp.PayloadRAKP2, 0x0e), wrong: rakpRefused(rmcp.PayloadRAKP4, 0x10),
+				locked: rakpRefused(rmcp.PayloadRAKP2, 0x02)},
 			{name: "of a roost that hides unknown users and counts failures", stated: true, unknown: rmcp.ErrIntegrity,
-				unknown3: rakp(rmcp.PayloadRAKP4, 0x10), wrong: rakp(rmcp.PayloadRAKP4, 0x10),
-				locked: rmcp.ErrIntegrity, locked3: rakp(rmcp.PayloadRAKP4, 0x10), locks: true},
+				unknown3: rakpRefused(rmcp.PayloadRAKP4, 0x10), wrong: rakpRefused(rmcp.PayloadRAKP4, 0x10),
+				locked: rmcp.ErrIntegrity, locked3: rakpRefused(rmcp.PayloadRAKP4, 0x10), locks: true},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := surfaceEdited(t, c.edit, ipmiOperator)
 				if c.stated {
-					cfg := levelRig(t, "counted", append(withAccounts("counted"), machines.Replace("families/counted.yaml",
-						"{value: split,", "{value: joined,"))...)
+					cfg := levelRig(t, "counted", append(nodetest.WithAccounts("counted"),
+						machines.Replace("families/counted.yaml",
+							"{value: split,", "{value: joined,"))...)
 					cfg.Accounts = append(cfg.Accounts, ipmiOperator)
 					r = modelServed(t, cfg)
 				}
 				l := lanOf(t, r)
 				l.wantRefused("an unknown user", stranger, c.unknown, c.unknown3)
-				wrong := named(ipmiOperator, "not-the-password")
+				wrong := withPassword(ipmiOperator, "not-the-password")
 				for range 3 {
 					l.wantRefused("a wrong password", wrong, rmcp.ErrIntegrity, c.wrong)
 				}
@@ -154,7 +155,7 @@ func TestIPMIAccounts(t *testing.T) {
 			for i, a := range all {
 				limit, what := c.limits[i], c.name+": "+a.RoleID
 				if limit == 0 {
-					l.wantRefused(what, a, rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedRole), nil)
+					l.wantRefused(what, a, rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedRole), nil)
 					continue
 				}
 				s := l.in(a)
@@ -186,7 +187,7 @@ func TestIPMIAccounts(t *testing.T) {
 			cfg := levelRig(t, "counted")
 			cfg.Accounts = append(cfg.Accounts, ipmiOperator, ipmiReader, ipmiAuditor)
 			l := lanOf(t, modelServed(t, cfg))
-			l.wantRefused("a role of no access, hidden", ipmiReader, rmcp.ErrIntegrity, rakp(rmcp.PayloadRAKP4, 0x10))
+			l.wantRefused("a role of no access, hidden", ipmiReader, rmcp.ErrIntegrity, rakpRefused(rmcp.PayloadRAKP4, 0x10))
 			for _, c := range []struct {
 				of controller.Account
 				at proto.Privilege
@@ -213,13 +214,13 @@ func TestIPMIAccounts(t *testing.T) {
 		r := surfaceEdited(t, func(p *profile.IPMI) { p.Statuses.Disabled = manual[uint8](0x02) }, ipmiBare)
 		l := lanOf(t, r)
 		for _, password := range []string{"", "anything"} {
-			l.wantRefused("a bare account", named(ipmiBare, password),
-				rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), nil)
+			l.wantRefused("a bare account", withPassword(ipmiBare, password),
+				rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), nil)
 		}
 		for range 3 {
-			r.redfish(t, named(ipmiBare, "anything"))
+			r.redfish(t, withPassword(ipmiBare, "anything"))
 		}
-		l.wantRefused("a bare account that is locked", ipmiBare, rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), nil)
+		l.wantRefused("a bare account that is locked", ipmiBare, rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName), nil)
 	})
 	t.Run("a login counts for the account it was looked up as, whoever else logs in meanwhile", func(t *testing.T) {
 		for _, others := range []bool{false, true} {
@@ -234,8 +235,8 @@ func TestIPMIAccounts(t *testing.T) {
 				}
 			}
 			before, _ := a.User(ipmiOperator.UserName)
-			now := named(ipmiOperator, "now-pw-0123")
-			if got := r.fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+now.Password+`"}`); got.Status/100 != 2 {
+			now := withPassword(ipmiOperator, "now-pw-0123")
+			if got := r.Fetch(t, "PATCH", accountsPath+"/2", `{"Password":"`+now.Password+`"}`); got.Status/100 != 2 {
 				t.Fatalf("a password change = %d", got.Status)
 			}
 			after, _ := a.User(ipmiOperator.UserName)
@@ -255,12 +256,12 @@ func TestIPMIAccounts(t *testing.T) {
 			"nothing": func(*testing.T, *replay) {},
 			"locked": func(t *testing.T, r *replay) {
 				for range 3 {
-					r.redfish(t, named(made, "not-the-password"))
+					r.redfish(t, withPassword(made, "not-the-password"))
 				}
 			},
-			"deleted": func(t *testing.T, r *replay) { r.fetch(t, "DELETE", accountsPath+"/2", "") },
+			"deleted": func(t *testing.T, r *replay) { r.Fetch(t, "DELETE", accountsPath+"/2", "") },
 			"another password": func(t *testing.T, r *replay) {
-				r.fetch(t, "PATCH", accountsPath+"/2", `{"Password":"now-pw-0123"}`)
+				r.Fetch(t, "PATCH", accountsPath+"/2", `{"Password":"now-pw-0123"}`)
 			},
 		} {
 			r := surfaceEdited(t, func(p *profile.IPMI) { p.Statuses.Disabled = manual[uint8](0x02) })
@@ -287,7 +288,7 @@ func TestIPMIAccounts(t *testing.T) {
 			act(t, r)
 			release()
 			err := nodetest.Within(t, ended)
-			want := rakp(rmcp.PayloadRAKP4, 0x02)
+			want := rakpRefused(rmcp.PayloadRAKP4, 0x02)
 			if what == "nothing" && err != nil || what != "nothing" && !errors.Is(err, want) {
 				t.Errorf("%s: the login ends %v, want %v unless nothing happened", what, err, want)
 			}
@@ -299,7 +300,7 @@ func TestIPMIAccounts(t *testing.T) {
 			p.CipherSuites = manual([]profile.CipherSuite{{ID: &none}})
 		}, ipmiOperator)
 		l := lanOf(t, r)
-		wrong := named(ipmiOperator, "not-the-password")
+		wrong := withPassword(ipmiOperator, "not-the-password")
 		r.redfish(t, wrong)
 		r.redfish(t, wrong)
 		if _, err := l.c.Login(l.ctx, ipmiclient.Login{Role: 0x14, User: ipmiOperator.UserName}); err != nil {

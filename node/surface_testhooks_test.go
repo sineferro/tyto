@@ -136,7 +136,7 @@ func TestSurfaceStuckGate(t *testing.T) {
 
 // The sessions are gone by the time the crash returns, with no request to meet it.
 func TestSurfaceLossAtOnce(t *testing.T) {
-	cfg := surfaceRig(t, plainLife)
+	cfg := rig{Rig: nodetest.SurfaceRig(t, plainLife)}
 	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
 	r := modelServed(t, cfg)
 	ctl, s := r.n.Sim(), r.n.surfaceNow()
@@ -157,7 +157,7 @@ func TestSurfaceLossAtOnce(t *testing.T) {
 
 // A login that was under way as its process crashed leaves no session that nobody has the token of.
 func TestSurfaceLoginCrossed(t *testing.T) {
-	r := modelServed(t, surfaceRig(t, plainLife))
+	r := modelServed(t, rig{Rig: nodetest.SurfaceRig(t, plainLife)})
 	var once sync.Once
 	faulting(t, func(node int, unit string) {
 		if node == 1 && unit == "redfish" {
@@ -168,8 +168,8 @@ func TestSurfaceLoginCrossed(t *testing.T) {
 			})
 		}
 	})
-	login := r.request("POST", nodetest.SessionsAt, nil, nodetest.LoginJSON(r.account))
-	resp, _, err := r.client.Do(context.Background(), login, func(*wire.Response, io.Reader) error { return nil })
+	login := r.Request("POST", nodetest.SessionsAt, nil, nodetest.LoginJSON(r.Account))
+	resp, _, err := r.Client.Do(context.Background(), login, func(*wire.Response, io.Reader) error { return nil })
 	if err == nil {
 		t.Errorf("the login = %d, want its connection reset with its process", resp.Status)
 	}
@@ -181,7 +181,7 @@ func TestSurfaceLoginCrossed(t *testing.T) {
 // A restore ends the surface's state within the exclusion it takes the state in, the one an operator's surface set
 // takes too: a set that comes while the restore holds it lands after the end, so is the operator's last word.
 func TestSurfaceSetAfterRestore(t *testing.T) {
-	r := modelServed(t, surfaceRig(t, plainLife))
+	r := modelServed(t, rig{Rig: nodetest.SurfaceRig(t, plainLife)})
 	snap := snapshotOf(t, r.n)
 	wantSet(t, r.n, "stuck", "")
 	var (

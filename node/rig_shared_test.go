@@ -11,12 +11,16 @@ import (
 
 // The helpers the tests of node and of its composition share, under the names the tests use.
 type (
-	bundleStep = nodetest.BundleStep
+	answers       = nodetest.Answers
+	guardedBuffer = nodetest.GuardedBuffer
+	bundleStep    = nodetest.BundleStep
 
 	served = nodetest.Served
 )
 
 const (
+	adminSecret         = nodetest.AdminSecret
+	failsafe            = nodetest.Failsafe
 	farID               = nodetest.FarID
 	farPath             = nodetest.FarPath
 	heldState           = nodetest.HeldState
@@ -40,39 +44,71 @@ const (
 )
 
 var (
-	accounted      = nodetest.Accounted
-	adminSend      = nodetest.AdminSend
-	adminWant      = nodetest.AdminWant
-	advancedBy     = nodetest.AdvancedBy
-	advanceLater   = nodetest.AdvanceLater
-	answered       = nodetest.Answered
-	answeredBy     = nodetest.AnsweredBy
-	answerOrClose  = nodetest.AnswerOrClose
-	failuresAt     = nodetest.FailuresAt
-	hardwareEdited = nodetest.HardwareEdited
-	levelLater     = nodetest.LevelLater
-	listedRows     = nodetest.ListedRows
-	loginToken     = nodetest.LoginToken
-	operated       = nodetest.Operated
-	parked         = nodetest.Parked
-	restarted      = nodetest.Restarted
-	scaleAct       = nodetest.ScaleAct
-	scaleOf        = nodetest.ScaleOf
-	scheduled      = nodetest.Scheduled
-	scheduledAs    = nodetest.ScheduledAs
-	scheduleOf     = nodetest.ScheduleOf
-	servingAgain   = nodetest.ServingAgain
-	slotOf         = nodetest.SlotOf
-	snapshotOf     = nodetest.SnapshotOf
-	startedTLS     = nodetest.StartedTLS
-	tried          = nodetest.Tried
-	unmodelledOf   = nodetest.UnmodelledOf
-	waiting        = nodetest.Waiting
-	wantHeld       = nodetest.WantHeld
-	wantRefused    = nodetest.WantRefused
-	wantReset      = nodetest.WantReset
-	wantSet        = nodetest.WantSet
-	wantState      = nodetest.WantState
+	crawled         = nodetest.Crawled
+	epoch           = nodetest.Epoch
+	replayAccount   = nodetest.ReplayAccount
+	dumped          = nodetest.Dumped
+	getWith         = nodetest.GetWith
+	loginAt         = nodetest.LoginAt
+	rootDump        = nodetest.RootDump
+	sent            = nodetest.Sent
+	bootOf          = nodetest.BootOf
+	capturedDefects = nodetest.CapturedDefects
+	divergences     = nodetest.Divergences
+	expandsAs       = nodetest.ExpandsAs
+	fanned          = nodetest.QryFanned
+	feedBody        = nodetest.FeedBody
+	imageOf         = nodetest.ImageOf
+	importedAs      = nodetest.ImportedAs
+	importedFrom    = nodetest.ImportedFrom
+	importedMachine = nodetest.ImportedMachine
+	pairOf          = nodetest.PairOf
+	qryDump         = nodetest.QryDump
+	qryEdited       = nodetest.QryEdited
+	qryImport       = nodetest.QryImport
+	qryProbed       = nodetest.QryProbed
+	qryProbedDir    = nodetest.QryProbedDir
+	qryQueries      = nodetest.QryQueries
+	qryRaw          = nodetest.QryRaw
+	relayDated      = nodetest.RelayDated
+	relayedAs       = nodetest.RelayedAs
+	servedLiteral   = nodetest.ServedLiteral
+	sessionStore    = nodetest.SessionStore
+	storedAs        = nodetest.StoredAs
+	surfacing       = nodetest.Surfacing
+	accounted       = nodetest.Accounted
+	adminSend       = nodetest.AdminSend
+	adminWant       = nodetest.AdminWant
+	advancedBy      = nodetest.AdvancedBy
+	advanceLater    = nodetest.AdvanceLater
+	answered        = nodetest.Answered
+	answeredBy      = nodetest.AnsweredBy
+	answerOrClose   = nodetest.AnswerOrClose
+	failuresAt      = nodetest.FailuresAt
+	hardwareEdited  = nodetest.HardwareEdited
+	levelLater      = nodetest.LevelLater
+	listedRows      = nodetest.ListedRows
+	loginToken      = nodetest.LoginToken
+	operated        = nodetest.Operated
+	parked          = nodetest.Parked
+	restarted       = nodetest.Restarted
+	scaleAct        = nodetest.ScaleAct
+	scaleOf         = nodetest.ScaleOf
+	scheduled       = nodetest.Scheduled
+	scheduledAs     = nodetest.ScheduledAs
+	scheduleOf      = nodetest.ScheduleOf
+	servingAgain    = nodetest.ServingAgain
+	slotOf          = nodetest.SlotOf
+	snapshotOf      = nodetest.SnapshotOf
+	startedTLS      = nodetest.StartedTLS
+	tried           = nodetest.Tried
+	unmodelledOf    = nodetest.UnmodelledOf
+	waiting         = nodetest.Waiting
+	wantHeld        = nodetest.WantHeld
+	wantRefused     = nodetest.WantRefused
+	wantReset       = nodetest.WantReset
+	wantSet         = nodetest.WantSet
+	wantState       = nodetest.WantState
 
 	asCaptured = nodetest.AsCaptured
 
@@ -122,6 +158,7 @@ const (
 )
 
 var (
-	qryAccel   = machines.QryAccel
-	qryLinkSet = machines.QryLinkSet
+	craftedNamed = machines.CraftedNamed
+	qryAccel     = machines.QryAccel
+	qryLinkSet   = machines.QryLinkSet
 )

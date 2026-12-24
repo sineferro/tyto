@@ -111,7 +111,6 @@ github.com/sineferro/tyto/node TestConsoleLatch 0.060
 github.com/sineferro/tyto/node TestConsoleOf 0.000
 github.com/sineferro/tyto/node TestControllerFailureIsNoRefusal 0.010
 github.com/sineferro/tyto/node TestCrashHaltsItsOwnReports 0.000
-github.com/sineferro/tyto/node TestDelayedPacketsNoDelay 0.000
 github.com/sineferro/tyto/node TestDeriveGolden 0.100
 github.com/sineferro/tyto/node TestDoorHurries 0.000
 github.com/sineferro/tyto/node TestEmulatedBMCBackendRefusesTheSimulatedController 0.000
@@ -455,7 +454,6 @@ github.com/sineferro/tyto/node TestReadSnapshotNameBounds 0.010
 github.com/sineferro/tyto/node TestReadSnapshotValuesOwnTheirBytes 0.000
 github.com/sineferro/tyto/node TestReasonWords 0.020
 github.com/sineferro/tyto/node TestRefuseArming 0.000
-github.com/sineferro/tyto/node TestRegisterOf 0.000
 github.com/sineferro/tyto/node TestRelayDatesTheOwnersAnswers 0.000
 github.com/sineferro/tyto/node TestRelayOpens 0.000
 github.com/sineferro/tyto/node TestRelayedDownMovedFollowsNothing 0.050
@@ -501,9 +499,9 @@ github.com/sineferro/tyto/node TestSurfaceStuckGate 0.030
 github.com/sineferro/tyto/node TestSynthesis 1.510
 github.com/sineferro/tyto/node TestTextOfFailure 0.000
 github.com/sineferro/tyto/node TestUpdateFile 0.000
-github.com/sineferro/tyto/node TestVersionNumber 0.000
 github.com/sineferro/tyto/node TestWokenPanic 0.240
 github.com/sineferro/tyto/node/blueprint . 0.359
+github.com/sineferro/tyto/node/board . 0.005
 github.com/sineferro/tyto/node/e2e TestACActsHoldControllers 0.680
 github.com/sineferro/tyto/node/e2e TestACCycleTakesControllersDark 0.420
 github.com/sineferro/tyto/node/e2e TestACLossRestored 0.620

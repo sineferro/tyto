@@ -7,15 +7,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
@@ -93,22 +91,6 @@ func (l *lan) absent(what string, s *ipmiclient.Session, id, code uint8) {
 	l.answers(what+": its first bytes", s, code, storageFn, readInventory, id, 0, 0, 8)
 }
 
-// replaces puts another part in the place of one.
-func replaces(t *testing.T, r *replay, part, serial string) {
-	t.Helper()
-	operated(t, r.n, "replace", `{"component":"`+part+`","serial":"`+serial+`"}`)
-}
-
-// shownText is the text that Redfish shows at a property.
-func shownText(t *testing.T, r *replay, path, pointer string) string {
-	t.Helper()
-	text, err := strconv.Unquote(servedLiteral(t, r, path, pointer))
-	if err != nil {
-		t.Fatalf("%s#%s: %v", path, pointer, err)
-	}
-	return text
-}
-
 func TestIPMIDevices(t *testing.T) {
 	t.Parallel()
 	t.Run("T-IPMI-050", func(t *testing.T) {
@@ -138,7 +120,7 @@ func TestIPMIDevices(t *testing.T) {
 			{"chassis", "SYN-CHS-0002", countedChassis, func() string { return l.areas(s, 0).Chassis.SerialNumber }},
 		} {
 			was := c.over()
-			replaces(t, r, c.part, c.serial)
+			partReplaced(t, r, c.part, c.serial)
 			if shown, over := shownText(t, r, c.path, "/SerialNumber"), c.over(); was == c.serial || shown != c.serial ||
 				over != c.serial {
 				t.Errorf("%s replaced: Redfish shows %s and the device %s, which was %s; want %s on both", c.part, shown,
@@ -176,7 +158,7 @@ func everyDevice(t *testing.T) {
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	l.absent("the device of a card that is gone", s, 1, notThere)
 	reads(0)
-	replaces(t, r, "card1", "SYN-CRD-0001")
+	partReplaced(t, r, "card1", "SYN-CRD-0001")
 	reads(1)
 }
 
@@ -214,13 +196,13 @@ func sameIdentity(t *testing.T) {
 		return shown
 	}
 	before := alike("at the start")
-	replaces(t, r, "card1", "SYN-CRD-0003")
-	replaces(t, r, "chassis", "SYN-CHS-0003")
-	if got := r.fetch(t, "PATCH", countedChassis, `{"AssetTag":"rack 9"}`); got.Status/100 != 2 {
+	partReplaced(t, r, "card1", "SYN-CRD-0003")
+	partReplaced(t, r, "chassis", "SYN-CHS-0003")
+	if got := r.Fetch(t, "PATCH", countedChassis, `{"AssetTag":"rack 9"}`); got.Status/100 != 2 {
 		t.Fatalf("the asset tag = %d %s", got.Status, got.Body)
 	}
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "2s")
 	after := alike("after it")
 	for n, changed := range []bool{false, true, false, true, true, true, false} {
 		if before[n] != after[n] != changed {
@@ -245,7 +227,7 @@ func TestIPMIDeviceReplacedBetweenReads(t *testing.T) {
 	was := l.device(s, 1, 255)
 	half := bytes.Index(was, []byte("SYN-CRD-0001")) + 10
 	first := l.part(s, 1, half-10, 10)
-	replaces(t, r, "card1", "SYN-CRD-4567")
+	partReplaced(t, r, "card1", "SYN-CRD-4567")
 	rest := l.part(s, 1, half, len(was))
 	if joined := slices.Concat(was[:half-10], first, rest); string(joined[half-10:half+2]) != "SYN-CRD-0067" {
 		t.Errorf("the halves are %q, want the first of the card that was and the second of the one that is",
@@ -265,7 +247,7 @@ func TestIPMIDeviceUnfitText(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := modelServed(t, levelRig(t, "counted", countedApart()...))
-			replaces(t, r, "card1", serial)
+			partReplaced(t, r, "card1", serial)
 			shows := func(what string) {
 				t.Helper()
 				l := lanOf(t, r)
@@ -294,7 +276,7 @@ func TestIPMIDevicesStale(t *testing.T) {
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	ipmiSet(t, r.n, "stale", 204)
-	replaces(t, r, "chassis", "SYN-CHS-0002")
+	partReplaced(t, r, "chassis", "SYN-CHS-0002")
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	for id, want := range countedDevices {
 		if got := hex.EncodeToString(l.device(s, uint8(id), 255)); got != want { //nolint:gosec // there are three
@@ -323,15 +305,15 @@ func TestIPMIDevicesBelieve(t *testing.T) {
 			t.Errorf("%s: Redfish shows %s and the device %q, want %s on both, and nothing beside it", what, got, shown, power)
 		}
 	}
-	powered(t, r, "ForceOff")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "ForceOff")
+	clockAdvanced(t, r.n, "2s")
 	both("off", "Off")
 	adminWant(t, r.n, 200, "POST", "/admin/v1/desync/arm", `{"controller":"bmc","effect":"power-on"}`)
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
 	both("a power-on lost", "Off")
-	powered(t, r, "On")
-	advanced(t, r.n, "2s")
+	resetAs(t, r, "On")
+	clockAdvanced(t, r.n, "2s")
 	both("on", "On")
 }
 
@@ -342,13 +324,13 @@ func TestIPMIDeviceInvalidText(t *testing.T) {
 		`custom: [{source: "q:card1.temp0"}, {source: host.power}]`)))
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
-	holds(t, r, "card1.temp0", "41.5")
+	signalHeld(t, r, "card1.temp0", "41.5")
 	for _, want := range [][]string{{"41.5", "On"}, {"", "Off"}} {
 		if got := l.areas(s, 0).Product.Custom; !slices.Equal(got, want) {
 			t.Errorf("the temperature of the card and the power are %q, want %q", got, want)
 		}
-		powered(t, r, "ForceOff")
-		advanced(t, r.n, "2s")
+		resetAs(t, r, "ForceOff")
+		clockAdvanced(t, r.n, "2s")
 	}
 }
 
@@ -391,7 +373,7 @@ func TestIPMIDeviceDropped(t *testing.T) {
 			name := shownText(t, r, sensor, "/Name")
 			shows := func(what string, status int, text string) {
 				t.Helper()
-				if got := r.fetch(t, "GET", sensor).Status; got != status {
+				if got := r.Fetch(t, "GET", sensor).Status; got != status {
 					t.Errorf("%s the sensor answers %d, want %d", what, got, status)
 				}
 				if got := l.areas(s, 0).Product.Custom; !slices.Equal(got, []string{text, "On"}) {
@@ -409,37 +391,6 @@ func TestIPMIDeviceDropped(t *testing.T) {
 	}
 }
 
-// What a device names must be of the machine or the capture, at the check of a roost and at a start alike.
-func TestIPMIDevicesRefused(t *testing.T) {
-	t.Parallel()
-	const serial, tag = `serialNumber: {source: "q:card1.serial"}`, `assetTag: {source: "/redfish/v1/Chassis/1#/AssetTag"}`
-	of := func(key, source string) string { return key + `: {source: "` + source + `"}` }
-	for _, c := range []struct {
-		was, stated string
-		at          string
-		want        error
-	}{
-		{"part: card1", "part: card9", "1/part", errNoPart},
-		{serial, of("serialNumber", "q:card9.serial"), "1/board/serialNumber", errNoSource},
-		{serial, of("serialNumber", "nothing"), "1/board/serialNumber", errNoSource},
-		{"custom: [{source: host.power}]", "custom: [{source: host.power}, {source: host.link-set}]", "0/product/custom/1",
-			errNoSource},
-		{tag, of("assetTag", "/redfish/v1/Chassis/9#/AssetTag"), "0/product/assetTag", errNoTextAt},
-		{tag, of("assetTag", "/redfish/v1/Chassis/1#/Asset"), "0/product/assetTag", errNoTextAt},
-		{tag, of("assetTag", "/redfish/v1/Chassis/1#/Sensors"), "0/product/assetTag", errNoTextAt},
-		{tag, of("assetTag", "/redfish/v1/Systems/1#/Name/0"), "0/product/assetTag", errNoTextAt},
-	} {
-		refusedDevice(t, c.stated, "/ipmi/fru/"+c.at+": "+c.want.Error(), machines.Replace(countedSet, c.was, c.stated))
-	}
-	// A text that no area can hold is refused where the machine starts with it.
-	refusedDevice(t, "a place with a text of one character", "/ipmi/fru/0/product/assetTag: "+platform.ErrUnfit.Error(),
-		machines.Replace(countedMachine, "AssetTag: rack 7", "AssetTag: r"))
-	refusedDevice(t, "a place with no text", "/ipmi/fru/0/product/assetTag: "+errNoTextAt.Error(),
-		machines.Replace(countedMachine, "AssetTag: rack 7", "AssetTag: ~"))
-	refusedDevice(t, "a serial number too long", "/ipmi/fru/1/board/serialNumber: "+platform.ErrUnfit.Error(),
-		machines.Replace(countedMachine, "SYN-CRD-0001", "SYN-"+strings.Repeat("7", 60)))
-}
-
 // A move to a level that starts with a text that no area can hold is refused, as a start there is, and the node goes on at its
 // own.
 func TestIPMIDeviceMoveRefused(t *testing.T) {
@@ -451,7 +402,7 @@ func TestIPMIDeviceMoveRefused(t *testing.T) {
 	}
 	r := modelServed(t, levelRig(t, "counted", append(countedApart(),
 		machines.Replace(countedMachine, card, at(`["!l2"]`, "SYN-CRD-0001")+at("[l2]", "SYN-"+strings.Repeat("7", 60))))...))
-	var bad *DeviceError
+	var bad *blueprint.DeviceError
 	err := r.n.level("b2")
 	want := "controllers/bmc/L2.yaml: /ipmi/fru/1/board/serialNumber: " + platform.ErrUnfit.Error()
 	if !errors.As(err, &bad) || bad.Error() != want {
@@ -461,36 +412,6 @@ func TestIPMIDeviceMoveRefused(t *testing.T) {
 	l := lanOf(t, r)
 	if got := l.areas(l.in(replayAccount), 1).Board.SerialNumber; got != "SYN-CRD-0001" {
 		t.Errorf("after the refusal the serial number is %q", got)
-	}
-}
-
-// failures is a capture of failures alone, whose bodies have a text too.
-type failures struct{ controller.Recorded }
-
-func (failures) Captured(string) (controller.Resource, bool) {
-	return controller.Resource{Status: 500, Body: []byte(`{"AssetTag":"rack 7"}`)}, true
-}
-
-// A failure that was captured holds no text of the resource.
-func TestTextOfFailure(t *testing.T) {
-	t.Parallel()
-	got, err := textAt(failures{}, controller.Place{Path: countedChassis, Pointer: "/AssetTag"})
-	if !errors.Is(err, errNoTextAt) {
-		t.Errorf("a failure holds %q, %v", got, err)
-	}
-}
-
-// refusedDevice checks that a check of the counted machine with a change, and a start of it, are refused for a device.
-func refusedDevice(t *testing.T, what, want string, change machines.Change) {
-	t.Helper()
-	cfg := levelRig(t, "counted", change)
-	_, started := cfg.New(t, clock.NewDriven(epoch))
-	want = "controllers/bmc/L1.yaml: " + want
-	for by, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-		var d *DeviceError
-		if !errors.As(err, &d) || d.Error() != want {
-			t.Errorf("%s of %s: %v, want %q", by, what, err, want)
-		}
 	}
 }
 

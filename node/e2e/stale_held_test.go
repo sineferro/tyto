@@ -19,7 +19,7 @@ import (
 // patchedAs sets the property at pointer, one at the top, of the resource at path to value.
 func patchedAs(t *testing.T, r *replay, path, pointer, value string) {
 	t.Helper()
-	if got := r.fetch(t, "PATCH", path, `{"`+strings.TrimPrefix(pointer, "/")+`":`+value+`}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", path, `{"`+strings.TrimPrefix(pointer, "/")+`":`+value+`}`); got.Status/100 != 2 {
 		t.Fatalf("PATCH of %s to %s = %d %.300q, want it taken", pointer, value, got.Status, got.Body)
 	}
 }
@@ -33,18 +33,18 @@ func TestStaleSettings(t *testing.T) {
 		r := modelServed(t, staleRig(t, m, staleLife, ""))
 		at := m.Manager()
 		patchedAs(t, r, at, offset, `"+01:00"`)
-		was := r.fetch(t, "GET", at)
+		was := r.Fetch(t, "GET", at)
 		seen, _ := wire.Get(was.Headers, "ETag")
 		wantSet(t, r.n, "stale", "10m")
 		patchedAs(t, r, at, offset, `"+02:00"`)
-		got := r.fetch(t, "GET", at)
+		got := r.Fetch(t, "GET", at)
 		if now, _ := wire.Get(got.Headers, "ETag"); !bytes.Equal(got.Body, was.Body) || seen == "" || now != seen {
 			t.Errorf("a stale surface serves %s under %s, want the %s under %s it held", got.Body, now, was.Body, seen)
 		}
 		under := func(tag string) int {
-			req := r.request("PATCH", at, slices.Concat(r.extra, []wire.Header{{Name: "If-Match", Value: tag}}),
+			req := r.Request("PATCH", at, slices.Concat(r.Extra, []wire.Header{{Name: "If-Match", Value: tag}}),
 				`{"DateTimeLocalOffset":"+03:00"}`)
-			return r.send(t, req).Status
+			return r.Send(t, req).Status
 		}
 		if got := under(seen); got != 412 {
 			t.Errorf("a write under the tag a stale surface serves = %d, want 412: the setting has changed", got)
@@ -85,10 +85,10 @@ func TestStaleLog(t *testing.T) {
 		wantSet(t, r.n, "stale", "10m")
 		boardIn(t, r)
 		wantEntries(t, r, "1", "2", "3")
-		if got := r.fetch(t, "GET", logEntries+"/4"); got.Status != 404 {
+		if got := r.Fetch(t, "GET", logEntries+"/4"); got.Status != 404 {
 			t.Errorf("an entry appended since = %d, want 404", got.Status)
 		}
-		if got := r.fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
 			t.Fatalf("ClearLog = %d, want done", got.Status)
 		}
 		wantEntries(t, r, "1", "2", "3")
@@ -104,7 +104,7 @@ func TestStaleLog(t *testing.T) {
 				"    only: {value: {support: served}, from: manual}\n"))
 		cleared := func() {
 			t.Helper()
-			if got := r.fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", clearLog, `{}`); got.Status/100 != 2 {
 				t.Fatalf("ClearLog = %d, want done", got.Status)
 			}
 		}
@@ -114,11 +114,11 @@ func TestStaleLog(t *testing.T) {
 		cleared()
 		var one entryRow
 		var all struct{ Members []entryRow }
-		got := r.fetch(t, "GET", logEntries+"?only")
+		got := r.Fetch(t, "GET", logEntries+"?only")
 		if err := json.Unmarshal(got.Body, &one); err != nil || one.ID != "3" || one.Message != "Operator note" {
 			t.Errorf("only of the log = %d %.300q, want the entry it held", got.Status, got.Body)
 		}
-		got = r.fetch(t, "GET", logEntries+"?$expand=.")
+		got = r.Fetch(t, "GET", logEntries+"?$expand=.")
 		if err := json.Unmarshal(got.Body, &all); err != nil || len(all.Members) != 1 ||
 			all.Members[0].Message != "Operator note" {
 			t.Errorf("the expanded log = %d %.300q, want the entry it held", got.Status, got.Body)
@@ -144,7 +144,7 @@ func TestStaleSubscriptions(t *testing.T) {
 				ID string `json:"@odata.id"`
 			}
 		}
-		testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", subscriptions).Body, &coll))
+		testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", subscriptions).Body, &coll))
 		var ids []string
 		for _, m := range coll.Members {
 			ids = append(ids, m.ID)
@@ -155,7 +155,7 @@ func TestStaleSubscriptions(t *testing.T) {
 	}
 	reads := func(what, at string, want int) {
 		t.Helper()
-		if got := r.fetch(t, "GET", at); got.Status != want {
+		if got := r.Fetch(t, "GET", at); got.Status != want {
 			t.Errorf("%s: GET %s = %d, want %d", what, at, got.Status, want)
 		}
 	}
@@ -163,7 +163,7 @@ func TestStaleSubscriptions(t *testing.T) {
 	first, second := subscribe(t, r, d.URL, "first"), subscribe(t, r, d.URL, "second")
 	wantSet(t, r.n, "stale", "")
 	for _, at := range []string{first, second, captured} {
-		if got := r.fetch(t, "DELETE", at); got.Status/100 != 2 {
+		if got := r.Fetch(t, "DELETE", at); got.Status/100 != 2 {
 			t.Fatalf("DELETE %s = %d, want done", at, got.Status)
 		}
 		lists("stale, "+at+" deleted", captured, first, second)
@@ -197,7 +197,7 @@ func TestStaleTasks(t *testing.T) {
 	reads := func(what string, want int, ats ...string) {
 		t.Helper()
 		for _, at := range ats {
-			if got := r.fetch(t, "GET", at); got.Status != want {
+			if got := r.Fetch(t, "GET", at); got.Status != want {
 				t.Errorf("%s: GET %s = %d, want %d", what, at, got.Status, want)
 			}
 		}

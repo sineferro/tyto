@@ -271,4 +271,9 @@ func (i *IPMI) SensorHook() machine.Hook {
 }
 
 // Readings are what the sensors read, all at one instant.
-func (i IPMITable) Readings() ipmitable.SensorReadings { return i.s.ipmi.sensors.Readings() }
+func (i IPMITable) Readings() ipmitable.SensorReadings {
+	if m := i.memory(); m != nil {
+		return m.readings
+	}
+	return i.s.ipmi.sensors.Readings()
+}

@@ -28,7 +28,7 @@ func TestFailures(t *testing.T) {
 		forms := map[importer.BodyClass]int{}
 		for _, f := range c.r.store.Failures() {
 			forms[f.Form]++
-			got := c.r.fetch(t, "GET", f.Path)
+			got := c.r.Fetch(t, "GET", f.Path)
 			asCaptured(t, "GET "+f.Path, got, f)
 			if d := date(t, got); !d.Equal(epoch) {
 				t.Errorf("GET %s: Date %v, want the node clock's %v", f.Path, d, epoch)
@@ -73,7 +73,7 @@ func TestNotFound(t *testing.T) {
 				if !ok {
 					t.Fatalf("the capture holds no answer to its %s probe", id)
 				}
-				asCaptured(t, "GET "+p.Target, r.fetch(t, "GET", p.Target), *p.Answer)
+				asCaptured(t, "GET "+p.Target, r.Fetch(t, "GET", p.Target), *p.Answer)
 			}
 			// Any other path the BMC lacks is answered in the form the machine gives for it, and as its probe was.
 			wantType, wantBody := missingForm(t, m, m.System())
@@ -81,7 +81,7 @@ func TestNotFound(t *testing.T) {
 			for _, p := range []string{m.System() + "/TytoAbsent", m.Manager() + "/TytoAbsent/Deeper"} {
 				want := *page
 				want.Path = p
-				got := r.fetch(t, "GET", p)
+				got := r.Fetch(t, "GET", p)
 				asCaptured(t, "GET "+p, got, want)
 				ct, _ := value(got.Headers, "Content-Type")
 				if got.Status != 404 || string(got.Body) != wantBody || ct != wantType {
@@ -92,7 +92,7 @@ func TestNotFound(t *testing.T) {
 			// A path the relayed controller lacks is answered as its family has it answer one, not as the BMC does.
 			if relayed := m.Relayed(0); relayed != "" {
 				under := relayed + "/TytoAbsent"
-				got := r.fetch(t, "GET", under)
+				got := r.Fetch(t, "GET", under)
 				code, id := errorObject(t, got.Body)
 				errs := relayErrors(t, m)
 				if got.Status != 404 || code != errs.Code.V+"ResourceNotFound" || id != errs.MessageID.V+"ResourceNotFound" {
@@ -114,7 +114,7 @@ func TestContentLength(t *testing.T) {
 			r := replayMachine(t, m, fixtures.CrawlDir)
 			check := func(method, p string, at int) {
 				t.Helper()
-				got := r.fetch(t, method, p)
+				got := r.Fetch(t, method, p)
 				v, n := value(got.Headers, "Content-Length")
 				if n != 1 || v != strconv.Itoa(len(got.Body)) {
 					t.Errorf("%s %s: %d Content-Length %q for a %d-byte body, want one, the body's", method, p, n, v,
@@ -181,7 +181,7 @@ func TestFingerprints(t *testing.T) {
 					if !ok {
 						t.Fatalf("%s: %s was not captured", c.name, p)
 					}
-					got := r.fetch(t, "GET", p)
+					got := r.Fetch(t, "GET", p)
 					asCaptured(t, c.name+": GET "+p, got, want)
 					who := answerer.Answering(marks, fromWire(got.Headers))
 					if owner := ownedBy(t, m, p, c.on...); who != owner {
@@ -198,7 +198,7 @@ func TestFingerprints(t *testing.T) {
 					}
 				case c.name == "early":
 					ctl := m.Resource(t, c.paths[1], c.on...).Style
-					_, etags := value(r.fetch(t, "GET", c.paths[1]).Headers, "ETag")
+					_, etags := value(r.Fetch(t, "GET", c.paths[1]).Headers, "ETag")
 					if m.Machine.Styles[ctl].ETag != nil || etags != 0 || !labels[answerer.BMC] || labels[m.RelayAnswerer(t)] {
 						t.Errorf("the early level's stub has %d ETags and the marks %v, want none, and the BMC's", etags, labels)
 					}
@@ -246,7 +246,7 @@ func bodyStyles(t *testing.T, m *machines.M) {
 	})
 	table := m.Families(t)
 	r := replaying(t, importedAs(t, dump, m.Machine.Family, table), table)
-	nat := r.fetch(t, "GET", m.System())
+	nat := r.Fetch(t, "GET", m.System())
 	want, _ := r.store.Resource(m.System())
 	asCaptured(t, "GET "+m.System(), nat, want)
 	if !bytes.Contains(nat.Body, []byte("\n  \"")) {
@@ -260,7 +260,7 @@ func bodyStyles(t *testing.T, m *machines.M) {
 	}
 	for _, p := range paths {
 		style := m.Machine.Styles[m.Resource(t, p).Style]
-		got := r.fetch(t, "GET", p)
+		got := r.Fetch(t, "GET", p)
 		want, _ := r.store.Resource(p)
 		asCaptured(t, "GET "+p, got, want)
 		var keys []string
@@ -316,9 +316,9 @@ func TestDateClock(t *testing.T) {
 				if o := ownedBy(t, m, p); o != answerer.BMC && o != answerer.Unknown {
 					at = at.Add(-m.Skew(t, relayName(t, m), string(o)))
 				}
-				before := date(t, r.fetch(t, "GET", p))
+				before := date(t, r.Fetch(t, "GET", p))
 				r.clk.Advance(delta)
-				after := date(t, r.fetch(t, "GET", p))
+				after := date(t, r.Fetch(t, "GET", p))
 				if !before.Equal(at) || after.Sub(before) != delta || before.Format(http.TimeFormat) == capturedDate ||
 					capturedDate == "" {
 					t.Errorf("%s: Date %v then %v across %v (captured %q); want it to follow the clock, never the capture",

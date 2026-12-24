@@ -2,7 +2,10 @@
 
 package framing
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestMessage(t *testing.T) {
 	for want, fields := range map[string][]string{
@@ -15,6 +18,23 @@ func TestMessage(t *testing.T) {
 	} {
 		if got := string(Message(fields...)); got != want {
 			t.Errorf("Message(%q) = %q, want %q", fields, got, want)
+		}
+	}
+}
+
+func TestSeed(t *testing.T) {
+	t.Parallel()
+	want := Seed([]byte("a"), "b", "c")
+	if !bytes.Equal(want, Seed([]byte("a"), "b", "c")) {
+		t.Error("the same words of one seed name two seeds")
+	}
+	for name, got := range map[string][]byte{
+		"another seed":            Seed([]byte("b"), "b", "c"),
+		"other words":             Seed([]byte("a"), "b", "d"),
+		"the words cut elsewhere": Seed([]byte("a"), "bc"),
+	} {
+		if bytes.Equal(got, want) {
+			t.Errorf("%s: the same seed", name)
 		}
 	}
 }

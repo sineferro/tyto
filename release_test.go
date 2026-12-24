@@ -228,7 +228,7 @@ func TestReleaseHasNoHook(t *testing.T) {
 		"roost/internal/trace.granting", "roost/internal/record.flushing", "roost/sanitize.stepping",
 		"roost/program/version.overridden",
 		"tyto/author.stepping", "tyto/compare.passing",
-		"tyto/ingest/generate.bound", "tyto/node.crashing", "tyto/view/https.heldHook",
+		"tyto/ingest/generate.bound", "tyto/node.crashing", "tyto/node/board.relaying", "tyto/view/https.heldHook",
 	} {
 		if variable(released, name) {
 			t.Errorf("the release binary holds the variable %s", name)

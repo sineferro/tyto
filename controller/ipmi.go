@@ -77,6 +77,31 @@ type IPMI struct {
 	params  lanParameters
 }
 
+// ipmiMarks are what Sim.wmu guards of what a read over IPMI shows.
+type ipmiMarks struct {
+	chassis chassis
+	boot    bootOptions
+	params  lanParameters
+}
+
+// marksAt are the marks at now. It requires Sim.wmu held.
+func (i *IPMI) marksAt(now time.Time) ipmiMarks {
+	out := ipmiMarks{i.chassis.at(now), i.boot, i.params}
+	out.boot.more = slices.Clone(i.boot.more)
+	return out
+}
+
+// marksAt are the marks as of view.
+func (s *Sim) marksAt(view View) ipmiMarks {
+	if m := s.remembered(view); m != nil {
+		return m.marks
+	}
+	now := view.Machine.Now()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.ipmi.marksAt(now)
+}
+
 // IPMI is what the controller holds for IPMI, which one that serves none has too, of nothing.
 func (s *Sim) IPMI() *IPMI { return &s.ipmi }
 

@@ -63,8 +63,8 @@ A capability is proved on a machine in the test roost, `testing/roost/`, whose v
    `captures` list;
 3. a scenario in `testing/roost/scenarios/` that `needs` the capability and drives it as a client would, and a case
    line that names it, `NAME T-X-NNN: scenario`, in one of the gates files CI runs (`tools.txt`, `replay.txt`,
-   `model.txt`, `telemetry.txt` or `ipmi.txt`): a scenario of the test roost that no such line names fails
-   `go test ./internal/dev/gatecheck`.
+   `model.txt`, `telemetry.txt`, `ipmi.txt`, `host.txt` or `emulated.txt`): a scenario of the test roost that no such
+   line names fails `go test ./internal/dev/gatecheck`.
 
 [first-roost.md][roost: first-roost.md] walks through the shapes of these files. Check the roost, then run its scenarios:
 

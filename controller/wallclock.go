@@ -72,13 +72,13 @@ func (c *wallClock) at(at time.Time) reading {
 }
 
 // on is the clock as of view. A copy is read on the clock as it goes on, not as it was copied.
-func (c *wallClock) on(view machine.Instant) reading {
-	if _, copied := view.(Remembering); copied {
-		return c.at(view.Now())
+func (c *wallClock) on(view View) reading {
+	if view.Copy != nil {
+		return c.at(view.Machine.Now())
 	}
 	r := c.held()
-	if view.Seq() >= r.seq {
-		r.machine = c.offset(view)
+	if view.Machine.Seq() >= r.seq {
+		r.machine = c.offset(view.Machine)
 	}
 	return r
 }
@@ -182,45 +182,6 @@ func (c *wallClock) kept(view machine.Instant, keys []machine.Key) (time.Duratio
 		out[i] = Dating{Key: d.key, At: d.at, Shown: c.held().dating(d)}
 	}
 	return r.ahead, out
-}
-
-// timed is a view that tells one time however long an answer is made on it: what the controller of told showed as it was taken.
-type timed struct {
-	machine.Instant
-	of   *Sim
-	told reading
-}
-
-// Beneath is the view that v times.
-func (v timed) Beneath() machine.Instant { return v.Instant }
-
-// timing is snap as an answer of this controller's is made on it.
-func (s *Sim) timing(snap machine.Instant) machine.Instant {
-	snap = beneath(snap)
-	return timed{Instant: snap, of: s, told: s.clock.on(snap)}
-}
-
-func beneath(snap machine.Instant) machine.Instant {
-	if v, ok := snap.(timed); ok {
-		return v.Instant
-	}
-	return snap
-}
-
-// readingAt is the clock as it is set for an answer that is made on snap.
-func (s *Sim) readingAt(snap machine.Instant) reading {
-	if v, ok := snap.(timed); ok && v.of == s {
-		return v.told
-	}
-	return s.clock.on(beneath(snap))
-}
-
-// Time is the time on the controller's clock as of snap, the reference's for no controller.
-func (s *Sim) Time(snap machine.Instant) time.Time {
-	if s == nil {
-		return snap.Now()
-	}
-	return s.readingAt(snap).tell(snap.Now())
 }
 
 // dated is Dated by the controller's clock, at now on the reference.
@@ -329,33 +290,29 @@ func (s *Sim) owner(path string) *Sim {
 	return s
 }
 
-// shownText is v, the text at key as of snap, as the resource at path shows it: a date by the reference as the clock of the
+// shownText is v, the text at key as of view, as the resource at path shows it: a date by the reference as the clock of the
 // controller that the resource is of had it, in the form of the captured date lit, in UTC to the second where lit is none.
-func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, snap machine.Instant) string {
+func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, view View) string {
 	o := s.owner(path)
 	d, ok := o.clock.dateOf(key, v)
 	if !ok {
 		return v
 	}
-	told := o.readingAt(snap)
-	if m := o.remembered(snap); m != nil {
-		told = m.clock
-	}
-	shown := told.dating(d)
+	shown := o.setAsOf(view).dating(d)
 	if q, ok := stamped(lit, shown); ok {
 		return string(q[1 : len(q)-1])
 	}
 	return shown.UTC().Format(time.RFC3339)
 }
 
-// ownText is v, the text at key as of snap, as what the controller tells of itself has it, which no capture gives a form: a
+// ownText is v, the text at key as of view, as what the controller tells of itself has it, which no capture gives a form: a
 // date by its clock, and v as it is where that is the date the machine holds.
-func (s *Sim) ownText(key machine.Key, v string, snap machine.Instant) string {
+func (s *Sim) ownText(key machine.Key, v string, view View) string {
 	d, ok := s.clock.dateOf(key, v)
 	if !ok {
 		return v
 	}
-	shown := s.readingAt(snap).dating(d)
+	shown := s.setAsOf(view).dating(d)
 	if shown.Equal(d.at) {
 		held, _, _ := strings.Cut(v, " ")
 		return held
@@ -414,10 +371,10 @@ func (s *Sim) mayRun(path string, body []byte) bool {
 	})
 }
 
-// run is body, the answer at path as of snap, with the time in each place that shows the clock of the controller that the
+// run is body, the answer at path as of view, with the time in each place that shows the clock of the controller that the
 // resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It comes after
 // the entity tag is drawn, which leaves the time out.
-func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instant) []byte {
+func (s *Sim) run(path string, body []byte, pinned []string, view View) []byte {
 	if !s.mayRun(path, body) {
 		return body
 	}
@@ -428,8 +385,8 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 			if c.at.Path != id {
 				continue
 			}
-			now := o.Time(snap)
-			if m := o.remembered(snap); m != nil {
+			now := o.Time(view)
+			if m := o.remembered(view); m != nil {
 				now = m.at
 			}
 			v, _ := stamped(c.captured, now)

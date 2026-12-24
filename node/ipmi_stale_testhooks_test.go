@@ -92,7 +92,7 @@ func redfishClimbs(t *testing.T) {
 	}
 	at(surf.Slow)
 	waiters := r.clk.Waiters()
-	late := r.later(t, "GET", "/redfish/v1")
+	late := r.Later(t, "GET", "/redfish/v1")
 	testkit.Must(t, r.clk.BlockUntil(waiters+1, surfaceWait))
 	at(surf.Slow)
 	r.clk.Advance(5 * time.Second)
@@ -112,7 +112,7 @@ func redfishClimbs(t *testing.T) {
 	awaitSurface(t, r.n, surf.Stuck)
 	at(surf.Stuck)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	advanced(t, r.n, "10m")
+	clockAdvanced(t, r.n, "10m")
 	if got := r.redfish(t, replayAccount); got != 200 {
 		t.Errorf("after a reset Redfish answers %d, want 200", got)
 	}
@@ -121,14 +121,14 @@ func redfishClimbs(t *testing.T) {
 }
 
 func ipmiStatesByAct(t *testing.T) {
-	cfg := levelRig(t, "surface", ipmiLifed)
+	cfg := levelRig(t, "surface", ipmiWithLife)
 	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
 	token := loginToken(t, r.n)
 	redfish := func(what string) {
 		t.Helper()
-		if got := tokened(t, r.n, token); got != 200 {
+		if got := tokenStatus(t, r.n, token); got != 200 {
 			t.Errorf("%s: a read in the Redfish session = %d, want 200", what, got)
 		}
 		if got := r.n.surfaceNow().Status().State; got != surf.Up {
@@ -150,22 +150,22 @@ func ipmiStatesByAct(t *testing.T) {
 		} else {
 			wantUnreachable(t, state, l, r.n.IPMIAddr())
 		}
-		advanced(t, r.n, "59s")
+		clockAdvanced(t, r.n, "59s")
 		wantIPMI(t, r.n, "short of its end", state, "act", 0)
-		advanced(t, r.n, "1s")
+		clockAdvanced(t, r.n, "1s")
 		wantIPMI(t, r.n, "at its end", "restarting", "act", 0)
 		redfish("IPMI restarting")
-		advanced(t, r.n, "30s")
+		clockAdvanced(t, r.n, "30s")
 		wantIPMI(t, r.n, "restarted", "up", "", 0)
 		l.ended("after "+state, s)
 	}
 	s := l.in(replayAccount)
 	set("stale")
 	l.works("stale", s)
-	advanced(t, r.n, "59s")
+	clockAdvanced(t, r.n, "59s")
 	l.works("stale still", s)
 	wantIPMI(t, r.n, "short of its end", "stale", "act", 0)
-	advanced(t, r.n, "1s")
+	clockAdvanced(t, r.n, "1s")
 	wantIPMI(t, r.n, "at its end", "up", "", 0)
 	l.works("caught up", s)
 	ipmiSet(t, r.n, "stale", 204)
@@ -188,7 +188,7 @@ func ipmiStatesByTrigger(t *testing.T) {
 	l.pings("which is no request")
 	second := l.in(replayAccount)
 	wantIPMI(t, r.n, "at both loads", "up", "", 0)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	commands(5)
 	wantIPMI(t, r.n, "at the load of requests once more", "up", "", 0)
 	commands(1)
@@ -198,10 +198,10 @@ func ipmiStatesByTrigger(t *testing.T) {
 	if got := r.redfish(t, replayAccount); got != 200 {
 		t.Errorf("Redfish answers %d while IPMI is stale", got)
 	}
-	advanced(t, r.n, "50s") // a session may be idle for a minute at most
+	clockAdvanced(t, r.n, "50s") // a session may be idle for a minute at most
 	commands(1)
 	l.works("the other session, late", second)
-	advanced(t, r.n, "10s")
+	clockAdvanced(t, r.n, "10s")
 	wantIPMI(t, r.n, "the state over", "up", "", 0)
 
 	changed := r.n.ipmiSurfaceNow().Changed()
@@ -216,7 +216,7 @@ func ipmiStatesByTrigger(t *testing.T) {
 	if got := r.redfish(t, replayAccount); got != 200 {
 		t.Errorf("Redfish answers %d while IPMI is stuck", got)
 	}
-	advanced(t, r.n, "90s")
+	clockAdvanced(t, r.n, "90s")
 	wantIPMI(t, r.n, "restarted", "up", "", 0)
 	ipmiHolds(t, "restarted", r.n, 0)
 	s = l.in(replayAccount)
@@ -243,9 +243,9 @@ func ipmiCrashByTrigger(t *testing.T) {
 	if got := r.redfish(t, replayAccount); got != 200 {
 		t.Errorf("Redfish answers %d while IPMI is crashed", got)
 	}
-	advanced(t, r.n, "1m")
+	clockAdvanced(t, r.n, "1m")
 	wantIPMI(t, r.n, "at its end", "restarting", "trigger", 0)
-	advanced(t, r.n, "30s")
+	clockAdvanced(t, r.n, "30s")
 	wantIPMI(t, r.n, "restarted", "up", "", 0)
 	l.ended("restarted", s)
 	l.in(replayAccount)
@@ -254,7 +254,7 @@ func ipmiCrashByTrigger(t *testing.T) {
 // ipmiStale has each surface write while IPMI is stale, and a reset of the system put the kept limit of the channel in force
 // again, which the one level that IPMI shows is of.
 func ipmiStale(t *testing.T) {
-	cfg := levelRig(t, "surface", ipmiLifed)
+	cfg := levelRig(t, "surface", ipmiWithLife)
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
 	kept := controller.Account{UserName: "kept", Password: "kept-pw-0123", RoleID: "Operator"}
@@ -282,8 +282,8 @@ func ipmiStale(t *testing.T) {
 	was := l.in(kept)
 	ipmiSet(t, r.n, "stale", 204)
 	r.enrolled(t, made)
-	l.runs("a name written while stale", admin, 0, setUserName, naming(3, "renamed")...)
-	if got := r.redfish(t, named(controller.Account{UserName: "renamed"}, kept.Password)); got != 200 {
+	l.runs("a name written while stale", admin, 0, setUserName, nameRequest(3, "renamed")...)
+	if got := r.redfish(t, withPassword(controller.Account{UserName: "renamed"}, kept.Password)); got != 200 {
 		t.Errorf("the account renamed over a stale IPMI reads over Redfish with %d, want 200", got)
 	}
 	l.works("a login of an account made since", l.in(made))
@@ -291,7 +291,7 @@ func ipmiStale(t *testing.T) {
 	if _, err := l.login(kept); err == nil {
 		t.Error("an account renamed since logs in by the name it had")
 	}
-	got := r.fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"PowerCycle"}`)
+	got := r.Fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"PowerCycle"}`)
 	if got.Status/100 != 2 {
 		t.Fatalf("the reset = %d", got.Status)
 	}
@@ -303,12 +303,12 @@ func ipmiStale(t *testing.T) {
 	ipmiSet(t, r.n, "stale", 204)
 	shows("set stale again", "kept", "", 4)
 	ipmiSet(t, r.n, "up", 204)
-	l.runs("a write over the limit in force again", admin, 0xd4, setUserName, naming(3, "again")...)
+	l.runs("a write over the limit in force again", admin, 0xd4, setUserName, nameRequest(3, "again")...)
 	shows("up again", "renamed", "made", 3)
 }
 
 func ipmiStaleLimit(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", ipmiLifed))
+	r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 	l := lanOf(t, r)
 	admin, other := l.as(replayAccount, proto.PrivilegeAdministrator), l.as(replayAccount, proto.PrivilegeAdministrator)
 	shows := func(what string, active, kept byte) {
@@ -349,7 +349,7 @@ func TestIPMITriggeringRequest(t *testing.T) {
 	l := lanOf(t, r)
 	s := l.in(replayAccount)
 	l.works("the first", s)
-	armed(t, r.n, `{"kind":"ipmi-code","code":192}`)
+	faultArmed(t, r.n, `{"kind":"ipmi-code","code":192}`)
 	changed := r.n.ipmiSurfaceNow().Changed()
 	err := l.unanswered(func() { l.doneStuck(r, changed) }, func() error {
 		_, err := s.Command(l.ctx, 6, sessionInfo, 0)
@@ -359,7 +359,7 @@ func TestIPMITriggeringRequest(t *testing.T) {
 		t.Errorf("the second: %v, want no answer", err)
 	}
 	l.wantSilent("stuck", s)
-	wantApplied(t, r.n, "stuck", 0)
+	wantFaultsApplied(t, r.n, "stuck", 0)
 	if rows := r.n.ipmiLog(); len(rows) != 1 {
 		t.Errorf("the log holds %d requests, want the first alone", len(rows))
 	}

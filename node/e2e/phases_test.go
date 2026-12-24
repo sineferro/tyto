@@ -182,12 +182,12 @@ func TestPhasedUpdateNode(t *testing.T) {
 		r.clk.Advance(verifyTime)
 		runOf(t, r, update.RunRunning, update.PhaseApply)
 		patch := func() int {
-			return r.send(t, r.request("PATCH", "/redfish/v1/Systems/1", r.extra, `{"AssetTag":"x"}`)).Status
+			return r.Send(t, r.Request("PATCH", "/redfish/v1/Systems/1", r.Extra, `{"AssetTag":"x"}`)).Status
 		}
 		if got := patch(); got != 409 {
 			t.Errorf("a PATCH in the apply = %d, want the busy form's 409", got)
 		}
-		if got := r.send(t, r.request("GET", "/redfish/v1/Systems/1", r.extra)).Status; got != 200 {
+		if got := r.Send(t, r.Request("GET", "/redfish/v1/Systems/1", r.Extra)).Status; got != 200 {
 			t.Errorf("a GET in the apply = %d, want 200", got)
 		}
 		r.clk.Advance(2 * time.Minute)
@@ -236,7 +236,7 @@ func TestPhasedUpdateNode(t *testing.T) {
 		r.clk.Advance(verifyTime)
 		r.clk.Advance(10 * time.Second)
 		answers := func() bool {
-			_, _, err := r.client.Do(context.Background(), r.request("GET", "/redfish/v1", r.extra), func(_ *wire.Response,
+			_, _, err := r.Client.Do(context.Background(), r.Request("GET", "/redfish/v1", r.Extra), func(_ *wire.Response,
 				b io.Reader) error {
 				_, err := io.Copy(io.Discard, b)
 				return err

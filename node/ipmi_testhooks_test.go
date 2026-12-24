@@ -29,7 +29,7 @@ func TestIPMISplitCrash(t *testing.T) {
 	if got := r.redfish(t, made); got != 401 {
 		t.Errorf("after the crash Redfish answers a user of IPMI's own %d, want 401", got)
 	}
-	if got := lostKeys(r.n); len(got) != 0 {
+	if got := withoutIPMI(r.n); len(got) != 0 {
 		t.Errorf("the status lists %q without a key", got)
 	}
 }

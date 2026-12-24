@@ -18,7 +18,7 @@ func TestStaleIdentify(t *testing.T) {
 	for _, stored := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stored %v", stored), func(t *testing.T) {
 			t.Parallel()
-			r := modelServed(t, levelRig(t, "surface", indicated(stored)...))
+			r := modelServed(t, levelRig(t, "surface", identifiable(stored)...))
 			l := lanOf(t, r)
 			s := l.as(replayAccount, proto.PrivilegeOperator)
 			shows := func(what, want string) {
@@ -30,7 +30,7 @@ func TestStaleIdentify(t *testing.T) {
 			l.chassis("identify for 15 seconds", s, 0, chassisIdentify, 15)
 			shows("up", "true")
 			wantSet(t, r.n, "stale", "")
-			advanced(t, r.n, "20s")
+			clockAdvanced(t, r.n, "20s")
 			l.wantChassis("past its end", s, 0x21, 0, 0x40, 0)
 			shows("stale, past its end", "true")
 			wantSet(t, r.n, "up", "")
@@ -45,7 +45,7 @@ func TestStaleIdentify(t *testing.T) {
 				return
 			}
 			wantSet(t, r.n, "stale", "")
-			got := r.fetch(t, "PATCH", theSystem, `{"LocationIndicatorActive":false,"PowerRestorePolicy":"AlwaysOff"}`)
+			got := r.Fetch(t, "PATCH", theSystem, `{"LocationIndicatorActive":false,"PowerRestorePolicy":"AlwaysOff"}`)
 			if got.Status/100 != 2 {
 				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 			}

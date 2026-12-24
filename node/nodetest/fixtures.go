@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"go.yaml.in/yaml/v3"
 )
@@ -73,4 +74,21 @@ func HardwareEdited(t *testing.T, tree string, edit func(hw map[string]any)) {
 	now, err := yaml.Marshal(hw)
 	testkit.Must(t, err)
 	testkit.Must(t, os.WriteFile(at, now, 0o600))
+}
+
+// AccountsPath is where WithAccounts puts the accounts.
+const AccountsPath = "/redfish/v1/AccountService/Accounts"
+
+// WithAccounts gives the machine an account service, whose lockout is of three failures.
+func WithAccounts(name string) []machines.Change {
+	machine := "machines/" + name + ".yaml"
+	const root, resources = "      Systems: {\"@odata.id\": /redfish/v1/Systems}\n", "\nresources:\n"
+	return []machines.Change{
+		machines.Replace(machine, root, root+"      AccountService: {\"@odata.id\": /redfish/v1/AccountService}\n"),
+		machines.Replace(machine, resources, resources+"  - path: /redfish/v1/AccountService\n    style: bmc\n    allow: GET\n"+
+			"    build: AccountService\n    version: v1_17_0\n    body: {Name: Account Service, "+
+			"AccountLockoutThreshold: 3, AccountLockoutDuration: 30, AccountLockoutCounterResetAfter: 30, "+
+			"Accounts: {\"@odata.id\": "+AccountsPath+"}}\n  - path: "+AccountsPath+"\n    style: bmc\n"+
+			"    allow: GET, POST\n    collection: {type: ManagerAccountCollection, name: Accounts, members: []}\n"),
+	}
 }

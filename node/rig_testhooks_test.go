@@ -5,37 +5,35 @@
 package node
 
 import (
-	"sync/atomic"
 	"testing"
 
 	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/admitted"
 )
 
-// assembled is the start of a rig whose families a test has edited, from the parts it holds.
-func assembled(t testing.TB, c rig, from origin) (*admission.Resolved, error) {
+// supervisedConfig is the settings of the node supervised serves.
+func supervisedConfig(t *testing.T, index int) rig {
 	t.Helper()
-	var pl *platform.Platform
-	if c.Platform != "" {
-		var err error
-		if pl, err = admitted.PlatformIn(c.roost, c.Platform, c.Bundle); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return admission.Assembled(admission.Given{Store: c.Capture, Report: from.report, Table: c.Profiles, Platform: pl,
-		Pin: c.PinWrites})
+	return rig{Rig: nodetest.SupervisedRig(t, index)}
 }
 
-// withClasses lands the BMC's writes where classes say, in every node the test starts.
-func withClasses(t testing.TB, classes map[controller.Place]controller.WriteRule) {
+// panicsOnce panics the first time node index enters unit.
+func panicsOnce(t *testing.T, index int, unit string) {
 	t.Helper()
-	OnWriteClasses(classes)
-	t.Cleanup(func() { OnWriteClasses(nil) })
+	faulting(t, nodetest.PanicsAfter(index, unit, 0))
+}
+
+// panicsAfter lets node index enter unit pass times, then panics the next time it does.
+func panicsAfter(t *testing.T, index int, unit string, pass int) {
+	t.Helper()
+	faulting(t, nodetest.PanicsAfter(index, unit, pass))
+}
+
+// stopping holds node 1 at units, until the test lets it go.
+func stopping(t *testing.T, units ...string) nodetest.Stops {
+	t.Helper()
+	return nodetest.Stopping(t, faulting, units...)
 }
 
 // stoppable serves cfg on clk until stop is called or the test ends.
@@ -46,7 +44,14 @@ func stoppable(t *testing.T, cfg rig, clk clock.Clock) (*replay, func()) {
 		t.Fatal(err)
 	}
 	stop := nodetest.Serving(t, n)
-	return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
+	return &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n}, stop
+}
+
+// withClasses lands the BMC's writes where classes say, in every node the test starts.
+func withClasses(t testing.TB, classes map[controller.Place]controller.WriteRule) {
+	t.Helper()
+	OnWriteClasses(classes)
+	t.Cleanup(func() { OnWriteClasses(nil) })
 }
 
 // faulting sets f as the node fault hook until the test ends.
@@ -60,31 +65,4 @@ func faulting(t *testing.T, f func(node int, unit string)) {
 func supervised(t *testing.T, index int) *Node {
 	t.Helper()
 	return servingOn(t, supervisedConfig(t, index), clock.NewDriven(epoch))
-}
-
-// panicsOnce panics the first time node index enters unit.
-func panicsOnce(t *testing.T, index int, unit string) {
-	t.Helper()
-	panicsAfter(t, index, unit, 0)
-}
-
-// panicsAfter lets node index enter unit pass times, then panics the next time it does.
-func panicsAfter(t *testing.T, index int, unit string, pass int) {
-	t.Helper()
-	var left atomic.Int32
-	left.Store(int32(pass) + 1)
-	faulting(t, func(node int, u string) {
-		if node == index && u == unit && left.Add(-1) == 0 {
-			panic("a bug in the " + u)
-		}
-	})
-}
-
-// supervisedConfig is the settings of the node supervised serves.
-func supervisedConfig(t *testing.T, index int) rig {
-	t.Helper()
-	cfg := rootCfg(t, testkit.Loopback())
-	cfg.Capture, cfg.Profiles, cfg.Index = sessionStore(t, sessionCapture(300)), withRules(t, nil), index
-	cfg.Accounts = []controller.Account{nodeAdmin}
-	return cfg
 }

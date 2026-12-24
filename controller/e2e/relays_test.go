@@ -29,12 +29,12 @@ type answering struct {
 
 func (r *answering) Open(machine.Instant) bool { return r.open }
 
-func (r *answering) Relay(_ context.Context, req *controller.Request, _ machine.Instant) controller.Answer {
+func (r *answering) Relay(_ context.Context, req *controller.Request, _ controller.View) controller.Answer {
 	r.paths, r.frozen = append(r.paths, req.Path), append(r.frozen, req.Frozen())
 	return controller.Answer{Status: 200, Body: []byte(r.tag)}
 }
 
-func (r *answering) Failure(path string, status int, _ machine.Instant) controller.Answer {
+func (r *answering) Failure(path string, status int, _ controller.View) controller.Answer {
 	return controller.Answer{Status: status, Body: []byte("failure of " + r.tag + " at " + path)}
 }
 

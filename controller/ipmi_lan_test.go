@@ -223,7 +223,7 @@ func TestLANOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body := string(s.foundAt(boundsPath, s.m.View())); body != "{}" {
+	if body := string(s.foundAt(boundsPath, Live(s.m.View()))); body != "{}" {
 		t.Fatalf("the resource is %s, want its member left out", body)
 	}
 	i := s.IPMITable(t.Context(), func() error { return nil })

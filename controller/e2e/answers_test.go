@@ -355,12 +355,12 @@ func (*relayed) Queries() profile.Queries { return profile.Queries{} }
 
 func (*relayed) Owner() *controller.Sim { return nil }
 
-func (r *relayed) Relay(_ context.Context, req *controller.Request, snap machine.Instant) controller.Answer {
-	r.paths, r.at = append(r.paths, req.Path), append(r.at, snap.Now())
+func (r *relayed) Relay(_ context.Context, req *controller.Request, view controller.View) controller.Answer {
+	r.paths, r.at = append(r.paths, req.Path), append(r.at, view.Machine.Now())
 	return controller.Answer{Status: 299}
 }
 
-func (r *relayed) Failure(string, int, machine.Instant) controller.Answer {
+func (r *relayed) Failure(string, int, controller.View) controller.Answer {
 	return controller.Answer{Status: 598}
 }
 

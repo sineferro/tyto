@@ -25,7 +25,7 @@ func TestReleaseHostOpens(t *testing.T) {
 
 // A release node runs its host's process, with the directory and the computer that the node gives, and ends it with the node.
 func TestReleaseHostRuns(t *testing.T) {
-	cfg, p := runnable(t)
+	cfg, p := hostRunnable(t)
 	_, host, cancel, done := hostServed(t, cfg, p)
 	if !host.Alive() {
 		t.Fatal("the host's process is not running")

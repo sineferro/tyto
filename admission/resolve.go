@@ -192,9 +192,8 @@ func (r *Resolved) SanitizedDigest() (string, error) {
 var ErrNoBundle = errors.New("admission: the platform tree holds no such bundle")
 
 // To is how a running start moves to another bundle of its platform tree: req, which names no capture, resolved at that
-// bundle, serving the primary capture of
-// that bundle's exposing set, with the request's family and pin setting kept. A
-// bundle the tree lacks is ErrNoBundle.
+// bundle, serving the primary capture of that bundle's exposing set, with the request's family and pin setting kept. A
+// bundle the tree lacks is ErrNoBundle. Several nodes may call it at once.
 func To(r *roostdir.Roost, req Request) func(bundle string) (*Resolved, error) {
 	return func(bundle string) (*Resolved, error) {
 		bundles, err := r.Bundles(req.Platform)
@@ -204,8 +203,9 @@ func To(r *roostdir.Roost, req Request) func(bundle string) (*Resolved, error) {
 		if !slices.Contains(bundles, bundle) {
 			return nil, ErrNoBundle
 		}
-		req.Bundle = bundle
-		return Resolve(r, req)
+		at := req // the nodes of a start share this function
+		at.Bundle = bundle
+		return Resolve(r, at)
 	}
 }
 

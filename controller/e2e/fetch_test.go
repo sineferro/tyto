@@ -971,7 +971,7 @@ type handover struct {
 	streamed *bool
 }
 
-func (h handover) Relay(_ context.Context, r *controller.Request, _ machine.Instant) controller.Answer {
+func (h handover) Relay(_ context.Context, r *controller.Request, _ controller.View) controller.Answer {
 	*h.streamed = r.Stream != nil
 	return controller.Answer{Status: 200}
 }

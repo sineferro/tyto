@@ -107,6 +107,14 @@ func (s *Sim) clash(set []StoredValue, under func(Place) (json.RawMessage, bool)
 	return ""
 }
 
+// storeAt is the configuration store as of view, with the identify state where that is of a memory.
+func (s *Sim) storeAt(view View) []StoredValue {
+	if m := s.remembered(view); m != nil {
+		return m.store
+	}
+	return s.storeNow()
+}
+
 // storeNow is the configuration store as it stands, read under one hold, so that a write landing meanwhile is seen
 // whole or not at all.
 func (s *Sim) storeNow() []StoredValue {

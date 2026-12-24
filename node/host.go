@@ -49,15 +49,15 @@ func (n *Node) openHost() error {
 	if n.model == nil || !n.model.hosted {
 		return ErrNoHost
 	}
-	id, disks, err := hostIdentity(n.tree, n.model.system())
+	id, disks, err := hostIdentity(n.tree, n.model.made.System())
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
-	options, order := hostOptions(n.tree, n.model.system())
+	options, order := hostOptions(n.tree, n.model.made.System())
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
-		Cards: hostCards(n.tree, n.model.system(), n.index), Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, Redirects: n.bmc.usbSockets(), IPMI: n.bmc.hostIPMI(),
+		Cards: hostCards(n.tree, n.model.made.System(), n.index), Network: h.network(n.index),
+		Options: options, Order: order, RTC: n.rtc, Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)
