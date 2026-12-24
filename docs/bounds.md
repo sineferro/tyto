@@ -184,6 +184,18 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
 - The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB
   (`efivars.maxName`), and 32 nodes a boot option's path (`efivars.maxNodes`).
 
+## A host's program
+
+Where `serve --host-program` runs a program as a host's software:
+
+- What the program writes: told to the machine at most 4 KiB at once (`software.maxWrote`), which keeps the last 64 KiB. What
+  waits is what a pipe of the system holds, and the program waits past that.
+- Text typed that the program has not read: what a pipe of the system holds. The rest is lost.
+- The wait for a program's reaper to end it: 5 seconds (`software.reaperWait`), past which the reaper and the
+  program's process group are killed.
+- What is read of its output once it has ended: what the pipe holds then, and at most 1 MiB (`software.maxRest`) where a process
+  that got away writes on.
+
 ## A host's virtual media
 
 Where `serve --vm` runs a computer's host, an image that a client inserts is fetched by the node and held to these bounds:

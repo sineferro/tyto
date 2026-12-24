@@ -1,7 +1,7 @@
-# Gate cases for the host of a computer, run as a virtual machine or by timers.
+# Gate cases for the host of a computer, run as a virtual machine, by timers or with a program as its software.
 # A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
 # A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-HOST ./internal/dev/layers ./machine ./machine/vm ./machine/vm/efivars ./node ./serve ./testing/roostrun: T-HOST-001..006, T-HOST-012, T-HOST-015, T-HOST-016, T-HOST-018, T-HOST-019, T-HOST-022..024, T-HOST-031..035, T-HOST-040, T-HOST-042, T-HOST-043, T-HOST-047, T-HOST-049..051, T-HOST-055, T-HOST-056, T-HOST-060..062, T-HOST-072, T-HOST-083..085, T-HOST-087..089
+HOST ./internal/dev/layers ./machine ./machine/vm ./machine/vm/efivars ./node ./serve ./testing/roostrun: T-HOST-001..006, T-HOST-012, T-HOST-015, T-HOST-016, T-HOST-018, T-HOST-019, T-HOST-022..024, T-HOST-031..035, T-HOST-040, T-HOST-042, T-HOST-043, T-HOST-047, T-HOST-049..051, T-HOST-055, T-HOST-056, T-HOST-060..062, T-HOST-072, T-HOST-083..085, T-HOST-087..089, T-HOST-090..093
 HOST T-HOST-070: host-provision host-run client-power client-reset-force-on client-reset-force-restart client-reset-force-restart-power client-reset-graceful-restart client-reset-graceful-shutdown client-reset-power-cycle client-boot client-boot-held client-continuous boot-override virtual-media ipmi-power ipmi-boot bmclib-power bmclib-boot bmclib-media gofish-power gofish-boot gofish-media
 HOST T-HOST-071: host-provision

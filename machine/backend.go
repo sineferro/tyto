@@ -48,6 +48,7 @@ type attachment struct {
 	resets    uint64 // how many resets have been ordered of it, 0 while it does not run
 	running   bool   // whether that start still runs
 	queue     *orderQueue
+	bare      bool      // the backend has no firmware, so the timers walk the POST to its end
 	restartBy time.Time // when a restart asked of the OS lapses; zero when none
 	leaving   bool      // the guest turned itself off in time to restart, and its power-off has not ended
 	handover  string    // the one the guest's firmware made while its POST was hung, keptFound or keptNothing; "" for none
@@ -66,11 +67,12 @@ type attachment struct {
 func (a *attachment) forget() { a.restartBy, a.leaving, a.handover = time.Time{}, false, "" }
 
 // press asks the OS by an order at once, or at the end of its delay once it is up to delay it. An OS that ignores it is
-// asked nothing, whatever state it is in.
+// asked nothing, whatever state it is in, and nor is one that has not begun, where the backend has no firmware to ask.
 func (m *Core) press(tx *txn, at time.Time, a Power) {
 	c := a.Computer
 	resp, delay := respond(m.hosts[c], tx.text(Region(c, OSResponse)))
-	if tx.text(Region(c, PowerRegion)) != PowerOn || resp == OSIgnores || tx.requested(c) {
+	noOS := m.firmware(c) == nil && m.booting(tx, c)
+	if tx.text(Region(c, PowerRegion)) != PowerOn || resp == OSIgnores || tx.requested(c) || noOS {
 		return
 	}
 	if a.Op != Restart {
@@ -85,6 +87,22 @@ func (m *Core) press(tx *txn, at time.Time, a Power) {
 		return
 	}
 	tx.pressed(c, a.Op == Restart)
+}
+
+// firmware is what the writer keeps of a computer's backend whose firmware ends the POST; nil for a computer with no backend
+// and for one whose backend has none.
+func (m *Core) firmware(computer string) *attachment {
+	if a := m.computers[computer].att; a != nil && !a.bare {
+		return a
+	}
+	return nil
+}
+
+// handover has the software of a computer whose backend has no firmware begin, as its boot is complete.
+func (m *Core) handover(tx *txn, computer string) {
+	if a := m.computers[computer].att; a != nil && a.bare {
+		tx.give(computer, backend.Handover)
+	}
 }
 
 // told has the backend of a computer, if it has one, given op once what tx does is committed.
@@ -104,9 +122,12 @@ func (tx *txn) pressed(computer string, restart bool) {
 	tx.orders[len(tx.orders)-1].restart = restart
 }
 
+// Backend runs a computer's host, as Attach takes it: the host port, which only the machine's own packages know by its parts.
+type Backend = backend.Backend
+
 // Attach has b run computer's host from now on, in place of the timers, and gives it a start at once if the computer is
 // powered. The computer must be one of the machine's hosts and have no backend yet, or Attach is ErrConfig.
-func (m *Core) Attach(computer string, b backend.Backend) error {
+func (m *Core) Attach(computer string, b Backend) error {
 	err := ErrConfig
 	if !m.submit(func() {
 		m.drain(m.now())
@@ -114,7 +135,8 @@ func (m *Core) Attach(computer string, b backend.Backend) error {
 		if b == nil || !hosted || m.computers[computer].att != nil {
 			return
 		}
-		m.computers[computer].att = &attachment{queue: &orderQueue{b: b}}
+		_, bare := b.(backend.Software)
+		m.computers[computer].att = &attachment{queue: &orderQueue{b: b}, bare: bare}
 		m.computers[computer].ordered = m.head.text(Region(computer, BootEntries)) != ""
 		m.align()
 		err = nil
@@ -190,6 +212,10 @@ func (m *Core) align() {
 			a.running = true
 			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Start, Start: a.last,
 				Boot: m.carry(c, a), Attached: m.tell(c, a)}})
+			if h := m.hosts[c]; a.bare && (len(h.Post) == 0 || m.head.text(Region(c, BootProgress)) == h.Complete) {
+				o := backend.Order{Op: backend.Handover, Start: a.last}
+				m.given = append(m.given, hostOrder{computer: c, Order: o})
+			}
 			if hung := m.head.text(Faulted(c, FaultPostHang)); hung != "" && hung == m.head.text(Region(c, BootProgress)) {
 				o := backend.Order{Op: backend.Pause, Start: a.last}
 				m.given = append(m.given, hostOrder{computer: c, Order: o})

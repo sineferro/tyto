@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -157,12 +158,12 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 	}
 }
 
-// The release build reads the process environment in three places only: the command line entry, which hands it on as
-// a list, and the git runner and the emulator's, which pass it to a child. Everything else is given what it reads, so a
-// variable no setting names is never read.
+// The release build reads the process environment in four places only: the command line entry, which hands it on as
+// a list, and the git runner, the emulator's and a host program's, which pass it to a child. Everything else is given what
+// it reads, so a variable no setting names is never read.
 func TestReleaseReadsNoEnvironment(t *testing.T) {
 	const org = "github.com/sineferro/"
-	allowed := []string{"roost/internal/atrest", "tyto/internal/command", "tyto/internal/qemu"}
+	allowed := []string{"roost/internal/atrest", "tyto/internal/command", "tyto/internal/qemu", "tyto/machine/software"}
 	reads := regexp.MustCompile(`\bos\.(Getenv|LookupEnv|Environ|ExpandEnv|Expand)\(|\bsyscall\.Getenv\(`)
 	list := func(pkg string) []string {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{.ImportPath}} {{.Dir}} {{.GoFiles}}",
@@ -253,5 +254,22 @@ func TestReleaseHasNoHook(t *testing.T) {
 	// The constant is in neither build.
 	if !variable(hooked, "tyto/author.decodeBody") {
 		t.Error("the hooks build lacks the variable author.decodeBody, so the probe sees nothing")
+	}
+}
+
+// The release binary plays the reaper of a host's program, which package software runs it as.
+func TestReleaseReapsHostProgram(t *testing.T) {
+	orders, guard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer orders.Close()
+	defer guard.Close()
+	cmd := exec.CommandContext(t.Context(), releaseBin(t), "--host-software-reaper", "/usr/bin/env")
+	cmd.Env = []string{"RUN=by the reaper"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.ExtraFiles = []*os.File{orders, os.Stderr}
+	if out, err := cmd.Output(); err != nil || string(out) != "RUN=by the reaper\n" {
+		t.Errorf("the program wrote %q, and its reaper ended with %v", out, err)
 	}
 }

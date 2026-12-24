@@ -23,17 +23,18 @@ import (
 // rig is what a test holds of a node before its start is resolved.
 type rig struct {
 	nodetest.Rig
-	view       recorded.Store
-	Host       *HostVM
-	Emulate    *EmulatedBMC
-	EmulateHMC *EmulatedBMC
+	view        recorded.Store
+	Host        *HostVM
+	HostProgram string
+	Emulate     *EmulatedBMC
+	EmulateHMC  *EmulatedBMC
 }
 
 // config is the node's own settings.
 func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, Level: c.Level, Host: c.Host, Emulate: c.Emulate,
+		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
 		EmulateHMC: c.EmulateHMC}
 	if c.view != nil {
 		cfg.view = recorded.New(c.view)

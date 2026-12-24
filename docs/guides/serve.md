@@ -120,6 +120,12 @@ does not apply to, several machines and none named, and a tree of several bundle
 with exit 4, a scenario that does not read and a start its tree lacks. The node takes the `level` act as a node served
 with `--platform` does: it moves to the new bundle's own capture. A machine with no tree has no such act.
 
+## Run a program as the host's software
+
+`--host-program FILE` has a modelled node run a program of yours as the software of the computer's host, from boot complete until
+the host goes down. [host-program.md](host-program.md) has the rules. It excludes a `--vm` file that gives `qemu`; with
+`--emulate`, whose file then gives `emulator` alone, it runs beside the emulated controller.
+
 ## Run the host in a virtual machine
 
 [host-vm.md](host-vm.md) is the walk-through; this is the reference.
@@ -613,7 +619,7 @@ The answer is one object, `runValidity`. Its members:
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished, each with its marker; absent until one occurs |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished or a `--host-program` that crashed, each with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
 | `ipmiRequestsDropped` | how many the log of those over IPMI did |
 | `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](ipmi.md#serial-over-lan) |

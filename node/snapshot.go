@@ -17,8 +17,8 @@ import (
 	"github.com/sineferro/tyto/operator"
 )
 
-// snapshot is the node's snapshot at an instant, as the operator takes it. A node with a VM has none while the computer is on
-// or changing its power: the VM's process is no part of what one holds.
+// snapshot is the node's snapshot at an instant, as the operator takes it. A node with a VM or a program has none while the
+// computer is on or changing its power: its process is no part of what one holds.
 func (n *Node) snapshot() ([]byte, error) {
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
@@ -27,7 +27,7 @@ func (n *Node) snapshot() ([]byte, error) {
 	if err != nil {
 		return nil, errors.Join(operator.ErrUnavailable, err)
 	}
-	if n.vm == nil {
+	if n.host == nil {
 		return out, nil
 	}
 	// Judged by what it holds, as a restore judges it: the computer itself may have gone on since.

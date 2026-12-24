@@ -47,7 +47,8 @@ that hold them.
 - **Host backend.** What runs a computer's host: the machine's own timers, or a virtual machine whose guest boots, reads
   the console and sets its clock. The machine gives a backend its orders in order and takes its words as the computer's own
   acts; the backend holds no machine state. The guest's clock is the node's and its console is the computer's.
-  See [host-vm.md](guides/host-vm.md).
+  See [host-vm.md](guides/host-vm.md). A third is a program of the user's, `machine/software`, which has no firmware, so the
+  machine walks the POST and hands over to it. See [host-program.md](guides/host-program.md).
 - **Controllers.** Each answering controller of a node, with its own identity, readiness, answer forms, durable state
   and belief of the machine. The BMC and each relayed controller, which answers on behalf of another, are built the
   same way and run on the node's one clock.

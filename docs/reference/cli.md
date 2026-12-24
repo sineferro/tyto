@@ -942,6 +942,18 @@ reads the state of its machine as lines of JSON. The snapshot and restore of the
 is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
 The flag needs a modelled node whose computer has a host.
 
+--host-program names a program that a modelled node runs as the software of that host instead: what an operating system
+and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no
+arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and no other
+variable that begins with TYTO_ reaches it. Its standard streams are the host's serial console. A press of the power
+button and a graceful shutdown or restart are a SIGTERM to it; its end after one, or by itself with status 0, turns the
+computer off. Any other end by itself is a crash: the computer stays on with nothing running, and status's failures list
+it. A reset, a forced off or a power loss kills it, with what it started, and so does the end of tyto. Left running are
+a process of another user, as sudo starts one, a container that a daemon runs for it and, on any system but Linux, a
+process that left its process group. It runs as you do, in no sandbox. The snapshot and restore of the operator API
+answer 409 while the computer is on or changing its power. A program that is not found or may not be run ends the start
+with exit 2.
+
 The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
 --admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
 once on standard output, as "token <value>" after the addresses; on any other address it must be set. Keep the operator
@@ -980,6 +992,7 @@ Flags:
       --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
       --family string             the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]         help for serve
+      --host-program string       a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
       --image controller=FILE     the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
       --inventory string          the file to write each node's record to
       --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")

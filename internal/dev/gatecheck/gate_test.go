@@ -280,7 +280,7 @@ func TestParseGates(t *testing.T) {
 			"T-HOST-032", "T-HOST-033", "T-HOST-034", "T-HOST-035", "T-HOST-040", "T-HOST-042", "T-HOST-043", "T-HOST-047",
 			"T-HOST-049", "T-HOST-050", "T-HOST-051", "T-HOST-055", "T-HOST-056", "T-HOST-060", "T-HOST-061", "T-HOST-062",
 			"T-HOST-072", "T-HOST-083", "T-HOST-084", "T-HOST-085", "T-HOST-087", "T-HOST-088", "T-HOST-089",
-			"T-HOST-070", "T-HOST-071"}
+			"T-HOST-090", "T-HOST-091", "T-HOST-092", "T-HOST-093", "T-HOST-070", "T-HOST-071"}
 		dirs := []string{"./internal/dev/layers", "./machine", "./machine/vm", "./machine/vm/efivars", "./node", "./serve",
 			"./testing/roostrun"}
 		journeys := []string{"host-provision", "host-run", "client-power", "client-reset-force-on",

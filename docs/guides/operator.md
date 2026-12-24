@@ -171,16 +171,17 @@ refuses a schedule entry of `clock-scale` too, and does not start with a schedul
 
 ### Press and hold a machine's button
 
-The power button of a computer that is off turns it on. Pressed on one that runs, it asks the computer's OS to shut down,
-as a graceful shutdown does, and the OS answers as `machine-os` sets it: it honours the press after its time, delays it,
-or ignores it, and a computer whose OS is not yet up ignores it too. A host run by `--vm` is the exception: the press goes to
-the guest in any state of its boot, and the guest answers it or not. A computer with no host, no OS to ask, turns off at
-once. Holding the button, `machine-button-hold`, turns a computer that runs off whatever its OS does, and one that is off
-on, as pressing it does. Neither is ever refused: where the hardware will not carry it out, it is answered 204 and nothing
-happens. The same holds of the other two buttons of the front panel, `machine-reset-button`, which resets a computer that
-runs as a controller's host reset does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where
-the machine's rules say so; the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the
-button's line, for a quarter of a second, and a hold for five seconds.
+The power button of a computer that is off turns it on. Pressed on one that runs, it asks the computer's OS to shut
+down, as a graceful shutdown does, and the OS answers as `machine-os` sets it: it honours the press after its time,
+delays it, or ignores it, and a computer whose OS is not yet up ignores it too. A host run by `--vm` is the exception:
+the press goes to the guest in any state of its boot, and the guest answers it or not. The program of `--host-program`
+is sent a SIGTERM. A computer with no host, no OS to ask, turns off at once. Holding the button, `machine-button-hold`,
+turns a computer that runs off whatever its OS does, and one that is off on, as pressing it does. Neither is ever
+refused: where the hardware will not carry it out, it is answered 204 and nothing happens. The same holds of the other
+two buttons of the front panel, `machine-reset-button`, which resets a computer that runs as a controller's host reset
+does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where the machine's rules say so;
+the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the button's line, for a
+quarter of a second, and a hold for five seconds.
 
 Neither finishes at once: the host takes the power delay of its model, and the clock has to pass it.
 
@@ -244,7 +245,8 @@ set back, and a report entry takes its next refresh at the node's now.
 
 A snapshot holds nothing of a console. A restore drops what was typed and not read, and leaves what the host wrote.
 
-A node that runs its host as a virtual machine (`serve --vm`) holds no process in a snapshot, so it answers `snapshot` with 409
+A node that runs its host as a virtual machine (`serve --vm`) or runs a program as its software (`serve --host-program`)
+holds no process in a snapshot, so it answers `snapshot` with 409
 while the computer is on or changing its power (a power-on or power-off waiting, or a reset), and `restore` with 409 under the same
 condition and for a snapshot that holds the computer so. Take it with the computer off, as the example above does.
 
@@ -839,7 +841,7 @@ The reasons a client can meet:
 | `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
-| `guest-console` | 409 | The host runs in a virtual machine, whose guest alone writes its console |
+| `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |
 | `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |

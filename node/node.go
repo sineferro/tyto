@@ -31,7 +31,6 @@ import (
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
@@ -68,6 +67,10 @@ type Config struct {
 	// Host runs the host of the computer the BMC powers as a virtual machine, which only a modelled node whose BMC
 	// powers a computer that has a host can; nil leaves it to the timers, and nothing of a VM is touched.
 	Host *HostVM
+
+	// HostProgram is a program of the user's that is that host's software instead, as package software runs it: a path, or a
+	// name looked up on the path of programs; empty for none. A node has one of the two at most.
+	HostProgram string
 
 	// Emulate runs the BMC's own firmware image in an emulator, which only a modelled node whose platform has an emulation
 	// file for its BMC can; nil leaves the BMC to the simulated controller.
@@ -113,7 +116,7 @@ type Node struct {
 	faults         *fault.Table   // kept across lives, as the operator set them
 	pins           *pins.Pins     // operator state: a restart keeps them
 	ledger         *update.Ledger // the firmware updates the controllers took, and the images expected
-	vm             vm.Host        // the virtual machine that runs the host, nil for none
+	host           hostBackend    // the virtual machine or the program that runs the host, nil for none
 	hostDisks      int            // the drives the VM was given
 	bmc            bmc            // how the node drives the controller that answers as its BMC
 	behind         *emulatedBMC   // the emulated controller behind it, nil for none
@@ -179,7 +182,7 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 
 // unopened is the node that New builds, before it opens anything. Nodes of one start may be built side by side.
 func unopened(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
-	if len(cfg.AdminToken) < MinToken || !made(r) {
+	if len(cfg.AdminToken) < MinToken || !made(r) || cfg.Host != nil && cfg.HostProgram != "" {
 		return nil, ErrConfig
 	}
 	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {

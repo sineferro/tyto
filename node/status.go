@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
@@ -43,8 +44,8 @@ func (n *Node) Validity() operator.Validity {
 	}
 	if mo != nil {
 		mo.made.Now(&v, n.clk.Now(), held)
-		if n.vm != nil {
-			for _, what := range n.vm.Unmet() {
+		if h, ok := n.host.(vm.Host); ok { // a program is given no boot and no device that it could lack
+			for _, what := range h.Unmet() {
 				v.Divergences = append(v.Divergences,
 					operator.Divergence{Kind: operator.HostBoot, Where: mo.computer, What: what})
 			}

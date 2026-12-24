@@ -62,6 +62,9 @@ func crossing(from, to string) string {
 	case within(to, "machine/vm") && (within(from, "controller") || within(from, "view") || within(from, "operator") ||
 		within(from, "machine") && !within(from, "machine/vm")):
 		return "what runs a host in a virtual machine is known to its own package and to what composes a node"
+	case within(to, "machine/software") && (within(from, "controller") || within(from, "view") || within(from, "operator") ||
+		within(from, "machine")):
+		return "what runs a program as a host's software is known to what composes a node, and to main for its reaper"
 	case within(from, "machine") && (within(to, "roost/wire") || within(to, "roost/redfish") ||
 		within(to, "internal/rfbody") || within(to, "roost/platform/registry")):
 		return "the machine knows no protocol"
@@ -356,7 +359,7 @@ var layers = []string{"machine", "machine/null", "machine/machinetest", "machine
 	"controller/ipmitable", "controller/literal", "controller/update", "view/https", "view/ipmi", "operator", "node", "serve",
 	"compare", "internal/roostcheck", "node/nodetest", "scenario", "admission", "internal/jsonwalk",
 	"ingest/recorded", "ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/rmcp",
-	"internal/rfbody"}
+	"internal/rfbody", "machine/software"}
 
 // hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it
 // breaks none: only the package that runs one, and what composes a node, know it.
@@ -613,6 +616,9 @@ func TestHostPortRules(t *testing.T) {
 			{"node", "machine/vm", "", false},
 			{"machine/vm", "machine/vm/efivars", "", false},
 			{"machine", "machine/vm", "", true},
+			{"machine/vm", "machine/software", "", true},
+			{"controller", "machine/software", "", true},
+			{"node", "machine/software", "", false},
 			{"machine/machinetest", "machine/vm", "", true},
 			{"controller", "machine/vm", "", true},
 			{"view/https", "machine/vm", "", true},

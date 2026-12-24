@@ -90,7 +90,7 @@ const guestConsole = "guest-console"
 
 // pause orders the guest of a computer a backend runs stopped, as its hung POST has it.
 func (m *Core) pause(tx *txn, computer string) {
-	if m.computers[computer].att != nil {
+	if m.firmware(computer) != nil {
 		tx.give(computer, backend.Pause)
 	}
 }

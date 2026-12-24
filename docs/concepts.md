@@ -28,7 +28,9 @@ answer. `tyto serve --vm` swaps in a virtual machine, a process of QEMU that boo
 orders a start, a kill, a reset or a press, and the backend tells the machine what its guest did of its own accord, what
 it wrote to the console and when its firmware handed over to a boot entry. The machine stays the truth about the computer's
 power, POST and boot progress, and the surfaces show it. The VM owns the guest's process, its firmware variables and its disks,
-and nothing the machine holds. [host-vm.md](guides/host-vm.md) says how to run one.
+and nothing the machine holds. [host-vm.md](guides/host-vm.md) says how to run one. `tyto serve --host-program` runs a program
+of yours as the host's software: the machine keeps the POST, as with the timers, and the program begins once the boot is
+complete. [host-program.md](guides/host-program.md) says what it is told and what its end means.
 
 ## An emulated controller
 

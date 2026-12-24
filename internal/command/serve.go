@@ -79,6 +79,18 @@ reads the state of its machine as lines of JSON. The snapshot and restore of the
 is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
 The flag needs a modelled node whose computer has a host.
 
+--host-program names a program that a modelled node runs as the software of that host instead: what an operating system
+and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no
+arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and no other
+variable that begins with TYTO_ reaches it. Its standard streams are the host's serial console. A press of the power
+button and a graceful shutdown or restart are a SIGTERM to it; its end after one, or by itself with status 0, turns the
+computer off. Any other end by itself is a crash: the computer stays on with nothing running, and status's failures list
+it. A reset, a forced off or a power loss kills it, with what it started, and so does the end of tyto. Left running are
+a process of another user, as sudo starts one, a container that a daemon runs for it and, on any system but Linux, a
+process that left its process group. It runs as you do, in no sandbox. The snapshot and restore of the operator API
+answer 409 while the computer is on or changing its power. A program that is not found or may not be run ends the start
+with exit 2.
+
 The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
 --admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
 once on standard output, as "token <value>" after the addresses; on any other address it must be set. Keep the operator

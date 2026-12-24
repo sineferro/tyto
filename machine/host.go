@@ -57,6 +57,7 @@ func (tx *txn) quiet(computer string, kept ...string) {
 // its boot progress takes the first state.
 func (m *Core) post(tx *txn, at time.Time, computer string) {
 	if len(m.hosts[computer].Post) == 0 {
+		m.handover(tx, computer)
 		return
 	}
 	_, unconsumed := tx.get(Faulted(computer, FaultUnconsumed))
@@ -86,9 +87,9 @@ var messageID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._]{0,127}$`)
 
 // enter moves a computer's boot progress to the i-th state of its POST at at, and on through any held for no
 // time. At the last, boot complete, the computer consumes a one-time boot request; before it, the next step is
-// scheduled. A POST that finds nothing to boot ends at the no-boot state in place of boot complete. Where a backend runs the
-// host the walk stops before boot complete, which the guest's firmware ends by handing over, and a step that no clock reaches
-// stands for the wait; a POST that is hung stops the guest too.
+// scheduled. A POST that finds nothing to boot ends at the no-boot state in place of boot complete. Where a backend with
+// firmware runs the host the walk stops before boot complete, which the guest's firmware ends by handing over, and a step
+// that no clock reaches stands for the wait; a POST that is hung stops the guest too.
 func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 	post := m.hosts[computer].Post
 	for ; ; i++ {
@@ -97,13 +98,14 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 			m.progress(tx, computer, m.hosts[computer].NoBoot, at)
 			return
 		}
-		if m.computers[computer].att != nil && last {
+		if m.firmware(computer) != nil && last {
 			tx.sched = append(tx.sched, pending{Due: at.Add(parked), Target: computer, Event: evProgress})
 			return
 		}
 		m.progress(tx, computer, post[i].State, at)
 		if post[i].State == m.hosts[computer].Complete {
 			m.consume(tx, computer)
+			m.handover(tx, computer)
 			return
 		}
 		if tx.text(Faulted(computer, FaultPostHang)) == post[i].State {
@@ -119,14 +121,14 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 
 // consume is boot complete taking a computer's boot request: it records the target, and the entry a next-boot
 // target names, and a one-time request is gone. A host that ignores the request records it ignored, which spends the
-// fault. A boot that a backend runs takes only the request it was given, once, and ignores it as it was given.
+// fault. A boot that a backend's firmware runs takes only the request it was given, once, and ignores it as it was given.
 func (m *Core) consume(tx *txn, computer string) {
 	target := tx.text(Region(computer, BootTarget))
 	if target == "" || tx.text(Region(computer, BootEnabled)) == Disabled {
 		return
 	}
 	_, ignore := tx.get(Faulted(computer, FaultIgnoreOverride))
-	if a := m.computers[computer].att; a != nil {
+	if a := m.firmware(computer); a != nil {
 		if requestText(target, tx.text(Region(computer, BootNext)), tx.text(Region(computer, BootEnabled))) != a.request ||
 			tx.spent(computer) {
 			return
@@ -175,7 +177,7 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 		tx.put(key, a.Arg)
 	}
 	walks := at != h.Complete && tx.text(Region(a.Target, PowerRegion)) == PowerOn && !tx.busy(a.Target)
-	if att := m.computers[a.Target].att; att != nil {
+	if att := m.firmware(a.Target); att != nil {
 		kept := att.handover != ""
 		free := a.Clear || kept && !m.hangs(tx, a.Target) || !kept && stood && a.Arg != at
 		if free {

@@ -46,6 +46,14 @@
 // all of its op that wait, as a pause and a resume do. A machine that takes over a computer's backend, or has its state
 // replaced, tells it what it holds where that is not what the backend was last told.
 //
+// # A backend with no firmware
+//
+// A Software backend runs what a host's firmware hands over to, and no firmware. The machine then walks the POST to its end by
+// its timers, takes the boot request itself, and gives a handover once the boot is complete, which is when the backend's
+// software begins. A start and a reset only say that none runs any more. A POST that hangs or that finds nothing to boot
+// gives no handover, so a pause and a resume say nothing to such a backend, and it has no word of a boot to tell. One attached to
+// a computer that is on with its boot complete is given the start and the handover together.
+//
 // # Words
 //
 // A backend tells the machine what its guest does of its own accord. An off refused because the computer is in a transition
@@ -67,6 +75,12 @@ import "encoding/json"
 // Backend runs the host of one computer.
 type Backend interface {
 	Do(Order)
+}
+
+// Software is a Backend that has no firmware of its own.
+type Software interface {
+	Backend
+	NoFirmware()
 }
 
 // Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered
@@ -122,6 +136,8 @@ const (
 	Reset Op = "reset" // a host reset ended
 	Press Op = "press" // a graceful shutdown or restart is asked of its OS
 	NMI   Op = "nmi"   // a non-maskable interrupt reached it
+
+	Handover Op = "handover" // the machine's POST ended, of a Software backend alone: its software begins
 
 	Pause  Op = "pause"  // its guest is stopped where it is
 	Resume Op = "resume" // its guest goes on from where it was stopped

@@ -53,6 +53,9 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   destination a client subscribed, from the machine tyto runs on. A destination is an `http` or `https` address with no
   login in it. The push checks no certificate, takes no proxy, follows no redirect, and reads no more of the answer than
   [bounds.md](bounds.md#event-logs-and-the-event-service) says, keeping none of it.
+- **Host program.** `serve --host-program` runs the program you name with your rights, in no sandbox, and types to it what a
+  client types at the host's console over serial over LAN: a program that hands that to a shell gives the client your account.
+  The program is given none of tyto's `TYTO_` settings, the operator's token among them, and the rest of your environment.
 - **Test CA.** `serve --test-ca` re-signs the attested parts under a root drawn from `--deployment-id` alone. Its keys are
   held in memory and never written, but anyone who knows the deployment's id can draw them, so trust the root only in a
   test.

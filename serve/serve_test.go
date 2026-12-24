@@ -29,11 +29,13 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
+	"github.com/sineferro/tyto/machine/software"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
 func TestMain(m *testing.M) {
 	qemutest.Main()
+	software.Reaper()
 	os.Exit(testkit.Isolated(m.Run))
 }
 

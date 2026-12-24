@@ -58,6 +58,6 @@ func TapHosts(f func(index int) *vm.Tap) { tapping.set(f) }
 
 // Host is the virtual machine that runs the node's host, nil where none does.
 func (n *Node) Host() *vm.VM {
-	v, _ := n.vm.(*vm.VM)
+	v, _ := n.host.(*vm.VM)
 	return v
 }

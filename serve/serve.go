@@ -27,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/testca"
+	"github.com/sineferro/tyto/machine/software"
 	"github.com/sineferro/tyto/node"
 )
 
@@ -74,6 +75,13 @@ var Flags = []config.Flag{
 		"firmware serves without one); only with a modelled node whose " +
 		"BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising " +
 		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
+	{Name: "host-program", Help: "a program that the node runs as the software of the host of the computer its BMC " +
+		"powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked " +
+		"up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its " +
+		"environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no " +
+		"sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for " +
+		"it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose " +
+		"BMC powers a computer that has a host; excludes a --vm file that gives qemu"},
 	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program and the --emulate " +
 		"emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a " +
 		"program built without seccomp; only with --vm or --emulate"},
@@ -271,7 +279,10 @@ func refusedNode(err error, sandboxed bool) error {
 	case errors.Is(err, node.ErrTestCA):
 		return exit.Usagef("--test-ca serves a platform that attests its parts: this one attests none")
 	case errors.Is(err, node.ErrNoHost):
-		return exit.Usagef("--vm runs a host: the node is not modelled or its BMC powers no computer that has one")
+		return exit.Usagef("--vm runs a host, as --host-program does: the node is not modelled or its BMC powers no computer " +
+			"that has one")
+	case errors.Is(err, software.ErrProgram):
+		return exit.Usagef("--host-program: the program is not found or cannot be run")
 	case errors.Is(err, node.ErrHost):
 		return hostRefused(err, sandboxed)
 	case errors.Is(err, node.ErrNoController):
@@ -434,7 +445,8 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	return cfg, many, err
 }
 
-// guestSettings adds to cfg the host and the emulated controllers that --vm and --emulate give each of count nodes.
+// guestSettings adds to cfg the host and the emulated controllers that --vm, --host-program and --emulate give each of count
+// nodes.
 func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error) {
 	replay, platformName := eff["replay"].Val, eff["platform"].Val
 	unsandboxed, perr := strconv.ParseBool(eff["no-sandbox"].Val)
@@ -457,6 +469,16 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 		}
 		if cfg.Host, err = hostSettings(f.Val); err != nil {
 			return err
+		}
+	}
+	if p := eff["host-program"]; p.From != "" {
+		switch cfg.HostProgram = p.Val; {
+		case p.Val == "":
+			return exit.Usagef("--host-program is empty: name the program")
+		case replay != "" && platformName == "":
+			return exit.Usagef("--host-program is the software of a modelled node's host: name --platform or --scenario")
+		case cfg.Host != nil:
+			return exit.Usagef("--host-program and the qemu of --vm each run the host: give one of the two")
 		}
 	}
 	if cfg.Emulate != nil && cfg.Generated {
