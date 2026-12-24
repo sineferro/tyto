@@ -135,15 +135,16 @@ func hostTo(op machine.PowerOp) machine.Command {
 	return cmd(bmc, machine.Power{Computer: "host", Op: op})
 }
 
-// A computer that went off, by whoever's act, takes the images a DC cycle realises as its power comes on, once, and those of
-// its own parts alone.
+// A computer that went off, by whoever's act, takes the images that a DC cycle or a restart realises as its power comes on,
+// once, and those of its own parts alone.
 func TestPowerOnRealises(t *testing.T) {
 	hw := twinHardware()
 	hw.Components = map[string]platform.Component{"ga": {Kind: "gpu", Firmware: []string{"fw"}},
-		"gb": {Kind: "gpu", Firmware: []string{"fw"}}, "ca": {Kind: "cpld", Firmware: []string{"fw"}}}
+		"gb": {Kind: "gpu", Firmware: []string{"fw"}}, "ca": {Kind: "cpld", Firmware: []string{"fw"}},
+		"rom": {Kind: "bios", Firmware: []string{"fw"}}}
 	hw.FirmwareRules = map[string]platform.FirmwareRule{"gpu.fw": {RealisedBy: string(machine.DCCycle)},
-		"cpld.fw": {RealisedBy: string(machine.ACCycle)}}
-	hw.Wiring = map[string]platform.Wiring{"bmc": {Power: "host", Flash: []string{"ga", "ca"}},
+		"cpld.fw": {RealisedBy: string(machine.ACCycle)}, "bios.fw": {RealisedBy: string(machine.HostReset)}}
+	hw.Wiring = map[string]platform.Wiring{"bmc": {Power: "host", Flash: []string{"ga", "ca", "rom"}},
 		"armbmc": {Power: "arm", Flash: []string{"gb"}}}
 	hw.Statechart["host"] = chart("", []string{statekey.PowerRegion, statekey.BootProgress},
 		map[string]string{"ac-loss": "propagate"}, nil)
@@ -153,12 +154,12 @@ func TestPowerOnRealises(t *testing.T) {
 				nodePower: valid(statekey.Main), hostPower: valid(statekey.PowerOn), armPower: valid(statekey.PowerOn),
 				hostBoot: valid(complete)},
 				delays: map[string]machine.Delays{"host": {On: 2 * time.Second, Off: 3 * time.Second}}})
-			for _, part := range []string{"ga", "gb", "ca"} {
+			for _, part := range []string{"ga", "gb", "ca", "rom"} {
 				mustDo(t, m, stageImage(part, "2"), machine.Applied)
 			}
 			pending := func(when string, want ...string) {
 				t.Helper()
-				for _, part := range []string{"ga", "gb", "ca"} {
+				for _, part := range []string{"ga", "gb", "ca", "rom"} {
 					if _, held := m.View().Value(staged(part)); held != slices.Contains(want, part) {
 						t.Errorf("%s, that the image of %s is pending is %v", when, part, held)
 					}
@@ -167,13 +168,14 @@ func TestPowerOnRealises(t *testing.T) {
 			mustDo(t, m, hostTo(off), machine.Applied)
 			clk.Advance(time.Minute)
 			wantValue(t, m, hostPower, statekey.PowerOff, "after the "+string(off))
-			pending("off", "ga", "gb", "ca")
+			pending("off", "ga", "gb", "ca", "rom")
 			mustDo(t, m, hostTo(machine.On), machine.Applied)
-			pending("powering on", "ga", "gb", "ca")
+			pending("powering on", "ga", "gb", "ca", "rom")
 			seq := m.View().Seq()
 			clk.Advance(2 * time.Second)
 			pending("on", "gb", "ca")
 			wantValue(t, m, active("ga"), "2", "on")
+			wantValue(t, m, active("rom"), "2", "on")
 			clk.Advance(time.Hour)
 			var realised int
 			for _, b := range since(t, m, seq) {
