@@ -394,6 +394,26 @@ func TestConsoleFile(t *testing.T) {
 		}
 		r.keptConsole("last words")
 	})
+	t.Run("a process whose console a helper holds is told lost, with its words, once the wait for the last of them is over",
+		func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(recipe(30 * time.Minute))
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Stray: true, StrayHolds: qemutest.ConsoleFD})
+			f := r.running(c)
+			r.prog.Configure(r.prog.Path, qemutest.Conf{})
+			f.Write("last words\n")
+			r.awaitConsole("last words")
+			polls := r.clk.Armed(time.Second)
+			f.Die()
+			r.clk.AwaitArms(t, time.Second, polls+1) // the bound on the wait, as long as the poll's own
+			r.clk.Advance(time.Second)
+			if w := r.word(); w.Kind != Lost {
+				t.Fatalf("told %+v", w.Word)
+			}
+			r.keptConsole("last words")
+			r.start(c)
+			r.quiet(c)
+		})
 	t.Run("a console's file that cannot be removed is logged, and the start goes on", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(recipe(30 * time.Minute))
@@ -421,6 +441,61 @@ func TestConsoleFile(t *testing.T) {
 			t.Errorf("a stop kept %q", kept)
 		}
 	})
+}
+
+// lostAndHeld is a controller, set up further by with, whose run has been lost to a monitor that hangs, and whose loss is
+// held before it has ended the process f until release.
+func lostAndHeld(t *testing.T, with func(*Config)) (r *rig, c *Controller, f *qemutest.Proc, release func()) {
+	t.Helper()
+	r = newRig(t)
+	cfg := r.config(recipe(30 * time.Minute))
+	losing, held := make(chan struct{}), make(chan struct{})
+	cfg.onLosing = sync.OnceFunc(func() {
+		close(losing)
+		<-held
+	})
+	if with != nil {
+		with(&cfg)
+	}
+	release = sync.OnceFunc(func() { close(held) })
+	c = r.openWith(cfg)
+	t.Cleanup(release) // before the controller's Close, which waits for the loss it holds
+	r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
+	f = r.start(c)
+	r.prog.Configure(r.prog.Path, qemutest.Conf{})
+	c.Reset()
+	f.Await("system_reset")
+	r.clk.Advance(monitorBound)
+	select {
+	case <-losing:
+	case <-time.After(failsafe):
+		t.Fatal("the hung monitor was not lost")
+	}
+	return r, c, f, release
+}
+
+// awaitWaiting returns once a goroutine is parked waiting for a run's goroutines to end, called from the controller's method
+// of that name, and fails if passed gives something first, which that wait holds back. It reads the goroutines' stacks, as a
+// hook before the wait would not show that anything waits.
+func awaitWaiting[T any](t *testing.T, method string, passed <-chan T) {
+	t.Helper()
+	stacks := make([]byte, 1<<20)
+	for late := time.After(failsafe); ; runtime.Gosched() {
+		select {
+		case <-passed:
+			t.Fatalf("%s went on while the run before it was being lost", method)
+		case <-late:
+			t.Fatalf("%s neither waited nor went on", method)
+		default:
+		}
+		for g := range strings.SplitSeq(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			_, from, waits := strings.Cut(g, "\nsync.(*WaitGroup).Wait(")
+			if lines := strings.SplitN(from, "\n", 4); waits && len(lines) > 2 &&
+				strings.Contains(lines[2], "/emulated.(*Controller)."+method+"(") {
+				return
+			}
+		}
+	}
 }
 
 func TestLoss(t *testing.T) {
@@ -455,36 +530,9 @@ func TestLoss(t *testing.T) {
 		})
 		t.Run("a start while a lost run is still being ended launches only once the run is gone and its loss told",
 			func(t *testing.T) {
-				r := newRig(t)
-				cfg := r.config(recipe(30 * time.Minute))
-				losing, held, awaiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				cfg.onLosing = sync.OnceFunc(func() {
-					close(losing)
-					<-held
-				})
-				cfg.onAwaitRun = sync.OnceFunc(func() { close(awaiting) })
-				release := sync.OnceFunc(func() { close(held) })
-				c := r.openWith(cfg)
-				t.Cleanup(release) // before the controller's Close, which waits for the loss it holds
-				r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
-				f := r.start(c)
-				r.prog.Configure(r.prog.Path, qemutest.Conf{})
-				c.Reset()
-				f.Await("system_reset")
-				r.clk.Advance(monitorBound)
-				select {
-				case <-losing:
-				case <-time.After(failsafe):
-					t.Fatal("the hung monitor was not lost")
-				}
+				r, c, f, release := lostAndHeld(t, nil)
 				c.Start()
-				select {
-				case <-awaiting:
-				case <-r.prog.Procs:
-					t.Fatal("a start launched while the run before it was being lost")
-				case <-time.After(failsafe):
-					t.Fatal("the start neither launched nor waited")
-				}
+				awaitWaiting(t, "launch", r.prog.Procs) // a process launched is one that did not wait
 				release()
 				if w := r.word(); w.Kind != Lost {
 					t.Fatalf("told %+v", w.Word)
@@ -493,6 +541,30 @@ func TestLoss(t *testing.T) {
 				g.Await("cont")
 				if f.Alive() || !g.Alive() {
 					t.Error("the start did not launch its process once the lost one was gone")
+				}
+				r.quiet(c)
+			})
+		t.Run("a reset to factory while a lost run is still being ended builds the storage again only once the run is gone",
+			func(t *testing.T) {
+				rebuilt := make(chan struct{}, 1)
+				r, c, f, release := lostAndHeld(t, func(cfg *Config) { cfg.onRebuilt = func() { rebuilt <- struct{}{} } })
+				flash := filepath.Join(r.dir, "flash1.img")
+				if err := os.WriteFile(flash, []byte("the firmware's own"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				c.Factory()
+				awaitWaiting(t, "rebuild", rebuilt)
+				release()
+				if w := r.word(); w.Kind != Lost {
+					t.Fatalf("told %+v", w.Word)
+				}
+				select {
+				case <-rebuilt:
+				case <-time.After(failsafe):
+					t.Fatal("the storage was not built again")
+				}
+				if f.Alive() || contains(string(readFile(t, flash)), "the firmware's own") {
+					t.Error("the storage was not built again once the lost process was gone")
 				}
 				r.quiet(c)
 			})

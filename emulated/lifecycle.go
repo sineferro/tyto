@@ -203,7 +203,7 @@ func (c *Controller) lose(r *run) {
 	r.proc.Kill()
 	if r.drained != nil {
 		c.hookDraining()
-		<-r.drained // the console ends once the process has gone, with all it wrote taken
+		qemu.LastWords(c.cfg.Clock, r.drained) // past the bound, finish hangs the console up, which ends its reader
 		c.keepConsole(r)
 	}
 	r.finish()
@@ -409,7 +409,6 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 		return
 	}
 	if last != nil {
-		c.hookAwaitRun()
 		last.gs.Wait()
 	}
 	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); {

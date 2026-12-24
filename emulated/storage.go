@@ -218,7 +218,8 @@ func (h holes) WriteAt(b []byte, at int64) (int, error) {
 	return done, nil
 }
 
-// sweep removes what a run that was killed while it built left.
+// sweep removes what a run that was killed while it built left, and first puts back the old files of a swap that it was
+// killed in the middle of.
 func sweep(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -228,11 +229,31 @@ func sweep(dir string) error {
 		if !strings.HasSuffix(e.Name(), partSuffix) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+		part := filepath.Join(dir, e.Name())
+		if e.IsDir() {
+			if err := putBack(filepath.Join(part, asideDir), dir); err != nil {
+				return err
+			}
+		}
+		if err := os.RemoveAll(part); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// putBack moves every file of aside, if it is there, to dir.
+func putBack(aside, dir string) error {
+	old, err := os.ReadDir(aside)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, f := range old {
+		if err == nil {
+			err = os.Rename(filepath.Join(aside, f.Name()), filepath.Join(dir, f.Name()))
+		}
+	}
+	return err
 }
 
 // environment is the variables the recipe sets, MACs rendered from macs.

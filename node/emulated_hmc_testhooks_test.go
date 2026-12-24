@@ -355,11 +355,12 @@ func TestEmulatedHMCActs(t *testing.T) {
 				t.Error("the simulated HMC did not reboot with the AC cycle")
 			}
 		})
-		t.Run("with the HMC alone emulated, no snapshot or restore of its simulated one", func(t *testing.T) {
+		t.Run("with the HMC alone emulated, no snapshot, restore or level move of its simulated one", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)
 			e, _ := hmcUp(t, cfg, p, 1)
 			adminWant(t, e.n, 409, "GET", "/admin/v1/snapshot", "", "hmc-emulated-simulated")
 			adminWant(t, e.n, 409, "POST", "/admin/v1/restore", `{}`, "hmc-emulated-simulated")
+			adminWant(t, e.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "hmc-emulated-simulated")
 		})
 		t.Run("the clock is not moved beside either", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)

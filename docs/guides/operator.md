@@ -812,7 +812,7 @@ The reasons a client can meet:
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
 | `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, and the node's BMC is an emulated one |
-| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot and no restore of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
+| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |

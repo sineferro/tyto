@@ -41,10 +41,12 @@ type Conf struct {
 	Silent    bool   // it tells of no reset that it was asked for, as the test does by Proc.Event if any is to be told
 	Deaf      bool   // it reads nothing of what is typed at its console until Proc.Listen
 	Stray     bool   // it leaves a process in a group of its own, which holds its standard error and outlives it
-	Keep      bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
-	Refuse    string // the command it answers with an error
-	RefusePin string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
-	Events    string // the trace events it lists when asked for them, in place of running, one to a line
+	// StrayHolds is the descriptor, MonitorFD or ConsoleFD, that the process left holds instead of standard error.
+	StrayHolds int
+	Keep       bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
+	Refuse     string // the command it answers with an error
+	RefusePin  string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
+	Events     string // the trace events it lists when asked for them, in place of running, one to a line
 }
 
 // gpioPath is the object whose properties are the pins that the fake keeps levels of, as the emulated SoC's GPIO device has.
@@ -137,10 +139,16 @@ func fakeMain() {
 	}
 	stray := 0
 	if conf.Stray {
-		syscall.CloseOnExec(MonitorFD)
-		syscall.CloseOnExec(ConsoleFD)
+		for _, fd := range []int{MonitorFD, ConsoleFD} {
+			if fd != conf.StrayHolds {
+				syscall.CloseOnExec(fd)
+			}
+		}
 		cmd := exec.Command("sleep", "600")
-		cmd.Stderr, cmd.SysProcAttr = os.Stderr, &syscall.SysProcAttr{Setpgid: true}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if conf.StrayHolds == 0 {
+			cmd.Stderr = os.Stderr
+		}
 		if cmd.Start() != nil {
 			os.Exit(9)
 		}

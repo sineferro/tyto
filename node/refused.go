@@ -75,12 +75,15 @@ func refuseSimulated(b *operator.Backend, emulatedOf func(answerer.ID) *emulated
 	b.Attestation = refusedAttestation{b.Attestation}
 }
 
-// refuseSimulatedHMC has b refuse by name the calls that would take or land a state of the simulated HMC, which an emulated
-// one has none of, and the pins, deviations and failures armed on it, which its firmware never meets.
+// refuseSimulatedHMC has b refuse by name the calls that would take, land or move a state of the simulated HMC, which an
+// emulated one has none of, and the pins, deviations and failures armed on it, which its firmware never meets.
 func refuseSimulatedHMC(b *operator.Backend) {
 	hmc := string(hmcID)
 	b.Snapshot = func() ([]byte, error) { return nil, errHMCEmulated }
 	b.Restore = func([]byte) error { return errHMCEmulated }
+	if b.Level != nil {
+		b.Level = func(string) error { return errHMCEmulated }
+	}
 	if pin, unpin, fails := b.Pin, b.Unpin, b.ApplyFails; pin != nil && unpin != nil && fails != nil {
 		b.Pin = func(p pins.Pin) error { return unlessHMC(p.Controller, func() error { return pin(p) }) }
 		b.Unpin = func(t pins.Target) error { return unlessHMC(t.Controller, func() error { return unpin(t) }) }

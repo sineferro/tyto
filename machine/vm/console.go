@@ -6,10 +6,10 @@ import (
 	"os"
 	"sync"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -18,7 +18,6 @@ const (
 	maxText    = 64 << 10 // the most console text held for the machine; the oldest goes first
 	maxWrote   = 4 << 10  // the most console text told to the machine at once
 	maxSettle  = 1 << 20  // the most console text taken ahead of an event: a guest that writes without end must not hold it up
-	lastWords  = time.Second
 	readBuffer = 4 << 10
 )
 
@@ -234,19 +233,13 @@ func slicesDeleteEmpty(q []told) []told {
 	return out
 }
 
-// lastWordsOf waits, within the bound, for the console of p to be read to its end, which the end of the process brings. It is
-// for a process that has gone or been killed, and without it the text it wrote last would be lost with our end of the console.
+// lastWordsOf waits, within a bound, for the console of p to be read to its end. It is for a process that has gone or been
+// killed, and without it the text it wrote last would be lost with our end of the console.
 func (v *VM) lastWordsOf(p *proc) {
 	v.mu.Lock()
 	done := p.drained
 	v.mu.Unlock()
-	if done == nil {
-		return
-	}
-	t := v.cfg.Clock.NewTimer(lastWords)
-	defer t.Stop()
-	select {
-	case <-done:
-	case <-t.C():
+	if done != nil {
+		qemu.LastWords(v.cfg.Clock, done)
 	}
 }
