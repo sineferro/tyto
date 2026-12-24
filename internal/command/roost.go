@@ -148,7 +148,7 @@ func roostTool() cli.Tool {
 				}
 				return roostExit(err)
 			}},
-		scaffoldTool(), gapsTool(),
+		scaffoldTool(), gapsTool(), commands.PCI(),
 	}}
 }
 

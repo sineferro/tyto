@@ -62,12 +62,13 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
-| `in` | flag, file |  | a capture directory or directory of IPMI dumps; required |
+| `in` | flag, file |  | a capture directory or directory of IPMI dumps or of in-band output; required |
+| `tools` | flag, file |  | the files of --in that hold in-band output, each as FILE=TOOL, comma-separated, where TOOL is lspci, lspci-vvv, lshw.json, dmidecode or sys-devices; default: the files that have a tool's name |
 | `out` | flag, file |  | the output, in the input's form; default: staged in the roost and moved into it when clean |
 | `roost` | flag, `TYTO_ROOST`, file |  | the roost a default output goes into, required without --out, and whose sanitizer directory holds the rule files --rules names |
 | `key` | flag, `TYTO_KEY`, file |  | a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later |
 | `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
-| `denylist` | file |  | a file of words the residual scan reports, one per line |
+| `denylist` | flag, file |  | a file of words the residual scan reports, one per line |
 | `waivers` | file |  | a file of waivers for residual findings |
 | `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
@@ -97,7 +98,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
-| `in` | flag |  | the sanitized output: a capture directory or directory of IPMI dumps; required |
+| `in` | flag |  | the sanitized output: a capture directory or directory of IPMI dumps or of in-band output; required |
 | `roost` | flag, `TYTO_ROOST` |  | the roost whose sanitizer directory holds the rule files the output was made with |
 | `rules` | flag |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied; default: those the output's report lists |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line |
@@ -194,6 +195,19 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
 | `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
+
+## `tyto roost pci`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
+| `platform` | flag |  | the platform tree to write into; required |
+| `computer` | flag |  | the computer of its hardware that was listed; required |
+| `name` | flag |  | the name of the layout, as that of the firmware level; required |
+| `from` | flag |  | where the listings were taken, in words that the file keeps; required |
+| `firmware` | flag |  | the firmware the listings were taken at, as \<kind\>[/\<class\>].\<firmware\>=\<version\>, with commas between |
+| `parts` | flag |  | the components that functions are of, as \<address\>=\<component\>, with commas between |
+| `replace` | flag |  | write in place of a layout of that name |
 
 ## `tyto roost scaffold`
 

@@ -161,6 +161,15 @@ A command's `--help` lists the same codes.
 | 4 | the roost is refused |
 | 5 | internal error |
 
+## `tyto roost pci`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument, or a directory or listing that is not there or cannot be used |
+| 4 | a listing, the layout or the roost is refused, or the layout is there already |
+| 5 | internal error |
+
 ## `tyto roost scaffold`
 
 | Code | Meaning |

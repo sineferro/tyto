@@ -91,7 +91,8 @@ real units.
 
 What a roost holds, how to make one and how to fill it from a real machine are told by the project that has its format and
 its tools: [roost's concepts][roost: concepts.md#roosts] and [the roost reference][roost: roost.md]. tyto reads a roost
-with that project's packages. Its commands are in tyto too, as `tyto capture`, `tyto record` and `tyto roost init`.
+with that project's packages. Its commands are in tyto too, as `tyto capture`, `tyto record`, `tyto roost init` and
+`tyto roost pci`.
 
 `tyto roost check` checks a roost whole: the data, as `roost check` does, and then each start and each operator step, which
 only a simulator can. [The roost check](reference/roost-check.md) lists what it refuses. `tyto roost scaffold`, `gaps` and

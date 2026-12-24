@@ -78,7 +78,7 @@ Usage:
 Available Commands:
   sanitize    Make a capture directory safe to share
   tag         Record the named states, the unit and the family a complete capture directory shows
-  verify      Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps
+  verify      Run the residual scan alone over a sanitized capture directory, IPMI dumps or in-band output
 
 Flags:
       --auth string              session or basic (default "session")
@@ -110,7 +110,14 @@ Use "tyto capture [command] --help" for more information about a command.
 ## `tyto capture sanitize`
 
 ```text
-Make a capture directory or a directory of IPMI dumps safe to share.
+Make a capture directory, a directory of IPMI dumps or one of in-band output safe to share.
+
+In-band output is what tools print as root on a server's own operating system: lspci, lspci -vvv, lshw -json,
+dmidecode, and find /sys/devices. A directory of one machine's holds a file for each, named lspci, lspci-vvv, lshw.json,
+dmidecode and sys-devices, or --tools says which file is whose. The output has the tools' names. What no reader knows is
+redacted, and the report's unread member says how much of what shape. The kept member of a clean run's lists the texts that
+came through, for a person to read. Sanitize the machines of a fleet with one --key; two of them may by chance get one MAC
+address, IP address or serial number, so equal ones in two outputs prove nothing.
 
 The output is written marked, scanned where it is written, and loses its marker only when the run finds nothing.
 With --out it is written there. Without it a roost is needed, from --roost or TYTO_ROOST: the output is staged as
@@ -124,7 +131,7 @@ SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and t
 signal ends it at once, and what it wrote stays: remove it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
-name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: denylist, waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
+name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
 
 Exit codes:
   0   clean; the marker was removed
@@ -137,9 +144,10 @@ Usage:
 
 Flags:
       --config string        YAML file of flag values
+      --denylist string      a file of words the residual scan reports, one per line
       --emit-map string      a new directory for the identity map, which holds originals: git-ignored, outside the output
   -h, --help[=true|false]    help for sanitize
-      --in string            a capture directory or directory of IPMI dumps; required
+      --in string            a capture directory or directory of IPMI dumps or of in-band output; required
       --key string           a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later
       --map-in string        a directory holding the identity map of an earlier run, whose originals join the sweep
       --metrics string       an exporter /metrics file taken with the input, sanitized with the same mapping
@@ -148,6 +156,7 @@ Flags:
       --report string        the report file; default <output name>.sanitize-report.json beside the output
       --roost string         the roost a default output goes into, required without --out, and whose sanitizer directory holds the rule files --rules names
       --rules string         names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied
+      --tools string         the files of --in that hold in-band output, each as FILE=TOOL, comma-separated, where TOOL is lspci, lspci-vvv, lshw.json, dmidecode or sys-devices; default: the files that have a tool's name
       --trace string         a recorded trace directory taken with the input, sanitized with the same mapping
       --trace-out string     the trace's output, a new directory; required with --trace
 ```
@@ -186,8 +195,9 @@ Flags:
 ## `tyto capture verify`
 
 ```text
-Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps,
-as capture sanitize scans what it writes. Nothing is written.
+Run the residual scan alone over a sanitized capture directory, directory of IPMI dumps or one of
+in-band output, as capture sanitize scans what it writes. Nothing is written. A directory of in-band output that holds any
+other file is refused.
 
 With the report beside the output, <output name>.sanitize-report.json, the rule files it lists are applied, and --rules,
 if given, must name the same files in the same order. The run exits 2, naming the first file that differs, when a name
@@ -206,7 +216,7 @@ Usage:
 Flags:
       --denylist string     a file of words the residual scan reports, one per line
   -h, --help[=true|false]   help for verify
-      --in string           the sanitized output: a capture directory or directory of IPMI dumps; required
+      --in string           the sanitized output: a capture directory or directory of IPMI dumps or of in-band output; required
       --max-body bytes      the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB (default 67108864)
       --max-input bytes     the most bytes a capture directory's files and bodies may total; raises 4 GiB (default 4294967296)
       --roost string        the roost whose sanitizer directory holds the rule files the output was made with
@@ -546,6 +556,7 @@ Available Commands:
   compare     Prove that what tyto serves of a roost is what was captured
   gaps        List what a capture shows that the roost does not say
   init        Make a directory a roost
+  pci         Write a platform's PCI layout from listings of its functions
   scaffold    Write a platform tree from a sanitized capture
 
 Flags:
@@ -800,6 +811,51 @@ Usage:
 
 Flags:
   -h, --help[=true|false]   help for init
+```
+
+## `tyto roost pci`
+
+```text
+Write the PCI layout of a computer of a platform tree from listings of its functions, as its operating system
+gives them: platforms/<platform>/pci/<computer>/<name>.yaml.
+
+Each LISTING is a file in one of three forms, known by its first line:
+
+  functions  a line for each function, as "0000:01:00.0 vendor=0x1234 device=0xabcd class=0x060400 numa=0 root=pci0000:00", the
+             values as sysfs has them; numa and root may be left out, numa may be empty, and any other key is
+             passed over
+  paths      the path of each function below /sys/devices, one to a line, or all that find /sys/devices prints
+  lspci      the output of lspci -nn -vv, or with more v
+
+All are of one computer, and are read together: each gives the facts it has, and two that disagree are refused. At least
+one gives the ids and class of every function. A function's parent is written only where a listing proves it: a path, or the
+bus that lspci says a bridge has on its far side. What lspci read as all ones, of a function that had dropped off the bus,
+is not known: another listing has to give its class. What no listing says is named in the function's unsaid. No serial number,
+network address or other mark of one unit is read or written, but --from is written as given: name no site and no host.
+
+The layout is for the firmware that --firmware names, or, without it, for every bundle, and is then the computer's only one.
+A layout that roost check would refuse is not written, and one that is there is replaced only with --replace.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag or argument, or a directory or listing that is not there or
+      cannot be used
+  4   a listing, the layout or the roost is refused, or the layout is there already
+  5   internal error
+
+Usage:
+  tyto roost pci LISTING... [flags]
+
+Flags:
+      --computer string        the computer of its hardware that was listed; required
+      --firmware string        the firmware the listings were taken at, as <kind>[/<class>].<firmware>=<version>, with commas between
+      --from string            where the listings were taken, in words that the file keeps; required
+  -h, --help[=true|false]      help for pci
+      --name string            the name of the layout, as that of the firmware level; required
+      --parts string           the components that functions are of, as <address>=<component>, with commas between
+      --platform string        the platform tree to write into; required
+      --replace[=true|false]   write in place of a layout of that name
+      --roost string           the roost; the working directory by default (default ".")
 ```
 
 ## `tyto roost scaffold`
