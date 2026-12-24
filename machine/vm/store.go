@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 
@@ -143,14 +142,7 @@ func load(path string) (*efivars.Store, error) {
 
 // save writes the store whole, beside itself, and has it replace the old one.
 func (s *store) save(img []byte) error {
-	if err := replace(s.path, func(f *os.File) error { _, err := f.Write(img); return err }); err != nil {
-		return err
-	}
-	if d, err := os.Open(filepath.Dir(s.path)); err == nil { // the new store stands whatever this says
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return replace(s.path, func(f *os.File) error { _, err := f.Write(img); return err })
 }
 
 // Unmet is what the last launch of the host could not give its boot, in fixed words: a target with no device, options with

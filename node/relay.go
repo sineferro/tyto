@@ -181,10 +181,11 @@ func (r *relay) crashed(rc *controller.Sim) {
 	r.n.log("%s: a panic in its relayed controller; it is down until it is reset", marker)
 }
 
-// revive brings a down relayed controller back as after its reset: composed again and booting, with the durable state
-// the old one held where it can be taken, its reports refreshing from the first due once it has booted, following the
-// machine until ctx ends. The writes the old one listed as unmodelled stay listed.
-func (r *relay) revive(ctx context.Context) error {
+// revive brings a down relayed controller back as after its reset, or its reset to factory where factory: composed again and
+// booting, with the durable state the old one held where it can be taken and the reset keeps it, its reports refreshing
+// from the first due once it has booted, following the machine until ctx ends. The writes the old one listed as unmodelled stay
+// listed.
+func (r *relay) revive(ctx context.Context, factory bool) error {
 	rc, err := r.rebuild()
 	if err != nil {
 		return err
@@ -203,6 +204,6 @@ func (r *relay) revive(ctx context.Context) error {
 	r.mu.Lock()
 	r.rc, r.down = rc, false
 	r.mu.Unlock()
-	rc.Reset()
+	reset(rc, factory)
 	return nil
 }

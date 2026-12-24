@@ -111,8 +111,8 @@ func (e *Controller) Serve(ctx context.Context, conns func(ctx context.Context, 
 	return errors.Join(err, pktsErr)
 }
 
-// Splice joins c, a stream of another controller, to the firmware's TCP service at port, untouched, until either side ends or
-// takes nothing for stall. It answers nothing while the firmware does not.
+// Splice joins c, a stream of another controller, to the firmware's TCP service at port, untouched, until either side ends,
+// the firmware takes nothing for stall or c nothing for as long as a client may. It answers nothing while the firmware does not.
 func (e *Controller) Splice(ctx context.Context, c net.Conn, port int, stall time.Duration) {
 	forward.Pipe(ctx, e.clk, c, func(ctx context.Context) (net.Conn, error) {
 		if e.sf.Status().State != surf.Up {
@@ -123,7 +123,7 @@ func (e *Controller) Splice(ctx context.Context, c net.Conn, port int, stall tim
 			spliced(port)
 		}
 		return far, err
-	}, stall)
+	}, stall, halfOpen)
 }
 
 // packet sends the datagram in to the firmware, as the faults of its datagram say: held back, or sent with its answer lost.

@@ -448,7 +448,7 @@ tree, its IPMI and its sessions, is the firmware's, and the roost's capture of t
 refuses connections while the firmware does not answer: before it has, after an AC loss or a cycle until it answers again,
 and once it is lost. Connections and flows open when the firmware ends, or is reset, are ended with it. At most 256 connections
 are held at once; one more is reset. A client that shuts its end of a connection leaves the firmware's end open for a minute
-at most. An IPMI client's flow ends after a minute with no datagram.
+at most, and one that does not take what the firmware sends it for a minute is reset. A connection that is only quiet stays. An IPMI client's flow ends after a minute with no datagram.
 
 These faults work, since they need no request: `reset`, `hang` and `latency` of Redfish connections, and `ipmi-latency` and
 `ipmi-drop` of IPMI datagrams, each with no `method`, `path`, `netFn` or `command`. They meet each connection, or datagram,

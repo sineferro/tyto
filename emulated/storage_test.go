@@ -7,6 +7,7 @@ package emulated
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 )
 
@@ -275,6 +277,37 @@ func TestStorage(t *testing.T) {
 				t.Errorf("the directory holds %q after a failed build", left)
 			}
 		})
+		t.Run("a file is on the disk whole before it is in its place, and one that cannot be put there is not built",
+			func(t *testing.T) {
+				was := syncFile
+				t.Cleanup(func() { syncFile = was })
+				var synced []string
+				var failed error
+				sizes := map[string]int64{"flash0.img.part": 32 * kib, "flash1.img.part": 8 * kib, "emmc0.img.part": 1 << 20}
+				syncFile = func(f *os.File) error {
+					name := filepath.Base(f.Name())
+					if st, err := f.Stat(); err != nil || st.Size() != sizes[name] {
+						t.Errorf("%s is synced as %v, %v, not whole", name, st, err)
+					}
+					if in, _ := filepath.Glob(filepath.Join(filepath.Dir(f.Name()), "*.img")); len(in) != 0 {
+						t.Errorf("%s is synced once %q are in place", name, in)
+					}
+					synced = append(synced, name)
+					return failed
+				}
+				r := newRig(t)
+				testkit.Must(t, os.MkdirAll(r.dir, 0o700))
+				failed = errors.New("no disk")
+				if err := build(r.dir, r.image, recipe(time.Minute), nil); !errors.Is(err, ErrStorage) {
+					t.Errorf("build with a file that cannot be synced: %v", err)
+				}
+				noStorage(t, r.dir)
+				synced, failed = nil, nil
+				testkit.Must(t, build(r.dir, r.image, recipe(time.Minute), nil))
+				if want := slices.Sorted(maps.Keys(sizes)); !slices.Equal(slices.Sorted(slices.Values(synced)), want) {
+					t.Errorf("the build synced %q, want %q", synced, want)
+				}
+			})
 		t.Run("a part that an earlier build left is written over whole", func(t *testing.T) {
 			r := newRig(t)
 			if err := os.MkdirAll(r.dir, 0o700); err != nil {

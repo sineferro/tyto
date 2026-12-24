@@ -317,7 +317,7 @@ func stopOnce(t *testing.T) {
 	seq := m.View().Seq()
 	clk.Advance(time.Second)
 	nothingPublished(t, m, seq, "a transition after the writer stopped")
-	if r := m.Do(feedOff); r.Outcome != machine.Invalid {
+	if r := m.Do(feedOff); r.Outcome != machine.Invalid || r.Constraint != machine.Stopped {
 		t.Errorf("Do after Stop = %+v, want invalid", r)
 	}
 	if _, more, _ := m.Events(seq); more != nil {

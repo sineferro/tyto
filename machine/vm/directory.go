@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/sineferro/tyto/internal/dirlock"
+	"github.com/sineferro/tyto/internal/dirsync"
 	"github.com/sineferro/tyto/machine/vm/efivars"
 )
 
@@ -155,5 +156,9 @@ func replace(path string, fill func(*os.File) error) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(dst.Name(), path)
+	if err := os.Rename(dst.Name(), path); err != nil {
+		return err
+	}
+	_ = dirsync.Sync(filepath.Dir(path)) // the new file stands whatever this says
+	return nil
 }

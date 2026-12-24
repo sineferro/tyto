@@ -301,7 +301,8 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 ## Limits
 
 - A link carries all the firmware's connections to its peer over one stream, so it serves one connection at a time:
-  connections open at once mix their bytes.
+  connections open at once mix their bytes. Toward an emulated peer the stream is cut, and the emulator makes it again,
+  once the peer takes nothing for 10 seconds or the BMC's firmware takes nothing of the answer for a minute.
 - A snapshot holds no part's flash, and an emulated node takes no snapshot at all. What the firmware and the parts have
   written stays in the node's directory only.
 - tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish

@@ -58,7 +58,7 @@ type scope struct {
 	anyReset, anyStart bool   // of guest: whether the word is taken whatever resets came since, and of any start there was
 }
 
-// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it.
+// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped.
 type Result struct {
 	Outcome    Outcome
 	Constraint string
@@ -119,6 +119,11 @@ const InTransition = "transition"
 const Moved = "moved"
 
 var invalid = Result{Outcome: Invalid}
+
+// Stopped is the constraint of a machine whose writer has stopped, for which every command is invalid.
+const Stopped = "stopped"
+
+var stopped = Result{Outcome: Invalid, Constraint: Stopped}
 
 // apply runs one command: first every transition due by now, then the command, whole.
 func (m *Core) apply(c Command) Result {

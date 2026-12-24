@@ -217,6 +217,39 @@ func text(r *Report) string {
 	return b.String()
 }
 
+// A firmware started over on its environment answers a second time, which puts the end of the run off no further.
+func TestFollowLingersOnce(t *testing.T) {
+	clk, words := emutest.NewSpy(epoch), make(chan emulated.Word)
+	type end struct {
+		why      string
+		lost     bool
+		answered int
+	}
+	ended := make(chan end, 1)
+	go func() {
+		why, lost, answered := follow(t.Context(), Config{Within: within, Clock: clk}, nil, &sink{clk: clk},
+			&pins{broken: true}, &traceWatch{}, words)
+		ended <- end{why, lost, answered}
+	}()
+	words <- emulated.Word{Kind: emulated.Ready}
+	clk.AwaitArms(t, linger, 1)
+	clk.Advance(linger / 2)
+	words <- emulated.Word{Kind: emulated.Ready, Restarts: 1}
+	words <- emulated.Word{Kind: emulated.Ready, Restarts: 1} // taken once the one before has been dealt with
+	if n := clk.Armed(linger); n != 1 {
+		t.Fatalf("%d waits of %v were begun, want the first answer's alone", n, linger)
+	}
+	clk.Advance(linger / 2)
+	select {
+	case got := <-ended:
+		if want := (end{"1m0s after the service root first answered", false, 1}); got != want {
+			t.Errorf("ended %+v, want %+v", got, want)
+		}
+	case <-time.After(qemutest.Failsafe):
+		t.Fatal("the run did not end")
+	}
+}
+
 func TestRun(t *testing.T) {
 	t.Run("a run's report", func(t *testing.T) {
 		t.Run("a boot's stages have their times, and the run ends 60s after the service root answers", func(t *testing.T) {
@@ -735,8 +768,10 @@ func TestPins(t *testing.T) {
 				t.Fatal(err)
 			}
 			b.clk.Advance(pinsEvery)
-			if r := b.wait(); !strings.Contains(text(r), "stopped: the trace could not be turned off") {
-				t.Errorf("the report:\n%s", text(r))
+			out := text(b.wait())
+			if !strings.Contains(out, "stopped: the trace could not be turned off") ||
+				!strings.HasSuffix(out, "in-band interfaces: not asked: the trace could not be turned off\n") {
+				t.Errorf("the report:\n%s", out)
 			}
 		})
 		t.Run("an empty trace lists none", func(t *testing.T) {

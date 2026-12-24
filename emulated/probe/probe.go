@@ -115,7 +115,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		w.path = filepath.Join(dir, emulated.TraceFile)
 	}
 	var lost bool
-	var answered int // the restarts there were when the service first answered, or -1 where it never did
+	var answered int // the restarts there were when the service was last told to answer, or -1 where it never did
 	report.stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
 	report.watched, report.watchedUnknown = watched(c, report.named)
 	if w.stop(c) != nil {
@@ -153,7 +153,7 @@ func sandboxStopped(said []byte) bool {
 }
 
 // follow reads the pins and watches the trace until the run is to stop, and says why, whether the emulator ended, and how
-// many restarts there were when the service answered, or -1 where it did not.
+// many restarts there were when the service was last told to answer, or -1 where it did not.
 func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p *pins, w *traceWatch,
 	words <-chan emulated.Word) (why string, lost bool, answered int) {
 	bound := cfg.Clock.NewTimer(cfg.Within)
@@ -175,9 +175,11 @@ func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p 
 			case emulated.Ready:
 				s.answered()
 				answered = word.Restarts
-				t := cfg.Clock.NewTimer(linger)
-				defer t.Stop()
-				after = t.C()
+				if after == nil { // a start over on the boot environment is told as ready again
+					t := cfg.Clock.NewTimer(linger)
+					defer t.Stop()
+					after = t.C()
+				}
 			case emulated.Lost:
 				return "the emulator ended", true, answered
 			default:
@@ -296,16 +298,18 @@ func (s *sink) answered() {
 // fill the disk.
 type traceWatch struct {
 	path string // empty for no trace
-	off  bool
+	off  bool   // before its end, so the report tells of a cut
 }
 
 func (w *traceWatch) check(c *emulated.Controller) error {
 	if st, err := os.Stat(w.path); err != nil || st.Size() <= traceBytes {
 		return nil
 	}
-	err := w.stop(c)
+	if err := w.stop(c); err != nil {
+		return err
+	}
 	w.off = true
-	return err
+	return nil
 }
 
 // stop turns the trace off before the in-band interfaces are asked, keeping what it holds: the host's own starts on the

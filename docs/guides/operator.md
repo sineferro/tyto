@@ -306,7 +306,8 @@ What the move keeps and what it loses:
   new bundle, as below; its counts of attempts, its refused landings and the values it believes only for the rules
   the new bundle has, so that a value believed by a rule the new bundle lacks reads true again), a controller's boot
   under way (a BMC that was booting boots on for the rest of its boot), a
-  relayed controller down after a panic (down until a `controller/reset`), the request logs, the clock, the node's
+  relayed controller down after a panic (down until a `controller/reset`, or a `controller/factory-default`, which also
+  clears what the controller stores), the request logs, the clock, the node's
   identity and accounts, the faults in force, the session timeout the operator set, and the failures and unmodelled
   writes `status` lists.
 - Lost, as in a restart of the controllers: every session and every pin.

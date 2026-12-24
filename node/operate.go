@@ -209,18 +209,23 @@ func (n *Node) call(id string, c operator.Call) error {
 	}
 	if r, ok := l.relays[answerer.ID(id)]; ok {
 		if _, down := r.current(); down {
-			return r.revive(l.ctx)
+			return r.revive(l.ctx, c == operator.CallFactoryDefault)
 		}
 	}
 	if id == string(answerer.BMC) {
 		return n.bmc.reset(c != operator.CallReset)
 	}
-	if c == operator.CallReset {
-		sim.Reset()
-	} else {
-		sim.FactoryDefault()
-	}
+	reset(sim, c == operator.CallFactoryDefault)
 	return nil
+}
+
+// reset resets a simulated controller, to factory where factory.
+func reset(sim *controller.Sim, factory bool) {
+	if factory {
+		sim.FactoryDefault()
+		return
+	}
+	sim.Reset()
 }
 
 // applyFails arms the next apply of the settings the controller id stages to fail with message, which its set states,

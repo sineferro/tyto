@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
-const stall = 10 * time.Second
+const bound = 10 * time.Second
 
 // piped runs Pipe between a pipe's end and what dial opens, and gives the near end and Pipe's return.
-func piped(t *testing.T, clk clock.Clock, dial Dial) (near net.Conn, done chan struct{}) {
+func piped(t *testing.T, clk clock.Clock, dial Dial, forth, back time.Duration) (near net.Conn, done chan struct{}) {
 	t.Helper()
 	near, far := net.Pipe()
 	done = make(chan struct{})
@@ -24,7 +25,7 @@ func piped(t *testing.T, clk clock.Clock, dial Dial) (near net.Conn, done chan s
 	t.Cleanup(cancel)
 	go func() {
 		defer close(done)
-		Pipe(ctx, clk, far, dial, stall)
+		Pipe(ctx, clk, far, dial, forth, back)
 	}()
 	t.Cleanup(func() { near.Close() })
 	return near, done
@@ -47,7 +48,7 @@ func TestPipe(t *testing.T) {
 			near, done := piped(t, clock.Real(), func(context.Context) (net.Conn, error) {
 				dialled <- struct{}{}
 				return theirs, nil
-			})
+			}, bound, bound)
 			select {
 			case <-dialled:
 				t.Fatal("dialled before a byte")
@@ -70,19 +71,30 @@ func TestPipe(t *testing.T) {
 			}
 		})
 		t.Run("a peer that cannot be dialled ends the stream", func(t *testing.T) {
-			near, done := piped(t, clock.Real(), func(context.Context) (net.Conn, error) { return nil, errors.New("no") })
+			near, done := piped(t, clock.Real(), func(context.Context) (net.Conn, error) { return nil, errors.New("no") },
+				bound, bound)
 			_, _ = io.WriteString(near, "x")
 			over(t, done)
 		})
-		t.Run("a peer that takes nothing for the stall bound ends the stream", func(t *testing.T) {
-			peer, theirs := net.Pipe()
-			defer peer.Close()
-			clk := clock.NewDriven(time.Unix(0, 0))
-			near, done := piped(t, clk, func(context.Context) (net.Conn, error) { return theirs, nil })
-			go func() { _, _ = io.WriteString(near, "x") }()
-			clk.BlockUntil(1, stall)
-			clk.Advance(stall)
-			over(t, done)
-		})
+		for _, end := range []struct {
+			name        string
+			forth, back time.Duration
+		}{{"the peer", bound, 2 * bound}, {"the near end", 2 * bound, bound}} {
+			t.Run("a stream ends once "+end.name+" has taken nothing for its own bound, and not before", func(t *testing.T) {
+				peer, theirs := net.Pipe()
+				defer peer.Close()
+				clk := clock.NewDriven(time.Unix(0, 0))
+				near, done := piped(t, clk, func(context.Context) (net.Conn, error) { return theirs, nil }, end.forth, end.back)
+				go func() { _, _ = io.WriteString(near, "x") }()
+				go func() { _, _ = io.WriteString(peer, "answer") }()
+				testkit.Must(t, clk.BlockUntil(2, time.Minute))
+				clk.Advance(bound - 1)
+				if clk.Waiters() != 2 {
+					t.Fatal("the stream ended before the bound")
+				}
+				clk.Advance(1)
+				over(t, done)
+			})
+		}
 	})
 }

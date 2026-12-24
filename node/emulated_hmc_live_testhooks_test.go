@@ -84,6 +84,9 @@ func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNo
 			return nil
 		}
 		e := &EmulatedBMC{QEMU: qemu, Directory: dir, Image: images[id], record: emutest.Record(t, id)}
+		if id == "bmc" {
+			e.forwards = []int{22} // for a journey that acts at the BMC's shell
+		}
 		if id == string(hmcID) {
 			e.User, e.Password, _ = strings.Cut(os.Getenv(liveHMCAccount), ":")
 		}
@@ -178,8 +181,8 @@ func TestLiveHMC(t *testing.T) {
 				t.Errorf("relayed = %d with the HMC's account given", code)
 			}
 		})
-		// No public image with a link aggregates its HMC: with both emulated, each firmware answers and the BMC's link is
-		// spliced to the HMC emulator's forward of the port it names, whatever the HMC's firmware does with it there.
+		// No public image with a link aggregates its HMC, so the request is made at the BMC's shell: it is spliced to the HMC
+		// emulator's forward of the port the link names, whatever the HMC's firmware does with it there.
 		t.Run("both emulated, each firmware answers and the BMC's link is spliced to the forward of the HMC's port",
 			func(t *testing.T) {
 				env := liveEnv(t, liveQEMU, liveCatalina, liveHMC)
@@ -196,13 +199,16 @@ func TestLiveHMC(t *testing.T) {
 					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
 				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))
 				firmwareUp(t, e, e.n.behind)
-				select {
-				case port := <-spliced:
-					if port != 80 {
-						t.Errorf("the link reached the HMC's port %d, want 80", port)
-					}
-				case <-time.After(liveBoot):
-					t.Error("the BMC's link was never spliced to the HMC's forward")
+				f := &liveBMC{e: e}
+				kept, try := f.shell(t)
+				defer kept.close()
+				f.await(t, "the splice of the BMC's link to the HMC's forward", liveSettle*3, func() bool {
+					out, err := try("curl -sS -m 5 http://172.31.13.251/redfish/v1 2>&1; echo") // the link's peer
+					t.Logf("asked over the link: %q, %v", out, err)
+					return len(spliced) > 0
+				})
+				if port := <-spliced; port != 80 {
+					t.Errorf("the link reached the HMC's port %d, want 80", port)
 				}
 			})
 	})

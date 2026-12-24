@@ -71,7 +71,7 @@ func (m *Core) Do(c Command) Result {
 	var r Result
 	c = owned(c)
 	if !m.submit(func() { r = m.apply(c) }) {
-		return Result{Outcome: Invalid}
+		return stopped
 	}
 	return r
 }
@@ -80,7 +80,7 @@ func (m *Core) Do(c Command) Result {
 // every transition due by now is applied, is no longer seen, it refuses c with the constraint Moved and changes nothing, so
 // that the caller reads the machine again and decides anew; else it applies c at that same instant.
 func (m *Core) DoSeen(c Command, computer, seen string) Result {
-	r := Result{Outcome: Invalid}
+	r := stopped
 	c = owned(c)
 	m.submit(func() {
 		now := m.now()

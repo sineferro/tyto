@@ -81,12 +81,7 @@ func (n *Node) acHeld(bmc, cycles bool, act func() machine.Result) machine.Resul
 }
 
 func (s *simBMC) reset(factory bool) error {
-	sim := s.n.current()
-	if factory {
-		sim.FactoryDefault()
-	} else {
-		sim.Reset()
-	}
+	reset(s.n.current(), factory)
 	return nil
 }
 

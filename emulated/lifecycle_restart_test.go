@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -530,6 +531,47 @@ func TestRestartedWord(t *testing.T) {
 		c.Close()
 		if len(words) != 0 {
 			t.Errorf("told %+v as well", <-words)
+		}
+	})
+	t.Run("the firmware's resets that wait for Tell with no other word between them are told as one", func(t *testing.T) {
+		const within = 10 * time.Second
+		r := newRig(t)
+		cfg := r.config(recipe(within))
+		words, resets, held := make(chan Word, 256), make(chan struct{}, 256), make(chan struct{})
+		cfg.Tell = func(w Word) {
+			words <- w
+			<-held
+		}
+		cfg.onReset = func() { resets <- struct{}{} }
+		release := sync.OnceFunc(func() { close(held) })
+		c := r.openWith(cfg)
+		t.Cleanup(release)
+		f := r.running(c)
+		reset := func(n int) {
+			for range n {
+				f.FirmwareReset()
+				await(t, resets, "a reset")
+			}
+		}
+		reset(1)
+		<-words
+		reset(100)
+		r.clk.Advance(within)
+		r.awaitQueued(1)
+		reset(100)
+		f.Die()
+		r.awaitQueued(2)
+		release()
+		want := []Kind{Restarted, NotReady, Restarted, Lost}
+		for i, k := range want {
+			select {
+			case w := <-words:
+				if w.Kind != k {
+					t.Fatalf("word %d is %+v, want the kinds %v", i+2, w, want)
+				}
+			case <-time.After(failsafe):
+				t.Fatalf("word %d was not told", i+2)
+			}
 		}
 	})
 }

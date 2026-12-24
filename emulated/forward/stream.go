@@ -91,9 +91,9 @@ func Abort(c net.Conn) {
 
 // Splice carries bytes between client and a connection to the firmware, each way untouched and as they come, until both ways
 // have ended. A way that ends cleanly shuts its end of the other, and the other may go on for halfOpen on clk, after which
-// both are closed; a way that fails resets both, as a peer that reset would, and so does a firmware that takes nothing of
-// what it is sent for halfOpen. Both are closed where ctx ends, and a firmware that cannot be reached resets the client.
-// It closes client.
+// both are closed; a way that fails resets both, as a peer that reset would, and so does a side that does not take
+// what it is sent for halfOpen; one that is only quiet stays. Both are closed where ctx ends, and a firmware that cannot be
+// reached resets the client. It closes client.
 func Splice(ctx context.Context, clk clock.Clock, client net.Conn, dial Dial, halfOpen time.Duration) {
 	up, err := dial(ctx)
 	if err != nil {
@@ -124,8 +124,13 @@ func Splice(ctx context.Context, clk clock.Clock, client net.Conn, dial Dial, ha
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
+	if c, ok := client.(interface{ SetWriteBuffer(bytes int) error }); ok {
+		// A write waits until a part of what is buffered has gone. The system would buffer megabytes, and a client that is slow
+		// but reads would be taken for one that does not.
+		_ = c.SetWriteBuffer(clientBuffer)
+	}
 	go pump(up, func() error { return towards(clk, up, client, halfOpen, reset) }, &wg)
-	go pump(client, func() error { _, err := io.Copy(client, up); return err }, &wg)
+	go pump(client, func() error { return towards(clk, client, up, halfOpen, reset) }, &wg)
 	wg.Wait()
 	mu.Lock()
 	defer mu.Unlock()
@@ -134,15 +139,18 @@ func Splice(ctx context.Context, clk clock.Clock, client net.Conn, dial Dial, ha
 	}
 }
 
-// towards is io.Copy from client to the firmware, whose machine stops while nothing takes what it writes, and a hung one
-// would hold the way open after the client has gone: a write that takes longer than bound calls stalled.
-func towards(clk clock.Clock, up, client net.Conn, bound time.Duration, stalled func()) error {
+// clientBuffer is the bytes the system is asked to hold of what a client has not read yet.
+const clientBuffer = 64 << 10
+
+// towards is io.Copy from src to dst, which calls stalled once one write takes longer than bound. A firmware whose machine
+// stopped would else hold the way open after the client has gone, and a client that never reads hold its place for good.
+func towards(clk clock.Clock, dst io.Writer, src io.Reader, bound time.Duration, stalled func()) error {
 	buf := make([]byte, 32<<10)
 	for {
-		n, err := client.Read(buf)
+		n, err := src.Read(buf)
 		if n > 0 {
 			t := clk.AfterFunc(bound, stalled)
-			_, werr := up.Write(buf[:n])
+			_, werr := dst.Write(buf[:n])
 			t.Stop()
 			if werr != nil {
 				return werr

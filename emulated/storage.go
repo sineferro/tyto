@@ -16,9 +16,14 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/emulated/ubootenv"
+	"github.com/sineferro/tyto/internal/dirsync"
 )
 
 const partSuffix = ".part"
+
+// syncFile is how the bytes of a storage file are put on the disk, which a test may watch: a file that is there is never built
+// again, so one that a loss of power emptied after its rename would stay so.
+var syncFile = (*os.File).Sync
 
 // blank is the byte a flash reads where nothing was written.
 const blank = 0xff
@@ -102,6 +107,7 @@ func buildWithin(dir, image string, r *platform.Recipe, version func(component, 
 			return fail(ErrDirectory)
 		}
 	}
+	_ = dirsync.Sync(dir) // the files stand whatever this says
 	return nil
 }
 
@@ -176,6 +182,9 @@ func write(path string, s platform.RecipeStorage, img *os.File, imageSize int64,
 	}
 	if err == nil && s.Holds != nil {
 		err = ffs.Write(f, int64(s.Size), version)
+	}
+	if err == nil {
+		err = syncFile(f)
 	}
 	return err
 }
@@ -383,6 +392,9 @@ func reconcile(dir string, r *platform.Recipe, macs map[string][6]byte, defaults
 		return err
 	}
 	if _, err := f.WriteAt(b, int64(r.Environment.At)); err != nil {
+		return ErrDirectory
+	}
+	if err := syncFile(f); err != nil {
 		return ErrDirectory
 	}
 	return nil

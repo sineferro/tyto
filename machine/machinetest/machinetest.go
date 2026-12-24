@@ -119,7 +119,10 @@ func (m *Machine) Do(c machine.Command) machine.Result {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.commands = append(m.commands, copyCommand(c))
-	if m.script == nil || m.stopped {
+	switch {
+	case m.stopped:
+		return machine.Result{Outcome: machine.Invalid, Constraint: machine.Stopped}
+	case m.script == nil:
 		return machine.Result{Outcome: machine.Invalid}
 	}
 	res, changes := m.script(c, m.now())

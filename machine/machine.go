@@ -15,7 +15,7 @@ type Instant interface {
 }
 
 // Machine is one node's machine. Do applies one command whole before it returns; it never blocks on the
-// clock, and once the machine's writer has stopped it answers Invalid.
+// clock, and once the machine's writer has stopped it answers Invalid, for the constraint Stopped.
 //
 // Events returns, oldest first, every batch holding an event after seq: a batch is never split, so an after in
 // the middle of one returns that batch whole. It also returns a channel closed once a later batch is published,

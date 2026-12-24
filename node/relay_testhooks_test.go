@@ -164,13 +164,14 @@ func TestRelayedPanicEndsUpdates(t *testing.T) {
 }
 
 // A relayed controller's own crash and reset keep its durable state, as a crash of the node does; where taking that state
-// panics, the reset brings the controller back as composed.
+// panics, the reset brings the controller back as composed, and so does a reset to factory, which gives the state up.
 func TestRelayedResetKeeps(t *testing.T) {
 	for _, c := range []struct {
-		name, at string // at is where taking what the controller hands on panics, if anywhere
-		want     string
-		failures int
-	}{{"kept", "", "2048", 1}, {"torn state", "keeping", "1024", 2}, {"torn writes and log", "handing", "1024", 2}} {
+		name, call, at string // at is where taking what the controller hands on panics, if anywhere
+		want           string
+		failures       int
+	}{{"kept", "reset", "", "2048", 1}, {"to factory", "factory-default", "", "1024", 1},
+		{"torn state", "reset", "keeping", "1024", 2}, {"torn writes and log", "reset", "handing", "1024", 2}} {
 		t.Run(c.name, func(t *testing.T) {
 			m, dimm := pointedRelay(t)
 			relayed := m.RelayID(t)
@@ -193,7 +194,7 @@ func TestRelayedResetKeeps(t *testing.T) {
 				t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 			}
 			reset := `{"controller":"` + relayed + `"}`
-			if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", reset); code != 204 {
+			if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/"+c.call, reset); code != 204 {
 				t.Fatalf("reset of the relayed controller = %d %s", code, body)
 			}
 			clk.Advance(2 * bootOf(t, m, m.RelayAnswerer(t)))

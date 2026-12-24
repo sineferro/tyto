@@ -165,8 +165,9 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	if s.id != "" && !s.bricked(s.m.View()) {
 		own := machine.Reset{Target: s.id, Class: machine.ControllerReset}
 		r := s.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: own})
-		// An unwired controller is a fault of the platform, not of a client; a node with no power is no fault.
-		if r.Outcome != machine.Applied && r.Constraint != machine.ACOff {
+		// An unwired controller is a fault of the platform, not of a client. A node with no power is no fault, nor is one
+		// whose end overtook the reset.
+		if r.Outcome != machine.Applied && r.Constraint != machine.ACOff && r.Constraint != machine.Stopped {
 			panic("controller: the machine did not take the controller's own reset")
 		}
 	}

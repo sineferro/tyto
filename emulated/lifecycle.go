@@ -483,9 +483,14 @@ func (c *Controller) event(r *run, e qmp.Event) {
 	c.hookReset()
 }
 
-// tell queues a word for the teller.
+// tell queues a word for the teller. A firmware that resets in a loop while Tell is away says no more with the resets that
+// follow the one that waits last.
 func (c *Controller) tell(w Word) {
 	c.mu.Lock()
+	if n := len(c.words); w.Kind == Restarted && n > 0 && c.words[n-1] == w {
+		c.mu.Unlock()
+		return
+	}
 	c.words = append(c.words, w)
 	c.mu.Unlock()
 	c.hookQueued(w)

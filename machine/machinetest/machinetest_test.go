@@ -225,7 +225,7 @@ func TestScriptedStop(t *testing.T) {
 		t.Error("Events after Stop offers a channel for batches that will never come")
 	}
 	m.Publish(powerOff, machine.Change{Key: hostPwr, Value: off})
-	if got := m.Do(powerOff); got.Outcome != machine.Invalid {
+	if got := m.Do(powerOff); got.Outcome != machine.Invalid || got.Constraint != machine.Stopped {
 		t.Errorf("Do after Stop = %+v, want invalid", got)
 	}
 	if v, _ := m.View().Value(hostPwr); v != on || m.View().Seq() != 2 {
