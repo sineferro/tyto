@@ -3,6 +3,7 @@ version: "2"
 linters:
   default: none
   enable:
+    - depguard
     - errcheck
     - forbidigo
     - gocritic
@@ -11,12 +12,254 @@ linters:
     - lll
     - staticcheck
   settings:
+    # What each layer may import. One list holds no prefix of another entry of its own: depguard looks at the nearest alone.
+    depguard:
+      rules:
+        command-line:
+          list-mode: lax
+          files: [$all, "!${base-path}/internal/command/*.go"]
+          deny:
+            - pkg: github.com/spf13/cobra
+              desc: only the command package parses a command line
+            - pkg: github.com/spf13/pflag
+              desc: only the command package parses a command line
+        operator-api:
+          list-mode: lax
+          files: [$all, "!${base-path}/operator/**"]
+          deny:
+            - pkg: github.com/danielgtaylor/huma
+              desc: the framework of the operator API is linked by the operator package alone
+        gofish:
+          list-mode: lax
+          files: [$all, "!$test", "!${base-path}/testing/**"]
+          deny:
+            - pkg: github.com/stmcginnis/gofish
+              desc: only the test harness links a client
+        # Each of these clients has a module of its own under testing/clients, which this file does not lint.
+        clients:
+          list-mode: lax
+          files: [$all]
+          deny:
+            - pkg: github.com/bmc-toolbox/
+              desc: only the client's own module links it
+            - pkg: github.com/bougou/go-ipmi
+              desc: only the client's own module links it
+        doubles:
+          list-mode: lax
+          files: [$all, "!$test"]
+          deny:
+            - pkg: github.com/sineferro/tyto/machine/machinetest
+              desc: a scripted double is for tests only
+            - pkg: github.com/sineferro/tyto/controller/controllertest
+              desc: a scripted double is for tests only
+            - pkg: github.com/sineferro/tyto/node/nodetest
+              desc: a scripted double is for tests only
+        test-support:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+            - "!${base-path}/testing/**"
+            - "!${base-path}/internal/dev/**"
+            - "!${base-path}/internal/qemu/qemutest/**"
+            - "!${base-path}/machine/machinetest/**"
+            - "!${base-path}/controller/controllertest/**"
+            - "!${base-path}/node/nodetest/**"
+          deny:
+            - pkg: github.com/sineferro/roost/testing
+              desc: only tests use the test support
+        scenarios:
+          list-mode: lax
+          files: [$all, "!$test", "!${base-path}/scenario/**", "!${base-path}/testing/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/scenario
+              desc: the release never links the scenario runner
+        scenario-runner:
+          list-mode: lax
+          files: ["${base-path}/scenario/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/testing
+              desc: the scenario runner knows no test code and no node
+            - pkg: github.com/sineferro/tyto/node
+              desc: the scenario runner knows no test code and no node
+            - pkg: github.com/sineferro/tyto/operator
+              desc: the scenario runner knows no test code and no node
+        authoring:
+          list-mode: lax
+          files: [$all, "!${base-path}/internal/command/**"]
+          deny:
+            - pkg: github.com/sineferro/roost/characterize$
+              desc: only the command line uses the authoring aids
+        serve:
+          list-mode: lax
+          files: [$all, "!${base-path}/serve/**", "!${base-path}/internal/command/**", "!${base-path}/testing/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/serve
+              desc: serve is a command's wiring, which only the command line and the harness call
+        # roost compare serves a set as serve does, in-process, so that the node it captures is the one serve would
+        # start.
+        nodes:
+          list-mode: lax
+          files:
+            - $all
+            - "!${base-path}/node/**"
+            - "!${base-path}/serve/*.go"
+            - "!${base-path}/compare/*.go"
+            - "!${base-path}/internal/roostcheck/*.go"
+            - "!${base-path}/testing/roostrun/*.go"
+          allow: [github.com/sineferro/tyto/node/nodetest]
+          deny:
+            - pkg: github.com/sineferro/tyto/node
+              desc: only serve, the roost's check and compare, and the scenario runner compose nodes
+        host-port:
+          list-mode: lax
+          files: [$all, "!${base-path}/machine/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/machine/backend
+              desc: only the machine's own packages use the host port
+        roost-files:
+          list-mode: lax
+          files:
+            - "${base-path}/node/**"
+            - "${base-path}/ingest/**"
+            - "${base-path}/machine/**"
+            - "${base-path}/controller/**"
+            - "${base-path}/view/**"
+            - "${base-path}/operator/**"
+          deny:
+            - pkg: github.com/sineferro/roost/format/roostdir
+              desc: the simulator reads no roost
+            - pkg: github.com/sineferro/roost/format/machinefile
+              desc: the simulator reads no roost
+            - pkg: github.com/sineferro/roost/format/scenariofile
+              desc: the simulator reads no roost
+            - pkg: github.com/sineferro/roost/format/toolfile
+              desc: the simulator reads no roost
+            - pkg: github.com/sineferro/roost/errobj
+              desc: the simulator reads no roost
+        captures:
+          list-mode: lax
+          files: ["${base-path}/machine/**", "${base-path}/controller/**", "${base-path}/view/**", "${base-path}/operator/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/ingest
+              desc: only the node reads a capture
+            - pkg: github.com/sineferro/roost/platform/answerer
+              desc: only the node reads a capture
+        sanitizer:
+          list-mode: lax
+          files:
+            - "${base-path}/node/**"
+            - "${base-path}/ingest/**"
+            - "${base-path}/machine/**"
+            - "${base-path}/controller/**"
+            - "${base-path}/view/**"
+            - "${base-path}/operator/**"
+            - "!$test"
+          allow: [github.com/sineferro/roost/sanitize/classed]
+          deny:
+            - pkg: github.com/sineferro/roost/sanitize
+              desc: the simulator knows no more of the sanitizer than what its base rules class
+        blueprint:
+          list-mode: lax
+          files: ["${base-path}/node/blueprint/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/view/life
+              desc: what a node is made from knows nothing of how the node runs
+            - pkg: github.com/sineferro/tyto/view/fault
+              desc: what a node is made from knows nothing of how the node runs
+            - pkg: github.com/sineferro/tyto/machine/vm
+              desc: what a node is made from knows nothing of how the node runs
+            - pkg: github.com/sineferro/tyto/emulated
+              desc: what a node is made from knows nothing of how the node runs
+            - pkg: github.com/sineferro/tyto/node/board
+              desc: what a node is made from knows nothing of how the node runs
+        board:
+          list-mode: lax
+          files: ["${base-path}/node/board/**"]
+          allow: [github.com/sineferro/tyto/node/board]
+          deny:
+            - pkg: github.com/sineferro/tyto/node
+              desc: an emulated controller's board knows of its node what it is handed
+            - pkg: github.com/sineferro/tyto/operator
+              desc: an emulated controller's board knows of its node what it is handed
+            - pkg: github.com/sineferro/tyto/ingest
+              desc: an emulated controller's board knows of its node what it is handed
+        view:
+          list-mode: lax
+          files: ["${base-path}/view/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/machine
+              desc: a view reads the machine only through its controller
+        listeners:
+          list-mode: lax
+          files: ["${base-path}/view/https/**", "${base-path}/view/ipmi/**"]
+          deny:
+            - pkg: github.com/sineferro/roost/platform
+              desc: a listener is told its caps, and reads no platform data
+        controller:
+          list-mode: lax
+          files: ["${base-path}/controller/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/view
+              desc: a controller knows no view
+            - pkg: github.com/sineferro/tyto/machine/vm
+              desc: what runs a host in a virtual machine is known to its own package and to what composes a node
+            - pkg: github.com/sineferro/tyto/machine/software
+              desc: what runs a program as a host's software is known to what composes a node, and to main for its reaper
+        operator:
+          list-mode: lax
+          files: ["${base-path}/operator/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/machine/vm
+              desc: what runs a host in a virtual machine is known to its own package and to what composes a node
+            - pkg: github.com/sineferro/tyto/machine/software
+              desc: what runs a program as a host's software is known to what composes a node, and to main for its reaper
+        machine:
+          list-mode: lax
+          files: ["${base-path}/machine/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/controller
+              desc: the machine knows nothing that observes or acts on it
+            - pkg: github.com/sineferro/tyto/view
+              desc: the machine knows nothing that observes or acts on it
+            - pkg: github.com/sineferro/tyto/operator
+              desc: the machine knows nothing that observes or acts on it
+            - pkg: github.com/sineferro/tyto/node
+              desc: the machine knows nothing that observes or acts on it
+            - pkg: github.com/sineferro/tyto/machine/software
+              desc: what runs a program as a host's software is known to what composes a node, and to main for its reaper
+            - pkg: github.com/sineferro/roost/wire
+              desc: the machine knows no protocol
+            - pkg: github.com/sineferro/roost/redfish
+              desc: the machine knows no protocol
+            - pkg: github.com/sineferro/roost/platform/registry
+              desc: the machine knows no protocol
+        machine-vm:
+          list-mode: lax
+          files: ["${base-path}/machine/**", "!${base-path}/machine/vm/**"]
+          deny:
+            - pkg: github.com/sineferro/tyto/machine/vm
+              desc: what runs a host in a virtual machine is known to its own package and to what composes a node
+        jsonwalk:
+          list-mode: lax
+          files: ["${base-path}/internal/jsonwalk/**"]
+          allow: [github.com/sineferro/tyto/internal/jsonwalk]
+          deny:
+            - pkg: github.com/sineferro/
+              desc: the JSON reader is a leaf that knows nothing else of the module
     forbidigo:
       analyze-types: true
       forbid:
         # A reader of a capture directory it did not make uses a bounded open; Open is for a test's own directory.
         - pattern: ^capdir\.Open$
           pkg: ^github\.com/sineferro/roost/format/capdir$
+        # A start is resolved by roost's admission alone, which reads the capture and the platform tree.
+        - pattern: ^importer\.(Import|ImportRecords)$
+          pkg: ^github\.com/sineferro/roost/characterize/importer$
+          msg: a start is resolved by admission alone
+        - pattern: ^platform\.(Load|LoadBundles)$
+          pkg: ^github\.com/sineferro/roost/platform$
+          msg: a start is resolved by admission alone
     lll:
       line-length: 130
       tab-width: 4
@@ -38,6 +281,10 @@ linters:
       - path: internal/dev/shard/
         linters: [gosec]
         text: G204
+      # The node tests' double imports the captures that it makes.
+      - path: node/nodetest/
+        linters: [forbidigo]
+        text: importer\.
       # The node tests' shared helpers log in with a fake account to nodes serving a self-signed certificate.
       - path: node/nodetest/
         linters: [gosec]

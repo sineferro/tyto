@@ -23,6 +23,26 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 )
 
+const module = "github.com/sineferro/tyto"
+
+// library is the module of the roost and what fills and reads it. relative names its packages library/...,
+// such as roost/platform.
+const library = "roost"
+
+// relative is the name of a package within its module, roost's with "roost/" before it, or "" for one of neither module.
+func relative(imported string) string {
+	if to, ok := strings.CutPrefix(imported, module+"/"); ok {
+		return to
+	}
+	if to, ok := strings.CutPrefix(imported, "github.com/sineferro/"); ok && within(to, library) {
+		return to
+	}
+	return ""
+}
+
+// within reports whether pkg is layer or below it, both module-relative.
+func within(pkg, layer string) bool { return pkg == layer || strings.HasPrefix(pkg, layer+"/") }
+
 // A key of a family that nothing of a node reads would be listed by its status as in force, and do nothing. The compiler's own
 // resolution of each name is the evidence, so there is no list to keep. It is of a type's field, not of a path: a key that the
 // BMC and a relay both have is read where it is read for one.

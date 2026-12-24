@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package layers holds the tests of the import rules between the module's layers: what a view, a controller, the machine and
-// the scenario runner may import, of the module of the roost too, and the test that a node reads each key of a family. It has no
-// code of its own.
+// Package layers holds the tests of what the linter cannot say of the module's layers: that a node reads each key of a family,
+// and that only its own package names the program that runs a host. What a layer may import is in .golangci.yml. It has no code
+// of its own.
 package layers
