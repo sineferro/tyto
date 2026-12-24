@@ -19,7 +19,7 @@ func watched(c *emulated.Controller, named []Controller) (out []string, unknown 
 	i := slices.IndexFunc(named, func(c Controller) bool { return c.Kind == KindMain })
 	switch {
 	case i < 0:
-		return nil, "the image's device tree names no main gpio controller"
+		return nil, "the image's device tree names no line of the main gpio controller"
 	case !named[i].banked || named[i].addr > 1<<32-0x200:
 		return nil, "its registers are not laid out as this probe reads them"
 	}

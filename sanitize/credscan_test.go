@@ -748,8 +748,8 @@ func TestShortCredentialNames(t *testing.T) {
 					t.Errorf("%s: not read as a credential's name", n)
 				}
 			}
-			for _, n := range strings.Fields("account admin administrator auth bind bios bmc ftp guest http https ipmi kvm ldap login " +
-				"mail operator priv proxy radius root service smtp snmp sql ssh supervisor user vnc web wifi") {
+			for _, n := range strings.Fields("account admin administrator auth bind bios bmc ftp guest http https ipmi kvm " +
+				"ldap login mail operator priv proxy radius root service smtp snmp sql ssh supervisor user vnc web wifi") {
 				if !credMember(n+"pw") || !credMember(strings.ToUpper(n)+"PASS") {
 					t.Errorf("%s: a pw or a PASS after it is not read as a credential's name", n)
 				}

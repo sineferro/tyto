@@ -561,6 +561,10 @@ The `source` list holds only values no capture supplied, so a value the capture 
   real machine.
 - `client`: a client set it while the node ran, as the IPMI channel's limit or a setting of serial over LAN.
 
+A node with an emulated BMC lists the platform's IPMI rows too, as those of serial over LAN, since it still composes the
+BMC that the platform describes. They say nothing of what a client gets over IPMI, which is
+[the firmware's](#what-an-emulated-bmc-serves).
+
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to
 boot has learned nothing from this run. Give the family the real value, from a capture or by hand, and the row stops

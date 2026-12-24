@@ -23,7 +23,7 @@ func (c *Controller) AskOver(ctx context.Context, kcs int, patience time.Duratio
 	if kcs == 0 && c.cfg.Recipe.SSIF == nil {
 		return Reply{Code: CodeUnavailable}, ErrNoInband
 	}
-	return c.ask(ctx, rq, patience+messageBound, func(ctx context.Context, r *run, body []byte) ([]byte, error) {
+	return c.ask(ctx, rq, patience+messageBound(), func(ctx context.Context, r *run, body []byte) ([]byte, error) {
 		var raw []byte
 		var err error
 		var took bool

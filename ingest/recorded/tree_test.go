@@ -140,7 +140,7 @@ func TestHeads(t *testing.T) {
 		for _, c := range []answerer.ID{answerer.BMC, relayIDOf(t, m), "no-such-controller"} {
 			var held []string
 			var head []wire.Header
-			for _, r := range s.Store.Resources() {
+			for _, r := range s.Resources() {
 				if tr.Owner(r.Path) != c {
 					continue
 				}

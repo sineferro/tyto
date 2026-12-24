@@ -507,8 +507,8 @@ func TestKCS(t *testing.T) {
 			}
 		})
 		t.Run("the message's bound ends a wait that is not at its own end", func(t *testing.T) {
-			defer func(was time.Duration) { messageBound = was }(messageBound)
-			messageBound = time.Second // under the wait for a byte, which a stall would end first
+			defer lowered.Store(0)
+			lowered.Store(int64(time.Second)) // under the wait for a byte, which a stall would end first
 			r := newRig(t)
 			c := r.open(withKCS())
 			f := r.running(c)
@@ -521,8 +521,8 @@ func TestKCS(t *testing.T) {
 				close(done)
 			}()
 			<-bmc.stall
-			r.clk.AwaitArms(t, messageBound, 1)
-			r.clk.Advance(messageBound)
+			r.clk.AwaitArms(t, messageBound(), 1)
+			r.clk.Advance(messageBound())
 			bmc.catchUp()
 			r.drive(done, nil)
 			got := <-out
@@ -680,7 +680,7 @@ func TestKCSBounds(t *testing.T) {
 		if codes := bmc.written(); !bytes.Equal(codes, want) {
 			t.Errorf("the host wrote the codes %x, want %x", codes, want)
 		}
-		if took := r.clk.Now().Sub(start); took < 3*step || took >= 4*step || took >= messageBound {
+		if took := r.clk.Now().Sub(start); took < 3*step || took >= 4*step || took >= messageBound() {
 			t.Errorf("the request ended %v after it began, not after three steps' waits", took)
 		}
 	})

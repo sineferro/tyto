@@ -306,7 +306,8 @@ func TestFactory(t *testing.T) {
 				await(t, rebuilt)
 				<-f.Gone
 				if w := r.word(); w.Kind != Unbuilt || w.Run != run || !c.Lost() {
-					t.Errorf("told %+v, lost %t; want the storage not built, of run %d, and the controller lost", w.Word, c.Lost(), run)
+					t.Errorf("told %+v, lost %t; want the storage not built, of run %d, and the controller lost",
+						w.Word, c.Lost(), run)
 				}
 				if len(r.prog.Procs) > 0 || !bytes.Equal(flash(r), before) {
 					t.Error("an emulator was started, or the storage changed")

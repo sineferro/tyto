@@ -30,7 +30,8 @@
 // the image's own rules, on what the machine would hold once everything staged is active, the slots it writes and the
 // images pending or applying included. It is judged from the one bundle the active slots match, else from the node's. A
 // result that is one bundle's is taken where that bundle may follow; any other is judged only by what it changes, so a
-// part off every bundle that the update leaves alone never blocks it (machine/fw's Allowed).//
+// part off every bundle that the update leaves alone never blocks it (machine/fw's Allowed).
+//
 // Locks are taken in one order. The writer turn comes before any mutex, and none is held while it is waited for. Where a
 // mutex is held as another is taken, the first of each of these pairs comes first: a table's and the controller's (wmu),
 // for the configuration store it reads and the request it records; the update state's (updating.mu) and the ledger's; that

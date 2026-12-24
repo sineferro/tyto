@@ -4,6 +4,12 @@
 
 package emulated
 
+import (
+	"cmp"
+	"sync/atomic"
+	"time"
+)
+
 // seams are what a test of the package may set in a Config: each is called, where set, at the step its name gives, so that
 // a test waits on that step and not on time.
 type seams struct {
@@ -95,3 +101,9 @@ func (c *Controller) hookTimeSet() { c.callSet(&c.cfg.onTimeSet) }
 func (c *Controller) OnPollWait(f func()) { c.set(&c.cfg.onPollWait, f) }
 
 func (c *Controller) hookPollWait() { c.callSet(&c.cfg.onPollWait) }
+
+// A test lowers the message's bound so that it need not advance the clock by all of it, which would time out the monitor's
+// own commands.
+var lowered atomic.Int64
+
+func messageBound() time.Duration { return cmp.Or(time.Duration(lowered.Load()), fullBound) }

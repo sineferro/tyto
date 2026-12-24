@@ -27,7 +27,8 @@ func TestRefusedResource(t *testing.T) {
 	// tree links each letter from the root, and a child from the last.
 	child := letters[5] + "/Child"
 	tree := func(t *testing.T, first ...stubbmc.Rule) *bmc {
-		rules := append(first, at("/redfish/v1/", rootLinking(letters...)), at(letters[5], `{"C":`+odata(child)+`}`),
+		rules := slices.Clone(first)
+		rules = append(rules, at("/redfish/v1/", rootLinking(letters...)), at(letters[5], `{"C":`+odata(child)+`}`),
 			at(child, "{}"))
 		for _, l := range letters[:5] {
 			rules = append(rules, at(l, "{}"))
@@ -179,11 +180,10 @@ func TestRefusedResource(t *testing.T) {
 	t.Run("a resume after a stop right at a refusal goes on past it", inBubble(func(t *testing.T) {
 		b := tree(t, refusing(letters[0], 0))
 		r := killable(t, b)
-		dir := r.Out.Path
 		// The answer that settles the refusal is the last line the first run writes.
 		lines := dryRun(t, func(t *testing.T) *bmc { return tree(t, refusing(letters[0], 0)) }, nil)
 		settled := slices.IndexFunc(lines, func(l capdir.Request) bool { return l.Phase == "health" })
-		dir = killRun(t, r, "journal", lines[settled].Seq)
+		dir := killRun(t, r, "journal", lines[settled].Seq)
 		clean(t, resumeIn(t, b, dir, nil))
 		if n := count(b.Log(), "GET", letters[0]); n != 2 {
 			t.Errorf("%s was asked %d times, want 2, none by the resume", letters[0], n)

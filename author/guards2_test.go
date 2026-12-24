@@ -407,6 +407,17 @@ func TestMachineStyles(t *testing.T) {
 				}
 			})
 		}
+		for _, c := range []struct{ name, value, want string }{
+			{"an Allow is a resource's", "GET, PATCH", "GET, PATCH"},
+			{"an Allow past the bound is left out", strings.Repeat("v", maxShort+1), ""},
+			{"an Allow that is not UTF-8 is left out", "GET\x87", ""},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				if got := allowOf(hs("Allow", c.value)); got != c.want {
+					t.Errorf("allowOf = %q, want %q", got, c.want)
+				}
+			})
+		}
 		t.Run("a body nested as deep as a body may be is written as the machine reader reads it", func(t *testing.T) {
 			deep := func(n int) string { return strings.Repeat(`{"a":`, n) + "1" + strings.Repeat("}", n) }
 			body, ok := object([]byte(deep(40)))

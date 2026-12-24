@@ -4,6 +4,8 @@
 
 package emulated
 
+import "time"
+
 // seams are what a test of the package may set in a Config: none in a release.
 type seams struct{}
 
@@ -21,3 +23,6 @@ func (*Controller) hookRebuilt()      {}
 func (*Controller) hookConfirm()      {}
 func (*Controller) hookTimeSet()      {}
 func (*Controller) hookPollWait()     {}
+
+// messageBound is how long a request may take on the controller's clock.
+func messageBound() time.Duration { return fullBound }

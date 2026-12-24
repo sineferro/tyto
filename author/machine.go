@@ -64,7 +64,7 @@ func machineFile(ctx context.Context, o *opened, req Request) ([]byte, error) {
 			styles = append(styles, Member{c, styleOf(r.Headers)})
 		}
 		res := Map{{"path", at}, {"style", c}}
-		if a := header(r.Headers, "Allow"); a != "" && len(a) <= maxShort {
+		if a := allowOf(r.Headers); a != "" {
 			res = append(res, Member{"allow", a})
 		}
 		resources = append(resources, append(res, Member{"body", body}))
@@ -98,6 +98,14 @@ func header(hs []importer.Header, name string) string {
 		if strings.EqualFold(h.Name, name) {
 			return h.Value
 		}
+	}
+	return ""
+}
+
+// allowOf is the Allow header of an answer, empty where it has none that a machine file holds.
+func allowOf(hs []importer.Header) string {
+	if a := header(hs, "Allow"); holds(a) {
+		return a
 	}
 	return ""
 }

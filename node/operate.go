@@ -29,6 +29,7 @@ var (
 var ErrPower = errors.New("node: the machine did not take the power act")
 
 // Powered says whether the computer the node's BMC powers is on, or has a transition pending; false for a node with none.
+// The scenario runner reads it.
 func (n *Node) Powered() bool {
 	mo := n.modelNow()
 	return mo != nil && mo.computer != "" && mo.m.Powered(mo.computer)
@@ -48,7 +49,7 @@ func (n *Node) computerPower() []operator.ComputerPower {
 }
 
 // Power turns the computer the node's BMC powers on or off through its machine, as an operator's act does: the firmware of
-// an emulated BMC sees it only as the machine's lines show it.
+// an emulated BMC sees it only as the machine's lines show it. The scenario runner drives the computer with it.
 func (n *Node) Power(on bool) error {
 	mo := n.modelNow()
 	if mo == nil || mo.computer == "" {
@@ -66,6 +67,7 @@ func (n *Node) Power(on bool) error {
 
 // HoldsPower says whether the firmware of an emulated BMC holds its power line, as it does until a forced off is done; false
 // for any other node, for a level line (asserted for as long as the computer is to be on), and where the emulator does not say.
+// The scenario runner reads it.
 func (n *Node) HoldsPower() bool {
 	return n.bmc.holdsPower()
 }

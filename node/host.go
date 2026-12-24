@@ -149,6 +149,7 @@ func (n *Node) holdsHost(img *machine.Image) bool {
 
 // Settled says whether the machine the node serves has come to rest, as machine.Core.Settled does, and gives a channel that
 // closes at its next change. A node with no model is always at rest.
+// The scenario runner waits on it.
 func (n *Node) Settled() (bool, <-chan struct{}) {
 	if mo := n.modelNow(); mo != nil {
 		return mo.m.Settled()
@@ -157,4 +158,5 @@ func (n *Node) Settled() (bool, <-chan struct{}) {
 }
 
 // HostDisks is how many drives the node's VM was given, as the capture it serves showed them; none for a node with no VM.
+// The scenario runner reads it.
 func (n *Node) HostDisks() int { return n.hostDisks }

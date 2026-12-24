@@ -1261,7 +1261,8 @@ func TestWatchedInputs(t *testing.T) {
 			b := newBench(t)
 			b.start()
 			r := b.finish()
-			if !strings.Contains(text(r), watches+": not known: the image's device tree names no main gpio controller\n") {
+			why := "the image's device tree names no line of the main gpio controller"
+			if !strings.Contains(text(r), watches+": not known: "+why+"\n") {
 				t.Errorf("the report:\n%s", text(r))
 			}
 		})
