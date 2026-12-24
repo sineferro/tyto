@@ -340,27 +340,38 @@ func serialBounded(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 	c := terminalOf(t, r)
 	const line, kept = 4000, 64 << 10
-	var wrote strings.Builder
-	for i := range 2 * kept / line {
-		text := strings.Repeat(string(rune('a'+i%26)), line)
-		hostWrites(t, r, text)
-		wrote.WriteString(text)
-	}
 	var (
-		got   strings.Builder
-		first int
-		cut   []int
+		wrote, got strings.Builder
+		first      int
+		cut        []int
+		m          proto.SOL
 	)
-	c.waits(func() {
-		for !strings.HasSuffix(wrote.String(), got.String()[first:]) || got.Len() < first+kept {
-			m, err := c.p.Next(c.ctx)
-			testkit.Must(t, err)
-			if m.Status&proto.SOLOverrun != 0 {
-				first, cut = got.Len(), append(cut, got.Len())
-			}
-			got.Write(m.Data)
-			testkit.Must(t, c.p.Send(c.ctx, proto.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}))
+	takes := func() {
+		var err error
+		m, err = c.p.Next(c.ctx)
+		testkit.Must(t, err)
+		if m.Status&proto.SOLOverrun != 0 {
+			first, cut = got.Len(), append(cut, got.Len())
 		}
+		got.Write(m.Data)
+	}
+	acks := func() {
+		testkit.Must(t, c.p.Send(c.ctx, proto.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}))
+	}
+	c.waits(func() {
+		for i := range 2 * kept / line {
+			text := strings.Repeat(string(rune('a'+i%26)), line)
+			hostWrites(t, r, text)
+			wrote.WriteString(text)
+			if i == 0 {
+				takes() // now, or the host may pass the bound before the node has sent anything
+			}
+		}
+		for !strings.HasSuffix(wrote.String(), got.String()[first:]) || got.Len() < first+kept {
+			acks()
+			takes()
+		}
+		acks()
 	})
 	if len(cut) != 1 || got.String()[:first] != wrote.String()[:first] || got.Len() != first+kept {
 		t.Errorf("the console shows %d characters, cut at %d, want the first that went and the last %d", got.Len(), cut, kept)
