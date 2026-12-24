@@ -139,7 +139,7 @@ A command's `--help` lists the same codes.
 | 5 | internal error |
 | 10 | a set serves other than its capture holds |
 | 11 | a set was not compared: its capture is not in this checkout, or no bundle serves it; no set compared differs |
-| 12 | the capture of a served set stopped before it completed; no set compared differs |
+| 12 | the capture of a served set stopped before it completed, or a read of its node failed; no set compared differs |
 | 13 | a signal ended the run; the sets compared before it are reported |
 
 ## `tyto roost gaps`

@@ -85,6 +85,9 @@ capture of the served node stopped, and the reason it stopped; or its difference
 at most 200: the resource's path and query, the class and, for a header, its name, for a body, a JSON pointer. No value
 of either side is shown.
 
+  failed     a read got no whole answer: the crawl's, and three more of it by its path. Nothing is held to it, so
+             it says nothing of what is served. What only its links reach is read by its path, and is missing where that
+             answers 404 and the capture holds another status
   missing    the capture holds an answer that another links, a page's included, and the crawl never read it
   extra      the crawl read a path the capture never held, and was answered other than 404
   query      the crawl read a query of a path the capture holds, and the capture never held that query
