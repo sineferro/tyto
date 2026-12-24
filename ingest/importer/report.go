@@ -55,7 +55,7 @@ type Report struct {
 	Unknown  int         // 2xx answers kept, resources and queries, that name no answering controller
 	Stop     capdir.Stop // a capture directory's stop as capture.json records it; empty for other inputs
 	Taken    time.Time   // when a capture directory's run began; zero for other inputs
-	Read     int64       // the bytes an import read of a capture directory; zero for other inputs
+	Read     int64       // the bytes an import read of a capture directory, a refused one too; zero for other inputs
 	States   []string    // the named states a capture directory records; none for other inputs
 	Unit     string      // the unit label a capture directory records; empty for other inputs
 	Moved    bool        // whether a capture directory records the host's power as changed over the run

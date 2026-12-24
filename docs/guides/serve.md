@@ -585,7 +585,10 @@ stored  surface  update  uplevels
   load`. Naming neither `--replay` nor `--platform` is a usage error, exit 2.
 
 To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr`, `--admin-addr` and
-`--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
+`--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its
+number: its own serials, UUIDs, MACs, addresses and names, in the bodies and the headers of its answers. A serial that is a
+JSON number is drawn as a number of as many digits. The path of a resource and its `Id` are the capture's on every node,
+even where they hold a serial, since links, pins, places and scenarios name a resource by them. `--inventory` writes
 a JSON record for each node, at mode 0600: its number, addresses, first Administrator and password, the serials, UUIDs
 and MACs it serves, and its places.
 
@@ -662,6 +665,12 @@ The `source` list holds only values no capture supplied, so a value the capture 
 A node with an emulated BMC lists the platform's IPMI rows too, as those of serial over LAN, since it still composes the
 BMC that the platform describes. They say nothing of what a client gets over IPMI, which is
 [the firmware's](#what-an-emulated-bmc-serves).
+
+The row `readings of a number several sensors give` lists places of the older bodies, as a fan of `Thermal`. Such a reading
+follows the sensor of its chassis that gives its sensor number. Where several do, as two owners of sensors in one chassis
+may, it follows the one its unit, its name or its captured value tells; where nothing tells, it is in this row, and moves
+with none of them. A stated row of the controller's set that names the sensor's quantity at the place binds it, and takes
+it off the list.
 
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to

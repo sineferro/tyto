@@ -84,11 +84,14 @@ type reading struct {
 	path, pointer string
 	text          string
 	decimal       bool // the key holds it only where it is decimal text
-	index         int  // the stated row that a refusal of it names, or firmwareRow
+	index         int  // the stated row that a refusal of it names, or one of those below
 }
 
-// firmwareRow is the index of a reading no stated row gives, but a firmware entry.
-const firmwareRow = -1
+// The index of a reading that no stated row is at.
+const (
+	firmwareRow = -1 // a firmware entry's
+	unstatedRow = -2 // a quantity's, which a row elsewhere may name
+)
 
 // Generate binds rs: a row for each place of each quantity of its alias table, and over them the stated rows, each
 // expanded to the captured places it matches. A quantity's machine key is its authoritative place's, or the name a
@@ -105,8 +108,12 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 		entries: entries(rs)}
 	unmarked := map[Source]int{} // by name, the rows naming a quantity's authoritative place that are not marked shared
 	for _, q := range b.Table.Quantities {
-		key := sourceOf(machine.Quantity(q.ID()))
-		if s, ok := over[q.ID()]; ok && s.Source != key {
+		key, index := sourceOf(machine.Quantity(q.ID())), unstatedRow
+		s, ok := over[q.ID()]
+		if ok {
+			index = s.index
+		}
+		if ok && s.Source != key {
 			if !s.shared {
 				unmarked[s.Source]++
 			}
@@ -121,7 +128,7 @@ func Generate(rs []Resource, stated []platform.StatedRow, aliases profile.Aliase
 			continue
 		}
 		if err := b.read(reading{key: k, path: q.Places[0].Path, pointer: q.Places[0].Pointer, text: q.Value,
-			decimal: measured(q.Kind), index: over[q.ID()].index}); err != nil {
+			decimal: measured(q.Kind), index: index}); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -189,10 +196,20 @@ func (b *Binding) set(x reading) error {
 		return nil
 	}
 	refused := func(err error) error {
-		if x.index == firmwareRow {
-			return fmt.Errorf("generate: a firmware row %w", err)
+		index := x.index
+		if index == unstatedRow {
+			// The row at fault is the one that gave the key its other value.
+			if i := slices.IndexFunc(b.readings, func(r reading) bool { return r.key == x.key && r.index >= 0 }); i >= 0 {
+				index = b.readings[i].index
+			}
 		}
-		return rowErr(x.index, err)
+		switch index {
+		case firmwareRow:
+			return fmt.Errorf("generate: a firmware row %w", err)
+		case unstatedRow:
+			return fmt.Errorf("generate: a captured reading %w", err)
+		}
+		return rowErr(index, err)
 	}
 	value, err := controller.MachineWord(x.key, x.text)
 	if err != nil {

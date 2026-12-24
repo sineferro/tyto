@@ -113,8 +113,8 @@ func (l *leaping) AfterFunc(d time.Duration, f func()) clock.Timer {
 	return l.Clock.AfterFunc(d, f)
 }
 
-// A set's node answers as at its capture's instant, however long the run takes: the sensors a model samples over time
-// read as captured.
+// A set's node answers as at its first sample past its capture's instant, however long the run takes: the sensors a model
+// samples over time read as captured.
 func TestRunHeld(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
@@ -180,8 +180,8 @@ func TestHeldAt(t *testing.T) {
 	})
 }
 
-// A set whose capture holds a report entry other than its quantity read is served as captured: the entry, which the
-// unit served until its next refresh, and its quantity alike.
+// A set whose capture holds a report entry other than its quantity read is the same: the unit served the entry until its next
+// refresh.
 func TestRunHeldAtEntries(t *testing.T) {
 	t.Parallel()
 	dir := machines.Crafted(t, machines.Replace("machines/relay.yaml", `MetricValue: "24.500000"`, `MetricValue: "25.000000"`))
@@ -193,7 +193,7 @@ func TestRunHeldAtEntries(t *testing.T) {
 }
 
 // A reading beside the DataSourceUri of a sensor, captured at another value than the sensor's, read at another instant
-// of the crawl, is served as captured at the capture's instant.
+// of the crawl, is no difference.
 func TestRunHeldApart(t *testing.T) {
 	t.Parallel()
 	dir := machines.Crafted(t, machines.Replace("machines/counted.yaml", "CardTemp, Reading: 40.0}", "CardTemp, Reading: 41.0}"))

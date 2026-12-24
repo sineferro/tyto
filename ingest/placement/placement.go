@@ -91,12 +91,12 @@ func New(p platform.Placement, given map[string]string) (*Placement, error) {
 }
 
 // Prove holds each place that p declares to the capture t: every one of its pointers is there, with a value of its type, and
-// all of them with the same one. bound says whether the machine writes a place of a path, which no view can then hold. Where
-// partial, a controller did not answer in the capture, and what it holds nothing of is let go.
+// all of them with the same one, however each writes it. bound says whether the machine writes a place of a path, which no
+// view can then hold. Where partial, a controller did not answer in the capture, and what it holds nothing of is let go.
 func Prove(p platform.Placement, t *recorded.Tree, partial bool, bound func(path, pointer string) bool) error {
 	for _, name := range slices.Sorted(maps.Keys(p.Entries)) {
 		place := p.Entries[name]
-		var first []byte
+		var first any
 		for i := range place.At {
 			refused := func(err error) error { return &PointerError{name, i, err} }
 			path, pointer := platform.PlaceOf(&place.At[i])
@@ -104,15 +104,16 @@ func Prove(p platform.Placement, t *recorded.Tree, partial bool, bound func(path
 			if !ok && partial {
 				continue
 			}
-			v, held := valueAt(res, pointer)
+			literal, held := valueAt(res, pointer)
+			v, typed := meaning(place.Type, literal)
 			switch {
 			case !ok || !held:
 				return refused(ErrAbsent)
-			case !typed(place.Type, v):
+			case !typed:
 				return refused(ErrType)
 			case bound(t.Kept(path), pointer):
 				return refused(ErrBound)
-			case first != nil && !bytes.Equal(first, v):
+			case first != nil && first != v:
 				return refused(ErrValue)
 			}
 			first = v
@@ -133,12 +134,17 @@ func valueAt(r importer.Resource, pointer string) ([]byte, bool) {
 	return r.Body[at.Start:at.End], true
 }
 
-func typed(as platform.PlaceType, v []byte) bool {
+// meaning is the string or the int64 that a literal writes, and whether it is one of the type.
+func meaning(as platform.PlaceType, literal []byte) (any, bool) {
 	if as == platform.PlaceString {
-		return v[0] == '"'
+		var s *string
+		if json.Unmarshal(literal, &s) != nil || s == nil {
+			return nil, false
+		}
+		return *s, true
 	}
-	_, err := strconv.ParseInt(string(v), 10, 64)
-	return err == nil
+	n, err := strconv.ParseInt(string(literal), 10, 64)
+	return n, err == nil
 }
 
 // Shown is what a node shows that serves t, by name: the value given, or else the captured one. A place that t holds nothing

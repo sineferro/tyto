@@ -186,12 +186,28 @@ func TestBinding(t *testing.T) {
 		testkit.Must(t, fitted.Restore(fitted.Fit(controller.Durable{Moved: []machine.Key{"a", "b"}})))
 		shows(fitted, `"A":50, "B":12.18,`, "restored from another level's state that moved a and b")
 
-		// Where the machine dropped the history, whether the quantity moved and came back is unknown, so it is taken as moved.
+		// What the machine has dropped of its history, unread, takes no quantity from its captured literal but one that moved.
 		dropped, dm := rig("50")
+		other := func() {
+			dm.Publish(machine.Command{}, machine.Change{Key: "c", Value: machine.Value{Text: "1", Validity: machine.Valid}})
+			dm.Forget(dm.View().Seq())
+		}
+		other()
+		if got := get(dropped, readingsPath); string(got.Body) != readingsBody || valueOf(got, "ETag") != capturedTag {
+			t.Errorf("never moved, past a dropped history: %s under %q, want the captured body and tag", got.Body,
+				valueOf(got, "ETag"))
+		}
+		held := dropped.Save()
+		if len(held.Moved) != 0 {
+			t.Errorf("never moved, past a dropped history: saved %v as moved, want none", held.Moved)
+		}
 		set(dm, "53")
 		set(dm, "50")
-		dm.Forget(dm.View().Seq())
-		shows(dropped, `"A":50, "B":12.18,`, "past a dropped history")
+		other()
+		shows(dropped, `"A":50, "B":12.18,`, "moved and back, past a dropped history")
+		testkit.Must(t, dropped.Restore(held))
+		other()
+		shows(dropped, `"A":52, "B":12.18,`, "past a history dropped since a restore")
 
 		plain, _ := rig("50")
 		for name, ks := range map[string][]machine.Key{"a key held apart by no place": {"b"}, "a key twice": {"a", "a"}} {

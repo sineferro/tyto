@@ -69,17 +69,17 @@ func (p *proposer) etag(g Gap) {
 		p.judge(f, append([]string{b.why}, notes...)...)
 		return
 	}
-	deflt, judged, needs := by[b.deflt].form(forms[b.deflt])
-	f.Value, f.Judgements, f.Needs = valued(deflt), slices.Concat(judged, notes), needs
+	deflt, from, judged, needs := by[b.deflt].form(forms[b.deflt])
+	f.Value, f.Judgements, f.Needs = statedFrom(deflt, from), slices.Concat(judged, notes), needs
 	fs := []Fragment{f}
 	same := 0
 	for _, x := range b.apart {
-		v, judged, needs := by[x.key].form(forms[x.key])
+		v, from, judged, needs := by[x.key].form(forms[x.key])
 		if bytes.Equal(Emit(v), Emit(deflt)) {
 			same++
 			continue
 		}
-		apart := p.imageAt(g, x.image, []Member{{strings.TrimPrefix(g.Pointer, "/defaults/"), valued(v)}}, judged)
+		apart := p.imageAt(g, x.image, []Member{{strings.TrimPrefix(g.Pointer, "/defaults/"), statedFrom(v, from)}}, judged)
 		apart[0].Needs = needs
 		fs = append(fs, apart...)
 	}
@@ -259,11 +259,11 @@ func (t *tagTally) join(u *tagTally) {
 	t.repeats, t.asHead = t.repeats+u.repeats, t.asHead+u.asHead
 }
 
-// form is the form f of the tags as a family states it, with the judgements and capabilities it leaves, counted over them;
-// what f shows no evidence of is as they show it together, and where they show none of a digest, they are taken as drawn
-// from the controller's seed.
-func (t *tagTally) form(f tagForm) (Map, []string, []string) {
-	var judged, needs []string
+// form is the form f of the tags as a family states it and where it is from, with the judgements and capabilities it leaves,
+// counted over them; what f shows no evidence of is as they show it together. Where they show none of a digest, that they are
+// drawn from the controller's seed is a reading that is the characteriser's to own.
+func (t *tagTally) form(f tagForm) (_ Map, from profile.From, judged, needs []string) {
+	from = profile.Capture
 	n := f.digits
 	if len(t.digits) > 1 {
 		judged = append(judged, fmt.Sprintf("the tags have %d counts of digits: the most common is proposed", len(t.digits)))
@@ -282,10 +282,15 @@ func (t *tagTally) form(f tagForm) (Map, []string, []string) {
 			"the tags of the family's other captures are", n))
 	case digest == ofBody:
 		judged = append(judged, missed(tested-bodies, tested, n, "their body")...)
-	case tested == 0:
+	case digest == noDigest && tested == 0:
 		v = append(v, Member{"seeded", true})
 		judged = append(judged, fmt.Sprintf("no tag of %d digits has a body to test it by: they are taken as drawn from "+
-			"the controller's seed", n))
+			"the controller's seed, as the tags of the family's other captures are", n))
+	case tested == 0:
+		from = profile.Manual
+		v = append(v, Member{"seeded", true})
+		judged = append(judged, fmt.Sprintf("no tag of %d digits has a body to test it by: they are taken as drawn from "+
+			"the controller's seed, which is yours to own", n))
 	default:
 		v = append(v, Member{"seeded", true})
 		judged = append(judged, fmt.Sprintf("of %d tags of %d digits, %d are a digest of their body and %d of their path "+
@@ -304,7 +309,7 @@ func (t *tagTally) form(f tagForm) (Map, []string, []string) {
 	if t.unquoted {
 		needs = append(needs, "etag-unquoted")
 	}
-	return v, judged, needs
+	return v, from, judged, needs
 }
 
 // missed is the judgement on the k of t tags of n digits that are no digest of what the rest are, none where all are.

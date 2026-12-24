@@ -30,6 +30,7 @@ type Machine struct {
 	batches  []machine.Batch
 	commands []machine.Command
 	clocks   machine.ClockHistory
+	changed  map[machine.Key]uint64 // the sequence number of each key's last event
 	more     chan struct{}
 	forgot   uint64 // the last sequence number dropped from batches
 	stopped  bool
@@ -37,7 +38,8 @@ type Machine struct {
 
 // New returns a machine on clk holding state.
 func New(clk clock.Clock, state map[machine.Key]machine.Value) *Machine {
-	m := &Machine{clk: clk, state: map[machine.Key]machine.Value{}, more: make(chan struct{})}
+	m := &Machine{clk: clk, state: map[machine.Key]machine.Value{}, changed: map[machine.Key]uint64{},
+		more: make(chan struct{})}
 	maps.Copy(m.state, state)
 	return m
 }
@@ -94,6 +96,7 @@ func (m *Machine) publish(cause machine.Command, changes []machine.Change) {
 	for _, c := range changes {
 		m.seq++
 		b.Events = append(b.Events, machine.Event{Seq: m.seq, Change: c})
+		m.changed[c.Key] = m.seq
 		if c.Gone {
 			delete(state, c.Key)
 		} else {
@@ -183,6 +186,13 @@ func (m *Machine) ClockAt(computer string, at time.Time) time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.clocks.At(computer, at, m.now())
+}
+
+// LastChange outlives Forget, and tells of any key.
+func (m *Machine) LastChange(key machine.Key) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.changed[key]
 }
 
 type view struct {

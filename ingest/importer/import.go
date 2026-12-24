@@ -147,7 +147,8 @@ func Import(path string, opts Options) (*Store, Report, error) {
 
 // ImportRoot reads the sanitized capture name of the roost root, at captures/sanitized/name, as Import reads a capture
 // directory. Each directory of the path is opened by handle from the one above, and a symlink at any of them, or a
-// shape that is not a directory, is refused unopened; what the roost does not hold is ErrAbsent.
+// shape that is not a directory, is refused unopened; what the roost does not hold is ErrAbsent. The report of a refusal holds
+// what was read, and nothing else.
 func ImportRoot(root *os.Root, name string, opts Options) (*Store, Report, error) {
 	lim, err := resolve(opts.Limits)
 	if err != nil {
@@ -163,7 +164,7 @@ func ImportRoot(root *os.Root, name string, opts Options) (*Store, Report, error
 	defer dir.Close()
 	s, rep, err := importRoot("", dir, opts, lim)
 	if err != nil {
-		return nil, Report{}, refusal(err)
+		return nil, Report{Read: rep.Read}, refusal(err)
 	}
 	return s, rep, nil
 }
@@ -279,19 +280,20 @@ func importDir(given, real string, opts Options, lim Limits) (*Store, Report, er
 
 // importRoot reads the capture directory root is open on; given is the path it was named by, or empty for one opened by
 // handle alone.
-func importRoot(given string, root *os.Root, opts Options, lim Limits) (*Store, Report, error) {
+func importRoot(given string, root *os.Root, opts Options, lim Limits) (s *Store, rep Report, err error) {
 	if err := unmarked(given, root, lim.Entries); err != nil {
 		return nil, Report{}, err
 	}
 	c, err := capdir.ReadCapture(root)
 	if err != nil {
-		return nil, Report{}, err
+		return nil, Report{Read: listed(root, lim)}, err
 	}
 	d, err := capdir.OpenRoot(root, dirBounds(c, lim))
 	if err != nil {
-		return nil, Report{}, err
+		return nil, Report{Read: listed(root, lim)}, err
 	}
 	defer d.Close()
+	defer func() { rep.Read = d.Read() }()
 	if err := d.EachLink(func(capdir.Link) error { return nil }); err != nil {
 		return nil, Report{}, err
 	}
@@ -331,16 +333,26 @@ func importRoot(given string, root *os.Root, opts Options, lim Limits) (*Store, 
 	if err := heldWithin(lim, b.answers); err != nil {
 		return nil, Report{}, err
 	}
-	s, rep, err := b.build()
+	s, rep, err = b.build()
 	if err == nil {
 		s.volatile, s.hasVolatile = d.Volatile, true
-		rep.Read = d.Read()
 		rep.States, rep.Unit = slices.Clone(d.Capture.States), d.Capture.Unit
 		crawl := d.Capture.Limits
 		rep.Crawl = &crawl
 		rep.Moved = d.Capture.HostState.Changed != nil && *d.Capture.HostState.Changed
 	}
 	return s, rep, err
+}
+
+// listed is the most that a directory which did not open can have cost: the size of the files that opening it reads, within
+// lim. Which of them it read before it was refused is not told.
+func listed(root *os.Root, lim Limits) (n int64) {
+	for _, name := range []string{"capture.json", "requests.jsonl", "links.jsonl", "probes.jsonl", "volatile.json"} {
+		if fi, err := root.Lstat(name); err == nil && fi.Mode().IsRegular() {
+			n += min(fi.Size(), lim.Bytes)
+		}
+	}
+	return min(n, lim.Bytes)
 }
 
 // embedded is the built-in baselines, loaded once.

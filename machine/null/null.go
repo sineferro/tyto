@@ -29,6 +29,9 @@ func (m *Machine) Events(uint64) ([]machine.Batch, <-chan struct{}, bool) { retu
 // ClockAt is none: there is no computer.
 func (m *Machine) ClockAt(string, time.Time) time.Duration { return 0 }
 
+// LastChange is none: nothing changes.
+func (m *Machine) LastChange(machine.Key) uint64 { return 0 }
+
 type view struct{ now time.Time }
 
 func (s view) Now() time.Time { return s.now }

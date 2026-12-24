@@ -58,7 +58,7 @@ func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
 			machine.Region("host", machine.BootProgress): valid("Booted"), hostOrder: valid(orderAB),
 			machine.Slot("bios", "fw", machine.Active): valid("1.0"), machine.Slot("bmc", "image", machine.Active): valid("1.0"),
 			machine.Region("other", machine.PowerRegion):  valid(machine.PowerOff),
-			machine.Slot("bmc", "image", machine.Pending): valid("2.0")},
+			machine.Slot("bmc", "image", machine.Pending): valid("2.0"), machine.Serial("bios"): valid("SN-1")},
 		Hosts: map[string]machine.Host{"host": {Complete: "Booted", OS: machine.OSHonours,
 			Post: []machine.Step{{State: "Init", For: time.Second}, {State: "Booted"}}}}})
 	if err != nil {

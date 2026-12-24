@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/fixtures"
@@ -254,4 +255,37 @@ func readerOwners(t *testing.T, m *machines.M) {
 // formOf is the not-ready form of relay id as a reader holds it.
 func formOf[B string | []byte](id answerer.ID, body B, match profile.Match) map[answerer.ID]NotReady {
 	return map[answerer.ID]NotReady{id: {[]byte(body), match}}
+}
+
+// counting is a store that counts how often its probes are asked for, each a copy of every one.
+type counting struct {
+	extra
+	asked *int
+}
+
+func (c counting) Probes() []importer.Probe {
+	*c.asked++
+	return c.extra.Probes()
+}
+
+// A conditional request is answered from what the tree kept of the probes, however many it holds: a replica's store
+// rewrites every one each time it is asked for them.
+func TestConditionalAsksNoProbes(t *testing.T) {
+	m := machines.Named(t, "plain")
+	notModified := importer.Resource{Path: "/redfish/v1/", Status: 304}
+	asked := 0
+	s := counting{extra{Store: storeOf(t, m, fixtures.CaptureDir), probes: []importer.Probe{
+		{ID: capdir.ProbeRootIfNoneMatch, Target: "/redfish/v1/", Tag: `"t1"`, Answer: &notModified}}}, &asked}
+	for name, tr := range map[string]*Tree{"a capture's": New(s), "an identity's": New(s).Under(s)} {
+		bmc := tr.Reader(answerer.BMC, nil)
+		built := asked
+		for range 3 {
+			if r, ok := bmc.Conditional("/redfish/v1", `"t1"`); !ok || r.Status != 304 {
+				t.Errorf("%s tree answers %v, %v; want the probe's 304", name, r.Status, ok)
+			}
+		}
+		if asked != built {
+			t.Errorf("%s tree asked its store for the probes %d times for 3 requests, want none", name, asked-built)
+		}
+	}
 }

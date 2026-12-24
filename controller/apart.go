@@ -9,15 +9,16 @@ import (
 	"github.com/sineferro/tyto/machine"
 )
 
-// apart follows the quantities of the places held apart, each from the value it was captured with to its first move.
-// Safe for concurrent use.
+// apart tells which quantities of the places held apart have moved from the value they were captured with. Safe for
+// concurrent use.
 type apart struct {
 	m     machine.Machine
 	until map[machine.Key]string
 
-	mu    sync.Mutex
-	seq   uint64
+	mu sync.Mutex
+	// moved are the keys that had moved as of since, each other then at its captured value: any change after it is a move.
 	moved map[machine.Key]bool
+	since uint64
 }
 
 // newApart follows the keys of until on m, a key already moved where m does not hold its captured value; nil where
@@ -35,7 +36,7 @@ func newApart(m machine.Machine, until map[machine.Key]string) *apart {
 // present state.
 func (a *apart) follow(ks []machine.Key) {
 	snap := a.m.View()
-	a.moved, a.seq = map[machine.Key]bool{}, snap.Seq()
+	a.moved, a.since = map[machine.Key]bool{}, snap.Seq()
 	for k := range a.until {
 		if v, ok := snap.Value(k); !ok || !a.captured(k, v) {
 			a.moved[k] = true
@@ -45,6 +46,9 @@ func (a *apart) follow(ks []machine.Key) {
 		a.moved[k] = true
 	}
 }
+
+// hasMoved says whether k has moved. It requires a.mu held.
+func (a *apart) hasMoved(k machine.Key) bool { return a.moved[k] || a.m.LastChange(k) > a.since }
 
 func (a *apart) captured(k machine.Key, v machine.Value) bool {
 	return v == machine.Value{Text: a.until[k], Validity: machine.Valid}
@@ -60,8 +64,7 @@ func (a *apart) holds(k machine.Key) bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.sync()
-	return !a.moved[k]
+	return !a.hasMoved(k)
 }
 
 // unmoved says whether k, the quantity of a place held apart, had not moved as of view.
@@ -73,30 +76,6 @@ func (s *Sim) unmoved(k machine.Key, view View) bool {
 	return s.apart.holds(k)
 }
 
-// sync takes the batches since seq. Where the machine dropped them, whether a key moved and came back is unknown,
-// so every key is taken as moved: following the machine is never a false answer.
-func (a *apart) sync() {
-	batches, _, whole := a.m.Events(a.seq)
-	if !whole {
-		for k := range a.until {
-			a.moved[k] = true
-		}
-		a.seq = a.m.View().Seq()
-		return
-	}
-	for _, b := range batches {
-		if len(b.Events) == 0 {
-			continue
-		}
-		for _, ev := range b.Events {
-			if _, ok := a.until[ev.Key]; ok && (ev.Gone || !a.captured(ev.Key, ev.Value)) {
-				a.moved[ev.Key] = true
-			}
-		}
-		a.seq = b.Events[len(b.Events)-1].Seq
-	}
-}
-
 // held are the keys that moved, sorted.
 func (a *apart) held() []machine.Key {
 	if a == nil {
@@ -104,10 +83,11 @@ func (a *apart) held() []machine.Key {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.sync()
 	var out []machine.Key
-	for k := range a.moved {
-		out = append(out, k)
+	for k := range a.until {
+		if a.hasMoved(k) {
+			out = append(out, k)
+		}
 	}
 	slices.Sort(out)
 	return out

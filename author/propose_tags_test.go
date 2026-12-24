@@ -18,6 +18,7 @@ import (
 
 	"github.com/sineferro/roost/format/machinefile"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
@@ -84,6 +85,10 @@ func TestFamilyApart(t *testing.T) {
 		return "/images [{line: ALPHA, channel: STD, version: " + version + ", profile: {bodies: {etag: {value: {" + form +
 			"}, from: capture}}}}]"
 	}
+	// owned is that entry for tags the characteriser has to own.
+	owned := func(version, form string) string {
+		return strings.Replace(apart(version, form), "from: capture", "from: manual", 1)
+	}
 	const digits16 = etag + " {value: {digits: 16}, from: capture}"
 	t.Run("T-ROOST-141", func(t *testing.T) {
 		t.Run("not-found answers that differ in their length alone are of one form", func(t *testing.T) {
@@ -117,13 +122,28 @@ func TestFamilyApart(t *testing.T) {
 				t.Errorf("%d not-found answers of a path that answers 200, want none", n)
 			}
 		})
-		t.Run("tags taken as a digest by what other captures show are said to be untested", func(t *testing.T) {
-			v, judged, _ := counted("L5", 12, 0, 0, "A").tags["bmc"].form(tagForm{digits: 16, digest: ofBody})
-			if fmt.Sprint(v) != fmt.Sprint(Map{{"digits", 16}}) || len(judged) != 1 ||
-				!strings.HasPrefix(judged[0], "no tag of 16 digits has a body to test it by") {
-				t.Errorf("%v, %q; want the digest, judged", v, judged)
-			}
-		})
+		t.Run("tags with no body to test them by are as other captures show, or else the characteriser's to own",
+			func(t *testing.T) {
+				digits, seeded := Map{{"digits", 16}}, Map{{"digits", 16}, {"seeded", true}}
+				for _, c := range []struct {
+					digest string
+					want   Map
+					from   profile.From
+					ends   string
+				}{
+					{ofBody, digits, profile.Capture, "as the tags of the family's other captures are"},
+					{noDigest, seeded, profile.Capture, "as the tags of the family's other captures are"},
+					{"", seeded, profile.Manual, "which is yours to own"},
+				} {
+					v, from, judged, _ := counted("L5", 12, 0, 0, "a").tags["bmc"].form(tagForm{digits: 16, digest: c.digest})
+					if fmt.Sprint(v) != fmt.Sprint(c.want) || from != c.from || len(judged) != 1 ||
+						!strings.HasPrefix(judged[0], "no tag of 16 digits has a body to test it by") ||
+						!strings.HasSuffix(judged[0], c.ends) {
+						t.Errorf("digest %q: %v from %s, %q; want %v from %s, judged %q", c.digest, v, from, judged, c.want,
+							c.from, c.ends)
+					}
+				}
+			})
 		t.Run("a relay's not-found answer is held to its own head, not the BMC's", func(t *testing.T) {
 			dir := authortest.Empty(t)
 			authortest.Probed(t, dir, "", "relay", "cap")
@@ -188,11 +208,11 @@ func TestFamilyApart(t *testing.T) {
 					"profile: {errors: {notFound: {value: page, from: capture}, heads: {page: {value: [[X-B, \"1\"]], " +
 					"from: capture}}}}}]"}, "", nil, 0},
 			{"tags of one image a family cannot state whole", etag, "", []shapes{tagged("L3", `"abcd"`), tagged("L4", `"abcd"`),
-				tagged("L5", `W/"abcdef"`)}, []string{etag + " {value: {digits: 4, seeded: true}, from: capture}",
+				tagged("L5", `W/"abcdef"`)}, []string{etag + " {value: {digits: 4, seeded: true}, from: manual}",
 				"/images [{line: ALPHA, channel: STD, version: L5, profile: {bodies: {etag: {value: {digits: 6, " +
-					"seeded: true}, from: capture}}}}]"}, "no tag of 4 digits has a body", []string{"etag-weak"}, 0},
+					"seeded: true}, from: manual}}}}]"}, "no tag of 4 digits has a body", []string{"etag-weak"}, 0},
 			{"an image whose captures tag differently", etag, "", []shapes{tagged("L3", `"abcd"`), tagged("L4", `"abcd"`),
-				tagged("L4", `"abcdef"`)}, []string{etag + " {value: {digits: 4, seeded: true}, from: capture}"},
+				tagged("L4", `"abcdef"`)}, []string{etag + " {value: {digits: 4, seeded: true}, from: manual}"},
 				"the captures of 1 images show more than one form each", nil, 0},
 			{"an own head of another form than the default's, whose head nothing states", notFound, "",
 				[]shapes{missed("L3", answerShape{body: "empty"}), missed("L4", answerShape{body: "empty"}),
@@ -289,11 +309,11 @@ func TestFamilyApart(t *testing.T) {
 				[]string{etag + " {value: {digits: 16, seeded: true}, from: capture}"}, "of 60 tags of 16 digits, 2 are", nil, 0},
 			{"tags with no body to test them by, of a count of digits of their own", etag, "", []shapes{
 				counted("L3", 12, 12, 12, "a"), counted("L4", 12, 12, 12, "a"), tagged("L5", `"abcd"`)},
-				[]string{digits16, apart("L5", "digits: 4, seeded: true")}, "", nil, 0},
+				[]string{digits16, owned("L5", "digits: 4, seeded: true")}, "", nil, 0},
 			{"tags of a letter case of their own with no body, beside two forms that differ in it", etag, "", []shapes{
 				counted("L3", 12, 12, 12, "a"), counted("L4", 12, 12, 12, "a"), counted("L5", 12, 12, 0, "a"),
 				counted("L6", 12, 0, 0, "A")}, []string{digits16, apart("L5", "digits: 16, seeded: true"),
-				apart("L6", "digits: 16, upper: true, seeded: true")}, "", nil, 0},
+				owned("L6", "digits: 16, upper: true, seeded: true")}, "", nil, 0},
 			{"tags of one image one of which is a digest, beside a digest", etag, "", []shapes{counted("L3", 12, 12, 12, "a"),
 				counted("L4", 12, 12, 12, "a"), counted("L5", 20, 20, 1, "a")}, []string{digits16}, "19 of 44 tags", nil, 0},
 			{"tags of one image that hold no letter, beside upper case", etag, "", []shapes{counted("L3", 12, 12, 12, "A"),

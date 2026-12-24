@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -153,6 +154,61 @@ func TestDeriveStatedAt(t *testing.T) {
 	_, err = generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
 	if _, named := errors.AsType[*generate.StatedError](err); named || !errors.Is(err, generate.ErrTooLarge) {
 		t.Errorf("Derive of rows over the bound together = %v, want them over it, naming no row", err)
+	}
+}
+
+// A quantity no row names is refused, where a row elsewhere gives its key another value, by that row: not by the first, which
+// has no part in it, nor by one that no set states.
+func TestDeriveStatedElsewhere(t *testing.T) {
+	const first, last = c1 + "/Sensors/A", c1 + "/Sensors/Z"
+	rs := resources(map[string]string{first: sensor("A", "Temperature", "Cel", "30", 0),
+		last:       sensor("Z", "Temperature", "Cel", "40", 0),
+		"/r/other": `{"AssetTag":"x"}`}, nil)
+	pl := hosted(nil, 0)
+	pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{Stated: []platform.StatedRow{
+		stated("/r/other#/AssetTag", "host.setting.tag"), stated(first+"#/Reading", "q:"+last+"#/Reading")}}}}
+	_, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+	if at, ok := errors.AsType[*generate.StatedError](err); !ok || at.Set != "bmc/L1" || at.Row != 1 ||
+		!errors.Is(err, generate.ErrQuantity) {
+		t.Errorf("Derive = %v, want row 1 of bmc/L1, which gives the last sensor's quantity the first's value", err)
+	}
+
+	const system = "/redfish/v1/Systems/1"
+	rs = resources(map[string]string{system: `{"PowerState":"On","BootProgress":{"LastState":"OSBootStarted"}}`,
+		"/redfish/v1/A": `{"State":"OSRunning"}`}, nil)
+	pl.Sets["bmc"].Stated = []platform.StatedRow{stated(system+"#/PowerState", "host.power"),
+		stated("/redfish/v1/A#/State", machine.Region("host", machine.BootProgress).String())}
+	_, err = generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+	if !errors.Is(err, generate.ErrQuantity) || strings.Contains(err.Error(), "stated row") {
+		t.Errorf("Derive = %v, want the derived row refused, naming no stated one", err)
+	}
+}
+
+// A reading that joins none of the sensors that give its number is listed, unless a stated row binds it.
+func TestDeriveClash(t *testing.T) {
+	const thermal, name = c1 + "/Thermal", "readings of a number several sensors give"
+	rs := resources(map[string]string{c1 + "/Sensors/A": sensor("A", "Rotational", "RPM", "6100", 31),
+		c1 + "/Sensors/Z": sensor("Z", "Rotational", "RPM", "900", 31),
+		thermal: `{"@odata.type":"#Thermal.v1_6_2.Thermal","Fans":[{"SensorNumber":31,"Reading":6100},` +
+			`{"SensorNumber":31,"Reading":7},{"SensorNumber":31,"Reading":8}]}`}, nil)
+	pl := hosted(nil, 0)
+	rows := func(at ...platform.StatedRow) map[string]profile.Sourced {
+		pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{Stated: at}}}
+		d, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl, Aliases: nums})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rowsOf(d)
+	}
+	one, two := thermal+"#/Fans/1/Reading", thermal+"#/Fans/2/Reading"
+	if got := rows()[name]; got.From != profile.Provisional || !reflect.DeepEqual(got.Value, []string{one, two}) {
+		t.Errorf("the row is %+v, want the two fans no sensor is told for, provisional", got)
+	}
+	if got := rows(stated(one, "q:fan1"))[name]; !reflect.DeepEqual(got.Value, []string{two}) {
+		t.Errorf("with one stated the row is %+v, want the other alone", got)
+	}
+	if got, ok := rows(stated(one, "q:fan1"), stated(two, "q:fan2"))[name]; ok {
+		t.Errorf("with both stated the row is %+v, want none", got)
 	}
 }
 

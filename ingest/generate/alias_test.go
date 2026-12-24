@@ -234,6 +234,7 @@ func FuzzAliases(f *testing.F) {
 	for p, b := range capture {
 		f.Add(p, []byte(b))
 	}
+	f.Add(c1+"/Sensors/FanB", []byte(sensor("FanB", "Rotational", "RPM", "900", 31))) // the number of another
 	f.Fuzz(func(t *testing.T, path string, body []byte) {
 		bodies := map[string]string{}
 		for p, b := range capture {

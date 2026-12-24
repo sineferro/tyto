@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
 )
 
@@ -29,12 +30,14 @@ func TestCutOutput(t *testing.T) {
 		io.Discard); code != 0 {
 		t.Fatalf("scaffold exited %d", code)
 	}
+	own := machines.Own(t)
 	fresh := authortest.Roost(t, "relay", "cap")
 	for _, c := range []struct {
 		name, printed string
 		args          []string
 	}{
 		{"roost check", "its digest", []string{"roost", "check", checked}},
+		{"roost compare", "a set that is the same", []string{"roost", "compare", "--set", "boot/bmc/L1", own}},
 		{"roost gaps", "its gaps", []string{"roost", "gaps", "--roost", gapped, "--capture", "cap"}},
 		{"roost gaps", "its gaps as JSON", []string{"roost", "gaps", "--roost", gapped, "--json"}},
 		{"roost gaps", "its proposals", []string{"roost", "gaps", "--roost", gapped, "--capture", "cap", "--propose"}},

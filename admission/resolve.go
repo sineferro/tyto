@@ -403,10 +403,10 @@ func sanitized(r *roostdir.Roost, name string, opts importer.Options, at string,
 	s, rep, err := importer.ImportRoot(r.Dir(), name, opts)
 	switch {
 	case room == nil:
-	case err == nil:
-		*room -= rep.Read
 	case errors.Is(err, importer.ErrLimit):
 		*room -= opts.Limits.Bytes
+	default:
+		*room -= rep.Read
 	}
 	if err != nil {
 		return nil, importer.Report{}, refuse(KindCapture, at, err)

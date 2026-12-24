@@ -223,6 +223,57 @@ func TestSanitizedDefectPath(t *testing.T) {
 	}
 }
 
+// Requests that share a budget are each charged what was read of their capture, whether it was then served or refused.
+func TestSanitizedRoom(t *testing.T) {
+	t.Parallel()
+	const room = int64(1 << 30)
+	left := func(t *testing.T, place func(at string)) (int64, error) {
+		dir, room := heldRoost(t), room
+		place(filepath.Join(dir, "captures", "sanitized", capName))
+		_, err := resolveBounded(t, dir, admission.Request{Capture: &admission.Capture{Sanitized: capName}, Room: &room})
+		return room, err
+	}
+	rest, err := left(t, func(string) {})
+	whole := room - rest
+	if err != nil || whole <= 0 {
+		t.Fatalf("a capture served costs %d, %v", whole, err)
+	}
+	after := func(name, more string) func(string) {
+		return func(at string) {
+			f, err := os.OpenFile(filepath.Join(at, name), os.O_WRONLY|os.O_APPEND, 0)
+			testkitMust(t, err)
+			_, err = f.WriteString(more)
+			testkitMust(t, errors.Join(err, f.Close()))
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		place func(at string)
+		least int64
+		most  int64
+	}{
+		{"a capture that is not there costs nothing", func(at string) { testkitMust(t, os.RemoveAll(at)) }, 0, 0},
+		{"one whose files do not read costs their size", after("requests.jsonl", strings.Repeat("x", 32<<10)+"\n"), 32 << 10,
+			32<<10 + 1 + whole},
+		{"one whose first file does not read costs it too", after("capture.json", strings.Repeat("x", 1<<10)), 1 << 10,
+			1<<10 + whole},
+		{"one whose body is not as recorded costs what was read until then", func(at string) {
+			bodies, err := filepath.Glob(filepath.Join(at, "bodies", "*"))
+			testkitMust(t, err)
+			for _, b := range bodies {
+				testkitMust(t, os.WriteFile(b, nil, 0o600))
+			}
+		}, 1, whole},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rest, err := left(t, c.place)
+			if cost := room - rest; err == nil || cost < c.least || cost > c.most {
+				t.Errorf("Resolve = %v at a cost of %d, want a refusal at %d to %d", err, cost, c.least, c.most)
+			}
+		})
+	}
+}
+
 // A start reads who answered each resource without a copy of the capture: a body adds what reading it from its file takes
 // and no more of its size.
 func TestResolveCopiesNoBody(t *testing.T) {

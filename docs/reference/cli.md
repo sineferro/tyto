@@ -605,20 +605,25 @@ Prove that what tyto serves of the roost at DIR, the working directory by defaul
 The roost is checked first, as roost check checks it, and refused before anything is served. Then each set whose file
 lists captures, or each that --set names, is served as tyto serve serves its tree: its primary capture, the first it
 lists, at the first bundle whose exposing controller takes its templates from the set, on loopback alone, with its time
-held at the instant the capture shows, so that the model answers as captured however long the crawl takes: the capture's
-start, or the latest metric report entry Timestamp it holds where that is later. The other captures a set lists are not
-compared, since no start serves them. tyto's own capture crawls the served node into a private directory it removes,
-under the crawl caps the capture records (a capture that records no member cap followed every member), from the family's
-seeds and each path the capture holds that none of its answers links, which a seed its family named when it was taken
-reached, and what it read is held to the capture the node was built from: every answer as captured, but for what is live
-state: its Date, a DateTime that shows the controller's clock, where both are dates of one form, the session and account
-collections' members, a metric report's times, and the ETag and length that move with them. A read with a query, such as a
-page of a collection, is held to the capture's answer to that same query, in any spelling serve answers alike. A body that
-came content-coded is held decoded, as tyto's capture writes it, and its coding as its Content-Encoding header; its length,
-which coding it again moves, is not compared. Nor is the framing of an answer either side gave chunked alone, a
-Transfer-Encoding of chunked and the Content-Length: they are the transport's, which a client reads either way, and a node
-frames every answer by its length. Another transfer coding, and an answer framed both ways, are not the transport's, and are
-compared. A set is named <tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
+held at the first whole second past the instant the capture shows, however long the crawl takes: the capture's start, or
+the latest metric report entry Timestamp it holds where that is later. On that second the model has sampled each signal
+the tree states once, so a signal whose definition reads other than was captured is a difference. A signal that draws
+with noise, or reads one that does, is taken to read as captured where its range reaches that; a range that cannot give
+what was captured is a difference. A counter goes on from what was captured, so its rate is not compared. A reading
+captured at another value than the sensor it repeats, as one read a moment later is, is held to neither. The other
+captures a set lists are not compared, since no start serves them. tyto's own capture crawls the served node into a
+private directory it removes, under the crawl caps the capture records (a capture that records no member cap followed
+every member), from the family's seeds and each path the capture holds that none of its answers links, which a seed its
+family named when it was taken reached, and what it read is held to the capture the node was built from: every answer as
+captured, but for what is live state: its Date, a DateTime that shows the controller's clock, where both are dates of
+one form, the session and account collections' members, a metric report's times, and the ETag and length that move with
+them. A read with a query, such as a page of a collection, is held to the capture's answer to that same query, in any
+spelling serve answers alike. A body that came content-coded is held decoded, as tyto's capture writes it, and its
+coding as its Content-Encoding header; its length, which coding it again moves, is not compared. Nor is the framing of
+an answer either side gave chunked alone, a Transfer-Encoding of chunked and the Content-Length: they are the
+transport's, which a client reads either way, and a node frames every answer by its length. Another transfer coding, and
+an answer framed both ways, are not the transport's, and are compared. A set is named <tree>/<controller>/<level>, as
+its file under platforms/<tree>/controllers/ is.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
 capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,
@@ -638,6 +643,8 @@ of either side is shown.
              a member of the body, at its pointer
   more       changes of one body past the first 64
   form       the bodies' bytes differ where their JSON does not, or one of them is no JSON
+  outside    what was captured lies outside the range a signal of the tree draws from: the line names the tree's
+             hardware.yaml, and the pointer to the signal's definition in it
 
 It proves that served equals captured, and nothing of the hardware the capture was taken from.
 

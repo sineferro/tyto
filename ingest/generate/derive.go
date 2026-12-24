@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -52,8 +53,8 @@ type Derived struct {
 	Systems map[string]string             // the computer each system resource stands for, by its path
 	Hosts   map[string]machine.Host
 	Delays  map[string]machine.Delays
-	// Rows say where the host's timings, the reports' phase and the host-off readings came from, and which stated
-	// files a dark controller's set had skipped.
+	// Rows say where the host's timings, the reports' phase and the host-off readings came from, which readings were
+	// joined to no sensor as several give their number, and which stated files a dark controller's set had skipped.
 	Rows []profile.Sourced
 	// Boot says where the BMC's boot time came from; it follows the rows of the start the node settles.
 	Boot profile.Sourced
@@ -80,8 +81,11 @@ func (d Derived) With(own []Resource) (Derived, error) {
 // refused is err as the error of the set whose stated row it names, where it names one.
 func (d Derived) refused(err error) error {
 	at, ok := errors.AsType[*indexed](err)
-	if !ok || at.index >= len(d.stated) {
+	if !ok {
 		return err
+	}
+	if at.index >= len(d.stated) {
+		return fmt.Errorf("generate: the row derived for a system's boot progress %w", at.err)
 	}
 	return &StatedError{Set: d.stated[at.index], Row: at.index - slices.Index(d.stated, d.stated[at.index]), Err: at.err}
 }
@@ -174,7 +178,7 @@ func Derive(in Inputs) (Derived, error) {
 			d.Systems[r.Path], d.Systems["/redfish/v1/Systems/"+sys] = k.Owner(), k.Owner()
 		}
 	}
-	d.Rows = append(rowsOf(pl, computer, d.Hosts, len(b.Entries()) > 0, gated), skipped...)
+	d.Rows = slices.Concat(rowsOf(pl, computer, d.Hosts, len(b.Entries()) > 0, gated), clashes(b.Rows), skipped)
 	boot := BootTime(&pl.Hardware, string(answerer.BMC))
 	d.Boot = profile.Sourced{Name: "controller boot", Value: boot.String(), From: profile.Provisional}
 	if pl.Hardware.Wiring[string(answerer.BMC)].Boot != nil {
@@ -256,6 +260,23 @@ func rowsOf(pl *platform.Platform, computer string, hosts map[string]machine.Hos
 	if len(gated) > 0 {
 		out = append(out, profile.Sourced{Name: "host-off readings", Value: strings.Join(gated, ", ") +
 			": the signal graph's values with the host off", From: profile.Provisional})
+	}
+	return out
+}
+
+// clashes are the rows, one a controller, that list the readings joined to none of the sensors that give their number, each of
+// which moves apart from its sensor; one a stated row binds is not among them.
+func clashes(rows []Row) []profile.Sourced {
+	at := map[string][]string{}
+	for _, r := range rows {
+		if r.Rule == ClashRule {
+			at[r.Controller] = append(at[r.Controller], r.Place())
+		}
+	}
+	var out []profile.Sourced
+	for _, id := range slices.Sorted(maps.Keys(at)) {
+		out = append(out, profile.Sourced{Name: "readings of a number several sensors give", Value: at[id],
+			From: profile.Provisional, Controller: id})
 	}
 	return out
 }

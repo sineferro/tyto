@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
@@ -147,8 +146,8 @@ func (r reader) Asked(path, raw string) (controller.Resource, bool) {
 // Conditional is the answer of the capture's conditional probe, for the resource it read with the tag it sent.
 func (r reader) Conditional(path, tag string) (controller.Resource, bool) {
 	want := strings.TrimSuffix(r.t.Kept(path), "/")
-	for _, p := range r.t.store.Probes() {
-		if p.ID == capdir.ProbeRootIfNoneMatch && p.Answer != nil && p.Tag != "" && p.Tag == tag && r.t.Owner(p.Target) == r.c &&
+	for _, p := range r.t.conditional {
+		if p.Tag == tag && r.t.Owner(p.Target) == r.c &&
 			strings.TrimSuffix(r.t.Kept(p.Target), "/") == want {
 			return r.t.resource(*p.Answer), true
 		}

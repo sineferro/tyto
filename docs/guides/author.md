@@ -237,10 +237,11 @@ names the image. A `# needs capability:` line names what a roost cannot state ye
 holds no YAML. A value the family states `from: capture` or `manual`, or a key a file states that is no value, is never
 proposed again, so change one that differs by hand. A value it states `provisional` or `emulated` is proposed again, as
 each is read over every capture of the family, as below: where the captures show the value stated, its `from` alone is
-replaced, with `capture` or, for a page size no full page shows, `manual`; where they show another, the value is
-replaced whole. Where the capture's image entry states the value, that is where it is proposed. An answer whose captured
-headers have no form tyto knows, as a redacted one, keeps the value the family states of those headers, and is still
-replaced whole `from: capture`, since no capture can show a redacted header; the judgement names each header kept.
+replaced, with `capture` or, for a page size no full page shows and tags no body tests, `manual`; where they show
+another, the value is replaced whole. Where the capture's image entry states the value, that is where it is proposed. An
+answer whose captured headers have no form tyto knows, as a redacted one, keeps the value the family states of those
+headers, and is still replaced whole `from: capture`, since no capture can show a redacted header; the judgement names
+each header kept.
 
 An `error-form` proposal is read over every capture of the family that the value stands for (those whose image entry
 does not state it, for a value of the defaults), not only the capture it is proposed for, so it is the same whichever
@@ -279,12 +280,13 @@ defaults' over an image's, or a head the family guesses for the form. A head an 
 
 The form of the tags (`etag-form`) is read the same way, by what each capture shows evidence of. Its tags are a digest of
 their bodies where most of those with a body to test them by are one, or where more than one tag of 8 digits or more is:
-that is no chance, and a body the sanitizer rewrote is not the one its tag was made of. They are `seeded` only where
-bodies were tested and no tag is a digest, and not `upper` only where one holds a lower-case letter. A capture that shows
-nothing of one of these is read as the others of its count of digits that agree with it in the rest show it, and is left
-out, and counted, where those differ. The tags of the captures of one form are counted together, and the judgement gives
-how many are no digest; where no capture shows whether they are one, they are proposed `seeded`, and judged. A capture
-with no tag of hex digits is left out, and counted. An image whose tags differ from the default's only in being
+that is no chance, and a body the sanitizer rewrote is not the one its tag was made of. They are `seeded`
+`from: capture` only where bodies were tested and no tag is a digest, and not `upper` only where one holds a lower-case
+letter. A capture that shows nothing of one of these is read as the others of its count of digits that agree with it in
+the rest show it, and is left out, and counted, where those differ. The tags of the captures of one form are counted
+together, and the judgement gives how many are no digest. Where no capture shows whether they are one, as no tag has a
+body to test it by, they are proposed `seeded` but `from: manual`, with the judgement that this is yours to own. A
+capture with no tag of hex digits is left out, and counted. An image whose tags differ from the default's only in being
 a digest of the path and body, or not, is judged, as a family states neither. A relayed controller's answers and tags
 are proposed only where every capture shows one form: a family states others by the BMC's image, which need not be what
 they differ by. An image the family has no entry for is given one entry a run: where two proposals state it apart, the

@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/wire"
@@ -217,21 +218,31 @@ func setsOf(r *roostdir.Roost) ([]set, error) {
 }
 
 // compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.
-// The node's time stands at the instant the capture shows, so that it answers as the capture holds however long the crawl
-// takes: on the run's clock, its model would sample its signals anew while the crawl read them.
+// The node's time stands at the first instant past the one the capture shows at which its machine samples its signals: a
+// node that has sampled none answers as captured, whatever its tree states, and one whose time ran on would sample them
+// anew while the crawl read them.
 func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([]Difference, error) {
 	res, err := admission.Resolve(r, admission.Request{Platform: s.tree, Bundle: s.bundle})
 	if err != nil {
 		return nil, err
 	}
-	token, password := secret(), secret()
-	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
-	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
-		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true},
-		clock.NewDriven(heldAt(res.Taken(), res.Store())))
+	held := clock.NewDriven(beforeSample(heldAt(res.Taken(), res.Store())))
+	sampling, err := samplingOf(res, held)
 	if err != nil {
 		return nil, err
 	}
+	// The roost's bundles share the hardware, so the signals are put back.
+	hw := &res.Platform().Hardware
+	defer func(was map[string]platform.Signal) { hw.Signals = was }(hw.Signals)
+	hw.Signals = sampling.signals
+	token, password := secret(), secret()
+	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
+	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
+		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true}, held)
+	if err != nil {
+		return nil, err
+	}
+	held.Advance(1)
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -261,8 +272,16 @@ func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([
 		TLS: &tls.Config{InsecureSkipVerify: true}}
 	defer client.Close()
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
-	return Diff(res.Store(), Crawled(d), reader(ctx, client, target.Host, basic), Served(n.Running()),
+	diffs, err := Diff(res.Store(), Crawled(d), reader(ctx, client, target.Host, basic), sampling.live(Served(n.Running())),
 		Bounds{Body: lim.MaxBody, Total: maxDecoded})
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range sampling.outside {
+		diffs = append(diffs, Difference{Path: "platforms/" + s.tree + "/hardware.yaml", Where: "/signals/" + id + "/from",
+			Class: Outside})
+	}
+	return diffs, nil
 }
 
 // maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.
@@ -413,8 +432,8 @@ func shown(s string) string {
 }
 
 // heldAt is the instant the capture s shows, which began at start: start, or the latest Timestamp of a metric report entry
-// s holds where that is later, since a refresh during the crawl stamps an entry after the start, and the unit served the
-// entry as captured until its next refresh.
+// s holds where that is later, since a refresh during the crawl stamps an entry after the start, and a node serves an entry
+// stamped after its own start as its quantity reads, not as captured.
 func heldAt(start time.Time, s *importer.Store) time.Time {
 	at := start
 	for r := range s.Lent() {

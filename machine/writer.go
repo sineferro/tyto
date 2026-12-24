@@ -33,6 +33,7 @@ type published struct {
 	bytes    int    // of the keys and texts in hist
 	dropped  uint64 // the last sequence number dropped from hist
 	clocks   ClockHistory
+	changed  map[Key]uint64 // the sequence number of each quantity's last event
 	more     chan struct{}
 	rest     bool          // whether the machine, as last shown, has come to rest
 	restMore chan struct{} // closed at the next change shown or of rest, which may come with nothing shown
@@ -161,6 +162,13 @@ func (m *Core) ClockAt(computer string, at time.Time) time.Duration {
 	m.pub.mu.Lock()
 	defer m.pub.mu.Unlock()
 	return m.pub.clocks.At(computer, at, stamped{view: m.pub.cur.Load()})
+}
+
+// LastChange follows Machine.
+func (m *Core) LastChange(quantity Key) uint64 {
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	return m.pub.changed[quantity]
 }
 
 // Stop stops the writer: every later command and restore is refused, no transition is applied, no host runs, every
@@ -454,6 +462,11 @@ func (m *Core) show() {
 	for _, h := range m.unshown {
 		b := h.Batch
 		m.pub.clocks.Take(b, stamped{view: h.before})
+		for _, e := range b.Events {
+			if strings.HasPrefix(string(e.Key), "q:") { // parsing each key would slow a tick that sets every signal
+				m.pub.changed[e.Key] = e.Seq
+			}
+		}
 		m.pub.hist = append(m.pub.hist, b)
 		m.pub.events, m.pub.bytes = m.pub.events+len(b.Events), m.pub.bytes+weight(b)
 		n := 0

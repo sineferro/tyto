@@ -126,6 +126,28 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// Two places show one value where they mean the same, however each writes it.
+func TestProveMeaning(t *testing.T) {
+	const at, other = trayPath + "#/A", trayPath + "#/B"
+	for _, c := range []struct {
+		as   platform.PlaceType
+		a, b string
+		want error
+	}{
+		{platform.PlaceString, `"R\u002f1"`, `"R\/1"`, nil},
+		{platform.PlaceString, `"R/1"`, `"R\\/1"`, ErrValue},
+		{platform.PlaceString, `"R1"`, `"r1"`, ErrValue},
+		{platform.PlaceInteger, `0`, `-0`, nil},
+		{platform.PlaceInteger, `1`, `-1`, ErrValue},
+	} {
+		p := platform.Placement{Entries: map[string]platform.Place{"x": {Type: c.as, Min: 0, Max: 9, At: []string{at, other}}}}
+		tree := recorded.New(held{`{"A":` + c.a + `,"B":` + c.b + `}`, listBody})
+		if err := Prove(p, tree, false, func(_, _ string) bool { return false }); !errors.Is(err, c.want) {
+			t.Errorf("%s beside %s: %v, want %v", c.a, c.b, err, c.want)
+		}
+	}
+}
+
 // What a capture shows is held to the type alone: a text that no start could give is served as captured.
 func TestProveCapturedText(t *testing.T) {
 	const captured = `"Row 3, rack 2"`

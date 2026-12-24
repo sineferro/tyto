@@ -455,3 +455,33 @@ func TestEvents(t *testing.T) {
 		}
 	})
 }
+
+// The last change of each quantity is what the whole history tells, however little of it the machine keeps.
+func TestLastChange(t *testing.T) {
+	run := func(history int) *machine.Core {
+		clk := clock.NewDriven(epoch)
+		m := build(t, rigOpts{hw: sigHardware(), state: sigOn(), clk: clk, history: history})
+		clk.Advance(5 * time.Second)
+		applied(t, m, cmd(machine.Source{Kind: machine.Operator}, machine.Feed{Feed: "feed-a"}))
+		clk.Advance(5 * time.Second)
+		applied(t, m, cmd(machine.Source{Kind: machine.Operator}, machine.Feed{Feed: "feed-a", On: true}))
+		clk.Advance(time.Minute)
+		return m
+	}
+	want := map[machine.Key]uint64{}
+	for _, b := range allBatches(t, run(1<<16)) {
+		for _, e := range b.Events {
+			want[e.Key] = e.Seq
+		}
+	}
+	m := run(1)
+	kept, _, whole := m.Events(0)
+	if whole || want[gpuTemp] == 0 || want[gpuTemp] > kept[0].Events[0].Seq || want[fanRPM] == want[gpuTemp] {
+		t.Fatalf("the last changes %v are not both of a history dropped and of one kept", want)
+	}
+	for k := range holding(t, m) {
+		if got := m.LastChange(k); k.Class() == machine.QuantityKey && got != want[k] {
+			t.Errorf("the last change of %s is %d, want %d", k, got, want[k])
+		}
+	}
+}

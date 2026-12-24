@@ -527,6 +527,11 @@ func TestDesyncPassesThrough(t *testing.T) {
 	if v, ok := w.b.View().Value(hostOrder); !ok || v.Text != `["x"]` {
 		t.Errorf("belief %q, %v; want the truth", v.Text, ok)
 	}
+	serial := machine.Serial("bios")
+	w.core.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Replace{Component: "bios", Serial: "SN-2"}})
+	if got := w.b.LastChange(serial); got == 0 || got != w.core.LastChange(serial) {
+		t.Errorf("the serial last changed at %d, want the machine's %d", got, w.core.LastChange(serial))
+	}
 	if err := w.core.Attach("host", machinetest.NewBackend()); err != nil {
 		t.Fatal(err)
 	}

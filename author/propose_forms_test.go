@@ -213,7 +213,7 @@ func TestProposedForms(t *testing.T) {
 					Body: []byte(`{"@odata.etag":"W/\"abcd\""}`), Headers: []importer.Header{{Name: "ETag", Value: `"abcd"`}}}},
 					"digits 4 seeded", 2, nil},
 				{"no body to test the tags by", []importer.Resource{{Path: "/r",
-					Headers: []importer.Header{{Name: "ETag", Value: `"abcd"`}}}}, "digits 4 seeded", 1, nil},
+					Headers: []importer.Header{{Name: "ETag", Value: `"abcd"`}}}}, "digits 4 seeded, by hand", 1, nil},
 				{"a broken body is not read", []importer.Resource{{Path: "/r", Defect: "duplicate-name",
 					Body:    []byte(`{"@odata.etag":"\"abcd\"","@odata.etag":"\"abcd\""}`),
 					Headers: []importer.Header{{Name: "ETag", Value: `"abcd"`}}}, tagged(4, false, quoted)[0]},
@@ -224,13 +224,13 @@ func TestProposedForms(t *testing.T) {
 					"", 1, nil},
 			} {
 				var v Map
-				judged, needs := []string{"no tag is hex"}, []string(nil)
+				from, judged, needs := profile.Capture, []string{"no tag is hex"}, []string(nil)
 				tally := newTally()
 				for _, r := range c.rs {
 					tally.add(r, header(r.Headers, "ETag"))
 				}
 				if len(tally.digits) > 0 {
-					v, judged, needs = tally.form(tally.shows())
+					v, from, judged, needs = tally.form(tally.shows())
 				}
 				got := ""
 				for _, m := range v {
@@ -241,6 +241,9 @@ func TestProposedForms(t *testing.T) {
 					case "inBody":
 						got += fmt.Sprintf(" %s", m.Val)
 					}
+				}
+				if from == profile.Manual {
+					got += ", by hand"
 				}
 				if strings.TrimSpace(got) != c.want || len(judged) != c.judged || !slices.Equal(needs, c.needs) {
 					t.Errorf("%s: %q, %v, %v; want %q, %d judgements, %v", c.name, got, judged, needs, c.want, c.judged,

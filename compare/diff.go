@@ -46,13 +46,17 @@ const (
 	Length   Class = "length"
 	More     Class = "more" // changes of one body past the most it reports
 	Form     Class = "form" // the bodies' bytes differ where their JSON does not, or one of them is no JSON
+	// Outside is of the tree and not of an answer: its Path is the tree's hardware file, and its Where the definition of a
+	// signal that draws from a range the captured value lies outside.
+	Outside Class = "outside"
 )
 
 // maxChanges is the most changes of one body a difference is reported for; More stands for the rest.
 const maxChanges = 64
 
 // Classes are the classes in the order a report counts them.
-var Classes = []Class{Failed, Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form}
+var Classes = []Class{Failed, Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form,
+	Outside}
 
 // Difference is one way a served answer is not the captured one: the resource's path, the header's name or the body's
 // JSON pointer where the class has one, and the class.
@@ -92,8 +96,8 @@ func always(moves func(redfish.Change) bool) func([]byte) func(redfish.Change) b
 }
 
 // Served is what moves in a node served for a compare: its accounts are the run's own, never the captured unit's, and a
-// metric report's times are those of its reading, its ETag and length moving with them; the account collection's ETag
-// moves in its body too, where it repeats it. A clock is the controller's, which no ETag is of: each of clocks, the places
+// metric report's times are those of its reading, its ETag and length moving with them; the ETag of either moves in its
+// body too, where it repeats it. A clock is the controller's, which no ETag is of: each of clocks, the places
 // of a node that show it, moves between dates of one form, and no other place does. Only a value or a length moves, but
 // for the account list's entries: a live property dropped or of another type still differs.
 func Served(clocks []controller.Place) Live {
@@ -115,7 +119,7 @@ func servedAt(path string, clocks []controller.Place) Moving {
 		return Moving{Heads: heads, Body: always(func(c redfish.Change) bool {
 			value, ok := strings.CutPrefix(c.Pointer, "/MetricValues/")
 			_, rest, _ := strings.Cut(value, "/")
-			return moved(c) && (c.Pointer == "/Timestamp" || ok && rest == "Timestamp")
+			return moved(c) && (c.Pointer == "/Timestamp" || c.Pointer == "/@odata.etag" || ok && rest == "Timestamp")
 		})}
 	}
 	return Moving{Body: func(captured []byte) func(redfish.Change) bool {

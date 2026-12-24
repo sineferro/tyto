@@ -408,6 +408,9 @@ func (b *Machine) ClockAt(computer string, at time.Time) time.Duration {
 	return b.m.ClockAt(computer, at)
 }
 
+// LastChange is the machine's, as Events is.
+func (b *Machine) LastChange(quantity machine.Key) uint64 { return b.m.LastChange(quantity) }
+
 // Arm arms an entry and returns its id.
 func (b *Machine) Arm(a Arm) (int, error) {
 	if _, ok := b.rules[a.Effect]; !ok {

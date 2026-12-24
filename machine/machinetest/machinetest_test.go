@@ -194,6 +194,11 @@ func TestScriptedHistory(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the last change of a key outlives the batch it was in", func(t *testing.T) {
+		if got := m.LastChange(gpuTemp); got != 2 {
+			t.Errorf("the last change is %d, want 2", got)
+		}
+	})
 	t.Run("a read from within the history kept is whole", func(t *testing.T) {
 		for _, after := range []uint64{2, 3} {
 			if _, _, ok := m.Events(after); !ok {

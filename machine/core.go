@@ -211,7 +211,7 @@ func newCore(cfg Config) (*Core, error) {
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
 		seed:      cfg.Seed,
 		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},
-		pub:       published{more: make(chan struct{}), restMore: make(chan struct{})},
+		pub:       published{changed: map[Key]uint64{}, more: make(chan struct{}), restMore: make(chan struct{})},
 		computers: map[string]*computer{}}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig

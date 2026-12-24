@@ -23,7 +23,7 @@ power:
     psu-min: {when: "has(accel1)", require: "count(psu, healthy) >= 1", for: power-on}
 signals:
   accel1.temp0: {from: "noise(41.0, 1.5)"}
-  cpu1.temp0: {from: "noise(33.25, 0.75)"}
+  cpu1.temp0: {from: "noise(35.5, 0.75)"}
   chassis.inlet0: {from: "noise(24.5, 0.5)"}
   chassis.exhaust0: {from: "noise(30.0, 0.5)"}
   chassis.power0: {from: "on(host.power, 900, 60)"}
