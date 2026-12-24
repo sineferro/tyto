@@ -67,16 +67,16 @@ func (s *simBMC) around(cuts, cycles bool, act func() machine.Result) machine.Re
 // set, and reboots them by AC where AC went or came back, or an applied cycle took and returned it.
 func (n *Node) acHeld(bmc, cycles bool, act func() machine.Result) machine.Result {
 	off := n.acOff()
-	release := n.lifeNow().hold(bmc)
+	release, by := n.lifeNow().hold(bmc), ""
+	// Deferred, as a panic in act must not leave the turn of the controllers taken: the next act would wait for it for ever.
+	defer func() { release(by) }()
 	r := act()
 	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
 	// lost their power.
 	cycledOn := cycles && r.Outcome == machine.Applied && !off
-	by := ""
 	if n.acOff() != off || cycledOn {
 		by = controller.ByAC
 	}
-	release(by)
 	return r
 }
 

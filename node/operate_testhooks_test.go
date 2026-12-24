@@ -194,6 +194,45 @@ func TestACActsKeepPanicHalted(t *testing.T) {
 	})
 }
 
+// A panic in an act that holds the controllers leaves none of them held: an act that comes before the restart is carried
+// out, and the node restarts.
+func TestActPanicReleases(t *testing.T) {
+	for _, c := range []struct {
+		what, act, body string
+		bricked         bool
+	}{
+		{what: "an AC cycle", act: "ac-cycle", body: `{"computer":"host"}`},
+		{what: "a replacement of a dark BMC", act: "replace", body: `{"component":"bmc","serial":"SN-0002"}`, bricked: true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			r := replaceable(t)
+			if c.bricked {
+				brick(t, r)
+			}
+			restarting, goOn := make(chan struct{}), make(chan struct{})
+			var once atomic.Bool
+			faulting(t, func(_ int, unit string) {
+				switch {
+				case unit == "act" && once.CompareAndSwap(false, true):
+					panic("a bug in the act")
+				case unit == "restart":
+					close(restarting)
+					<-goOn
+				}
+			})
+			if code, _, err := nodetest.AdminSent(r.n, "POST", "/admin/v1/machine/"+c.act, c.body); err == nil {
+				t.Fatalf("the act that panicked = %d, want a connection closed", code)
+			}
+			nodetest.Within(t, restarting)
+			second := make(chan func(string), 1)
+			go func() { second <- r.n.current().Hold() }()
+			nodetest.Within(t, second)("")
+			close(goOn)
+			servingAgain(t, r.n.RedfishAddr().String())
+		})
+	}
+}
+
 // TestOperatorErrors holds each way the node refuses or fails an operator request to the status the operator answers
 // it with, through the listener: a request naming nothing the node has is 400, the node's state refusing it 409, and
 // the node unable to answer 500.

@@ -122,20 +122,19 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 // replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
 // with it is over, and is held down across the act so that it answers nothing before that boot.
 func (n *Node) replace(c machine.Command, part string) machine.Result {
-	release := func(string) {}
+	by := ""
 	if n.model.dark(answerer.BMC) {
-		release = n.current().Hold()
+		release := n.current().Hold()
+		defer func() { release(by) }() // deferred, as in acHeld
 	}
 	r := n.model.m.Do(c)
 	if r.Outcome == machine.Applied {
 		n.att.armed.ClearPart(part)
 	}
 	crashPoint(n.index, "act")
-	by := ""
 	if !n.model.dark(answerer.BMC) {
 		by = controller.ByRecovery
 	}
-	release(by)
 	return r
 }
 
