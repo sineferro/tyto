@@ -175,7 +175,7 @@ func TestIPMILoginRefused(t *testing.T) {
 	t.Run("one that holds fails and is closed, though a session of it is open", func(t *testing.T) {
 		c := &scConsole{}
 		scFailed(t, scRun(t, scNeeds, "  - ipmi: {login: {user: oper, password: pw}, netFn: 6, command: 1}\n"+step("pw"),
-			overIPMI(t, c)), 1, -1, 0, "login")
+			overIPMI(t, c)), 1, -1, -1, "login")
 		c.wantLog(t, "open oper@4/17", "oper@4/17 0601 ", "open oper@4/17", "close oper@4/17", "close oper@4/17")
 	})
 	t.Run("one that holds is closed though the run is cancelled", func(t *testing.T) {

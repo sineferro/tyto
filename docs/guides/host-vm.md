@@ -42,7 +42,8 @@ The node runs the program in QEMU's seccomp sandbox, which denies it spawning ot
 setting its resources and the system calls QEMU marks obsolete. A tap that takes no script needs none of these. Only Linux
 has the sandbox: on macOS and the BSDs, or with a QEMU built without seccomp, give `--no-sandbox` beside `--vm`, or
 `no-sandbox: true` in the `--config` file. Elsewhere than Linux, a node without it refuses to start with exit 2 and names
-the flag. `--no-sandbox` without `--vm` is refused too.
+the flag. `--no-sandbox` without `--vm` or `--emulate` is refused. Without the sandbox nothing filters the program's system
+calls.
 
 ## What the node does with the power
 
@@ -148,7 +149,8 @@ A tool under test uses the node as it uses any other: Redfish, IPMI and serial o
 more layers:
 
 - The units replay recordings of what crossed the program's monitor and console, and run without QEMU.
-- The journeys run a guest of tyto's own in a real QEMU. `make journeys` needs `TYTO_TEST_QEMU` to name the program. It builds the
+- The journeys run a guest of tyto's own in a real QEMU. `make journeys` needs `TYTO_TEST_QEMU` to name the program, and refuses
+  to start while the host's one-minute load is above its CPU count (`TYTO_TEST_ANY_LOAD=1` runs anyway). It builds the
   guest from a pinned kernel that `scripts/guest-kernel.sh` fetches into a cache, runs the host tests of `node/e2e`, then the
   journey scenarios on that host.
 - `make scenarios HOST=vm` runs the journey scenarios (`host-provision`, `host-run`) of a roost, `ROOST=<dir>`, on VM

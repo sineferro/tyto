@@ -153,7 +153,10 @@ func (r *runner) capture(s *settings, o *options) error {
 	if err == nil && open == 0 {
 		// A clean output's report moved with it, unless the stamp fails and both go back.
 		at := cmp.Or(pl.repDest, m.report)
-		if err = pr.stamp(s.traceOut, at, j.set); err == nil {
+		if err = pr.unmark(r, s); err == nil {
+			err = pr.stamp(s.traceOut, at, j.set)
+		}
+		if err == nil {
 			r.summary(at, j.kept)
 			r.remark = nil
 			return nil
@@ -227,7 +230,14 @@ func (r *runner) pairedOnly(s *settings) error {
 	if open > 0 {
 		return refusal(exit.Findings, strconv.Itoa(open)+" residual findings: see the report")
 	}
-	return pr.stamp(s.traceOut, repR, j.set)
+	if err := pr.unmark(r, s); err != nil {
+		return err
+	}
+	if err := pr.stamp(s.traceOut, repR, j.set); err != nil {
+		return err
+	}
+	r.remark = nil
+	return nil
 }
 
 // stopped is the refusal of a run whose context is done, an error that wraps the context's own.

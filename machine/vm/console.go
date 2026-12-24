@@ -103,7 +103,7 @@ func (v *VM) typeTo(p *proc) {
 	for {
 		select {
 		case <-p.typed.wake:
-		case <-p.exited:
+		case <-p.Exited:
 			return
 		}
 		if p.rc.Write(p.typed.put) != nil {

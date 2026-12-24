@@ -642,6 +642,64 @@ func TestScenarioWait(t *testing.T) {
 	})
 }
 
+// A controller that drops the first takes of a reset: the system reads On only once the reset has been posted takes
+// times, and each post after the first answers status.
+func dropping(b *scBMC, takes, status int) *int {
+	posted := 0
+	b.dyn["POST "+sysPath+"/Actions/ComputerSystem.Reset"] = func() (int, string) {
+		if posted++; posted > 1 {
+			return status, `{}`
+		}
+		return 204, ``
+	}
+	b.dyn["GET "+sysPath] = func() (int, string) {
+		if posted >= takes {
+			return 200, `{"PowerState":"On"}`
+		}
+		return 200, `{"PowerState":"Off"}`
+	}
+	return &posted
+}
+
+func TestScenarioRetry(t *testing.T) {
+	on := ses(`{method: POST, path: "` + sysPath + `/Actions/ComputerSystem.Reset", body: {ResetType: "On"}, ` +
+		`expect: {status: 204}}`)
+	retried := func(retry int) string {
+		return on + fmt.Sprintf("  - wait: {request: {method: GET, path: %s}, expect: {at: {/PowerState: \"On\"}}, "+
+			"polls: 2, every: 1s, retry: %d}\n", sysPath, retry)
+	}
+	t.Run("the step before is made again once the polls run out, until the wait is met", func(t *testing.T) {
+		b, n := newSCBMC(t), newSCNode()
+		posted := dropping(b, 3, 204)
+		tg := b.target()
+		tg.Bench = n
+		scPassed(t, scGo(t, scn(t, "", retried(2)), tg))
+		if *posted != 3 || len(b.reads()) != 5 {
+			t.Fatalf("posted %d times and polled %d, want 3 and 5", *posted, len(b.reads()))
+		}
+		if got := n.advanced(); len(got) != 2 {
+			t.Fatalf("advanced %v, want once in each round that ran out, and none after a round's last poll", got)
+		}
+	})
+	t.Run("a wait that retries fewer times than the controller drops fails, its step made again each time", func(t *testing.T) {
+		b, n := newSCBMC(t), newSCNode()
+		posted := dropping(b, 3, 204)
+		tg := b.target()
+		tg.Bench = n
+		scFailed(t, scGo(t, scn(t, "", retried(1)), tg), 1, -1, 0, "wait bound")
+		if *posted != 2 || len(b.reads()) != 4 {
+			t.Fatalf("posted %d times and polled %d, want 2 and 4", *posted, len(b.reads()))
+		}
+	})
+	t.Run("a step made again is judged as it was the first time, and its failure is its own", func(t *testing.T) {
+		b, n := newSCBMC(t), newSCNode()
+		dropping(b, 3, http.StatusConflict)
+		tg := b.target()
+		tg.Bench = n
+		scFailed(t, scGo(t, scn(t, "", retried(2)), tg), 0, 0, 0, "status")
+	})
+}
+
 func TestScenarioOperator(t *testing.T) {
 	act := func(o string) string { return "  - operator: " + o + "\n" }
 	setup := func(t *testing.T) (scenario.Target, *scNode) {
@@ -920,7 +978,7 @@ func TestScenarioNotOfBigOperands(t *testing.T) {
 		scPassed(t, pair(`{State: Other, X: 1}`)) // two differences are still a difference
 		scPassed(t, pair(`{State: Enabled, X: "{$big}"}`))
 		scFailed(t, pair(`{State: Enabled}`), 0, 1, 0, "not")
-		scFailed(t, pair(`{A: "{$big}", B: "{$big}"}`), 0, 1, 0, "not")
+		scFailed(t, pair(`{A: "{$big}", B: "{$big}"}`), 0, 1, 0, "bound exceeded")
 	})
 }
 

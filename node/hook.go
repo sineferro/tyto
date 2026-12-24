@@ -9,6 +9,8 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -51,3 +53,22 @@ func openVM(s vm.Settings, c vm.Config) (vm.Host, error) {
 
 // hostConfig is the configuration of node index's VM: the node's own, which only a test adds to.
 func hostConfig(c vm.Config, _ int) vm.Config { return c }
+
+// partsFed is the test's hook on the emulated controller's parts having been set to the machine as it was at seq.
+func partsFed(uint64) {}
+
+// lineTaken is the test's hook on the node having taken the emulated controller's word of a line, and the act it ordered of
+// the machine for it, nil for none.
+func lineTaken(emulated.Word, machine.Act) {}
+
+// powerRead is the test's hook on the node having read the computer's power for an order of a line, before it orders.
+func powerRead() {}
+
+// linkAsked is the test's hook on a simulated controller having been asked for path over a link.
+func linkAsked(string) {}
+
+// linkSpliced is the test's hook on a link's stream having reached port of the emulated controller at its other end.
+func linkSpliced(int) {}
+
+// restartTaken is the test's hook on the machine having been told of a reset the emulated firmware made of its own.
+func restartTaken() {}

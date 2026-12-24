@@ -84,8 +84,9 @@ func certNotations(value string) ([]string, error) {
 	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 || !strings.HasPrefix(value, "-----BEGIN ") {
 		return nil, errors.New("identity: not one PEM certificate")
 	}
+	// The parser's errors may quote a name the certificate holds.
 	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-		return nil, fmt.Errorf("identity: %w", err)
+		return nil, errNotOfClass
 	}
 	sum := sha256.Sum256(block.Bytes)
 	bare := hex.EncodeToString(sum[:])
@@ -99,7 +100,7 @@ func certNotations(value string) ([]string, error) {
 func secretNotations(value string) ([]string, error) {
 	quoted, err := jsontext.AppendQuote(nil, value)
 	if err != nil {
-		return nil, fmt.Errorf("identity: %w", err)
+		return nil, errNotOfClass
 	}
 	var percent strings.Builder
 	for _, b := range []byte(value) {

@@ -94,13 +94,13 @@ func (w *watch) saw() {
 	w.mu.Unlock()
 }
 
-// arm has the idle bound looked at in d: a byte that came meanwhile moves it on, so that a long fetch arms one timer for each
-// bound and not one for each read.
-func (w *watch) arm(d time.Duration) {
+// arm has the idle bound looked at once it has passed since the last byte seen: one that came meanwhile moves it on, so that
+// a long fetch arms one timer for each bound and not one for each read.
+func (w *watch) arm() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.over {
-		w.timers = append(w.timers, w.clk.AfterFunc(d, w.look))
+		w.timers = append(w.timers, w.clk.AfterFuncAt(w.last.Add(w.idle), w.look))
 	}
 }
 
@@ -109,7 +109,7 @@ func (w *watch) look() {
 	left := w.idle - w.clk.Now().Sub(w.last)
 	w.mu.Unlock()
 	if left > 0 {
-		w.arm(left)
+		w.arm()
 		return
 	}
 	w.cancel(ErrStalled)
@@ -173,7 +173,7 @@ func (f *Fetch) Get(ctx context.Context, u *url.URL, w io.Writer) (int64, error)
 		wt.timers = append(wt.timers, clk.AfterFunc(f.Total, func() { cancel(ErrStalled) }))
 	}
 	if f.Idle > 0 {
-		wt.arm(f.Idle)
+		wt.arm()
 	}
 	n, err := f.get(ctx, wt, u, w)
 	if err != nil {

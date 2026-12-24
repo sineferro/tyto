@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -203,7 +204,8 @@ func TestServeHost(t *testing.T) {
 		p := vmtest.NewProgram(t)
 		gone(t, p)
 		script := filepath.Join(p.Root, "signals")
-		testkit.Must(t, os.WriteFile(script, []byte("#!/bin/sh\nkill -TERM $PPID\nexec "+p.Path+" \"$@\"\n"), 0o700))
+		line := "#!/bin/sh\nkill -TERM " + strconv.Itoa(os.Getpid()) + "\nexec " + p.Path + " \"$@\"\n"
+		testkit.Must(t, os.WriteFile(script, []byte(line), 0o700))
 		p.Path = script
 		code, stdout, stderr := ranServe(t, "", levels(t, vmLine(t, p)...)...)
 		if code != 0 || !strings.HasPrefix(stdout, "redfish ") {
@@ -288,19 +290,19 @@ func TestServeHost(t *testing.T) {
 
 func TestHostRefused(t *testing.T) {
 	t.Run("a tap that cannot be opened is named", func(t *testing.T) {
-		err := hostRefused(errors.Join(node.ErrHost, &vm.TapError{Name: "tytotap9"}))
+		err := hostRefused(errors.Join(node.ErrHost, &vm.TapError{Name: "tytotap9"}), true)
 		if err == nil || !strings.Contains(err.Error(), `"tytotap9"`) {
 			t.Errorf("the refusal is %v", err)
 		}
 	})
 	t.Run("a sandbox the system's program does not have is refused, naming the flag that turns it off", func(t *testing.T) {
-		err := hostRefused(errors.Join(node.ErrHost, vm.ErrSandbox))
+		err := hostRefused(errors.Join(node.ErrHost, vm.ErrSandbox), true)
 		if code := exit.Code(err); code != 2 || !strings.Contains(err.Error(), "--no-sandbox") {
 			t.Errorf("the refusal is %v, exit %d", err, code)
 		}
 	})
 	t.Run("a variable store that cannot be read is refused as that", func(t *testing.T) {
-		err := hostRefused(errors.Join(node.ErrHost, vm.ErrVariables))
+		err := hostRefused(errors.Join(node.ErrHost, vm.ErrVariables), true)
 		if err == nil || !strings.Contains(err.Error(), "cannot be read as a variable store") {
 			t.Errorf("the refusal is %v", err)
 		}
@@ -309,7 +311,7 @@ func TestHostRefused(t *testing.T) {
 		for want, why := range map[string]error{"more disks than the virtual machine holds": vm.ErrDisks,
 			"storage lists more": node.ErrStorage} {
 			t.Run("a computer whose "+want+" is refused as that", func(t *testing.T) {
-				err := hostRefused(errors.Join(node.ErrHost, why))
+				err := hostRefused(errors.Join(node.ErrHost, why), true)
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal is %v", err)
 				}
@@ -347,6 +349,42 @@ func TestServeNoSandbox(t *testing.T) {
 			if exit.Code(err) != 2 || !strings.Contains(fmt.Sprint(err), "--no-sandbox") {
 				t.Errorf("%s: %v", name, err)
 			}
+		}
+	})
+	t.Run("a host that does not start is told of the flag where it ran in the sandbox, and only then", func(t *testing.T) {
+		p := vmtest.NewProgram(t)
+		bad := filepath.Join(p.Root, "exits")
+		testkit.Must(t, os.WriteFile(bad, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+		file := vmFile(t, "qemu: "+bad+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+"\n")
+		for _, off := range []bool{false, true} {
+			if vmtest.NoSandbox && !off {
+				continue // the sandbox is refused here before anything starts
+			}
+			line := levels(t, "--vm", file)
+			if off {
+				line = append(line, "--no-sandbox")
+			}
+			code, _, stderr := ranServe(t, "", line...)
+			if code != 2 || !strings.Contains(stderr, "did not start") || strings.Contains(stderr, "--no-sandbox") == off {
+				t.Errorf("--no-sandbox %v: exit %d, stderr %.300q", off, code, stderr)
+			}
+		}
+	})
+	t.Run("with --emulate it turns off the sandbox of the emulator and the host, and needs --vm", func(t *testing.T) {
+		emulate := func(vm bool) map[string]string {
+			set := modelled(map[string]string{"emulate": "bmc", "image": "bmc=image", "no-sandbox": "true"})
+			if vm {
+				set["vm"] = vmFile(t, "emulator: e\nqemu: q\ndirectory: d\n")
+			}
+			return set
+		}
+		cfg, _, _, _, err := settings(env, emulate(true))
+		if err != nil || cfg.Host == nil || !cfg.Host.NoSandbox || cfg.Emulate == nil || !cfg.Emulate.NoSandbox {
+			t.Errorf("host %+v, emulator %+v, %v; want the sandbox off for both", cfg.Host, cfg.Emulate, err)
+		}
+		if _, _, _, _, err := settings(env, emulate(false)); exit.Code(err) != 2 ||
+			!strings.Contains(fmt.Sprint(err), "--emulate needs --vm") {
+			t.Errorf("without --vm: %v", err)
 		}
 	})
 	t.Run("off without --vm says nothing of a VM", func(t *testing.T) {

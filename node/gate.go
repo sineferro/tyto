@@ -99,10 +99,13 @@ func (g *gate) close() {
 // where the gate serves another surface, whose socket s does not decide, and once the gate has ended.
 func (g *gate) settle(s *surf.Surface) {
 	for {
-		want := s.Status()
+		// What the gate saw is read before the surface's state. Read after it, a state the gate saw in between would make
+		// this wait for a move the gate had already made.
 		g.mu.Lock()
 		of, seen, moved := g.of, g.seen, g.moved
 		g.mu.Unlock()
+		g.at("comparing")
+		want := s.Status()
 		if g.surface() != s || of == s && same(seen, want) {
 			return
 		}

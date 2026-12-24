@@ -50,6 +50,10 @@ that hold them.
 - **Controllers.** Each answering controller of a node, with its own identity, readiness, answer forms, durable state
   and belief of the machine. The BMC and each relayed controller, which answers on behalf of another, are built the
   same way and run on the node's one clock.
+- **Emulated controllers.** A controller run from its own firmware image under an emulator, in the place of a
+  simulated one. It is one more client of the machine, joined to it by wires instead of calls: power lines, in-band
+  channels, I2C, flash and USB. The node starts, readies, resets and loses it as it does a simulated one, and hands
+  what comes for it, unread, to its own services. See [emulate.md](guides/emulate.md).
 - **Capabilities.** Generic behaviours (reset, boot override, staged settings, virtual media) that a controller runs
   when its platform tree names them. They hold no vendor knowledge: parameters come from data.
 - **Surfaces.** A view of the machine in one protocol. The Redfish API is the first, IPMI over LAN the second. A surface

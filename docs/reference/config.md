@@ -105,6 +105,19 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `max-input` | flag | `4294967296` | the most bytes a capture directory's files and bodies may total; raises 4 GiB |
 | `max-body` | flag | `67108864` | the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB |
 
+## `tyto fw probe`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `machine` | flag |  | the emulator's machine type for the image's board; required |
+| `image` | flag |  | the firmware image; required |
+| `emulation` | flag |  | an emulation file whose recipe lays the image out and wires the board; without it the image is whole at 0 of one flash of its size, with one network port |
+| `memory` | flag |  | the machine's memory, as 512MiB; the machine's own by default |
+| `within` | flag | `5m` | stop the firmware this long after its start, at most 30m |
+| `emulator` | flag | `qemu-system-arm` | the emulator program |
+| `no-sandbox` | flag | `false` | run the emulator outside its sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp |
+| `out` | flag |  | where the report, the emulation file and the console are left |
+
 ## `tyto record`
 
 | Setting | Given by | Default | Meaning |
@@ -203,9 +216,9 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `roost-revision` | flag, `TYTO_ROOST_REVISION`, file |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
 | `addr` | flag, file | `:8443` | the Redfish listener's host:port |
 | `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's host:port, or unix:\<path\> |
-| `ipmi-addr` | flag, file | `:8623` | the IPMI over LAN listener's host:port, over UDP; only where the platform serves it |
+| `ipmi-addr` | flag, file | `:8623` | the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated |
 | `admin-token` | `TYTO_ADMIN_TOKEN` |  | a credential |
-| `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated |
+| `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own |
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
 | `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |
 | `test-ca` | flag, file | `false` | attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root |
@@ -215,7 +228,9 @@ refused, naming it, except those that begin `TYTO_TEST_`, which belong to the te
 | `bundle` | flag, file |  | the bundle of the --platform tree the node runs; the tree's only one, by default |
 | `scenario` | flag, file |  | the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family |
 | `machine` | flag, file |  | the machine the scenario starts; the only one it applies to, by default; only with --scenario |
-| `vm` | flag, file |  | YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it |
-| `no-sandbox` | flag, file | `false` | run the --vm program outside its sandbox: for macOS, the BSDs and a program built without seccomp; only with --vm |
+| `vm` | flag, file |  | YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it |
+| `no-sandbox` | flag, file | `false` | run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate |
+| `emulate` | flag, file |  | the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox |
+| `image` | flag, file |  | the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning |
 | `seed` | flag, file |  | the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it |
 | `config` | flag |  | YAML file of flag values |

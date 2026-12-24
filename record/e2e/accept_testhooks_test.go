@@ -134,8 +134,9 @@ func TestTurnedAway(t *testing.T) {
 			case errors.As(err, &timeout) && timeout.Timeout():
 				t.Errorf("a connection past the cap was left open: %v", err)
 			}
-			if tr := r.finish(); len(tr.Lines) != 2 {
-				t.Errorf("%d lines, want the two served", len(tr.Lines))
+			if tr, e := r.stop(); len(tr.Lines) != 2 || e.code != 10 {
+				t.Errorf("%d lines, the run ended %d (%v); want the two served, and 10 for the one turned away",
+					len(tr.Lines), e.code, e.err)
 			}
 		})
 }

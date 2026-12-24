@@ -190,8 +190,8 @@ func (s *Surface) armLoad(now time.Time) {
 		return
 	}
 	for _, r := range l.rungs[1:] {
-		if d := r.at.Sub(now); d > 0 { // a timer already due would run wake here, with the surface locked
-			l.timers = append(l.timers, s.clk.AfterFunc(d, s.wake))
+		if r.at.After(now) {
+			l.timers = append(l.timers, s.clk.AfterFuncAt(r.at, s.wake))
 		}
 	}
 }

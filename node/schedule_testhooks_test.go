@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,14 +33,18 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			nodetest.Within(t, s.at["redfish"])
 			first := advanceLater(r.n, "2m")
 			s.draining(t)
-			// The move is parked at its drain, fired by the first advance. Another act takes the operator lock and another
-			// advance moves the clock, neither waiting for the move; the entry due within the second advance waits for the
-			// move, which fires one entry at a time.
+			// The move is parked at its drain, fired by the first advance. Another act takes the operator lock without
+			// waiting for the move, and another advance moves the clock; the entry due within the second advance waits for
+			// the move, which fires one entry at a time, and the second advance answers once that entry has been made.
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
-			advancedBy(t, r.n, "1m")
-			// The first advance has made its first minute, to the entry's instant, and the second makes its own.
-			if got := r.n.clk.Now(); !got.Equal(epoch.Add(2 * time.Minute)) {
-				t.Errorf("the clock reads %v while the move waits, want %v", got, epoch.Add(2*time.Minute))
+			second, stepped := advancedLater(r.n, "1m")
+			if !waiting(t, stepped, "sync.(*Cond).Wait", "node.(*schedule).drain") {
+				t.Fatal("the second advance answered while the entry it brought due was pending")
+			}
+			// The first advance has made its first minute, to the move's instant, and the second has stepped to the
+			// instant of the entry it brought due, where it waits for that entry.
+			if got := r.n.clk.Now(); !got.Equal(epoch.Add(90 * time.Second)) {
+				t.Errorf("the clock reads %v while the move waits, want %v", got, epoch.Add(90*time.Second))
 			}
 			if e := slotOf(t, r.n, move); e.State != "pending" {
 				t.Errorf("the entry is %s while its move waits for a request, want pending", e.State)
@@ -53,6 +58,9 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			if got := nodetest.Within(t, first); got != 200 {
 				t.Errorf("the advance that fired the move = %d, want 200", got)
 			}
+			if got := nodetest.Within(t, second); got != 200 {
+				t.Errorf("the advance that brought the entry due = %d, want 200", got)
+			}
 			if got := nodetest.Within(t, under); got != 200 {
 				t.Errorf("the request under way = %d, want it answered", got)
 			}
@@ -62,9 +70,12 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			if got := imageOf(t, r); got != "IMG-ALPHA-STD-L2.bin" {
 				t.Errorf("after the move the image is %s, want L2", got)
 			}
-			if e := slotOf(t, r.n, next); e.State != "fired" || !e.At.Equal(epoch.Add(2*time.Minute)) || scaleOf(t, r.n) != 5 {
-				t.Errorf("the entry that waited for the move is %+v and the scale %v, want fired as the move ended, and 5",
+			if e := slotOf(t, r.n, next); e.State != "fired" || !e.At.Equal(epoch.Add(90*time.Second)) || scaleOf(t, r.n) != 5 {
+				t.Errorf("the entry that waited for the move is %+v and the scale %v, want fired at its instant, and 5",
 					e, scaleOf(t, r.n))
+			}
+			if got := r.n.clk.Now(); !got.Equal(epoch.Add(3 * time.Minute)) {
+				t.Errorf("the clock reads %v once both advances answered, want %v", got, epoch.Add(3*time.Minute))
 			}
 		})
 		t.Run("clearing every entry leaves the one being fired, and a stop waits for it", func(t *testing.T) {
@@ -125,6 +136,22 @@ func TestScheduleLevelBarrier(t *testing.T) {
 func TestScheduleAdvanceFails(t *testing.T) {
 	t.Parallel()
 	{
+		t.Run("an advance past the last instant is refused whole, with an entry due before it", func(t *testing.T) {
+			r := modelServed(t, levelsRig(t))
+			nearLast(t, r.n, 90*time.Second)
+			from := r.n.clk.Now()
+			id := scheduled(t, r.n, "1m", "clock-scale", scaleAct(2))
+			if got := nodetest.Within(t, advanceLater(r.n, "1h")); got != 400 {
+				t.Fatalf("the advance past the last instant = %d, want 400", got)
+			}
+			if got := r.n.clk.Now(); !got.Equal(from) {
+				t.Errorf("the refused advance moved the clock to %v, want %v", got, from)
+			}
+			if e := slotOf(t, r.n, id); e.State != "pending" || scaleOf(t, r.n) != 1 {
+				t.Errorf("after the refused advance the entry is %s and the scale %v, want pending and 1", e.State,
+					scaleOf(t, r.n))
+			}
+		})
 		t.Run("an entry the base clock reaches while a refused advance waits still fires", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			nearLast(t, r.n, 90*time.Second)
@@ -180,6 +207,17 @@ func addedLater(n *Node, after, act, body string) (code <-chan int, done <-chan 
 		c, _, _ := nodetest.AdminSent(n, "POST", "/admin/v1/schedule/add",
 			fmt.Sprintf(`{"after":%q,"act":%q,"body":%s}`, after, act, body))
 		got <- c
+	}()
+	return got, closed
+}
+
+// advancedLater asks n's operator to advance its clock by, and closes done once it has answered, with the status on
+// code: 0 for none.
+func advancedLater(n *Node, by string) (code <-chan int, done <-chan struct{}) {
+	got, closed := make(chan int, 1), make(chan struct{})
+	go func() {
+		defer close(closed)
+		got <- <-advanceLater(n, by)
 	}()
 	return got, closed
 }
@@ -308,5 +346,66 @@ func TestScheduleAtOnceJoins(t *testing.T) {
 					t.Errorf("after the move the image is %s, want L2", got)
 				}
 			})
+	})
+}
+
+func TestScheduleAdvanceWaitsForFiring(t *testing.T) {
+	// held serves a node with an entry due in a minute, and holds the goroutine that makes an add's entry of no wait after
+	// it, still firing, so that an advance cannot fire the entry itself; let releases it.
+	held := func(t *testing.T) (r *replay, b int, let func()) {
+		r = modelServed(t, levelsRig(t))
+		b = scheduled(t, r.n, "1m", "clock-scale", scaleAct(3))
+		at, gate := make(chan struct{}), make(chan struct{})
+		var hits atomic.Int32
+		faulting(t, func(node int, u string) {
+			if node == 1 && u == "scheduled" && hits.Add(1) == 1 {
+				close(at)
+				<-gate
+			}
+		})
+		var once sync.Once
+		let = func() { once.Do(func() { close(gate) }) }
+		t.Cleanup(let)
+		if got, _ := addedLater(r.n, "0s", "clock-scale", scaleAct(2)); nodetest.Within(t, got) != 200 {
+			t.Fatal("the add of no wait was refused")
+		}
+		nodetest.Within(t, at)
+		return r, b, let
+	}
+	t.Run("an advance answers once an entry it brought due has been made, though another goroutine fired", func(t *testing.T) {
+		r, b, let := held(t)
+		code, done := advancedLater(r.n, "2m")
+		if !waiting(t, done, "sync.(*Cond).Wait", "node.(*schedule).drain") {
+			t.Fatal("the advance answered while the entry it brought due was pending")
+		}
+		let()
+		if got := nodetest.Within(t, code); got != 200 {
+			t.Errorf("the advance = %d, want 200", got)
+		}
+		if e := slotOf(t, r.n, b); e.State != "fired" || !e.At.Equal(epoch.Add(time.Minute)) || scaleOf(t, r.n) != 3 {
+			t.Errorf("after the advance the entry it brought due is %+v and the scale %v, want fired at its instant, and 3",
+				e, scaleOf(t, r.n))
+		}
+	})
+	t.Run("a stop lets an advance that waits for an entry answer, the entry never made", func(t *testing.T) {
+		r, b, let := held(t)
+		_, done := advancedLater(r.n, "2m")
+		if !waiting(t, done, "sync.(*Cond).Wait", "node.(*schedule).drain") {
+			t.Fatal("the advance answered while the entry it brought due was pending")
+		}
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			r.n.sched.stop()
+		}()
+		if !waiting(t, stopped, "sync.(*Cond).Wait", "node.(*schedule).stop") {
+			t.Fatal("the schedule stopped while an entry was being made")
+		}
+		let()
+		nodetest.Within(t, stopped)
+		nodetest.Within(t, done)
+		if e := slotOf(t, r.n, b); e.State != "pending" || scaleOf(t, r.n) != 2 {
+			t.Errorf("after the stop the entry is %s and the scale %v, want pending and 2", e.State, scaleOf(t, r.n))
+		}
 	})
 }

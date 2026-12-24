@@ -87,6 +87,26 @@ func TestTakes(t *testing.T) {
 	}
 }
 
+func TestGiven(t *testing.T) {
+	g := compiled(t, map[string]string{"psu1.load": "2500", "psu1.total": "sum(psu1.load, 50)"})
+	at := func(text string) map[int]string { return map[int]string{0: text} }
+	for what, c := range map[string]struct {
+		held, given, offset map[int]string
+		load, total         string
+	}{
+		"given nothing":             {load: "2500", total: "2550"},
+		"given a value":             {given: at("3100.5"), load: "3100.5", total: "3151"},
+		"given one and held":        {given: at("3100.5"), held: at("7"), load: "7", total: "57"},
+		"given one and offset":      {given: at("3100.5"), offset: at("0.25"), load: "3100.75", total: "3151"},
+		"given one offset past all": {given: at("999999999"), offset: at("1")},
+	} {
+		got := g.Sample(1, 5, []bool{true, true}, dark, c.held, c.given, c.offset, make([]string, 2))
+		if got[0] != c.load || got[1] != c.total {
+			t.Errorf("%s: Sample = %q; want %q and its sum %q", what, got, c.load, c.total)
+		}
+	}
+}
+
 func TestOffset(t *testing.T) {
 	defs := map[string]string{"gpu1.temp": "noise(40, 2)", "gpu1.margin": "sum(gpu1.temp, -85)", "psu1.rating": "3000"}
 	offset := func(g *signal.Graph, held, by map[string]string) map[string]string {
@@ -102,7 +122,7 @@ func TestOffset(t *testing.T) {
 			}
 		}
 		out := map[string]string{}
-		for i, text := range g.Sample(1, 5, alive, dark, holds, offsets, make([]string, len(order))) {
+		for i, text := range g.Sample(1, 5, alive, dark, holds, nil, offsets, make([]string, len(order))) {
 			if text != "" {
 				out[order[i]] = text
 			}
@@ -163,14 +183,23 @@ func TestShifts(t *testing.T) {
 		{"a.none", nil, []string{"1"}},
 	} {
 		for _, s := range c.takes {
-			if !g.Shifts(c.id, s) {
+			if !g.Shifts(c.id, s, "") {
 				t.Errorf("Shifts(%s, %q) = false, want taken", c.id, s)
 			}
 		}
 		for _, s := range c.not {
-			if g.Shifts(c.id, s) {
+			if g.Shifts(c.id, s, "") {
 				t.Errorf("Shifts(%s, %q) = true, want refused", c.id, s)
 			}
+		}
+	}
+	// A signal given a value is read from it in place of its own, and so is offset from it.
+	for _, c := range []struct {
+		id, by, given string
+		ok            bool
+	}{{"a.big", "10", "1", true}, {"a.x", "1", "999999999", false}, {"a.x", "-1", "-999999999", false}} {
+		if g.Shifts(c.id, c.by, c.given) != c.ok {
+			t.Errorf("Shifts(%s, %q) given %s = %t, want %t", c.id, c.by, c.given, !c.ok, c.ok)
 		}
 	}
 }

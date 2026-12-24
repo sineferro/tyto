@@ -118,12 +118,17 @@ make race                                 # the tests under the race detector
 make scenarios                            # the test roost's scenarios, as above
 make scenarios HOST=vm                    # the journey scenarios, on hosts run as virtual machines (needs TYTO_TEST_QEMU)
 make journeys                             # the host journeys in a real QEMU, then make scenarios HOST=vm
+make scenarios EMULATE=bmc                # the scenarios that state nothing of the simulation, on BMCs run from an image
+make emulation                            # the live tests of a controller run from its own image, then EMULATE=bmc
 make gate GATES=testing/gates/tools.txt   # one gates file: its Go cases and the scenarios its case lines name
 make check                                # lint, spdx, test, race and scenarios: what to run before a merge
 ```
 
 `HOST=vm` and `make journeys` need `TYTO_TEST_QEMU` to name a QEMU program and boot a guest built from a pinned kernel;
 [host-vm.md](host-vm.md#test-against-it) says what they run.
+`EMULATE=bmc` and `make emulation` need `TYTO_TEST_QEMU_ARM` to name the project's QEMU build for Arm and
+`TYTO_TEST_BMC_IMAGE` a public firmware image (`make emulation` without `JOURNEY` also a second one, see `make help`);
+[emulate.md](emulate.md) says what that QEMU is.
 `make check` needs `python3` and, the first time, the network, for the clients its scenarios run. `make help` lists every
 target. Judge each by its exit code.
 

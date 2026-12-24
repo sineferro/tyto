@@ -59,12 +59,16 @@ func serve(ctx context.Context, rs *admission.Resolved, at time.Time, level func
 	return serveOn(ctx, rs, clock.NewDriven(at), level, nil)
 }
 
-// serveOn is serve on clk, with the host of its computer run by host where that is not nil.
+// serveOn is serve on clk, with the node's settings changed by with where that is not nil.
 func serveOn(ctx context.Context, rs *admission.Resolved, clk clock.Clock, level func(string) (*admission.Resolved, error),
-	host *node.HostVM) (*served, error) {
-	n, err := newNode(rs, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
+	with func(*node.Config)) (*served, error) {
+	cfg := node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
 		IPMIAddr: testkit.Loopback(), AdminToken: adminToken, Seed: []byte("roostrun"), Accounts: []controller.Account{{
-			UserName: adminUser, Password: adminPass, RoleID: "Administrator"}}, Level: level, Host: host}, clk)
+			UserName: adminUser, Password: adminPass, RoleID: "Administrator"}}, Level: level}
+	if with != nil {
+		with(&cfg)
+	}
+	n, err := newNode(rs, cfg, clk)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +102,8 @@ type engine struct {
 	vmClk clock.Clock
 	rest  settler
 	vmDir *hosting
+	// shared says the node serving is one that later scenarios use, which close leaves up.
+	shared bool
 }
 
 var _ scenario.Bench = (*engine)(nil)
@@ -123,7 +129,7 @@ func (e *engine) close() {
 	if e.lan != nil {
 		e.lan.close()
 	}
-	if e.cur != nil {
+	if e.cur != nil && !e.shared {
 		e.cur.close()
 	}
 	if e.vmDir != nil {
@@ -150,7 +156,7 @@ func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admi
 	if w.vm == nil {
 		e.cur, err = serve(ctx, rs, epoch, w.levelTo(m))
 	} else if e.vmDir, err = w.vm.host(); err == nil {
-		e.cur, err = serveOn(ctx, rs, clock.Real(), w.levelTo(m), e.vmDir.host)
+		e.cur, err = serveOn(ctx, rs, clock.Real(), w.levelTo(m), func(c *node.Config) { c.Host = e.vmDir.host })
 	}
 	switch {
 	case errors.Is(err, node.ErrNoHost):
@@ -174,6 +180,11 @@ func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admi
 		res.Status, res.Why = Fail, whySchedule
 		return res, nil
 	}
+	return e.run(ctx, s, res)
+}
+
+// run runs s on the node serving now, and gives its result.
+func (e *engine) run(ctx context.Context, s *roost.Scenario, res Result) (Result, error) {
 	rep, err := scenario.Run(ctx, s, e.target())
 	res.Captures = e.cur.n.Served()
 	switch {
@@ -192,13 +203,16 @@ func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admi
 // target is where a scenario runs now: the machine's node as it serves at this moment.
 func (e *engine) target() scenario.Target {
 	addr := e.cur.n.RedfishAddr().String()
-	t := scenario.Target{Client: e.web, Redfish: "https://" + addr, Roles: e.m.roles, Machine: e.m.name, Bench: e,
+	t := scenario.Target{Client: e.web, Redfish: "https://" + addr, Roles: e.roles(), Machine: e.m.name, Bench: e,
 		Admin: scenario.Login{User: adminUser, Password: adminPass}, Golden: e.w.r.Golden}
+	if e.w.emu != nil {
+		t.Admin = scenario.Login{User: e.w.emu.User, Password: e.w.emu.Password}
+	}
 	if len(e.tools)+len(e.own) > 0 {
 		t.Clients, t.Tools, t.ClientAddr = e.tools, e.own, addr
 	}
 	if at := e.cur.n.IPMIAddr(); at != nil {
-		e.lan = &console{at: at, clk: clock.Real()}
+		e.lan = &console{at: at, clk: clock.Real(), fenced: e.w.emu == nil}
 		t.IPMI = e.lan
 	}
 	return t
@@ -256,7 +270,8 @@ func (e *engine) advance(ctx context.Context, body []byte, poll bool) (int, stri
 	if err != nil || by <= 0 {
 		return http.StatusBadRequest, "", nil
 	}
-	if poll {
+	// A node with no settler runs a firmware, which follows the machine with delays of its own.
+	if poll && e.rest != nil {
 		err = waitSettled(ctx, e.vmClk, e.rest, by)
 	} else {
 		err = waitOut(ctx, e.vmClk, by)

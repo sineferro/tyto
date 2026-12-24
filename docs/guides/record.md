@@ -55,8 +55,8 @@ held to the size every tool that reads a trace whole can take ([bounds.md](../bo
 run says so once in its log, and keeps no more lines, though it goes on relaying.
 
 The relay counts refused logins and stops forwarding credentials after a fixed number (exit 11). Exit 10 means a
-record was lost, so the trace is incomplete, and 13 that the drain cut a request in flight; the rest are in
-[exit-codes.md](../reference/exit-codes.md).
+record was lost, or a connection was turned away at the relay's cap, so the trace is incomplete, and 13 that the
+drain cut a request in flight; the rest are in [exit-codes.md](../reference/exit-codes.md).
 
 `--debug` writes a debug log into the output directory. `path-rules`, a key of the `--config` file, names a YAML list
 of patterns, each templating a path segment in the trace beside the default ones.
@@ -88,11 +88,15 @@ echo $?
 `record sanitize` takes the optional sanitizer key of [capture.md](capture.md#before-you-start), and writes a new
 trace at `--trace-out` and its report beside it. `--metrics` with `--metrics-out` sanitizes an exporter's `/metrics`
 file the same way, in the same run, with the same mapping. `--rules`, `--report`, `--emit-map`, `--map-in` and the keys
-of the `--config` file are those of `tyto capture sanitize`, but for `drop-etags`.
+of the `--config` file are those of `tyto capture sanitize`, but for `drop-etags`. Inside a git work tree each output
+must be git-ignored, as a capture's output must, or the run is refused; a metrics output is
+a file, so a pattern for directories alone, such as `metrics/`, does not count for it.
 
 The sanitized trace keeps its marker. When its scan finds nothing, `record sanitize` stamps it, and a clean
-`record verify` of the stamped trace then removes the marker. `record verify` exits 0 when clean and 1 on a finding,
-which it names by file and place on standard error, never by value:
+`record verify` of the stamped trace then removes the marker. A metrics output is one file, so its marker stands
+beside it, as `<metrics-out>.UNSANITIZED`, and `record sanitize` removes it only when the run finds nothing: a run that
+exits 1 leaves the metrics output marked, raw until its findings are dealt with. `record verify` exits 0 when clean
+and 1 on a finding, which it names by file and place on standard error, never by value:
 
 ```
 tyto record verify: hex finding in "trace.jsonl" at "/3/respHeaderList/5/1"
@@ -130,5 +134,8 @@ That call logs:
 {"verbs":["sdr","list"],"options":["-I","-H","-U","-E"]}
 ```
 
+The words are logged up to the first that is not one of ipmitool's own: a vendor's OEM sub-command logs `"verbs":[]`.
+
 `--ipmitool PATH` names the program to run; the default is `ipmitool` on the path. The log is created mode 0600 and
-must stay a private regular file. Exit 2 means `ipmitool` was not run.
+must stay a private regular file. Exit 2 means `ipmitool` was not run. Unlike the other commands, `record ipmi` refuses
+no `TYTO_` variable: it passes the environment to `ipmitool` as it is.

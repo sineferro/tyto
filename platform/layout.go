@@ -15,7 +15,7 @@ import (
 var layout = [][]string{
 	{"topology.yaml"}, {"hardware.yaml"}, {"divergences.yaml"}, {"states.yaml"}, {"firmware-steps.yaml"},
 	{"images.yaml"}, {"bundles", "*.yaml"},
-	{"controllers", "*", "*.yaml"},
+	{"controllers", "*", "*.yaml"}, {"emulation", "*.yaml"},
 }
 
 // errEntries is a listing that takes the walk past maxEntries.
@@ -27,8 +27,11 @@ func (r *reader) stray(controllers map[string]Controller) error {
 	left := maxEntries
 	return fs.WalkDir(capped{r.fsys, &left}, ".", func(name string, d fs.DirEntry, err error) error {
 		path, listed := strings.Split(name, "/"), true
-		if len(path) == 2 && path[0] == "controllers" {
+		switch {
+		case len(path) == 2 && path[0] == "controllers":
 			_, listed = controllers[path[1]]
+		case len(path) == 2 && path[0] == "emulation":
+			_, listed = controllers[strings.TrimSuffix(path[1], ".yaml")]
 		}
 		switch {
 		case errors.Is(err, errEntries):

@@ -231,8 +231,10 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 		m.pause(tx, a.Target)
 	case held:
 		m.pause(tx, a.Target)
-	case !held && !stepping:
+	case !held && !stepping && h.Post[i].For > 0:
 		tx.sched = append(tx.sched, pending{Due: now.Add(h.Post[i].For), Target: a.Target, Event: evProgress})
+	case !held && !stepping:
+		m.enter(tx, now, a.Target, i+1)
 	}
 }
 
@@ -350,10 +352,11 @@ func (tx *txn) asked(computer string) bool {
 	})
 }
 
-// booting says whether a computer's POST has not reached boot complete, so that no OS is up.
+// booting says whether a computer's POST has not reached boot complete, or its host waits for its BIOS, so that no OS is up.
 func (m *Core) booting(tx *txn, computer string) bool {
 	h := m.hosts[computer]
-	return len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
+	_, held := tx.holding(computer)
+	return held || len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
 }
 
 // osText is a response as the machine holds it: its name, and a delaying one's time after it.

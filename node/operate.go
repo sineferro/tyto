@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -26,6 +27,59 @@ var (
 	errCall       = operator.Invalid("call-not-taken", errors.New("node: a controller that does not take the call"))
 	errUnstated   = operator.Invalid("unstated-apply", errors.New("node: a failed apply the controller's set does not state"))
 )
+
+// ErrPower is a power act the machine did not take, or a node whose BMC powers no computer.
+var ErrPower = errors.New("node: the machine did not take the power act")
+
+// Powered says whether the computer the node's BMC powers is on, or has a transition pending; false for a node with none.
+func (n *Node) Powered() bool {
+	mo := n.modelNow()
+	return mo != nil && mo.computer != "" && mo.m.Powered(mo.computer)
+}
+
+// computerPower is the power of each computer of the node's machine, by name, for the operator: what the machine shows, as
+// its state read does, which a machine a level move has stopped still shows.
+func (n *Node) computerPower() []operator.ComputerPower {
+	mo := n.modelNow()
+	in := mo.m.View()
+	var rows []operator.ComputerPower
+	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
+		v, _ := in.Value(machine.Region(c, machine.PowerRegion))
+		rows = append(rows, operator.ComputerPower{Computer: c, Power: v.Text})
+	}
+	return rows
+}
+
+// Power turns the computer the node's BMC powers on or off through its machine, as an operator's act does: the firmware of
+// an emulated BMC sees it only as the machine's lines show it.
+func (n *Node) Power(on bool) error {
+	mo := n.modelNow()
+	if mo == nil || mo.computer == "" {
+		return ErrPower
+	}
+	op := machine.Off
+	if on {
+		op = machine.On
+	}
+	if n.act(machine.Power{Computer: mo.computer, Op: op}).Outcome != machine.Applied {
+		return ErrPower
+	}
+	return nil
+}
+
+// HoldsPower says whether the firmware of an emulated BMC holds its power line, as it does until a forced off is done; false
+// for any other node, for a level line (asserted for as long as the computer is to be on), and where the emulator does not say.
+func (n *Node) HoldsPower() bool {
+	e, ok := n.bmc.(*emulatedBMC)
+	if !ok {
+		return false
+	}
+	if l, ok := e.lines["power-out"]; !ok || l.Mode == platform.LineLevel {
+		return false
+	}
+	on, err := e.c.LineLevel("power-out")
+	return err == nil && on
+}
 
 // notHeld is err, of a clear that fails only where the node holds nothing under the id or the target it was given, as the
 // operator answers it.
@@ -72,25 +126,13 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 		return n.replace(c, rp.Component)
 	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
-		return n.model.m.Do(c)
+		r := n.model.m.Do(c)
+		if e, ok := n.bmc.(*emulatedBMC); ok {
+			e.pressed(a)
+		}
+		return r
 	}
-	off := n.acOff()
-	release := n.holdControllers()
-	crashPoint(n.index, "hold")
-	if n.model.cutsAC(a) {
-		n.current().LosePower()
-	}
-	r := n.model.m.Do(c)
-	crashPoint(n.index, "act")
-	// A cycle of a machine that had AC returns it in the same instant, so AC reads the same after but the controllers
-	// lost their power.
-	cycledOn := cycles && r.Outcome == machine.Applied && !off
-	by := ""
-	if n.acOff() != off || cycledOn {
-		by = controller.ByAC
-	}
-	release(by)
-	return r
+	return n.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
 }
 
 // replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
@@ -143,19 +185,22 @@ func (mo *model) acOff() bool {
 	return v.Text == machine.ACOff
 }
 
-// holdControllers holds each controller of the life down, but a relayed one down after a panic, and gives what
-// releases them, booting them where by names the act that the reboot is by. A relayed controller that panics while held
-// stays down, its reports halted, until the operator resets it.
-func (n *Node) holdControllers() func(by string) {
+// holdControllers holds each controller of the life down, the BMC only where bmc is set, but a relayed one down after a
+// panic, and gives what releases them, booting them where by names the act that the reboot is by. A relayed controller
+// that panics while held stays down, its reports halted, until the operator resets it.
+func (n *Node) holdControllers(bmc bool) func(by string) {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
-	return l.hold()
+	return l.hold(bmc)
 }
 
-func (l *life) hold() func(by string) {
+func (l *life) hold(bmc bool) func(by string) {
 	var releases []func(string)
 	for id, sim := range l.controllers() {
+		if !bmc && id == string(answerer.BMC) {
+			continue
+		}
 		r, relayed := l.relays[answerer.ID(id)]
 		if relayed {
 			if _, down := r.current(); down {
@@ -204,6 +249,12 @@ func (n *Node) call(id string, c operator.Call) error {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
+	if e := n.hmc; e != nil && id == string(e.id) {
+		if c != operator.CallReset && c != operator.CallFactoryDefault {
+			return errHMCEmulated
+		}
+		return e.reset(c == operator.CallFactoryDefault)
+	}
 	sim, ok := l.controllers()[id]
 	switch {
 	case !ok:
@@ -224,6 +275,9 @@ func (n *Node) call(id string, c operator.Call) error {
 		if _, down := r.current(); down {
 			return r.revive(l.ctx)
 		}
+	}
+	if id == string(answerer.BMC) {
+		return n.bmc.reset(c != operator.CallReset)
 	}
 	if c == operator.CallReset {
 		sim.Reset()
@@ -262,8 +316,11 @@ func (n *Node) appendLog(id, log, entry string) error {
 	l := n.life
 	n.mu.Unlock()
 	sim, ok := l.controllers()[id]
-	if !ok {
+	switch {
+	case !ok:
 		return errController
+	case n.hmc != nil && id == string(n.hmc.id):
+		return errHMCEmulated
 	}
 	err := sim.AppendLog(log, entry)
 	switch {
@@ -604,7 +661,12 @@ func (n *Node) restoreIn(l *life, b []byte) error {
 		return err
 	}
 	crashPoint(n.index, "restoring")
-	dark, err = n.model.install(n.index, l, b, bounded(l, dark), false)
+	install := func() (map[string]darkState, error) { return n.model.install(n.index, l, b, bounded(l, dark), false) }
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		dark, err = e.restore(n.model, install)
+	} else {
+		dark, err = install()
+	}
 	if err != nil {
 		return err
 	}
@@ -661,7 +723,7 @@ func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds,
 		cs[id].Commit(st.prepared[i])
 	}
 	if !off && mo.acOff() {
-		l.hold()(controller.ByAC)
+		l.hold(true)(controller.ByAC)
 	}
 	return st.dark, nil
 }

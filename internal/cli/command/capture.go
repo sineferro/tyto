@@ -62,7 +62,9 @@ The output is written marked, scanned where it is written, and loses its marker 
 With --out it is written there. Without it a roost is needed, from --roost or TYTO_ROOST: the output is staged as
 <input name>.sanitized under the roost's captures/raw/, and a clean one is moved with its report to the roost's
 captures/sanitized/<input name>/, while one with findings stays staged, marked, and the run says where. --roost is
-ignored when --out is given.
+ignored when --out is given. A --metrics-out output is marked by the file beside it named for it with .UNSANITIZED
+added, which comes off with the output's marker. Inside a git work tree --out, --trace-out and --metrics-out must
+be paths git ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
 name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: %s.`

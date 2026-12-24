@@ -62,7 +62,7 @@ fixed (see `tyto capture --help`).
   earlier run killed after the root's line is never deleted: it stays on the BMC until the BMC ends it. A session
   collection, a Systems collection or a system past the bound is read as one that did not answer 200.
 - Bodies in all: 2 GiB (`capdir.MaxBodies`), the earlier runs' included when resumed. Past it, the stop is
-  `write-error`, exit 10.
+  `max-bodies`, exit 10, and the capture cannot be resumed.
 
 ### Links
 
@@ -90,7 +90,8 @@ fixed (see `tyto capture --help`).
 
 ### What the run writes
 
-- One line of `requests.jsonl`: 1 MiB (`capdir.MaxLine`). Past it, the stop is `write-error`, exit 10.
+- One line of `requests.jsonl`: 1 MiB (`capdir.MaxLine`). Past it, the stop is `max-line`, exit 10, and the capture
+  cannot be resumed.
 - `requests.jsonl` in all: 256 MiB (`capdir.MaxLines`). Past it, the stop is `max-log`, exit 10.
 - The journal: 64 KiB (`capdir.MaxJournal`).
   - It holds at most 4 undeleted sessions (`capdir.MaxSessions`), counting the rest in `sessionsDropped`.
@@ -134,6 +135,8 @@ The sanitizer then bounds its own work:
 - Coded bodies: each decoded to at most 64 MiB (`sanitize.maxDecoded`), 1 GiB in all per run (`sanitize.maxInput`).
   A body past either stays coded, unswept, and the report gives an `encoded` notice for it.
 - Residual findings: 1048576 (`sanitize.maxFindings`). Past it, exit 2: "the input holds too many residual findings".
+- Kept places of one collected original glued inside longer text: 64 (`sanitize.maxKeptOf`), each its own finding;
+  the 65th is one finding that counts the rest, and the places after it are not held.
 - A denylist or a waiver file: 1 MiB (`sanitize.MaxList`). Past it, exit 2: the file "cannot be read".
 - An identity map read with `--map-in`: 64 MiB (`sanitize.maxMap`).
 - An IPMI dump file: 16 MiB (`sanitize.maxIPMIFile`).
@@ -196,6 +199,13 @@ A flood over one surface takes nothing from the log of the other.
   it is stated by its areas 2040 in each of them and 255 in each of its records, with no area starting past byte 2040. These
   are the bounds of IPMI itself. Each read of a device whose texts are places reads each of their Redfish resources once: 22 texts
   in a body of 100 KB cost about 1.6 ms a read.
+- The delay of an emulation file's line, for each edge: 1 second (`platform.maxLineDelay`), within which a firmware's
+  watchdog for its power good waits for the board.
+- The drives of an emulation file's recipe: a flash at most 4 GiB (`platform.maxFlash`), an eMMC at most 64 GiB
+  (`platform.maxEMMC`), a piece's `from` and the default environment's `at` within an image of 64 GiB, and the flashes
+  at most 16 GiB in all (`platform.MaxWritten`). When the drives are built, not when the tree is read, the build is held
+  to the same 16 GiB, each flash in full and of an eMMC's pieces each block of 64 KiB that is not all zeros, at its
+  length, with drives already there not counted; past it the build is refused (`emulated.ErrWriteBound`) and leaves none.
 
 A family's pattern, as the `version` of its `ipmi`, is at most 1 KiB (`profile.maxPattern`). Its OEM commands are at most 128
 rows (`profile.maxOEMRows`), each of which may tell of 255 bytes of a request (`profile.maxOEMData`) and answer 247
@@ -252,6 +262,12 @@ package):
   (`author.maxTotalBytes`), the platform reader's own bounds; a machine file within the machine bounds above. Past any
   of these it writes nothing and exits 4. It derives at most 1024 signals (`author.maxSignals`), leaving any further
   measures for you to bind.
+- A firmware image's version text, as an image, a firmware or a relay names it: 255 bytes (`author.imageBytes`, the
+  family's own bound on an image's name). A longer one is not read, as if no member gave a name.
+- A content type proposed as a form: its type, its subtype and its charset at most 64 characters each. A longer one
+  is left for you to write.
+- A key in a file they write: 1024 characters before its colon, YAML's bound on an implicit key. A longer one is
+  written as an explicit key (`? key` then `: value`), which YAML does not bound (`author.maxImplicit`).
 - Gaps lists at most 4096 gaps of one capture (`author.maxGaps`) and counts the rest as `more`.
 - Gaps `--propose` never proposes what would take a file past the bytes or nodes its loader reads it within (a tree
   file's above, a family file's 384 KiB and 64 Ki nodes), a tree past its 256 MiB and 16 Mi nodes, or the roost's
@@ -365,7 +381,8 @@ that waits for a request, and cuts one with a request in flight at its drain's e
   parts (`trace.MaxParts`), 8 interim answers (`trace.MaxInterim`).
 - A whole trace, for the tools that hold one whole: 1048576 lines and 4 GiB (`trace.RunLimits`).
 - A stamp's rule files: 64 (`trace.MaxRuleFiles`).
-- Client connections at once: 128 (`record.maxConns`). One past it is closed before its TLS handshake.
+- Client connections at once: 128 (`record.maxConns`). One past it is closed before its TLS handshake and counted lost
+  in a gap record, the run says so once in its log, and it exits 10.
 
 A run's trace is held to `trace.RunLimits`. A line's room in it is held once its place is taken, so the bodies of the
 answers after it cannot spend it. Once the trace is at its limits the run says so once in its log, and the lines after
@@ -417,6 +434,20 @@ A restore is whole or changes nothing.
   console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
   `solCharactersLost`. It takes no goroutine and no timer of its own.
 
+## Probing an image
+
+`tyto fw probe` holds what the emulator and the firmware make to these bounds:
+
+- The emulator's list of its trace events: 1 MiB (`emulated.maxEvents`), within 30 seconds (`probe.traceWait`). Without the
+  event for unanswered I2C starts in it, the report says that there is no list of addresses.
+- The trace of those starts: 16 MiB (`probe.traceBytes`) and 262144 lines (`probe.traceLines`) are read, and the report says
+  when there was more. 64 distinct addresses are kept (`probe.maxItems`). The emulator writes the trace in the run's own
+  directory, which is removed with the run. The probe looks at the trace's size every 100 ms (`probe.pinsEvery`), and
+  once it is past 16 MiB turns the event off over the monitor, so that the file stops growing; a monitor that refuses
+  stops the run.
+- The console: a line is read up to 1 KiB (`probe.maxLine`), and the bytes of a line past that are passed over unread.
+- The pins: every 100 ms (`probe.pinsEvery`), each read under the monitor's 10 s timeout.
+
 ## A host's virtual machine
 
 Where `serve --vm` runs a computer's host, the program's monitor and console are held to these bounds:
@@ -443,6 +474,21 @@ Where `serve --vm` runs a computer's host, an image that a client inserts is fet
 - Images held at once: 4 (`vm.MaxMedia`). A slot past them waits for a port to free.
 - A boot that asks for an image on its way waits a minute of the node's clock for it (`vm.defaultLimits`).
 - An eject waits 5 seconds for the guest to let the device go (`vm.defaultLimits`).
+
+## Scenario runs
+
+A scenario is trusted roost data: these bounds keep a broken service or a mistake in a scenario from holding a run.
+
+- Requests of one run, over Redfish and IPMI, each element of an `each` and each poll counted: 4096
+  (`scenario.maxRunRequests`).
+- Elements of one `each`: 256 (`scenario.maxEach`).
+- A saved value: 64 KiB (`scenario.maxSaved`); all saved values: 1 MiB (`scenario.maxSavedAll`).
+- A path after substitution: 2 KiB (`scenario.maxPathBytes`); a login, an argument or a bundle: 256 bytes
+  (`scenario.maxText`).
+- A body or operand as encoded: 64 KiB (`roost.maxEncoded`). Past it, the check fails as "bound exceeded".
+- The operator status read: 1 MiB (`scenario.maxStatus`).
+- A run: 15 min of the wall clock (`scenario.maxRunTime`).
+- A logout or an abandon at the end of a run: 1 s (`scenario.logoutTime`), after which it is given up.
 
 ## The operator API
 
@@ -500,9 +546,10 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - Events waiting for one destination: 16 (`controller.maxQueued`). Past it, that destination misses the event; no
   other waits on it.
 - A push: the captured service's `DeliveryRetryAttempts` tries after the first, at most 10, started its
-  `DeliveryRetryIntervalSeconds` apart, at most an hour; each waits the set's `timeout` of node time, at most 5 min, for
-  an answer, follows no redirect, and reads at most 4 KiB of it (`controller.maxPushAnswer`). The node stopping ends
-  it; a move to another level carries it, and what waits, to the controller at the new level.
+  `DeliveryRetryIntervalSeconds` apart, at most an hour; each waits the set's `timeout` of node time, at most 5 min, and
+  at most 5 min of the wall where the node's clock stands still, for an answer, follows no redirect, and reads at most
+  4 KiB of it (`controller.maxPushAnswer`). The node stopping ends it; a move to another level carries it, and what waits,
+  to the controller at the new level.
 - Streams at once: the set's `streams`, at most 16. Past it, 503. Events waiting for one stream's client: 16; a client
   that falls behind further is cut off. A controller reset, a restore, a move or the node stopping ends every stream.
 - A controller that is down (booting, without AC, or crashed) logs and sends nothing: what the machine does meanwhile

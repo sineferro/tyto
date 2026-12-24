@@ -7,6 +7,7 @@ machines:
   kept-target: {with: {spent: UefiBootNext}}
 require:
   - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/Oem/Synthetic/BootOrder"}, expect: {outcome: ok}}}
 steps:
   - session:
       login: admin

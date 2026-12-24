@@ -236,7 +236,8 @@ func placePaired(s *settings) (string, error) {
 	return repR, nil
 }
 
-// pairedPaths checks the paired outputs' paths: new, outside the inputs and each other.
+// pairedPaths checks the paired outputs' paths: new, outside the inputs and each other, and the metrics output one
+// git ignores.
 func pairedPaths(s *settings, others ...string) error {
 	if (s.trace == "") != (s.traceOut == "") || (s.metrics == "") != (s.metricsOut == "") {
 		return exit.Usagef("--trace and --trace-out, and --metrics and --metrics-out, are given together")
@@ -259,6 +260,12 @@ func pairedPaths(s *settings, others ...string) error {
 			return exit.Usagef("a paired output's directory cannot be written")
 		}
 		outs = append(outs, r)
+	}
+	// A trace output is a directory, which atrest.Open holds to being ignored as it makes it.
+	if s.metricsOut != "" {
+		if err := atrest.CheckIgnoredFile(outs[len(outs)-1]); err != nil {
+			return err
+		}
 	}
 	for _, i := range []string{s.trace, s.metrics} {
 		if i == "" {

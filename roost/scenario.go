@@ -5,6 +5,7 @@ package roost
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ var (
 	maxBodyJSON, maxPathText, maxPointer, maxSegments  = 64 << 10, 2 << 10, 1 << 10, 32
 	maxText, maxArgs, maxPlaceholders, maxPolls        = 256, 32, 16, 1024
 	maxOneOf, maxContains, maxNamedChecks              = 64, 64, 64
-	maxSchedule                                        = 256
+	maxSchedule, maxRetries                            = 256, 16
 )
 
 // maxCheckBytes is the most the named checks of a scenario may hold, as the text of their names, keys and values.
@@ -340,7 +341,8 @@ type OperatorExpect struct {
 
 // Wait polls a request, the operator's status, or a command over IPMI, until Expect holds, at most Polls times; after each
 // poll that fails it, the clock advances by Every, or on a node whose clock is real the engine waits, no longer than Every,
-// for the machine to come to rest.
+// for the machine to come to rest. Where the polls run out, the step before the wait is made again, and the polls begun
+// again, at most Retry times: as a client does with a controller that drops what it asked for while the machine moves.
 type Wait struct {
 	Request        *Request `yaml:"request"`
 	IPMI           *IPMI    `yaml:"ipmi"`
@@ -348,6 +350,7 @@ type Wait struct {
 	Expect         *Expect  `yaml:"expect"`
 	Polls          int      `yaml:"polls"`
 	Every          Duration `yaml:"every"`
+	Retry          int      `yaml:"retry"`
 }
 
 // BundleStep moves the machine to another bundle of its tree.
@@ -541,6 +544,9 @@ func readScenario(data []byte, shared *yamlread.Reader) (*Scenario, error) {
 	}
 	if err := yamlread.Header(doc, yamlread.APIVersion, "Scenario"); err != nil {
 		return nil, err
+	}
+	if err := yamlread.Numbers(reflect.TypeFor[Scenario](), doc, ""); err != nil {
+		return nil, bad(err.Error())
 	}
 	if err := checksFit(doc); err != nil {
 		return nil, err

@@ -383,20 +383,20 @@ func (x *exch) complete(respRec *recorder, respType, contentType string) {
 		if respRec != nil {
 			resp = respRec.body(respType)
 		}
-		switch {
-		case kept:
+		if kept {
 			if req != nil {
 				l.ReqBody = req
 			}
 			if resp != nil {
 				l.RespBody = resp
 			}
-			q.fill(place, l)
-		case place != nil:
-			reqRec.drop()
-			respRec.drop()
-			q.fill(place, l)
 		}
+		sides := sidecars(reqRec, respRec)
+		if place == nil {
+			drop(sides)
+			return
+		}
+		q.fill(place, l, sides...)
 	}
 	if !reqRec.pending() && !respRec.pending() {
 		finish()

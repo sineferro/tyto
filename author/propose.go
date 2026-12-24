@@ -65,10 +65,11 @@ type Proposals struct {
 }
 
 // Propose is the fragments that would close the gaps Find lists of the capture req names, or of every sanitized capture
-// of the roost when it names none. It writes nothing. Of the capture it prints resource paths, a broken body's query, a
-// gauge's reading, a page size, the version of the image its key cuts, a relay's level, collection type names, header
-// names and the unauthorised answer's member names, as the docs list them; every other text is a form or blank, so that
-// what the sanitizer missed has few ways through.
+// of the roost when it names none. It writes nothing. Of the capture it prints resource paths and the pointers of their
+// members, a broken body's query, a gauge's reading, a page size, the line, channel and version of the image its key
+// cuts, a relay's level, collection type names, header names and the values of those of a form tyto knows, the
+// unauthorised answer's member names, and the state names and unit label the capture is tagged with, as the docs list
+// them; every other text is a form or blank, so that what the sanitizer missed has few ways through.
 func Propose(req Request) ([]Proposals, error) {
 	rs := &reads{verified: map[string]bool{}, others: map[string]other{}}
 	defer func() {
@@ -115,13 +116,13 @@ var (
 	versionTok  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	systemModel = regexp.MustCompile(`^/redfish/v1/(Systems|Chassis)/[^/]+$`)
 	// unitFree is a segment of a resource path that may name a part the way every unit of a model does, such as 1,
-	// Self, BMC or System.Embedded.1: words, and an index of one digit, or a number of two. A host's name, such as
+	// BMC or System.Unit.1: words, and an index of one digit, or a number of two. A host's name, such as
 	// node-07, takes more digits; unitWord holds each word to what a unit's own id is not.
 	unitFree = regexp.MustCompile(`^([A-Za-z]+([._-][A-Za-z]+)*([._-]?[0-9])?|[0-9]{1,2})$`)
 	unitWord = regexp.MustCompile(`[A-Za-z]+`)
 	// headerForms are the headers whose values are forms, each by the shape its value must have to be proposed.
 	headerForms = map[string]*regexp.Regexp{
-		"content-type":           regexp.MustCompile(`^(?i)[a-z]+/[a-z0-9.+-]+(; ?charset=[a-z0-9-]+)?$`),
+		"content-type":           regexp.MustCompile(`^(?i)[a-z]{1,64}/[a-z0-9.+-]{1,64}(; ?charset=[a-z0-9-]{1,64})?$`),
 		"odata-version":          regexp.MustCompile(`^[0-9]\.[0-9]{1,2}$`),
 		"cache-control":          regexp.MustCompile(`^[a-z0-9=, -]{1,64}$`),
 		"pragma":                 regexp.MustCompile(`^no-cache$`),

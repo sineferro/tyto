@@ -63,6 +63,16 @@ func (bl *builder) reads() {
 				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
 		})
 	}
+	if b.Power != nil {
+		add(bl, get("machine/power"), 0, func(context.Context, *struct{}) (*reply[[]ComputerPower], error) {
+			rows := b.Power()
+			if rows == nil {
+				rows = []ComputerPower{}
+			}
+			return &reply[[]ComputerPower]{rows}, nil
+		})
+	}
+	bl.machineReads()
 	lists(bl, "requests", b.Requests)
 	lists(bl, "redfish-requests", b.RedfishLog)
 	lists(bl, "ipmi-requests", b.IPMILog)
@@ -85,7 +95,7 @@ func (bl *builder) reads() {
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/scale"}, maxActBytes,
 		func(_ context.Context, in *named[scaleBody]) (*reply[clockBody], error) {
 			f := in.Body.Scale
-			if !(f > 0) || math.IsInf(f, 0) {
+			if !(f >= 0) || math.IsInf(f, 0) {
 				return nil, ErrBody
 			}
 			if err := b.Clock.SetScale(f); err != nil {
@@ -95,13 +105,54 @@ func (bl *builder) reads() {
 		})
 }
 
+// machineReads serves what the node's machine holds and what its controllers show for the time.
+func (bl *builder) machineReads() {
+	b := bl.b
+	if b.Machine != nil {
+		add(bl, get("machine"), 0, func(context.Context, *struct{}) (*reply[MachineState], error) {
+			s := b.Machine()
+			if s.State == nil {
+				s.State = []MachineValue{}
+			}
+			return &reply[MachineState]{s}, nil
+		})
+	}
+	if b.Changes != nil {
+		op := get("machine/changes")
+		op.Metadata = map[string]any{"refusals": []int{http.StatusBadRequest}}
+		add(bl, op, 0, func(_ context.Context, in *struct {
+			After uint64 `query:"after"`
+		}) (*reply[MachineChanges], error) {
+			c := b.Changes(in.After)
+			if c.Changes == nil {
+				c.Changes = []MachineChange{}
+			}
+			return &reply[MachineChanges]{c}, nil
+		})
+	}
+	if b.Clocks != nil {
+		add(bl, get("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
+			rows := b.Clocks()
+			if rows == nil {
+				rows = []ControllerClock{}
+			}
+			return &reply[[]ControllerClock]{rows}, nil
+		})
+	}
+}
+
 // lists serves the rows that read gives at path, where the node has them.
-func lists[T any](bl *builder, path string, read func() []T) {
+func lists[T any](bl *builder, path string, read func() ([]T, error)) {
 	if read == nil {
 		return
 	}
-	add(bl, get(path), 0, func(context.Context, *struct{}) (*reply[[]T], error) {
-		rows := read()
+	op := get(path)
+	op.Metadata = map[string]any{"refusals": []int{http.StatusConflict}}
+	add(bl, op, 0, func(context.Context, *struct{}) (*reply[[]T], error) {
+		rows, err := read()
+		if err != nil {
+			return nil, err
+		}
 		if rows == nil {
 			rows = []T{}
 		}

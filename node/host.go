@@ -57,12 +57,20 @@ func (n *Node) openHost() error {
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: hostCards(n.tree, n.model.system(), n.index), Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc,
+		Options: options, Order: order, RTC: n.rtc, Redirects: n.redirects(), IPMI: n.hostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
 	n.vm, n.hostDisks = v, len(disks)
+	return nil
+}
+
+// redirects are the sockets of the USB ports that the node's emulated BMC exports, none for a simulated one.
+func (n *Node) redirects() []string {
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		return e.c.USBSockets()
+	}
 	return nil
 }
 
@@ -120,11 +128,14 @@ func (n *Node) rtc() (time.Time, time.Duration) {
 	return at, 0
 }
 
-// hostTime refuses, for a node with a VM, the act that scales or advances the node's clock, which the guest's RTC cannot
-// follow, and an entry of the schedule that would make the scale.
+// hostTime refuses, for a node with a VM or an emulated BMC, the act that scales or advances the node's clock, which the
+// guest's RTC and the firmware's own clock cannot follow, and an entry of the schedule that would make the scale.
 func (n *Node) hostTime() error {
-	if n.vm != nil {
+	switch {
+	case n.vm != nil:
 		return operator.Conflict("host-vm-clock", errHostTime)
+	case n.cfg.Emulate != nil || n.cfg.EmulateHMC != nil:
+		return operator.Conflict("bmc-emulator-clock", errBMCTime)
 	}
 	return nil
 }

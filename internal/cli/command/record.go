@@ -18,7 +18,10 @@ const recordSanitizeLong = `Make a recorded trace directory, an exporter /metric
 
 Each output is new, at --trace-out or --metrics-out, and is scanned where it is written. The report is written
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
-output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker.
+output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
+metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
+only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
+ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These
@@ -32,7 +35,10 @@ finish; a second signal cuts it at once, and a third ends the run without waitin
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file. These settings are keys of the
 file alone, with no flag: %s. These limits are fixed and no setting: %s. --insecure-upstream is a flag alone. No
-environment variable is read.`
+environment variable is read.
+
+Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
+TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.`
 
 const recordVerifyLong = `Scan a trace and every sidecar with the sanitizer's residual scan.
 
@@ -62,7 +68,7 @@ var (
 		{Kind: exit.Unreachable, Words: "the upstream was never reached"},
 		{Kind: exit.Policy, Words: "a request was refused as a relay"},
 		{Kind: exit.Internal, Words: "internal error"},
-		{Kind: 10, Words: "a record was lost"},
+		{Kind: 10, Words: "a record was lost, or a connection past the cap was closed unread"},
 		{Kind: 11, Words: "the auth-failure limit was reached"},
 		{Kind: 12, Words: "the upstream's certificate changed mid-run"},
 		{Kind: 13, Words: "the drain cut a request in flight"},
@@ -83,6 +89,7 @@ var (
 		{Kind: exit.OK, Words: "reported"},
 		{Kind: exit.Usage,
 			Words: "usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections"},
+		{Kind: exit.Internal, Words: "internal error: standard output could not be written"},
 	}
 	recordShimExits = []exit.Row{
 		{Kind: exit.Usage,
@@ -126,7 +133,7 @@ func recordCommand(environ []string) *cobra.Command {
 			}}.command(environ),
 		tool{use: "ipmi --log file [--ipmitool path] [--] <ipmitool arguments>",
 			short: "Log an ipmitool call's sub-command and option names, then run it", long: recordShimLong,
-			exits: recordShimExits, flags: record.ShimFlags,
+			exits: recordShimExits, flags: record.ShimFlags, passes: true,
 			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
 				return record.Shim(recordEnv(cmd), set, args)
 			}}.command(environ),

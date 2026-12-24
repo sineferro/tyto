@@ -114,7 +114,9 @@ type node struct {
 func Compile(defs map[string]string) (*Graph, error) {
 	g := &Graph{sigs: make(map[string]*sig, len(defs))}
 	regions := map[string]struct{}{}
-	for id, def := range defs {
+	// In order, so that of two refusals the same is given every run.
+	for _, id := range slices.Sorted(maps.Keys(defs)) {
+		def := defs[id]
 		if !name.MatchString(id) {
 			return nil, fmt.Errorf("%w: an id that is not a plain name", ErrDefinition)
 		}
@@ -250,17 +252,19 @@ func (n *node) reads(region string) bool {
 	return n.fn == "on" && n.ref == region || slices.ContainsFunc(n.args, func(a *node) bool { return a.reads(region) })
 }
 
-// Sample evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text, with
-// on saying which regions are on, and last the texts the signals last read, which a counter counts on from, or from
-// zero where it read nothing. live, held, offset, last and the texts it returns are by place in Order. A signal held
-// reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal not held,
-// and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in the
-// finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A
-// signal is left out, with no text, when it is not live, reads one left out, is a counter that last read what it cannot
-// hold, or would be written, rounded to its decimals, past the range a number can be written in, which only a held value,
-// or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values within that range
-// to overflow.
-func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, offset map[int]string,
+// Sample evaluates, in order, every signal live says may be sampled, at one tick of one seed, as decimal text, with on
+// saying which regions are on, and last the texts the signals last read, which a counter counts on from, or from zero
+// where it read nothing. live, held, given, offset, last and the texts it returns are by place in Order. A signal held
+// reads its held text, a number as Number reads one, and every signal reading it reads that value. A signal of a plain
+// number may be given another, which it reads in place of its own, written in the finer of their decimals. A signal not
+// held, and no counter, with an offset, a number as Shifts takes one, reads the model's value and the offset, written in
+// the finer of their decimals. One fixed in exponent form reads its text, or held, its held text. A counter that last
+// read what it cannot count from reads that text again, and a whole count past the range of a number is written as it
+// is; no signal can read either. A signal is left out, with no text, when it is not live, reads one left out or one no
+// signal can read, or would be written, rounded to its decimals, past the range a number can be written in, which only a
+// held or given value, or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of
+// values within that range to overflow.
+func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region string) bool, held, given, offset map[int]string,
 	last []string) []string {
 	vals := make([]int64, len(g.order))
 	out := make([]string, len(g.order))
@@ -313,6 +317,11 @@ func (g *Graph) Sample(seed uint64, tick int64, live []bool, on func(region stri
 			was, scale = max(n.val, 0), max(scale, n.scale)
 		}
 		v := s.expr.eval(evaluation{vals, seed, id, tick, on, was, scale})
+		if text, ok := given[i]; ok {
+			if n, err := literal(text); err == nil {
+				v, scale = n.val, max(scale, n.scale)
+			}
+		}
 		if text, ok := offset[i]; ok && !s.counter {
 			if n, err := literal(text); err == nil {
 				v, scale = v+n.val, max(scale, n.scale)
@@ -428,12 +437,23 @@ func (g *Graph) Takes(id, text string) bool {
 
 // Shifts says whether id can be offset by text: a number with no zero leading its whole digits and no sign on a zero, of
 // a signal that is no counter and not fixed in exponent form, that cannot drive the signal past the range a number can be
-// written in. Offsets on the signals it reads may still drive a reader past it.
-func (g *Graph) Shifts(id, text string) bool {
+// written in, from the value given it where given is not empty, as Sample reads it, and else from its own. Offsets on the
+// signals it reads may still drive a reader past it.
+func (g *Graph) Shifts(id, text, given string) bool {
 	s, ok := g.sigs[id]
 	n, err := literal(text)
-	return ok && !s.counter && s.fixed == "" && err == nil && !zeroLed(text) && (n.val != 0 || text[0] != '-') &&
-		g.bounds[id]+abs(n.val) <= maxValue
+	if !ok || s.counter || s.fixed != "" || err != nil || zeroLed(text) || n.val == 0 && text[0] == '-' {
+		return false
+	}
+	from := g.bounds[id]
+	if given != "" {
+		v, err := literal(given)
+		if err != nil {
+			return false
+		}
+		from = abs(v.val)
+	}
+	return from+abs(n.val) <= maxValue
 }
 
 // zeroLed says whether text's whole digits are led by a zero that is not their only one.

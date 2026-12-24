@@ -9,7 +9,7 @@ and its exit codes in [exit-codes.md](exit-codes.md).
 ## `tyto`
 
 ```text
-usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|scaffold|gaps|compare [flags], or tyto --version
+usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|scaffold|gaps|compare [flags], tyto fw probe [flags], or tyto --version
 
 Usage:
   tyto [flags]
@@ -18,6 +18,7 @@ Usage:
 Available Commands:
   capture     Record a BMC's Redfish service and sanitize the capture
   completion  Generate the autocompletion script for bash, zsh or fish
+  fw          Work with a controller's firmware image
   help        Help about any command
   record      Record a Redfish client's traffic to a BMC
   roost       Make, check or compare a roost
@@ -59,11 +60,11 @@ Exit codes:
   0   complete and sanitized clean; the session deleted
   1   complete, but the sanitized output has residual findings: it stays marked, see the report
   2   usage or configuration error; nothing sent
-  3   target unreachable before login, or its leaf certificate not the pinned one or not trusted
+  3   target unreachable, a login answered with no 2xx, 401 or 403, or its leaf certificate not pinned or not trusted
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
-  10  partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized
-  11  authentication failed
+  10  partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error
+  11  authentication failed: the login answered 401 or 403
   12  complete, but the logout failed: a session may be left on the BMC
   13  complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize
 
@@ -112,7 +113,9 @@ The output is written marked, scanned where it is written, and loses its marker 
 With --out it is written there. Without it a roost is needed, from --roost or TYTO_ROOST: the output is staged as
 <input name>.sanitized under the roost's captures/raw/, and a clean one is moved with its report to the roost's
 captures/sanitized/<input name>/, while one with findings stays staged, marked, and the run says where. --roost is
-ignored when --out is given.
+ignored when --out is given. A --metrics-out output is marked by the file beside it named for it with .UNSANITIZED
+added, which comes off with the output's marker. Inside a git work tree --out, --trace-out and --metrics-out must
+be paths git ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
 name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: denylist, waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
@@ -261,6 +264,83 @@ Flags:
   -h, --help[=true|false]   help for zsh
 ```
 
+## `tyto fw`
+
+```text
+Work with a controller's firmware image.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag or argument
+
+Usage:
+  tyto fw [flags]
+  tyto fw [command]
+
+Available Commands:
+  probe       Boot a firmware image and report what it wanted
+
+Flags:
+  -h, --help[=true|false]   help for fw
+
+Use "tyto fw [command] --help" for more information about a command.
+```
+
+## `tyto fw probe`
+
+```text
+Boot a controller's firmware image in an emulator, with no machine behind it, and report what it wanted.
+
+The image is run as a node runs an emulated controller: in the emulator's sandbox unless --no-sandbox, with no route
+out, its console drained and, where the emulation file names lines, every one at rest but standby-good, which is held
+asserted. It is watched until 60s after its service root first answers, or until --within; where the service answered,
+it runs on while its in-band interfaces are asked, and is then stopped. The report says how far the boot got (loader,
+kernel, init, login, redfish) and when, the furthest stage and the stage at the end, how long the console had then been
+silent (where it was silent for 60s or more at the loader's stage, that the boot stopped there or its kernel writes to
+another console), the restarts, the units that failed to start or were started again once started, the GPIO lines the
+console says were not found, the lines the image's own device trees name, by controller (a serial GPIO controller or an
+I2C expander is one tyto cannot wire), the inputs of the main GPIO controller the firmware watches for edges (a
+power-good line, where it is there), the pins of the main GPIO controller the firmware drove and how often each was seen
+to change (a pin that toggles is no power line), and the I2C addresses nothing answered, where the emulator traces them
+with its log backend, each with the kernel driver the console says took it: one of a fixed list of names, "another
+driver", or "no driver on the console" for one a program asked for, as a scan of the bus does. Of the console it quotes
+those names alone. Once the service answered, each KCS channel and the SSIF the emulation file names is then asked for
+the device id, each for at most 90s and within --within: a KCS channel waits up to a minute for the start of the answer,
+and the SSIF is sent the request again where the firmware gave none, as a host does. The report says per channel how it
+did. The stages, restarts, units and drivers it reports take in the time of the asks too.
+
+The report is printed, followed by an emulation file as far as the run tells; --out keeps both, as report.txt and
+emulation.yaml, with the console in console.log (its first 4 MiB). Where the emulator ended or did not start, its own
+last messages go to standard error and follow the report in report.txt. Nothing in --out is overwritten, and a run
+directory that an ended probe left in --out is removed. An interrupt stops the run, and the report is still printed. The
+run directory, under --out or else the temporary directory, holds a unix socket, so that path must be short. It holds the
+drives too, each flash written in full and the pieces of each eMMC drive copied with their zeros left as holes, so it takes
+the flashes' size in disk and what the pieces hold that is not zero. An image that boots from eMMC needs an emulation
+file that puts it on an eMMC drive, after a blank boot flash of the board's flash size. The run leaves out the parts of
+a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
+and the report lists each by kind and place; the printed file still holds them.
+
+Exit codes:
+  0   done: the image's service root answered
+  1   the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed
+  2   usage error: a bad flag or file, or a directory that cannot be used
+  5   internal error
+
+Usage:
+  tyto fw probe [flags]
+
+Flags:
+      --emulation FILE            an emulation file whose recipe lays the image out and wires the board; without it the image is whole at 0 of one flash of its size, with one network port
+      --emulator QEMU             the emulator program (default qemu-system-arm)
+  -h, --help[=true|false]         help for probe
+      --image FILE                the firmware image; required
+      --machine TYPE              the emulator's machine type for the image's board; required
+      --memory SIZE               the machine's memory, as 512MiB; the machine's own by default
+      --no-sandbox[=true|false]   run the emulator outside its sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp
+      --out DIR                   where the report, the emulation file and the console are left
+      --within duration           stop the firmware this long after its start, at most 30m (default 5m0s)
+```
+
 ## `tyto record`
 
 ```text
@@ -274,13 +354,16 @@ A flag can also be set under its name in the --config YAML file, and a flag beat
 file alone, with no flag: path-rules, ca. These limits are fixed and no setting: max-auth-failures, drain. --insecure-upstream is a flag alone. No
 environment variable is read.
 
+Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
+TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.
+
 Exit codes:
   0   stopped cleanly
   2   usage or configuration error; nothing sent
   3   the upstream was never reached
   4   a request was refused as a relay
   5   internal error
-  10  a record was lost
+  10  a record was lost, or a connection past the cap was closed unread
   11  the auth-failure limit was reached
   12  the upstream's certificate changed mid-run
   13  the drain cut a request in flight
@@ -339,7 +422,10 @@ Make a recorded trace directory, an exporter /metrics file, or both, safe to sha
 
 Each output is new, at --trace-out or --metrics-out, and is scanned where it is written. The report is written
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
-output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker.
+output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
+metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
+only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
+ignores, or the run is refused.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These
@@ -382,6 +468,7 @@ the report of a raw trace, one still marked, is raw too: keep it with the trace 
 Exit codes:
   0   reported
   2   usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections
+  5   internal error: standard output could not be written
 
 Usage:
   tyto record summarize <trace directory> [flags]
@@ -618,11 +705,12 @@ id does not hold, related to a manager or alone of the manager's version; else t
 such member, judged as one nothing shows is the BMC's. Its pattern is fitted to the names they give, and the key of each
 set that lists a capture of the family goes with it, of the version it cuts. A capture left out of what is read over the
 family is counted in a judgement.
-Printed as the capture holds them: resource paths, with a broken body's query (a role's path that may be a unit's own id
-is judged instead), a gauge's reading, a page size, a relayed controller's level, the version an image key cuts,
-collection type names, header names and the unauthorised answer's member names. Every other text is a form tyto knows,
-such as a registry's code or a type, or is left blank, and a number in an answer's body is 0. A capture read as a
-baseline gets a new family of its own name. A
+Printed as the capture holds them: resource paths and the pointers of their members, with a broken body's query (a role's
+path that may be a unit's own id is judged instead), a gauge's reading, a page size, a relayed controller's level, the
+line, channel and version an image key cuts, collection type names, header names and the values of those of a form tyto
+knows, the unauthorised answer's member names, and the state names and unit label the capture is tagged with.
+Every other text is a form tyto knows, such as a registry's code or a type, or is left blank, and a number in an answer's
+body is 0. A capture read as a baseline gets a new family of its own name. A
 relayed controller whose level the family's key does not cut from the name its member gives is proposed a pattern fitted
 to the names the family's captures give: the family's own with its version widened to any word, the dotted version in a
 word, the whole name, or a word of the name with a digit, a dotted one first, where it cuts every name to a level that
@@ -667,7 +755,7 @@ Exit codes:
   2   usage error: a bad flag, or a directory, capture, denylist or waivers file that is not
       there or cannot be used
   4   a capture or the roost is refused
-  5   internal error: the capture could not be verified
+  5   internal error: the capture could not be verified, or standard output could not be written
 
 Usage:
   tyto roost gaps [flags]
@@ -754,7 +842,7 @@ Exit codes:
   2   usage error: a bad flag, a directory, capture, denylist or waivers file that is not there
       or cannot be used, or a file that cannot be written
   4   the capture or the roost is refused, or a file to write is there already
-  5   internal error: the capture could not be verified
+  5   internal error: the capture could not be verified, or standard output could not be written
   13  a signal ended the run; nothing was written, unless it says what it wrote could not all be removed
 
 Usage:
@@ -794,7 +882,8 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
 and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, button-hold, ac-loss, ac-restore, ac-cycle, reseat, replace, firmware, hold and release), how a
+(POST /admin/v1/machine/button, button-hold, reset-button, nmi-button, ac-loss, ac-restore, ac-cycle, reseat, replace,
+firmware, hold and release), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
@@ -861,19 +950,21 @@ Usage:
   tyto serve [flags]
 
 Flags:
-      --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated
+      --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own
       --addr string               the Redfish listener's host:port (default ":8443")
       --admin-addr string         the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
       --bundle string             the bundle of the --platform tree the node runs; the tree's only one, by default
       --config string             YAML file of flag values
       --count count               the number of nodes to serve, from 1 to 64 (default 1)
       --deployment-id string      the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
+      --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
       --family string             the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]         help for serve
+      --image controller=FILE     the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
       --inventory string          the file to write each node's record to
-      --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it (default ":8623")
+      --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
       --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
-      --no-sandbox[=true|false]   run the --vm program outside its sandbox: for macOS, the BSDs and a program built without seccomp; only with --vm
+      --no-sandbox[=true|false]   run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate
       --platform string           the platform tree of --roost to model the capture on
       --replay string             the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
       --replay-writes string      what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
@@ -882,5 +973,5 @@ Flags:
       --scenario string           the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
       --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
-      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
 ```

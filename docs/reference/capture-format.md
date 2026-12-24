@@ -127,12 +127,14 @@ From the example run:
 | `max-requests` | 10 | The request cap was reached |
 | `max-runtime` | 10 | The runtime cap was reached |
 | `signal` | 10 | The run was interrupted |
-| `write-error` | 10 | The output could not be written, or the bodies would pass their total |
+| `write-error` | 10 | The output could not be written |
 | `max-links` | 10 | The crawl's links passed `maxLinks` or `maxLinkBytes` |
 | `max-log` | 10 | `requests.jsonl` reached 256 MiB (`capdir.MaxLines`) |
-| `unreachable` | 3 | The BMC could not be reached before the login |
+| `max-bodies` | 10 | The bodies would pass 2 GiB in total (`capdir.MaxBodies`) |
+| `max-line` | 10 | An answer's head would take its line past 1 MiB (`capdir.MaxLine`) |
+| `unreachable` | 3 | The BMC could not be reached before the login, or answered the login with neither a 2xx nor a refusal |
 | `pin` | 3 | The leaf certificate was refused: not the one pinned, or not trusted |
-| `auth` | 11 | The BMC refused the credentials |
+| `auth` | 11 | The BMC refused the credentials; a login is refused only by a 401 or a 403 |
 | `policy` | 4 | The safety guard refused a request |
 | `unhealthy` | 10 | Health checks failed in a row |
 | `unhealthy-time` | 10 | The BMC was unhealthy for too long in all |

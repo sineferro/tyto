@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sineferro/tyto/clock"
@@ -197,4 +198,28 @@ func TestPushStalledAnswer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// silent is a destination that takes a push and never answers it.
+type silent struct{}
+
+func (silent) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// A push to a destination that never answers ends on wall time, as a socket guard does, while the node clock stands still.
+func TestPushWallBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		snd := &sender{svc: &Events{EventService: platform.EventService{Timeout: time.Second}},
+			clk: clock.NewDriven(time.Unix(0, 0)), client: pushClient()}
+		snd.client.Transport = silent{}
+		start := time.Now()
+		if snd.post(t.Context(), "http://example.invalid/d", []byte(`{}`)) {
+			t.Error("a push never answered was taken")
+		}
+		if waited := time.Since(start); waited != pushWall {
+			t.Errorf("the push ended after %v of wall time, want %v", waited, pushWall)
+		}
+	})
 }

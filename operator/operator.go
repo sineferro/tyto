@@ -179,10 +179,10 @@ type Clock interface {
 // give the refusal its reason.
 type Backend struct {
 	Validity       func() Validity
-	Seed           string              // the seed every draw of the node derives from, in hex, which status reports
-	Requests       func() []Request    // the requests of every surface, in the order they came
-	RedfishLog     func() []Request    // those over Redfish
-	IPMILog        func() []IPMILogged // those over IPMI
+	Seed           string                       // the seed every draw of the node derives from, in hex, which status reports
+	Requests       func() ([]Request, error)    // the requests of every surface, in the order they came
+	RedfishLog     func() ([]Request, error)    // those over Redfish
+	IPMILog        func() ([]IPMILogged, error) // those over IPMI
 	Clock          Clock
 	SessionTimeout func(time.Duration) error        // overrides the unit's session idle timeout
 	Faults         FaultTable                       // the protocol faults of every surface
@@ -211,6 +211,14 @@ type Backend struct {
 	// buffer, valid only during the call.
 	Restore func([]byte) error
 
+	// Power is each computer of the node's machine, by name, and whether it has power.
+	Power func() []ComputerPower
+	// Machine is the state of the node's machine, and Changes what changed in it after an event, at most MaxChanges of them.
+	Machine func() MachineState
+	Changes func(after uint64) MachineChanges
+	// Clocks is the time on each controller's own clock, by name, but for one whose firmware keeps it.
+	Clocks func() []ControllerClock
+
 	// RestoreBytes is the most bytes a restore's body may hold. ReadGuard is how long any body may take to arrive.
 	// Both must be positive when the part that takes a body is held.
 	RestoreBytes int
@@ -220,6 +228,55 @@ type Backend struct {
 	RoostDigest, RoostRevision string
 	// Captures are the roost's sanitized captures the node has served, which status reports; nil for none.
 	Captures func() []Captured
+}
+
+// ComputerPower is one computer of the machine and its power, in the words of its power region: on, off, or a change under way.
+type ComputerPower struct {
+	Computer string `json:"computer"`
+	Power    string `json:"power"`
+}
+
+// MaxChanges is the most changes one read answers.
+const MaxChanges = 4096
+
+// MachineState is every key of the machine at an instant. Seq is the last event that it includes, from which its changes
+// are read on, and Life the count of the node's lives: events are numbered within one life.
+type MachineState struct {
+	Now   time.Time      `json:"now"`
+	Life  int            `json:"life"`
+	Seq   uint64         `json:"seq"`
+	State []MachineValue `json:"state"`
+}
+
+// MachineValue is one key and its value, or why it cannot be read.
+type MachineValue struct {
+	Key      string  `json:"key"`
+	Value    *string `json:"value,omitempty"`
+	Validity string  `json:"validity,omitempty"`
+}
+
+// MachineChanges is what changed after an event, in order. Seq is the event to read on from. Whole is false where events
+// between were dropped or never were, and the state is to be read again.
+type MachineChanges struct {
+	Now     time.Time       `json:"now"`
+	Life    int             `json:"life"`
+	Seq     uint64          `json:"seq"`
+	Whole   bool            `json:"whole"`
+	Changes []MachineChange `json:"changes"`
+}
+
+// MachineChange is a key's new value, or that the machine no longer holds it.
+type MachineChange struct {
+	Seq uint64    `json:"seq"`
+	At  time.Time `json:"at"`
+	MachineValue
+	Gone bool `json:"gone,omitempty"`
+}
+
+// ControllerClock is the time a controller shows.
+type ControllerClock struct {
+	Controller string    `json:"controller"`
+	Now        time.Time `json:"now"`
 }
 
 // Captured is one sanitized capture of the roost a node served: its name, and the digest of its content.

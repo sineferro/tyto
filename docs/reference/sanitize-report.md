@@ -114,8 +114,8 @@ follow. The stage that fills a member is in parentheses. Every member is always 
   on; `trace/...` or `metrics.prom` for a paired output.
 - `findings[].pointer`: the JSON pointer in the file. A segment that is neither an array index nor a member name of
   the shipped DMTF vocabulary shows as `<match>`. When several places would show alike, the last hidden segment takes
-  an ordinal: `<match>#2`.
-- `findings[].offset`: where the match starts in the value, in bytes.
+  an ordinal: `<match>#2`. In `metrics.prom` it is the line, from 1, as `/3`.
+- `findings[].offset`: where the match starts in the value, in bytes; in `metrics.prom`, in the line.
 - `findings[].matcher`: what found it. For a scan finding, a shape (such as `mac`, `ipv4`, `ipv6`, `uuid`, `hex`,
   `base64` or `email`), `denylist`, or `credential`. A `credential` finding is a value in a capture's body or a
   trace's answer that no rule classes, under a member name, past array indexes, that is no annotation or action
@@ -142,8 +142,21 @@ follow. The stage that fills a member is in parentheses. Every member is always 
   that gives, beside its place, the member's `name` as the output spells it and the value's `length`: a value
   under another name, or of another length, that comes to stand at the place is not waived. For a kept finding,
   `kept-<class>`. For a notice, a word such as `encoded`, `not-json`, `registry`, `schema`, `embedded` or `field`.
-- `findings[].kind`: `scan`, something still found; `kept`, an original the output must hold where it stands, such
-  as in a member name or a pointer; `notice`, a whole file or value the run left as it was.
+- `findings[].kind`: `scan`, something still found; `kept`, an original the output must hold where it stands, such as
+  in a member name or a pointer; `notice`, a whole file or value the run left as it was. A collected original glued
+  inside a longer token, a letter or digit right before or after it (a serial inside a longer name, a MAC's bare
+  digits inside a host label, a password written against other text), is left as it stands and is a `kept` finding,
+  matcher `kept-<class>`, at the string and the offset where it starts, the class as the sweep collected it
+  (`kept-serial`, `kept-mac`, `kept-secret` and so on). An identifier is reported where it is unlikely to stand there
+  by chance: one a credential could echo, or one of twelve hex digits or more. A secret is reported unless it is an
+  ordinary word, or shorter than 6 characters and of letters alone or of digits alone (`root`, `12`); `public`,
+  `123456` and `pa55` are reported. At each offset the longest is reported, and none inside another that is. An
+  address that a further hex digit continues is none. The same masking hides a glued original in `drops`,
+  `droppedETags` and `counts.types`. An original glued in a TLS subject or issuer is reported at `capture.json`
+  `/tls/subject` or `/tls/issuer`. Of one original, the first 64 places (`maxKeptOf`) are each a finding. The 65th is
+  one finding that counts the rest, its context `and more places of the same original, counted in this finding`; the
+  places after it are not listed. A waiver names a kept finding as any other: its `file`, `pointer`, `offset` and
+  `matcher` (`kept-<class>`), and a waiver of the counted finding waives every place it counts.
 - `findings[].sha256`: the SHA-256 of the place (file, pointer, offset, matcher and kind, joined by NUL bytes). It
   names the finding. It is never a hash of the value.
 - `findings[].context`: up to 32 bytes (`window`) on each side of the match. The match, and every identifier shape,

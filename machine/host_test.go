@@ -830,15 +830,10 @@ func TestHostSnapshot(t *testing.T) {
 			t.Run(name, func(t *testing.T) { restoreInto(t, data, machine.ErrSnapshot) })
 		}
 	})
-	t.Run("a graceful request is refused where the OS ignores it or the computer has none", func(t *testing.T) {
-		blob := asked(t)
-		for name, hosts := range map[string]map[string]machine.Host{"ignores": none(machine.OSIgnores), "no backend": nil} {
-			t.Run(name, func(t *testing.T) {
-				m := build(t, rigOpts{state: standby(), hosts: hosts})
-				if err := m.Restore(bytes.NewReader(blob)); !errors.Is(err, machine.ErrSnapshot) {
-					t.Errorf("Restore = %v, want ErrSnapshot", err)
-				}
-			})
+	t.Run("a graceful request is refused where the computer has no host", func(t *testing.T) {
+		m := build(t, rigOpts{state: standby()})
+		if err := m.Restore(bytes.NewReader(asked(t))); !errors.Is(err, machine.ErrSnapshot) {
+			t.Errorf("Restore = %v, want ErrSnapshot", err)
 		}
 		t.Run("a POST step where the computer has no POST", func(t *testing.T) {
 			m := build(t, rigOpts{state: standby(), hosts: map[string]machine.Host{"host": {OS: machine.OSHonours}}})
@@ -866,7 +861,7 @@ func TestHostSnapshot(t *testing.T) {
 	})
 }
 
-// A command's maps are the machine's own once given: the caller changing them, or a reader changing what Events
+// A command's maps and slices are the machine's own once given: the caller changing them, or a reader changing what Events
 // returned, changes no history.
 func TestCommandsOwned(t *testing.T) {
 	m := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
@@ -881,6 +876,20 @@ func TestCommandsOwned(t *testing.T) {
 	if got := allBatches(t, m)[0].Cause.Act.(machine.Stage).Settings["QuietBoot"]; got != "Disabled" {
 		t.Errorf("a reader's change reached the history: %q", got)
 	}
+	t.Run("a flash's images", func(t *testing.T) {
+		m, _ := flashRig(t, platform.FirmwareRule{})
+		c := flash(bmc, "gpu1", "2", 10*time.Second)
+		mustDo(t, m, c, machine.Applied)
+		c.Act.(machine.Flash).Images[0].Version = canary
+		first := func() string { return allBatches(t, m)[0].Cause.Act.(machine.Flash).Images[0].Version }
+		if got := first(); got != "2" {
+			t.Errorf("the caller's change reached the history: %q", got)
+		}
+		allBatches(t, m)[0].Cause.Act.(machine.Flash).Images[0].Version = canary
+		if got := first(); got != "2" {
+			t.Errorf("a reader's change reached the history: %q", got)
+		}
+	})
 }
 
 // The instant a computer's boot progress last changed is kept beside it, as its controller shows it.

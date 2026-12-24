@@ -261,19 +261,6 @@ func (w *Writer) Put(file string, data []byte) (Body, error) {
 	return Body{File: file, Len: n, SHA256: hex.EncodeToString(sum[:]), Stored: n}, nil
 }
 
-// Remove removes the sidecar named file, which no line names.
-func (w *Writer) Remove(file string) error {
-	if _, _, _, ok := sidecarName(file); !ok {
-		return bad("sidecar name")
-	}
-	w.state.Lock()
-	defer w.state.Unlock()
-	if w.closed {
-		return errClosed
-	}
-	return w.root.Remove(file)
-}
-
 // open says why nothing may be written now. w.mu is held.
 func (w *Writer) open() error {
 	w.state.Lock()

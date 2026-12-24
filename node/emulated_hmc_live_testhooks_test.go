@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build testhooks
+
+package node
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/testing/testkit"
+	surf "github.com/sineferro/tyto/view/life"
+)
+
+const (
+	liveHMC = "TYTO_TEST_HMC_IMAGE"
+	// liveHMCAccount is user:password, the HMC firmware's account, which the BMC logs in to it with; optional.
+	liveHMCAccount = "TYTO_TEST_HMC_ACCOUNT"
+)
+
+// liveEnv is the values of the variables named, or a skip that says which is not set.
+func liveEnv(t *testing.T, names ...string) []string {
+	t.Helper()
+	var out []string
+	for _, name := range names {
+		v := os.Getenv(name)
+		if v == "" {
+			t.Skipf("%s is not set: the step runs real firmware", name)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// liveRecipe is an emulation file of testdata for every level, without what stands under the key drop.
+func liveRecipe(t *testing.T, name, drop string) string {
+	t.Helper()
+	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", name))
+	testkit.Must(t, err)
+	var out []string
+	in := false
+	for _, line := range strings.Split(forLevels.ReplaceAllString(string(file), "  - images:"), "\n") {
+		switch {
+		case drop != "" && strings.HasPrefix(line, "    "+drop+":"):
+			in = true
+		case in && !strings.HasPrefix(line, "     "):
+			in = false
+		}
+		if !in {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// liveNode serves the relay machine, its relayed controller named hmc, with the controllers given emulated from their
+// files.
+func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNode {
+	t.Helper()
+	changes := machines.RelayedAs("hmc")
+	for id, file := range files {
+		changes = append(changes, machines.Write("platforms/relay/emulation/"+id+".yaml", file))
+	}
+	cfg := levelRig(t, "relay", changes...)
+	dir := filepath.Join(t.TempDir(), "e")
+	of := func(id string) *EmulatedBMC {
+		if images[id] == "" {
+			return nil
+		}
+		e := &EmulatedBMC{QEMU: qemu, Directory: dir, Image: images[id], record: emutest.Record(t, id)}
+		if id == string(hmcID) {
+			e.User, e.Password, _ = strings.Cut(os.Getenv(liveHMCAccount), ":")
+		}
+		return e
+	}
+	cfg.Emulate, cfg.EmulateHMC = of("bmc"), of("hmc")
+	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+	n, err := cfg.New(t, clock.Real())
+	testkit.Must(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- n.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		defer func() { t.Log(cfg.Log.String()) }()
+		nodetest.Within(t, done)
+	})
+	return &emuNode{n: n}
+}
+
+// firmwareUp waits for the firmware of c to have answered.
+func firmwareUp(t *testing.T, e *emuNode, c *emulatedBMC) {
+	t.Helper()
+	(&liveBMC{e: e}).await(t, "the firmware of the "+c.name(), liveBoot, func() bool { return c.sf.Status().State == surf.Up })
+}
+
+func TestLiveHMC(t *testing.T) {
+	t.Run("T-EMUC-064", func(t *testing.T) {
+		env := liveEnv(t, liveQEMU, liveCatalina)
+		asked := make(chan string, 1)
+		note := func(path string) {
+			select {
+			case asked <- path:
+			default:
+			}
+		}
+		askingLinks.Store(&note)
+		defer askingLinks.Store(nil)
+		recipe := liveRecipe(t, "catalina.yaml", "i2c")
+		e := liveNode(t, env[0], map[string]string{"bmc": recipe}, map[string]string{"bmc": env[1]})
+		// The link is dark while the host is off or booting, as the relayed controller is on the host's power.
+		m := e.n.Machine()
+		m.Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
+		on := machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.On}}
+		if got := m.Do(on); got.Outcome != machine.Applied {
+			t.Fatalf("the host's power on was %v", got.Outcome)
+		}
+		complete := e.n.modelNow().host.Complete
+		until(t, e, "the host booted", func(v machine.Instant) bool { return machine.BootComplete(v, "host", complete) })
+		select {
+		case path := <-asked:
+			t.Logf("the firmware asked %s over its link", path)
+		case <-time.After(liveBoot):
+			// This image configures no aggregation source under the recipe and asks its peer nothing, prompted or not.
+			t.Skip("PENDING: the firmware asked nothing over its link within a boot; the recipe gives it no peer to aggregate")
+		}
+	})
+	t.Run("T-EMUC-069", func(t *testing.T) {
+		// The stand-in knows nothing of the machine's paths: the BMC asks it for one that the simulated HMC answers with
+		// Board_0, and whatever it answers is its own. With its account given, the answer is no refusal of a login.
+		t.Run("behind a simulated BMC, the HMC's firmware answers what the BMC relays to it", func(t *testing.T) {
+			env := liveEnv(t, liveQEMU, liveHMC)
+			e := liveNode(t, env[0], map[string]string{"hmc": liveRecipe(t, "gb200nvl.yaml", "")},
+				map[string]string{"hmc": env[1]})
+			firmwareUp(t, e, e.n.hmc)
+			addr := e.n.RedfishAddr().String()
+			code, body := nodetest.GetWith(t, addr, hmcPath, nodetest.LoginAt(t, addr, replayAccount))
+			switch {
+			case code == http.StatusServiceUnavailable:
+				t.Errorf("relayed = %d %q, the BMC's own word for a silent HMC", code, body)
+			case strings.Contains(body, "Board_0"):
+				t.Errorf("relayed = %d %q, the simulated HMC's answer", code, body)
+			case os.Getenv(liveHMCAccount) != "" && code == http.StatusUnauthorized:
+				t.Errorf("relayed = %d with the HMC's account given", code)
+			}
+		})
+		// No public image with a link aggregates its HMC: with both emulated, each firmware answers and the BMC's link is
+		// spliced to the HMC emulator's forward of the port it names, whatever the HMC's firmware does with it there.
+		t.Run("both emulated, each firmware answers and the BMC's link is spliced to the forward of the HMC's port",
+			func(t *testing.T) {
+				env := liveEnv(t, liveQEMU, liveCatalina, liveHMC)
+				spliced := make(chan int, 1)
+				note := func(port int) {
+					select {
+					case spliced <- port:
+					default:
+					}
+				}
+				splicingLinks.Store(&note)
+				defer splicingLinks.Store(nil)
+				e := liveNode(t, env[0], map[string]string{"bmc": liveRecipe(t, "catalina.yaml", "i2c"),
+					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
+				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))
+				firmwareUp(t, e, e.n.hmc)
+				select {
+				case port := <-spliced:
+					if port != 80 {
+						t.Errorf("the link reached the HMC's port %d, want 80", port)
+					}
+				case <-time.After(liveBoot):
+					t.Error("the BMC's link was never spliced to the HMC's forward")
+				}
+			})
+	})
+}

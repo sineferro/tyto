@@ -304,6 +304,7 @@ func checkRequest(r Request) error {
 // decode reads one value into v with encoding/json/v2, whose
 // Unmarshal refuses keys in another case, keys twice, unknown fields, trailing data and arrays of
 // another length, which v1 accepts. A null it would take as empty, so the scan refuses it first.
+// Its refusals give the offset alone: the library's words quote names, numbers and bytes of the data.
 func decode(data []byte, v any) error {
 	dec := jsontext.NewDecoder(bytes.NewReader(data))
 	for {
@@ -312,14 +313,17 @@ func decode(data []byte, v any) error {
 			break
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("not valid JSON after offset %d", dec.InputOffset())
 		}
 		if tok.Kind() == 'n' {
 			return errors.New("a null member")
 		}
 	}
 	if err := json.Unmarshal(data, v, json.RejectUnknownMembers(true)); err != nil {
-		return err
+		if e, ok := errors.AsType[*json.SemanticError](err); ok {
+			return fmt.Errorf("a value not of the format after offset %d", e.ByteOffset)
+		}
+		return errors.New("a value not of the format")
 	}
 	return present(data, reflect.TypeOf(v).Elem(), "")
 }

@@ -190,7 +190,7 @@ func firmwareOf(rules profile.CaptureRules, rs []generate.Resource) *firmware {
 		bodies[r.Path] = r.Body
 	}
 	at := rules.Roles[k.Role]
-	if text, ok := textAt(bodies[at], k.Pointer); ok && at != "" && k.Pointer != "" {
+	if text, ok := imageTextAt(bodies[at], k.Pointer); ok && at != "" && k.Pointer != "" {
 		return &firmware{at: at + "#" + k.Pointer, text: text}
 	}
 	return nil

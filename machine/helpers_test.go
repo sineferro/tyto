@@ -162,6 +162,8 @@ type rigOpts struct {
 	hosts   map[string]machine.Host
 	history int
 	seed    uint64
+
+	supplied []string
 }
 
 func build(t testing.TB, o rigOpts) *machine.Core {
@@ -179,7 +181,7 @@ func build(t testing.TB, o rigOpts) *machine.Core {
 		o.history = 1 << 16
 	}
 	m, err := machine.New(machine.Config{SKU: "rig", Hardware: o.hw, State: o.state, Clock: o.clk,
-		Seed: o.seed, Delays: o.delays, Hosts: o.hosts, History: o.history})
+		Seed: o.seed, Delays: o.delays, Hosts: o.hosts, History: o.history, Supplied: o.supplied})
 	if err != nil || m == nil {
 		t.Fatalf("New = %v, %v", m, err)
 	}
@@ -354,6 +356,16 @@ func (l *laggard) AfterFunc(d time.Duration, f func()) clock.Timer {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t := &lagged{l: l, due: l.now.Add(d), f: f}
+	l.armed = append(l.armed, t)
+	return t
+}
+
+func (l *laggard) NewTimerAt(time.Time) clock.Timer { return idle{} }
+
+func (l *laggard) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := &lagged{l: l, due: at, f: f}
 	l.armed = append(l.armed, t)
 	return t
 }

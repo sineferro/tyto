@@ -232,7 +232,14 @@ func lists(denylist, waiverFile string) (deny []string, waivers []Waiver, err er
 }
 
 func verify(env Env, flags map[string]string) (err error) {
+	// A panic says no more than that the run failed.
+	defer func() {
+		if recover() != nil {
+			err = refusal(exit.Internal, "internal error")
+		}
+	}()
 	in := flags["in"]
+	step("verify", in)
 	if in == "" {
 		return exit.Usagef("--in is required")
 	}
@@ -281,11 +288,6 @@ func verify(env Env, flags map[string]string) (err error) {
 	if !found {
 		fmt.Fprintf(env.Stderr, "%s: no report beside --in, so no rule file is held to its digest\n", captureVerify)
 	}
-	defer func() {
-		if recover() != nil {
-			err = refusal(exit.Internal, "internal error")
-		}
-	}()
 	res, err := verifyScan(frm, inR, lim, set, deny, waivers)
 	if errors.Is(err, errTooFindings) {
 		return exit.Usagef("the input holds too many residual findings")

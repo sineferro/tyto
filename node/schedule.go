@@ -24,10 +24,11 @@ var (
 	errNoEntry = errors.New("node: no such schedule entry")
 	errTooLate = operator.Invalid("too-late",
 		errors.New("node: a schedule entry due past the last instant the node clock reaches"))
+	errTooFar = operator.Invalid("too-late", errors.New("node: a schedule entry due further ahead than one may wait"))
 )
 
-// schedule is the operator's acts that a node holds ahead of time, each due a wait after it was added, on the node
-// clock. It belongs to the node, not to a life: a restart or a move to another level leaves it as it is, and a
+// schedule is the operator's acts that a node holds ahead of time, each due a wait after it was added or at an instant,
+// on the node clock. It belongs to the node, not to a life: a restart or a move to another level leaves it as it is, and a
 // snapshot neither holds it nor changes it.
 //
 // An entry makes its act through the node's own operator API, so it is validated, serialised and answered as the same
@@ -68,7 +69,21 @@ func newSchedule(n *Node) *schedule {
 // that what the operator asked for is done when the add answers; the schedule makes it as it makes any entry, one at a
 // time, so the add waits for an entry being made before it, as for its own act.
 func (s *schedule) Add(after time.Duration, act string, body []byte) (int, time.Time, error) {
-	e, err := s.add(after, act, body)
+	return s.add(func(time.Time) time.Duration { return after }, act, body)
+}
+
+// AddAt is Add for the wait until at, none where at has gone by: its entry is then due now.
+func (s *schedule) AddAt(at time.Time, act string, body []byte) (int, time.Time, error) {
+	if at.Sub(s.n.clk.Now()) > operator.MaxAfter {
+		return 0, time.Time{}, errTooFar
+	}
+	return s.add(func(now time.Time) time.Duration { return max(at.Sub(now), 0) }, act, body)
+}
+
+func (s *schedule) add(wait func(now time.Time) time.Duration, act string, body []byte) (int, time.Time, error) {
+	now := s.n.clk.Now()
+	after := wait(now)
+	e, err := s.hold(now, after, act, body)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
@@ -78,10 +93,10 @@ func (s *schedule) Add(after time.Duration, act string, body []byte) (int, time.
 	return e.ID, e.Due, nil
 }
 
-func (s *schedule) add(after time.Duration, act string, body []byte) (*entry, error) {
+func (s *schedule) hold(now time.Time, after time.Duration, act string, body []byte) (*entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	due := s.n.clk.Now().Add(after)
+	due := now.Add(after)
 	switch {
 	case act == "clock-scale" && s.n.hostTime() != nil:
 		return nil, s.n.hostTime()
@@ -94,7 +109,7 @@ func (s *schedule) add(after time.Duration, act string, body []byte) (*entry, er
 	}
 	s.next++
 	e := &entry{Entry: operator.Entry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due, State: operator.StatePending}}
-	e.timer = s.n.clk.AfterFunc(after, s.wake)
+	e.timer = s.n.clk.AfterFuncAt(due, s.wake)
 	s.rows = append(s.rows, e)
 	return e, nil
 }
@@ -225,6 +240,22 @@ func (s *schedule) fire() {
 	ended = true
 }
 
+// drain makes every entry that is due, and returns once each has answered: an entry that another goroutine's firing
+// takes is made on that goroutine's time, which drain waits for. An entry being made already as drain begins is not
+// waited for: what brought it due waits for it.
+func (s *schedule) drain() {
+	s.fire()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.n.clk.Now()
+	due := slices.DeleteFunc(slices.Clone(s.rows), func(e *entry) bool {
+		return e.State != operator.StatePending || e.running || e.Due.After(now)
+	})
+	for !s.stopped && slices.ContainsFunc(due, func(e *entry) bool { return e.State == operator.StatePending }) {
+		s.idle.Wait()
+	}
+}
+
 // done ends the firing. It requires s.mu held.
 func (s *schedule) done() {
 	s.firing = false
@@ -254,6 +285,15 @@ func (s *schedule) claim() *entry {
 }
 
 func (s *schedule) finish(e *entry, status int, reason string) {
+	// Logged before the failure is published, so that whoever reads it finds the line; and outside the lock, as the log
+	// may block.
+	if status/100 != 2 {
+		said := reason
+		if said != "" {
+			said = " " + said
+		}
+		s.n.log("schedule entry %d: the act %s answered %d%s", e.ID, e.Act, status, said)
+	}
 	s.mu.Lock()
 	e.running = false
 	at := e.at
@@ -262,16 +302,9 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 		e.State = operator.StateFailed
 		s.failed++
 	}
-	id, act, failed := e.ID, e.Act, e.State == operator.StateFailed
 	s.trim()
 	s.idle.Broadcast()
 	s.mu.Unlock()
-	if failed {
-		if reason != "" {
-			reason = " " + reason
-		}
-		s.n.log("schedule entry %d: the act %s answered %d%s", id, act, status, reason)
-	}
 	crashPoint(s.n.index, "scheduled")
 }
 

@@ -7,6 +7,8 @@
 package vmtest
 
 import (
+	"bytes"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -71,6 +73,27 @@ func (p *Program) Configure(path string, c Conf) {
 	}
 }
 
+// Died is the arguments of each start of the program at path that died as its Conf said, in order.
+func (p *Program) Died(path string) [][]string {
+	p.t.Helper()
+	b, err := os.ReadFile(path + ".died")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var out [][]string
+	for line := range bytes.Lines(b) {
+		var args []string
+		if err := json.Unmarshal(line, &args); err != nil {
+			p.t.Fatal(err)
+		}
+		out = append(out, args)
+	}
+	return out
+}
+
 func (p *Program) accept() {
 	for {
 		conn, err := p.ln.Accept()
@@ -87,8 +110,11 @@ func (p *Program) accept() {
 				_ = syscall.Kill(f.Stray, syscall.SIGKILL)
 			}
 		})
+		// Listed before it may go on, so that a node it greets has it listed; the test's lines wait behind the go.
+		f.wmu.Lock()
 		p.Procs <- f
-		f.Tell(map[string]any{"go": true})
+		f.write(map[string]any{"go": true})
+		f.wmu.Unlock()
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -173,19 +174,33 @@ func TestRefusedNode(t *testing.T) {
 				"the tree's bundles that serve IPMI differ in the ipmi.users of their family"},
 		} {
 			got := fmt.Errorf("context: %w", admission.Refuse(c.kind, errors.New(canary)))
-			err := refusedNode(got)
+			err := refusedNode(got, true)
 			if exit.Code(err) != int(c.exit) || err.Error() != c.words {
 				t.Errorf("%s: exit %d, words %q; want %d and %q", c.kind, exit.Code(err), err.Error(), c.exit, c.words)
 			}
 		}
 	})
 	t.Run("an error that is no refusal is left as it is, and ends the run as an internal error", func(t *testing.T) {
-		if err := refusedNode(errors.New(canary)); exit.Code(err) != 5 {
+		if err := refusedNode(errors.New(canary), true); exit.Code(err) != 5 {
 			t.Errorf("exit %d, want 5", exit.Code(err))
 		}
 	})
+	t.Run("an emulator that did not start is told of --no-sandbox where it ran sandboxed, and only then", func(t *testing.T) {
+		for _, sandboxed := range []bool{true, false} {
+			err := refusedNode(errors.Join(node.ErrEmulated, emulated.ErrStart), sandboxed)
+			if exit.Code(err) != 2 || strings.Contains(err.Error(), "--no-sandbox") != sandboxed {
+				t.Errorf("sandboxed %v: %v", sandboxed, err)
+			}
+		}
+	})
+	t.Run("an emulator that could not forward the IPMI service is told so", func(t *testing.T) {
+		err := refusedNode(errors.Join(node.ErrEmulated, emulated.ErrForward), true)
+		if exit.Code(err) != 2 || !strings.Contains(err.Error(), "could not forward the IPMI service") {
+			t.Errorf("the exit is %v (%d)", err, exit.Code(err))
+		}
+	})
 	t.Run("a node that cannot bind keeps its usage exits", func(t *testing.T) {
-		if err := refusedNode(node.ErrListen); exit.Code(err) != 2 || !strings.Contains(err.Error(), "--addr") {
+		if err := refusedNode(node.ErrListen, true); exit.Code(err) != 2 || !strings.Contains(err.Error(), "--addr") {
 			t.Errorf("the exit of a node that cannot listen is %v (%d), want a usage error naming --addr", err, exit.Code(err))
 		}
 	})

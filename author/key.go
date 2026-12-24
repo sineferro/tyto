@@ -95,14 +95,15 @@ const uncut = "the key's pattern does not cut the name the member gives: write o
 // memberKey names the text the member at path and pointer gives, as relay id answered it.
 func memberKey(id, path, pointer string) string { return id + " " + path + "#" + pointer }
 
-// memberText is the one text the member at path and pointer gives, where relay id answered it.
+// memberText is the one text the member at path and pointer gives, where relay id answered it and it is no longer than a
+// key's pattern cuts.
 func memberText(s *importer.Store, id, path, pointer string) (string, bool) {
 	r, ok := memberAt(s, path)
 	if !ok || r.Defect != "" || r.Controller != answerer.ID(id) {
 		return "", false
 	}
 	f, err := redfish.Fields(r.Body, pointer)
-	return f[pointer].Text, err == nil && f[pointer].Count == 1 && f[pointer].IsText
+	return f[pointer].Text, err == nil && f[pointer].Count == 1 && f[pointer].IsText && len(f[pointer].Text) <= imageBytes
 }
 
 // relayTexts are the texts a capture's relays give at the members a relay's level may be cut from, by memberKey: those

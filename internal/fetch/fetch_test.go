@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/testing/stepclock"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const failsafe = 30 * time.Second
@@ -524,4 +526,25 @@ func TestStalls(t *testing.T) {
 			t.Errorf("%d timers are left armed", n)
 		}
 	})
+}
+
+// A server that never answers has stalled at the idle bound, whatever the clock is advanced by while its timer is armed.
+func TestIdleArmedAsTheClockMoves(t *testing.T) {
+	const idle = 30 * time.Second
+	for _, during := range []time.Duration{idle, time.Second} {
+		clk := stepclock.New(epoch)
+		f := basic()
+		f.Clock, f.Idle, f.Total = clk, idle, 0
+		srv, _, _ := stalling(t, "")
+		clk.Next(during)
+		r := start(f, t.Context(), srv.URL, newWrites(), t)
+		if during < idle {
+			testkit.Must(t, clk.BlockUntil(1, failsafe))
+			clk.Advance(idle - during)
+		}
+		r.wait(t)
+		if !errors.Is(r.err, ErrStalled) {
+			t.Errorf("advanced by %v as it was armed: Get = %v, want ErrStalled", during, r.err)
+		}
+	}
 }

@@ -352,6 +352,12 @@ func TestIPMIAddress(t *testing.T) {
 		if ns, err := bound("127.0.0.1:65535"); !errors.Is(err, ErrPort) {
 			t.Errorf("a second port past the last: %d nodes, %v, want ErrPort", len(ns), err)
 		}
+		if pc, err := net.ListenPacket("udp", "127.0.0.1:65535"); err == nil { // else another holds it already
+			defer pc.Close()
+		}
+		if ns, err := bound("127.0.0.1:65535"); !errors.Is(err, ErrPort) {
+			t.Errorf("a second port past the last, the first held: %d nodes, %v, want ErrPort", len(ns), err)
+		}
 		for range 100 { // the port after a free one may be another's
 			pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 			testkit.Must(t, err)

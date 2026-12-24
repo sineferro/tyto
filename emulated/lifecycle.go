@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package emulated
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/machine/vm/qmp"
+)
+
+const (
+	pollEvery   = time.Second
+	tryBound    = 10 * time.Second // one request of the poll, on the controller's clock
+	consoleFile = "console.log"
+	httpsSocket = "https.sock"
+	// forwardTries is how many launches a start makes, each on a fresh UDP port, while the emulator says that it could not
+	// forward the one it was given.
+	forwardTries = 3
+	// refusedForward is what the emulator writes, and nothing else does, when the UDP forward's port cannot be bound.
+	refusedForward = "Could not set up host forwarding rule 'udp:"
+	// The emulator listens at the HTTPS forward's socket with a backlog of one, and refuses a dial that finds it full at once
+	// where a TCP listener's client would wait; such a dial is made again every backlogStep, backlogTries times at most.
+	backlogStep  = 5 * time.Millisecond
+	backlogTries = 400
+)
+
+type order int
+
+const (
+	start order = iota + 1
+	stop
+	reset
+	again   // the run that asked is started over
+	factory // the storage is built again
+)
+
+// run is one launch of the emulator. Its fields below the line belong to the controller's lock.
+type run struct {
+	proc     *qemu.Process
+	refused  *refusal
+	ring     *ring
+	drained  chan struct{} // closed once its console has been read to its end; nil where it is not read
+	client   *qmp.Client
+	reset    chan struct{} // sent to at each reset, for the run's keeper
+	rebooted chan struct{} // sent to at each reset too, for the run's poll
+	ctx      context.Context
+	cancel   context.CancelFunc
+	gs       sync.WaitGroup // its goroutines, which only the controller's loop adds to and waits for
+	number   uint64         // the number of the start that launched it
+
+	ours     bool // the controller ended it, or is about to, so its end is no loss
+	lost     bool
+	restarts int
+	noSSIF   bool   // the firmware refused to be read over SMBus; the holder of the in-band turn's
+	noSSIFIn uint64 // the resets seen before it was asked: another firmware may run after one more; the turn holder's too
+	over     bool   // it is a start over, after which a firmware that wipes its environment again boots as it is
+}
+
+// order queues o, and gives the number of starts ordered so far.
+func (c *Controller) order(o order) uint64 {
+	c.mu.Lock()
+	if !c.closed {
+		c.orders = append(c.orders, o)
+		if o == start || o == factory {
+			c.starts++
+		}
+	}
+	starts := c.starts
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return starts
+}
+
+// interrupt makes the run that is under way give up what waits on its monitor, so that an order to end it is not held up by
+// a command that has not been answered.
+func (c *Controller) interrupt() {
+	c.mu.Lock()
+	r := c.cur
+	if r != nil {
+		r.ours = true
+	}
+	c.mu.Unlock()
+	if r != nil {
+		r.cancel()
+	}
+	if r != nil && r.proc.Monitor != nil {
+		r.proc.Monitor.Close()
+	}
+}
+
+// loop carries out the orders, one at a time.
+func (c *Controller) loop() {
+	defer c.wg.Done()
+	defer c.end()
+	for {
+		select {
+		case <-c.wake:
+		case <-c.quit:
+			return
+		}
+		for {
+			c.mu.Lock()
+			if len(c.orders) == 0 {
+				c.mu.Unlock()
+				break
+			}
+			o := c.orders[0]
+			c.orders = c.orders[1:]
+			c.mu.Unlock()
+			select {
+			case <-c.quit:
+				return
+			default:
+			}
+			switch o {
+			case start:
+				c.launched++
+				c.launch(c.launched, 0, false, true)
+			case again:
+				c.restart()
+			case factory:
+				c.launched++
+				c.rebuild(c.launched)
+			case stop:
+				c.end()
+			case reset:
+				c.reset()
+			}
+		}
+	}
+}
+
+// reset asks the running process to reset. A failed ask is dropped: it means the monitor has broken, and the run's own
+// monitor goroutine tells that loss.
+func (c *Controller) reset() {
+	c.mu.Lock()
+	r := c.cur
+	c.mu.Unlock()
+	if r == nil || r.client == nil {
+		return
+	}
+	_ = r.client.Execute("system_reset")
+}
+
+// end ends the run that is under way, if there is one, as the controller's own doing.
+func (c *Controller) end() {
+	c.mu.Lock()
+	r := c.cur
+	c.cur = nil
+	if r != nil {
+		r.ours = true
+	}
+	c.mu.Unlock()
+	if r != nil {
+		r.finish()
+	}
+}
+
+// finish ends the process of r and what reads it, and returns once it is gone.
+func (r *run) finish() {
+	r.cancel()
+	if r.client != nil {
+		r.client.Close()
+	}
+	r.proc.Kill()
+	r.proc.HangUp()
+}
+
+// lose ends r and tells that it is lost, unless it was ours to end or has been told. The run is taken off the controller at
+// once, so that a start that comes while it is ended is not taken for one that runs; that start waits for it to end.
+func (c *Controller) lose(r *run) {
+	c.mu.Lock()
+	if r.ours || r.lost {
+		c.mu.Unlock()
+		return
+	}
+	r.lost = true
+	if c.cur == r {
+		c.cur = nil
+	}
+	c.mu.Unlock()
+	c.hookLosing()
+	r.cancel()
+	r.proc.Kill()
+	if r.drained != nil {
+		c.hookDraining()
+		<-r.drained // the console ends once the process has gone, with all it wrote taken
+		c.keepConsole(r)
+	}
+	r.finish()
+	c.tell(Word{Kind: Lost, Run: r.number})
+}
+
+// keepConsole writes the console's last text of r to the controller's directory and says so in the log. No start after
+// r's has begun by then: a start waits for every goroutine of the run before it.
+func (c *Controller) keepConsole(r *run) {
+	c.files.Lock()
+	defer c.files.Unlock()
+	path := filepath.Join(c.cfg.Directory, consoleFile)
+	if os.WriteFile(path, r.ring.text(), 0o600) != nil {
+		c.logLine("the console's last text could not be written to the controller's directory")
+		return
+	}
+	c.logLine("the console's last text is in " + path)
+}
+
+// freshConsole takes away the console's file of the start before.
+func (c *Controller) freshConsole() error {
+	c.files.Lock()
+	defer c.files.Unlock()
+	if err := os.Remove(filepath.Join(c.cfg.Directory, consoleFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// spawn starts the emulator on the controller's arguments and brings its monitor up. The run is the controller's current one
+// from the moment it exists; the caller ends it where an error comes back.
+func (c *Controller) spawn(console bool, number uint64) (*run, error) {
+	refused := &refusal{}
+	proc, children := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
+	proc.Cmd.Dir = c.cfg.Directory
+	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number,
+		reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		for _, f := range children {
+			f.Close()
+		}
+		proc.HangUp()
+		r.cancel()
+		return nil, ErrStart
+	}
+	if console {
+		c.cur, c.last = r, r
+	}
+	c.mu.Unlock()
+	c.goroutine(r, func() { proc.Run(children) })
+	<-proc.Started
+	if proc.Err != nil {
+		return r, ErrStart
+	}
+	if console {
+		r.drained = make(chan struct{})
+		c.goroutine(r, func() {
+			defer close(r.drained)
+			c.drain(proc, r.ring)
+		})
+	}
+	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) }, resetName)
+	if err != nil {
+		return r, ErrStart
+	}
+	c.mu.Lock()
+	r.client = client
+	c.mu.Unlock()
+	return r, nil
+}
+
+// forwarded is spawn, made again on a fresh UDP port where the emulator could not forward the one it was given, which
+// another program may have taken since it was chosen. A run that failed so has ended, unseen; after forwardTries launches,
+// or one on a port that the settings fixed, the error is ErrForward and the run is nil. The port is moved after the last
+// launch too, so that the next start does not begin on it.
+func (c *Controller) forwarded(console bool, number uint64) (*run, error) {
+	var refused []int
+	for tries := 1; ; tries++ {
+		r, err := c.spawn(console, number)
+		if err == nil || r == nil || c.PacketAddr() == nil {
+			return r, err
+		}
+		r.proc.Kill() // what it wrote is all taken once it has gone
+		if !r.refused.said() {
+			return r, err
+		}
+		c.mu.Lock()
+		if c.cur == r {
+			c.cur = nil
+		}
+		refused = append(refused, c.packets.Port)
+		c.mu.Unlock()
+		r.finish()
+		r.gs.Wait() // as a launch waits for the run before it
+		if !c.repick || c.movePackets(refused) != nil || tries == forwardTries {
+			return nil, ErrForward
+		}
+	}
+}
+
+// movePackets moves the UDP forward to a fresh port, none of those refused.
+func (c *Controller) movePackets(refused []int) error {
+	old := c.PacketAddr().(*net.UDPAddr)
+	for range forwardTries {
+		a, err := resolve(net.JoinHostPort(old.IP.String(), "0"))
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(refused, a.Port) {
+			c.mu.Lock()
+			c.packets = a
+			c.mu.Unlock()
+			return c.command()
+		}
+	}
+	return ErrForward
+}
+
+// refusal notes whether the emulator's standard error said that the UDP forward could not be set up; the words may come
+// split across writes.
+type refusal struct {
+	tail []byte
+	seen bool
+}
+
+func (f *refusal) Write(b []byte) (int, error) {
+	if !f.seen {
+		f.tail = append(f.tail, b...)
+		f.seen = bytes.Contains(f.tail, []byte(refusedForward))
+		f.tail = f.tail[max(0, len(f.tail)-len(refusedForward)+1):]
+	}
+	return len(b), nil
+}
+
+// said is read once the process has been waited for.
+func (f *refusal) said() bool { return f.seen }
+
+// goroutine runs f on a goroutine of r that Close, and the start after r's, wait for. It is called on the controller's loop,
+// or in Open before the loop runs.
+func (c *Controller) goroutine(r *run, f func()) {
+	c.wg.Add(1)
+	r.gs.Add(1)
+	go func() {
+		defer c.wg.Done()
+		defer r.gs.Done()
+		f()
+	}()
+}
+
+// drain reads the console to its end.
+func (c *Controller) drain(p *qemu.Process, to *ring) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := p.Console.Read(buf)
+		if n > 0 {
+			_, _ = to.Write(buf[:n])
+			if c.cfg.Console != nil {
+				_, _ = c.cfg.Console.Write(buf[:n])
+			}
+			c.hookConsole(to)
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// proof launches the emulator once, stopped, to see that it runs and greets, and ends it.
+func (c *Controller) proof() error {
+	r, err := c.forwarded(false, 0)
+	if errors.Is(err, ErrForward) {
+		return err
+	}
+	if r == nil {
+		return ErrStart
+	}
+	r.finish()
+	if err != nil {
+		return c.classify(r, err)
+	}
+	return nil
+}
+
+// classify is the failure of a launch: a program that could not be run, or one that ran and did not greet.
+func (c *Controller) classify(r *run, err error) error {
+	if r.proc.Err != nil {
+		return ErrNoQEMU
+	}
+	return err
+}
+
+// launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
+// that no two processes share the storage and every word of that run is queued before this one launches. powered says that
+// this is a start of the controller's power, not a start over or one of storage built again.
+func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
+	c.mu.Lock()
+	running, last := c.cur != nil, c.last
+	c.mu.Unlock()
+	if running {
+		return
+	}
+	if last != nil {
+		c.hookAwaitRun()
+		last.gs.Wait()
+	}
+	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); {
+	case errors.Is(err, errUnreadable):
+		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
+	case err != nil:
+		c.logLine("the boot environment could not be written")
+		c.tell(Word{Kind: Unstarted, Run: number})
+		return
+	}
+	if c.freshConsole() != nil {
+		c.logLine("the console's file of the start before could not be removed")
+	}
+	r, err := c.forwarded(true, number)
+	if errors.Is(err, ErrForward) {
+		c.logLine("the emulator could not set up the forward of the UDP service, on any port it was given")
+		c.tell(Word{Kind: Lost, Run: number})
+		return
+	}
+	if r == nil {
+		return
+	}
+	c.mu.Lock()
+	r.restarts += restarts
+	r.over = over
+	c.mu.Unlock()
+	if err != nil {
+		c.lose(r)
+		return
+	}
+	c.goroutine(r, func() {
+		<-r.client.Done()
+		c.lose(r)
+	})
+	c.keepParts(r)
+	c.keepUART(r)
+	w := c.newWire(r, powered)
+	if w != nil && w.rest() != nil {
+		c.lose(r)
+		return
+	}
+	k := &keeper{c: c, r: r}
+	if c.keepsDate() {
+		k.write() // before the firmware runs: detaching lets it, and so does the order after
+	}
+	if r.client.Execute("cont") != nil {
+		c.lose(r) // a process that does not go is of no use, whatever its monitor said
+		return
+	}
+	if w != nil {
+		c.goroutine(r, func() { c.watch(r, w) })
+	}
+	if c.keepsDate() || c.cfg.Recipe.Environment != nil {
+		c.goroutine(r, func() { c.tend(k) })
+	}
+	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
+	tick := c.cfg.Clock.NewTimer(pollEvery)
+	c.goroutine(r, func() { c.poll(r, bound, tick) })
+}
+
+func (c *Controller) logLine(s string) {
+	c.logMu.Lock()
+	defer c.logMu.Unlock()
+	_, _ = c.cfg.Log.Write([]byte(s + "\n"))
+}
+
+// event takes an event of the monitor: a reset the firmware made of its own is a restart.
+func (c *Controller) event(r *run, e qmp.Event) {
+	if e.Name != resetName {
+		return
+	}
+	c.nudgeLines()
+	c.cutLinks(r)
+	var d struct{ Guest bool }
+	if json.Unmarshal(e.Data, &d) == nil && d.Guest {
+		c.mu.Lock()
+		r.restarts++
+		c.mu.Unlock()
+		c.tell(Word{Kind: Restarted, Run: r.number})
+	}
+	select {
+	case r.reset <- struct{}{}: // after the count, which a start over carries
+	default:
+	}
+	select {
+	case r.rebooted <- struct{}{}:
+	default:
+	}
+	c.hookReset()
+}
+
+// tell queues a word for the teller.
+func (c *Controller) tell(w Word) {
+	c.mu.Lock()
+	c.words = append(c.words, w)
+	c.mu.Unlock()
+	c.hookQueued(w)
+	select {
+	case c.tellers <- struct{}{}:
+	default:
+	}
+}
+
+// teller tells the words one at a time, until Close. Close waits for it, so that no word is told once Close has returned.
+func (c *Controller) teller() {
+	defer close(c.tellerDone)
+	defer c.hookTellerGone()
+	for {
+		select {
+		case <-c.tellers:
+		case <-c.quit:
+			return
+		}
+		for {
+			c.mu.Lock()
+			if c.closed || len(c.words) == 0 {
+				c.mu.Unlock()
+				break
+			}
+			w := c.words[0]
+			c.words = c.words[1:]
+			c.mu.Unlock()
+			c.cfg.Tell(w)
+		}
+	}
+}
+
+// poll asks the service for its root every second until it answers, which is told as Ready, and then again after each reset of
+// the firmware until it answers. A bound that passes first is told, as NotReady before the first answer and as Silent after
+// it, and the asking goes on; an answer that comes after that is told as Ready. A reset while the service is asked for does
+// not put the bound off.
+func (c *Controller) poll(r *run, bound, tick clock.Timer) {
+	miss := NotReady
+	for c.await(r, bound, tick, miss) {
+		select {
+		case <-r.rebooted:
+		case <-r.ctx.Done():
+			return
+		}
+		miss = Silent
+		bound = c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
+		tick = c.cfg.Clock.NewTimer(pollEvery)
+	}
+}
+
+// await asks until the service answers, and says whether it did before the run ended. A bound that passes first is told as
+// miss.
+func (c *Controller) await(r *run, bound, tick clock.Timer, miss Kind) bool {
+	defer func() { bound.Stop(); tick.Stop() }()
+	passed, missed := bound.C(), false
+	c.hookPollWait()
+	for {
+		select {
+		case <-tick.C():
+			select {
+			case <-r.rebooted: // the ask that follows is of the firmware as it is after that reset
+			default:
+			}
+			if c.try(r) {
+				if miss == NotReady || missed {
+					c.mu.Lock()
+					w := Word{Kind: Ready, Run: r.number, Restarts: r.restarts}
+					c.mu.Unlock()
+					c.tell(w)
+				}
+				return true
+			}
+			tick = c.cfg.Clock.NewTimer(pollEvery)
+			c.hookPollWait()
+		case <-passed:
+			passed, missed = nil, true
+			c.mu.Lock()
+			w := Word{Kind: miss, Run: r.number, Restarts: r.restarts}
+			c.mu.Unlock()
+			c.keepConsole(r)
+			c.tell(w)
+		case <-r.ctx.Done():
+			return false
+		}
+	}
+}
+
+// try asks once, for as long as tryBound on the controller's clock.
+func (c *Controller) try(r *run) bool {
+	ctx, cancel := context.WithCancel(r.ctx)
+	defer cancel()
+	defer c.cfg.Clock.AfterFunc(tryBound, cancel).Stop()
+	// The host is an address so that, as a client that reached the firmware by its address would, the poll names no server.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://127.0.0.1/redfish/v1/", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// client is the poll's: the firmware's own certificate is what answers, and nothing is sent that it could keep. A redirect
+// is not followed, as it could lead anywhere the firmware names, and is no answer of the service.
+func client(dial func(context.Context) (net.Conn, error)) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true,
+			DialContext:     func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}, //nolint:gosec // see above
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// dialBacklog connects to the socket at path, again on clk while its backlog is full.
+func dialBacklog(ctx context.Context, clk clock.Clock, path string) (net.Conn, error) {
+	var d net.Dialer
+	for tries := 0; ; tries++ {
+		conn, err := d.DialContext(ctx, "unix", path)
+		if !errors.Is(err, syscall.EAGAIN) || tries == backlogTries {
+			return conn, err
+		}
+		t := clk.NewTimer(backlogStep)
+		select {
+		case <-t.C():
+		case <-ctx.Done():
+			t.Stop()
+			return nil, err
+		}
+	}
+}

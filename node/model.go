@@ -138,7 +138,7 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 		mo.hostPower = controller.Rendered(key, d.Values[key].Text)
 	}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: clk,
-		Seed: machineSeed(seed, index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12}
+		Seed: machineSeed(seed, index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl)}
 	var untouched []machine.Key
 	if cfg.State, untouched, err = machine.Start(cfg, mo.computer); err != nil {
 		return nil, modelRefused(stepStart, err)
@@ -176,6 +176,22 @@ func modelOf(r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int
 		return nil, modelRefused(stepBelief, err)
 	}
 	return mo, nil
+}
+
+// supplied are the components a part played for an emulated controller is the configuration port of: it has to learn each
+// time they get their power back.
+func supplied(pl *platform.Platform) []string {
+	var out []string
+	for _, file := range pl.Emulation {
+		for _, r := range file.Recipes {
+			for _, x := range r.I2C {
+				if x.Kind == platform.PartCPLDConfig {
+					out = append(out, x.Of)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // believers are the wrappers of the machine for the controllers whose sets switch desync on, each with its own rules,

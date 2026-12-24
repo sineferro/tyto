@@ -109,7 +109,7 @@ func (c *conn) await() bool {
 			// One poll, so a close between a look and the wait cannot go unseen.
 			spoke, ch := c.up.in.poll()
 			if spoke || c.up.br.Buffered() > 0 {
-				return false
+				return c.clientLeft()
 			}
 			upChanged = ch
 		}
@@ -117,10 +117,14 @@ func (c *conn) await() bool {
 		case <-changed:
 		case <-upChanged:
 		case <-c.ctx.Done():
-			return false
+			return c.clientLeft()
 		}
 	}
 }
+
+// clientLeft says whether the connection ended because its client left. What the client sent first may have
+// landed after await last looked, so it is still read; the upstream, closed for the leaving, says nothing.
+func (c *conn) clientLeft() bool { return errors.Is(context.Cause(c.ctx), errGone) }
 
 // upstreamSpoke says whether the kept upstream has closed or sent bytes while no request was out.
 func (c *conn) upstreamSpoke() bool {
@@ -283,7 +287,7 @@ func (s *server) breakPin(found *conn) {
 	}
 }
 
-func (s *server) write(l trace.Line) { s.q.push(l) }
+func (s *server) write(l trace.Line, sides ...*trace.Sidecar) { s.q.push(l, sides...) }
 
 // relayOut is what an answer is written to the client through: its heads, with each Location pointed at the run,
 // then its body, counted.

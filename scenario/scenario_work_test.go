@@ -90,6 +90,29 @@ func TestJudgeWorkBudget(t *testing.T) {
 	scFailed(t, scGo(t, short, tg), 0, -1, 0, "wait bound")
 }
 
+// TestJudgeSpentBudget is a check met past the run's budget: it is not compared, a not no more than an equal.
+func TestJudgeSpentBudget(t *testing.T) {
+	var members []string
+	for i := range 2000 {
+		members = append(members, fmt.Sprintf(`"m%d":%d`, i, i))
+	}
+	body := []byte(`{"A":{` + strings.Join(members, ",") + `}}`)
+	value := "{" + strings.ReplaceAll(strings.Join(members, ","), `"`, "") + "}"
+	allocs := map[string]float64{}
+	for _, op := range []string{"equal: ", "not: "} {
+		e := expectOf(t, "/A: {"+op+value+"}")
+		allocs[op] = testing.AllocsPerRun(5, func() {
+			if why := scenario.JudgeSpent(e, body); why != "bound exceeded" {
+				t.Fatalf("judged %q past the budget, want bound exceeded", why)
+			}
+		})
+	}
+	if allocs["not: "] > allocs["equal: "] {
+		t.Errorf("a not past the budget made %v allocations, an equal %v: it compared before it charged", allocs["not: "],
+			allocs["equal: "])
+	}
+}
+
 // TestRunDeadline is a run that outlasts its time: it fails with its bound, and logs out nothing it never opened.
 func TestRunDeadline(t *testing.T) {
 	b := newSCBMC(t)

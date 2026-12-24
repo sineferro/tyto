@@ -160,14 +160,14 @@ func (r *roleReader) get(path string) (body []byte, ok bool) {
 		return nil, false
 	}
 	started := s.clk.Now()
-	fail := func(kind string) ([]byte, bool) {
+	fail := func(kind string, sides ...*trace.Sidecar) ([]byte, bool) {
 		l.Status = trace.Status{Failure: kind}
 		if cause := context.Cause(ctx); errors.Is(cause, errDrain) {
 			l.Status.Failure = trace.Timeout
 		} else if cause != nil && kind != trace.TLSPin {
 			l.Status.Failure = trace.Reset
 		}
-		s.write(l)
+		s.write(l, sides...)
 		r.drop()
 		return nil, false
 	}
@@ -230,12 +230,12 @@ func (r *roleReader) get(path string) (body []byte, ok bool) {
 	end := s.clk.Now()
 	if err != nil {
 		l.RespBody, l.RespBytes = rec.body(ctype), cnt.body
-		return fail(trace.Reset)
+		return fail(trace.Reset, sidecars(rec)...)
 	}
 	l.RespBody, l.RespBytes = rec.body(ctype), cnt.body
 	l.Trailers = fields(in.Trailers())
 	l.TTFBMs, l.DurMs = ms(max(0, first.Sub(started))), ms(max(0, end.Sub(started)))
-	s.write(l)
+	s.write(l, sidecars(rec)...)
 	if over || in.Close || refused {
 		r.drop()
 	}

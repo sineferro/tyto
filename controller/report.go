@@ -148,6 +148,9 @@ func (r *Reports) sync() {
 		batches = nil
 	}
 	for _, b := range batches {
+		if len(b.Events) == 0 {
+			continue
+		}
 		r.refresh(b.At.Add(-time.Nanosecond))
 		was := r.dark()
 		for _, ev := range b.Events {

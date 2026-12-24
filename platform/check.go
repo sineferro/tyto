@@ -296,6 +296,9 @@ func checkHardware(h *Hardware, t *Topology, b *Bundle) error {
 		if _, component := h.Components[owner]; !computer && !component {
 			return reference("a signal of nothing the model holds")
 		}
+		if s := h.Signals[sig]; s.Input && !plainNumber.MatchString(s.From) {
+			return malformed("an input whose from is no plain number")
+		}
 	}
 	if err := checkCharts(h); err != nil {
 		return err
@@ -310,6 +313,9 @@ func checkHardware(h *Hardware, t *Topology, b *Bundle) error {
 	}
 	return nil
 }
+
+// plainNumber is a number as a signal's expression takes one.
+var plainNumber = regexp.MustCompile(`^-?[0-9]{1,9}(\.[0-9]{1,6})?$`)
 
 // checkNames requires every name machine keys are built from to be a plain name, and none to be the node's.
 func checkNames(h *Hardware) error {

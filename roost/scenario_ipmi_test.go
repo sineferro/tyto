@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -47,11 +48,15 @@ const (
 	badMask   = inStep + "a mask of another length than the bytes it is for"
 	alone     = inStep + "a login expected to be refused beside a command or another check"
 	saveEnd   = inStep + "a save of bytes past the end of the answer"
-	badNumber = inStep + "a number that is neither decimal digits nor 0x and hexadecimal digits"
 	badFill   = inStep + "a placeholder in bytes whose value is not a text of hexadecimal digits, two for each"
 	notIPMI   = bad + "a code, a length or a login of an answer that is not an ipmi command's"
 	foreign   = inStep + "a check that the answer of an ipmi command has nothing for"
 )
+
+// numberAt is the refusal of a number of the first step's command at key, as every number of a roost is held.
+func numberAt(key string) string {
+	return bad + "/steps/1/ipmi/" + key + ": " + yamlread.ErrNumber.Error()
+}
 
 // scIPMIRefusals are the steps over IPMI that a check refuses, each by its step.
 var scIPMIRefusals = []scRow{
@@ -75,7 +80,7 @@ var scIPMIRefusals = []scRow{
 	{"a netFn past a byte", scIPMI("login: admin, netFn: 0x106, command: 1"), noNetFn},
 	{"no command", scIPMI("login: admin, netFn: 6"), noCommand},
 	{"a command past a byte", scIPMI("login: admin, netFn: 6, command: 0x100"), noCommand},
-	{"a command below none", scIPMI("login: admin, netFn: 6, command: -1"), badNumber},
+	{"a command below none", scIPMI("login: admin, netFn: 6, command: -1"), numberAt("command")},
 	{"data of 513 bytes", scIPMI("login: admin, " + scGetID + ", data: \"" + strings.Repeat("00", 513) + "\""),
 		inStep + "data over 512 bytes"},
 	{"data of half a byte", scIPMI("login: admin, " + scGetID + ", data: \"abc\""), noHex},
@@ -95,21 +100,21 @@ var scIPMIRefusals = []scRow{
 	{"data of a parameter that one machine has as a number", strings.Replace(scIPMI("login: admin, "+scGetID+", data: \"{h}\""),
 		"steps:", "machines: {m1: {with: {h: 41}}}\nsteps:", 1), badFill},
 	{"a byte of a parameter that is a number", scIPMIExpect("{at: {0: \"{long}\"}}"), badFill},
-	{"a suite in octal", scIPMI("login: admin, suite: 021, " + scGetID), badNumber},
-	{"a netFn in octal", scIPMI("login: admin, netFn: 0o6, command: 1"), badNumber},
-	{"a command with a leading zero", scIPMI("login: admin, netFn: 6, command: 010"), badNumber},
-	{"a command with a leading zero that no octal has", scIPMI("login: admin, netFn: 6, command: 08"), badNumber},
-	{"a command in binary", scIPMI("login: admin, netFn: 6, command: 0b10"), badNumber},
-	{"a command with an underscore", scIPMI("login: admin, netFn: 6, command: 1_0"), badNumber},
-	{"a command with a sign", scIPMI("login: admin, netFn: 6, command: +6"), badNumber},
-	{"a command after 0X", scIPMI("login: admin, netFn: 6, command: 0X10"), badNumber},
-	{"a command that is no whole number", scIPMI("login: admin, netFn: 6, command: 1.0"), badNumber},
+	{"a suite in octal", scIPMI("login: admin, suite: 021, " + scGetID), numberAt("suite")},
+	{"a netFn in octal", scIPMI("login: admin, netFn: 0o6, command: 1"), numberAt("netFn")},
+	{"a command with a leading zero", scIPMI("login: admin, netFn: 6, command: 010"), numberAt("command")},
+	{"a command with a leading zero that no octal has", scIPMI("login: admin, netFn: 6, command: 08"), numberAt("command")},
+	{"a command in binary", scIPMI("login: admin, netFn: 6, command: 0b10"), numberAt("command")},
+	{"a command with an underscore", scIPMI("login: admin, netFn: 6, command: 1_0"), numberAt("command")},
+	{"a command with a sign", scIPMI("login: admin, netFn: 6, command: +6"), numberAt("command")},
+	{"a command after 0X", scIPMI("login: admin, netFn: 6, command: 0X10"), numberAt("command")},
+	{"a command that is no whole number", scIPMI("login: admin, netFn: 6, command: 1.0"), numberAt("command")},
 	{"a command past what an int holds", scIPMI("login: admin, netFn: 6, command: 99999999999999999999"), noCommand},
 	{"a command that is a text", scIPMI("login: admin, netFn: 6, command: \"6\""), "has a value of the wrong type"},
-	{"a code with a leading zero", scIPMIExpect("{code: 00}"), badNumber},
-	{"a length with a leading zero", scIPMIExpect("{length: 010}"), badNumber},
+	{"a code with a leading zero", scIPMIExpect("{code: 00}"), numberAt("expect/code")},
+	{"a length with a leading zero", scIPMIExpect("{length: 010}"), numberAt("expect/length")},
 	{"a save of a length with a leading zero", scIPMI("login: admin, " + scGetID + ", save: [{name: a, at: 0, length: 01}]"),
-		badNumber},
+		numberAt("save/0/length")},
 	{"a save at the end of the length expected", scIPMI("login: admin, " + scGetID +
 		", expect: {length: 2}, save: [{name: a, at: 2}]"), saveEnd},
 	{"a save past the end of the length expected", scIPMI("login: admin, " + scGetID +
@@ -238,8 +243,13 @@ func scOffsets(n int) string {
 
 var stepPlace = regexp.MustCompile(`(` + bad + `)step [0-9]+: `)
 
-// unplaced is a refusal without the index of its step.
-func unplaced(why string) string { return stepPlace.ReplaceAllString(why, "$1") }
+// numberPlace is the place of a refusal of a number, which may be any of the file's.
+var numberPlace = regexp.MustCompile(`^(` + bad + `)/[A-Za-z0-9/]+: (` + yamlread.ErrNumber.Error() + `)$`)
+
+// unplaced is a refusal without the index of its step, or the place of its number.
+func unplaced(why string) string {
+	return numberPlace.ReplaceAllString(stepPlace.ReplaceAllString(why, "$1"), "$1$2")
+}
 
 func TestScenarioIPMI(t *testing.T) {
 	t.Run("a step reads as it is written", func(t *testing.T) {

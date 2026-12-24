@@ -118,6 +118,51 @@ func TestHaltBeforeListed(t *testing.T) {
 	})
 }
 
+// A relayed controller that panics has its updates ended before its panic is listed, as a crash of the node ends those
+// of the controllers it replaces; and its reset ends them for the one it replaces again, whatever that one held since.
+func TestRelayedPanicEndsUpdates(t *testing.T) {
+	machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
+		relayed, behind := m.RelayID(t), m.Path("PortMetrics", 0)
+		var armed atomic.Bool
+		var mu sync.Mutex
+		var seen []string
+		faulting(t, func(_ int, unit string) {
+			switch {
+			case unit == relayed && armed.CompareAndSwap(true, false):
+				panic("the relayed controller, mid-request")
+			case unit == "ending" || unit == "listed":
+				mu.Lock()
+				seen = append(seen, unit)
+				mu.Unlock()
+			}
+		})
+		seenNow := func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(seen)
+		}
+		clk := clock.NewDriven(epoch)
+		r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
+		if got := r.fetch(t, "GET", behind); got.Status != 200 || len(seenNow()) != 0 {
+			t.Fatalf("a relayed read = %d, ending %v, want 200 and nothing ended", got.Status, seenNow())
+		}
+		armed.Store(true)
+		if got := r.fetch(t, "GET", behind); got.Status != 503 {
+			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
+		}
+		if got, want := seenNow(), []string{"ending", "listed"}; !slices.Equal(got, want) {
+			t.Errorf("after the panic %v, want its updates ended before it is listed: %v", got, want)
+		}
+		reset := `{"controller":"` + relayed + `"}`
+		if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", reset); code != 204 {
+			t.Fatalf("reset of the relayed controller = %d %s", code, body)
+		}
+		if got, want := seenNow(), []string{"ending", "listed", "ending"}; !slices.Equal(got, want) {
+			t.Errorf("after the reset %v, want the updates of the one replaced ended: %v", got, want)
+		}
+	})
+}
+
 // A relayed controller's own crash and reset keep its durable state, as a crash of the node does; where taking that state
 // panics, the reset brings the controller back as composed.
 func TestRelayedResetKeeps(t *testing.T) {

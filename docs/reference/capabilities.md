@@ -510,7 +510,9 @@ capture holds, oldest first, and appends an entry for each event of the machine 
 controller's clock, which is the node's until a client sets it over IPMI or at its DateTime; an operator's act appends
 one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does not name is
 served as captured and never grows. Every whole number under it, as capacity, sensorNumber and eventType, is decimal
-digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are refused.
+digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are refused. Two logs whose
+service names one LogService are refused, by roost check, and by a controller where {system} or {manager} makes them one
+path.
 
 <!-- keys platform.EventLog -->
 

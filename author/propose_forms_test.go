@@ -36,6 +36,11 @@ func TestProposedForms(t *testing.T) {
 				{"Date", "yesterday", "", false},
 				{"content-type", "application/json; charset=utf-8", "application/json; charset=utf-8", true},
 				{"Content-Type", "application/json; site=lab7", "", false},
+				{"Content-Type", strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64) + "; charset=" + strings.Repeat("c", 64),
+					strings.Repeat("a", 64) + "/" + strings.Repeat("b", 64) + "; charset=" + strings.Repeat("c", 64), true},
+				{"Content-Type", strings.Repeat("a", 65) + "/json", "", false},
+				{"Content-Type", "application/" + strings.Repeat("b", 65), "", false},
+				{"Content-Type", "application/json; charset=" + strings.Repeat("c", 65), "", false},
 				{"OData-Version", "4.0", "4.0", true},
 				{"OData-Version", "lab7", "", false},
 				{"WWW-Authenticate", "Basic", "Basic", true},
@@ -72,6 +77,7 @@ func TestProposedForms(t *testing.T) {
 				{"a type past the bound", `{"@odata.type":"#` + strings.Repeat("Lab", 20) + `.Lab"}`, `{"@odata.type":""}`},
 				{"a dotted name that is no registry's", `{"host":"lab7.example.net","id":"Base.x.GeneralError"}`,
 					`{"host":"","id":""}`},
+				{"the empty object", `{}`, `{}`},
 				{"html is no object", `<html>lab7</html>`, ""},
 				{"none", ``, ""},
 				{"over 4 KiB", `{"a":"` + strings.Repeat("x", 4<<10) + `"}`, ""},
@@ -81,6 +87,14 @@ func TestProposedForms(t *testing.T) {
 					t.Errorf("%s: %q, %v, want %q", c.name, got, notes, c.want)
 				}
 			}
+			calls := 0
+			was := decodeBody
+			t.Cleanup(func() { decodeBody = was })
+			decodeBody = func(b []byte) (Map, bool) { calls++; return was(b) }
+			if _, notes := formedBody([]byte(`{"a":"` + strings.Repeat("x", 4<<10) + `"}`)); len(notes) != 1 || calls != 0 {
+				t.Errorf("a body over 4 KiB: %v after %d decodes, want judged before any", notes, calls)
+			}
+			decodeBody = was
 			long := strings.Repeat("Lab", 22)
 			if got, notes := formedBody([]byte(`{"a":{"` + long + `":"x"}}`)); got != "" || len(notes) != 1 ||
 				strings.Contains(notes[0], long) {
@@ -323,7 +337,7 @@ func TestProposedForms(t *testing.T) {
 			})
 		t.Run("a role's path is proposed only where it names its parts as every unit of a model does", func(t *testing.T) {
 			for p, want := range map[string]bool{
-				"/redfish/v1/Systems/1": true, "/redfish/v1/Systems/System.Embedded.1": true, "/redfish/v1/Chassis/Board_0": true,
+				"/redfish/v1/Systems/1": true, "/redfish/v1/Systems/System.Unit.1": true, "/redfish/v1/Chassis/Board_0": true,
 				"/redfish/v1/UpdateService/FirmwareInventory/BMC": true, "/redfish/v1/Systems/437XR1138R2": false,
 				"/redfish/v1/Chassis/1U": false, "/redfish/v1/Systems/SN123456": false,
 				"/redfish/v1/Systems/node-07": false, "/redfish/v1/Systems/rack-x-12": false, "/redfish/v1/Systems/name12": false,

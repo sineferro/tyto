@@ -1,0 +1,59 @@
+apiVersion: tyto/v1
+kind: Emulation
+recipes:
+  - levels: ["20250619123021"]
+    images: [{sha256: "98d298c42b9141154b8891822f26d69a46ab94b270becda4a786acec6e0d87b9"}]
+    machine: {type: catalina-bmc}
+    storage:
+      - {as: flash, size: 128MiB, pieces: [{at: 0}]}
+    environment:
+      at: 0xe0000
+      size: 64KiB                         # as U-Boot has it; the firmware's own fw_env.config says 128 KiB
+      set:
+        bootargs: console=ttyS4,57600n8 root=/dev/ram rw vmalloc=768M
+        loadaddr: "0x83000000"
+        bootcmd: >-
+          fdt addr 20100000 && fdt header get fitsize totalsize && cp.b 20100000 ${loadaddr} ${fitsize} &&
+          bootm start && bootm loados && bootm ramdisk && bootm fdt &&
+          fdt set /timer clock-frequency "<1000000000>" &&
+          bootm prep && bootm go
+    network: [{port: eth0, serves: true}]   # the board's one port; U-Boot finds none, so the MAC is the NIC's own
+    links: [{to: hmc, as: usb-net, bus: usb-bus.0, options: {usb_version: 2}, net: 172.31.13.0/24, peer: 172.31.13.251, port: 80}]
+    lines:
+      power-out: {name: SYS_BMC_PWRBTN_R_N, pin: gpioS2, active: low}   # held until host-ready moves, 8 s at most
+      reset-out: {name: RST_BMC_RSTBTN_OUT_N, pin: gpioP3, active: low}
+      standby-good: {name: STBY_POWER_PG_3V3, pin: gpioM4, active: high}
+      power-good: {name: RUN_POWER_PG, pin: gpioI7, active: high}
+      host-ready: {name: host0-ready, pin: gpioP4, active: high}
+      post-complete: {name: CPU_BOOT_DONE, pin: gpioR2, active: high}
+    ssif: {bus: aspeed.i2c.bus.11, address: 0x10}   # the host's IPMI over SMBus; its device tree makes the controller a target
+    i2c:                                    # parts of its device tree; bus 9 is its tenth
+      - {bus: aspeed.i2c.bus.9, address: 0x4b, kind: sensor, signal: gpu1.temp}   # a tmp75
+      - {bus: aspeed.i2c.bus.9, address: 0x50, kind: eeprom, size: 8KiB, fru: 0}   # a 24c64
+      - {bus: aspeed.i2c.bus.6, address: 0x6f, kind: clock, chip: nct3018y}   # QEMU's board has one too; this is found first
+      # its power parts, behind the multiplexer of bus 1: an efuse and two hot-swap controllers. A part measures its input
+      # volts and temperature with its load off, so those signals are of a component that keeps its power.
+      - bus: aspeed.i2c.bus.1
+        mux: {address: 0x70, channel: 0}
+        address: 0x22
+        kind: pmbus
+        chip: mp5990
+        of: efuse0
+        signals: {vin: efuse0-input.vin, vout: efuse0.vout, iout: efuse0.iout, pin: efuse0.pin, temp: efuse0-input.temp}
+      - bus: aspeed.i2c.bus.1
+        mux: {address: 0x70, channel: 4}
+        address: 0x42
+        kind: pmbus
+        chip: ltc4287
+        shunt: 100                        # micro-ohms, as the device tree has it
+        of: hsc2
+        signals: {vin: hsc2-input.vin, vout: hsc2.vout, iout: hsc2.iout, pin: hsc2.pin, temp: hsc2-input.temp}
+      - bus: aspeed.i2c.bus.1
+        mux: {address: 0x70, channel: 4}
+        address: 0x43
+        kind: pmbus
+        chip: ltc4287
+        shunt: 100
+        of: hsc3
+        signals: {vin: hsc3-input.vin, vout: hsc3.vout, iout: hsc3.iout, pin: hsc3.pin, temp: hsc3-input.temp}
+    ready: {within: 3m}

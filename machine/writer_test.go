@@ -53,6 +53,19 @@ func BenchmarkAdvanceLong(b *testing.B) {
 	}
 }
 
+func TestState(t *testing.T) {
+	m := build(t, rigOpts{hw: sigHardware(), state: sigOn(), clk: clock.NewDriven(epoch)})
+	in, held := m.State()
+	if want := holding(t, m); len(held) != len(want) || len(want) == 0 {
+		t.Fatalf("the state holds %d keys, want the snapshot's %d", len(held), len(want))
+	}
+	for i, c := range held {
+		if v, ok := in.Value(c.Key); !ok || v != c.Value || c.Gone || i > 0 && held[i-1].Key >= c.Key {
+			t.Errorf("key %d is %+v, want in order what the instant holds, %+v %v", i, c, v, ok)
+		}
+	}
+}
+
 // holding is every key a machine holds, read through a snapshot.
 func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
 	t.Helper()

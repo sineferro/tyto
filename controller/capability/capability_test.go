@@ -209,6 +209,10 @@ func TestNew(t *testing.T) {
 		{"a log entry on no key", nil, func(c *platform.Capabilities) {
 			c.EventLog.Logs["sel"].Entries["on"].On[0].Key = "power"
 		}, nil},
+		{"two logs at one service, one named through the system", nil, func(c *platform.Capabilities) {
+			c.EventLog.Logs["other"] = platform.LogModel{Service: selAt, Capacity: 2, Full: "wrap",
+				Entries: c.EventLog.Logs["sel"].Entries}
+		}, nil},
 		{"an event service and no log", nil, func(c *platform.Capabilities) { c.EventLog = nil }, nil},
 		{"an event service the root does not link", edited(rootAt, `{}`), nil, nil},
 		{"an event service that links no subscriptions", edited(eventsAt, `{"DeliveryRetryAttempts":3,`+

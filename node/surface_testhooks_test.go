@@ -111,6 +111,27 @@ func TestSurfaceStuckGate(t *testing.T) {
 		wantReset(t, <-hs, "the handshake of a connection handed over before the restart")
 		testkit.Must(t, <-startedTLS(t, r.n))
 	})
+	t.Run("a wait for the socket ends though the surface changes while the wait looks at it", func(t *testing.T) {
+		r := modelServed(t, rigs(plainLife))
+		wantSet(t, r.n, "up", "") // answered once the node has started, so that the gate has seen its surface up
+		s := r.n.surfaceNow()
+		var changed atomic.Bool
+		faulting(t, func(node int, unit string) {
+			if node == 1 && unit == "comparing" && changed.CompareAndSwap(false, true) {
+				testkit.Must(t, s.Set(surf.Stuck, 0))
+				r.n.suit(s) // returns once the gate has seen it stuck
+			}
+		})
+		settled := make(chan struct{})
+		go func() {
+			defer close(settled)
+			r.n.suit(s)
+		}()
+		nodetest.Within(t, settled)
+		if !changed.Load() {
+			t.Fatal("the surface never changed while the wait looked at it")
+		}
+	})
 }
 
 // The sessions are gone by the time the crash returns, with no request to meet it.

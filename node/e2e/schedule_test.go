@@ -182,7 +182,7 @@ func TestScheduleRefused(t *testing.T) {
 		})
 		t.Run("an entry whose body the act refuses is refused when it is added, not when it falls due", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
-			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":0}`, "bad-body")
+			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":-1}`, "bad-body")
 			scheduledAs(t, n, 400, "1m", "clock-scale", `{"scale":2,"x":1}`, "bad-body")
 			scheduledAs(t, n, 400, "1m", "clock-scale", `{}`, "bad-body")
 		})

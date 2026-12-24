@@ -966,13 +966,14 @@ func TestMediaBootTargets(t *testing.T) {
 			target string
 			want   device
 		}{{"Cd", device{DeviceCD, 0}}, {"UsbCd", device{DeviceCD, 0}}, {"Usb", device{DeviceUSB, 0}}} {
-			if got, ok := have.target(c.target, ""); !ok || got != c.want {
+			if got, ok := have.target(nil, c.target, ""); !ok || got != c.want {
 				t.Errorf("%s is %+v, %v, want %+v", c.target, got, ok, c.want)
 			}
 		}
 		for _, none := range []*store{{}, {media: []mediaDev{{port: 1}}}, {media: []mediaDev{{port: 1, cd: true}}}} {
 			for target, kind := range map[string]Device{"Cd": DeviceCD, "Usb": DeviceUSB} {
-				if got, ok := none.target(target, ""); ok != (len(none.media) == 1 && none.media[0].cd == (kind == DeviceCD)) {
+				want := len(none.media) == 1 && none.media[0].cd == (kind == DeviceCD)
+				if got, ok := none.target(nil, target, ""); ok != want {
 					t.Errorf("%s over %+v is %+v, %v", target, none.media, got, ok)
 				}
 			}
@@ -980,12 +981,18 @@ func TestMediaBootTargets(t *testing.T) {
 		// Each image's own entry is the one that the firmware writes for the port, and leads back to the image.
 		for i, m := range have.media {
 			d, _ := have.mediaAt(m.port)
-			path := have.pathOf(d)
-			if got, ok := have.deviceOf(path); !ok || got != d {
+			path, ok := have.pathOf(d)
+			if got, found := have.deviceOf(path); !ok || !found || got != d {
 				t.Errorf("image %d: the path % x is %+v, %v, want %+v", i, []byte(path), got, ok, d)
 			}
 			if nodes, _ := path.Nodes(); len(nodes) != 3 || nodes[2].Data[0] != byte(m.port-usbPortBase) {
 				t.Errorf("image %d: the path % x does not name the port", i, []byte(path))
+			}
+		}
+		// An image the VM does not have has no path, and so no entry.
+		for _, d := range []device{{DeviceCD, 0}, {DeviceUSB, 0}} {
+			if p, ok := (&store{}).pathOf(d); ok || p != nil {
+				t.Errorf("%+v with no image has the path % x, %v; want none", d, []byte(p), ok)
 			}
 		}
 		// A port that no image holds, a function that is not the first and a wrong interface are no device of ours.

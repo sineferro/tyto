@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/platform"
@@ -71,6 +72,24 @@ func (r *rtcRig) publishes(key machine.Key, text string) {
 }
 
 // holds has the machine say the RTC is so far ahead.
+// withNTP is a controller whose captured NTP is on as on says, on the rig's machine, at a place a PATCH stores where stored.
+func (r *rtcRig) withNTP(on string, stored bool) *Sim {
+	r.t.Helper()
+	rules := map[Place]WriteRule{}
+	if stored {
+		rules[Place{"/ntp", "/On"}] = WriteRule{Class: WriteStored}
+	}
+	src := logCapture(nil)
+	src["/ntp"] = Resource{Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
+		Body: []byte(`{"On":` + on + `}`)}
+	s, err := New(src, testErrs, r.m, clock.NewDriven(time.Unix(2000, 0)), WithBootTime("bmc", 0), WithClockOf("host"),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
+		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog},
+			Properties: rules}))
+	testkit.Must(r.t, err)
+	return s
+}
+
 func (r *rtcRig) holds(seconds string) { r.publishes(r.rtc, seconds) }
 
 // forgets has the machine drop all of its history.
@@ -154,15 +173,7 @@ func TestClockMachine(t *testing.T) {
 	t.Run("a controller that starts under an offset shows it, and under NTP does not", func(t *testing.T) {
 		r := newRTCRig(t)
 		r.holds("3600")
-		made := func(on string) *Sim {
-			src := logCapture(nil)
-			src["/ntp"] = Resource{Status: 200, Body: []byte(`{"On":` + on + `}`)}
-			s, err := New(src, testErrs, r.m, clock.NewDriven(time.Unix(2000, 0)), WithBootTime("bmc", 0), WithClockOf("host"),
-				WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
-				WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog}}))
-			testkit.Must(t, err)
-			return s
-		}
+		made := func(on string) *Sim { return r.withNTP(on, true) }
 		r.s = made("false")
 		r.wantTime("a new controller", 5600)
 		r.publishes("fan.power", "off")
@@ -170,6 +181,39 @@ func TestClockMachine(t *testing.T) {
 		if got := made("true").Time(r.m.View()).Unix(); got != 2000 {
 			t.Errorf("a new controller under NTP has its clock at %d, want 2000", got)
 		}
+	})
+	t.Run("a set by the controller's own firmware turns NTP off, and is kept", func(t *testing.T) {
+		r := newRTCRig(t)
+		r.holds("3600")
+		r.s = r.withNTP("true", true)
+		r.s.SetTime(time.Unix(2600, 0))
+		r.wantTime("set under NTP", 2600)
+		if r.s.ntpOn(r.s.storeNow(), r.m.View()) {
+			t.Error("NTP is still on")
+		}
+		r.s.ntpClock(r.s.storeNow(), r.m.View()) // as every write that lands has it
+		r.wantTime("after a write", 2600)
+		kept, err := r.s.Prepare(r.s.Save())
+		testkit.Must(t, err)
+		r.s.Commit(kept)
+		r.wantTime("after a restore", 2600)
+		r.holds("7200")
+		r.wantTime("the RTC set another hour ahead", 2600+3600)
+	})
+	t.Run("a set by the firmware leaves on an NTP that no PATCH could store off, and what is saved restores", func(t *testing.T) {
+		r := newRTCRig(t)
+		r.s = r.withNTP("true", false)
+		r.s.SetTime(time.Unix(2600, 0))
+		if _, err := r.s.Prepare(r.s.Save()); err != nil {
+			t.Errorf("the state saved after the set does not restore: %v", err)
+		}
+		r.wantTime("under NTP", 2000)
+	})
+	t.Run("a set by the firmware with NTP off is taken, stored by a PATCH or not", func(t *testing.T) {
+		r := newRTCRig(t)
+		r.s = r.withNTP("false", false)
+		r.s.SetTime(time.Unix(2600, 0))
+		r.wantTime("set with NTP off", 2600)
 	})
 	t.Run("a controller that no machine clock moves keeps the reference", func(t *testing.T) {
 		r := newRTCRig(t)

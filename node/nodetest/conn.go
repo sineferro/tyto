@@ -131,17 +131,31 @@ func WantReset(t *testing.T, err error, what string) {
 	}
 }
 
-// Within is what ch gives, failing the test where nothing comes within the failsafe, so that a hang is a failure.
-func Within[T any](t *testing.T, ch <-chan T) T {
+// Within is what ch gives, failing the test where nothing comes within the failsafe, so that a hang is a failure. It
+// logs every goroutine's stack as it fails.
+func Within[T any](t testing.TB, ch <-chan T) T {
+	t.Helper()
+	return within(t, ch, Failsafe)
+}
+
+func within[T any](t testing.TB, ch <-chan T, bound time.Duration) T {
 	t.Helper()
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(Failsafe):
+	case <-time.After(bound):
+		logStacks(t)
 		t.Fatal("nothing came within the failsafe: the node hangs")
 	}
 	var zero T
 	return zero
+}
+
+// logStacks logs every goroutine's stack: a hang too rare to bring back shows where it is only as it happens.
+func logStacks(t testing.TB) {
+	t.Helper()
+	buf := make([]byte, 8<<20)
+	t.Log("every goroutine at the failsafe:\n" + string(buf[:runtime.Stack(buf, true)]))
 }
 
 // Waiting reports whether a goroutine waits as wait says, from within the function frame names, as it comes to; false

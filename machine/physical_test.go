@@ -68,6 +68,27 @@ func TestPhysicalActs(t *testing.T) {
 		nothingPublished(t, m, 0, "a guarded button")
 		refusedBy(t, m, hostOn, "host.power-on")
 	})
+	t.Run("a reset button mid-transition or with AC off does nothing; a controller's host reset is refused", func(t *testing.T) {
+		m, clk := driven(t, rigOpts{delays: map[string]machine.Delays{"host": {Off: time.Second}}})
+		mustDo(t, m, hostOff, machine.Applied)
+		seq := m.View().Seq()
+		mustDo(t, m, reset(operator, machine.HostReset), machine.Applied)
+		refusedBy(t, m, reset(bmc, machine.HostReset), "transition")
+		nothingPublished(t, m, seq, "a reset button mid-transition")
+		clk.Advance(time.Second)
+		dark := build(t, rigOpts{state: dark()})
+		mustDo(t, dark, reset(operator, machine.HostReset), machine.Applied)
+		nothingPublished(t, dark, 0, "a reset button with AC off")
+		refusedBy(t, dark, reset(bmc, machine.HostReset), "ac-off")
+	})
+	t.Run("a reset button resets a host that runs", func(t *testing.T) {
+		m := build(t, rigOpts{state: powered()})
+		seq := m.View().Seq()
+		mustDo(t, m, reset(operator, machine.HostReset), machine.Applied)
+		if len(since(t, m, seq)) == 0 {
+			t.Error("a reset button on a host that runs published nothing")
+		}
+	})
 	t.Run("a button turns the host on and off", func(t *testing.T) {
 		m := build(t, rigOpts{state: standby()})
 		mustDo(t, m, press, machine.Applied)

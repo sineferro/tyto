@@ -14,11 +14,11 @@ A command's `--help` lists the same codes.
 | 0 | complete and sanitized clean; the session deleted |
 | 1 | complete, but the sanitized output has residual findings: it stays marked, see the report |
 | 2 | usage or configuration error; nothing sent |
-| 3 | target unreachable before login, or its leaf certificate not the pinned one or not trusted |
+| 3 | target unreachable, a login answered with no 2xx, 401 or 403, or its leaf certificate not pinned or not trusted |
 | 4 | refused by policy: the safety guard tripped, a bug; or a --roost that is no roost |
 | 5 | internal error |
-| 10 | partial: stopped by the load contract, a request, runtime or log cap, a signal, or a write error; not sanitized |
-| 11 | authentication failed |
+| 10 | partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error |
+| 11 | authentication failed: the login answered 401 or 403 |
 | 12 | complete, but the logout failed: a session may be left on the BMC |
 | 13 | complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize |
 
@@ -48,6 +48,22 @@ A command's `--help` lists the same codes.
 | 2 | usage error: a bad flag, input or path, or a filesystem the operator must fix |
 | 5 | internal error |
 
+## `tyto fw`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument |
+
+## `tyto fw probe`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done: the image's service root answered |
+| 1 | the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed |
+| 2 | usage error: a bad flag or file, or a directory that cannot be used |
+| 5 | internal error |
+
 ## `tyto record`
 
 | Code | Meaning |
@@ -57,7 +73,7 @@ A command's `--help` lists the same codes.
 | 3 | the upstream was never reached |
 | 4 | a request was refused as a relay |
 | 5 | internal error |
-| 10 | a record was lost |
+| 10 | a record was lost, or a connection past the cap was closed unread |
 | 11 | the auth-failure limit was reached |
 | 12 | the upstream's certificate changed mid-run |
 | 13 | the drain cut a request in flight |
@@ -84,6 +100,7 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | reported |
 | 2 | usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections |
+| 5 | internal error: standard output could not be written |
 
 ## `tyto record verify`
 
@@ -133,7 +150,7 @@ A command's `--help` lists the same codes.
 | 1 | gaps were listed, or a capture that cannot be read was, among every capture |
 | 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
 | 4 | a capture or the roost is refused |
-| 5 | internal error: the capture could not be verified |
+| 5 | internal error: the capture could not be verified, or standard output could not be written |
 
 ## `tyto roost init`
 
@@ -151,7 +168,7 @@ A command's `--help` lists the same codes.
 | 0 | done |
 | 2 | usage error: a bad flag, a directory, capture, denylist or waivers file that is not there or cannot be used, or a file that cannot be written |
 | 4 | the capture or the roost is refused, or a file to write is there already |
-| 5 | internal error: the capture could not be verified |
+| 5 | internal error: the capture could not be verified, or standard output could not be written |
 | 13 | a signal ended the run; nothing was written, unless it says what it wrote could not all be removed |
 
 ## `tyto serve`

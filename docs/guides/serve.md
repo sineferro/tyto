@@ -13,6 +13,7 @@ Build tyto first, from the repository root, with `go build`. The commands below 
 
 - **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600. With
   no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
+  A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` holds at least 16 bytes. It is read from the environment alone, never
   from a flag or a file. Without it `serve` exits 2.
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
@@ -190,8 +191,17 @@ variables or the directory is unusable or the program does not start.
 
 The program runs in QEMU's seccomp sandbox, with spawning, raising privileges, setting resources and the obsolete system
 calls denied. Only Linux has it: on macOS and the BSDs, or with a QEMU built without seccomp, `--no-sandbox` runs the program
-outside it. Elsewhere than Linux, a node with `--vm` and without `--no-sandbox` refuses the start with exit 2, naming the
-flag, and `--no-sandbox` without `--vm` is a usage error.
+outside it, and nothing then filters the program's system calls. Elsewhere than Linux, a node with `--vm` and without
+`--no-sandbox` refuses the start with exit 2, naming the flag, and `--no-sandbox` without `--vm` or `--emulate` is a usage
+error. The flag is one for every QEMU the node runs, the host's and an emulated controller's.
+
+Where the kernel does not end a child with its parent, which is every system but Linux, each QEMU is run under a small
+reaper, the `tyto` binary run again in a process group of its own, which starts the program in another, the program's. When
+the node ends the program, or the node itself ends, by a crash or a signal it does not take too, the reaper kills the
+program's whole group, waits for the program and then ends; a node that ends a program returns only once it is gone. A
+reaper that is killed or stopped from outside while the node runs is passed over: the node kills the program's group itself
+when it ends the program. Only a reaper killed after the node has ended leaves the program running. On Linux the kernel
+ends the program with the node.
 
 Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
 is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
@@ -294,6 +304,172 @@ An image that could not be given is listed among the run's divergences, as `host
 "an address that is neither http nor https", "an address that refused, or did not answer", "an answer that was no image",
 "a transfer that stalled or took too long", "an image that was too large", "an image that could not be stored or attached" and
 "more images than the VM holds". The address is never in it.
+
+## Run the BMC from its firmware image
+
+[emulate.md](emulate.md) is the walk-through; this is the reference.
+
+By default the node's BMC is the simulated controller. `--emulate bmc --image bmc=FILE --vm SETTINGS` has the node run the
+BMC's own firmware image in QEMU instead, as the platform tree's `emulation/bmc.yaml` says (see
+[the emulation file](../reference/roost.md#emulationcontrolleryaml)): its flash is built from the image the first time, its
+boot environment is kept, and its Redfish service is what the firmware itself serves. The node still models the machine
+behind it, so the operator API reads and acts on the machine as before; AC loss and return take the firmware's power and
+give it back, and the operator's reset of the BMC is a reset of the emulated machine.
+
+The settings file gives `emulator`, the program that runs the image (for example `qemu-system-arm`), and `directory`, where
+node `i` keeps the controller's files, in `node-i/bmc`; it may leave out `qemu`, and then the host runs no virtual machine
+and the file gives none of the host's keys.
+The platform tree needs an emulation file with a recipe for the BMC's level, and the node needs the emulator program and an
+image that the recipe's storage holds. An image whose SHA-256 the recipe does not list runs, with a warning in the log. A
+firmware that does not answer within the recipe's bound is logged as not ready, and logged again if it answers later.
+So is one that had answered, then restarted or was reset, and has not answered again within that bound; a service that
+stops answering with no restart is not watched for. One whose process ends, or whose monitor breaks, or that could not
+be started because its boot environment could not be written, is listed among the run's failures as `controller`. The
+firmware's console is never in the log: when it is not ready in time, at first or after a restart, or is lost, the
+console's last text (64 KiB at most) is written to `console.log` in the controller's
+directory, and the log says where. Each start removes the file of the start before.
+
+`--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
+it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
+Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
+login, and answers only what its firmware serves without one. Its flash and its reset to factory are as the BMC's.
+
+The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
+controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
+a register file reads the presence, power and firmware versions of the machine's parts, a clock chip tells the
+controller's time, and a PMBus power part reads the signals of a component. A part answers from what the node last gave it, the clock from the node's time, and never waits on the
+emulator. A part that answers too late is cut off by the emulator and connected again, which
+loses one transfer; the firmware runs on.
+
+The recipe's `lines` join the firmware's pins to the machine: its power, reset and NMI outputs act on the computer, and its
+inputs follow the computer's power. The inputs that change together are set one at a time, in the order the recipe lists
+them and with the delays it states for each edge, as a board's lines follow its power good: a firmware may miss an edge
+that comes too close behind another (see [the lines](../reference/roost.md#emulationcontrolleryaml)).
+
+The emulator runs in QEMU's seccomp sandbox (`-sandbox`), which QEMU has on Linux alone: elsewhere `tyto serve` refuses
+`--emulate` and names `--no-sandbox`, which runs the emulator outside the sandbox, as it runs the host's program, and so
+with no filter on the firmware's system calls. Where the emulator does not start in the sandbox, as one built without
+seccomp does not, the refusal names the flag too, unless it was given. The emulator runs in the controller's directory, with
+no sound and networks that lead nowhere: only the firmware's HTTPS port (443), its IPMI over LAN port (UDP 623) and the
+ports that a link of another emulated controller names toward it are forwarded, the TCP ones from sockets in the
+controller's directory, the UDP one from a loopback port of the node's own, and the firmware's other ports are closed.
+
+### What an emulated BMC serves
+
+The node listens on `--addr` and, where `--ipmi-addr` is given, on `--ipmi-addr`, and hands every connection and datagram to
+the firmware's own service byte for byte. It reads no request and rewrites no answer, so what a client sees, its Redfish
+tree, its IPMI and its sessions, is the firmware's, and the roost's capture of the BMC is not what is served. The node
+refuses connections while the firmware does not answer: before it has, after an AC loss or a cycle until it answers again,
+and once it is lost. Connections and flows open when the firmware ends, or is reset, are ended with it. At most 256 connections
+are held at once; one more is reset. A client that shuts its end of a connection leaves the firmware's end open for a minute
+at most. An IPMI client's flow ends after a minute with no datagram.
+
+These faults work, since they need no request: `reset`, `hang` and `latency` of Redfish connections, and `ipmi-latency` and
+`ipmi-drop` of IPMI datagrams, each with no `method`, `path`, `netFn` or `command`. They meet each connection, or datagram,
+where a simulated node's meet each request, so `count`, `probability` and `window` count connections and datagrams, and a
+connection a fault holds counts as `holding` until it ends. An IPMI fault counts every datagram, presence pings and malformed
+ones included, where a simulated BMC counts only the commands it parses. A `hang` has no `bytes`. An `ipmi-drop` has the
+firmware carry out the datagram and loses its answer; an `ipmi-latency` holds the datagram back before the firmware sees it,
+and a datagram held back when the firmware ends, or is reset, is dropped and keeps its count.
+
+Since the node reads no datagram, it gives each answer of the firmware to the oldest datagram of that client not yet
+answered, and what the firmware sends while none waits, such as the console of serial over LAN, to the client as well. A
+datagram the firmware never answers, such as a request before its IPMI service is up, is forgotten once the
+client's flow has had no answer for a second; until then, an `ipmi-drop` after it lets its own datagram's answer through and
+loses the next one's.
+
+The HTTPS service is forwarded from a socket, `https.sock` in the controller's directory, which no other process can take. A
+directory whose path leaves no room for the socket's name in a socket's address (about a hundred bytes) is refused when the node
+opens the controller, as it is for the console's and the parts' sockets. The socket is left in the directory when the node
+ends, and the next start's emulator binds it afresh. Many connections at once may find the emulator's socket full for a moment;
+the node then dials again, for up to two seconds. The IPMI service needs a UDP port, which is chosen when the node opens the
+controller. Where another process has taken it by the time the emulator starts, the emulator is launched again on a fresh
+port, three launches in all; then the BMC is lost, the log says that its forward could not be set up, and the next start
+begins on yet another port.
+
+Everything that needs a request read or an answer rewritten is refused with 409 and the reason `bmc-emulated-request`: the
+faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipmi-truncate` and `ipmi-expire`, any fault with a
+`method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
+refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
+`controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
+the update expectations, refusals and stalls, the attestation symptoms, a level move, the snapshot and the restore, and the
+request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the simulated controller keeps. The node's clock
+cannot be scaled or advanced, since the firmware runs on wall time.
+
+An update is the firmware's own: it writes its flash and restarts, and the node reads none of its tasks or versions, so the
+machine's versions and level do not change by it. Where an update leaves the boot environment without the file's variables,
+the emulator is stopped, ended and started again on the same flash with them put back, once a start: a firmware that loses
+them again boots as it is, and the log says so. An AC loss writes nothing: the flash holds what the firmware had written. A
+factory default of the BMC builds its storage again beside the old, from the image only if its hash is still the one the node
+was started with, and starts it where it ran.
+
+A recipe with a `clock`, or a `clock` part on a bus, has the firmware given the controller's time, the one its answers are
+dated by, and a time the firmware sets is the controller's from then on, NTP turned off as a client turns it off to set the
+clock; without either the firmware is given no date. With a `clock`, the firmware's clock is read every 5 s, and not at a
+reset, whose registers the emulator has cleared by then: a set in the 5 s before a reset or an AC loss can be lost. The acts
+on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the BMC is a reset
+of the emulated machine, which ends the connections the firmware held.
+
+### The host of an emulated BMC
+
+A recipe's `kcs` or `ssif` gives the host's virtual machine an IPMI interface to the firmware, and its `console` joins a serial
+port of the firmware to the host's console. The interface of the host follows the firmware: a KCS port for a `kcs` channel, an
+SMBus device for an `ssif`. A request of the host is passed to the firmware one at a time, in the order they come, and its answer
+comes back; one the firmware does not answer in time is answered with a completion code that says so, and the next goes on as
+normal. Over KCS the node plays a Linux host's driver: it waits up to 5 seconds for the firmware to take or give each byte, and a
+wait that runs out, or a channel in a state the step does not expect, is followed by an abort and the request sent again, until
+the third such failure, the aborts' own included. What bounds a request is its caller: a request of the host's guest is answered
+within 3.5 seconds, before the emulator answers the guest with a timeout of its own at 4, so a wait of 5 never runs out for it,
+though a channel astray is still recovered from; the BIOS's ask has its 10 seconds, room for one recovery; the clear has its 15,
+room for two; and no request takes more than 30 seconds. A request cut short leaves the channel to the next one's start, which
+aborts what is left of it. Over SMBus a request that gets no answer is sent again after a pause of some seconds, a few times,
+before the host is told it failed. A firmware that refuses to be read over SMBus, as one on the register set that takes writes
+alone does, is refused by name once, in the log, and each request of the host is then answered with an error.
+
+When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the answer as the
+host's boot request (a request that is not valid, or names no device, is none), and clears a request for one boot alone in the
+firmware once the machine has it. The host's start waits for the answer, for at most 10 seconds: POST does not begin and the
+host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves the host to start after
+the wait with no boot request, whatever one an earlier start left, and the node logs it once for the start. The clear has a
+bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a clear the firmware refuses
+is logged. A move to another level, a snapshot and a restore are refused on such a node, so none comes during the wait. Only a
+start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held, and
+neither is a reset of the host by itself.
+
+What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
+host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
+is lost.
+
+### Probe an image first
+
+Before an image has an emulation file, `tyto fw probe --machine TYPE --image FILE` boots it with no machine behind it
+and says what it wanted: how far the boot got, both the furthest stage and the stage at the end, how long the console
+had then been silent, the restarts, the units that failed to start or were started again once started, the GPIO lines
+the console says were not found, the pins of the SoC's main GPIO controller the firmware drove, and, from an emulator
+that traces them, the I2C addresses nothing answered. Pins of other controllers, such as a second GPIO controller or
+serial GPIO, are not read. Where the monitor stops answering, or no read of every pin completed, the report says the
+pins are not known. It then prints an emulation file as far as the run tells, which `tyto roost check` reads once it is
+in the platform tree. Lines and parts are left to you, since only you know the board.
+
+The addresses are listed where the emulator has the `i2c_start_unanswered` trace event (`qemu-system-arm -trace help`
+lists it): by bus, with each address, whether the start was to send or to receive, and how often it was seen. Stock QEMU
+has no such event, and the report then says that the list is not available. The list needs an emulator built with the
+`log` trace backend: with `simple` the file is binary and reads as no addresses and lines not understood, and with
+`syslog` the report says the trace could not be read. Once the trace is longer than is read of it, the probe turns the
+event off and the report says the list was cut.
+
+```
+tyto fw probe --machine ast2600-evb --image obmc.static.mtd --out probe-out
+```
+
+Without `--emulation` the image is put whole at the start of one flash of its size, and the board has one network port,
+the first the machine wires. An image laid out or wired otherwise needs a file that says so, given with `--emulation`; run
+the probe again with each change. The exit code is 0 when the service root answered and 1 when it did not, when the run
+was interrupted, or when a file of `--out` could not be written at the end, with the report printed in each case. Where
+the emulator ended or did not start, its own last messages go to standard error and follow the report in `report.txt`. A
+printed file from a run whose service root did not answer says so above its ready bound, which is then the one the run
+used. The run's own directory, made under `--out` or else the temporary directory, holds a unix socket, so that path
+must be short. See [the command line](../reference/cli.md#tyto-fw-probe).
 
 ## Choose a machine or platform
 

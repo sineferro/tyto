@@ -28,11 +28,12 @@ var (
 
 // Run modes and failure kinds the status block names.
 const (
-	RunReplay   = "R-replay"
-	RunModelled = "L0"
-	KindPanic   = "panic"
-	KindListen  = "listen"
-	KindHost    = "host"
+	RunReplay      = "R-replay"
+	RunModelled    = "L0"
+	KindPanic      = "panic"
+	KindListen     = "listen"
+	KindHost       = "host"
+	KindController = "controller"
 )
 
 const (

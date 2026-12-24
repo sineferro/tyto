@@ -61,6 +61,9 @@ type Config struct {
 	Index       int            // the node's number among its replicas, from 1; 0 is a lone node's 1
 	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
 	view        recorded.Store // the capture under the node's own identity; nil serves it as captured
+	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
+	// on which the delay would never pass.
+	Undelayed bool
 	// Level resolves a bundle of the node's platform tree, for the operator's act that moves the node to it: the start
 	// of that bundle, admission.ErrNoBundle for one the tree lacks. A node without it has no such act. It is called with the
 	// node's acts held off, once a call.
@@ -72,6 +75,13 @@ type Config struct {
 	// Host runs the host of the computer the BMC powers as a virtual machine, which only a modelled node whose BMC
 	// powers a computer that has a host can; nil leaves it to the timers, and nothing of a VM is touched.
 	Host *HostVM
+
+	// Emulate runs the BMC's own firmware image in an emulator, which only a modelled node whose platform has an emulation
+	// file for its BMC can; nil leaves the BMC to the simulated controller.
+	Emulate *EmulatedBMC
+
+	// EmulateHMC does the same for the controller the topology names hmc, which the BMC relays to.
+	EmulateHMC *EmulatedBMC
 }
 
 var listen = net.Listen
@@ -114,6 +124,8 @@ type Node struct {
 	pins           *pins.Pins         // operator state: a restart keeps them
 	ledger         *controller.Ledger // the firmware updates the controllers took, and the images expected
 	vm             vm.Host            // the virtual machine that runs the host, nil for none
+	bmc            bmc                // how the node drives the controller that answers as its BMC
+	hmc            *emulatedBMC       // the emulated controller behind it, nil for none
 	att            attestation        // what the controllers attest with, and the symptoms the operator armed
 	sched          *schedule          // operator state: a restart keeps it, and a snapshot does not hold it
 	levels         bool               // the node levels itself: modelled, with a tree to move in
@@ -216,7 +228,13 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 			n.model.m.Stop()
 		}
 		n.closeHost()
+		n.closeHMC()
+		n.bmc.close()
 		return nil, err
+	}
+	// The controller first: the host's machine joins the sockets that its emulator listens at.
+	if err := n.openEmulated(clk); err != nil {
+		return fail(err)
 	}
 	if err := n.openHost(); err != nil {
 		return fail(err)
@@ -251,6 +269,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	}
 	n := &Node{clk: clock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1), tree: treeOf(r, cfg),
 		ledger: controller.NewLedger()}
+	n.bmc = &simBMC{n}
 	n.att = attestation{ca: cfg.TestCA, node: max(cfg.Index, 1), armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
 	n.sched = newSchedule(n)
@@ -289,10 +308,24 @@ func (n *Node) bind(clk clock.Clock) error {
 	if n.cert, err = https.Certificate(clk.Now()); err != nil {
 		return err
 	}
+	if err = n.bindSurfaces(); err != nil {
+		return err
+	}
+	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
+		n.closeSurfaces()
+		return ErrListen
+	}
+	n.validity.Exposure = operator.Exposed(n.admin.Addr())
+	return nil
+}
+
+// bindSurfaces binds the sockets of the surfaces the node serves: its Redfish one and, for a platform that serves IPMI, or
+// a node whose BMC is emulated and has an address for it, its IPMI one.
+func (n *Node) bindSurfaces() (err error) {
 	if n.redfish, err = bindRedfish(n.cfg.RedfishAddr); err != nil {
 		return ErrListen
 	}
-	if servesIPMI(n.res) {
+	if servesIPMI(n.res) || n.cfg.Emulate != nil && n.cfg.IPMIAddr != "" {
 		pc, err := boundPackets(n.cfg.IPMIAddr)
 		if err != nil {
 			n.redfish.Close()
@@ -301,15 +334,17 @@ func (n *Node) bind(clk clock.Clock) error {
 		n.ipmi, n.unserved = packets{pc}, surf.New(n.clk, platform.Surface{}, nil, nil)
 		_ = n.unserved.Set(surf.Crashed, 0) // which is a state to set
 	}
-	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
-		n.redfish.Close()
-		if n.ipmi != nil {
-			n.ipmi.Close()
-		}
-		return ErrListen
-	}
-	n.validity.Exposure = operator.Exposed(n.admin.Addr())
 	return nil
+}
+
+// closeSurfaces closes the sockets bindSurfaces bound.
+func (n *Node) closeSurfaces() {
+	if n.redfish != nil {
+		n.redfish.Close()
+	}
+	if n.ipmi != nil {
+		n.ipmi.Close()
+	}
 }
 
 // compose builds the controllers of the node's life number, of the start res, its capture as t serves it, and its model
@@ -353,15 +388,14 @@ func seedOf(seed []byte, words ...string) []byte {
 // Close releases a node that will not be served.
 func (n *Node) Close() {
 	n.sched.stop()
-	n.redfish.Close()
+	n.closeSurfaces()
 	n.admin.Close()
-	if n.ipmi != nil {
-		n.ipmi.Close()
-	}
 	if mo := n.modelNow(); mo != nil {
 		mo.m.Stop()
 	}
 	n.closeHost()
+	n.closeHMC()
+	n.bmc.close()
 }
 
 // compose builds the node's controllers from t, one per answering controller of the capture, each on its profile: the
@@ -423,6 +457,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 
 	slots := controller.NewTokens(expandSlots, clock.Real(), expandWait)
 	reads := func(c answerer.ID, q profile.Queries) controller.Option {
+		if cfg.Undelayed {
+			q.AllAfter = profile.Value[time.Duration]{}
+		}
 		return controller.WithQueries(controller.Reads{Queries: q, From: t.Reader(c, forms),
 			Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { refused.Add(1) },
 			Expanding: slots})
@@ -537,6 +574,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		if r.rc, err = build(); err != nil {
 			return nil, https.Limits{}, v, err
 		}
+		if n != nil && n.hmc != nil && n.hmc.id == id {
+			r.load = nil // the firmware bears its own load
+		}
 		if mo != nil {
 			r.rebuild = build
 			l.relays[id] = r
@@ -545,6 +585,9 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	}
 	opts = append(opts, controller.WithRelays(func(path string) controller.Relayer {
 		if r, ok := relayed[t.Owner(path)]; ok {
+			if n != nil && n.hmc != nil && n.hmc.id == r.id {
+				return emulatedRelay{r, n.hmc}
+			}
 			return r
 		}
 		return nil
@@ -644,16 +687,18 @@ func listenAdmin(addr string) (net.Listener, error) {
 
 // backend is the node as the operator API reads and acts on it.
 func (n *Node) backend() operator.Backend {
-	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: n.requests,
-		RedfishLog:  n.redfishLog,
+	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: readable(n.requests),
+		RedfishLog:  readable(n.redfishLog),
 		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
 		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout,
-		Faults: faultTable{n.faults, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched, ReadGuard: readGuard}
+		Faults: faultTable{n.faults, n.ipmi != nil, n.cfg.Emulate != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched,
+		ReadGuard: readGuard}
 	if n.ipmi != nil {
-		b.IPMILog = n.ipmiLog
+		b.IPMILog = readable(n.ipmiLog)
 	}
 	if n.model != nil {
 		b.Attestation = attests{n}
+		b.Power, b.Machine, b.Changes, b.Clocks = n.computerPower, n.machineState, n.machineChanges, n.controllerClocks
 	}
 	if n.model != nil {
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
@@ -666,6 +711,11 @@ func (n *Node) backend() operator.Backend {
 		if n.cfg.Level != nil && n.cfg.view == nil {
 			b.Level = n.level
 		}
+		if n.cfg.Emulate != nil {
+			refuseSimulated(&b, n.emulatedOf)
+		} else if n.cfg.EmulateHMC != nil {
+			refuseSimulatedHMC(&b)
+		}
 	}
 	return b
 }
@@ -674,8 +724,9 @@ func (n *Node) backend() operator.Backend {
 // steps the clock between a level's taking of the machine's state and its new machine's taking it up.
 //
 // An advance past the due instant of an entry of the schedule is made in steps, each ending at the next instant an entry
-// falls due, where it lets go of the operator's lock and fires what is due: so the act sees the clock at its entry's
-// instant, and what it starts counts from there. With nothing due in the advance it is one step.
+// falls due, where it lets go of the operator's lock and fires what is due, waiting for what another goroutine's firing
+// makes of it: so the act sees the clock at its entry's instant, what it starts counts from there, and the advance
+// answers once every entry it brought due has answered. With nothing due in the advance it is one step.
 type acted struct {
 	*clock.Scaled
 	opmu  *sync.Mutex
@@ -708,7 +759,8 @@ func (c acted) advance(d time.Duration) error {
 	for {
 		step := d
 		now := c.Now()
-		if due, ok := c.sched.after(now); ok {
+		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
+		if due, ok := c.sched.after(now); ok && !now.Add(d).After(clock.Last) {
 			step = min(d, due.Sub(now))
 		}
 		err := c.step(step)
@@ -716,7 +768,7 @@ func (c acted) advance(d time.Duration) error {
 		c.n.suitNow()
 		// Fired on a refused step too: the base clock may have reached an entry while the step waited.
 		c.n.firing.Add(1)
-		c.sched.fire()
+		c.sched.drain()
 		c.n.firing.Add(-1)
 		if err != nil {
 			return err
@@ -740,28 +792,24 @@ func (n *Node) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer n.closeHost() // after the machine has stopped, and with no lock held
+	defer n.bmc.close()
+	defer n.closeHMC()
 	if n.model != nil {
 		defer n.stop()
 	}
 	defer n.sched.stop()
-	// Made before the operator can act, so that an act that changes a surface finds the socket to wait for.
-	g := newGate(n.redfish, n.index, n.surfaceNow, func() {
-		n.log("%s: the Redfish port could not be listened on again", n.failedAs(operator.KindListen, "redfish"))
-	}, func() {
-		n.log("the Redfish port could not be kept: a crashed surface takes each connection and resets it")
-	})
-	gates := []*gate{g}
-	if n.ipmi != nil {
-		gates = append(gates, packetGate(n.ipmi, n.index, n.ipmiSurfaceNow, func() {
-			n.log("%s: the IPMI port could not be listened on again", n.failedAs(operator.KindListen, ipmiSurface))
-		}, func() {
-			n.log("the IPMI port could not be kept: a crashed surface drops each datagram")
-		}))
-	}
+	gates := n.newGates()
 	n.mu.Lock()
 	n.gates = gates
 	n.mu.Unlock()
+	n.opmu.Lock()
+	n.bmc.begin()
+	if n.hmc != nil {
+		n.hmc.begin()
+	}
+	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
+	crashPoint(n.index, "sockets-made")
 	admin := adminServer(n.handler())
 	var (
 		wg       sync.WaitGroup
@@ -787,6 +835,30 @@ func (n *Node) Serve(ctx context.Context) error {
 	}
 	wg.Wait()
 	return errors.Join(rfErr, adminErr, closeErr)
+}
+
+// newGates are the gates of the node's own sockets, made before the operator can act so that an act that changes a surface
+// finds the socket to wait for: the Redfish one first. The sockets of a node that emulates its BMC follow its firmware.
+func (n *Node) newGates() []*gate {
+	redfish, ipmiOf := n.surfaceNow, n.ipmiSurfaceNow
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		redfish = func() *surf.Surface { return e.sf }
+		ipmiOf = redfish
+	}
+	g := newGate(n.redfish, n.index, redfish, func() {
+		n.log("%s: the Redfish port could not be listened on again", n.failedAs(operator.KindListen, "redfish"))
+	}, func() {
+		n.log("the Redfish port could not be kept: a crashed surface takes each connection and resets it")
+	})
+	gates := []*gate{g}
+	if n.ipmi != nil {
+		gates = append(gates, packetGate(n.ipmi, n.index, ipmiOf, func() {
+			n.log("%s: the IPMI port could not be listened on again", n.failedAs(operator.KindListen, ipmiSurface))
+		}, func() {
+			n.log("the IPMI port could not be kept: a crashed surface drops each datagram")
+		}))
+	}
+	return gates
 }
 
 // stop stops the node's machine once no act of the operator is under way: a level under way makes the machine stopped.
@@ -886,6 +958,9 @@ func (n *Node) serveLife(ctx context.Context, gates []*gate, l *life, lim https.
 		err = errors.Join(err, ipmiErr)
 	}()
 	wg.Go(func() { n.recoveries(ctx, l) })
+	if e, ok := n.bmc.(*emulatedBMC); ok {
+		return e.serve(ctx, gates) // the firmware answers; the life serves nothing on these sockets
+	}
 	if l.ipmi != nil {
 		wg.Go(func() {
 			if ipmiErr = n.answerIPMI(ctx, gates[1], l); ipmiErr != nil {
@@ -1342,8 +1417,8 @@ func (n *Node) BoundTo(path string) []string {
 	return out
 }
 
-// RedfishAddr is where the Redfish listener is bound.
-func (n *Node) RedfishAddr() net.Addr { return n.redfish.Addr() }
+// RedfishAddr is where the node's Redfish listener is bound, whether its BMC is simulated or emulated.
+func (n *Node) RedfishAddr() net.Addr { return n.bmc.addr() }
 
 // AdminAddr is where the operator listener is bound.
 func (n *Node) AdminAddr() net.Addr { return n.admin.Addr() }
@@ -1413,6 +1488,11 @@ func (n *Node) requests() []operator.Request {
 func (n *Node) redfishLog() []operator.Request { return listed(n.current().Log(), requested) }
 
 func (n *Node) ipmiLog() []operator.IPMILogged { return listed(n.current().IPMILog(), ipmiLogged) }
+
+// readable is a log that is read with no error.
+func readable[R any](log func() []R) func() ([]R, error) {
+	return func() ([]R, error) { return log(), nil }
+}
 
 func listed[E, R any](log []E, row func(E) R) []R {
 	out := make([]R, len(log))

@@ -126,3 +126,62 @@ func TestPrepareInstall(t *testing.T) {
 		wg.Wait()
 	})
 }
+
+func TestOwnSavePrepares(t *testing.T) {
+	prepares := func(t *testing.T, m *machine.Core) {
+		t.Helper()
+		if _, err := m.Prepare(bytes.NewReader(saved(t, m))); err != nil {
+			t.Fatalf("Prepare of the machine's own save = %v", err)
+		}
+	}
+	held := func(t *testing.T, o rigOpts) (*machine.Core, *clock.Driven, asker) {
+		t.Helper()
+		m, clk := driven(t, o)
+		a := asker{make(chan uint64, 8)}
+		if err := m.AttachBIOS("host", a); err != nil {
+			t.Fatal(err)
+		}
+		return m, clk, a
+	}
+	t.Run("an OS set to ignore requests acts on the one in hand", func(t *testing.T) {
+		m, clk := driven(t, rigOpts{hosts: none(machine.OSHonours)})
+		applied(t, m, shutdown, cmd(operator, machine.OS{Computer: "host", Response: machine.OSIgnores}))
+		prepares(t, m)
+		clk.Advance(shutdownFor)
+		wantValue(t, m, hostPower, machine.PowerOff, "at the time of the request in hand")
+	})
+	t.Run("a hold from a start that kept its last boot's progress", func(t *testing.T) {
+		state := standby()
+		state[hostBoot] = valid(complete)
+		m, _, _ := held(t, rigOpts{state: state, hosts: none(machine.OSHonours)})
+		applied(t, m, hostOn)
+		prepares(t, m)
+	})
+	t.Run("a graceful request to a host with no POST, held for its BIOS, is taken to no effect", func(t *testing.T) {
+		bare := map[string]machine.Host{"host": {OS: machine.OSHonours, Shutdown: shutdownFor}}
+		m, clk, _ := held(t, rigOpts{state: standby(), hosts: bare})
+		applied(t, m, hostOn, shutdown)
+		prepares(t, m)
+		clk.Advance(shutdownFor)
+		wantValue(t, m, hostPower, machine.PowerOn, "after the time a request would take")
+	})
+	t.Run("a host reset that takes time ends a hold, and the POST after it holds anew", func(t *testing.T) {
+		took := map[machine.ResetClass]time.Duration{machine.HostReset: time.Second}
+		resets := map[string]machine.Delays{"host": {Resets: took}}
+		m, clk, a := held(t, rigOpts{state: standby(), hosts: none(machine.OSHonours), delays: resets})
+		applied(t, m, hostOn)
+		first := a.next(t)
+		applied(t, m, hostCycle(bmc, machine.HostReset))
+		prepares(t, m)
+		refusedBy(t, m, answer(first, machine.Boot{Target: "Pxe"}), "stale-ask")
+		clk.Advance(time.Second)
+		again := a.next(t)
+		if again == first {
+			t.Fatalf("the POST after the reset has the ask %d of the one before", first)
+		}
+		wantValue(t, m, hostBoot, machine.BootNone, "in the hold after the reset")
+		prepares(t, m)
+		applied(t, m, answer(again, machine.Boot{Target: "Pxe", Mode: "UEFI"}))
+		wantValue(t, m, hostBoot, cpuInit, "after the answer")
+	})
+}

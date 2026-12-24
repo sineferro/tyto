@@ -41,6 +41,9 @@ type sweeper struct {
 	shaped map[string]bool
 	// bare are the patterns a registry or schema's prose keeps: a name or account alone, a word of no dot or digit.
 	bare map[int]bool
+	// secrets are the first secret pattern of each lower-case text collected as a secret, by which a glued text is
+	// judged whatever class collected it first.
+	secrets map[string]int
 }
 
 // names are the capture's member names, lower case.
@@ -64,6 +67,12 @@ func (s *sweeper) add(text string, p pattern) {
 		}
 		if c, err := identity.Parse(p.class); err != nil || !c.Named() {
 			s.shaped[strings.ToLower(text)] = true
+		}
+		if _, ok := s.secrets[strings.ToLower(text)]; !ok && p.class == string(identity.Secret) {
+			if s.secrets == nil {
+				s.secrets = map[string]int{}
+			}
+			s.secrets[strings.ToLower(text)] = len(s.pats)
 		}
 		s.texts = append(s.texts, text)
 		s.pats = append(s.pats, p)
@@ -518,13 +527,14 @@ func (s *sweeper) sweepIn(in string, pointer, urls, prose bool) swept {
 	if prose && len(s.foundIn(out.text, out.pseudo, false, false)) > len(out.places) {
 		out.word = true
 	}
+	// Last, so a key that is a collected secret is redacted as its whole value.
+	var keys [][2]int
+	out.text, keys = redactKeys(out.text)
+	out.redacted += len(keys)
+	out.places = afterKeys(out.places, keys)
 	for _, l := range out.places {
 		out.left = append(out.left, l.text)
 	}
-	// Last, so a key that is a collected secret is redacted as its whole value.
-	var keys int
-	out.text, keys = redactKeys(out.text)
-	out.redacted += keys
 	return out
 }
 
@@ -563,7 +573,7 @@ func (s *sweeper) kept(t string) []leftover {
 }
 
 // found is each original in t, as written there and unescaped, outside the pseudonyms spans marks, member names
-// and path segments included.
+// and path segments included, and those a letter or digit touches, which the sweep leaves in place.
 func (s *sweeper) found(t string, pseudo [][2]int) []leftover {
 	return s.foundIn(t, pseudo, false, false)
 }
@@ -573,7 +583,7 @@ func (s *sweeper) found(t string, pseudo [][2]int) []leftover {
 func (s *sweeper) foundIn(t string, pseudo [][2]int, prose, asIs bool) []leftover {
 	var out []leftover
 	for _, v := range []view{unescapedView(t), {t, nil}} {
-		for _, h := range hitsOf(s.runsIn(v.text, nil, prose)) {
+		for _, h := range append(hitsOf(s.runsIn(v.text, nil, prose)), s.glued(v.text)...) {
 			if s.pats[h.pat].whole && (asIs || s.stays(v.text, h.at, h.end, h.pat)) {
 				continue
 			}
@@ -584,6 +594,91 @@ func (s *sweeper) foundIn(t string, pseudo [][2]int, prose, asIs bool) []leftove
 		if v.off == nil {
 			break
 		}
+	}
+	return out
+}
+
+// glued are the matches in t that are reported, each a text collected as a secret by its secret pattern: at each
+// offset the longest, none inside another, so that a longer match that is not reported hides none.
+func (s *sweeper) glued(t string) []hit {
+	var all []hit
+	s.m.each(t, false, func(at, n, pat int) bool {
+		if k, ok := s.secrets[strings.ToLower(t[at:at+n])]; ok {
+			pat = k
+		}
+		h := hit{at: at, end: at + n, pat: pat}
+		if !ipFree(t, at, h.end, s.pats[pat].ip) || !s.reported(t, h) {
+			return true
+		}
+		all = append(all, h)
+		return false
+	})
+	var out []hit
+	reach := 0
+	for _, h := range slices.Backward(all) {
+		if h.end > reach {
+			out, reach = append(out, h), h.end
+		}
+	}
+	return out
+}
+
+// reported says whether a glued match h of t is reported: a secret unless it is a word, which stands inside other
+// words by chance, or short and of letters alone or digits alone, as common as one; of every other class only one
+// distinct, and no address a further hex digit continues.
+func (s *sweeper) reported(t string, h hit) bool {
+	p := s.pats[h.pat]
+	if p.class == string(identity.Secret) {
+		return !p.whole && (h.end-h.at >= minGluedSecret || !oneKind(t[h.at:h.end]))
+	}
+	return distinct(t[h.at:h.end], p.class) && (p.ip == 0 || !hexBeside(t, h.at, h.end))
+}
+
+// minGluedSecret is the shortest glued secret of letters alone or digits alone that is reported.
+const minGluedSecret = 6
+
+// oneKind says whether text is all letters or all digits.
+func oneKind(text string) bool {
+	letters, digits := 0, 0
+	for _, c := range []byte(text) {
+		switch {
+		case c >= '0' && c <= '9':
+			digits++
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			letters++
+		}
+	}
+	return letters == len(text) || digits == len(text)
+}
+
+// distinct says whether an original is unlikely to stand inside other text by chance: one an echoed credential
+// could be, or an identifier of twelve hex digits or more. A short name part, a domain or a word is none.
+func distinct(text, class string) bool {
+	hex := 0
+	for _, c := range []byte(text) {
+		if isHexDigit(c) {
+			hex++
+		}
+	}
+	c := identity.Class(class)
+	return echoed(text, noVocabulary) || (sweeps[c] == sweepHex || c == identity.Cert) && hex >= 12
+}
+
+// hexBeside says whether a hex digit stands right before or after [i, j) of t, which makes an address there part
+// of another.
+func hexBeside(t string, i, j int) bool {
+	return i > 0 && isHexDigit(t[i-1]) || j < len(t) && isHexDigit(t[j])
+}
+
+// noVocabulary is the vocabulary distinct reads by: an original equal to a word of it was never collected.
+var noVocabulary = &rules.Vocabulary{}
+
+// masks are the spans of t that a report showing t hides: each original where the sweep would take it, and each
+// one glued that it reports.
+func (s *sweeper) masks(t string, _ bool) [][2]int {
+	out := s.spans(t, true)
+	for _, h := range s.glued(t) {
+		out = append(out, [2]int{h.at, h.end})
 	}
 	return out
 }
@@ -604,11 +699,32 @@ const (
 	keyLabel = "PRIVATE KEY-----"
 )
 
+// afterKeys are places at their offsets once the keys, each a span of the text they were found in, are redacted;
+// one inside a key is gone with it.
+func afterKeys(places []leftover, keys [][2]int) []leftover {
+	var out []leftover
+	for _, l := range places {
+		shift, inside := 0, false
+		for _, k := range keys {
+			if l.at+len(l.text) > k[0] && l.at < k[1] {
+				inside = true
+			} else if k[1] <= l.at {
+				shift += len(redaction(k[1]-k[0])) - (k[1] - k[0])
+			}
+		}
+		if !inside {
+			l.at += shift
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // redactKeys is s with each PEM block of a private key, found wherever its BEGIN line starts, or the rest of s
-// from one never ended, redacted; n counts them.
-func redactKeys(s string) (out string, n int) {
+// from one never ended, redacted; keys are their spans in s.
+func redactKeys(s string) (out string, keys [][2]int) {
 	if !strings.Contains(s, keyLabel) {
-		return s, 0
+		return s, nil
 	}
 	var b strings.Builder
 	last := 0
@@ -636,11 +752,11 @@ func redactKeys(s string) (out string, n int) {
 		b.WriteString(s[last:i])
 		b.WriteString(redaction(end - i))
 		last, at = end, end
-		n++
+		keys = append(keys, [2]int{i, end})
 	}
 	if last == 0 {
-		return s, 0
+		return s, nil
 	}
 	b.WriteString(s[last:])
-	return b.String(), n
+	return b.String(), keys
 }

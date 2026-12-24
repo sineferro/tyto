@@ -1082,10 +1082,10 @@ func TestWhatFails(t *testing.T) {
 			stop  capdir.Stop
 			want  []stubbmc.Req
 		}{
-			{"the login is not retried", []stubbmc.Rule{answer("POST", coll, 1, 503, empty, "")}, 11, "auth",
+			{"the login is not retried", []stubbmc.Rule{answer("POST", coll, 1, 503, empty, "")}, 3, "unreachable",
 				[]stubbmc.Req{get("/redfish/v1/"), post(coll)}},
 			{"nor is a re-login", []stubbmc.Rule{answer("GET", systemsPath, 1, 401, empty, ""),
-				answer("POST", coll, 2, 503, empty, "")}, 11, "auth",
+				answer("POST", coll, 2, 503, empty, "")}, 3, "unreachable",
 				[]stubbmc.Req{get("/redfish/v1/"), post(coll), get(coll), get(systemsPath), post(coll), remove(session1)}},
 			{"the logout is not retried", []stubbmc.Rule{answer("DELETE", session1, 0, 503, empty, "")}, 12, "complete",
 				reqs(wholeRun(session1))},

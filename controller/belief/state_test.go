@@ -91,6 +91,37 @@ func TestDesyncState(t *testing.T) {
 			t.Error("the restored count did not make the second attempt the one dropped")
 		}
 	})
+	t.Run("one state loaded into two wrappers is each one's own, moved once", func(t *testing.T) {
+		s, err := midway(t).b.Save()
+		if err != nil || s == nil {
+			t.Fatalf("Save = %s, %v", s, err)
+		}
+		st, err := belief.Read(jsonwalk.New(s))
+		if err != nil {
+			t.Fatalf("Read = %v", err)
+		}
+		var ws [2]*world
+		var first []byte
+		for i := range ws {
+			ws[i] = worldOf(t, "s", stateRules()...)
+			ws[i].clk.Advance(time.Hour)
+			ws[i].load(st)
+			if i == 0 {
+				first, _ = ws[0].b.Save()
+			}
+		}
+		for i, w := range ws {
+			if got, _ := w.b.Save(); !bytes.Equal(got, first) {
+				t.Errorf("after both loads wrapper %d holds %s, want what the first load gave, %s", i, got, first)
+			}
+		}
+		before, _ := ws[1].b.Save()
+		ws[0].b.Do(machine.Command{From: ctl, Act: machine.Stage{Computer: "host", Settings: map[string]string{"y": "1"}}})
+		ws[0].b.ClearAll()
+		if after, _ := ws[1].b.Save(); !bytes.Equal(after, before) {
+			t.Errorf("a change through one wrapper changed the other's state from %s to %s", before, after)
+		}
+	})
 	t.Run("a restore puts back what was held, what is pending moved with the clock, history as it was", func(t *testing.T) {
 		a := midway(t)
 		s, err := a.b.Save()

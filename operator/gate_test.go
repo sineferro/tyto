@@ -189,11 +189,12 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 	t.Run("T-REPLAY-219", func(t *testing.T) {
 		var calls int
 		b := watched(&calls)
-		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore = nil, nil, nil, nil, nil
+		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Power = nil, nil, nil, nil, nil, nil
+		b.Machine, b.Changes, b.Clocks = nil, nil, nil
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
 			method, body := sampleOf(t, r.Path)
-			held := strings.HasPrefix(r.ID, "machine-") || r.ID == "snapshot" || r.ID == "restore" ||
+			held := strings.HasPrefix(r.ID, "machine") || r.ID == "snapshot" || r.ID == "restore" ||
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
 			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
 			if held {

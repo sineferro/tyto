@@ -516,15 +516,17 @@ func (s *state) resolve(ctx context.Context) *stop {
 }
 
 // dial tries the target's addresses in order and keeps the first that connects for every later
-// connection. The address the wire client was given is the name, which is not dialled again.
+// connection. The address the wire client was given is the name, which is not dialled again. Of several,
+// each has its share of the exchange's time, so one that never connects leaves the next its turn.
 func (s *state) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
+	share := s.r.Limits.Timeout / time.Duration(max(len(s.addrs), 1))
 	var errs []error
 	for _, a := range s.addrs {
-		conn, err := s.r.Dial(ctx, network, net.JoinHostPort(a.String(), port))
+		conn, err := s.dialWithin(ctx, share, len(s.addrs) > 1, network, net.JoinHostPort(a.String(), port))
 		if err == nil {
 			s.addrs = []netip.Addr{a}
 			return conn, nil
@@ -532,6 +534,18 @@ func (s *state) dial(ctx context.Context, network, addr string) (net.Conn, error
 		errs = append(errs, err)
 	}
 	return nil, errors.Join(errs...)
+}
+
+// dialWithin dials addr, given up after d when bounded.
+func (s *state) dialWithin(ctx context.Context, d time.Duration, bounded bool, network, addr string) (net.Conn, error) {
+	if !bounded {
+		return s.r.Dial(ctx, network, addr)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	t := s.r.Clock.AfterFunc(d, cancel)
+	defer t.Stop()
+	return s.r.Dial(ctx, network, addr)
 }
 
 // verify records the first handshake's facts, warning then when the leaf is taken unverified, and holds every

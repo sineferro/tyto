@@ -159,7 +159,7 @@ func Open(base, out, label string, now time.Time) (Dir, error) {
 	}
 	defer root.Close()
 	if tree := workTree(existing); tree != "" {
-		if err := checkIgnored(tree, full); err != nil {
+		if err := checkIgnored(tree, full+"/"); err != nil {
 			return Dir{}, err
 		}
 	}
@@ -341,7 +341,7 @@ func workTree(dir string) string {
 }
 
 // checkIgnored refuses a path that git, run in root, does not ignore, and a root git does not take for its
-// work tree. The trailing slash lets a pattern for directories match one not yet made.
+// work tree. A directory's path ends in a slash, so a pattern for directories matches one not yet made.
 func checkIgnored(root, path string) error {
 	top, err := git(exec.Command("git", "rev-parse", "--show-toplevel"), root, "")
 	if err != nil {
@@ -350,10 +350,10 @@ func checkIgnored(root, path string) error {
 	if top = strings.TrimSuffix(top, "\n"); top != root {
 		return fail(exit.Internal, "git in %s takes %s for its work tree", root, top)
 	}
-	_, err = git(exec.Command("git", "check-ignore", "-q", "-z", "--stdin"), root, path+"/\x00")
+	_, err = git(exec.Command("git", "check-ignore", "-q", "-z", "--stdin"), root, path+"\x00")
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() == 1 {
-		return fail(exit.Usage, "%s is not ignored by git", path)
+		return fail(exit.Usage, "%s is not ignored by git", strings.TrimSuffix(path, "/"))
 	}
 	return err
 }
@@ -393,15 +393,20 @@ func gitEnv(root string) []string {
 	return append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
 }
 
-// CheckIgnored refuses the absolute path, which need not exist, that the git work tree holding it does not ignore.
-// A path outside any work tree passes.
-func CheckIgnored(path string) error {
+// CheckIgnored refuses the absolute path of a directory, which need not exist, that the git work tree holding it does
+// not ignore. A path outside any work tree passes.
+func CheckIgnored(path string) error { return checkIgnoredAt(path, "/") }
+
+// CheckIgnoredFile is CheckIgnored for a file, which a pattern for directories alone does not ignore.
+func CheckIgnoredFile(path string) error { return checkIgnoredAt(path, "") }
+
+func checkIgnoredAt(path, suffix string) error {
 	existing, missing, err := resolve(path)
 	if err != nil {
 		return err
 	}
 	if tree := workTree(existing); tree != "" {
-		return checkIgnored(tree, filepath.Join(existing, filepath.Join(missing...)))
+		return checkIgnored(tree, filepath.Join(existing, filepath.Join(missing...))+suffix)
 	}
 	return nil
 }

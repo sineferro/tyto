@@ -27,7 +27,8 @@ import (
 const maxRuns = 101
 
 // unresumable are the stops that end a capture for good, but for a resume's pin.
-var unresumable = []capdir.Stop{capdir.StopComplete, capdir.StopAuth, capdir.StopPolicy, capdir.StopMaxLog, capdir.StopPin}
+var unresumable = []capdir.Stop{capdir.StopComplete, capdir.StopAuth, capdir.StopPolicy, capdir.StopMaxLog,
+	capdir.StopMaxBodies, capdir.StopMaxLine, capdir.StopPin}
 
 // ends says whether stop, the stop of the capture's nth run, ends it for good: a resume's pin stop does
 // not, so the new leaf can be named on the next resume.

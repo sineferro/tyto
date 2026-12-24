@@ -42,7 +42,6 @@ func TestStaleVariable(t *testing.T) {
 			{"tyto serve", []string{"serve"}}, {"tyto record", []string{"record"}},
 			{"tyto record verify", []string{"record", "verify", "x"}},
 			{"tyto record summarize", []string{"record", "summarize", "x"}},
-			{"tyto record ipmi", []string{"record", "ipmi", "--log", "x"}},
 			{"tyto roost init", []string{"roost", "init", out}}, {"tyto roost check", []string{"roost", "check", out}},
 		} {
 			code, stderr := runWith(t, []string{"TYTO_MAX_BODY=HUNTER2"}, c.args...)
@@ -52,6 +51,18 @@ func TestStaleVariable(t *testing.T) {
 		}
 		if _, err := os.Lstat(out); !os.IsNotExist(err) {
 			t.Errorf("a refused run made the output: %v", err)
+		}
+	})
+	t.Run("the ipmitool shim refuses none: it passes the environment to ipmitool, as serve's harness set it", func(t *testing.T) {
+		dir := t.TempDir()
+		tool := filepath.Join(dir, "ipmitool")
+		if err := os.WriteFile(tool, []byte("#!/bin/sh\nexit 7\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		code, stderr := runWith(t, []string{"TYTO_ADMIN_TOKEN=HUNTER2"}, "record", "ipmi", "--log", filepath.Join(dir, "log"),
+			"--ipmitool", tool, "chassis")
+		if code != 7 || stderr != "" {
+			t.Errorf("exit %d, stderr %q; want ipmitool's 7 and nothing", code, stderr)
 		}
 	})
 	t.Run("no variable set leaves the tool's own first refusal", func(t *testing.T) {

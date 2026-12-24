@@ -718,14 +718,28 @@ func TestHostReasons(t *testing.T) {
 	t.Run("a schedule entry that was refused lists its reason, and the log says it", func(t *testing.T) {
 		hosted(t)
 		cfg := hostCfg(t)
-		cfg.Log = &guardedBuffer{}
 		r := modelServed(t, cfg)
+		var atLine string
+		log := &guardedBuffer{}
+		r.n.cfg.Log = writerFunc(func(p []byte) (int, error) {
+			if strings.Contains(string(p), "schedule entry") {
+				atLine = r.n.sched.List().Entries[0].State
+			}
+			return log.Write(p)
+		})
 		id := scheduled(t, r.n, "0s", "machine-console-write", `{"computer":"host","text":"x"}`)
 		if e := slotOf(t, r.n, id); e.State != operator.StateFailed || e.Status != 409 || e.Reason != "guest-console" {
 			t.Errorf("the entry is %+v, want failed with 409 and guest-console", e)
 		}
-		if log := cfg.Log.String(); !strings.Contains(log, "answered 409 guest-console") {
-			t.Errorf("the log %q does not say the reason", log)
+		if got := log.String(); !strings.Contains(got, "answered 409 guest-console") {
+			t.Errorf("the log %q does not say the reason", got)
+		}
+		if atLine != operator.StatePending {
+			t.Errorf("the entry was %q when its line was written, want pending: a reader of its failure finds the line", atLine)
 		}
 	})
 }
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

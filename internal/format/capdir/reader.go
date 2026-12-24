@@ -65,7 +65,7 @@ func boundedLine(r *bufio.Reader) ([]byte, error) {
 }
 
 // Place is a refusal of one of a directory's files, at a line of it where Line is above zero. File and Line name the
-// place alone; Err, the cause, may quote the file, so is for errors.Is.
+// place, and Err, the cause, says what is wrong in fixed words.
 type Place struct {
 	File string
 	Line int

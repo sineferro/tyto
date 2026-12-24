@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -373,6 +374,9 @@ func parseMachine(key string, data []byte, shared *yamlread.Reader) (*Oracle, bo
 	if err := yamlread.Header(doc, yamlread.APIVersion, "Machine"); err != nil {
 		return nil, false, err
 	}
+	if err := yamlread.Numbers(reflect.TypeFor[Oracle](), doc, ""); err != nil {
+		return nil, false, invalid(err.Error())
+	}
 	// What is wanted of the tree is taken before the decode, so that the tree is let go while the decoder builds its own.
 	empty, nodes := emptyContentType(doc), nodesIn(doc)
 	var m Oracle
@@ -589,6 +593,9 @@ func (m *Oracle) forms() error {
 	if slices.ContainsFunc(bodies, long) || !short(env.Code, env.MessageID, env.Message) {
 		return invalid("an answer's body or error object longer than allowed")
 	}
+	if !m.statuses() {
+		return invalid("an answer of no status, or a failure or host off of one that is no error")
+	}
 	kinds := []string{}
 	for _, a := range []*Answer{m.Answers.Unauthorized, m.Answers.Top} {
 		if a == nil {
@@ -625,6 +632,22 @@ func (m *Oracle) forms() error {
 		return invalid("an answer in an error form the machine does not have")
 	}
 	return nil
+}
+
+// statuses says whether each answer is of a status HTTP has, and each failure and host off of an error's, since a node
+// answers with whatever is written, and a status left out reads as none, which no client takes for an answer.
+func (m *Oracle) statuses() bool {
+	answer := func(s int) bool { return s >= 100 && s <= 599 }
+	failed := func(s int) bool { return s >= 400 && s <= 599 }
+	for _, a := range []*Answer{m.Answers.Unauthorized, m.Answers.Top} {
+		if a != nil && !answer(a.Status) {
+			return false
+		}
+	}
+	if h := m.HostOff; h != nil && !failed(h.Status) {
+		return false
+	}
+	return !slices.ContainsFunc(m.Failures, func(f Failure) bool { return !failed(f.Status) })
 }
 
 // items checks each resource, failure and edit: its conditions, its paths, its short fields, and its body.

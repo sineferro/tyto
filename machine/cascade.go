@@ -16,6 +16,12 @@ import (
 	"github.com/sineferro/tyto/platform"
 )
 
+// InTransition is the constraint that refuses a power request of a computer whose own is still under way.
+const InTransition = "transition"
+
+// Moved is the constraint that refuses an order DoSeen was given from a power of the computer's that it has left.
+const Moved = "moved"
+
 var invalid = Result{Outcome: Invalid}
 
 // apply runs one command: first every transition due by now, then the command, whole.
@@ -25,6 +31,11 @@ func (m *Core) apply(c Command) Result {
 	}
 	now := m.now()
 	m.drain(now)
+	return m.take(c, now)
+}
+
+// take runs c at now, once every transition due by then is applied.
+func (m *Core) take(c Command, now time.Time) Result {
 	tx, r := m.run(c, now)
 	if tx == nil {
 		return r
@@ -53,9 +64,12 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		r = m.power(tx, now, a, c.From.Kind == Operator && (a.Op == Button || a.Op == ButtonHold))
 	case Reset:
 		if a.Class == ControllerReset {
-			r = m.realiseOwn(tx, a.Target)
+			r = m.realiseOwn(tx, a)
 		} else {
 			r = m.reset(tx, now, a, c.From.Kind == Operator && a.Class == ACCycle)
+			if r.Outcome == Refused && c.From.Kind == Operator && a.Class == HostReset {
+				r = refuse(true, r.Constraint) // the reset button is pressed whatever the machine would do
+			}
 		}
 	case Flash:
 		r = m.flash(tx, now, a)
@@ -69,10 +83,18 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 			break
 		}
 		tx.put(Slot(a.Component, a.Firmware, slot), a.Version)
+	case Found:
+		m.found(tx, a)
 	case Boot:
+		if a.Ask != 0 && !m.answered(tx, a) {
+			return nil, refused(staleAsk)
+		}
 		m.boot(tx, a)
 		if a.Order != nil {
 			m.reorder(tx, BootOrder{Computer: a.Computer, Entries: a.Order})
+		}
+		if a.Ask != 0 {
+			m.letStart(tx, now, a.Computer)
 		}
 	case BootOrder:
 		m.reorder(tx, a)
@@ -108,6 +130,8 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		tx.put(Held(a.Quantity), tx.text(Quantity(a.Quantity)))
 	case Offset:
 		tx.put(Biased(a.Quantity), a.By)
+	case SetInput:
+		tx.put(Input(a.Quantity), a.Text)
 	case Link:
 		tx.put(Region(a.Component, LinkSet), strconv.Itoa(a.Width))
 	case Misseat:
@@ -151,6 +175,7 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 	var computer, own, seats, guest string
 	var start, through uint64
 	var lingers bool
+	var found string
 	var flash []string
 	var pend bool
 	switch a := c.Act.(type) {
@@ -171,6 +196,9 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		_, known := hw.Computers[a.Computer]
 		if !known || !savable(a.Target) || !savable(a.Mode) || !savable(a.Next) || slices.Contains(a.Order, "") ||
 			!savable(entries(a.Order)) {
+			return invalid, false
+		}
+		if a.Ask != 0 && c.From.Kind != Controller {
 			return invalid, false
 		}
 		computer = a.Computer
@@ -235,6 +263,13 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 			flash = append(flash, im.Component)
 		}
 		pend = true
+	case Found:
+		part, known := hw.Components[a.Component]
+		if !known || !slices.Contains(part.Firmware, a.Firmware) || a.Valid == (a.Version == "") || !savable(a.Version) ||
+			c.From.Kind != Controller {
+			return invalid, false
+		}
+		found = a.Component
 	case Fault:
 		switch h, hosted := m.hosts[a.Target]; {
 		case a.Name == FaultPostHang:
@@ -277,7 +312,13 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 			return invalid, false
 		}
 	case Offset:
-		if !m.graph.Shifts(a.Quantity, a.By) {
+		if !m.graph.Shifts(a.Quantity, a.By, m.head.text(Input(a.Quantity))) {
+			return invalid, false
+		}
+	case SetInput:
+		by := m.head.text(Biased(a.Quantity))
+		if _, input := m.pl.held[Input(a.Quantity)]; !input || !m.graph.Takes(a.Quantity, a.Text) ||
+			by != "" && !m.graph.Shifts(a.Quantity, by, a.Text) {
 			return invalid, false
 		}
 	case Link:
@@ -359,13 +400,17 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		case m.head.text(UnitPower) == ACOff:
 			// A controller with no AC is dark: nothing it was asked before the loss may land after it.
 			return Result{Outcome: Refused, Constraint: ACOff}, false
+		case found != "":
+			if !flashes(w, found) {
+				return Result{Outcome: Unreachable}, false
+			}
 		case own != "":
 			if c.From.ID != own {
 				return Result{Outcome: Unreachable}, false
 			}
 		case flash != nil:
 			for _, part := range flash {
-				if !slices.ContainsFunc(w.Flash, func(p string) bool { ok, _ := path.Match(p, part); return ok }) {
+				if !flashes(w, part) {
 					return Result{Outcome: Unreachable}, false
 				}
 			}
@@ -380,6 +425,16 @@ func (m *Core) gate(c Command) (r Result, ok bool) {
 		return Result{Outcome: Unreachable}, false
 	}
 	return invalid, false
+}
+
+// PartOf says whether part is one of the computer's: seated below it, or flashed for it alone.
+func (m *Core) PartOf(computer, part string) bool {
+	return slices.Contains(m.reach(computer, ""), part)
+}
+
+// flashes says whether a controller's wiring lets it write the part's firmware.
+func flashes(w platform.Wiring, part string) bool {
+	return slices.ContainsFunc(w.Flash, func(p string) bool { ok, _ := path.Match(p, part); return ok })
 }
 
 // heard is whether the machine takes the word of a computer's guest from from: only that computer's own source says it, and
@@ -436,6 +491,22 @@ func (m *Core) feed(tx *txn, a Feed) {
 		m.fanOut(tx, "", "ac-restore")
 		m.follow(tx)
 		m.realise(tx, m.pl.parts, string(ACCycle))
+		m.supply(tx, m.pl.parts)
+	}
+}
+
+// supply counts that each of parts which is there got its own power back.
+func (m *Core) supply(tx *txn, parts []string) {
+	for _, p := range parts {
+		k := Region(p, Supplies)
+		if _, held := m.pl.held[k]; !held {
+			continue
+		}
+		if _, out := tx.get(Faulted(p, FaultAbsent)); out || tx.text(UnitPower) == ACOff {
+			continue
+		}
+		n, _ := strconv.ParseUint(tx.text(k), 10, 64)
+		tx.put(k, strconv.FormatUint(n+1, 10))
 	}
 }
 
@@ -463,7 +534,7 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 		m.runners[a.Computer].nmi(tx, a.Computer)
 		return Result{}
 	case tx.busy(a.Computer):
-		return refuse(physical, "transition")
+		return refuse(physical, InTransition)
 	case a.Op == Shutdown || a.Op == Restart:
 		m.runners[a.Computer].press(tx, now, a)
 		return Result{}
@@ -528,7 +599,7 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 		return p.Target == a.Target && slices.Contains(requestWords, p.Event)
 	}); i >= 0 {
 		if !physical {
-			return refused("transition")
+			return refused(InTransition)
 		}
 		on = slices.Contains(resets, ResetClass(tx.sched[i].Event))
 		tx.sched = slices.Delete(tx.sched, i, i+1)
@@ -552,6 +623,9 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	case !on:
 		m.follow(tx)
 	case d > 0:
+		if _, held := tx.holding(a.Target); held { // no BIOS waits through a reset that takes time: the POST after it holds anew
+			tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool { return p.Target == a.Target && p.Event == evAsk })
+		}
 		tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: a.Target, Event: ev})
 	default:
 		m.end(tx, now, a.Target, ev)
@@ -564,6 +638,7 @@ func (m *Core) resetting(tx *txn, a Reset) {
 	ev := string(a.Class)
 	if a.Class == ACCycle {
 		m.undergo(tx, "", append(slices.Clone(lost), "ac-restore", string(ACCycle))...)
+		m.supply(tx, m.pl.parts)
 	}
 	if a.Class != HostReset && tx.text(Region(a.Target, PowerRegion)) != PowerOff {
 		m.effect(tx, a.Target, "power-off")
@@ -582,7 +657,7 @@ func (m *Core) resetting(tx *txn, a Reset) {
 // transition is left to what ends it, which resets the host or takes its power.
 func (m *Core) guestOff(tx *txn, now time.Time, a GuestOff) Result {
 	if tx.busy(a.Computer) {
-		return refused("transition")
+		return refused(InTransition)
 	}
 	note := noteLeave
 	if a.Lost {
@@ -594,17 +669,26 @@ func (m *Core) guestOff(tx *txn, now time.Time, a GuestOff) Result {
 }
 
 // guestReset is a guest resetting itself: the reset has happened, so none of its guards or time apply, and the POST begins
-// at once.
+// at once, or once its BIOS has asked, which the end of the hold resets the guest for. One in a hold is the hold's.
 func (m *Core) guestReset(tx *txn, now time.Time, computer string) Result {
 	if tx.busy(computer) {
-		return refused("transition")
+		return refused(InTransition)
 	}
-	tx.give(computer, noteReboot)
+	if _, held := tx.holding(computer); held {
+		return Result{}
+	}
+	if m.bios[computer] != nil {
+		tx.give(computer, noteForget)
+	} else {
+		tx.give(computer, noteReboot)
+	}
 	if _, armed := tx.get(Faulted(computer, FaultPostHang)); armed { // a pause given to the last boot may stop the new one
 		tx.give(computer, backend.Resume)
 	}
 	m.resetting(tx, Reset{Target: computer, Class: HostReset})
-	m.post(tx, now, computer)
+	if !m.holdFor(tx, now, computer) {
+		m.post(tx, now, computer)
+	}
 	return Result{}
 }
 
@@ -642,13 +726,15 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		tx.ending = ""
 		m.fanOut(tx, computer, ev)
 	case string(HostReset):
-		m.runners[computer].reset(tx, at, computer)
+		if _, held := tx.holding(computer); !held { // the BIOS has not let the host start, which a reset leaves so
+			m.restarts(tx, at, computer)
+		}
 		return
 	default:
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, PowerOn)
 		m.fanOut(tx, computer, "power-on")
-		m.runners[computer].start(tx, at, computer)
+		m.starts(tx, at, computer)
 	}
 	m.follow(tx)
 }
@@ -723,7 +809,11 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		if hasBoot {
 			m.progress(tx, part, BootNone, tx.at)
 		}
+		hold, held := tx.holding(part)
 		tx.quiet(part)
+		if held && ev == "host-reset" { // a reset is no loss of power: the host still waits for its BIOS
+			tx.sched = append(tx.sched, hold)
+		}
 		if _, computer := m.hw.Computers[part]; computer {
 			n, _ := strconv.ParseUint(tx.text(Region(part, Resets)), 10, 64)
 			tx.put(Region(part, Resets), strconv.FormatUint(n+1, 10))
@@ -732,8 +822,8 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	case "power-on":
 		if hasPower {
 			tx.put(pk, PowerOn)
-			if r, computer := m.runners[part]; computer {
-				r.start(tx, tx.at, part)
+			if _, computer := m.runners[part]; computer {
+				m.starts(tx, tx.at, part)
 			}
 		}
 	}
@@ -754,6 +844,9 @@ func (m *Core) reseat(tx *txn, part string) {
 	}
 	m.interrupt(tx, seated)
 	m.realise(tx, seated, string(ACCycle))
+	if in {
+		m.supply(tx, seated)
+	}
 	outcome := platform.ReseatClears
 	if o := m.hw.Faults.PoweredReseat; o != "" && in && m.powered(tx, part) {
 		outcome = o
@@ -795,7 +888,10 @@ func (m *Core) replace(tx *txn, a Replace) {
 // pull takes a part out, and with it every part it carries that is not out already, marked out by it; or puts it back.
 func (m *Core) pull(tx *txn, part string, back bool) {
 	if back {
-		m.putBack(tx, part)
+		_, out := tx.get(Faulted(part, FaultAbsent))
+		if seated, in := m.putBack(tx, part); out && in {
+			m.supply(tx, seated)
+		}
 		return
 	}
 	for _, p := range m.seated(nil, part) {
@@ -991,7 +1087,8 @@ func (m *Core) hold(tx *txn, a SetSignal) {
 
 // realiseOwn is a controller's own reset, which realises the images of its class in what it flashes. Whatever
 // else a controller's restart does is the controller's.
-func (m *Core) realiseOwn(tx *txn, controller string) Result {
+func (m *Core) realiseOwn(tx *txn, a Reset) Result {
+	controller := a.Target
 	if tx.text(UnitPower) == ACOff {
 		return refused("ac-off")
 	}
@@ -999,7 +1096,9 @@ func (m *Core) realiseOwn(tx *txn, controller string) Result {
 	for _, part := range m.pl.flashes[controller] {
 		m.undergo(tx, part, string(ControllerReset))
 	}
-	m.interrupt(tx, m.pl.flashes[controller])
+	if !a.Spares {
+		m.interrupt(tx, m.pl.flashes[controller])
+	}
 	m.realise(tx, m.pl.flashes[controller], string(ControllerReset))
 	return Result{}
 }
@@ -1030,19 +1129,44 @@ func (m *Core) realise(tx *txn, parts []string, ev string) {
 func (m *Core) activate(tx *txn, part, firmware, version string) {
 	k := Slot(part, firmware, Active)
 	if was, ok := tx.get(k); !ok || was.Text != version {
-		for _, c := range slices.Sorted(maps.Keys(m.hosts)) {
-			h := m.hosts[c]
-			staged := tx.keys(StagedKey, c)
-			if h.SettingsPart != part || h.SettingsFirmware != firmware || h.KeepSettings || len(staged) == 0 {
-				continue
-			}
-			for _, s := range staged {
-				tx.drop(s)
-			}
-			tx.put(Region(c, SettingsEmptied), part)
-		}
+		m.emptySettings(tx, part, firmware)
 	}
 	tx.put(k, version)
+}
+
+// emptySettings drops the settings staged for each host whose settings the part's firmware holds and does not keep, as
+// its image changes, and records that it did.
+func (m *Core) emptySettings(tx *txn, part, firmware string) {
+	for _, c := range slices.Sorted(maps.Keys(m.hosts)) {
+		h := m.hosts[c]
+		staged := tx.keys(StagedKey, c)
+		if h.SettingsPart != part || h.SettingsFirmware != firmware || h.KeepSettings || len(staged) == 0 {
+			continue
+		}
+		for _, s := range staged {
+			tx.drop(s)
+		}
+		tx.put(Region(c, SettingsEmptied), part)
+	}
+}
+
+// found takes what a part's reader found in its flash. An image that is what the slot holds, on a flash not written again,
+// changes nothing.
+func (m *Core) found(tx *txn, a Found) {
+	k := Slot(a.Component, a.Firmware, Active)
+	was, ok := tx.get(k)
+	if a.Rewritten {
+		m.emptySettings(tx, a.Component, a.Firmware)
+	}
+	switch {
+	case a.Valid:
+		if !ok || was.Text != a.Version || was.Validity != Valid {
+			m.activate(tx, a.Component, a.Firmware, a.Version)
+		}
+	case !ok || was.Validity != Failed:
+		m.emptySettings(tx, a.Component, a.Firmware)
+		tx.set(k, cell{v: Value{Text: was.Text, Validity: Failed}})
+	}
 }
 
 func (m *Core) below(out []string, part string) []string {

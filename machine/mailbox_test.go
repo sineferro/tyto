@@ -191,6 +191,18 @@ func TestPostHang(t *testing.T) {
 			t.Errorf("boot progress %+v at the state's time from the clear, want boot complete", got)
 		}
 	})
+	t.Run("cleared at a state held for no time, POST goes on with the clearing", func(t *testing.T) {
+		clk := &reachedArms{Driven: clock.NewDriven(epoch)}
+		m := build(t, rigOpts{clk: clk, state: standby(), hosts: map[string]machine.Host{"host": {OS: machine.OSIgnores,
+			Post: []machine.Step{{State: cpuInit}, {State: memInit, For: time.Second}, {State: complete}}, Complete: complete}}})
+		applied(t, m, hang(cpuInit), hostOn)
+		wantValue(t, m, hostBoot, cpuInit, "hung at the state held for no time")
+		applied(t, m, unhang())
+		wantValue(t, m, hostBoot, memInit, "as the clearing returns")
+		if n := clk.reached.Load(); n != 0 {
+			t.Errorf("%d timers armed at an instant already reached, want none", n)
+		}
+	})
 	t.Run("a hang at a state POST has passed holds the next boot", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 		mustDo(t, m, hostOn, machine.Applied)

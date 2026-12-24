@@ -20,15 +20,8 @@ const (
 // commitWrite is what asks BootProgress to put in force what was set.
 const commitWrite = 2
 
-// The bits of the boot flags, in their first two bytes.
-const (
-	flagValid       = 1 << 7
-	flagPersistent  = 1 << 6
-	flagEFI         = 1 << 5
-	deviceMask      = 0x0f << 2
-	flagClearCMOS   = 1 << 7 // of the second byte
-	parameterMarked = 1 << 7
-)
+// parameterMarked is the bit of a parameter's byte that marks it invalid.
+const parameterMarked = 1 << 7
 
 var bootCommands = map[Command]entry{
 	{ipmi.NetFnChassis, 0x08}: {ipmi.PrivilegeOperator, (*call).setBootOptions},
@@ -61,28 +54,13 @@ var bootForms = map[uint8]bootOption{
 		c.Mask, c.Value.Acknowledged = data[0], data[1]
 		return true
 	}, func(o ipmi.BootOptions) []byte { return []byte{0, o.Acknowledged} }},
-	ipmi.BootFlagsOption: {5, func(data []byte, c *ipmi.BootChange) bool {
-		c.Value.Flags = ipmi.BootFlags{Valid: data[0]&flagValid != 0, Persistent: data[0]&flagPersistent != 0,
-			EFI: data[0]&flagEFI != 0, Device: data[1] & deviceMask >> 2,
-			More: ipmi.BootMore{ClearCMOS: data[1]&flagClearCMOS != 0, Verbosity: data[2] >> 5 & 3}}
-		// Of the rest a common controller takes what is not reserved and keeps none. The verbosity, the redirection
-		// and the mux setting are numbers, of which IPMI gives the last no meaning.
-		verbosity, redirection, mux := c.Value.Flags.More.Verbosity, data[2]&3, data[3]&7
-		return data[0]&^(flagValid|flagPersistent|flagEFI) == 0 && verbosity < 3 && redirection < 3 && mux < 3 &&
-			data[3] < 1<<4 && data[4] < 1<<5
+	ipmi.BootFlagsOption: {ipmi.BootFlagsSize, func(data []byte, c *ipmi.BootChange) bool {
+		f, ok := ipmi.DecodeBootFlags([ipmi.BootFlagsSize]byte(data))
+		c.Value.Flags = f
+		return ok
 	}, func(o ipmi.BootOptions) []byte {
-		out := []byte{0, o.Flags.Device << 2, o.Flags.More.Verbosity << 5, 0, 0}
-		for _, b := range []struct {
-			on  bool
-			at  int
-			bit byte
-		}{{o.Flags.Valid, 0, flagValid}, {o.Flags.Persistent, 0, flagPersistent}, {o.Flags.EFI, 0, flagEFI},
-			{o.Flags.More.ClearCMOS, 1, flagClearCMOS}} {
-			if b.on {
-				out[b.at] |= b.bit
-			}
-		}
-		return out
+		b := o.Flags.Bytes()
+		return b[:]
 	}},
 }
 

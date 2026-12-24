@@ -46,7 +46,7 @@ func sampledAfter(g *signal.Graph, seed uint64, tick int64, live, on func(string
 		}
 	}
 	out := map[string]string{}
-	for i, text := range g.Sample(seed, tick, alive, on, holds, nil, was) {
+	for i, text := range g.Sample(seed, tick, alive, on, holds, nil, nil, was) {
 		if text != "" {
 			out[order[i]] = text
 		}
@@ -173,6 +173,14 @@ func TestCompile(t *testing.T) {
 			})
 		}
 	})
+	t.Run("of two refusals, the one of the id first in byte order is given, every run", func(t *testing.T) {
+		defs := map[string]string{"a.x": "sum(1.5e-254, 1)", "b.x": "sum(1a, 2)"}
+		for range 64 {
+			if _, err := signal.Compile(defs); !errors.Is(err, signal.ErrExponent) {
+				t.Fatalf("Compile = %v; want a.x's refusal, ErrExponent", err)
+			}
+		}
+	})
 	t.Run("a cycle through several signals is refused", func(t *testing.T) {
 		_, err := signal.Compile(map[string]string{"a.x": "sum(b.x, 1)", "b.x": "sum(c.x, 1)", "c.x": "sum(a.x, 1)",
 			"d.x": "1"})
@@ -224,7 +232,7 @@ func TestFixed(t *testing.T) {
 				t.Errorf("held at %s it reads %q", held, got)
 			}
 		}
-		got := g.Sample(1, 5, []bool{true}, dark, nil, map[int]string{0: "1"}, []string{"2.5e+300"})
+		got := g.Sample(1, 5, []bool{true}, dark, nil, nil, map[int]string{0: "1"}, []string{"2.5e+300"})
 		if !slices.Equal(got, []string{"1.5e-254"}) {
 			t.Errorf("offset by 1, and last read held, it reads %v, want its own text", got)
 		}
@@ -255,7 +263,7 @@ func FuzzCompile(f *testing.F) {
 			}
 			return
 		}
-		if got != text || text != strings.Trim(def, " \t") || !g.Takes("a.x", text) || g.Shifts("a.x", "1") {
+		if got != text || text != strings.Trim(def, " \t") || !g.Takes("a.x", text) || g.Shifts("a.x", "1", "") {
 			t.Fatalf("%q reads %q; want its own text, which it can be held at, and no offset taken", def, got)
 		}
 		if n, ok := new(big.Rat).SetString(text); !ok || n.Sign() == 0 {

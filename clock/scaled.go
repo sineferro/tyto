@@ -13,10 +13,11 @@ var _ Clock = (*Scaled)(nil)
 
 // Scaled is a node's clock: its base clock run at a scale, plus every step the operator advanced it by. Its timers
 // fire on node time; a timer whose due time an Advance reaches fires before that Advance returns, in due order on the
-// goroutine that called it, and one the base time reaches fires when the base clock wakes it. Timers due together fire
-// in the order they were armed. Each pending timer holds
-// a timer of the base clock, which a Driven base counts as a waiter. A Scaled is safe for concurrent use; a timer's
-// function may use the Scaled.
+// goroutine that called it, and one the base time reaches fires when the base clock wakes it. Timers that one Advance
+// or SetScale finds due together fire in the order they were armed; those the base clock wakes fire one at a time as it
+// wakes them, and an AfterFuncAt at an instant already reached runs on a goroutine of its own, unordered against
+// anything. Each pending timer holds a timer of the base clock, which a Driven base counts as a waiter. A Scaled is
+// safe for concurrent use; a timer's function may use the Scaled.
 type Scaled struct {
 	base Clock
 
@@ -43,7 +44,7 @@ func NewScaled(base Clock) *Scaled {
 	return &Scaled{base: base, scale: 1, from: now, baseFrom: now, pending: map[*scaledTimer]struct{}{}}
 }
 
-// The scales a node clock accepts.
+// The scales a node clock accepts, beside 0, at which it stands.
 const (
 	minScale = 1e-3
 	maxScale = 1e3
@@ -95,11 +96,15 @@ func (n *Scaled) Scale() float64 {
 	return n.scale
 }
 
-// SetScale sets how many node seconds pass per base second from now on, leaving the time it reads as it is. It
-// returns an error, and changes nothing, for a scale that is not from 0.001 to 1000, which a NaN is not.
+// SetScale sets how many node seconds pass per base second from now on, leaving the time it reads as it is. At 0 node
+// time stands, and only an Advance moves it. It returns an error, and changes nothing, for any other scale that is not
+// from 0.001 to 1000, which a NaN is not.
 func (n *Scaled) SetScale(f float64) error {
-	if !(f >= minScale && f <= maxScale) {
+	if f != 0 && !(f >= minScale && f <= maxScale) {
 		return errScale
+	}
+	if f == 0 {
+		f = 0 // a negative zero would wait on the base for -Inf, which re-arms every nanosecond
 	}
 	n.mu.Lock()
 	n.anchor()
@@ -166,7 +171,8 @@ func (n *Scaled) Advance(d time.Duration) error {
 // rearm takes out every timer now due and waits afresh on the rest. It requires n.mu held.
 func (n *Scaled) rearm() []*scaledTimer {
 	var due []*scaledTimer
-	now := n.now()
+	b := n.base.Now()
+	now := n.at(b)
 	for t := range n.pending {
 		t.wait.Stop()
 		if !t.due.After(now) {
@@ -174,15 +180,20 @@ func (n *Scaled) rearm() []*scaledTimer {
 			due = append(due, t)
 			continue
 		}
-		n.wait(t, now)
+		n.wait(t, b)
 	}
 	return due
 }
 
-// wait has the base clock wake t when node time should have reached its due time. It requires n.mu held.
-func (n *Scaled) wait(t *scaledTimer, now time.Time) {
-	d := saturated(math.Ceil(float64(t.due.Sub(now)) / n.scale))
-	t.wait = n.base.AfterFunc(max(d, 1), func() { n.woken(t) })
+// wait has the base clock wake t when node time should have reached its due time, or at the end of what a Duration
+// holds while node time stands, b being the base's reading that t was found not yet due at. It requires n.mu held.
+func (n *Scaled) wait(t *scaledTimer, b time.Time) {
+	at := n.baseFrom.Add(saturated(math.Ceil(float64(t.due.Sub(n.from)) / n.scale)))
+	// Past b, or rounding that left node time short of the due time would wake t over and over while the base stands. A
+	// second reading of the base could see an advance that reached the due time, and wait a nanosecond past it for a
+	// base that may stand there; AfterFuncAt catches one made after b instead.
+	at = later(at, b.Add(1))
+	t.wait = n.base.AfterFuncAt(at, func() { n.woken(t) })
 }
 
 func (n *Scaled) woken(t *scaledTimer) {
@@ -191,9 +202,9 @@ func (n *Scaled) woken(t *scaledTimer) {
 		n.mu.Unlock()
 		return
 	}
-	now := n.now()
-	if t.due.After(now) {
-		n.wait(t, now)
+	b := n.base.Now()
+	if t.due.After(n.at(b)) {
+		n.wait(t, b)
 		n.mu.Unlock()
 		return
 	}
@@ -222,21 +233,28 @@ func fire(ts []*scaledTimer) {
 	}
 }
 
-func (n *Scaled) arm(d time.Duration, fn func()) *scaledTimer {
+// arm adds a timer due at what due gives of the node time it is armed at, with no step between the two. One due at once
+// fires inside the call, or where apart is set, runs its function on a goroutine of its own.
+func (n *Scaled) arm(due func(now time.Time) time.Time, fn func(), apart bool) *scaledTimer {
 	n.mu.Lock()
-	now := n.now()
+	b := n.base.Now()
+	now := n.at(b)
 	n.armed++
-	t := &scaledTimer{n: n, due: now.Add(d), fn: fn, seq: n.armed}
+	t := &scaledTimer{n: n, due: due(now), fn: fn, seq: n.armed}
 	if fn == nil {
 		t.ch = make(chan time.Time, 1)
 	}
-	if d <= 0 {
+	if !t.due.After(now) {
 		n.mu.Unlock()
-		fire([]*scaledTimer{t})
+		if apart {
+			go fn()
+		} else {
+			fire([]*scaledTimer{t})
+		}
 		return t
 	}
 	n.pending[t] = struct{}{}
-	n.wait(t, now)
+	n.wait(t, b)
 	n.mu.Unlock()
 	return t
 }
@@ -245,10 +263,26 @@ func (n *Scaled) arm(d time.Duration, fn func()) *scaledTimer {
 func (n *Scaled) After(d time.Duration) <-chan time.Time { return n.NewTimer(d).C() }
 
 // NewTimer arms a timer that fires when node time has run d. A d of zero or less fires at once.
-func (n *Scaled) NewTimer(d time.Duration) Timer { return n.arm(d, nil) }
+func (n *Scaled) NewTimer(d time.Duration) Timer { return n.arm(after(d), nil, false) }
+
+// NewTimerAt arms a timer that fires when node time reads at, at once where it reads that or later.
+func (n *Scaled) NewTimerAt(at time.Time) Timer { return n.arm(instant(at), nil, false) }
 
 // AfterFunc runs f once node time has run d, inside the Advance that reaches it when one does.
-func (n *Scaled) AfterFunc(d time.Duration, f func()) Timer { return n.arm(d, f) }
+func (n *Scaled) AfterFunc(d time.Duration, f func()) Timer { return n.arm(after(d), f, false) }
+
+// AfterFuncAt runs f once node time reads at, inside the Advance that reaches it when one does, and on a goroutine of its
+// own where node time already reads at or later.
+func (n *Scaled) AfterFuncAt(at time.Time, f func()) Timer { return n.arm(instant(at), f, true) }
+
+func instant(at time.Time) func(time.Time) time.Time {
+	return func(time.Time) time.Time { return at }
+}
+
+// after is the instant d past now.
+func after(d time.Duration) func(time.Time) time.Time {
+	return func(now time.Time) time.Time { return now.Add(d) }
+}
 
 func (t *scaledTimer) C() <-chan time.Time { return t.ch }
 

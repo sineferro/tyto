@@ -4,6 +4,7 @@ package identity_test
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -11,7 +12,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -129,10 +132,14 @@ func TestNotations(t *testing.T) {
 	crl := string(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}))
 	key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1, 2, 3}}))
 	junk := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not DER")}))
+	// part is what of a value an error must not quote, when not all of it.
+	part := map[string]string{"a certificate whose URI name does not parse": badHost}
+	badURI := certificateWith(t, func(c *x509.Certificate) { c.URIs = []*url.URL{{Scheme: "https", Host: badHost}} })
 	for name, c := range map[string]struct {
 		class identity.Class
 		value string
 	}{
+		"a certificate whose URI name does not parse":     {identity.Cert, badURI},
 		"a MAC of five bytes":                             {identity.MAC, "02:00:00:A1:B2"},
 		"a MAC with a non-hex digit":                      {identity.MAC, "02:00:00:A1:B2:G3"},
 		"a MAC with mixed separators":                     {identity.MAC, "02:00-00:A1:B2:C3"},
@@ -166,8 +173,12 @@ func TestNotations(t *testing.T) {
 			}
 			unknown := c.class == "serials" || c.class == "Serial"
 			text := err.Error()
-			if c.value != "" && strings.Contains(text, c.value) || unknown && strings.Contains(text, string(c.class)) {
+			q := cmp.Or(part[name], c.value)
+			if q != "" && strings.Contains(text, q) || unknown && strings.Contains(text, string(c.class)) {
 				t.Fatalf("Notations(%q, %q): an error that quotes its input: %v", c.class, c.value, err)
+			}
+			if errors.Unwrap(err) != nil {
+				t.Fatalf("Notations(%q, %q): an error that wraps another package's: %v", c.class, c.value, err)
 			}
 		})
 	}
@@ -176,8 +187,23 @@ func TestNotations(t *testing.T) {
 // certificate is a self-signed certificate as PEM, and its DER.
 func certificate(t testing.TB) (string, []byte) { return certificateOf(t, "bmc-planted.example", 0) }
 
+// badHost is a host a certificate's URI name holds that the certificate parser refuses, quoting it.
+const badHost = "planted..example"
+
 // certificateOf is a self-signed certificate with the common name cn, from a key seeded with seed.
 func certificateOf(t testing.TB, cn string, seed byte) (string, []byte) {
+	t.Helper()
+	return certificateEdited(t, cn, seed, nil)
+}
+
+// certificateWith is the certificate of certificate, as PEM, with edit applied to its template.
+func certificateWith(t testing.TB, edit func(*x509.Certificate)) string {
+	t.Helper()
+	block, _ := certificateEdited(t, "bmc-planted.example", 0, edit)
+	return block
+}
+
+func certificateEdited(t testing.TB, cn string, seed byte, edit func(*x509.Certificate)) (string, []byte) {
 	t.Helper()
 	priv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
 	tpl := &x509.Certificate{
@@ -185,6 +211,9 @@ func certificateOf(t testing.TB, cn string, seed byte) (string, []byte) {
 		Subject:      pkix.Name{CommonName: cn},
 		NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		NotAfter:     time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	if edit != nil {
+		edit(tpl)
 	}
 	der, err := x509.CreateCertificate(nil, tpl, tpl, priv.Public(), priv)
 	if err != nil {

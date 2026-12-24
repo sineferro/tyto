@@ -17,8 +17,10 @@ import (
 	"github.com/sineferro/tyto/internal/rules"
 )
 
-// maxReport bounds what is read of a report, for the rule files it lists.
-const maxReport = 1 << 30
+// maxReport bounds what is read of a report, for the rule files it lists. The list comes after the findings, which
+// the read streams past, so the bound is what a run writes: at most maxFindings findings, each well under a KiB as
+// the report holds it.
+const maxReport = maxFindings << 10
 
 // maxRecorded is base and the most files a run may name.
 const maxRecorded = 17

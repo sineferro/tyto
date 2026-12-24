@@ -26,7 +26,8 @@ type world struct {
 	r        *roost.Roost
 	table    profile.Table
 	machines []*machine
-	vm       *VMHost // where not nil, each node's host is a virtual machine
+	vm       *VMHost   // where not nil, each node's host is a virtual machine
+	emu      *Emulated // where not nil, each node's BMC is an emulated one
 }
 
 // machine is one machine of the roost, with its platform tree, what it offers a scenario and the roles of its family. Its
@@ -41,6 +42,8 @@ type machine struct {
 	pairs int // those not yet ended
 	o     *roost.Oracle
 	err   error
+
+	boots map[string]*boot // the emulated nodes, by bundle, which live as long as the pairs
 }
 
 // read is the machine for one of its pairs, read from r once for them all.
@@ -59,6 +62,14 @@ func (m *machine) ended() {
 	defer m.mu.Unlock()
 	if m.pairs--; m.pairs == 0 {
 		m.o, m.err = nil, nil
+		m.closeBoots()
+	}
+}
+
+// close stops the emulated nodes that a run cut short left up.
+func (w *world) close() {
+	for _, m := range w.machines {
+		m.closeBoots()
 	}
 }
 
@@ -162,6 +173,9 @@ func (w *world) run(ctx context.Context, tools *Registry, name string, s *roost.
 	case err != nil:
 		res.Status, res.Why = Fail, whyInstalling
 		return res, nil
+	}
+	if w.emu != nil {
+		return w.emulate(ctx, s, m, l, rs, made, own, res)
 	}
 	return play(ctx, w, s, m, rs, made, own, res)
 }

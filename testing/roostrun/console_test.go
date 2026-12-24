@@ -41,7 +41,7 @@ func changed(t *testing.T, changes []machines.Change, steps ...string) map[strin
 }
 
 // serving are the machines of the test roost that serve IPMI over LAN.
-var serving = []string{"counted", "desync", "host", "stored", "surface"}
+var serving = []string{"counted", "desync", "host", "host-on", "stored", "surface"}
 
 // asOperator are the members of a command in an operator's session, and info those of Get Session Info of that session.
 const (
@@ -88,7 +88,7 @@ func TestIPMISteps(t *testing.T) {
 		rs := overIPMI(t, "ipmi: {login: admin, level: administrator, expect: {login: refused}}",
 			"ipmi: {"+info+", expect: {at: {2: \"01\"}}}")
 		want(t, rs["counted"], Pass, "")
-		want(t, rs["surface"], Fail, "step 0 check 0: login")
+		want(t, rs["surface"], Fail, "step 0: login")
 	})
 	t.Run("a password or a user that the node does not have is a login refused", func(t *testing.T) {
 		rs := overIPMI(t, "ipmi: {login: {user: nobody, password: wrong-one}, expect: {login: refused}}",
@@ -235,6 +235,75 @@ func TestIPMISilence(t *testing.T) {
 	if code, _, err := s.Command(ctx, 0x06, coldReset, nil); err != nil || code != 0 {
 		t.Errorf("a cold reset = %#02x, %v", code, err)
 	}
+}
+
+// A firmware may answer a ping at once, ahead of a command it is still working on: a console of an emulated node sends it
+// no ping, and waits for the answer.
+func TestIPMIPongFirst(t *testing.T) {
+	t.Parallel()
+	w := worldAt(t, machines.Crafted(t))
+	e := servedOn(t, w, "surface", "b1")
+	w.emu = emulation()
+	tg := e.target()
+	e.lan.at = pongingFirst(t, e.cur.n.IPMIAddr())
+	login := operatorOn(tg)
+	login.Login = scenario.Login{User: adminUser, Password: adminPass}
+	s, err := tg.IPMI.Open(t.Context(), login)
+	if err != nil {
+		t.Fatalf("a login = %v", err)
+	}
+	if code, data, err := s.Command(t.Context(), 0x06, 0x3d, []byte{0}); err != nil || code != 0 || len(data) < 3 {
+		t.Errorf("Get Session Info = %#02x % x, %v; want its answer", code, data, err)
+	}
+}
+
+// pongingFirst is the address of a relay to the node at node that answers each ping itself, before the node has answered
+// what came ahead of it.
+func pongingFirst(t *testing.T, node net.Addr) net.Addr {
+	t.Helper()
+	front, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := net.Dial("udp", node.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { front.Close(); back.Close() })
+	peer := make(chan net.Addr, 1)
+	go func() {
+		b := make([]byte, 1<<16)
+		for {
+			k, from, err := front.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			select {
+			case peer <- from:
+			default:
+			}
+			if d, err := ipmi.Decode(b[:k], k); err == nil {
+				if p, ok := d.(ipmi.Ping); ok {
+					pong, _ := ipmi.Encode(ipmi.Pong{Tag: p.Tag, Enterprise: ipmi.ASFEnterprise, Entities: ipmi.EntitiesIPMI})
+					_, _ = front.WriteTo(pong, from)
+					continue
+				}
+			}
+			_, _ = back.Write(b[:k])
+		}
+	}()
+	go func() {
+		b := make([]byte, 1<<16)
+		to := <-peer
+		for {
+			k, err := back.Read(b)
+			if err != nil {
+				return
+			}
+			_, _ = front.WriteTo(b[:k], to)
+		}
+	}()
+	return front.LocalAddr()
 }
 
 // A login that a cancelled run gives up as its level is set leaves no session on the node.

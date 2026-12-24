@@ -9,7 +9,10 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/null"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/testing/stepclock"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // history is a machine whose events are fixed, and which may have dropped those before them.
@@ -140,5 +143,81 @@ func TestRebootEndsBetweenLooks(t *testing.T) {
 		if b.booting {
 			t.Errorf("a boot of %d s never ended", boot)
 		}
+	}
+}
+
+// ran is a clock that tells of each function armed at an instant, or after a time, once it has run.
+type ran struct {
+	*stepclock.Clock
+	done chan struct{}
+}
+
+func (c ran) tells(f func()) func() {
+	return func() {
+		f()
+		c.done <- struct{}{}
+	}
+}
+
+func (c ran) AfterFunc(d time.Duration, f func()) clock.Timer {
+	return c.Clock.AfterFunc(d, c.tells(f))
+}
+
+func (c ran) AfterFuncAt(at time.Time, f func()) clock.Timer {
+	return c.Clock.AfterFuncAt(at, c.tells(f))
+}
+
+// woke waits for the function of the timer armed as during went by, having advanced the clock the rest of the way to after.
+func (c ran) woke(t *testing.T, after, during time.Duration) {
+	t.Helper()
+	if left := c.Left(); left != 0 {
+		t.Fatalf("no timer was armed to advance %v in", during)
+	}
+	c.Advance(after - during)
+	select {
+	case <-c.done:
+	case <-time.After(30 * time.Second):
+		t.Errorf("advanced by %v as it was armed, and to %v, nothing was run", during, after)
+	}
+}
+
+// The logs look at the machine at the instant a boot ends, whatever the clock is advanced by while the timer of it is armed.
+func TestLogsWakeArmedAsTheClockMoves(t *testing.T) {
+	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
+		clk := ran{stepclock.New(time.Unix(0, 0)), make(chan struct{}, 1)}
+		b := &logbook{m: &history{whole: true}, clk: clk, booting: true, until: time.Unix(60, 0)}
+		clk.Next(during)
+		b.mu.Lock()
+		b.wakeAt(b.until)
+		b.mu.Unlock()
+		clk.woke(t, time.Minute, during)
+	}
+}
+
+// A log that is no system event log holds its newest captured entries, and wraps the oldest away, however the capture
+// lists them; once it changes it lists them oldest first.
+func TestCapturedLogNewestFirst(t *testing.T) {
+	t.Parallel()
+	clk := clock.NewDriven(time.Unix(2000, 0))
+	model := platform.LogModel{Capacity: 2, Full: "wrap", Entries: map[string]platform.LogEntry{"noted": {EntryType: "Oem"}}}
+	s, err := New(logCapture([][2]string{entryAt("3", 30), entryAt("2", 20), entryAt("1", 10)}), testErrs, null.New(clk),
+		clk, WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{{"log", "/log", "/log/Entries", model}}}),
+		WithBootTime("bmc", 0))
+	testkit.Must(t, err)
+	holds := func(id string) bool { _, held, _ := resourceOf(s.book.logs, "/log/Entries/"+id); return held }
+	if !holds("3") || !holds("2") || holds("1") {
+		t.Errorf("of 3, 2, 1 as captured the log holds 3 %t, 2 %t, 1 %t, want the newest two", holds("3"), holds("2"),
+			holds("1"))
+	}
+	s.book.mu.Lock()
+	s.book.append(s.book.logs[0], Appended{Entry: "noted"}, clk.Now())
+	s.book.mu.Unlock()
+	got, _, _ := resourceOf(s.book.logs, "/log/Entries")
+	var ids []string
+	for _, m := range memberItems(got.Body) {
+		ids = append(ids, lastSegment(memberID(m)))
+	}
+	if want := []string{"3", "4"}; !slices.Equal(ids, want) || holds("2") {
+		t.Errorf("after one entry wraps the log lists %q and holds 2 %t, want %q", ids, holds("2"), want)
 	}
 }

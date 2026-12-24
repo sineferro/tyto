@@ -7,10 +7,13 @@ package node
 import (
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -143,4 +146,101 @@ func hostConfig(c vm.Config, index int) vm.Config {
 		c.Tap = (*f)(index)
 	}
 	return c
+}
+
+// fed is the seq of the machine that partsFed last saw the parts set to, and a channel closed at the next.
+var fed struct {
+	sync.Mutex
+	seq  uint64
+	next chan struct{}
+}
+
+func partsFed(seq uint64) {
+	fed.Lock()
+	defer fed.Unlock()
+	fed.seq = seq
+	if fed.next != nil {
+		close(fed.next)
+	}
+	fed.next = make(chan struct{})
+}
+
+// partsFedNow is the seq the parts were last set to, and a channel closed when they are set again.
+func partsFedNow() (uint64, <-chan struct{}) {
+	fed.Lock()
+	defer fed.Unlock()
+	if fed.next == nil {
+		fed.next = make(chan struct{})
+	}
+	return fed.seq, fed.next
+}
+
+// takingLines is what lineTaken calls: a test's hook on the node having taken a word of a line, and the act it ordered. A test
+// sets it with onLineTaken, and nil undoes it.
+var takingLines atomic.Pointer[func(emulated.Word, machine.Act)]
+
+func lineTaken(w emulated.Word, a machine.Act) {
+	if f := takingLines.Load(); f != nil {
+		(*f)(w, a)
+	}
+}
+
+func onLineTaken(f func(emulated.Word, machine.Act)) {
+	if f == nil {
+		takingLines.Store(nil)
+		return
+	}
+	takingLines.Store(&f)
+}
+
+// readingPower is what powerRead calls. A test sets it with onPowerRead, and nil undoes it.
+var readingPower atomic.Pointer[func()]
+
+func powerRead() {
+	if f := readingPower.Load(); f != nil {
+		(*f)()
+	}
+}
+
+func onPowerRead(f func()) {
+	if f == nil {
+		readingPower.Store(nil)
+		return
+	}
+	readingPower.Store(&f)
+}
+
+// askingLinks is what linkAsked calls. A test sets it, and nil undoes it.
+var askingLinks atomic.Pointer[func(string)]
+
+func linkAsked(path string) {
+	if f := askingLinks.Load(); f != nil {
+		(*f)(path)
+	}
+}
+
+// splicingLinks is what linkSpliced calls. A test sets it, and nil undoes it.
+var splicingLinks atomic.Pointer[func(int)]
+
+func linkSpliced(port int) {
+	if f := splicingLinks.Load(); f != nil {
+		(*f)(port)
+	}
+}
+
+// takenRestarts is what restartTaken calls. A test sets it with onRestartTaken, and nil undoes it.
+var takenRestarts atomic.Pointer[func()]
+
+func restartTaken() {
+	if f := takenRestarts.Load(); f != nil {
+		(*f)()
+	}
+}
+
+func onRestartTaken(f func()) {
+	if f == nil {
+		takenRestarts.Store(nil)
+		return
+	}
+	takenRestarts.Store(&f)
 }

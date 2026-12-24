@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 var (
@@ -593,4 +594,27 @@ func TestSignalGraph(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A tick is taken at its instant, whatever the clock is advanced by while its timer is armed: all of the wait, or some.
+func TestTickArmedAsTheClockMoves(t *testing.T) {
+	for _, during := range []time.Duration{time.Second, 500 * time.Millisecond} {
+		clk := stepclock.New(epoch)
+		clk.Next(during)
+		m := build(t, rigOpts{clk: clk, hw: sigHardware(), state: sigOn()})
+		m.Do(cmd(operator, machine.Tick{})) // refused, and answered only once the machine has armed
+		if left := clk.Left(); left != 0 {
+			t.Fatalf("no timer was armed to advance %v in", during)
+		}
+		clk.Advance(time.Second - during)
+		b, more, _ := m.Events(0)
+		if len(b) == 0 {
+			waitMore(t, more)
+			b = allBatches(t, m)
+		}
+		if !reflect.DeepEqual(b[0].Cause, tickCause) || !b[0].At.Equal(tickAt(1)) {
+			t.Errorf("advanced by %v as it was armed, and to 1s: first batch %+v at %v, want the tick at 1s", during,
+				b[0].Cause, b[0].At)
+		}
+	}
 }

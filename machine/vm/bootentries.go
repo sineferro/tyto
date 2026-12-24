@@ -13,7 +13,8 @@ import (
 
 // Device is what a boot option of the computer stands for in the VM. The k-th option of a kind stands for the k-th device of it:
 // each disk is one, each network card is a network device and an HTTP boot, and the images that the VM has plugged in are CDs
-// where they hold an ISO 9660 volume and USB disks where they do not, each kind counted in the order of the USB ports.
+// where they hold an ISO 9660 volume and USB disks where they do not, each kind counted in the order of the USB ports. A drive
+// at a port that another program exports is a USB device past them, by its port, whatever it holds.
 type Device string
 
 const (
@@ -63,8 +64,8 @@ func (s *store) deviceOf(p efivars.Path) (device, bool) {
 		return device{}, false
 	}
 	fn, dev := int(nodes[1].Data[0]), int(nodes[1].Data[1])
-	if dev == usbSlot {
-		return s.usbDevice(fn, nodes[2:])
+	if dev == usbSlot || dev == redirectSlot {
+		return s.usbDevice(dev, fn, nodes[2:])
 	}
 	if len(nodes) == 3 {
 		i := (dev-firstDiskSlot)*slotDisks + fn
@@ -82,8 +83,8 @@ func (s *store) deviceOf(p efivars.Path) (device, bool) {
 
 // usbDevice is the device that the nodes of a path past the controller's stand for: the port of a USB device, the logical unit
 // that the mass storage class makes of it, and for an optical disk the boot catalogue's own node, the port being one of an image
-// that the VM has plugged in.
-func (s *store) usbDevice(fn int, nodes []efivars.Node) (device, bool) {
+// that the VM has plugged in or one that is joined to an exported port.
+func (s *store) usbDevice(slot, fn int, nodes []efivars.Node) (device, bool) {
 	if fn != 0 || len(nodes) == 0 || len(nodes) > 3 || !is(nodes[0], typeMessage, subUSB) || len(nodes[0].Data) != 2 ||
 		nodes[0].Data[1] != 0 {
 		return device{}, false
@@ -95,24 +96,51 @@ func (s *store) usbDevice(fn int, nodes []efivars.Node) (device, bool) {
 	if len(rest) > 0 && (len(rest) != 1 || !is(rest[0], typeMedia, subCDROM)) {
 		return device{}, false
 	}
-	return s.mediaAt(int(nodes[0].Data[0]) + usbPortBase)
+	port := int(nodes[0].Data[0]) + usbPortBase
+	if slot == redirectSlot {
+		return device{DeviceUSB, MaxMedia + port - usbPortBase}, port <= s.redirects
+	}
+	return s.mediaAt(port)
+}
+
+// redirected is the drive at the first exported port that st has an entry the firmware takes for; the VM cannot know what the
+// other program puts there, so the firmware's entry is what says it is there.
+func (s *store) redirected(st *efivars.Store) (device, bool) {
+	var first device
+	found := false
+	if st == nil {
+		return first, false
+	}
+	for _, o := range st.Options() {
+		if d, ok := s.deviceOf(o.Path); ok && active(o) && d.index >= MaxMedia && (!found || d.index < first.index) {
+			first, found = d, true
+		}
+	}
+	return first, found
 }
 
 // pathOf is the path of a boot entry that the firmware would start the device by, with a disk's namespace identifier zero and
-// an HTTP boot's address where the network states one.
-func (s *store) pathOf(d device) efivars.Path {
+// an HTTP boot's address where the network states one. An image that the VM does not have has none.
+func (s *store) pathOf(d device) (efivars.Path, bool) {
 	root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}}
 	pci := func(slot, fn int) efivars.Node {
 		return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{byte(fn), byte(slot)}} //nolint:gosec // slots of ours
 	}
 	if d.kind == DeviceCD || d.kind == DeviceUSB {
-		port, _ := s.mediaPort(d)
-		return efivars.PathOf(root, pci(usbSlot, 0), efivars.Node{Type: typeMessage, Sub: subUSB,
-			Data: []byte{byte(port - usbPortBase), 0}}) //nolint:gosec // 1 to 4
+		slot, port, ok := redirectSlot, d.index-MaxMedia+usbPortBase, true
+		if d.index < MaxMedia {
+			slot = usbSlot
+			port, ok = s.mediaPort(d)
+		}
+		if !ok {
+			return nil, false
+		}
+		return efivars.PathOf(root, pci(slot, 0), efivars.Node{Type: typeMessage, Sub: subUSB,
+			Data: []byte{byte(port - usbPortBase), 0}}), true //nolint:gosec // 1 to 7
 	}
 	if d.kind == DeviceDisk {
 		nvme := efivars.Node{Type: typeMessage, Sub: subNVMe, Data: []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
-		return efivars.PathOf(root, pci(firstDiskSlot+d.index/slotDisks, d.index%slotDisks), nvme)
+		return efivars.PathOf(root, pci(firstDiskSlot+d.index/slotDisks, d.index%slotDisks), nvme), true
 	}
 	card := s.cards[d.index].MAC
 	mac := append(slices.Clone(card[:]), make([]byte, macNode-len(card))...)
@@ -122,7 +150,7 @@ func (s *store) pathOf(d device) efivars.Path {
 	if d.kind == DeviceHTTP {
 		nodes = append(nodes, efivars.Node{Type: typeMessage, Sub: subURI, Data: []byte(s.http)})
 	}
-	return efivars.PathOf(nodes...)
+	return efivars.PathOf(nodes...), true
 }
 
 // firmwareFile says whether a path is a file in the firmware's own volume, and whether it is the shell.
@@ -137,17 +165,22 @@ func firmwareFile(p efivars.Path) (own, shell bool) {
 // setupTarget is the boot request that opens the firmware's setup.
 const setupTarget = "BiosSetup"
 
-// usbPortBase is what a port of the firmware's path is, counted from zero, is less than the port that the program numbers from
-// one.
+// usbPortBase is the first port as the program numbers them; the firmware's path counts the same ports from zero.
 const usbPortBase = 1
 
-// target is the device that a boot request names, and whether it names one that the VM has.
-func (s *store) target(target, next string) (device, bool) {
+// target is the device that a boot request names, and whether it names one that the VM has. A request for media that the VM
+// has no image of takes a drive at an exported port, which only st, where it is given, can show.
+func (s *store) target(st *efivars.Store, target, next string) (device, bool) {
 	switch target {
-	case "Cd", "UsbCd":
-		return device{DeviceCD, 0}, s.exists(device{DeviceCD, 0})
-	case "Usb":
-		return device{DeviceUSB, 0}, s.exists(device{DeviceUSB, 0})
+	case "Cd", "UsbCd", "Usb":
+		kind := DeviceCD
+		if target == "Usb" {
+			kind = DeviceUSB
+		}
+		if d := (device{kind, 0}); s.exists(d) {
+			return d, true
+		}
+		return s.redirected(st)
 	case "Pxe":
 		return device{DeviceNetwork, 0}, len(s.cards) > 0
 	case "UefiHttp":

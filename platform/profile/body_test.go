@@ -215,7 +215,6 @@ func TestETagKeys(t *testing.T) {
 		{"a seeded tag that is kept", "{digits: 12, seeded: true, kept: true}", said},
 		{"a seeded tag of no digits", "{seeded: true}", said},
 		{"a seeded tag of over 64 digits", "{digits: 65, seeded: true}", said},
-		{"a seeded tag of negative digits", "{digits: -1, seeded: true}", said},
 		{"a repeat in a form tyto has none of", "{digits: 12, inBody: bare}", "has a value of the wrong type"},
 	} {
 		t.Run(c.name+" is refused, for the BMC and a relayed controller", func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/platform/profile"
 )
 
 // maxDepth is the deepest a body may nest.
@@ -26,7 +27,7 @@ func object(body []byte) (Map, bool) {
 		return nil, false
 	}
 	m, ok := o.v.(Map)
-	return m, ok && len(m) > 0
+	return m, ok
 }
 
 // ordered is a JSON value as the emitter writes it: an object as a Map in the order written, and a number as written.
@@ -119,6 +120,16 @@ func textAt(body []byte, pointer string) (string, bool) {
 		return "", false
 	}
 	return text, true
+}
+
+// imageBytes is the longest name of an image a key's pattern cuts.
+var imageBytes = profile.ImageBytes()
+
+// imageTextAt is the string a JSON body holds at pointer where it may name an image, and whether it holds one: a text
+// longer than a key's pattern cuts names none.
+func imageTextAt(body []byte, pointer string) (string, bool) {
+	text, ok := textAt(body, pointer)
+	return text, ok && len(text) <= imageBytes
 }
 
 // jsonOf is v, as object reads it, written as compact JSON in the order read.

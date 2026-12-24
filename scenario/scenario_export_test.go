@@ -23,6 +23,13 @@ func JudgeWorked(e *roost.Expect, status, exit int, client bool, body []byte, n 
 	return why, code, p.work
 }
 
+// JudgeSpent is Judge with the run's budget for judging already spent.
+func JudgeSpent(e *roost.Expect, body []byte) string {
+	p := &play{s: &roost.Scenario{}, work: maxWork}
+	why, _ := p.judge(context.Background(), e, reply{status: 200, body: body}, "/redfish/v1/own")
+	return why
+}
+
 // RunTime sets how long a run may take, and returns what it was.
 func RunTime(d time.Duration) time.Duration {
 	was := maxRunTime

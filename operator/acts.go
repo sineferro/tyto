@@ -203,6 +203,10 @@ func (bl *builder) acts() {
 	act(bl, "button-hold", func(b computerBody) machine.Act {
 		return machine.Power{Computer: b.Computer, Op: machine.ButtonHold}
 	})
+	act(bl, "reset-button", func(b computerBody) machine.Act {
+		return machine.Reset{Target: b.Computer, Class: machine.HostReset}
+	})
+	act(bl, "nmi-button", func(b computerBody) machine.Act { return machine.Power{Computer: b.Computer, Op: machine.NMI} })
 	act(bl, "ac-loss", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed} })
 	act(bl, "ac-restore", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed, On: true} })
 	act(bl, "ac-cycle", func(b computerBody) machine.Act { return machine.Reset{Target: b.Computer, Class: machine.ACCycle} })
@@ -212,6 +216,7 @@ func (bl *builder) acts() {
 		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
 	})
 	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
+	act(bl, "input", func(b holdBody) machine.Act { return machine.SetInput{Quantity: b.Signal, Text: b.Value} })
 	act(bl, "release", func(b signalBody) machine.Act { return machine.SetSignal{Quantity: b.Signal} })
 	act(bl, "freeze", func(b signalBody) machine.Act { return machine.Freeze{Quantity: b.Signal} })
 	act(bl, "offset", func(b offsetBody) machine.Act { return machine.Offset{Quantity: b.Signal, By: b.By} })

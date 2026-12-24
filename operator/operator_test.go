@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,7 +218,7 @@ func TestRequestsAPI(t *testing.T) {
 			Done: noon.Add(2 * time.Second)},
 	}
 	t.Run("the request log is served in order, each entry with its fields", func(t *testing.T) {
-		h := handler(secret, operator.Backend{Requests: func() []operator.Request { return rows }})
+		h := handler(secret, operator.Backend{Requests: func() ([]operator.Request, error) { return rows, nil }})
 		w := send(h, "GET", "/admin/v1/requests", "")
 		const want = `[{"method":"POST","path":"/redfish/v1/SessionService/Sessions","query":"","auth":"none",` +
 			`"status":201,"at":"2026-03-04T12:00:00Z","done":"2026-03-04T12:00:00Z"},` +
@@ -232,10 +233,12 @@ func TestRequestsAPI(t *testing.T) {
 		q := operator.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: new(uint8(0xc1)),
 			Length: 2}
 		h := handler(secret, operator.Backend{
-			Requests:   func() []operator.Request { return []operator.Request{{At: noon, Done: noon, IPMI: &q}} },
-			RedfishLog: func() []operator.Request { return rows[:1] },
-			IPMILog: func() []operator.IPMILogged {
-				return []operator.IPMILogged{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}
+			Requests: func() ([]operator.Request, error) {
+				return []operator.Request{{At: noon, Done: noon, IPMI: &q}}, nil
+			},
+			RedfishLog: func() ([]operator.Request, error) { return rows[:1], nil },
+			IPMILog: func() ([]operator.IPMILogged, error) {
+				return []operator.IPMILogged{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}, nil
 			}})
 		const of = `"channel":1,"session":9,"privilege":4,"netFn":6,"command":61,"code":193,"length":2}`
 		for path, want := range map[string]string{
@@ -252,8 +255,9 @@ func TestRequestsAPI(t *testing.T) {
 	})
 	t.Run("an empty log is an empty list, refused to another method, and one the node has not is not found", func(t *testing.T) {
 		none, h := handler(secret, operator.Backend{}), handler(secret, operator.Backend{
-			Requests: func() []operator.Request { return nil }, RedfishLog: func() []operator.Request { return nil },
-			IPMILog: func() []operator.IPMILogged { return nil }})
+			Requests:   func() ([]operator.Request, error) { return nil, nil },
+			RedfishLog: func() ([]operator.Request, error) { return nil, nil },
+			IPMILog:    func() ([]operator.IPMILogged, error) { return nil, nil }})
 		for _, path := range []string{"/admin/v1/requests", "/admin/v1/redfish-requests", "/admin/v1/ipmi-requests"} {
 			if w := send(h, "GET", path, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
 				t.Errorf("an empty log at %s = %d %q, want 200 []", path, w.Code, w.Body.String())
@@ -293,7 +297,7 @@ func TestClockAPI(t *testing.T) {
 		clk := &steered{now: noon, scale: 1}
 		h := handler(secret, operator.Backend{Clock: clk})
 		for _, c := range []struct{ path, body string }{
-			{"/admin/v1/clock/advance", `{"by":"-5s"}`}, {"/admin/v1/clock/scale", `{"scale":0}`},
+			{"/admin/v1/clock/advance", `{"by":"-5s"}`}, {"/admin/v1/clock/scale", `{"scale":-1}`},
 		} {
 			if w := send(h, "POST", c.path, c.body); w.Code != 400 {
 				t.Errorf("POST %s %.40q = %d, want 400", c.path, c.body, w.Code)
@@ -364,6 +368,10 @@ var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/redfish-requests", ""},
 	{"GET", "/admin/v1/ipmi-requests", ""},
 	{"GET", "/admin/v1/clock", ""},
+	{"GET", "/admin/v1/machine/power", ""},
+	{"GET", "/admin/v1/machine", ""},
+	{"GET", "/admin/v1/machine/changes", ""},
+	{"GET", "/admin/v1/controller/clocks", ""},
 	{"POST", "/admin/v1/clock/advance", `{"by":"1s"}`},
 	{"POST", "/admin/v1/clock/scale", `{"scale":2}`},
 	{"PUT", "/admin/v1/controller/session-timeout", `{"seconds":45}`},
@@ -374,6 +382,8 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/pins/clear", `{"controller":"bmc","path":"/r","pointer":"/A"}`},
 	{"POST", "/admin/v1/machine/button", `{"computer":"host"}`},
 	{"POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`},
+	{"POST", "/admin/v1/machine/reset-button", `{"computer":"host"}`},
+	{"POST", "/admin/v1/machine/nmi-button", `{"computer":"host"}`},
 	{"POST", "/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`},
 	{"POST", "/admin/v1/machine/ac-restore", `{"feed":"feed-a"}`},
 	{"POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`},
@@ -381,6 +391,7 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/replace", `{"component":"gpu1","serial":"S"}`},
 	{"POST", "/admin/v1/machine/firmware", `{"component":"gpu1","firmware":"fw","slot":"pending","version":"2"}`},
 	{"POST", "/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":"1"}`},
+	{"POST", "/admin/v1/machine/input", `{"signal":"psu1.load0","value":"1"}`},
 	{"POST", "/admin/v1/machine/release", `{"signal":"gpu1.temp0"}`},
 	{"POST", "/admin/v1/machine/freeze", `{"signal":"gpu1.temp0"}`},
 	{"POST", "/admin/v1/machine/offset", `{"signal":"gpu1.temp0","by":"1"}`},
@@ -426,9 +437,9 @@ var routes = []struct{ method, path, body string }{
 func watched(called *int) operator.Backend {
 	return operator.Backend{
 		Validity:       func() operator.Validity { *called++; return operator.Validity{} },
-		Requests:       func() []operator.Request { *called++; return nil },
-		RedfishLog:     func() []operator.Request { *called++; return nil },
-		IPMILog:        func() []operator.IPMILogged { *called++; return nil },
+		Requests:       func() ([]operator.Request, error) { *called++; return nil, nil },
+		RedfishLog:     func() ([]operator.Request, error) { *called++; return nil, nil },
+		IPMILog:        func() ([]operator.IPMILogged, error) { *called++; return nil, nil },
 		Clock:          &counted{steered: steered{now: noon, scale: 1}, called: called},
 		SessionTimeout: func(time.Duration) error { *called++; return nil },
 		Faults:         &noted{called: called},
@@ -447,6 +458,10 @@ func watched(called *int) operator.Backend {
 		Level:          func(string) error { *called++; return nil },
 		Schedule:       &planned{called: called},
 		Attestation:    &attested{called: called},
+		Power:          func() []operator.ComputerPower { *called++; return nil },
+		Machine:        func() operator.MachineState { *called++; return operator.MachineState{} },
+		Changes:        func(uint64) operator.MachineChanges { *called++; return operator.MachineChanges{} },
+		Clocks:         func() []operator.ControllerClock { *called++; return nil },
 	}
 }
 
@@ -648,4 +663,72 @@ const (
 func handler(token string, b operator.Backend) http.Handler {
 	b.ReadGuard, b.RestoreBytes = guard, machineMax
 	return operator.Handler(token, b)
+}
+
+func TestMachineReads(t *testing.T) {
+	t.Parallel()
+	text := "on"
+	var asked []uint64
+	b := operator.Backend{
+		Machine: func() operator.MachineState {
+			return operator.MachineState{Now: noon, Life: 2, Seq: 7, State: []operator.MachineValue{
+				{Key: "host.power", Value: &text}, {Key: "q:card.temp", Validity: "unpowered"}}}
+		},
+		Changes: func(after uint64) operator.MachineChanges {
+			asked = append(asked, after)
+			return operator.MachineChanges{Now: noon, Life: 2, Seq: 9, Whole: true, Changes: []operator.MachineChange{
+				{Seq: 8, At: noon, MachineValue: operator.MachineValue{Key: "host.power", Value: &text}},
+				{Seq: 9, At: noon, MachineValue: operator.MachineValue{Key: "f:card.absent"}, Gone: true}}}
+		},
+		Clocks: func() []operator.ControllerClock { return []operator.ControllerClock{{Controller: "bmc", Now: noon}} },
+	}
+	at, _ := json.Marshal(noon)
+	reads := map[string]string{
+		"machine": `{"now":` + string(at) + `,"life":2,"seq":7,"state":[{"key":"host.power","value":"on"},` +
+			`{"key":"q:card.temp","validity":"unpowered"}]}`,
+		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,"whole":true,"changes":[{"seq":8,"at":` +
+			string(at) + `,"key":"host.power","value":"on"},{"seq":9,"at":` +
+			string(at) + `,"key":"f:card.absent","gone":true}]}`,
+		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `}]`,
+	}
+	for path, want := range reads {
+		if w := send(operator.Handler(secret, b), "GET", "/admin/v1/"+path, ""); w.Code != 200 || w.Body.String() != want+"\n" {
+			t.Errorf("%s = %d %s, want 200 %s", path, w.Code, w.Body, want)
+		}
+	}
+	send(operator.Handler(secret, b), "GET", "/admin/v1/machine/changes", "")
+	if !slices.Equal(asked, []uint64{7, 0}) {
+		t.Errorf("the changes were asked for after %v, want 7 and, with none given, 0", asked)
+	}
+	for _, q := range []string{"after=-1", "after=x", "after=18446744073709551616"} {
+		refusedAs(t, q, send(handler(secret, b), "GET", "/admin/v1/machine/changes?"+q, ""), 400)
+		if len(asked) != 2 {
+			t.Errorf("%s: the node was asked", q)
+		}
+	}
+	empty := operator.Backend{Machine: func() operator.MachineState { return operator.MachineState{} },
+		Changes: func(uint64) operator.MachineChanges { return operator.MachineChanges{} },
+		Clocks:  func() []operator.ControllerClock { return nil }}
+	for path, want := range map[string]string{"machine": `"state":[]`, "machine/changes": `"changes":[]`,
+		"controller/clocks": `[]`} {
+		if w := send(operator.Handler(secret, empty), "GET", "/admin/v1/"+path, ""); !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s of a node with none = %s, want %s", path, w.Body, want)
+		}
+	}
+}
+
+func TestMachinePower(t *testing.T) {
+	read := func(t *testing.T, rows []operator.ComputerPower, want string) {
+		t.Helper()
+		b := operator.Backend{Power: func() []operator.ComputerPower { return rows }}
+		w := send(operator.Handler(secret, b), "GET", "/admin/v1/machine/power", "")
+		if w.Code != 200 || w.Body.String() != want {
+			t.Errorf("the read = %d %q, want 200 %q", w.Code, w.Body.String(), want)
+		}
+	}
+	t.Run("each computer is listed with its power", func(t *testing.T) {
+		read(t, []operator.ComputerPower{{Computer: "a", Power: "powering-on"}, {Computer: "b", Power: "off"}},
+			`[{"computer":"a","power":"powering-on"},{"computer":"b","power":"off"}]`+"\n")
+	})
+	t.Run("a node with no computer lists none", func(t *testing.T) { read(t, nil, "[]\n") })
 }

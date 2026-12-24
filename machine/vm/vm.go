@@ -97,6 +97,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/vm/qmp"
@@ -157,9 +158,14 @@ type Config struct {
 	Cards []Card
 	// Network is where the first card leads; nil leaves each card on a network that leads nowhere.
 	Network *Network
+	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
+	IPMI *IPMI
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// guest has the console's port alone.
 	SecondPort bool
+	// Redirects are the sockets of the USB ports that another program exports, each joined at its own port of a controller
+	// of their own, the first at port 1.
+	Redirects []string
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
 	Options []BootOption
@@ -282,6 +288,9 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	if len(c.Disks) > MaxDisks {
 		return nil, ErrDisks
 	}
+	if !c.IPMI.valid(c.Directory) {
+		return nil, ErrSettings
+	}
 	for _, f := range []string{s.Code, s.Vars} {
 		if !opens(f, os.O_RDONLY) {
 			return nil, ErrFirmware
@@ -306,7 +315,7 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 		v.endBase()
 		return nil, err
 	}
-	v.st = newStore(v.vars, c.Options, c.Order, len(v.disks), v.cards, httpOf(c.Network))
+	v.st = newStore(v.vars, c.Options, c.Order, len(v.disks), v.cards, httpOf(c.Network), len(c.Redirects))
 	p, err := v.spawn(proofStart, 0, backend.Boot{})
 	if err != nil {
 		v.endBase()
@@ -445,6 +454,9 @@ func (v *VM) current(start uint64) bool {
 // next takes the process that runs out of the VM, for the order that ends or replaces it, and the launch that waits.
 func (v *VM) next() *proc {
 	p := v.cur
+	if p != nil {
+		p.out = true
+	}
 	v.cur, v.owed = nil, nil
 	if v.pend != nil {
 		close(v.pend.stop)
@@ -630,7 +642,7 @@ var errShut = errors.New("vm: closed")
 
 // spawn runs the program with the full command line and returns it once its monitor has greeted. A process that is to run
 // the host, rather than prove the settings, is the VM's current one from the moment it is made, so that Close reaches it,
-// and is lost if it fails to start.
+// and is lost, and no longer current, if it fails to start.
 func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	host := start != proofStart
 	var args []string
@@ -652,12 +664,13 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = append(commandLine(runtime.GOOS, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
 			!v.set.NoSandbox),
 			networkArgs(v.cards, v.cfg.Network)...)
+		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 	}
 	if v.cfg.SecondPort {
 		// The program numbers the ports in the order they are given.
 		args = append([]string{"-serial", "null"}, args...)
 	}
-	args = append(args, identityArgs(v.cfg.Identity)...)
+	args = append(append(args, identityArgs(v.cfg.Identity)...), ipmiArgs(v.cfg.IPMI, v.cfg.Directory)...)
 	var offset time.Duration
 	if v.cfg.RTC != nil {
 		var at time.Time
@@ -669,7 +682,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.mu.Unlock()
 		args = append(args, rtcArgs(at, offset)...)
 	}
-	p, children := newProc(v.set.QEMU, args, &capped{&v.logMu, v.cfg.Log, maxStderr}, start)
+	p, children := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start)
 	p.offset = offset
 	p.resets, p.ordered = resets, resets
 	p.nothing, p.asked, p.setup, p.ungiven, p.noOrder = b.Nothing, g.asked, g.setup, g.ungiven, g.noOrder
@@ -679,22 +692,27 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		for _, f := range children {
 			f.Close()
 		}
-		p.hangUp()
+		p.HangUp()
 		return nil, errShut
 	}
 	if host {
 		v.cur = p
 	}
 	v.mu.Unlock()
-	v.goroutine(func() { p.run(children) })
+	v.goroutine(func() { p.Run(children) })
 	fail := func() (*proc, error) {
 		if host {
 			v.lose(p)
 		}
 		v.end(p)
+		v.mu.Lock()
+		if v.cur == p {
+			v.cur = nil
+		}
+		v.mu.Unlock()
 		return nil, ErrStart
 	}
-	if <-p.started; p.err != nil {
+	if <-p.Started; p.Err != nil {
 		return fail()
 	}
 	rc, err := p.console.(syscall.Conn).SyscallConn()
@@ -728,26 +746,31 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	v.mu.Unlock()
 	if ours {
 		c.Close()
+		<-c.Done()
 		return nil, errShut
 	}
 	if host {
 		v.goroutine(func() { v.watch(p) })
+		if v.cfg.IPMI != nil {
+			v.bridge(p)
+		}
 	}
 	return p, nil
 }
 
-// end ends a process that was ours to end, and returns once it is gone.
+// end ends a process that was ours to end, and returns once it and its monitor's handler are gone.
 func (v *VM) end(p *proc) {
 	v.mu.Lock()
 	p.ours = true
 	c := p.client
 	v.mu.Unlock()
-	p.kill()
+	p.Kill()
 	if c != nil {
 		c.Close()
+		<-c.Done() // a handler still in an event may read the variables, which are another VM's once Close frees the directory
 	}
 	v.lastWordsOf(p)
-	p.hangUp()
+	p.HangUp()
 	v.mu.Lock()
 	asked, taken := p.asked, p.taken
 	for _, s := range v.slots {
@@ -768,7 +791,7 @@ func (v *VM) end(p *proc) {
 // when the process goes, and when it stops answering, which leaves the process there to end.
 func (v *VM) watch(p *proc) {
 	<-p.client.Done()
-	p.kill()
+	p.Kill()
 	v.lastWordsOf(p)
 	p.console.Close()
 	v.lose(p)
@@ -924,7 +947,7 @@ func (v *VM) teller() {
 			continue
 		}
 		switch {
-		case v.cur != t.p: // an order ended the process while Tell was away
+		case t.p.out: // an order ended the process while Tell was away
 		case v.orders != seen: // an order carried out meanwhile has not seen this word
 			v.push(t)
 		default:

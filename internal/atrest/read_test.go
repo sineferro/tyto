@@ -86,6 +86,9 @@ func TestReadFile(t *testing.T) {
 			if c.err != nil && (!errors.Is(err, c.err) || got != nil) {
 				t.Fatalf("ReadFile = %q, %v; want %v", got, err, c.err)
 			}
+			if err != nil && strings.Contains(err.Error(), dir) {
+				t.Errorf("an error that names the file: %v", err)
+			}
 		})
 	}
 }

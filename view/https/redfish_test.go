@@ -663,7 +663,41 @@ func TestServeAcceptErrors(t *testing.T) {
 		}
 		ok("after the third transient error")
 	})
+	t.Run("a context that ends while descriptors are short ends Serve cleanly", func(t *testing.T) {
+		emfile := &net.OpError{Op: "accept", Net: "tcp", Err: os.NewSyscallError("accept", syscall.EMFILE)}
+		clk := clock.NewDriven(epoch)
+		ctx := &unwatched{Context: context.Background(), done: make(chan struct{})}
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, listening(t, emfile), cert, &scripted{}, clk, defaults, func() {}) }()
+		if err := clk.BlockUntil(1, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		close(ctx.done)
+		if err := <-done; err != nil {
+			t.Errorf("Serve = %v, want nil once its context ended", err)
+		}
+	})
 }
+
+// unwatched is a context whose AfterFunc never runs: what Serve sees when it ends before the function it registered
+// has started.
+type unwatched struct {
+	context.Context
+	done chan struct{}
+}
+
+func (u *unwatched) Done() <-chan struct{} { return u.done }
+
+func (u *unwatched) Err() error {
+	select {
+	case <-u.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+func (*unwatched) AfterFunc(func()) func() bool { return func() bool { return true } }
 
 // failAfterFirst accepts one connection, then fails every Accept with errAccept.
 type failAfterFirst struct {

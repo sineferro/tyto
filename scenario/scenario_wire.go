@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/roost"
@@ -134,13 +135,23 @@ func abandon(ctx context.Context, c *http.Client, base string, l Login, a Answer
 	} else {
 		h.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(l.User+":"+l.Password)))
 	}
-	_, _ = Send(context.WithoutCancel(ctx), c, base, "DELETE", at, "", h)
+	ended(ctx, c, base, at, h)
 }
 
 // close logs out, whatever ended the session, a cancelled context and a panic included.
 func (s *sess) close(ctx context.Context) {
-	_, _ = Send(context.WithoutCancel(ctx), s.r.t.Client, s.r.t.Redfish, "DELETE", s.at, "",
-		http.Header{"X-Auth-Token": {s.token}})
+	ended(ctx, s.r.t.Client, s.r.t.Redfish, s.at, http.Header{"X-Auth-Token": {s.token}})
+}
+
+// logoutTime is how long a session's end may take. It outlives the run's context, so that a cancelled run still logs
+// out, and so needs a bound of its own: a service that takes the request and never answers would hold the run for good.
+const logoutTime = time.Second
+
+// ended deletes the session at, within logoutTime, whatever ended the run.
+func ended(ctx context.Context, c *http.Client, base, at string, h http.Header) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logoutTime)
+	defer cancel()
+	_, _ = Send(ctx, c, base, "DELETE", at, "", h)
 }
 
 // pathText substitutes into a path and checks it.
@@ -349,8 +360,11 @@ func (r *play) tool(ctx context.Context, t *roost.Client) Failure {
 	}
 	call := Call{Addr: r.t.ClientAddr, Login: r.t.Admin, Auth: "Basic"}
 	if t.Data.Set {
-		b, settled, _ := roost.EncodeBody(t.Data.V, r.lookup)
-		if !settled {
+		b, settled, err := roost.EncodeBody(t.Data.V, r.lookup)
+		switch {
+		case errors.Is(err, roost.ErrBodyBound):
+			return bad("bound exceeded")
+		case !settled:
 			return bad("substitution")
 		}
 		call.Data = string(b)

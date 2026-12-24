@@ -2,12 +2,16 @@ apiVersion: tyto/v1
 kind: Scenario
 needs: [reset]
 roles: [system]
+# soft says whether a soft power off works, which takes a graceful shutdown offered with the OS running, and after is
+# the power state it leaves.
+with: {soft: false, after: "On"}
 machines:
   levels: {start: {bundle: b1}}
   media: {start: {bundle: b1}}
   pair: {start: {bundle: b1}}
   uplevels: {start: {bundle: b1}}
   stepped: {start: {bundle: b1}}
+  host-on: {with: {soft: true, after: "Off"}}
 require:
   - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}
   - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Systems}, expect: {at: {"/Members@odata.count": 1}}}}
@@ -16,6 +20,12 @@ require:
 steps:
   - {client: {name: bmclib, auth: basic, args: [power, get], expect: {exit: 0, at: {/state: "On"}}}}
   - {client: {name: bmclib, auth: basic, args: [power, set, "on"], expect: {exit: 0}}}
+  # First, while the OS is known to run: a system still in POST after a power on ignores it.
+  - {client: {name: bmclib, auth: basic, args: [power, set, soft], expect: {at: {/ok: "{soft}"}}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "{after}"}}, polls: 60, every: 1s}
+  - {client: {name: bmclib, auth: basic, args: [power, get], expect: {exit: 0, at: {/state: "{after}"}}}}
+  - {client: {name: bmclib, auth: basic, args: [power, set, "on"], expect: {exit: 0}}}
+  - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 60, every: 1s}
   - {client: {name: bmclib, auth: basic, args: [power, set, off], expect: {exit: 0}}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "Off"}}, polls: 60, every: 1s}
   - {client: {name: bmclib, auth: session, args: [power, get], expect: {exit: 0, at: {/state: "Off"}}}}
@@ -23,8 +33,6 @@ steps:
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 60, every: 1s}
   - {client: {name: bmclib, auth: basic, args: [power, set, cycle], expect: {exit: 0}}}
   - wait: {request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}, polls: 60, every: 1s}
-  - {client: {name: bmclib, auth: basic, args: [power, set, soft], expect: {exit: nonzero}}}
-  - {client: {name: bmclib, auth: basic, args: [power, get], expect: {exit: 0, at: {/state: "On"}}}}
   - {client: {name: bmclib, auth: basic, args: [power, set, bogus], expect: {exit: nonzero}}}
   - {client: {name: bmclib, auth: basic, login: {user: nobody, password: wrong}, args: [power, get],
        expect: {exit: nonzero, status: 401}}}

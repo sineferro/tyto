@@ -423,7 +423,7 @@ func (s *State) Top() int {
 	return top
 }
 
-// Load makes s, checked, what the wrapper holds, what is pending moved by as much as the clock has moved since s was
+// Load makes a copy of s, checked, what the wrapper holds, what is pending moved by as much as the clock has moved since s was
 // saved and history at its instants; none holds nothing. It runs on the machine's writer, beside the restore of the
 // machine, and readers see it once the writer shows its step.
 func (b *Machine) Load(s *State) {
@@ -435,12 +435,21 @@ func (b *Machine) Load(s *State) {
 		return
 	}
 	shift := b.clk.Now().Sub(s.now)
-	h := s.held
-	for _, e := range h.armed {
-		e.Added = e.Added.Add(shift)
+	h := held{overlay: make(map[machine.Key]*row, len(s.overlay)), attempts: maps.Clone(s.attempts), dropped: s.dropped,
+		overflow: s.overflow, refused: slices.Clone(s.refused)}
+	for _, e := range s.armed {
+		c := *e
+		c.Added = c.Added.Add(shift)
+		h.armed = append(h.armed, &c)
 	}
-	for _, d := range h.deferred {
-		d.at = d.at.Add(shift)
+	for _, d := range s.deferred {
+		c := *d
+		c.at, c.targets = c.at.Add(shift), slices.Clone(c.targets)
+		h.deferred = append(h.deferred, &c)
+	}
+	for k, r := range s.overlay {
+		c := *r
+		h.overlay[k] = &c
 	}
 	b.held = h
 }

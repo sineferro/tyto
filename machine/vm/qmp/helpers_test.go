@@ -84,14 +84,15 @@ func (p *remote) greet() bool {
 	return p.send(`{"return": {}, "id": 1}`) == nil
 }
 
-// open is a client of a monitor that has greeted, and the monitor's end. Neither is closed by the test.
-func open(t *testing.T, clk clock.Clock, handler func(Event)) (*Client, *remote) {
+// open is a client of a monitor that has greeted, counting the events named in counted, and the monitor's end. Neither is
+// closed by the test.
+func open(t *testing.T, clk clock.Clock, handler func(Event), counted ...string) (*Client, *remote) {
 	t.Helper()
 	a, b := net.Pipe()
 	p := newRemote(t, b)
 	played := make(chan bool, 1)
 	go func() { played <- p.greet() }()
-	c, err := New(a, clk, handler)
+	c, err := New(a, clk, handler, counted...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

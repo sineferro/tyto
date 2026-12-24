@@ -10,6 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/author/authortest"
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/sanitize"
@@ -159,6 +160,33 @@ func TestImageMember(t *testing.T) {
 			p.o.sets.lists = []capSet{{file: set, set: platform.ControllerSet{Captures: []platform.Capture{{Sanitized: "cap"}}}}}
 			if f := key(); f.Value != nil || len(f.Judgements) != 1 || !strings.Contains(f.Judgements[0], "does not cut") {
 				t.Errorf("proposal %+v of a capture whose image the rule does not cut, want the key judged", f)
+			}
+		})
+		t.Run("a text longer than a key's pattern cuts names no image", func(t *testing.T) {
+			was := verifyReport
+			t.Cleanup(func() { verifyReport = was })
+			verifyReport = func(sanitize.Env, map[string]string) error { return nil }
+			at := managers + "Two"
+			for n, want := range map[int]bool{255: true, 256: false} {
+				name := strings.Repeat("v", n)
+				body := `{"FirmwareVersion":"` + name + `"}`
+				dir := authortest.Roost(t, "relay", "cap")
+				grow(t, dir, "cap", at, body)
+				o, err := open(Request{Roost: dir, Capture: "cap"}, false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				read := slices.ContainsFunc(imageTextsOf(o.store), func(x imageText) bool { return x.path == at })
+				r, _ := o.store.Resource(at)
+				_, member := memberText(o.store, string(r.Controller), at, "/FirmwareVersion")
+				o.close()
+				image := profile.ImageSource{Source: profile.Source{Role: "bmc", Pointer: "/FirmwareVersion", Pattern: ".*"}}
+				rules := profile.CaptureRules{Roles: map[string]string{"bmc": at}, Key: profile.KeyRule{Image: image}}
+				fw := firmwareOf(rules, []generate.Resource{{Path: at, Body: []byte(body)}}) != nil
+				if read != want || member != want || fw != want {
+					t.Errorf("a name of %d bytes: read as an image's %v, a relay's %v, the firmware %v; want %v", n, read,
+						member, fw, want)
+				}
 			}
 		})
 		t.Run("a relay's manager names no image of the BMC's, nor does a body strict JSON refuses", func(t *testing.T) {

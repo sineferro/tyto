@@ -34,7 +34,7 @@ declared a defect in the capture's entry of the set written, by its path and the
 takes it: one a set of the roost declares already is copied, and one none declares is declared and said on standard
 error, `tyto roost scaffold: declared a body strict JSON refuses: <path> <fault>`. A declaration covers its path alone.
 A broken body the tree is built from, a system, chassis or manager of any controller, is not declared: the capture is
-refused, as strict JSON refuses it.
+refused, as strict JSON refuses it. Nor is a broken service root, whose links are read: the capture is refused at it.
 
 What is written, always as new files:
 
@@ -319,8 +319,10 @@ it is judged, since a set is keyed by one.
 What is printed of the capture as it holds it is this, and no more: resource paths, as the sanitized capture names them,
 in rows, signal names, roles and broken bodies' declarations, a broken body's query with them (a role whose path may
 name a part by an id of the unit's own is judged, not printed, and `roost scaffold` writes the same paths); a gauge's
-reading and a page size, numbers; a relayed controller's level and the version its image key cuts, version tokens;
-collection type names; header names; and the member names of the unauthorised answer's body. Names and forms are at most
+reading and a page size, numbers; JSON pointers to the members a row reads; a relayed controller's level and the line,
+channel and version its image key cuts, tokens; collection type names; header names, and the values of those whose form
+tyto knows; the member names of the unauthorised answer's body; and the state names and unit label the capture is tagged
+with. Names and forms are at most
 64 characters. Every other text is a form tyto knows the shape of, as a registry's code or message id (its version
 dotted, `1.4.0`, or as a schema's, `v1_4_0`), a type, a severity, a content type, or is left blank, and a number in an
 answer's body is 0. A capture read as the `dmtf` baseline gets a new family named for the capture,

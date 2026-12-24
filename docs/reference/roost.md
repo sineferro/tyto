@@ -23,6 +23,7 @@ platforms/<tree>/divergences.yaml            stated differences from the hardwar
 platforms/<tree>/states.yaml                 the named states a capture of the tree may show (optional)
 platforms/<tree>/firmware-steps.yaml         which bundle a move may take the node to from which (optional)
 platforms/<tree>/images.yaml                 the firmware images an update service is pushed, by digest (optional)
+platforms/<tree>/emulation/<controller>.yaml  how a controller's own firmware image is run on an emulated board (optional)
 platforms/<tree>/controllers/<controller>/<level>.yaml  a controller set: its key, where its templates come from, its
                                              capabilities and its hand-written binding rows
 machines/<machine>.yaml                      a machine: the oracle a test builds its fixture from
@@ -42,6 +43,9 @@ directories are optional; a roost without one has none of its kind.
 - A file is one YAML document. Anchors, aliases, merge keys, tags outside the core schema and a key given twice are
   refused.
 - Decoding is strict: a key this page does not list is refused, and so is a value of the wrong type.
+- A whole number is decimal digits with no leading zero, or `0x` and hexadecimal digits, as `0x3d`. Any other form,
+  as `010`, `00`, `0o10`, `0b1`, `1_0` or `+8`, is refused at its place, so `010` is never read as 8. A `-` is refused
+  where the value is a count, a size or an offset, which none is below zero.
 - Every file opens with `apiVersion` and `kind`, below. A file of another kind or version is refused.
 - A key is camelCase (`perPage`, `shutdownTime`). A word a value takes and a name the author chooses are
   kebab-case (`as-captured`, `host-boot-complete`, `duplicate-name`). A map key that is a word, as the capabilities of
@@ -969,6 +973,13 @@ can be held, at a number or at one in this form, which no other signal can, and 
 `integer` of an OEM answer, may have it as its source, as its raw value would be 0 or the last one. `roost check`
 refuses a file that breaks these rules, and the operator's act is refused 400.
 
+A signal may take its value from outside the machine, as what a power shelf puts out is decided by every load on its bus:
+`shelf.output: {from: 2500, input: true}`. It reads its `from`, a plain number of at most 9 digits before the point and 6
+after it, until the operator gives it a value with [`machine-input`](../guides/operator.md#give-a-signal-a-value-from-outside),
+and then that value, written in the finer of the decimals of the two, so that nothing given is rounded away. Other signals
+read it by its id, as in `sum(shelf.output, 50)`, each written in its own decimals. The machine holds the value at
+`i:<signal>` once one is given. `roost check` refuses an `input` whose `from` is any other expression.
+
 A signal is written with as many decimals as the finest number in its expression, or in a signal it reads, at most 6;
 a counter, with its rate's, or those of the value it last read where they are finer. The value is rounded half away
 from zero to them, and one whose digits written are all zero has no sign: never `-0`.
@@ -978,6 +989,7 @@ from zero to them, and one whose digits written are all zero has no sign: never 
 | Key | Holds |
 |---|---|
 | `from` | the expression |
+| `input` | true: the signal's value comes from outside the machine. `from` is then a plain number, not one in exponent form, which the signal reads until it is given a value; by default `false` |
 
 A row of the counter table resets its counters when a counter's part goes through an event it names: an event as the
 part's chart takes it (`power-off`, or `perst` where a chart turns a reset into one), or, for a part with no chart, as
@@ -1240,7 +1252,8 @@ nothing reads it. A start is refused unless the image its capture shows has exac
 | `breaks` | how its answers break: `duplicate-name` or `invalid-text`, as below |
 
 `duplicate-name` is a name given twice in an object; `invalid-text` is a string with bytes that are not UTF-8, or an
-escaped lone surrogate.
+escaped lone surrogate. The service root is never a defect: its links are read, so a capture whose root strict JSON
+refuses is refused, declared or not.
 
 The first capture is the primary, which a start that names no capture serves, and which the run's validity and a
 scenario start use. The others are listed for a start that names one of them: it is served as that entry, at its levels
@@ -1792,6 +1805,480 @@ Either a `source` or a `value`. A text left out is empty.
 | `source` | a key of the machine, as a [stated row](#controller-sets-controllerscontrollerlevelyaml) has, such as a part's serial number `q:<part>.serial` or a firmware's version `<part>.<firmware>.active`, but not a presence; or a place, a path and a pointer joined by `#`, whose text the capture holds and Redfish shows |
 | `value` | a text that never changes |
 
+### `emulation/<controller>.yaml`
+
+[The emulation guide](../guides/emulate.md) walks through writing one.
+
+`kind: Emulation`. Optional, one for each controller the topology lists; a file for another is refused as stray. It says
+how a controller's own firmware image is run on an emulated board: one board, described here in full. Nothing is
+inherited from another platform, from a family or from the tree's other files, so a controller that a different board
+runs is a different file. It is the one place that names the emulator's board, its drives, its devices and its pins.
+
+`roost check` reads this file as it reads every file of the tree, without an emulator. It says whether the file is well
+formed and consistent with the tree. Only a run can tell whether an image boots by it.
+
+The file holds `recipes`, at least one. Each recipe is for the firmware levels it lists, which are levels of the
+controller in `topology.yaml`. A level is in at most one recipe. A recipe that lists no level is for every level, and
+is then the file's only recipe.
+
+<!-- keys platform.Emulation -->
+
+| Key | Holds |
+|---|---|
+| `recipes` | the recipes, one for each set of levels |
+
+<!-- keys platform.Recipe -->
+
+| Key | Holds |
+|---|---|
+| `levels` | the controller's firmware levels it holds for; left out, all of them |
+| `images` | the images it was tried with, each by its SHA-256 (64 lowercase hexadecimal characters, none twice); an image outside the list runs with a warning; may be empty |
+| `machine` | the board: its type, options and memory |
+| `globals` | settings for a device by `<driver>.<property>`, each a value |
+| `devices` | devices added to the board, each on a bus, with an address where it has one |
+| `storage` | the drives, in order; at least one `flash`, and the first entry is a `flash`, the boot flash |
+| `environment` | the boot environment kept in the boot flash |
+| `network` | the board's network ports, given to its network cards in the order listed |
+| `links` | a device that joins this controller to another controller of the topology, and the network behind it |
+| `lines` | the signal lines the controller drives or reads, by pin |
+| `kcs` | the KCS channel the host interface uses, 1 to 4 |
+| `ssif` | the SMBus interface the host uses in place of a KCS channel, with the keys below. Not with `kcs` |
+| `console` | the controller's serial port that the host's console arrives on, `ttyS0` to `ttyS15`; not the controller's own console, which its boot arguments name |
+| `i2c` | parts that tyto plays on the board's buses: a temperature sensor, an EEPROM, a register file, a clock or a power part, each at an address of a bus |
+| `ready` | how long a start may take to answer |
+| `clock` | where the controller keeps its date; left out, and with no `clock` part in `i2c`, the firmware is given no date |
+| `usb` | the firmware's virtual USB hub, whose ports a host's virtual machine joins; left out, the controller has no USB toward the host |
+
+<!-- keys platform.RecipeUSB -->
+
+The firmware makes its virtual media and its host interface as USB devices on its board's virtual hub. tyto exports the
+hub's ports, each on a socket in the controller's directory that the emulator listens at, and the `--vm` virtual machine of
+the computer's host joins them, on a USB controller of their own, each port at a fixed place, where the host's boot entries
+find a drive the firmware put there as any USB drive: a boot to a CD or a USB disk takes it when the VM has no image of that
+kind. The host's first launch, which only proves its settings, joins none. A controller that restarts or
+loses AC takes its devices from the host, and they come back with it. With a simulated host nothing joins the ports, and the
+firmware sees no host. tyto reads none of the traffic and adds no media of its own: media is inserted by the firmware's own
+interfaces. The emulator must have the devices that export a hub.
+
+| Key | Holds |
+|---|---|
+| `hub` | the hub's path in the emulator's object tree, below `/machine` (as `/machine/soc/vhub`): parts of letters, digits, `.`, `_`, `:`, `+` and `-`, none starting with a `.`, at most 128 bytes |
+| `driver` | the emulator's device type that joins the hub to the controller its ports are exported on, the hub's own; a name, as a device's `driver` is, and refused as one is |
+| `ports` | how many ports are exported, 1 to 7 |
+
+<!-- keys platform.RecipeImage -->
+
+| Key | Holds |
+|---|---|
+| `sha256` | the digest of the image's bytes |
+
+<!-- keys platform.RecipeMachine -->
+
+| Key | Holds |
+|---|---|
+| `type` | the board's type; required |
+| `options` | options of the board, by name |
+| `memory` | its memory, a whole number of MiB, at most 8 GiB; left out, the board's own |
+
+<!-- keys platform.RecipeDevice -->
+
+| Key | Holds |
+|---|---|
+| `driver` | the device's driver |
+| `bus` | the bus it is on |
+| `address` | its address on the bus, 0x08 to 0x77; left out where the device has none |
+| `options` | its options, by name |
+
+<!-- keys platform.RecipeStorage -->
+
+| Key | Holds |
+|---|---|
+| `as` | `flash` or `emmc` |
+| `index` | the emulator's index of the drive on its interface, 0 to 15, none twice for an interface; left out, the next after the drives before it of that interface |
+| `size` | its size, above 0: a flash at most 4 GiB, an eMMC at most 64 GiB; the flashes together at most 16 GiB |
+| `pieces` | parts of the image copied into it; the rest is blank |
+| `holds` | that the drive is a part's own flash, with the keys below, such as the host's BIOS flash; left out, it is the controller's |
+
+<!-- keys platform.RecipeHolds -->
+
+| Key | Holds |
+|---|---|
+| `component` | a part of `hardware.yaml` that the controller's wiring flashes |
+| `firmware` | one of the part's firmware kinds; no two drives hold the same one |
+| `format` | the layout of the image on it: `ffs`, the one there is |
+
+A drive with `holds` is a `flash`, not the boot flash, states its `index`, has no `pieces`, and is at least 12 KiB in whole
+blocks of 4 KiB. It is built to hold the version that the machine has active in that firmware of the part, which a capture or
+bundle must give as 1 to 128 printable characters, or the node does not start. It is the part's from then on: a reset to
+factory settings leaves it as it is.
+
+The part takes its image from it when the computer is powered on. When the firmware asserts its power line for a computer
+that is off, and the machine would start it, tyto reads the version on the flash and makes it the active one before the
+computer starts. A flash whose bytes are not those it had when last read empties the settings staged for the host, as erasing
+the chip would, even where the version on it is the same; a digest of them is kept beside the flash, so that a write made
+while tyto was not running counts. A flash that holds no image the part would run (erased, or written in part) leaves
+the version as it was, marked as failed. A flash with check bytes has a single wrong bit of a group put right. The firmware's
+own tasks and inventory change nothing of the machine.
+
+<!-- keys platform.RecipePiece -->
+
+| Key | Holds |
+|---|---|
+| `at` | where in the drive the piece goes, within its size |
+| `from` | where in the image the piece's bytes start; left out, at its start |
+| `length` | how many bytes from `from` it holds; left out or 0, all the image holds from there |
+
+<!-- keys platform.RecipeEnv -->
+
+| Key | Holds |
+|---|---|
+| `at` | where in the boot flash the environment lies |
+| `size` | its size, 8 bytes to 1 MiB; `at` and `size` lie within the boot flash |
+| `set` | the variables, in order, at least one: a name of 1 to 64 printable characters without `=` or a space, and a value of printable ASCII or `{mac: <port>}`, which is the address of a port of `network` |
+| `replace` | `true` has a region that holds no readable environment written over; by default it is left as it is |
+| `defaults` | where the image holds its boot loader's built-in variables, taken under the file's where a region is written from nothing; within one piece of the boot flash |
+
+The variables are stored as `name=value` and a NUL each, a final NUL, and must fit in `size` less the 4 bytes of the
+checksum. A value never carries a control character.
+
+At each start the region is read. Where it is blank (all `0xFF`, as a flash never written reads, or all `0x00`), the
+file's variables are written alone. Where it holds an environment, the file's variables are put back in it, and the
+firmware's others are kept; one that already holds them as they should be is not written at all. Where it holds anything
+else, such as an environment torn by a write cut short or one of a layout tyto does not read, it is the firmware's own and
+is left as it is, and the node's log says so; the start goes on. With `replace: true` such a region is written as a blank
+one is.
+
+At each reset of the board the region is looked at again: where it no longer holds the file's variables, as after an update
+that wrote the whole flash, the emulator is ended and started again on the same flash with them put back. That is done once a
+start: a firmware that loses them again boots as it is, and the node's log says so.
+
+A region written from nothing takes `set` alone, and so drops the variables that are built into the boot loader, unless
+`defaults` names where the image holds them. They are read from the boot flash, where the piece that holds them puts them,
+so that after an update the boot loader now in the flash gives them; a list that cannot be read there leaves the region as
+it is.
+
+<!-- keys platform.RecipeDefaults -->
+
+| Key | Holds |
+|---|---|
+| `at` | where in the image the list starts |
+| `size` | how many bytes it lies within, 1 byte to 1 MiB |
+
+The list is each variable as `name=value` and a NUL, ended by an empty one, with no checksum. A list that does not end
+within `size`, or has an entry with no name or no `=`, refuses the start.
+
+<!-- keys platform.RecipePort -->
+
+| Key | Holds |
+|---|---|
+| `port` | the port's name, none twice |
+| `serves` | the port the controller's Redfish service is reached on; exactly one port has it |
+
+<!-- keys platform.RecipeSSIF -->
+
+| Key | Holds |
+|---|---|
+| `bus` | the board's bus that the firmware is a target on |
+| `address` | the address it answers at, 0x08 to 0x77, not one of a device or part of that bus |
+
+<!-- keys platform.RecipeLink -->
+
+| Key | Holds |
+|---|---|
+| `to` | the controller of the topology it joins |
+| `as` | the device's driver |
+| `bus` | the bus it is on |
+| `options` | its options, by name |
+| `net` | the IPv4 network behind it, a prefix of 8 to 30 bits |
+| `peer` | the other end's address, within `net` |
+| `port` | the port of `peer` that the link reaches, 1 to 65535; left out, 80 |
+
+The firmware reaches `port` of `peer` and nothing else behind the link. A linked controller that is simulated answers there
+in plain HTTP as its own tree: one the BMC relays to with no login, as it answers the BMC, and the BMC as it answers any
+client, so that the firmware logs in to it as to a BMC; one that is emulated gets the bytes untouched at that port of its own
+firmware, which its emulator forwards too, and only while that firmware answers: otherwise the stream is closed. An
+answer that the firmware does not take within 10 seconds closes the stream. The emulator carries every connection of the
+firmware to that port over one stream, with nothing to tell them apart: a link serves one connection at a time, and
+connections open at once mix their bytes.
+
+Only the BMC is wired to the host, so only `bmc.yaml` has `lines`, `kcs`, `console` and `i2c`: the file of another
+controller that names one of them is refused there.
+
+<!-- keys platform.Line -->
+
+| Key | Holds |
+|---|---|
+| `pin` | the pin: `gpio`, a bank (`A` to `Z`, `AA` to `AC`) and a digit 0 to 7 |
+| `active` | the level that means asserted, `low` or `high`; required |
+| `name` | a note, up to 64 printable characters |
+| `delay` | how long the line waits to change, by its edge; none for an output or a button |
+| `mode` | `level`, on `power-out` alone: the line is a level that the computer's power follows. Left out, its assertion is a press of a button |
+
+<!-- keys platform.LineDelay -->
+
+| Key | Holds |
+|---|---|
+| `assert` | the wait before it is asserted, a duration with its unit, `0s` to `1s` (`20ms`), not a bare number; none if left out |
+| `deassert` | the wait before it is released, as `assert` |
+
+The keys of `lines` are `power-out`, `reset-out`, `nmi-out`, `standby-good`, `power-good`, `host-ready`, `post-complete`,
+`power-button`, `reset-button`, `nmi-button`, `id-button`, `sio-power-good`, `sio-s5` and `sio-on-control`. No two lines
+share a pin.
+
+<!-- keys platform.RecipeI2C -->
+
+A part is played by tyto, over a socket that the emulator listens at, and is a device that the board's bus has at its address.
+The kind says which of the other keys the part takes; it takes all of its own and none of another's.
+
+| Key | Holds |
+|---|---|
+| `bus` | the bus, by the emulator's name for it |
+| `address` | the part's address, 0x08 to 0x77, not shared with another device or part of the bus; a part behind a multiplexer shares it only with the parts of other channels |
+| `kind` | `sensor`, `eeprom`, `cpld`, `cpld-config`, `clock`, `pmbus` or `pldm`, which every part states |
+| `signal` | of a `sensor`: a signal of `hardware.yaml`, whose reading in degrees Celsius is the part's |
+| `size` | of an `eeprom`: its size in bytes: 128, 256, 4 KiB, 8 KiB, 16 KiB, 32 KiB or 64 KiB, which are the 24C parts that take one address of their bus; up to 256 bytes the part takes one byte of address, above it two |
+| `fru` | of an `eeprom`: the id of the FRU device of the controller's IPMI that it holds, which the controller's set at every level that the recipe holds for must list |
+| `registers` | of a `cpld`: its registers, at least one |
+| `chip` | of a `clock`: the chip it is, `nct3018y`; of a `pmbus`: `mp5990`, `xdp710` or `ltc4287`; of a `cpld-config`: `lcmxo2-4000hc` or `lcmxo3lf-4300c` |
+| `of` | of a `pmbus`: the component of `hardware.yaml` the part is, which has power of its own; of a `pldm`: the component it updates, which the controller must flash; of a `cpld-config`: the component whose design it holds, which no other `cpld-config` names; of a `cpld`, optional: a component with a `cpld-config` |
+| `signals` | of a `pmbus`: a signal of `hardware.yaml` for each of `vin` and `vout` (volts), `iout` (amperes), `pin` (watts) and `temp` (degrees Celsius), all of them and no other |
+| `shunt` | of an `ltc4287`: the shunt it measures its current across, 1 to 10000 micro-ohms, as the board's device tree states it |
+| `mux` | the multiplexer of the board's the part is behind, where it is behind one |
+| `controller` | of a `pldm`: the address of the controller's own endpoint, which the device writes to on the bus itself, behind a multiplexer or not, 0x08 to 0x77, held by no part of the bus or its channels |
+| `firmware` | of a `pldm`: the firmware of `of` that it updates; of a `cpld-config`: the firmware kind of `of` that is the design |
+| `iana` | of a `pldm`: the IANA enterprise number it tells of itself, not 0 |
+| `uuid` | of a `pldm`: its UUID, 36 characters of lowercase hexadecimal in groups |
+| `component` | of a `pldm`: the identifier of its one firmware component, not 0 |
+
+A `sensor` is a part of the LM75 kind: a temperature register of nine bits in halves of a degree, rounded and kept to
+-55 to 125 C, a configuration register and the two limits, which the firmware may write and which keep what it wrote until the
+emulator ends. It does not answer where its signal cannot be read, as when the part that has the signal has no power. A
+pointer past the last register is refused, and so is every byte written after it in that transfer.
+
+An `eeprom` holds the FRU device as the controller's IPMI serves it, in the IPMI FRU form, and blank (0xff) after it. It
+follows the device: when the device's contents change, the part holds the new ones, and what the firmware wrote is lost then, and
+not before. A device longer than the part is left out with a line in the log. A node at a level whose set lists no device
+of the id has no part there, with a line in the log; a node with an emulated controller cannot be moved to another level.
+A write takes effect at once, round its page, and a read goes on round the whole part.
+
+A `cpld` is a file of 256 registers read through a pointer that moves on at each byte; the firmware cannot write one. A
+read answers from the file as it was at the read's start, so that one read never mixes two states of the machine. A
+register the file does not name reads as 0.
+
+A `cpld-config` is the configuration port of a MachXO2 or MachXO3 class CPLD, which a programmer writes over I2C. It also
+answers three addresses above its own, where any write resets the port, so its address is at most 0x74. The design is opaque:
+only its 32-bit usercode and whether it is whole are known. At the start the usercode is the machine's active version of `of`,
+read as 1 to 8 hexadecimal digits (0 where it is none, with a line in the log). What is written to flash takes force when the
+part configures itself again: when its own supply returns (AC restored or cycled, `of` reseated or put back), when told to
+refresh, or on leaving offline programming. A power cycle of a computer alone is none of these. The machine then has
+that usercode, as 8 hexadecimal digits, as the active version of `firmware`, or, where the flash was erased and not finished
+(DONE not programmed, or no page written), the firmware marked failed and the version as it was. An update cut by a loss of AC
+leaves it so. A blank part's port still answers, so that another attempt recovers it, and a `cpld` with the same `of` does not
+answer meanwhile. Nothing else follows that the model does not say.
+
+The port takes the sysCONFIG commands to identify, enable, erase, program, read back and finish. Busy is counted in polls of
+the busy flag or of the status, not in time: an erase answers busy twice, DONE once, a page not at all. Bytes past what a
+command takes are ignored. A read takes one page of 16 bytes. The user
+flash, the feature row and the security commands are accepted and kept without effect. Not modelled: the SRAM, the design
+stopping during offline programming and multi-page reads. The port does not answer where `of` is absent or dark.
+
+A `clock` is a real-time clock chip, `nct3018y`, for a board whose firmware keeps its date in one. It tells the controller's
+clock, the node's time and the controller's offset from it, in the years 2000 to 2099, with a weekday counted from 0 on Sunday.
+A write that stops with the time registers holding a valid time makes it the controller's offset, kept through a reset and a
+loss of power; a write that leaves no valid time, or is cut off, changes nothing, and the registers read the controller's clock
+again. The registers hold what is written for one write only: a firmware that writes the day and the month in two writes has
+each taken with the rest of the controller's date, or refused where that is no date, so a date is set as one block, as drivers
+write it. The bits of the time registers that the chip ignores are ignored. Its status register always says that the battery
+holds the time, its alarms, control and clock-out keep what is written and do nothing, and its part register reads 0. A recipe
+with a `clock` part has no `clock` key: the two are refused together.
+
+<!-- keys platform.RecipeMux -->
+
+`mux` puts a part of any kind on a channel of a multiplexer of its bus, such as a PCA9548. The emulator names the channel
+only where the board gives the multiplexer no name of its own. The multiplexer's address is taken on the bus and on every
+channel of it; a part behind it may not take the address of a device or part on the bus itself, which answers on every channel;
+and two channels may each have a part at one address.
+
+| Key | Holds |
+|---|---|
+| `address` | the multiplexer's address on the bus, 0x70 to 0x77 |
+| `channel` | the channel, 0 to 7 |
+
+A `pmbus` is a power part, an efuse or a hot-swap controller, answering PMBus as its Linux driver reads it: its identity, its
+readings in the chip's own format (each rounded half away from zero and held to the register's range), limits and
+OPERATION, which the firmware writes and which last until the emulator ends and do nothing else, and status registers. It has
+the limit registers its chip's data sheet lists. A reading past a warning or fault limit sets its status bit, which stays
+until the firmware clears it and is set again while the reading stands past it. A reading that only reaches a limit is past it
+for the input-voltage limits and the output under-voltage warning of an `xdp710` and the temperature limits of an `ltc4287`,
+and not for any other; a limit nothing has set is crossed by no reading. The temperature warning and fault limits of an
+`mp5990` start at 110 and 125 C, and those of the others where no temperature of a board reaches them. An `xdp710` keeps its
+output over-voltage and input power warning limits and sets no status bit for them. A command the part has
+not is refused and said in `STATUS_CML`; a reading whose signal cannot be read is refused. The part refuses its address while
+`of` is absent or dark, and its status word says it is off while `of` has no power. A signal of `of` itself cannot then be
+read, so what the part measures with its load off, such as its input voltage, names a signal of a component that keeps its
+power. Each offers packet error checking: a write with a wrong code takes nothing and is said in `STATUS_CML`, a write without
+one is taken, and a read gives the code after its data.
+
+A `pldm` is a PLDM firmware device over MCTP on I2C, with one component. It takes the controller's writes at `address`
+and writes its own frames to `controller`. It pulls an image of at most 64 MiB, counts and hashes it, and keeps none of
+it; the version it was told is written into the machine by the part's firmware rule, as a flash of the controller's.
+A restart of the BMC leaves the device its endpoint ID and its update, an apply under way included, and makes an image that
+waits for a `controller-reset` active; a loss of AC makes it a new one.
+The firmware must have an MCTP node on that bus and must be told of the endpoint; neither is done by this file alone.
+For the public image with a PLDM daemon, the live test does both at the BMC's shell over SSH and updates the device
+through that daemon's own path (a package in `/tmp/images`, activated over D-Bus), not through the firmware's Redfish.
+
+<!-- keys platform.RecipeRegister -->
+
+| Key | Holds |
+|---|---|
+| `at` | the register's place, 0 to 255, which no other register of the part has |
+| `reads` | `presence`: 1 where the component `of` is there and 0 where it is absent or dark; `power`: 1 where the component or computer `of` is on or turning off, with a power region in the hardware's statechart; `version`: the number of the version of the active firmware that `field` names |
+| `of` | the component, or for `power` the component or computer |
+| `firmware` | of `version` alone: a firmware kind that the component lists |
+| `field` | of `version` alone: which of the version's dotted numbers, from 0 to 3, which is 0 where it is left out; the register is 0 where the version has none such or it is over 255 |
+
+<!-- keys platform.RecipeReady -->
+
+| Key | Holds |
+|---|---|
+| `within` | how long a start may take before it is told as not ready, above 0 and at most 30m; by default `3m` |
+
+<!-- keys platform.RecipeClock -->
+
+| Key | Holds |
+|---|---|
+| `rtc` | the layout of the real-time clock's registers: `two-counter`, a time and a date counter, the only one |
+| `at` | the physical address they start at, a whole word, with 20 bytes of the 32-bit space from it |
+
+With a `clock` the firmware is given the node's time on the computer's RTC, with the controller's own offset from it, before
+it runs and at each reset, written through the emulator's debug port, a socket in the controller's directory. The registers
+are read every 5 seconds; a difference of 2 seconds or more that a second read confirms is a set by the firmware, and is kept
+as the controller's offset across resets and AC loss. A set made less than 5 seconds before an AC loss can be lost. Where the
+debug port does not answer, the log says so and the run goes on without a date. A file without `clock` gives no date: a board
+whose clock is a chip on I2C keeps whatever that says.
+
+`kcs`, `ssif` and `console` say how the host's channels are wired, and a run joins the board to them. The host has one
+interface to the firmware for IPMI, and its kind follows the firmware: a `kcs` channel gives the host's VM an ISA KCS port, an
+`ssif` gives it an SMBus device at that address, and a recipe with neither gives it none. Over it the host's requests reach the
+firmware one at a time, and the firmware's answers go back. The node uses the same interface for the BIOS's ask (see [the
+serve guide](../guides/serve.md#the-host-of-an-emulated-bmc)). The board's UART for `console` is joined to the host's console in
+both directions: what the host writes to its serial console is typed at that port, and what the firmware writes to it is typed
+at the host. A recipe whose `console` is the UART that the firmware's own console is on is refused when the node opens.
+
+The `lines` join the firmware's pins to the node's machine, for the computer the BMC powers. A line the file does not name is
+never touched. Every line named is set before the firmware runs and again at each reset of the board, whoever made it: the
+outputs to their inactive level, the inputs to what the machine holds then, the buttons released. A line is set again only
+where its level changes.
+
+The inputs that change together, as they do when the computer turns on or off, are set one at a time in the order the file
+lists them, each once the emulator has answered the set before it. An input with a `delay` for its edge waits that long on
+the node's clock first, from the input set before it or from the change where it is the first, and the inputs after it wait
+with it; a change that comes meanwhile waits too, but an operator's press of a button is shown at once. Where a line before
+it is set when its wait ends, as one of a change that came meanwhile, it waits its delay again from that line. An input with
+no delay is set right behind the one before it, and an input whose level has gone back by the end of its wait is not set. A
+reset of the firmware ends a wait, as every line is put at rest. A board's lines follow its power good by some milliseconds,
+and a firmware may miss an edge that comes close behind another of its bank: the delays say how far apart they come. The
+bound is a second, past which a firmware's watchdog for its power good would already have given up on the board.
+
+| Line | What it does |
+|---|---|
+| `power-out` | the firmware's power line. With `mode: level`, asserted it orders the computer on and released it orders it off at once, however long it is held; the line also orders as it stands when it is first read after the controller is powered, at the node's start and as AC is restored, so a line that is released then orders a computer that is on off. After a reset of the firmware, a factory default or a start over, only a change of the line orders, and a computer that runs is left running. A change while the computer is in a power transition is followed as the transition ends, unless the firmware is reset or stopped first. Left out, it is the power button. A press acts where it begins: on a computer that is off it turns it on, and on one that is on it asks its OS to stop. Held 4 seconds, with the computer on or powering on and the press not the one that turned it on, it turns the computer off at once. Releasing it earlier does nothing more |
+| `reset-out` | asserted, resets the computer |
+| `nmi-out` | asserted, sends the computer an NMI |
+| `standby-good` | asserted while the firmware runs |
+| `power-good`, `sio-power-good`, `sio-on-control`, `host-ready` | asserted while the computer is on or turning off |
+| `sio-s5` | asserted while the computer is off |
+| `post-complete` | asserted while the computer is on and its boot has reached its last state, or on where it has no boot progress |
+| `power-button`, `reset-button`, `nmi-button` | asserted while an operator's press of the button is shown: a quarter of a second for a press, five seconds for a hold of the power button. The machine does what the press asks as it would without the firmware; the firmware only sees it. A press while the firmware does not run is shown to no one, and a reset of the board ends one shown |
+| `id-button` | never asserted |
+
+The outputs are read every 20 milliseconds. The machine may refuse what an output asks, as it refuses a controller's request
+for its own reasons, and the order is not given again. A pin the emulator refuses is named once in the log, by its line, and
+the run goes on.
+
+A size is a whole number of bytes, written in decimal or as `0x` and hexadecimal digits, or a whole number of `KiB`,
+`MiB` or `GiB` (`64MiB`). A piece with no `length` is judged by its `at` alone when the file is checked, and against
+the image's size when the storage is built. A build writes at most 16 GiB: each flash's size, and of each eMMC's pieces
+the blocks that are not all zeros. Pieces of one drive may not overlap.
+
+#### What is refused, and why
+
+tyto builds the emulator's command line, and owns its sandbox, its sockets, its drives and its networks. The names in
+the file that reach the emulator's own syntax are the board's type, the options and globals, a device's or link's driver
+and bus, `i2c` buses, and the path and driver of `usb`'s hub. A name is lowercase letters, digits, `.`, `_` and `-` and starts with a
+letter or digit. A value is a bool (given as `on` or `off`), a whole number or a text of letters, digits and `.`, `:`,
+`+`, `_` and `-`, at most 64 bytes. So a comma, an equals sign, a space or a control character never reaches the command
+line, and a slash only in the hub's path, whose form is its own.
+
+Anything that opens a file, socket or program of the host is refused: an option or a global's property that names a
+character device, a network device, a drive, a sound backend, a file or path, a script, a descriptor, a socket, a
+forwarding, a kernel, a firmware, a memory backing, an accelerator, a packet dump or a log; a driver that loads a file,
+passes a host device through (VFIO, vhost, USB host or redirection, host input, Xen, TPM, smart card), keeps variables in
+a file, shares a directory, or takes a character device or a list of network devices. A property is also refused by its
+shape, whatever device has it: a numbered `chardev` (`chardev3`), and any that ends in `file` or starts with `pcap`.
+
+The names follow QEMU 11.1.3. A new QEMU is first listed again: `-device help`, then `-device <driver>,help` for each
+driver and each other type a global can reach, and `-machine <type>,help` for each board, each property that takes a
+text, a backend's name or a link read for whether it opens anything of the host, and what does is added to the list.
+
+A file is also refused for:
+
+- an unknown key, at the mapping that holds it;
+- a `usb` hub path outside its form, a hub driver that is missing or refused as a device's driver is, or ports outside 1
+  to 7;
+- a level that is no level of the controller, or is in two recipes;
+- a size that is no whole number of bytes, KiB, MiB or GiB, or is out of its bound;
+- a piece outside its drive or over another;
+- an environment outside the boot flash, whose variables do not fit, or that sets a variable to the address of a port
+  that `network` does not list;
+- no serving port, or more than one;
+- a line outside the list above, a pin the board has not, a pin of two lines, or a line with no `active`;
+- a delay outside 0 to 1 second, or a delay on an output or a button;
+- a signal, component, firmware or computer that `hardware.yaml` lacks, or a link to a controller that the topology lacks;
+- a part of no kind or a kind outside the list, a key that the part's kind does not take or lacks, an EEPROM of a size outside
+  the list or of a FRU device that the controller's set at a level that the recipe holds for does not list, a register outside 0 to 255 or in use,
+  and a read outside the list.
+
+Each refusal names the file and the place of the field, and never quotes what the file said.
+
+What is not in the file: no path, no image and no emulator program. Those are given when serving, so the same file serves
+on any machine and the image's bytes never enter the roost.
+
+A recipe, with the SDK image's file as its example. Its boot arguments put the controller's own console on `ttyS4`, while
+`console: ttyS2` is the port the host's console would arrive on: two ports, not one named twice.
+
+```yaml
+apiVersion: tyto/v1
+kind: Emulation
+recipes:
+  - levels: ["v11.01"]
+    images: [{sha256: "78edb5c2b18c3fc253a035d324594f0b4df13c9f292867e8f7bbdde9ad3fc72f"}]
+    machine: {type: ast2600-evb}
+    storage:
+      - {as: flash, size: 64MiB, pieces: [{at: 0}]}          # the image fills the boot flash
+    environment:
+      at: 0x140000
+      size: 128KiB
+      set:
+        bootargs: console=ttyS4,115200n8 root=/dev/ram rw
+        loadaddr: "0x83000000"
+        bootcmd: "bootm start && bootm loados && bootm ramdisk && bootm fdt && bootm prep && bootm go"
+        ethaddr: {mac: eth0}
+        eth1addr: {mac: eth1}
+    network: [{port: eth0, serves: true}, {port: eth1}]
+    lines:
+      power-out: {pin: gpioG0, active: low}
+      reset-out: {pin: gpioG1, active: low}
+      power-good: {pin: gpioG4, active: high}
+      sio-power-good: {pin: gpioG5, active: high, delay: {assert: 20ms, deassert: 20ms}}   # 20 ms behind the line before it
+    kcs: 3
+    console: ttyS2
+    i2c:
+      - {bus: aspeed.i2c.bus.4, address: 0x4a, kind: sensor, signal: gpu1.temp}
+    ready: {within: 3m}
+```
+
 ## Machines: `machines/*.yaml`
 
 `kind: Machine`. A machine is plain data: the resources a BMC serves and the way it answers, from which a test builds
@@ -1916,7 +2403,7 @@ arguments; `${path}` in an argument is the path asked for, and any other `${name
 
 | Key | Holds |
 |---|---|
-| `status` | the HTTP status |
+| `status` | the HTTP status; for `unauthorized` and `top`, 100 to 599 and needed |
 | `form` | an error form of `errors` |
 | `body` | a body as given |
 | `error` | an error object, as above |
@@ -1927,7 +2414,7 @@ arguments; `${path}` in an argument is the path asked for, and any other `${name
 | Key | Holds |
 |---|---|
 | `dark` | the styles that go dark, each one of `styles` |
-| `status` | the status their resources answer while dark |
+| `status` | the status their resources answer while dark, 400 to 599; needed |
 | `form` | the error form they answer in |
 | `edits` | changes to what still answers |
 
@@ -1973,7 +2460,7 @@ A resource has exactly one of `body`, `text` and `collection`; `build` needs a `
 |---|---|
 | `when` | its condition |
 | `path` | the path |
-| `status` | the HTTP status |
+| `status` | the HTTP status, 400 to 599; needed |
 | `form` | an error form of `errors` |
 | `body` | a body as given |
 | `error` | an error object, as for an answer |
@@ -2005,7 +2492,7 @@ refuses it otherwise.
 ## Scenarios: `scenarios/*.yaml`
 
 `kind: Scenario`. A scenario is plain data: a list of steps run against each machine that has what it needs. It has no
-branch, no expression and no loop but `each`. A placeholder is a whole name in braces: `{root}`, `{item}`, `{<role>}`
+branch, no expression and no loop but `each` and a wait's `retry`. A placeholder is a whole name in braces: `{root}`, `{item}`, `{<role>}`
 for each of `roles`, `{<name>}` for each of `with`, and `{$<name>}` for what a step saved earlier. Nothing is evaluated.
 
 <!-- keys roost.Scenario -->
@@ -2279,6 +2766,11 @@ must answer exactly that status, so a refusal is expected as `expect: {status: 4
 | `expect` | what must hold |
 | `polls` | at most this many polls, 1 to 1024 |
 | `every` | how far the clock moves after a failed poll; on a node whose host is a virtual machine, whose clock is real, the longest the poll waits for the machine to come to rest; needed for more than one poll, all of them within a day |
+| `retry` | how many times, 0 to 16, the step before the wait is made again where the polls run out, the polls then begun again; 0 without it. Not in a `require`, and not after a wait or a `clock-advance`, which made again would take the rounds past a day; all the rounds within a day |
+
+`retry` is a client's answer to a controller that takes a request and drops it, as one may drop a power change while a
+forced off is still under way: the step is made again and judged again as it was the first time, a failure of it
+reported at its own place, and the wait fails with `wait bound` only once the last round's polls have run out.
 
 A scenario is refused when it is not valid on its own, and by the whole-roost check when it names a role no family has,
 a machine the roost does not have, a bundle or switch a machine that would run it lacks, or a tool the roost does not

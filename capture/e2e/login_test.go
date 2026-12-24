@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
@@ -73,6 +75,29 @@ func TestLoginBroken(t *testing.T) {
 		onlyRequests(t, b, get("/redfish/v1/"), post(coll))
 		if logout := captured(t, r.Out.Path).Logout; logout != "failed" || res.sum.Logout == nil {
 			t.Errorf("logout %q, %v; want failed, the session the login may have made reported", logout, res.sum.Logout)
+		}
+	})
+
+	t.Run("a login refused 401 or 403 ends the capture; any other answer leaves it resumable", func(t *testing.T) {
+		for status, c := range map[int]struct {
+			code      int
+			stop      capdir.Stop
+			resumable bool
+		}{
+			401: {11, "auth", false}, 403: {11, "auth", false},
+			429: {3, "unreachable", true}, 503: {3, "unreachable", true}, 400: {3, "unreachable", true},
+		} {
+			t.Run(strconv.Itoa(status), func(t *testing.T) {
+				b := serve(t, scripted(session1, answer("POST", coll, 0, status,
+					[]wire.Header{{Name: "Content-Length", Value: "0"}}, "")))
+				r, _ := newRun(t, b)
+				res := complete(t, r)
+				ended(t, res, r.Out.Path, c.code, c.stop)
+				_, err := os.Lstat(filepath.Join(r.Out.Path, "journal"))
+				if kept := err == nil; kept != c.resumable || res.sum.Ended == c.resumable {
+					t.Errorf("journal kept %v, ended %v; want resumable %v", kept, res.sum.Ended, c.resumable)
+				}
+			})
 		}
 	})
 

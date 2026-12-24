@@ -88,6 +88,44 @@ type BootFlags struct {
 	More                   BootMore
 }
 
+// The bits of the boot flags, in their first two bytes.
+const (
+	flagValid      = 1 << 7
+	flagPersistent = 1 << 6
+	flagEFI        = 1 << 5
+	deviceMask     = 0x0f << 2
+	flagClearCMOS  = 1 << 7 // of the second byte
+)
+
+// BootFlagsSize is the bytes that the flags of a boot option are.
+const BootFlagsSize = 5
+
+// DecodeBootFlags is the flags that the five bytes of the boot option are, and whether the option's bytes are all ones that
+// a common controller takes: what is reserved is clear. The verbosity, the redirection and the mux setting are numbers, of which
+// IPMI gives the last no meaning.
+func DecodeBootFlags(b [BootFlagsSize]byte) (BootFlags, bool) {
+	f := BootFlags{Valid: b[0]&flagValid != 0, Persistent: b[0]&flagPersistent != 0, EFI: b[0]&flagEFI != 0,
+		Device: b[1] & deviceMask >> 2, More: BootMore{ClearCMOS: b[1]&flagClearCMOS != 0, Verbosity: b[2] >> 5 & 3}}
+	redirection, mux := b[2]&3, b[3]&7
+	return f, b[0]&^(flagValid|flagPersistent|flagEFI) == 0 && f.More.Verbosity < 3 && redirection < 3 && mux < 3 &&
+		b[3] < 1<<4 && b[4] < 1<<5
+}
+
+// Bytes are the five bytes of the boot option that the flags are.
+func (f BootFlags) Bytes() [BootFlagsSize]byte {
+	out := [BootFlagsSize]byte{0, f.Device << 2, f.More.Verbosity << 5, 0, 0}
+	for _, b := range []struct {
+		on  bool
+		at  int
+		bit byte
+	}{{f.Valid, 0, flagValid}, {f.Persistent, 0, flagPersistent}, {f.EFI, 0, flagEFI}, {f.More.ClearCMOS, 1, flagClearCMOS}} {
+		if b.on {
+			out[b.at] |= b.bit
+		}
+	}
+	return out
+}
+
 // BootMore is what else boot flags ask of the boot and have kept. tyto has no model of it.
 type BootMore struct {
 	ClearCMOS bool

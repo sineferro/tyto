@@ -19,7 +19,10 @@ import (
 type console struct {
 	at  net.Addr
 	clk clock.Clock // which bounds the wait for a node that answers nothing at all
-	c   *ipmiclient.Client
+	// fenced tells silence by a ping's pong, which only a node that answers in the order of arrival allows: tyto's own node
+	// does, an emulated BMC's firmware need not, and may answer the ping ahead of a slower command.
+	fenced bool
+	c      *ipmiclient.Client
 }
 
 var _ scenario.Console = (*console)(nil)
@@ -37,9 +40,8 @@ func (o *console) Open(ctx context.Context, l scenario.IPMILogin) (scenario.IPMI
 			return nil, err
 		}
 		o.c = ipmiclient.New(conn, o.clk, []byte("roostrun-console"))
-		// The node answers in the order of arrival, so that silence is told with no wait, and a reset takes it down with the
-		// pong unsent.
-		o.c.Fence, o.c.Prompt = true, true
+		// A reset takes the node down with the pong unsent.
+		o.c.Fence, o.c.Prompt = o.fenced, o.fenced
 	}
 	s, err := o.c.Login(ctx, ipmiclient.Login{Suite: l.Suite, Role: ipmi.Role(byName | l.Level), User: l.User,
 		Password: l.Password})

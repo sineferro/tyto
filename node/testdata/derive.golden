@@ -541,3 +541,30 @@ default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryIni
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "30s" from provisional
+== host-on b1 on []
+row {Path:/redfish/v1/Chassis/1 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Chassis/1#/SerialNumber Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/BootProgress/LastState Controller:bmc Rule:stated Source:host.boot-progress Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Systems/1#/SerialNumber Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/EthernetInterfaces/1 Pointer:/LinkStatus Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/EthernetInterfaces/1#/LinkStatus Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/EthernetInterfaces/2 Pointer:/LinkStatus Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/EthernetInterfaces/2#/LinkStatus Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Storage/1/Drives/1 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Systems/1/Storage/1/Drives/1#/SerialNumber Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Storage/1/Drives/1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Storage/1/Drives/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Storage/1/Drives/2 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Systems/1/Storage/1/Drives/2#/SerialNumber Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Storage/1/Drives/2 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Storage/1/Drives/2#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value host.boot-progress = "OSRunning"
+value host.power = "on"
+value q:/redfish/v1/Chassis/1#/SerialNumber = "SYN-CHS-0001"
+value q:/redfish/v1/Systems/1#/SerialNumber = "SYN-SYS-0001"
+value q:/redfish/v1/Systems/1/EthernetInterfaces/1#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/1/EthernetInterfaces/2#/LinkStatus = "LinkUp"
+value q:/redfish/v1/Systems/1/Storage/1/Drives/1#/SerialNumber = "SYN-DRV-0001"
+value q:/redfish/v1/Systems/1/Storage/1/Drives/1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Storage/1/Drives/2#/SerialNumber = "SYN-DRV-0002"
+value q:/redfish/v1/Systems/1/Storage/1/Drives/2#/Status/State = "Enabled"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:OSBootStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot:SetupEntered OS:honours Shutdown:2s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, OSBootStarted, boot complete, 1s each" from manual
+default "host OS response" = "honours after 2s" from manual
+default "host power delay" = "1s" from manual
+default "controller boot" = "30s" from provisional

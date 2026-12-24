@@ -16,7 +16,7 @@ func FuzzMachine(f *testing.F) {
 	for _, seed := range []string{
 		root, resources, failures, switches, marks, pad(root, 512),
 		root + "failures: [{path: /redfish/v1/x, status: 404, form: e, error: {code: C, messageId: M, args: [a]}}]\n",
-		root + "hostOff: {dark: [c], form: e, edits: [{path: /redfish/v1, pointer: /a, value: 1}]}\n",
+		root + "hostOff: {dark: [c], status: 503, form: e, edits: [{path: /redfish/v1, pointer: /a, value: 1}]}\n",
 		machine + "switches: [s]\nresources:\n  - {path: /redfish/v1, style: c, when: [s], body: {Id: r}}\n" +
 			"  - {path: /redfish/v1, style: c, when: [\"!s\"], text: x}\n",
 		machine + "resources:\n  - {path: /redfish/v1, style: c, body: {n: 0x10}}\n",

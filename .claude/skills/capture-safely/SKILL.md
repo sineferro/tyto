@@ -29,12 +29,13 @@ the capture was taken. The full guide is `docs/guides/capture.md`; the exit code
   chat, write it into a command line or print it. Give the roost as `--roost`, and a key, when there is one, as
   `--key`.
 - **Unset what a command does not read.** Every tyto command refuses, with exit 2, a `TYTO_` variable it does not
-  read. Run every command other than `tyto capture` itself under
-  `env -u TYTO_USER -u TYTO_PASSWORD -u TYTO_KEY -u TYTO_ROOST`.
+  read, `tyto capture` too: unset `TYTO_ADMIN_TOKEN` and `TYTO_ROOST_REVISION` for it. Run every other command under
+  `env -u TYTO_USER -u TYTO_PASSWORD -u TYTO_KEY -u TYTO_ROOST -u TYTO_ADMIN_TOKEN -u TYTO_ROOST_REVISION`, written
+  `env -u ...` below.
 
 ## Steps
 
-1. Check the roost exists: `env -u TYTO_USER -u TYTO_PASSWORD -u TYTO_KEY -u TYTO_ROOST tyto roost check <roost>`
+1. Check the roost exists: `env -u ... tyto roost check <roost>`
    exits 0. Run with no key unless the user names a key file: the run then draws a key of its own and discards it.
    A key the user names must be a 32-byte file readable by its owner alone, outside any git work tree. Never make
    one in a repository.
@@ -67,12 +68,12 @@ the capture was taken. The full guide is `docs/guides/capture.md`; the exit code
    - **12**: the logout failed, so a session may be left on the BMC. Tell the user; the capture is sanitized all the
      same.
    - **13**: sanitizing did not finish. Run `tyto capture sanitize --in <raw dir> [--key <key>] --roost <roost>`,
-     with the four variables unset, adding `--rules` with the family's rule files and any the run named.
+     under `env -u ...`, adding `--rules` with the family's rule files and any the run named.
    - **4 or 5**: stop and tell the user.
 4. Verify the sanitized output, and read its exit code:
 
    ```
-   env -u TYTO_USER -u TYTO_PASSWORD -u TYTO_KEY -u TYTO_ROOST \
+   env -u TYTO_USER -u TYTO_PASSWORD -u TYTO_KEY -u TYTO_ROOST -u TYTO_ADMIN_TOKEN -u TYTO_ROOST_REVISION \
        tyto capture verify --in <roost>/captures/sanitized/<name> --roost <roost>
    echo "exit $?"
    ```

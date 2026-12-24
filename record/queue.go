@@ -23,8 +23,10 @@ type item struct {
 	place  bool  // a line's place, counted against the queue
 	filled bool  // a line's place has its line, or what the debug log says of the line it lost
 	over   bool  // a line's place the trace's limit refused
+	turned bool  // a gap that holds the first connection turned away at the cap
 	t      float64
-	debug  *exchangeEvent // what the debug log says of a line's place that became a gap
+	debug  *exchangeEvent   // what the debug log says of a line's place that became a gap
+	sides  []*trace.Sidecar // of the bodies the line names, which go if the line is lost
 }
 
 // queue hands records to the one goroutine that writes them, so no disk fault touches the data path. A line
@@ -43,6 +45,7 @@ type queue struct {
 	given   bool  // the run gave up on the writer, which takes no more
 	over    bool  // the trace refused a line for its limits: no body is stored from then on
 	warned  bool  // the writer's alone: the run's log has said the trace is at its limits
+	turned  bool  // a connection past the cap was turned away, and the writer told to say so
 	holding *item // taken by the writer and not yet written
 	wake    chan struct{}
 	done    chan struct{}
@@ -165,18 +168,22 @@ func (q *queue) reserve(t float64, n int64, held bool) *item {
 	return it
 }
 
-// fill puts a line in the place reserved for it, which was sized for it, or, where the place is a gap, keeps what the
-// debug log says of the line.
-func (q *queue) fill(it *item, l trace.Line) {
+// fill puts a line, whose bodies sides store, in the place reserved for it, which was sized for it, or, where the
+// place is a gap, keeps what the debug log says of the line and removes the bodies.
+func (q *queue) fill(it *item, l trace.Line, sides ...*trace.Sidecar) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	if it.gap == nil {
-		it.line = &l
+	kept := it.gap == nil
+	if kept {
+		it.line, it.sides = &l, sides
 	} else {
 		it.debug = debugOf(l)
 	}
 	it.filled = true
 	q.signal()
+	q.mu.Unlock()
+	if !kept {
+		drop(sides)
+	}
 }
 
 // warn says, the first time, that the trace refused a line for its limits. The writer alone calls it, so a log that
@@ -188,11 +195,32 @@ func (q *queue) warn() {
 	}
 }
 
-// push queues a line whose place is not held.
-func (q *queue) push(l trace.Line) {
-	if it := q.reserve(l.T, size(&l), false); it != nil {
-		q.fill(it, l)
+// turnAway counts a connection closed unread at the cap lost, as one line of the time t. The first has the writer
+// say so in the run's log, which no accept waits on; the rest join the gap the next line written comes after.
+func (q *queue) turnAway(t float64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return
 	}
+	q.lost = merge(q.lost, 1, t, t)
+	q.s.lost()
+	if !q.turned {
+		q.turned = true
+		q.flushLost()
+		q.items[len(q.items)-1].turned = true
+		q.signal()
+	}
+}
+
+// push queues a line whose place is not held, and whose bodies sides store.
+func (q *queue) push(l trace.Line, sides ...*trace.Sidecar) {
+	it := q.reserve(l.T, size(&l), false)
+	if it == nil {
+		drop(sides)
+		return
+	}
+	q.fill(it, l, sides...)
 }
 
 // flushLost queues the gap of what was lost since the last line queued. q.mu is held.
@@ -277,6 +305,9 @@ func (q *queue) write(it *item) {
 		if it.over {
 			q.warn()
 		}
+		if it.turned {
+			s.log.Warn("a connection past the cap was closed unread: its requests are lost")
+		}
 		if it.debug != nil {
 			s.debugExchange(it.debug)
 		}
@@ -285,14 +316,13 @@ func (q *queue) write(it *item) {
 		s.debugExchange(debugOf(l))
 		if q.full {
 			w.Unhold(it.size)
-			q.refused(l)
+			q.lose(it)
 			return
 		}
 		if q.pending != nil {
 			if err := w.Gap(*q.pending); err != nil {
 				w.Unhold(it.size)
-				q.pending = merge(q.pending, 1, l.T, l.T)
-				s.lost()
+				q.lose(it)
 				return
 			}
 			q.pending = nil
@@ -303,11 +333,10 @@ func (q *queue) write(it *item) {
 			q.over = true
 			q.mu.Unlock()
 			q.warn()
-			q.refused(l)
+			q.lose(it)
 			return
 		} else if err != nil {
-			q.pending = merge(q.pending, 1, l.T, l.T)
-			s.lost()
+			q.lose(it)
 			return
 		}
 		flushed(l.Seq)
@@ -327,29 +356,12 @@ func (q *queue) write(it *item) {
 	}
 }
 
-// refused counts a line the trace's limits refuse lost, and removes its sidecars, which no line would name.
-func (q *queue) refused(l trace.Line) {
-	q.pending = merge(q.pending, 1, l.T, l.T)
+// lose counts the line of a place the writer could not write lost to the gap, and removes its sidecars, which no
+// line names, giving their bytes back to the trace.
+func (q *queue) lose(it *item) {
+	q.pending = merge(q.pending, 1, it.line.T, it.line.T)
 	q.s.lost()
-	q.drop(l.ReqBody, l.RespBody)
-}
-
-// drop removes the sidecars of bodies no line names. The writer's bytes they hold are not given back: it takes no
-// more once it refuses a line.
-func (q *queue) drop(bodies ...*trace.Body) {
-	for _, b := range bodies {
-		if b == nil {
-			continue
-		}
-		if b.File != "" {
-			_ = q.s.w.Remove(b.File)
-		}
-		for _, p := range b.Parts {
-			if p.File != "" {
-				_ = q.s.w.Remove(p.File)
-			}
-		}
-	}
+	drop(it.sides)
 }
 
 // current is the item the writer holds, nil when it waits for one.

@@ -93,7 +93,9 @@ the boot override once for each target the machine listed.
 
 **`wait`** polls a plain GET, the operator status with `operatorStatus: true`, or a command with `ipmi`, until its
 `expect` holds. After each failed poll the node's clock moves by `every`, so a wait covers the time a model takes without
-sleeping. `polls` bounds it, and `every` is needed when there is more than one.
+sleeping. `polls` bounds it, and `every` is needed when there is more than one. With `retry: N`, a wait whose polls run
+out makes the step before it again, as it was written, and polls again, at most N times: `gofish-power.yaml` sends its
+`On` again where a controller dropped it, as one may while a forced off is still under way.
 
 **`operator`** acts on the node through the operator API: `{act: <operation id>, body: {...}, expect: {status: N}}`. The
 act is one of the names in [operator.md](operator.md#the-calls), and the body is the one it takes. With no `expect`, the act

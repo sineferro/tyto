@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -572,7 +573,53 @@ func (c readCounted) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// untilReadable waits until the client's end of conn holds something to read, an end of stream included, without
+// reading it.
+func untilReadable(t *testing.T, conn net.Conn) {
+	t.Helper()
+	rc, err := conn.(syscall.Conn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(failsafe)); err != nil {
+		t.Fatal(err)
+	}
+	err = rc.Read(func(fd uintptr) bool {
+		_, _, err := syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+		return !errors.Is(err, syscall.EAGAIN)
+	})
+	if err == nil {
+		err = conn.SetReadDeadline(time.Time{})
+	}
+	if err != nil {
+		t.Fatalf("the close never reached the client: %v", err)
+	}
+}
+
 // writeSignal closes writing when the client first writes to it.
+// closeAfterRead is a connection whose close waits until something was read from it.
+type closeAfterRead struct {
+	net.Conn
+	read chan struct{}
+	once sync.Once
+}
+
+func (c *closeAfterRead) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.once.Do(func() { close(c.read) })
+	}
+	return n, err
+}
+
+func (c *closeAfterRead) Close() error {
+	select {
+	case <-c.read:
+	case <-time.After(failsafe):
+	}
+	return c.Conn.Close()
+}
+
 type writeSignal struct {
 	net.Conn
 	writing chan struct{}
@@ -787,6 +834,29 @@ func TestClient(t *testing.T) {
 			t.Fatalf("the peer read %v after the timeout, want the connection closed", err)
 		}
 		conn.Close()
+	})
+
+	t.Run("an answer read once the timeout has passed is not taken, nor its connection kept", func(t *testing.T) {
+		p, clk, c := rig(t)
+		c.Timeout = 30 * time.Second
+		dial := c.Dial
+		// A TLS connection tells the peer of its close before it closes, and the peer may answer in between.
+		c.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, network, addr)
+			return &closeAfterRead{Conn: conn, read: make(chan struct{})}, err
+		}
+		done := inBackground(t.Context(), c, getOf("/redfish/v1/"))
+		conn, br := p.next(t, done)
+		receive(t, br)
+		armed(t, clk)
+		clk.Advance(30 * time.Second)
+		peerSends(t, conn, plainOK)
+		if o := await(t, done); !errors.Is(o.err, ErrTimeout) {
+			t.Fatalf("Do = %+v, %v; want ErrTimeout", o.resp, o.err)
+		}
+		if o, _, _ := answered(t, p, c, getOf("/redfish/v1/Systems"), plainOK); o.err != nil || o.ex.Reused || o.ex.Resent {
+			t.Fatalf("Do = %+v, %v; want the next request sent once, over a new connection", o.ex, o.err)
+		}
 	})
 
 	t.Run("the timeout covers writing the request", func(t *testing.T) {
@@ -1081,13 +1151,59 @@ func TestClientConnection(t *testing.T) {
 			})
 	}
 
-	t.Run("a request to send once is not replaced on a new connection", func(t *testing.T) {
+	for _, reset := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a request to send once is not replaced on a new connection (reset %v)", reset), func(t *testing.T) {
+			p, _, c := rig(t)
+			once := getOf("/redfish/v1/Systems")
+			once.Once = true
+			done, _ := failing(t, c, p, once, reset)
+			if o := await(t, done); o.err == nil || o.resp != nil || o.ex.Answered || !o.ex.Sent || o.ex.Resent {
+				t.Fatalf("Do = %+v, %+v, %v; want the failure, no answer, the request sent once", o.resp, o.ex, o.err)
+			}
+			p.noMore(t)
+		})
+	}
+
+	t.Run("a request to send once goes on a new connection when the peer closed the kept one while it sat idle",
+		func(t *testing.T) {
+			p, _, c := rig(t)
+			var raw net.Conn
+			dial := c.Dial
+			c.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dial(ctx, network, addr)
+				if raw == nil {
+					raw = conn
+				}
+				return conn, err
+			}
+			o, conn, _ := answered(t, p, c, getOf("/redfish/v1/"), plainOK)
+			if o.err != nil {
+				t.Fatal(o.err)
+			}
+			conn.Close()
+			untilReadable(t, raw)
+			once := getOf("/redfish/v1/Systems")
+			once.Once = true
+			done := inBackground(t.Context(), c, once)
+			fresh, br := p.next(t, done)
+			receive(t, br)
+			peerSends(t, fresh, plainOK)
+			if o := await(t, done); o.err != nil || o.ex.Reused || o.ex.Resent || !o.ex.Answered {
+				t.Fatalf("Do = %+v, %v; want the answer over a new connection, the request sent there alone", o.ex, o.err)
+			}
+			p.noMore(t)
+		})
+
+	t.Run("a request to send once goes on the kept connection while the peer keeps it open", func(t *testing.T) {
 		p, _, c := rig(t)
+		o, conn, br := answered(t, p, c, getOf("/redfish/v1/"), plainOK)
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
 		once := getOf("/redfish/v1/Systems")
 		once.Once = true
-		done, _ := failing(t, c, p, once, true)
-		if o := await(t, done); o.err == nil || o.resp != nil || o.ex.Answered || !o.ex.Sent || o.ex.Resent {
-			t.Fatalf("Do = %+v, %+v, %v; want the failure, no answer, the request sent once", o.resp, o.ex, o.err)
+		if o := answeredOn(t, c, conn, br, once, plainOK); o.err != nil || !o.ex.Reused {
+			t.Fatalf("Do = %+v, %v; want the answer over the kept connection", o.ex, o.err)
 		}
 		p.noMore(t)
 	})

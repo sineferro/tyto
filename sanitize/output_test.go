@@ -5,6 +5,7 @@ package sanitize
 import (
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,5 +126,22 @@ func TestCaptureSweepsEveryString(t *testing.T) {
 		if _, ok := was[place]; !ok {
 			t.Errorf("%s: listed as kept, though capture.json has no such string", place)
 		}
+	}
+}
+
+// A distinguished name's types are swept as its values are, so a subject that is no distinguished name, all type,
+// keeps no original; the types of one that is come out as they went in.
+func TestDNSweepsTypes(t *testing.T) {
+	s := &sweeper{}
+	s.add("RVSER12345", pattern{repl: constant("SWEPT")})
+	s.build()
+	p := &plan{sw: s}
+	got := p.dn(nil, "subject", "unit RVSER12345")
+	if strings.Contains(got, "RVSER12345") || !strings.HasPrefix(got, "unit SWEPT") {
+		t.Errorf("a subject that is no distinguished name became %q; want its original swept", got)
+	}
+	const dn, want = "CN=RVSER12345,O=x+2.5.4.97=y,C=", "CN=SWEPT,O=x+2.5.4.97=y,C="
+	if got := p.dn(nil, "subject", dn); got != want {
+		t.Errorf("dn(%q) = %q, want %q", dn, got, want)
 	}
 }

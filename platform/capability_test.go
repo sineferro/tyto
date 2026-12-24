@@ -237,6 +237,8 @@ func TestEventParameters(t *testing.T) {
 		{"a log of an entry type not a type", logOf(entriesOf(1), ", type: LogEntry"), false},
 		{"8 logs", logsOf(8), true},
 		{"9 logs", logsOf(9), false},
+		{"a log of a capacity in octal", strings.Replace(logOf(entriesOf(1), ""), "capacity: 8", "capacity: 010", 1), false},
+		{"two logs at one service", strings.Replace(logsOf(2), "/redfish/v1/L1", "/redfish/v1/L0", 1), false},
 		{"a log of no entries", logOf("{}", ""), false},
 		{"a log of 64 entries", logOf(entriesOf(64), ""), true},
 		{"a log of 65 entries", logOf(entriesOf(65), ""), false},

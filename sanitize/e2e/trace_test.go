@@ -123,7 +123,8 @@ func quotesTrace(t *testing.T, text string) bool {
 // among its inputs, and holds what every such run keeps:
 // each input unchanged; a refusal never quotes an input and leaves the directories of every output and of the
 // report as they were; a run with outputs adds nothing beside them but its report, which is 0600 and outside
-// every output, and a capture output's marker beside a metrics output when it exits 1; a trace output is a
+// every output, and the metrics output's marker beside it, which stands there exactly when the run exits 1; a
+// capture output keeps its marker unless the run exits 0; a trace output is a
 // directory at rest, 0700 with every file 0600, keeps its input's marker byte for byte whatever the exit,
 // reads with the trace reader, and holds every sidecar its lines name, whole, with their length and hash.
 func runTraced(t *testing.T, args ...string) ran {
@@ -185,7 +186,13 @@ func runTraced(t *testing.T, args ...string) ran {
 			t.Errorf("the report %s is inside the output %s", report, o)
 		}
 	}
-	// A capture's output loses its marker only on a clean run.
+	// A capture's output and a metrics output lose their markers only on a clean run.
+	if m := flagValue(args, "--metrics-out"); m != "" {
+		_, err := os.Lstat(m + "." + marker.Name)
+		if (r.code == 0) != errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("exit %d: the metrics output's marker: %v", r.code, err)
+		}
+	}
 	if o := flagValue(args, "--out"); o != "" {
 		_, err := os.Lstat(filepath.Join(o, marker.Name))
 		if (r.code == 0) != errors.Is(err, fs.ErrNotExist) {
@@ -1754,6 +1761,39 @@ func TestTraceDenied(t *testing.T) {
 	}
 }
 
+// A metrics output stays marked beside it when the run exits 1, alone or beside a capture, and loses its marker on a
+// clean run. A marker already where the output's would stand is refused, as an output already there is.
+func TestTraceMetricsMarked(t *testing.T) {
+	deny := writeTemp(t, "deny.txt", denyWord+"\n")
+	for _, c := range []struct {
+		name            string
+		label           string
+		capture, marked bool
+		want            int
+	}{
+		{"alone, a finding", denyWord, false, false, 1}, {"alone, clean", "plain", false, false, 0},
+		{"beside a capture, a finding", denyWord, true, false, 1}, {"beside a capture, clean", "plain", true, false, 0},
+		{"alone, a marker there", "plain", false, true, 2}, {"beside a capture, a marker there", "plain", true, true, 2},
+	} {
+		prom := writeTemp(t, partMetrics, "# TYPE x gauge\nx{site=\""+c.label+"\"} 1\n")
+		parent := t.TempDir()
+		if c.marked {
+			if err := os.WriteFile(marker.Beside(filepath.Join(parent, partMetrics)), []byte("held\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		args := []string{"--metrics", prom, "--metrics-out", filepath.Join(parent, partMetrics), "--key", keyFile(t, testKey),
+			"--report", filepath.Join(parent, "report.json"), "--denylist", deny}
+		if c.capture {
+			args = append(args, "--in", small(t, nil, jsonAt(sys, `{"Name": "plain"}`)), "--out",
+				filepath.Join(parent, "capture"))
+		}
+		if r := runTraced(t, args...); r.code != c.want {
+			t.Errorf("%s: exit %d (%q), want %d", c.name, r.code, r.stderr, c.want)
+		}
+	}
+}
+
 // Credential names are matched without case and in snake case; every value under one is blanked, in an array, a
 // number; null stays null. A user name a body alone holds is swept from the rest of the trace. A body that is not
 // JSON, to the session service however the target is written or to an account beneath the account service, is
@@ -1888,6 +1928,58 @@ func TestTraceMetricsText(t *testing.T) {
 	}
 	if got := string(readFile(t, filepath.Join(parent, partMetrics))); got != want {
 		t.Errorf("the metrics became\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A metrics output in a git work tree must be a file git ignores, as a capture's output must be, refused in the same
+// words before anything is made; outside any work tree it is taken, as "metrics alone" in TestTracePaths shows.
+func TestMetricsOutIgnored(t *testing.T) {
+	prom := writeTemp(t, partMetrics, "# TYPE x gauge\nx 1\n")
+	in := small(t, nil, jsonAt(sys, `{"Name": "plain"}`))
+	key := keyFile(t, testKey)
+	repo := t.TempDir()
+	gitInit(t, repo)
+	writtenFile(t, filepath.Join(repo, ".gitignore"), []byte("*.prom\nm/\n"))
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for command, run := range map[string][]string{
+		"record":  nil,
+		"capture": {"--in", in},
+	} {
+		dir := filepath.Join(repo, command)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		args := func(metricsOut string) []string {
+			a := []string{"--key", key, "--metrics", prom, "--metrics-out", metricsOut, "--report",
+				filepath.Join(t.TempDir(), "report.json")}
+			if run != nil {
+				a = append(a, append(slices.Clone(run), "--out", filepath.Join(t.TempDir(), "c"))...)
+			}
+			return a
+		}
+		t.Run(command+" sanitize takes a metrics output git ignores", func(t *testing.T) {
+			if r := runTraced(t, args(filepath.Join(dir, partMetrics))...); r.code != 0 && r.code != 1 {
+				t.Errorf("exit %d (%q), want an output", r.code, r.stderr)
+			}
+		})
+		for what, out := range map[string]string{
+			"a file git tracks":                     filepath.Join(dir, "m.txt"),
+			"a file only a directory pattern names": filepath.Join(dir, "m"),
+		} {
+			t.Run(command+" sanitize refuses "+what, func(t *testing.T) {
+				r := runTraced(t, args(out)...)
+				want := "tyto " + command + " sanitize: " + out + " is not ignored by git\n"
+				if r.code != 2 || !strings.HasSuffix(r.stderr, "\n"+want) && r.stderr != want {
+					t.Errorf("exit %d, stderr %q; want 2, %q", r.code, r.stderr, want)
+				}
+				if _, err := os.Lstat(out + "." + marker.Name); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("a marker was made beside the refused output: %v", err)
+				}
+			})
+		}
 	}
 }
 

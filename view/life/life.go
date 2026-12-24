@@ -390,8 +390,8 @@ func (s *Surface) begin(now time.Time, state State, end time.Duration, cause Cau
 	s.chain, s.cause = chain, cause
 	s.count(was)
 	for _, p := range chain[1:] {
-		if d := p.at.Sub(now); d > 0 { // a timer already due would run wake here, with the surface locked
-			s.timers = append(s.timers, s.clk.AfterFunc(d, s.wake))
+		if p.at.After(now) {
+			s.timers = append(s.timers, s.clk.AfterFuncAt(p.at, s.wake))
 		}
 	}
 	s.entered(was)

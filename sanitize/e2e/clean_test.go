@@ -10,6 +10,7 @@ import (
 	"compress/zlib"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -2068,4 +2069,247 @@ func TestCodedLines(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGluedOriginals(t *testing.T) {
+	t.Run("T-SAN-287", func(t *testing.T) {
+		const (
+			serial, mac, bare, password = "RVGLUE7Q42", "02:00:00:5A:7E:91", "0200005A7E91", "Rv7pw3secret"
+			decimal, host, word, v6     = "02:00:00:12:34:56", "rvgl.lab.example", "admin", "2001:db8:77::5"
+			short, letters, digits      = "Xy7k9", "hunterlemon", "8675309"
+			label, prefix, inner, part  = "rvquill", "rvquil", "rvmarlin", "vmarli"
+			six, sixDigits, escaped     = "public", "123456", "Wq5escaped9"
+			account, secretFirst, many  = "quietharbor", "stillmeadow", "Zq81fz"
+		)
+		type glued struct {
+			url, text, matcher string
+			at                 []int
+		}
+		cases := []glued{
+			{sys + "/a", "unit" + serial + "rev PN " + serial + "7 SN" + serial, "kept-serial", []int{4, 21, 35}},
+			{sys + "/b", "node" + bare + "x bmc" + bare, "kept-mac", []int{4, 21}},
+			{sys + "/c", "cfg" + password + "end", "kept-secret", []int{3}},
+			{sys + "/d", "nic020000123456x", "kept-mac", []int{3}},
+			// A secret is reported glued whatever its length or shape.
+			{sys + "/f", "pfx" + short + "sfx", "kept-secret", []int{3}},
+			{sys + "/g", "qq" + letters + "jj", "kept-secret", []int{2}},
+			{sys + "/h", "pin" + digits + "w", "kept-secret", []int{3}},
+			// A longer name glued there, which is not reported, hides no secret.
+			{sys + "/i", "dev" + label + "ok", "kept-secret", []int{3}},
+			{sys + "/j", "box" + inner + "zz", "kept-secret", []int{4}},
+			// A MAC inside a name glued there is reported with it, as one.
+			{sys + "/k", "qv" + "rvbmc" + bare + "z", "kept-name", []int{2}},
+			// Six letters alone or six digits alone are reported glued, as one written percent-escaped is.
+			{sys + "/l", "x" + six + "y", "kept-secret", []int{1}},
+			{sys + "/m", "pn" + sixDigits + "q", "kept-secret", []int{2}},
+			{sys + "/n", "ab" + "Wq5%65scaped9" + "c", "kept-secret", []int{2}},
+			// A text collected as a secret is judged as one, whichever class collected it first.
+			{sys + "/o", "u" + account + "v", "kept-secret", []int{1}},
+			{sys + "/p", "u" + secretFirst + "v", "kept-secret", []int{1}},
+			// Past 64 places of one original, the rest are one finding, at the first of them.
+			{sys + "/q", strings.Repeat("q"+many+"q ", 200), "kept-secret", manyAt(65)},
+			// A short name part, a word and an address a further digit or group continues into another stand inside
+			// other text by chance: none is reported.
+			{sys + "/e", "rvglServers " + word + "istrator " + v6 + "1 w" + v6 + ":9", "", nil},
+		}
+		collected := map[string]string{sys + "/a": classify("SerialNumber", serial), sys + "/b": classify("MACAddress", mac),
+			sys + "/c": classify("Password", password), sys + "/d": classify("MACAddress", decimal),
+			sys + "/e": classify("HostName", host, "Password", word, "Address", v6),
+			sys + "/f": classify("Password", short), sys + "/g": classify("Password", letters),
+			sys + "/h": classify("Password", digits), sys + "/i": classify("HostName", label+".lab.example", "Password", prefix),
+			sys + "/j": classify("HostName", inner+".lab.example", "Password", part),
+			sys + "/k": classify("HostName", "rvbmc"+bare+".lab.example", "MACAddress", mac),
+			sys + "/l": classify("Password", six), sys + "/m": classify("Password", sixDigits),
+			sys + "/n": classify("Password", escaped), sys + "/o": classify("UserName", account, "Password", account),
+			sys + "/p": classify("Password", secretFirst, "UserName", secretFirst), sys + "/q": classify("Password", many)}
+		// Where the replacements below miss, each original standing apart.
+		apartOf := map[string]string{sys + "/l": "x " + six + " y", sys + "/m": "pn " + sixDigits + " q",
+			sys + "/n": "ab " + escaped + " c", sys + "/o": "u " + account + " v", sys + "/p": "u " + secretFirst + " v",
+			sys + "/q": strings.Repeat("q "+many+" q ", 200)}
+		// Glued, a body whose type and URL hold the serial, whose ETag the run drops, so that the report lists both.
+		tagged := sys + "/Tag" + serial + "z"
+		// A log entry is dropped, and the report lists its URL.
+		build := func(entry string, desc func(glued) string) string {
+			rs := []served{jsonAt(sys+"/LogServices/Log/Entries/"+entry, `{"@odata.type": "#LogEntry.v1_15_0.LogEntry"}`)}
+			if entry != serial {
+				rs = append(rs, served{tagged, `{"@odata.type":"#Tag.v1_0_0.Tag` + serial + `z","SerialNumber":"` + serial + `"}`,
+					[][2]string{{"Content-Type", "application/json"}, {"ETag", `"rv1"`}}})
+			}
+			for _, c := range cases {
+				body := strings.TrimSuffix(collected[c.url], "}") + `,"Description":` + quoted(desc(c)) + "}"
+				rs = append(rs, jsonAt(c.url, body))
+			}
+			return small(t, nil, rs...)
+		}
+		needles := []string{serial, bare, mac, password, "020000123456", short, letters, digits, prefix, part, six, sixDigits,
+			escaped, account, secretFirst, many}
+
+		// Each original standing apart is replaced, with no finding.
+		apart, r := sanitized(t, build(serial, func(c glued) string {
+			if a, ok := apartOf[c.url]; ok {
+				return a
+			}
+			return strings.NewReplacer("unit", "unit ", "rev", " rev", "PN ", "PN ", "7 SN", " 7 SN ", "node", "node ",
+				"x bmc", " x bmc ", "cfg", "cfg ", "end", " end", "nic", "nic ", "6x", "6 x", "Servers", " Servers",
+				"istrator", " istrator", v6+"1", v6+" 1", "pfx", "pfx ", "sfx", " sfx", "qq", "qq ", "jj", " jj", "pin", "pin ",
+				"9w", "9 w", "dev", "dev ", "ok", " ok", "w2", "w 2", "box", "box ", "zz", " zz", "qv", "qv ",
+				"1z", "1 z").Replace(c.text)
+		}), testKey)
+		if left := remaining(t, apart, r, needles...); r.code != 0 || len(left) > 0 || len(reportOf(t, apart).Findings) > 0 {
+			t.Errorf("standing apart: exit %d, %q remain, findings %+v; want 0, none and none", r.code, left,
+				reportOf(t, apart).Findings)
+		}
+
+		// Glued to a letter or digit, each is left in place and reported where it stands, by class alone.
+		in := build("e"+serial, func(c glued) string { return c.text })
+		out, r := sanitized(t, in, testKey, "--drop-etags")
+		if r.code != 1 {
+			t.Errorf("glued: exited %d, want 1", r.code)
+		}
+		if _, err := os.Stat(filepath.Join(out, "UNSANITIZED")); err != nil {
+			t.Errorf("glued: the output is not marked: %v", err)
+		}
+		report := reportOf(t, out)
+		var lines []waiverLine
+		for _, c := range cases {
+			file := fileOf(t, out, c.url)
+			if g := stringAt(t, decoded(t, bodyFor(t, out, c.url)), "/Description"); g != c.text {
+				t.Errorf("%s: the glued text became %q, want it left as it was", c.url, g)
+			}
+			var at []int
+			for _, f := range report.Findings {
+				if f.File != file {
+					continue
+				}
+				const more = "and more places of the same original, counted in this finding"
+				if wantMore := c.url == sys+"/q" && f.Offset == manyAt(65)[64]; wantMore != (f.Context == more) {
+					t.Errorf("%s: finding %+v; want only the one at offset %d to count the rest", c.url, f, manyAt(65)[64])
+				}
+				if f.Pointer != "/Description" || f.Kind != "kept" || f.Matcher != c.matcher {
+					t.Errorf("%s: finding %+v; want only %s at /Description", c.url, f, c.matcher)
+					continue
+				}
+				at = append(at, f.Offset)
+				lines = append(lines, waiverLine{File: f.File, Pointer: f.Pointer, Offset: f.Offset, Matcher: f.Matcher,
+					Reason: "glued"})
+			}
+			if slices.Sort(at); !slices.Equal(at, c.at) {
+				t.Errorf("%s: kept at %v, want %v", c.url, at, c.at)
+			}
+		}
+		for _, f := range report.Findings {
+			if f.File == fileOf(t, out, tagged) || f.File == "requests.jsonl" {
+				lines = append(lines, waiverLine{File: f.File, Pointer: f.Pointer, Offset: f.Offset, Matcher: f.Matcher,
+					Reason: "glued"})
+			}
+		}
+		raw, err := os.ReadFile(defaultReport(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var etags struct{ DroppedETags []struct{ URL string } }
+		if err := json.Unmarshal(raw, &etags); err != nil || len(etags.DroppedETags) != 1 {
+			t.Errorf("glued: droppedETags %+v (%v), want the tagged body's URL alone", etags.DroppedETags, err)
+		}
+		for _, n := range needles {
+			if strings.Contains(strings.ToLower(string(raw)+r.text()), strings.ToLower(n)) {
+				t.Errorf("the report or what the run printed shows the original %q", n)
+			}
+		}
+
+		// A word, or a secret shorter than six of letters alone or digits alone, glued is as common as one: none is
+		// reported.
+		var common []served
+		for i, v := range []string{"root", "pass", "key", "12", "0", "a", "lemon", "54321"} {
+			common = append(common, jsonAt(fmt.Sprintf("%s/Common%d", sys, i), strings.TrimSuffix(classify("Password", v), "}")+
+				`,"Description":`+quoted("x"+v+"z")+"}"))
+		}
+		if out, r := sanitized(t, small(t, nil, common...), testKey); r.code != 0 || len(reportOf(t, out).Findings) > 0 {
+			t.Errorf("common secrets glued: exit %d, findings %+v; want 0 and none", r.code, reportOf(t, out).Findings)
+		}
+
+		// A certificate's subject and issuer keep what their sweep leaves in an attribute's type, or in a subject that
+		// is no distinguished name, and report it where it stands; so does a string whose private key, before the
+		// original, is redacted, and one inside the key goes with it; a string that holds JSON reports each where it
+		// stands in the string, once.
+		const key = "-----BEGIN PRIVATE KEY-----\nMIIBVQIB" + password + "ADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n"
+		dn := small(t, func(c *capdir.Capture) {
+			c.TLS.Subject, c.TLS.Issuer = "CN=ok,abc"+bare, "q"+password+"z=ok"
+		}, jsonAt(sys, classify("MACAddress", mac, "Password", password, "SerialNumber", serial)),
+			jsonAt(sys+"/Key", `{"Description":`+quoted(key+"u"+password+"v")+"}"),
+			jsonAt(sys+"/Embedded", `{"Description":`+quoted(`{"Note": "ab`+serial+`x", "More": "q`+serial+`z", `+
+				`"Link": "https://rv:Qp4wordz@bmc.example/x", "Role": "`+word+`"}`)+"}"),
+			jsonAt(sys+"/Word", classify("Password", word)))
+		dnOut, r := sanitized(t, dn, testKey)
+		got := openCapture(t, dnOut).Capture.TLS
+		keyed := stringAt(t, decoded(t, bodyFor(t, dnOut, sys+"/Key")), "/Description")
+		embedded := stringAt(t, decoded(t, bodyFor(t, dnOut, sys+"/Embedded")), "/Description")
+		want := map[reportFinding]bool{
+			{File: "capture.json", Pointer: "/tls/subject", Offset: strings.Index(got.Subject, bare), Matcher: "kept-mac"}: true,
+			{File: "capture.json", Pointer: "/tls/issuer", Offset: strings.Index(got.Issuer, password),
+				Matcher: "kept-secret"}: true,
+			{File: fileOf(t, dnOut, sys+"/Key"), Pointer: "/Description", Offset: strings.Index(keyed, password),
+				Matcher: "kept-secret"}: true,
+			{File: fileOf(t, dnOut, sys+"/Embedded"), Pointer: "/Description", Offset: strings.Index(embedded, serial),
+				Matcher: "kept-serial"}: true,
+			{File: fileOf(t, dnOut, sys+"/Embedded"), Pointer: "/Description", Offset: strings.LastIndex(embedded, serial),
+				Matcher: "kept-serial"}: true,
+		}
+		var extra []reportFinding
+		for _, f := range reportOf(t, dnOut).Findings {
+			k := reportFinding{File: f.File, Pointer: f.Pointer, Offset: f.Offset, Matcher: f.Matcher}
+			if !want[k] {
+				extra = append(extra, f)
+			}
+			delete(want, k)
+		}
+		// The key, and the embedded document's URL user and password, are each redacted and counted; the document's
+		// word standing alone is listed for review.
+		if r.code != 1 || len(want) > 0 || len(extra) > 0 || reportOf(t, dnOut).Counts.Redacted != 3 ||
+			!slices.ContainsFunc(reportOf(t, dnOut).Review, func(e reviewLine) bool {
+				return e.File == fileOf(t, dnOut, sys+"/Embedded") && e.Pointer == "/Description"
+			}) {
+			t.Errorf("a subject, an issuer and a keyed string glued: exit %d (subject %q, issuer %q), missing %+v, "+
+				"more %+v, %d redacted; want 1, none missing, no more and 3", r.code, got.Subject, got.Issuer, want, extra,
+				reportOf(t, dnOut).Counts.Redacted)
+		}
+
+		// A place found twice, as written and unescaped, counts once toward the 64.
+		const twice = "Vb63kd"
+		dup, r := sanitized(t, small(t, nil, jsonAt(sys, classify("Password", twice)),
+			jsonAt(sys+"/Twice", `{"Description":`+quoted("%41 "+strings.Repeat("w"+twice+"w ", 40))+"}"),
+			jsonAt(sys+"/Later", `{"Description":`+quoted("w"+twice+"w")+"}")), testKey)
+		var later, counted int
+		dupReport := reportOf(t, dup)
+		for _, f := range dupReport.Findings {
+			if f.File == fileOf(t, dup, sys+"/Later") && f.Offset == 1 {
+				later++
+			}
+			if f.Context == "and more places of the same original, counted in this finding" {
+				counted++
+			}
+		}
+		if r.code != 1 || len(dupReport.Findings) != 41 || later != 1 || counted != 0 {
+			t.Errorf("a place found twice: exit %d, %d findings, %d later, %d counted; want 1, 41, 1 and 0", r.code,
+				len(dupReport.Findings), later, counted)
+		}
+
+		// A waiver of each kept finding clears the run.
+		waived, r := sanitized(t, in, testKey, "--drop-etags", "--waivers", writeTemp(t, "w.txt", waivers(lines...)))
+		rep := reportOf(t, waived)
+		if _, err := os.Stat(filepath.Join(waived, "UNSANITIZED")); r.code != 0 || err == nil || len(rep.UnusedWaivers) > 0 ||
+			slices.ContainsFunc(rep.Findings, func(f reportFinding) bool { return !f.Waived }) {
+			t.Errorf("waived: exit %d, marker absent %v, unused %+v, findings %+v; want 0, all waived", r.code, err != nil,
+				rep.UnusedWaivers, rep.Findings)
+		}
+	})
+}
+
+// manyAt are the offsets of the first n of the glued secret TestGluedOriginals repeats.
+func manyAt(n int) []int {
+	var out []int
+	for i := range n {
+		out = append(out, 1+9*i)
+	}
+	return out
 }

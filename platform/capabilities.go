@@ -59,7 +59,8 @@ type Capabilities struct {
 	// appends one by its name. The DateTime of its service shows that clock, where no client writes it. A log the set does
 	// not name is served as captured and never grows. Every whole number under it, as capacity, sensorNumber and
 	// eventType, is decimal digits with no leading zero, or 0x and lowercase hexadecimal digits: 1_000, +8 and 010 are
-	// refused.
+	// refused. Two logs whose service names one LogService are refused, by roost check, and by a controller where
+	// {system} or {manager} makes them one path.
 	EventLog *EventLog `yaml:"event-log"`
 	// EventService sends what the event logs append as events, by push and on a stream: to each destination subscribed
 	// in the subscriptions its captured event service links, and to each client of its captured server-sent event
@@ -1142,11 +1143,16 @@ func (l *EventLog) check() error {
 	if len(l.Logs) == 0 || len(l.Logs) > MaxLogs {
 		return errors.New("an event log of no log, or of more logs than a controller holds")
 	}
+	services := map[string]bool{}
 	for n, m := range l.Logs {
 		if !name.MatchString(n) || len(n) > maxCapValue || !m.valid() {
 			return errors.New("a log of no name, not at a path, of a capacity or a full log out of bounds, " +
 				"of no type, or with an entry not well formed")
 		}
+		if services[m.Service] {
+			return errors.New("two logs at one log service")
+		}
+		services[m.Service] = true
 	}
 	return nil
 }

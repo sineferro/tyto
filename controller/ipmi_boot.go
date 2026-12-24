@@ -60,6 +60,24 @@ const (
 	overrideNone     = "None"
 )
 
+// BootAsked is the boot request that flags ask of computer, as a host's BIOS takes it: none where the flags are not valid, or
+// name a device that DMTF has no word for.
+func BootAsked(computer string, f ipmi.BootFlags) machine.Boot {
+	if !f.Valid {
+		return machine.Boot{Computer: computer}
+	}
+	mode := modeLegacy
+	if f.EFI {
+		mode = modeUEFI
+	}
+	for _, d := range bootDevices {
+		if d.selector == f.Device {
+			return machine.Boot{Computer: computer, Target: d.target, Mode: mode, Continuous: f.Persistent}
+		}
+	}
+	return machine.Boot{Computer: computer}
+}
+
 // bootOptions is what the controller holds for IPMI of the boot options, guarded by Sim.wmu.
 type bootOptions struct {
 	system string // the system whose override the flags are, "" where the controller writes none
@@ -422,7 +440,7 @@ func (s *Sim) countFor(d time.Duration) {
 	b.halt()
 	count := b.count
 	count.Until = s.clk.Now().Add(d)
-	b.timer = s.clk.AfterFunc(d, func() { s.counted(count) })
+	b.timer = s.clk.AfterFuncAt(count.Until, func() { s.counted(count) })
 }
 
 // countAgain begins the countdown again, if one goes on, as each Chassis Control that the machine takes has it.

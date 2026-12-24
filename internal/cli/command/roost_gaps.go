@@ -20,7 +20,7 @@ var gapsExits = []exit.Row{
 	{Kind: exit.Usage, Words: "usage error: a bad flag, or a directory, capture, denylist or waivers file that is not\n" +
 		"there or cannot be used"},
 	{Kind: exit.Policy, Words: "a capture or the roost is refused"},
-	{Kind: exit.Internal, Words: "internal error: the capture could not be verified"},
+	{Kind: exit.Internal, Words: "internal error: the capture could not be verified, or standard output could not be written"},
 }
 
 var gapsFlags = slices.Concat([]config.Flag{
@@ -98,11 +98,12 @@ id does not hold, related to a manager or alone of the manager's version; else t
 such member, judged as one nothing shows is the BMC's. Its pattern is fitted to the names they give, and the key of each
 set that lists a capture of the family goes with it, of the version it cuts. A capture left out of what is read over the
 family is counted in a judgement.
-Printed as the capture holds them: resource paths, with a broken body's query (a role's path that may be a unit's own id
-is judged instead), a gauge's reading, a page size, a relayed controller's level, the version an image key cuts,
-collection type names, header names and the unauthorised answer's member names. Every other text is a form tyto knows,
-such as a registry's code or a type, or is left blank, and a number in an answer's body is 0. A capture read as a
-baseline gets a new family of its own name. A
+Printed as the capture holds them: resource paths and the pointers of their members, with a broken body's query (a role's
+path that may be a unit's own id is judged instead), a gauge's reading, a page size, a relayed controller's level, the
+line, channel and version an image key cuts, collection type names, header names and the values of those of a form tyto
+knows, the unauthorised answer's member names, and the state names and unit label the capture is tagged with.
+Every other text is a form tyto knows, such as a registry's code or a type, or is left blank, and a number in an answer's
+body is 0. A capture read as a baseline gets a new family of its own name. A
 relayed controller whose level the family's key does not cut from the name its member gives is proposed a pattern fitted
 to the names the family's captures give: the family's own with its version widened to any word, the dotted version in a
 word, the whole name, or a word of the name with a digit, a dotted one first, where it cuts every name to a level that
@@ -178,7 +179,7 @@ func gapsCommand(environ []string) *cobra.Command {
 					found++
 				}
 			}
-			out := cmd.OutOrStdout()
+			out := &written{w: cmd.OutOrStdout()}
 			if set["json"] == "true" {
 				if all == nil {
 					all = []author.Gaps{}
@@ -200,9 +201,9 @@ func gapsCommand(environ []string) *cobra.Command {
 				}
 			}
 			if found > 0 {
-				return &exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d gaps", found)}
+				return out.or(&exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d gaps", found)})
 			}
-			return nil
+			return out.or(nil)
 		}}.command(environ)
 }
 
@@ -213,12 +214,13 @@ func propose(cmd *cobra.Command, req author.Request) error {
 		return authorExit(err)
 	}
 	n := 0
+	out := &written{w: cmd.OutOrStdout()}
 	for _, p := range all {
 		n += len(p.Fragments) + p.More
-		fmt.Fprint(cmd.OutOrStdout(), p.Text())
+		fmt.Fprint(out, p.Text())
 	}
 	if n > 0 {
-		return &exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d proposals", n)}
+		return out.or(&exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d proposals", n)})
 	}
-	return nil
+	return out.or(nil)
 }

@@ -195,11 +195,30 @@ func TestBounds(t *testing.T) {
 		}
 	})
 
-	t.Run("a body that would pass the bound on a capture's bodies in total stops the run as a write error", func(t *testing.T) {
-		lowerBodies(t, 512)
-		inBubble(func(t *testing.T) {
-			r, _ := newRun(t, serve(t, nil))
-			ended(t, complete(t, r), r.Out.Path, 10, "write-error")
-		})(t)
+	t.Run("a body that would pass the bound on a capture's bodies in total ends the capture max-bodies, for good",
+		func(t *testing.T) {
+			lowerBodies(t, 512)
+			inBubble(func(t *testing.T) {
+				r, _ := newRun(t, serve(t, nil))
+				res := complete(t, r)
+				ended(t, res, r.Out.Path, 10, "max-bodies")
+				if !res.sum.Ended {
+					t.Error("the capture can be resumed, want it ended: a resume would meet the same bound")
+				}
+			})(t)
+		})
+
+	t.Run("a head whose line would pass the line bound ends the capture max-line, for good", func(t *testing.T) {
+		headers := []wire.Header{{Name: "Content-Type", Value: "application/json"}, {Name: "Content-Length", Value: "2"}}
+		for i := range 5 {
+			headers = append(headers, wire.Header{Name: "X-Odd-" + strconv.Itoa(i), Value: strings.Repeat("\xff", 60<<10)})
+		}
+		b := serveTree(t, at("/redfish/v1/", rootLinking(a)), answer("GET", a, 0, 200, headers, "{}"))
+		r, _ := newRun(t, b)
+		res := complete(t, r)
+		ended(t, res, r.Out.Path, 10, "max-line")
+		if !res.sum.Ended {
+			t.Error("the capture can be resumed, want it ended: a resume would meet the same head")
+		}
 	})
 }

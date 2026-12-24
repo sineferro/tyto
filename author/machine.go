@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/yamlread"
@@ -22,6 +23,12 @@ var (
 
 // maxShort is the longest a header's name or value, or a content type, may be in a machine file.
 const maxShort = 256
+
+// holds reports whether a machine file holds s as written: the reader refuses a text past maxShort, and one that is not
+// UTF-8 reads back changed.
+func holds(s string) bool {
+	return len(s) <= maxShort && utf8.ValidString(s)
+}
 
 // machineFile is the machine file of the capture: one style for each controller that answered, drawn from the head of its
 // first answer, and each resource as a plain body under its style. The bodies are the capture's as sanitized, which is
@@ -96,15 +103,15 @@ func header(hs []importer.Header, name string) string {
 }
 
 // styleOf is how the controller whose answer has headers hs writes its answers: its headers in order, those a fill stands
-// for as the fill, the ETag as its form, and the rest as written where they are short. Of an answer that gives the ETag
-// or the content type twice, the first draws the style, which states each once.
+// for as the fill, the ETag as its form, and the rest as written where the file holds them. Of an answer that gives the
+// ETag or the content type twice, the first draws the style, which states each once.
 func styleOf(hs []importer.Header) Map {
 	var style Map
 	var heads List
 	var tagged, drawn, typed bool
 	for _, h := range hs {
 		fill := map[string]string{"content-type": "${type}", "content-length": "${length}", "allow": "${allow}",
-			"date": "${date}"}[strings.ToLower(h.Name)]
+			"date": "${date}", "link": "${link}"}[strings.ToLower(h.Name)]
 		switch {
 		case strings.EqualFold(h.Name, "ETag") && tagged:
 			if !drawn {
@@ -130,11 +137,11 @@ func styleOf(hs []importer.Header) Map {
 			style = append(style, Member{"etag", etag})
 			fill, drawn = "${etag}", true
 		case strings.EqualFold(h.Name, "Content-Type"):
-			if !typed && len(h.Value) <= maxShort {
+			if !typed && holds(h.Value) {
 				style = append(style, Member{"contentType", h.Value})
 			}
 			typed = true
-		case fill == "" && (len(h.Name) > maxShort || len(h.Value) > maxShort || strings.Contains(h.Value, "${")):
+		case !holds(h.Name) || fill == "" && (!holds(h.Value) || strings.Contains(h.Value, "${")):
 			continue
 		}
 		heads = append(heads, List{h.Name, cmp.Or(fill, h.Value)})

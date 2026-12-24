@@ -197,6 +197,45 @@ func TestImporters(t *testing.T) {
 	}
 }
 
+func TestBeside(t *testing.T) {
+	t.Run("removes the marker beside a file and nothing else", func(t *testing.T) {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "metrics.prom")
+		testkit.Must(t, os.WriteFile(file, []byte("x 1\n"), 0o600))
+		before := tree(t, dir)
+		testkit.Must(t, marker.CreateAt(marker.Beside(file), marker.Sanitize, 0, created))
+		testkit.Must(t, unmark.Beside(file))
+		if got := tree(t, dir); !slices.Equal(got, before) {
+			t.Fatalf("after Beside: %v, want %v", got, before)
+		}
+	})
+	for name, setup := range map[string]func(t *testing.T, dir string) string{
+		"no file named, leaving the marker of no name in the working directory": func(t *testing.T, dir string) string {
+			testkit.Must(t, marker.CreateAt(filepath.Join(dir, marker.Beside("")), marker.Sanitize, 0, created))
+			return ""
+		},
+		"a file with no marker beside it": func(t *testing.T, dir string) string {
+			file := filepath.Join(dir, "metrics.prom")
+			testkit.Must(t, os.WriteFile(file, []byte("x 1\n"), 0o600))
+			return file
+		},
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := setup(t, dir)
+			t.Chdir(dir)
+			before := tree(t, dir)
+			var e *exit.Error
+			if err := unmark.Beside(file); !errors.As(err, &e) || e.Kind != exit.Internal {
+				t.Fatalf("Beside = %v, want an internal error", err)
+			}
+			if after := tree(t, dir); !slices.Equal(after, before) {
+				t.Fatalf("a refused Beside changed %v to %v", before, after)
+			}
+		})
+	}
+}
+
 func TestRemoveFrom(t *testing.T) {
 	open := func(t *testing.T, dir string) *os.File {
 		t.Helper()

@@ -83,6 +83,8 @@ const (
 type Reset struct {
 	Target string
 	Class  ResetClass
+	// Spares has a controller's own reset leave the applies of its parts under way, where the parts carry them out themselves.
+	Spares bool `json:",omitempty"`
 }
 
 // ResetClass is a kind of reset; each firmware kind is realised by one.
@@ -169,8 +171,13 @@ type Freeze struct{ Quantity string }
 
 // Offset adds By, decimal text, to each reading the model gives a signal from the next tick, as a sensor reading out of
 // its range does; what reads the signal follows it. A counter takes none, and nor does a signal the offset could drive
-// past the range a number can be written in.
+// past the range a number can be written in, from the value it was given where it is an input given one.
 type Offset struct{ Quantity, By string }
+
+// SetInput gives an input signal the value something outside the machine has it at, decimal text, to read from the next
+// tick until it is given another. It is no fault, and a hold, a freeze or an offset stands over it. It takes no value
+// that the signal's offset would drive past the range a number can be written in.
+type SetInput struct{ Quantity, Text string }
 
 // Link sets the width, in lanes, a component's link trains at, as a layer driving its bus would; 0 is a link down. It
 // holds until a reseat trains the link at its width again. What the link shows is the width set, capped by the faults
@@ -204,7 +211,10 @@ const (
 type Boot struct {
 	Computer, Target, Mode, Next string
 	Continuous, Disabled, Lapses bool
-	Order                        []string // the boot order written with the request; nil leaves it
+	// Ask is the hold of the computer's start for its BIOS that the request answers, from its controller: the request is
+	// taken, an empty one meaning none, and the host starts. An answer to a hold that is over is refused.
+	Ask   uint64
+	Order []string // the boot order written with the request; nil leaves it
 }
 
 // BootOrder is the boot entry order a computer's firmware reads.
@@ -248,6 +258,9 @@ func owned(c Command) Command {
 		c.Act = a
 	case Boot:
 		a.Order = slices.Clone(a.Order)
+		c.Act = a
+	case Flash:
+		a.Images = slices.Clone(a.Images)
 		c.Act = a
 	}
 	return c
@@ -328,6 +341,7 @@ func (Fault) act()      {}
 func (SetSignal) act()  {}
 func (Freeze) act()     {}
 func (Offset) act()     {}
+func (SetInput) act()   {}
 func (Link) act()       {}
 func (Misseat) act()    {}
 func (Condition) act()  {}

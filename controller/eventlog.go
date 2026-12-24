@@ -126,6 +126,11 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		if !paged {
 			items = memberItems(res.Body)
 		}
+		// Oldest first, as a ring drops them: a capture that lists them newest first is turned round, so that an entry of
+		// an id that is no number keeps its place. The log lists them as captured until it changes.
+		if newestFirst(items) {
+			slices.Reverse(items)
+		}
 		g := &grown{EventLog: l, head: untagged(res.Header), shell: unlinked(res.Body), captured: items}
 		if svc, ok := s.src.Captured(l.Service); ok && svc.Status/100 == 2 {
 			if v, err := redfish.Locate(svc.Body, "/DateTime"); err == nil {
@@ -151,6 +156,17 @@ func (g *grown) reset() {
 // empty has g hold nothing, as of at.
 func (g *grown) empty(at time.Time) {
 	g.kept, g.added, g.history = 0, nil, LogHistory{Added: g.history.Added, Erased: at}
+}
+
+// newestFirst says whether items list their numeric ids from the highest: the first of them is above the last.
+func newestFirst(items [][]byte) bool {
+	var ids []int
+	for _, it := range items {
+		if id := idOf(it); id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return len(ids) > 1 && ids[0] > ids[len(ids)-1]
 }
 
 // highestID is the highest numeric id of the members items and of the entries added, 0 for none.
@@ -259,8 +275,8 @@ func (b *logbook) rebooted(until time.Time) {
 // wakeAt has the logs look at the machine once the node clock reaches at, so that a controller that comes up then
 // sends what it appends without waiting for the machine to move.
 func (b *logbook) wakeAt(at time.Time) {
-	if d := at.Sub(b.clk.Now()); d > 0 {
-		b.clk.AfterFunc(d, func() {
+	if at.After(b.clk.Now()) {
+		b.clk.AfterFuncAt(at, func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.sync()

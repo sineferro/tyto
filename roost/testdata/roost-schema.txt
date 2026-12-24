@@ -283,6 +283,7 @@ type roost.Wait
   operatorStatus bool
   polls int
   request *roost.Request
+  retry int
 
 type rules.RoostFile
   apiVersion string

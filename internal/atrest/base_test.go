@@ -77,13 +77,40 @@ func TestCheckIgnored(t *testing.T) {
 		path string
 		want int
 	}{
-		"a path git ignores, not yet made":            {filepath.Join(repo, "ignored", "a", "b"), 0},
-		"a path in the work tree git does not ignore": {filepath.Join(repo, "tracked", "a"), 2},
-		"a path outside any work tree":                {filepath.Join(plainDir(t), "a"), 0},
+		"a path git ignores, not yet made":               {filepath.Join(repo, "ignored", "a", "b"), 0},
+		"a path a directory pattern names, not yet made": {filepath.Join(repo, "captures", "raw"), 0},
+		"a path in the work tree git does not ignore":    {filepath.Join(repo, "tracked", "a"), 2},
+		"a path outside any work tree":                   {filepath.Join(plainDir(t), "a"), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := exit.Code(atrest.CheckIgnored(c.path)); got != c.want {
+			err := atrest.CheckIgnored(c.path)
+			if got := exit.Code(err); got != c.want {
 				t.Errorf("CheckIgnored(%s) exits %d, want %d", c.path, got, c.want)
+			}
+			if want := c.path + " is not ignored by git"; c.want == 2 && err.Error() != want {
+				t.Errorf("CheckIgnored(%s) = %q, want %q", c.path, err, want)
+			}
+		})
+	}
+}
+
+func TestCheckIgnoredFile(t *testing.T) {
+	isolate(t)
+	repo := workTree(t)
+	write(t, filepath.Join(repo, ".gitignore"), "/ignored/\n*.prom\nm/\n")
+	for name, c := range map[string]struct {
+		path string
+		want int
+	}{
+		"a file a file pattern ignores":           {filepath.Join(repo, "tracked", "x.prom"), 0},
+		"a file under an ignored directory":       {filepath.Join(repo, "ignored", "a", "x"), 0},
+		"a file git does not ignore":              {filepath.Join(repo, "tracked", "x"), 2},
+		"a file only a directory pattern matches": {filepath.Join(repo, "tracked", "m"), 2},
+		"a file outside any work tree":            {filepath.Join(plainDir(t), "x"), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := exit.Code(atrest.CheckIgnoredFile(c.path)); got != c.want {
+				t.Errorf("CheckIgnoredFile(%s) exits %d, want %d", c.path, got, c.want)
 			}
 		})
 	}

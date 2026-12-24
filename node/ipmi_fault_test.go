@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/tyto/testing/stepclock"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -408,6 +409,21 @@ func TestIPMIDelaysNext(t *testing.T) {
 					len(due), want)
 			}
 			clk.Advance(time.Second)
+		}
+	}
+}
+
+// What waits is due at its instant, whatever the clock is advanced by while the timer is armed: all of the wait, or some.
+func TestIPMIDelaysArmedAsTheClockMoves(t *testing.T) {
+	for _, during := range []time.Duration{3 * time.Second, time.Second} {
+		clk := stepclock.New(epoch)
+		d := delays{clk: clk}
+		d.add(3*time.Second, 1, &datagram{}, nil)
+		clk.Next(during)
+		due := d.due(time.Time{})
+		clk.Advance(3*time.Second - during)
+		if len(due) != 1 {
+			t.Errorf("advanced by %v as it was armed, and to 3s, there is no word", during)
 		}
 	}
 }

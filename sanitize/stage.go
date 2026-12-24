@@ -120,10 +120,12 @@ func promote(base, staged, dest, report, repDest string) error {
 			return undo(err)
 		}
 	}
-	return root.Remove(rel(staged))
+	// Everything has moved: an emptied staging directory left behind is no failed move.
+	_ = root.Remove(rel(staged))
+	return nil
 }
 
-// unpromote moves a promoted output back from dest into staged, which promote removed, and removes dest; then the
+// unpromote moves a promoted output back from dest into staged, which promote removed or left empty, and removes dest; then the
 // report goes back from repDest to report. The output goes first, since it is what must be marked again.
 func unpromote(base, staged, dest, report, repDest string) error {
 	root, err := os.OpenRoot(base)
@@ -135,7 +137,12 @@ func unpromote(base, staged, dest, report, repDest string) error {
 		r, _ := filepath.Rel(base, p)
 		return r
 	}
-	if err := root.Mkdir(rel(staged), 0o700); err != nil {
+	if err := root.Mkdir(rel(staged), 0o700); errors.Is(err, fs.ErrExist) {
+		// Only the directory promote emptied and left: entries in one are never replaced.
+		if left, rerr := fs.ReadDir(root.FS(), rel(staged)); rerr != nil || len(left) != 0 {
+			return errors.Join(err, rerr)
+		}
+	} else if err != nil {
 		return err
 	}
 	entries, err := fs.ReadDir(root.FS(), rel(dest))

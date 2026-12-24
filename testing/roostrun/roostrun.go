@@ -105,6 +105,9 @@ type Options struct {
 	Jobs      int // the pairs of a scenario and a machine run at once: one for each processor where it is not above zero
 	// VM, where it is not nil, has each node run its computer's host as a virtual machine, and the pairs run one at a time.
 	VM *VMHost
+	// Emulated, where it is not nil, has each node run its BMC in an emulator, and the pairs run one at a time. It is not
+	// given with VM.
+	Emulated *Emulated
 }
 
 // newRegistry is the registry a run makes for itself, which a test replaces.
@@ -113,10 +116,15 @@ var newRegistry = NewRegistry
 // ErrRoost is the error Run wraps for a roost that cannot be run on: it does not open, or holds no machine.
 var ErrRoost = errors.New("roostrun: the roost cannot be run")
 
+var errBoth = errors.New("roostrun: a host in a VM and an emulated controller are not run together")
+
 // Run runs each scenario on each machine of the roost, scenarios and machines in name order, giving emit each result as
 // it is made. A scenario named that the roost lacks is Absent. An error is a run that could not go on, never a scenario
 // that failed.
 func Run(ctx context.Context, o Options, emit func(Result)) error {
+	if o.VM != nil && o.Emulated != nil {
+		return errBoth
+	}
 	r, err := roost.Open(o.Roost)
 	if err != nil {
 		return fmt.Errorf("%w: it does not open", ErrRoost)
@@ -135,10 +143,11 @@ func Run(ctx context.Context, o Options, emit func(Result)) error {
 	if err != nil {
 		return err
 	}
-	box.vm = o.VM
-	if o.VM != nil {
+	box.vm, box.emu = o.VM, o.Emulated
+	if o.VM != nil || o.Emulated != nil {
 		o.Jobs = 1
 	}
+	defer box.close()
 	own := tytoOwn()
 	var work []pair
 	for _, name := range names(scenarios, o.Scenarios) {

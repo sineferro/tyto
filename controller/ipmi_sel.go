@@ -50,8 +50,7 @@ func (s *Sim) newSEL(c SEL) error {
 		return ErrLog
 	}
 	l := &recorded{places: map[uint16]int{}, events: map[string]sel.Record{}}
-	// Oldest first, as a ring drops them and IPMI reads them, whichever way round the capture lists them. Redfish lists them as
-	// captured until the log changes.
+	// Oldest first by id, as IPMI reads them, however the capture lists them.
 	slices.SortStableFunc(g.captured, func(a, b []byte) int { return cmp.Compare(idOf(a), idOf(b)) })
 	for n, item := range g.captured {
 		body := item
@@ -109,10 +108,12 @@ const recordIDs = 0xfffe
 // recordOf is the record, of no id yet, of an entry of the capture that gives all of one, in the members where DMTF has them.
 func recordOf(body []byte) (sel.Record, bool) {
 	var e struct {
-		EntryType, Created, GeneratorID, SensorType, OemSensorType, MessageID string //nolint:revive // DMTF's names
-		SensorNumber                                                          *uint8
+		EntryType, Created, SensorType, OemSensorType string
+		GeneratorID                                   string `json:"GeneratorId"`
+		MessageID                                     string `json:"MessageId"`
+		SensorNumber                                  *uint8
 	}
-	if json.Unmarshal(body, &e) != nil || e.EntryType != "SEL" || e.SensorNumber == nil {
+	if strictly(body, &e) != nil || e.EntryType != "SEL" || e.SensorNumber == nil {
 		return sel.Record{}, false
 	}
 	if e.SensorType == oemSensor {
@@ -343,7 +344,7 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 }
 
 // Clock is the time on the controller's clock.
-func (i IPMITable) Clock() time.Time { return i.s.clock.tell(i.s.clk.Now()) }
+func (i IPMITable) Clock() time.Time { return i.s.Clock() }
 
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
 // refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.

@@ -109,19 +109,27 @@ func (r *recorder) body(typ string) *trace.Body {
 	return &b
 }
 
-// drop removes the sidecars of a body no line names, and gives back what they held of the trace. It is for once
-// body has closed them.
-func (r *recorder) drop() {
-	if r == nil {
-		return
-	}
-	if r.side != nil {
-		r.side.Drop()
-	}
-	if r.parts != nil {
-		for _, side := range r.parts.kept {
-			side.Drop()
+// sidecars are what the recorders stored their bodies in. It is for once body has closed them.
+func sidecars(recs ...*recorder) []*trace.Sidecar {
+	var out []*trace.Sidecar
+	for _, r := range recs {
+		if r == nil {
+			continue
 		}
+		if r.side != nil {
+			out = append(out, r.side)
+		}
+		if r.parts != nil {
+			out = append(out, r.parts.kept...)
+		}
+	}
+	return out
+}
+
+// drop removes the sidecars of bodies no line names, and gives back what they held of the trace.
+func drop(sides []*trace.Sidecar) {
+	for _, side := range sides {
+		side.Drop()
 	}
 }
 

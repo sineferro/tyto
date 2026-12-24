@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -68,6 +69,8 @@ type Core struct {
 	seed   uint64
 	sched  []pending // by due time, then computer
 	timers []clock.Timer
+	drains bool      // whether a drain runs, which arms the timers once it ends rather than as each commit reschedules
+	stale  bool      // whether the schedule changed in the drain, since the timers were armed
 	next   time.Time // the next tick, when the machine has anything to sample
 	still  time.Time // the instant a machine at rest stands still at; zero while it runs
 	ticker clock.Timer
@@ -78,6 +81,10 @@ type Core struct {
 	ordered map[string]bool        // the computers whose boot order was written since their last boot was given one
 	hooks   map[string]Hook        // by controller
 	given   []hostOrder            // the orders of this step, which the backends get once readers see it
+	bios    map[string]BIOS        // by computer, those whose start waits for a BIOS
+	asks    map[string]uint64      // by computer, how many holds for a BIOS it has had
+	asked   map[string]uint64      // by computer, the number of the hold that waits
+	toAsk   []askOf                // the holds of this step, which the BIOS get once readers see it
 	again   []string               // the computers a restart powers on, once the commit that ended their power-off is done
 	depth   int                    // how deep in a cascade of hooks' landings the writer is
 
@@ -137,14 +144,20 @@ func newCore(cfg Config) (*Core, error) {
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
 		seed: cfg.Seed, outputs: map[string]*output{}, hostRuns: map[string]*hostRun{},
 		runners: map[string]hostRunner{}, backed: map[string]*attachment{}, ordered: map[string]bool{},
-		typed: map[string][]byte{},
-		jobs:  make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{}),
+		typed: map[string][]byte{}, bios: map[string]BIOS{}, asks: map[string]uint64{}, asked: map[string]uint64{},
+		jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{}), more: make(chan struct{}),
 		restMore: make(chan struct{})}
 	if !m.build() || !savable(cfg.SKU) {
 		return nil, ErrConfig
 	}
 	for id := range m.hw.Computers {
 		m.outputs[id] = &output{more: make(chan struct{})}
+	}
+	for _, id := range cfg.Supplied {
+		if _, known := m.hw.Components[id]; !known {
+			return nil, ErrConfig
+		}
+		m.pl.held[Region(id, Supplies)] = struct{}{}
 	}
 	for k := range m.pl.held {
 		if !savable(string(k)) {
@@ -221,6 +234,17 @@ func (s stamped) Now() time.Time { return s.now }
 // View is the machine now: the current view, dated by the clock at this read and not by its last batch.
 func (m *Core) View() Instant { return stamped{m.cur.Load(), m.clk.Now()} }
 
+// State is the machine now, as View is, and every key it holds, in order.
+func (m *Core) State() (Instant, []Change) {
+	now := stamped{m.cur.Load(), m.clk.Now()}
+	var held []Change
+	for k, v := range now.all() {
+		held = append(held, Change{Key: k, Value: v})
+	}
+	slices.SortFunc(held, func(a, b Change) int { return cmp.Compare(a.Key, b.Key) })
+	return now, held
+}
+
 func (m *Core) Do(c Command) Result {
 	var r Result
 	c = owned(c)
@@ -228,6 +252,39 @@ func (m *Core) Do(c Command) Result {
 		return Result{Outcome: Invalid}
 	}
 	return r
+}
+
+// DoSeen is Do for an order its caller decided on seen, the power it read of computer. Where the computer's power, once
+// every transition due by now is applied, is no longer seen, it refuses c with the constraint Moved and changes nothing, so
+// that the caller reads the machine again and decides anew; else it applies c at that same instant.
+func (m *Core) DoSeen(c Command, computer, seen string) Result {
+	r := Result{Outcome: Invalid}
+	c = owned(c)
+	m.submit(func() {
+		now := m.now()
+		m.drain(now)
+		if m.head.text(Region(computer, PowerRegion)) != seen {
+			r = refused(Moved)
+			return
+		}
+		r = m.take(c, now)
+	})
+	return r
+}
+
+// Takes says whether the machine would apply c now. It applies what is already due, and nothing of c.
+func (m *Core) Takes(c Command) bool {
+	var ok bool
+	c = owned(c)
+	m.submit(func() {
+		now := m.now()
+		m.drain(now)
+		if tx, _ := m.run(c, now); tx != nil {
+			ok = true
+			m.release(tx)
+		}
+	})
+	return ok
 }
 
 // A Hook runs beside the machine for one controller, on its writer: it is asked before the machine takes a command of
@@ -367,8 +424,8 @@ func (m *Core) fire() {
 
 // catchUp applies every transition and tick due by now, then arms the timers again, so one that fired early is not lost.
 func (m *Core) catchUp() {
+	m.stale = true
 	m.drain(m.clk.Now())
-	m.arm()
 	if m.ticking() {
 		m.armTick()
 	}
@@ -390,21 +447,27 @@ func (m *Core) disarm() {
 	m.timers = nil
 }
 
-// arm replaces the timers with one per scheduled transition. It runs on the writer, and a delay is never zero:
-// a driven clock runs a callback of no delay inline, which would wait on the writer from the writer.
+// arm replaces the timers with one per scheduled transition. It runs on the writer, so fire must never run inside the
+// arming, even for a transition already due: it would wait on the writer from the writer.
 func (m *Core) arm() {
 	m.disarm()
-	now := m.clk.Now()
 	for _, p := range m.sched {
-		m.timers = append(m.timers, m.clk.AfterFunc(max(p.Due.Sub(now), time.Nanosecond), m.fire))
+		m.timers = append(m.timers, m.clk.AfterFuncAt(p.Due, m.fire))
 	}
 }
 
 // drain applies, one batch each, every transition and tick due by now, by due time and then computer; a
-// transition due at a tick's instant applies first, so the tick samples what it left.
+// transition due at a tick's instant applies first, so the tick samples what it left. It arms the timers for the
+// schedule it leaves as it returns, so none is ever armed for a transition it applies itself.
 func (m *Core) drain(now time.Time) {
-	next := m.next
+	next, drains := m.next, m.drains
+	m.drains = true
 	defer func() {
+		m.drains = drains
+		if !drains && m.stale {
+			m.stale = false
+			m.arm()
+		}
 		if !m.next.Equal(next) {
 			m.armTick()
 		}
@@ -429,6 +492,9 @@ func (m *Core) drain(now time.Time) {
 			cause = Command{From: guest, Act: Progress{Computer: p.Target, State: m.step(tx, p.Due, p.Target)}}
 		case evShutdown, evRestart:
 			cause = m.runners[p.Target].due(tx, p.Due, p.Target, p.Event)
+		case evAsk: // the BIOS's own act: it boots with no request
+			m.unasked(tx, p.Due, p.Target)
+			cause = Command{From: guest, Act: Boot{Computer: p.Target}}
 		case evApplyDone:
 			m.applied(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
@@ -463,6 +529,7 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 	m.reschedule(tx.sched)
 	m.console(tx)
 	m.number(tx)
+	m.holds(tx)
 	if len(m.hooks) > 0 {
 		apply := func(c Command) Result {
 			c = owned(c)
@@ -554,7 +621,11 @@ func (m *Core) reschedule(sched []pending) {
 	slices.SortFunc(sched, pending.compare)
 	if !slices.EqualFunc(m.sched, sched, pending.same) {
 		m.sched = sched
-		m.arm()
+		if m.drains {
+			m.stale = true // a timer for a transition the drain goes on to apply would fire off it
+		} else {
+			m.arm()
+		}
 	}
 }
 
@@ -659,12 +730,14 @@ type txn struct {
 	place []int // by place in order, the key's slot, or -1 for one outside them
 	sched []pending
 
-	wrote   ConsoleWrite // what a host writes to its console
-	unread  []string     // the computers whose hosts lose what was typed to them
-	orders  []hostOrder  // what the backends of computers are told, once it commits
-	ordered []string     // the computers whose boot order it writes, other than by their guests' word
-	ending  string       // the computer whose power-off request ends in it, while it does
-	cause   Command      // what the batch is caused by in place of the command that made it, when that has one
+	wrote    ConsoleWrite // what a host writes to its console
+	unread   []string     // the computers whose hosts lose what was typed to them
+	orders   []hostOrder  // what the backends of computers are told, once it commits
+	ordered  []string     // the computers whose boot order it writes, other than by their guests' word
+	ending   string       // the computer whose power-off request ends in it, while it does
+	asking   []string     // the computers whose start it holds for a BIOS
+	answered []string     // the computers whose hold it ends
+	cause    Command      // what the batch is caused by in place of the command that made it, when that has one
 }
 
 type cell struct {

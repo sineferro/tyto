@@ -59,7 +59,7 @@ func FuzzCounter(f *testing.F) {
 		k := slices.Index(order, "a.k")
 		offset := map[int]string{c: by} // a counter is never offset, whatever it is offset by
 		shift, shifts := new(big.Rat).SetString(by)
-		if shifts = shifts && g.Shifts("a.k", by); shifts {
+		if shifts = shifts && g.Shifts("a.k", by, ""); shifts {
 			offset[k] = by
 		}
 		rate := constant.FindStringSubmatch(def)
@@ -67,7 +67,7 @@ func FuzzCounter(f *testing.F) {
 		wholeRate := !strings.Contains(zero, ".") // a counter's zero is written in its rate's decimals
 		for tick := range int64(3) {
 			was := texts[c]
-			texts = g.Sample(1, tick, []bool{true, true, true}, func(string) bool { return on }, nil, offset, texts)
+			texts = g.Sample(1, tick, []bool{true, true, true}, func(string) bool { return on }, nil, nil, offset, texts)
 			if texts[c] == "" {
 				t.Fatalf("from %q the counter is left out", was)
 			}

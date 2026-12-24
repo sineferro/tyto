@@ -14,7 +14,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // IPMI is how a controller that serves IPMI over LAN opens its sessions and refuses what it does not take. The baseline gives
@@ -571,7 +570,7 @@ func twice[T comparable](list []T) (int, bool) {
 }
 
 // nulledIPMI refuses a null for the IPMI of the profile p at at, or within one of its values: the decoder drops one from a
-// list, and reads one as false or as none given elsewhere. It refuses a number that yamlread.Numbers does too.
+// list, and reads one as false or as none given elsewhere.
 func nulledIPMI(p *yaml.Node, at string) error {
 	if p.Kind != yaml.MappingNode {
 		return nil
@@ -593,9 +592,6 @@ func nulledIPMI(p *yaml.Node, at string) error {
 		})
 		if err != nil {
 			return err
-		}
-		if err := yamlread.Numbers(ipmiType, v, at); err != nil {
-			return invalid(err.Error())
 		}
 	}
 	return nil

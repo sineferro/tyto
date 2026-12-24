@@ -76,11 +76,12 @@ func TestTraceLimit(t *testing.T) {
 	})
 }
 
-// A run serves a bounded number of client connections at once: one past them is closed unanswered, and those at
-// the cap are still served.
+// A run serves a bounded number of client connections at once: those past them are closed unanswered and counted lost,
+// so that the trace, the log and the exit say the record is not whole, and those at the cap are still served.
 func TestConnectionCap(t *testing.T) {
 	defer limitConns(t, 2)()
-	r := newRig(t, script(), nil)
+	var log bytes.Buffer
+	r := newRig(t, script(), func(p *record.Proxy) { p.Log = &log })
 	var held []*bufio.Reader
 	var conns []net.Conn
 	for range 2 {
@@ -89,16 +90,33 @@ func TestConnectionCap(t *testing.T) {
 		frameOne(t, br, "GET")
 		held, conns = append(held, br), append(conns, c)
 	}
-	if c, err := tls.DialWithDialer(&net.Dialer{Timeout: failsafe}, "tcp", r.run.Addr(), r.clientTLS()); err == nil {
-		r.track(c)
-		t.Error("a connection past the cap was taken")
+	for range 2 {
+		if c, err := tls.DialWithDialer(&net.Dialer{Timeout: failsafe}, "tcp", r.run.Addr(), r.clientTLS()); err == nil {
+			r.track(c)
+			t.Error("a connection past the cap was taken")
+		}
 	}
 	for i, c := range conns {
 		send(t, c, keptGet("/redfish/v1/", r.run.Addr()))
 		frameOne(t, held[i], "GET")
 	}
-	if tr := r.finish(); len(tr.Lines) != 4 {
+	tr, e := r.stop()
+	if len(tr.Lines) != 4 {
 		t.Errorf("%d lines, want the four served", len(tr.Lines))
+	}
+	// A line answered before the first was turned away may yet be written between the two.
+	lost := 0
+	for _, g := range tr.Gaps {
+		lost += g.Lost
+	}
+	if lost != 2 {
+		t.Errorf("gaps %+v, want the two connections turned away counted lost", tr.Gaps)
+	}
+	if e.code != 10 || e.err == nil || !strings.Contains(e.err.Error(), "past the cap") {
+		t.Errorf("the run ended %d (%v), want 10 for connections past the cap", e.code, e.err)
+	}
+	if got := strings.Count(log.String(), "past the cap"); got != 1 {
+		t.Errorf("the run's log %q says %d times that connections were turned away, want once", log.String(), got)
 	}
 }
 
