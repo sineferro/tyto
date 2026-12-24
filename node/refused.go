@@ -25,9 +25,9 @@ var (
 	// errEmulatedSimulated is a call on the simulated controller, which an emulated one has none of.
 	errEmulatedSimulated = operator.Conflict("bmc-emulated-simulated",
 		errors.New("node: the call is the simulated controller's, and the node's BMC is an emulated one"))
-	// errLost is a reset of an emulated controller that was lost, which runs nothing until its power comes again.
+	// errLost is a reset of an emulated controller that was lost or did not start, which runs nothing until its power comes again.
 	errLost = operator.Conflict("controller-lost",
-		errors.New("node: the emulated controller was lost, and only an AC cycle starts it again"))
+		errors.New("node: the emulated controller was lost or did not start, and only an AC cycle starts it again"))
 	// errHMCEmulated is a call on the simulated HMC of a node whose HMC alone is emulated.
 	errHMCEmulated = operator.Conflict("hmc-emulated-simulated",
 		errors.New("node: the call is the simulated controller's, and the node's HMC is an emulated one"))

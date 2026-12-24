@@ -329,8 +329,8 @@ firmware's console is never in the log: when it is not ready in time, at first o
 console's last text (64 KiB at most) is written to `console.log` in the controller's
 directory, and the log says where. Each start removes the file of the start before.
 
-A controller that is lost, its process ended or its monitor broken, stays so until an AC cycle, or AC lost and restored, starts
-it again. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
+A controller that is lost stays so until an AC cycle, or AC lost and restored, starts it again: its process ended, its monitor
+broke, it could not be started, or its storage could not be built again. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
 `controller-factory-default`, made by a scenario or the schedule too, are refused with 409 and the reason `controller-lost`. A
 lost BMC refuses each Redfish connection and answers no IPMI datagram. What a client asks of a lost HMC through a simulated BMC
 gets the BMC's own not-ready answer.

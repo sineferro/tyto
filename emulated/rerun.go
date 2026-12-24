@@ -79,7 +79,7 @@ func (c *Controller) rebuild(number uint64) {
 	}
 	if err := c.fresh(); err != nil {
 		c.logLine("the storage of the emulator could not be built again from the image")
-		c.tell(Word{Kind: Unbuilt, Run: number})
+		c.fail(Unbuilt, number)
 		return
 	}
 	if running {

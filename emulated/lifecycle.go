@@ -404,6 +404,14 @@ func (c *Controller) classify(r *run, err error) error {
 	return err
 }
 
+// fail tells that the start of the number came to nothing, which leaves the controller lost.
+func (c *Controller) fail(kind Kind, number uint64) {
+	c.mu.Lock()
+	c.gone = true
+	c.mu.Unlock()
+	c.tell(Word{Kind: kind, Run: number})
+}
+
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
 // that no two processes share the storage and every word of that run is queued before this one launches. powered says that
 // this is a start of the controller's power, not a start over or one of storage built again.
@@ -422,7 +430,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
 	case err != nil:
 		c.logLine("the boot environment could not be written")
-		c.tell(Word{Kind: Unstarted, Run: number})
+		c.fail(Unstarted, number)
 		return
 	}
 	if c.freshConsole() != nil {
@@ -430,11 +438,8 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	}
 	r, err := c.forwarded(true, number)
 	if errors.Is(err, ErrForward) {
-		c.mu.Lock()
-		c.gone = true
-		c.mu.Unlock()
 		c.logLine("the emulator could not set up the forward of the UDP service, on any port it was given")
-		c.tell(Word{Kind: Lost, Run: number})
+		c.fail(Lost, number)
 		return
 	}
 	if r == nil {

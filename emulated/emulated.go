@@ -148,7 +148,7 @@ type Controller struct {
 	packets *net.UDPAddr // nil for no UDP forward
 	words   []Word
 	closed  bool
-	gone    bool                       // the last run was lost, and no start or stop has been ordered since
+	gone    bool                       // the last run was lost or came to nothing, and no start or stop has been ordered since
 	streams map[int]context.CancelFunc // of the links' streams, by link
 	wake    chan struct{}              // an order is waiting
 	tellers chan struct{}              // a word is waiting
@@ -359,7 +359,7 @@ func (c *Controller) Stop() {
 // Reset is the operator's reset of the running emulator. It returns at once.
 func (c *Controller) Reset() { c.order(reset) }
 
-// Lost says whether the emulator was lost and has not been started since: a Reset or a Factory would then start nothing.
+// Lost says whether the emulator was lost, or failed to start, and has not been started since: a Reset or a Factory would then start nothing.
 func (c *Controller) Lost() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -833,7 +833,7 @@ The reasons a client can meet:
 | `arms-full` | 409 | The node holds all the refusals or stalls it can |
 | `no-phases` | 409 | No controller of the node, or not the one named, runs its updates in phases |
 | `surface-absent` | 409 | The controller has no such surface at the node's level |
-| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost: a reset, or a reset to factory, would start nothing, and an AC cycle starts it again |
+| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost, or did not start: a reset, or a reset to factory, would start nothing, and an AC cycle starts it again |
 | `controller-dark` | 409 | The part that holds the controller's own image is dark |
 | `schedule-full` | 409 | 256 schedule entries are pending |
 | `not-pending` | 409 | The schedule entry has fired, failed or been cancelled, or is firing |

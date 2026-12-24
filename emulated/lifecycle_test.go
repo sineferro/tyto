@@ -707,7 +707,7 @@ func TestLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.Start()
-			if w := r.word(); w.Kind != Unstarted {
+			if w := r.word(); w.Kind != Unstarted || !c.Lost() {
 				t.Fatalf("told %+v", w.Word)
 			}
 			if !contains(r.log.String(), "the boot environment could not be written\n") {

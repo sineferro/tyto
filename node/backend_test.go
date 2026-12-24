@@ -55,17 +55,26 @@ func TestEmulatedBMCBackendRefusesTheSimulatedController(t *testing.T) {
 			t.Errorf("%s: answered %v, not an emulated controller's refusal", name, err)
 		}
 	}
-	for f, v := range b.Fields() {
-		if f.Type.Kind() != reflect.Interface || own[f.Name] {
-			refused(f.Name, v)
-			continue
-		}
-		for m := range f.Type.Methods() {
-			var call reflect.Value
-			if !v.IsNil() {
-				call = v.Elem().MethodByName(m.Name)
+	var walk func(prefix string, part reflect.Value)
+	walk = func(prefix string, part reflect.Value) {
+		for f, v := range part.Fields() {
+			name := prefix + f.Name
+			switch {
+			case own[name]:
+			case f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct && !v.IsNil():
+				walk(name+".", v.Elem())
+			case f.Type.Kind() != reflect.Interface:
+				refused(name, v)
+			default:
+				for m := range f.Type.Methods() {
+					var call reflect.Value
+					if !v.IsNil() {
+						call = v.Elem().MethodByName(m.Name)
+					}
+					refused(name+"."+m.Name, call)
+				}
 			}
-			refused(f.Name+"."+m.Name, call)
 		}
 	}
+	walk("", b)
 }
