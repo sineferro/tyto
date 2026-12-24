@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: ControllerSet
 key: {image: {line: ALPHA, channel: STD, version: L1}}
 captures: [{machine: pair, levels: {near: L1, far: L1}}]

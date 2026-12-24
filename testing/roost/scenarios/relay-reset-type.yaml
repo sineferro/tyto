@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [relay, reset]
 roles: [system]

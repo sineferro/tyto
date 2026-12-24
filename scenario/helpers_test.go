@@ -232,7 +232,7 @@ func (n *scNode) advanced() []time.Duration {
 	return append([]time.Duration(nil), n.advances...)
 }
 
-const scHead = "apiVersion: tyto/v1\nkind: Scenario\n"
+const scHead = "apiVersion: roost/v1\nkind: Scenario\n"
 
 // scn reads a scenario of the header lines and the steps given.
 func scn(t *testing.T, head, steps string) *scenariofile.Scenario {

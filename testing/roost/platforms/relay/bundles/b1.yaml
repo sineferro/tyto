@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Bundle
 controllers: {bmc: L1, satellite: L1}
 components: {bios.fw: "1.0", bmc.image: RLY-ALPHA-STD-L1.img, accelerator.fw: "3.1", relay-controller.fw: "2.0", psu.fw: "1.0"}

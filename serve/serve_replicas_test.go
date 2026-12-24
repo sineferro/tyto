@@ -279,7 +279,7 @@ func TestServePlace(t *testing.T) {
 	t.Setenv("TYTO_TEST_FAMILY", "") // the helper adds no family to a line that names none
 	m := machines.CraftedNamed(t, "levels", append(nodetest.WithAccounts("levels"),
 		machines.Replace("machines/levels.yaml", "Model: LEVELS-BOARD}", "Model: LEVELS-BOARD, Slot: 8, Rack: R1}"),
-		machines.Write("platforms/levels/placement.yaml", "apiVersion: tyto/v1\nkind: Placement\nentries:\n"+
+		machines.Write("platforms/levels/placement.yaml", "apiVersion: roost/v1\nkind: Placement\nentries:\n"+
 			"  slot: {type: integer, min: 1, max: 27, at: ["+chassis+"#/Slot]}\n"+
 			"  rack: {type: string, min: 1, max: 8, at: ["+chassis+"#/Rack]}\n"))...)
 	at := []string{"--roost", m.Roost, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(), "--admin-addr",

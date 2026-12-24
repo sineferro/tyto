@@ -32,7 +32,7 @@ const emulationFile = "platforms/levels/emulation/bmc.yaml"
 // scenarioFile writes a scenario of the levels machine into the roost at dir.
 func scenarioFile(t *testing.T, dir, name, body string) {
 	t.Helper()
-	head := "apiVersion: tyto/v1\nkind: Scenario\nroles: [system]\nmachines:\n  levels: {start: {bundle: b1}}\n"
+	head := "apiVersion: roost/v1\nkind: Scenario\nroles: [system]\nmachines:\n  levels: {start: {bundle: b1}}\n"
 	testkit.Must(t, machines.Write("scenarios/"+name+".yaml", head+body)(dir))
 }
 

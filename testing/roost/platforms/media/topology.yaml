@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Topology
 controllers:
   bmc: {family: plain, exposed: [oob], levels: [L1, L2]}

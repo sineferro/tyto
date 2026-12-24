@@ -47,8 +47,9 @@ a status it does not answer is refused with the scenario's file and the step's o
 names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Each recipe of an emulation
 file that asks for what tyto cannot play, and each IPMI command of a scenario under a cipher suite that tyto does not
 serve, is refused with the file and the pointer, whether or not a node would emulate. Nothing outside the layout is
-read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all; a tree whose
-capture the checkout does not hold is listed, one line for its set, and the check goes on.
+read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all, and of every
+other sanitized capture its capture.json, for the sanitizer's stamp; a tree whose capture the checkout does not hold is
+listed, one line for its set, and the check goes on.
 --roost or TYTO_ROOST may name the roost in place of DIR.
 
 A roost that passes is named first on standard output, as "roost sha256:<hex>": the SHA-256 of its tracked content,

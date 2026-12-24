@@ -105,7 +105,7 @@ const standard = `  argv: ["{args}", "{auth}", "--url", "{url}", "--host={addr}"
 
 // prebuiltYAML is a tool file for the prebuilt tool at path, with run as its run section's body.
 func prebuiltYAML(path, sum, run string) string {
-	return "apiVersion: tyto/v1\nkind: Tool\nprebuilt:\n  path: " + path + "\n  sha256: " + sum + "\nrun:\n" + run +
+	return "apiVersion: roost/v1\nkind: Tool\nprebuilt:\n  path: " + path + "\n  sha256: " + sum + "\nrun:\n" + run +
 		"output: json\n"
 }
 

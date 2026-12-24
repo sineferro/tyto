@@ -1,7 +1,7 @@
 # Two relayed controllers behind one BMC, each with its own answer style, ETag, skew, system, manager, firmware entry and
 # memory collection; the near one opens at the host's boot complete and the far one always. With dark-far on, the far
 # controller answers nothing. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: pair
 platformId: pair

@@ -115,7 +115,7 @@ func TestEngineOperate(t *testing.T) {
 		}
 	})
 	t.Run("a step that fails on its status says the reason, and nothing of a body that gives none", func(t *testing.T) {
-		s, err := worldAt(t, machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+		s, err := worldAt(t, machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
 			"steps:\n  - operator: {act: machine-button, body: {computer: nosuch}}\n"))).r.Scenario("t")
 		if err != nil {
 			t.Fatal(err)

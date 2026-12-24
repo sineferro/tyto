@@ -1,6 +1,6 @@
 # A riser that sits badly trains the links of the cards it carries narrower than they can. A reseat of it with the host on
 # leaves what the platform states, and one with the host off seats it well.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [host, card, narrowcard]
 with: {riser: riser, computer: host, wide: 16, narrow: 1, hotWide: 16, hotNarrow: 1}

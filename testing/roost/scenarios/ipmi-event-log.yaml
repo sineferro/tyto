@@ -1,5 +1,5 @@
 # One event log: what is added over IPMI and what the machine's own model logs are on both surfaces, and either clears both.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [ipmi, event-log]
 roles: [manager]

@@ -365,7 +365,7 @@ func TestGuestAsk(t *testing.T) {
 }
 
 // toB2 is a second bundle of the host platform, at the controller's same level, for a move.
-var toB2 = machines.Write("platforms/host/bundles/b2.yaml", "apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: L1}\n")
+var toB2 = machines.Write("platforms/host/bundles/b2.yaml", "apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: L1}\n")
 
 // selfMove moves the node to bundle as its own levelling does, not through the operator's act.
 func selfMove(t *testing.T, n *Node, bundle string) {

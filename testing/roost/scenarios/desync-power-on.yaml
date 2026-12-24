@@ -1,5 +1,5 @@
 # A power-on the controller answers and drops: a poll sees no change, and the next attempt takes.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [desync, reset]
 roles: [system]

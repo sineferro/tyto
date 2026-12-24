@@ -1,6 +1,6 @@
 # The core: one BMC with a system, a chassis and a manager, sessions, the query and not-found answers, a failure,
 # and reset alone. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: plain

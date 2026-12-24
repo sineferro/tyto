@@ -161,7 +161,7 @@ func TestProbeCommand(t *testing.T) {
 func unplayed(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "unplayed.yaml")
-	if err := os.WriteFile(path, []byte("apiVersion: tyto/v1\nkind: Emulation\nrecipes:\n  - machine: {type: m}\n"+
+	if err := os.WriteFile(path, []byte("apiVersion: roost/v1\nkind: Emulation\nrecipes:\n  - machine: {type: m}\n"+
 		"    storage: [{as: flash, size: 1MiB}]\n    network: [{port: eth0, serves: true}]\n"+
 		"    i2c: [{bus: b, address: 0x51, kind: clock, chip: ds1338}]\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func unplayed(t *testing.T) string {
 func overBound(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "over.yaml")
-	text := "apiVersion: tyto/v1\nkind: Emulation\nrecipes:\n  - {machine: {type: a}, storage: [{as: flash, size: 32KiB}], " +
+	text := "apiVersion: roost/v1\nkind: Emulation\nrecipes:\n  - {machine: {type: a}, storage: [{as: flash, size: 32KiB}], " +
 		"network: [{port: eth0, serves: true}]}\n" + strings.Repeat("#", 1<<20)
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)

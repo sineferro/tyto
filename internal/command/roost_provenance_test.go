@@ -86,7 +86,7 @@ func TestRoostProvenance(t *testing.T) {
 		}
 		t.Run("an edit between runs moves the digest", func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "families", "a.yaml"),
-				[]byte("apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n"), 0o600); err != nil {
+				[]byte("apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			code, stdout, _ := checked([]string{path}, dir)

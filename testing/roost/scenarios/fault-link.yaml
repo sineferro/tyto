@@ -1,7 +1,7 @@
 # A link set narrower than it trains shows its width where the part shows its link, through a power cycle of the host;
 # a reseat with the host off trains it again at its width. A misseat caps the width set and never widens it, and a
 # width set while it stands shows capped.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [host, card]
 with: {part: card1, riser: riser, computer: host, width: 16}

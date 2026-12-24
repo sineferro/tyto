@@ -95,7 +95,7 @@ func CountedApart() []machines.Change {
 			when(thermal, `["!l2"]`)),
 		machines.Replace("platforms/counted/topology.yaml", "levels: [L1]", "levels: [L1, L2]"),
 		machines.Replace(l1, "captures:", "key: {image: {version: v1-00}}\ncaptures:"),
-		machines.Write("platforms/counted/bundles/b2.yaml", "apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: L2}\n"),
+		machines.Write("platforms/counted/bundles/b2.yaml", "apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: L2}\n"),
 		func(dir string) error {
 			was, err := os.ReadFile(filepath.Join(dir, l1))
 			if err != nil {

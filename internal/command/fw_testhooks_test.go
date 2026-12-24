@@ -92,7 +92,7 @@ func probesPlayed(t *testing.T, base []string) {
 		const recipe = "  - {levels: [%q], machine: {type: %s}, storage: [{as: flash, size: 32KiB}], " +
 			"network: [{port: eth0, serves: true}]}\n"
 		path := filepath.Join(t.TempDir(), "e.yaml")
-		text := "apiVersion: tyto/v1\nkind: Emulation\nrecipes:\n" + fmt.Sprintf(recipe, "1", "first") +
+		text := "apiVersion: roost/v1\nkind: Emulation\nrecipes:\n" + fmt.Sprintf(recipe, "1", "first") +
 			fmt.Sprintf(recipe, "2", "second")
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)

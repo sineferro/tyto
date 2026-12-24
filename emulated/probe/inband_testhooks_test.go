@@ -309,7 +309,7 @@ func TestInband(t *testing.T) {
 	})
 }
 
-const withSSIF = `apiVersion: tyto/v1
+const withSSIF = `apiVersion: roost/v1
 kind: Emulation
 recipes:
   - machine: {type: ast2600-evb}

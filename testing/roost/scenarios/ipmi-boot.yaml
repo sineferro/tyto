@@ -1,5 +1,5 @@
 # The boot flags of IPMI are the boot override of Redfish: set over either, shown by both, and spent by one boot.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [ipmi, reset, boot-override]
 roles: [system]

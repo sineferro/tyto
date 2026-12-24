@@ -21,7 +21,7 @@ const (
 // declared writes the states of the stage tree, each with a word of what it is.
 func declared(names ...string) machines.Change {
 	var b strings.Builder
-	b.WriteString("apiVersion: tyto/v1\nkind: States\nentries:\n")
+	b.WriteString("apiVersion: roost/v1\nkind: States\nentries:\n")
 	for _, n := range names {
 		fmt.Fprintf(&b, "  %s: {what: a state}\n", n)
 	}

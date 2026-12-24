@@ -1,5 +1,5 @@
 # The same program as probe, printing Name=value lines.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Tool
 build:
   src: probe

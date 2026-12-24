@@ -1,7 +1,7 @@
 # A machine whose update service takes a pushed image, at three levels: L1 and, with l2 on, L2 of one image line, and
 # with l3 on, L1 of another, which takes no update. Its system holds an event log of two entries, and its event service
 # takes subscriptions and serves a stream. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: levels
 platform: uplevels

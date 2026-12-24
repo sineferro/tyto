@@ -1,5 +1,5 @@
 # A session outlives a reset of a controller that saves its sessions as it exits cleanly, and not a loss of its AC.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [reset-keeps-sessions]
 roles: [system]

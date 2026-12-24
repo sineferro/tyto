@@ -43,7 +43,7 @@ func FuzzCheck(f *testing.F) {
 		if rest, ok := strings.CutPrefix(e, "client "); ok {
 			step = "  - client: {name: redfishtool, auth: basic, args: [x], expect: " + rest + "}\n"
 		}
-		s, err := scenariofile.Read([]byte("apiVersion: tyto/v1\nkind: Scenario\nsteps:\n" + step))
+		s, err := scenariofile.Read([]byte("apiVersion: roost/v1\nkind: Scenario\nsteps:\n" + step))
 		if err != nil {
 			f.Fatalf("the seed expect does not load: %v", err)
 		}

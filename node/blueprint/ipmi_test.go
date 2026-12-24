@@ -150,7 +150,7 @@ func FuzzIPMIConfig(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, keys string) {
 		table, err := profile.Families(fstest.MapFS{"fam.yaml": {Mode: 0o644,
-			Data: []byte("apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\ndefaults: {ipmi: " + keys + "}\n")}})
+			Data: []byte("apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\ndefaults: {ipmi: " + keys + "}\n")}})
 		if err != nil {
 			return
 		}
@@ -169,7 +169,7 @@ func TestServable(t *testing.T) {
 	t.Parallel()
 	of := func(keys string) profile.IPMI {
 		table, err := profile.Families(fstest.MapFS{"fam.yaml": {Mode: 0o644,
-			Data: []byte("apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\ndefaults: {ipmi: " + keys + "}\n")}})
+			Data: []byte("apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\ndefaults: {ipmi: " + keys + "}\n")}})
 		if err != nil {
 			t.Fatal(err)
 		}

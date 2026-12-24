@@ -1,5 +1,5 @@
 # A reading offset out of its range shows where the reading is shown, through a BMC's reset, until it is released.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [thermal]
 with: {signal: fan1.speed0, controller: bmc}

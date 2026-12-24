@@ -1,6 +1,6 @@
 # A frozen reading keeps the value it had where it is shown while the model moves on, through a BMC's reset, until it is
 # released.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [thermal]
 with: {signal: accel1.temp0, controller: bmc}

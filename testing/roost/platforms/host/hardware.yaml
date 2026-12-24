@@ -1,6 +1,6 @@
 # One computer whose host boots in seconds, and stops in seconds, as a journey on a virtual machine passes in real time. Every
 # value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-host
 computers:

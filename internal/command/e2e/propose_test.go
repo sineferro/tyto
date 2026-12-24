@@ -598,7 +598,7 @@ func TestPropose(t *testing.T) {
 		})
 		t.Run("a state the tree's declarations lack is added to them", func(t *testing.T) {
 			dir := untagged(t)
-			writeFile(t, dir, "platforms/scaf/states.yaml", "apiVersion: tyto/v1\nkind: States\nentries:\n  other: {what: x}\n")
+			writeFile(t, dir, "platforms/scaf/states.yaml", "apiVersion: roost/v1\nkind: States\nentries:\n  other: {what: x}\n")
 			fs := of(fragments(t, proposals(t, dir)), characterize.State)
 			i := slices.IndexFunc(fs, func(f fragment) bool { return f.File == "platforms/scaf/states.yaml" })
 			if i < 0 || fs[i].Mode != "at" || fs[i].At != "/entries/psu2-pulled" {
@@ -932,7 +932,7 @@ func TestPropose(t *testing.T) {
 		t.Run("a capture read as the baseline targets a new family on it, named for the capture", func(t *testing.T) {
 			fs := fragments(t, proposals(t, probed(t, machines.RackmountName)))
 			if len(fs) == 0 || fs[0].Mode != "create" || fs[0].File != "families/cap.yaml" ||
-				fs[0].YAML != "apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n" ||
+				fs[0].YAML != "apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\n" ||
 				fs[0].Then != "tyto capture tag --in captures/sanitized/cap --family cap" {
 				t.Fatalf("first proposal %+v, want a new family on the baseline, and the tag that reads the capture as it", fs)
 			}

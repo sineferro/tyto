@@ -1,6 +1,6 @@
 # Boot override, a boot order, the same order mirrored in an OEM resource, and a reset that allows fewer types than
 # DMTF lists. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: boot

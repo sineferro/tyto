@@ -20,7 +20,7 @@ files it names. Then it does what needs a simulator:
    pointer, as a start with `--emulate` and the scenario runner refuse it. The check needs no `--emulate` and starts no emulator.
 
 It reads nothing outside a roost's layout, and of `captures/` only the sanitized captures a set names: one at a time, all of
-them within one budget of bytes, twice the bound serve reads one capture within.
+them within one budget of bytes, twice the bound serve reads one capture within. Of the others it reads `capture.json` alone.
 
 ## How a start is admitted
 
@@ -63,6 +63,9 @@ as `the machine does not start at the state the capture shows`.
 A sanitized capture the checkout does not hold is no refusal: the check lists the set that names it on standard output,
 as `<file> names a capture this checkout does not hold`, checks the rest, and exits 0 if nothing else fails. Serve
 refuses it.
+
+Nor are captures that hold neither the marker nor the sanitizer's stamp. The check gives one line with their number and what to
+do about them.
 
 The reasons:
 

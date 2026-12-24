@@ -1,6 +1,6 @@
 # A signal of the machine held past a threshold is the reading of both surfaces, and the threshold of IPMI tells of it until
 # the signal is let go.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [ipmi, sensors]
 # raw is the byte that the factors of the sensor's record give for hot: 47 is 5 * 94 * 10^-1.

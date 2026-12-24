@@ -2,7 +2,7 @@
 # only where both let it be, and neither act undoes the other. A link that is down stays so through a move to another level and
 # a loss of AC, until the operator or the schedule has it up. Many are set at once with others, and a port the system does not
 # list leaves them all as they were.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [network-links]
 roles: [system]

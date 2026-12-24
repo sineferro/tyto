@@ -1,6 +1,6 @@
 # BIOS settings staged in a settings object and applied at the next POST, with the post code the BIOS reports and an
 # attribute of enumerated values. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: stage

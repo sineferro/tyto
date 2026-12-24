@@ -1,5 +1,5 @@
 # The power state is the machine's, and each surface shows what the other did to it.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [ipmi, reset]
 roles: [system]

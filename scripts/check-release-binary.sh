@@ -67,7 +67,7 @@ if [ "$(setting GOOS)/$(setting GOARCH)" = "$(go env GOHOSTOS)/$(go env GOHOSTAR
 	if ! said=$("$bin" record sanitize --metrics "$made/metrics" --metrics-out "$made/out" --emit-map "$made/map" 2>&1); then
 		echo "$bin made no marked output: $said"; exit 1
 	fi
-	if ! grep -qF -- "\"tool\":\"tyto sanitize roost/$code\"" "$made/map/UNSANITIZED"; then
-		echo "$bin marks its output $(cat "$made/map/UNSANITIZED"), want version roost/$code"; exit 1
+	if ! grep -qF -- "\"tool\":\"roost sanitize $code\"" "$made/map/UNSANITIZED"; then
+		echo "$bin marks its output $(cat "$made/map/UNSANITIZED"), want version $code"; exit 1
 	fi
 fi

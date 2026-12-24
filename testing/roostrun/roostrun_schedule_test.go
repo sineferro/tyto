@@ -11,7 +11,7 @@ import (
 )
 
 // scheduleHead is the start of a scenario the levels machine runs, the schedule and the steps of it after.
-const scheduleHead = "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\nmachines: {levels: {start: {bundle: b1}}}\n"
+const scheduleHead = "apiVersion: roost/v1\nkind: Scenario\nneeds: [reset]\nmachines: {levels: {start: {bundle: b1}}}\n"
 
 // failing is an entry the node takes and cannot carry out when it falls due: the feed is none of the machine's.
 const failing = "{after: %s, act: machine-ac-loss, body: {feed: no-such-feed}}"
@@ -62,7 +62,7 @@ func TestSchedule(t *testing.T) {
 			want(t, scenarioRun(t, scheduleHead+"schedule:\n  - "+fmt.Sprintf(failing, "0s")+"\n"), NotApplicable, "no steps")
 		})
 		t.Run("the machine's own parameters fill the bodies, over the scenario's", func(t *testing.T) {
-			body := "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\nwith: {feed: no-such-feed}\n" +
+			body := "apiVersion: roost/v1\nkind: Scenario\nneeds: [reset]\nwith: {feed: no-such-feed}\n" +
 				"machines: {levels: {start: {bundle: b1}, with: {feed: feed-a}}}\nschedule:\n" +
 				"  - {after: 0s, act: machine-ac-loss, body: {feed: \"{feed}\"}}\nsteps:\n" +
 				"  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [scheduleFailed]}}\n"

@@ -21,7 +21,7 @@ const (
 	slotPtr = "/Location/PartLocation/LocationOrdinalValue"
 	rackPtr = "/Location/Placement/Rack"
 	// trayPlaces is the placement of the levels machine as trayRig has it.
-	trayPlaces = "apiVersion: tyto/v1\nkind: Placement\nentries:\n" +
+	trayPlaces = "apiVersion: roost/v1\nkind: Placement\nentries:\n" +
 		"  rack: {type: string, min: 1, max: 16, at: [" + trayAt + "#" + rackPtr + "]}\n" +
 		"  slot: {type: integer, min: 1, max: 27, at: [" + trayAt + "#" + slotPtr + "]}\n"
 )

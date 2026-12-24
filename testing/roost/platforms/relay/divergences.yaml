@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Divergences
 entries:
   dv-1: {path: /redfish/v1/Systems/1, what: a stated difference, from: provisional}

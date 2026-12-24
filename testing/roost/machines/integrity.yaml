@@ -1,6 +1,6 @@
 # A machine whose controller reports the integrity of two parts: an accelerator it measures, whose root of trust holds
 # its device certificate, and a network card it does not. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: integrity

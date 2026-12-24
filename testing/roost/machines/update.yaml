@@ -1,5 +1,5 @@
 # A machine whose update service takes a pushed firmware image. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: update

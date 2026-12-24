@@ -1,6 +1,6 @@
 # Answer forms unlike plain's: weak ETags, headers in name order, a page of its own for a missing path, an error
 # object whose code is its message's id, and ids that are names, not numbers. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: forms

@@ -1,6 +1,6 @@
 # One computer with a processor, an accelerator board with a relay controller of its own, two supplies and a fan. The
 # accelerator and its board are flashed through the relayed controller, the rest through the BMC. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-relay
 computers:

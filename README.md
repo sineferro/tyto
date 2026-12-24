@@ -53,6 +53,7 @@ Testing a specific tool: [record a client][roost: record.md] to see what it asks
   codes](docs/reference/exit-codes.md), [the roost check](docs/reference/roost-check.md),
   [glossary](docs/reference/glossary.md).
 - The data, in roost: [the roost format][roost: roost.md] and its [capabilities][roost: capabilities.md].
+  A roost made for v0.5.1 or earlier works as it is: [what changed in its files][roost: old-roost.md].
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md), [how tyto is tested and built](docs/development.md).
 
 ## Build and test
@@ -88,3 +89,4 @@ Redfish is a trademark of DMTF. tyto is not affiliated with or endorsed by DMTF.
 [roost: record.md]: https://github.com/sineferro/roost/blob/main/docs/guides/record.md
 [roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
 [roost: security.md]: https://github.com/sineferro/roost/blob/main/docs/security.md
+[roost: old-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/old-roost.md

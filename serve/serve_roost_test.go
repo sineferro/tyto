@@ -34,7 +34,7 @@ func roostOf(t *testing.T, families map[string]string) string {
 }
 
 // forbidding is a family whose bad credentials are answered 403, where tyto's own answer 401.
-const forbidding = "apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n" +
+const forbidding = "apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\n" +
 	"defaults: {sessions: {unauthorized: {value: {status: 403}, from: manual}}}\n"
 
 // fifoRoost is a roost whose one family is a FIFO nobody writes.
@@ -117,10 +117,10 @@ func TestServeRoost(t *testing.T) {
 		}{
 			{filepath.Join(t.TempDir(), "HUNTER2"), 2, "--roost names no directory"},
 			{unmarked, 4, "--roost is refused: roost.yaml is missing"},
-			{roostOf(t, map[string]string{"plain.yaml": "apiVersion: tyto/v1\nkind: HUNTER2\n"}), 4,
+			{roostOf(t, map[string]string{"plain.yaml": "apiVersion: roost/v1\nkind: HUNTER2\n"}), 4,
 				"--roost is refused: profile: family plain.yaml is of another kind: line 2: /kind: not Family, which is " +
 					"read here"},
-			{roostOf(t, map[string]string{"plain.yaml": "apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n" +
+			{roostOf(t, map[string]string{"plain.yaml": "apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\n" +
 				"defaults: {sessions: {cap: null}}\n"}), 4,
 				"--roost is refused: profile: family plain.yaml is not a valid family: line 4: " +
 					"/defaults/sessions/cap/value: a session cap or timeout that is not over zero"},

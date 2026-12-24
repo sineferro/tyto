@@ -1036,7 +1036,7 @@ func truncate(b *bench, size int64) {
 	}
 }
 
-const givenFile = `apiVersion: tyto/v1
+const givenFile = `apiVersion: roost/v1
 kind: Emulation
 recipes:
   - machine: {type: other-bmc}
@@ -1052,7 +1052,7 @@ recipes:
 `
 
 // givenTreeParts has a part of each kind, and a held flash, that the probe cannot run without the platform tree.
-const givenTreeParts = `apiVersion: tyto/v1
+const givenTreeParts = `apiVersion: roost/v1
 kind: Emulation
 recipes:
   - machine: {type: other-bmc}

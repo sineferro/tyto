@@ -37,10 +37,10 @@ func TestManagerResetWithoutSystem(t *testing.T) {
 		machines.Remove(tree+"hardware.yaml"), machines.Remove(tree+"controllers/bmc/L1.yaml"),
 		machines.Remove(tree+"controllers/bmc/L2.yaml"), machines.Remove(tree+"bundles/b2.yaml"),
 		machines.Replace(tree+"topology.yaml", "levels: [L1, L2]", "levels: [L1]"),
-		machines.Write(tree+"hardware.yaml", "apiVersion: tyto/v1\nkind: Hardware\nsku: synth\npower:\n"+
+		machines.Write(tree+"hardware.yaml", "apiVersion: roost/v1\nkind: Hardware\nsku: synth\npower:\n"+
 			"  sources: {feed-a: {external: true}}\n  graph: {feed-a: []}\nwiring:\n  bmc: {}\n"),
 		machines.Write(tree+"controllers/bmc/L1.yaml",
-			"apiVersion: tyto/v1\nkind: ControllerSet\ncaptures: [{machine: media}]\n")))
+			"apiVersion: roost/v1\nkind: ControllerSet\ncaptures: [{machine: media}]\n")))
 	const graceful = `{"ResetType":"GracefulRestart"}`
 	for _, path := range []string{plain, other} {
 		if got := r.Fetch(t, "POST", path+action, graceful); got.Status/100 == 2 || r.n.Sim().Down() {

@@ -1,6 +1,6 @@
 # A machine at two levels of one image line, L1 and, with l2 on, L2: the image, system and chassis its family keys a
 # level by, at the places the family names for them. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: levels
 platform: levels

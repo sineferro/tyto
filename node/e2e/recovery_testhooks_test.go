@@ -24,7 +24,7 @@ func recoveryTree(second string) []machines.Change {
 		machines.Replace("platforms/update/bundles/b1.yaml", "controllers: {bmc: L1}\n",
 			"controllers: {bmc: L1}\ncomponents: {bios.fw: \"1.0\"}\n"),
 		machines.Write("platforms/update/bundles/b2.yaml",
-			"apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: L1}\ncomponents: {bios.fw: "+second+"}\n"),
+			"apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: L1}\ncomponents: {bios.fw: "+second+"}\n"),
 	}
 }
 

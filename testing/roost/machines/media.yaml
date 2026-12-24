@@ -1,5 +1,5 @@
 # Virtual media: two slots that take an image and give it back. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: media

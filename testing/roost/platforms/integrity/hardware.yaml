@@ -1,6 +1,6 @@
 # One computer with an accelerator and a network card, whose images the BMC flashes and an AC cycle realises. An
 # interrupted flash leaves the accelerator on its recovery image. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-integrity
 computers:

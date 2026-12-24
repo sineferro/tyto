@@ -1,6 +1,6 @@
 # A one-time override whose target the machine keeps once a boot took it: the target stays, the override is disabled, and a
 # write of Once alone arms that target again.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [reset, boot-override]
 roles: [system]

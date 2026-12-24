@@ -160,7 +160,7 @@ $ kill %1
 ```
 $ mkdir ~/lab/scenarios
 $ cat > ~/lab/scenarios/power-button.yaml <<'EOF'
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [system]
 steps:

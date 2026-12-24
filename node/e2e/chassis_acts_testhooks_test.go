@@ -30,7 +30,7 @@ func chassisOf(actions, state, next string) string {
 func shelfMachine(t *testing.T) *machines.M {
 	t.Helper()
 	const media, sets, managers = "machines/media.yaml", "platforms/media/controllers/bmc/", "  - path: /redfish/v1/Managers\n"
-	set := "apiVersion: tyto/v1\nkind: ControllerSet\ncaptures: [{machine: media}]\ncapabilities:\n  machine-acts:\n    acts:\n"
+	set := "apiVersion: roost/v1\nkind: ControllerSet\ncaptures: [{machine: media}]\ncapabilities:\n  machine-acts:\n    acts:\n"
 	for _, form := range []string{"\"On\", act: on", "ForceOff, act: off", "PowerCycle, act: dc-cycle"} {
 		set += "      - {path: " + chassisReset + ", pointer: /ResetType, value: " + form + ", computer: host}\n"
 	}

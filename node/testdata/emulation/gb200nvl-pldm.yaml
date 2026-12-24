@@ -1,7 +1,7 @@
 # The public gb200nvl OpenBMC image on the emulator's gb200nvl-bmc machine, with a PLDM firmware device behind it on I2C:
 # the image whole at the start of a 64 MiB flash, its web server on the one port. The emulator numbers this board's flashes
 # FMC CS0 0, FMC CS1 1, SPI1 2 and SPI2 3; only the first is used here.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Emulation
 recipes:
   - levels: ["20250702"]

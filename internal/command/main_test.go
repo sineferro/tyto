@@ -19,7 +19,7 @@ const wantUsage = "usage: tyto capture [flags], tyto capture sanitize|tag|verify
 const captureMalformed = "tyto capture: a flag or an argument is unknown or malformed: see tyto capture --help"
 
 func TestRun(t *testing.T) {
-	versions := version.String() + "\nroost " + version.Roost() + "\nformat tyto/v1\n"
+	versions := version.String() + "\nroost " + version.Roost() + "\nformat roost/v1\n"
 	t.Run("--version prints the build's version, its roost module's and the format's, exit 0", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		if code := Main([]string{"--version"}, &stdout, &stderr); code != 0 || stdout.String() != versions ||

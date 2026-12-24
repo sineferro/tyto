@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Bundle
 controllers: {bmc: L1}
 components: {accelerator.fw: "2.0", nic.fw: "1.0"}

@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Bundle
 controllers: {bmc: L3}
 components: {bmc.image: IMG-BETA-STD-L1.bin}

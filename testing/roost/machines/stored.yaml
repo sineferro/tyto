@@ -1,6 +1,6 @@
 # Settings stored as written: a whole resource, and a value at a pointer within another. IPMI serves its log, its clock and its
 # console. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: stored

@@ -13,7 +13,7 @@ import (
 
 // scheduled is a scenario of the levels machine that holds the schedule given, one entry to a line.
 func scheduled(entries ...string) string {
-	return "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\nwith: {feed: no-such-feed}\n" +
+	return "apiVersion: roost/v1\nkind: Scenario\nneeds: [reset]\nwith: {feed: no-such-feed}\n" +
 		"machines: {levels: {start: {bundle: b1}, with: {feed: other-feed}}}\nschedule:\n  - " + strings.Join(entries, "\n  - ") +
 		"\n" + steps
 }
@@ -32,10 +32,10 @@ func TestServeSchedule(t *testing.T) {
 		machines.Write("scenarios/role.yaml", strings.Replace(scheduled("{after: 1h, act: machine-button, body: "+
 			"{computer: \"{system}\"}}"), "needs: [reset]\n", "needs: [reset]\nroles: [system]\n", 1)),
 		machines.Write("scenarios/far.yaml", scheduled("{after: 721h, act: clock-scale, body: {scale: 2}}")),
-		machines.Write("scenarios/big.yaml", "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\n"+pastBound+
+		machines.Write("scenarios/big.yaml", "apiVersion: roost/v1\nkind: Scenario\nneeds: [reset]\n"+pastBound+
 			"machines: {levels: {start: {bundle: b1}}}\nschedule:\n"+
 			"  - {after: 1h, act: machine-button, body: {computer: \"{l}\", other: \"{l}\"}}\n"+steps),
-		machines.Write("scenarios/none.yaml", "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\n"+
+		machines.Write("scenarios/none.yaml", "apiVersion: roost/v1\nkind: Scenario\nneeds: [reset]\n"+
 			"machines: {levels: {start: {bundle: b1}}}\n"+steps))
 	t.Run("T-MODEL-442", func(t *testing.T) {
 		t.Run("the schedule is loaded before the node is announced, and falls due on the node clock", func(t *testing.T) {

@@ -32,10 +32,10 @@ func withTool(t *testing.T, name, script, expect string) (dir, marker string) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(body))
-	tool := "apiVersion: tyto/v1\nkind: Tool\nprebuilt:\n  path: " + exe + "\n  sha256: " + hex.EncodeToString(sum[:]) + "\n" +
+	tool := "apiVersion: roost/v1\nkind: Tool\nprebuilt:\n  path: " + exe + "\n  sha256: " + hex.EncodeToString(sum[:]) + "\n" +
 		toolRun
 	put(t, dir, "tools/"+name+".yaml", tool)
-	put(t, dir, "scenarios/"+name+".yaml", "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\nstart: {bundle: b1}\nsteps:\n"+
+	put(t, dir, "scenarios/"+name+".yaml", "apiVersion: roost/v1\nkind: Scenario\nneeds: [reset]\nstart: {bundle: b1}\nsteps:\n"+
 		"  - {client: {tool: "+name+", auth: basic, args: [get, "+"\"{root}\"], expect: "+expect+"}}\n")
 	return dir, marker
 }
@@ -136,7 +136,7 @@ func TestRoostTools(t *testing.T) {
 	})
 	t.Run("a tool file the roost holds that is not a valid tool fails the install, and nothing ran", func(t *testing.T) {
 		dir, marker := withTool(t, "mytool", "exit 0", "{exit: 0}")
-		put(t, dir, "tools/mytool.yaml", "apiVersion: tyto/v1\nkind: Tool\noutput: text\n")
+		put(t, dir, "tools/mytool.yaml", "apiVersion: roost/v1\nkind: Tool\noutput: text\n")
 		rs, err := ran(t, Options{Roost: dir, Scenarios: []string{"mytool"}})
 		if err != nil {
 			t.Fatal(err)
@@ -149,7 +149,7 @@ func TestRoostTools(t *testing.T) {
 	t.Run("a tool that fails to build is a failure, not a pend", func(t *testing.T) {
 		dir, _ := withTool(t, "mytool", "exit 0", "{exit: 0}")
 		put(t, dir, "tools/mytool.yaml",
-			"apiVersion: tyto/v1\nkind: Tool\nbuild:\n  steps: [[sh, -c, \"exit 1\"]]\n  exe: tool\n"+toolRun)
+			"apiVersion: roost/v1\nkind: Tool\nbuild:\n  steps: [[sh, -c, \"exit 1\"]]\n  exe: tool\n"+toolRun)
 		rs, err := ran(t, Options{Roost: dir, Scenarios: []string{"mytool"}})
 		if err != nil {
 			t.Fatal(err)
