@@ -968,9 +968,16 @@ plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each n
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
-one record per node, mode 0600: its address, the first Administrator to log in as, and the serials, UUIDs and MACs it
-serves. Every node draws its own IPv4 addresses from the same 508 reserved ones, so --count times the capture's
-addresses may not pass 508.
+one record per node, mode 0600: its number, its address, the first Administrator to log in as, the serials, UUIDs and
+MACs it serves, and what it shows at each place its platform declares. Every node draws its own IPv4 addresses from the
+same 508 reserved ones, so the last node's number times the capture's addresses may not pass 508.
+
+--node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
+node N of one run of them all has. Its addresses are the ones given, whatever its number.
+
+--place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
+place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is
+refused.
 
 Exit codes:
   0   stopped by a signal
@@ -998,6 +1005,8 @@ Flags:
       --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
       --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
       --no-sandbox[=true|false]   run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate
+      --node-number number        the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id (default 1)
+      --place name=value          the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured
       --platform string           the platform tree of --roost to model the capture on
       --replay string             the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
       --replay-writes string      what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")

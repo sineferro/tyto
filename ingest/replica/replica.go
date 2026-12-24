@@ -175,15 +175,16 @@ func bodies(s recorded.Store) [][]byte {
 	return out
 }
 
-// Draw is n views of s, view i serving the identity of node i of deployment in place of the capture's own: its identity
-// depends on the deployment and i alone, never on n. an error where they cannot be told apart.
-func Draw(s recorded.Store, deployment string, n int) ([]recorded.Store, error) {
-	rs, err := replicas(identities(s), deployment, n)
+// Draw is n views of s, each serving the identity of a node of deployment in place of the capture's own, from the node
+// numbered first on: a node's identity depends on the deployment and its number alone, never on first or n. An error where
+// the nodes up to the last cannot be told apart.
+func Draw(s recorded.Store, deployment string, first, n int) ([]recorded.Store, error) {
+	rs, err := replicas(identities(s), deployment, first+n-1)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]recorded.Store, len(rs))
-	for i, r := range rs {
+	out := make([]recorded.Store, n)
+	for i, r := range rs[first-1:] {
 		out[i] = served{s, r}
 	}
 	return out, nil

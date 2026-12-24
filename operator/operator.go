@@ -3,6 +3,7 @@
 package operator
 
 import (
+	"encoding/json"
 	"net"
 	"time"
 
@@ -38,9 +39,18 @@ type Validity struct {
 	SOLLost uint64 `json:"solCharactersLost,omitempty"`
 	// ScheduleFailed is how many scheduled acts the node refused or could not carry out, which a schedule that is clean
 	// has none of.
-	ScheduleFailed int          `json:"scheduleFailed,omitempty"`
-	Divergences    []Divergence `json:"divergences,omitempty"` // none listed until one occurs
-	Failures       []Failure    `json:"failures,omitempty"`    // none listed until one occurs
+	ScheduleFailed int `json:"scheduleFailed,omitempty"`
+	// Placement is what the node shows at each place its platform declares, which a node whose BMC is emulated has none of.
+	Placement   []Placed     `json:"placement,omitempty"`
+	Divergences []Divergence `json:"divergences,omitempty"` // none listed until one occurs
+	Failures    []Failure    `json:"failures,omitempty"`    // none listed until one occurs
+}
+
+// Placed is the value a node shows at a place its platform declares, by name.
+type Placed struct {
+	Name  string          `json:"name"`
+	Value json.RawMessage `json:"value"`
+	From  string          `json:"from"` // "start" for a value given as the node started, "capture" for the captured one
 }
 
 // Failure is one implementation failure: a panic recovered at a node's boundary, which the node's log names by the
@@ -213,12 +223,14 @@ type MachineValue struct {
 }
 
 // MachineChanges is what changed after an event, in order. Seq is the event to read on from. Whole is false where events
-// between were dropped or never were, and the state is to be read again.
+// between were dropped or never were, and the state is to be read again. Seed is the node's, as status reports it: one that
+// is not the seed read before tells of another run, of a node that draws its own.
 type MachineChanges struct {
 	Now     time.Time       `json:"now"`
 	Life    int             `json:"life"`
 	Seq     uint64          `json:"seq"`
 	Whole   bool            `json:"whole"`
+	Seed    string          `json:"seed,omitempty"`
 	Changes []MachineChange `json:"changes"`
 }
 

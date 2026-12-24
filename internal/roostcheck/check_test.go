@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
 )
@@ -47,6 +48,37 @@ func TestCheckRoost(t *testing.T) {
 				t.Errorf("CheckRoost = %v, want %q", err, want)
 			}
 		})
+	}
+}
+
+// The check holds each place that a tree declares to every capture of it, and names the one that a capture does not bear out.
+func TestCheckRoostPlacement(t *testing.T) {
+	t.Parallel()
+	const slot, active = "/redfish/v1/Chassis/Self#/Slot", "/redfish/v1/UpdateService/FirmwareInventory/Active#/Slot"
+	check := func(places string) error {
+		_, err := CheckRoost(machines.Crafted(t,
+			machines.Replace("machines/levels.yaml", "Model: LEVELS-BOARD}", "Model: LEVELS-BOARD, Slot: 8, Index: 7}"),
+			// At the first level alone.
+			machines.Replace("machines/levels.yaml", "Version: IMG-ALPHA-STD-L1.bin}", "Version: IMG-ALPHA-STD-L1.bin, Slot: 8}"),
+			machines.Write("platforms/levels/placement.yaml", "apiVersion: tyto/v1\nkind: Placement\nentries:\n"+places)))
+		return err
+	}
+	if err := check("  slot: {type: integer, min: 1, max: 27, at: [" + slot + "]}\n"); err != nil {
+		t.Errorf("CheckRoost = %v, want the placement taken", err)
+	}
+	for places, want := range map[string]string{
+		"  slot: {type: integer, min: 1, max: 27, at: [" + slot + ", " + active + "]}\n": "/entries/slot/at/1: " +
+			placement.ErrAbsent.Error(),
+		"  slot: {type: string, min: 1, max: 27, at: [" + slot + "]}\n": "/entries/slot/at/0: " + placement.ErrType.Error(),
+		"  slot: {type: integer, min: 1, max: 27, at: [" + slot + ", /redfish/v1/Chassis/Self#/Index]}\n": "/entries/slot/" +
+			"at/1: " + placement.ErrValue.Error(),
+		"  power: {type: string, min: 1, max: 27, at: [/redfish/v1/Systems/Self#/PowerState]}\n": "/entries/power/at/0: " +
+			placement.ErrBound.Error(),
+	} {
+		err := check(places)
+		if !refusedAs(err, admission.KindModel) || !strings.HasSuffix(err.Error(), ": placement.yaml: "+want) {
+			t.Errorf("CheckRoost = %v, want it to end in %q", err, want)
+		}
 	}
 }
 

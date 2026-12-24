@@ -700,7 +700,12 @@ func TestMachineReads(t *testing.T) {
 			t.Errorf("%s = %d %s, want 200 %s", path, w.Code, w.Body, want)
 		}
 	}
-	send(operator.Handler(secret, b), "GET", "/admin/v1/machine/changes", "")
+	seeded := b
+	seeded.Seed = "0a1b"
+	if w := send(operator.Handler(secret, seeded), "GET", "/admin/v1/machine/changes", ""); !strings.Contains(w.Body.String(),
+		`"whole":true,"seed":"0a1b","changes":[`) {
+		t.Errorf("the changes of a node with a seed are %s, want its seed among them", w.Body)
+	}
 	if !slices.Equal(asked, []uint64{7, 0}) {
 		t.Errorf("the changes were asked for after %v, want 7 and, with none given, 0", asked)
 	}

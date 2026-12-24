@@ -105,9 +105,16 @@ plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each n
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
-one record per node, mode 0600: its address, the first Administrator to log in as, and the serials, UUIDs and MACs it
-serves. Every node draws its own IPv4 addresses from the same 508 reserved ones, so --count times the capture's
-addresses may not pass 508.`
+one record per node, mode 0600: its number, its address, the first Administrator to log in as, the serials, UUIDs and
+MACs it serves, and what it shows at each place its platform declares. Every node draws its own IPv4 addresses from the
+same 508 reserved ones, so the last node's number times the capture's addresses may not pass 508.
+
+--node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
+node N of one run of them all has. Its addresses are the ones given, whatever its number.
+
+--place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
+place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is
+refused.`
 
 var serveExits = []exit.Row{
 	{Kind: exit.OK, Words: "stopped by a signal"},

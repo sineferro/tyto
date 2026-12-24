@@ -20,11 +20,13 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine/software"
@@ -51,6 +53,10 @@ var Flags = []config.Flag{
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
+	{Name: "node-number", Default: "1", Type: "number", Help: "the number in the deployment of the first node served, whose " +
+		"identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id"},
+	{Name: "place", Type: "name=value", Help: "the value every node shows at a place that the platform's placement names, as " +
+		"slot=12 or slot=12,index=11; one not given shows as captured"},
 	{Name: "test-ca", Default: "false", Type: "bool", Bare: "true", Help: "attest with a test CA whose root is drawn " +
 		"from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed " +
 		"under it; the operator API gives its root"},
@@ -184,7 +190,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 	}
 	if many.inventory != "" {
-		if err := writeInventory(many.inventory, nodes, firstAdministrator(cfg.Accounts)); err != nil {
+		if err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts)); err != nil {
 			closed(nodes)
 			return err
 		}
@@ -262,6 +268,7 @@ type replicaSettings struct {
 	drawn bool
 }
 
+// maxCount is the most nodes of a deployment, and so the last one's number.
 const maxCount, maxSeed = 64, 64
 
 // refusedNode is the exit a node that cannot start takes: a refusal as its kind's, a bind failure as a usage error. A program
@@ -269,7 +276,10 @@ const maxCount, maxSeed = 64, 64
 func refusedNode(err error, sandboxed bool) error {
 	switch {
 	case errors.Is(err, node.ErrIdentities):
-		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer")
+		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer, or from a lower " +
+			"--node-number")
+	case errors.Is(err, node.ErrPlaced):
+		return exit.Usagef("--place: a bmc that --emulate runs from its own firmware shows no place given")
 	case errors.Is(err, node.ErrListen):
 		return exit.Usagef("cannot listen on --addr, --admin-addr or --ipmi-addr")
 	case errors.Is(err, node.ErrPort):
@@ -297,6 +307,9 @@ func refusedNode(err error, sandboxed bool) error {
 		return emulatedRefused(controllerOf(err), err, sandboxed)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
+	}
+	if e, ok := errors.AsType[*placement.ValueError](err); ok {
+		return exit.Usagef("--place %s: %v", e.Name, e)
 	}
 	var ref *admission.Refusal
 	if errors.As(err, &ref) {
@@ -430,6 +443,16 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if d.From != "" && d.Val == "" {
 		return bad("--deployment-id is empty: name the deployment")
 	}
+	many.First, err = strconv.Atoi(eff["node-number"].Val)
+	if err != nil || many.First < 1 || many.First+many.Count-1 > maxCount {
+		return bad("--node-number is from 1 to 64, and so is the number of the last node of --count")
+	}
+	if many.First > 1 && d.From == "" {
+		return bad("--node-number is a node's in a deployment: name it with --deployment-id")
+	}
+	if cfg.Place, err = placesOf(eff["place"]); err != nil {
+		return cfg, many, err
+	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
 	if on, perr := strconv.ParseBool(eff["test-ca"].Val); perr != nil {
 		return bad("--test-ca is true or false")
@@ -443,6 +466,22 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	}
 	cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"])
 	return cfg, many, err
+}
+
+// placesOf are the values that --place gives, by the name of the place.
+func placesOf(v config.Value) (map[string]string, error) {
+	if v.From == "" {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for part := range strings.SplitSeq(v.Val, ",") {
+		name, value, named := strings.Cut(part, "=")
+		if _, twice := out[name]; !named || twice || !platform.IsName(name) {
+			return nil, exit.Usagef("--place is name=value, once for each place, as slot=12,index=11; no value holds a comma")
+		}
+		out[name] = value
+	}
+	return out, nil
 }
 
 // guestSettings adds to cfg the host and the emulated controllers that --vm, --host-program and --emulate give each of count

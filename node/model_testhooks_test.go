@@ -40,7 +40,7 @@ func TestModelRestart(t *testing.T) {
 	t.Run("T-MODEL-050", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 			lone := identified(t, m)
-			reps, err := replica.Draw(lone.Capture, "lab", 2)
+			reps, err := replica.Draw(lone.Capture, "lab", 1, 2)
 			if err != nil {
 				t.Fatal(err)
 			}

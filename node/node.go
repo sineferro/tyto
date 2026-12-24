@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/nodeclock"
@@ -46,11 +47,13 @@ type Config struct {
 	AdminToken  string
 	Seed        []byte // every draw of the node derives from it; empty draws one for the node, which status reports
 	Accounts    []controller.Account
-	Generated   bool           // Accounts is the one account serve generated for want of any given
-	TestCA      *testca.CA     // the test CA the node's attested parts sign with; nil serves their evidence as captured
-	Index       int            // the node's number among its replicas, from 1; 0 is a lone node's 1
-	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
-	view        *recorded.Tree // the capture under the node's own identity; nil serves it as captured
+	Generated   bool       // Accounts is the one account serve generated for want of any given
+	TestCA      *testca.CA // the test CA the node's attested parts sign with; nil serves their evidence as captured
+	Index       int        // the node's number in its deployment, from 1; 0 is a lone node's 1
+	Log         io.Writer  // where the node writes its crash markers; nil for nowhere
+	// Place are the values the node shows at the places its platform declares, by name; one not given shows as captured.
+	Place map[string]string
+	view  *recorded.Tree // the capture under the node's own identity; nil serves it as captured
 	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
 	blueprint func() (*blueprint.Blueprint, error)
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
@@ -91,6 +94,7 @@ var (
 	ErrListen = errors.New("node: cannot listen on an address")
 	ErrAddr   = errors.New("node: an address is empty")
 	ErrTestCA = errors.New("node: a test CA for a node that attests nothing")
+	ErrPlaced = errors.New("node: a place for a node whose BMC runs its own firmware")
 )
 
 // Node is one node, listening once New returns. Serve must be called to serve it and release its listeners.
@@ -141,6 +145,7 @@ type Node struct {
 	mu       sync.Mutex
 	res      *admission.Resolved
 	tree     *recorded.Tree
+	places   *placement.Placement // which tree shows
 	limits   https.Limits
 	validity operator.Validity
 	captures []operator.Captured // the roost's sanitized captures the node has served, in the order served
@@ -224,8 +229,12 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 			return nil, ErrConfig
 		}
 	}
+	own, tree, places, err := treesOf(r, cfg)
+	if err != nil {
+		return nil, err
+	}
 	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1),
-		tree: treeOf(r, cfg), ledger: update.NewLedger(), turn: newTurn()}
+		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn()}
 	n.bmc = &simBMC{n}
 	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
@@ -233,7 +242,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if r.Platform() != nil {
 		derive := cfg.blueprint
 		if derive == nil {
-			derive = func() (*blueprint.Blueprint, error) { return blueprint.Of(r, n.tree, writeClasses()) }
+			derive = func() (*blueprint.Blueprint, error) { return blueprint.Of(r, own, writeClasses()) }
 		}
 		bp, err := derive()
 		if err != nil {
@@ -310,12 +319,23 @@ func (n *Node) lifeSeed(number int) []byte {
 	return framing.Seed(n.cfg.Seed, "node", strconv.Itoa(n.index), strconv.Itoa(number))
 }
 
-// treeOf is the capture of r as cfg's node serves it: with the node's own identity where it has one.
-func treeOf(r *admission.Resolved, cfg Config) *recorded.Tree {
-	if cfg.view != nil {
-		return cfg.view
+// treesOf is the capture of r under the identity of cfg's node, which is the captured one unless the node has its own, and as
+// the node serves it: with the values given at the platform's places over that, which places are.
+func treesOf(r *admission.Resolved, cfg Config) (own, served *recorded.Tree, places *placement.Placement, err error) {
+	var declared platform.Placement
+	if pl := r.Platform(); pl != nil {
+		declared = pl.Placement
 	}
-	return recorded.New(r.Store())
+	if places, err = placement.New(declared, cfg.Place); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(cfg.Place) > 0 && cfg.Emulate != nil {
+		return nil, nil, nil, ErrPlaced
+	}
+	if own = cfg.view; own == nil {
+		own = recorded.New(r.Store())
+	}
+	return own, places.Under(own), places, nil
 }
 
 // faultSeed is the seed a node's fault draws take from the node's seed, its own for each node.

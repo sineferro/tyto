@@ -80,8 +80,11 @@ var errShutdown = errors.New("node: the node was shut down while it waited for t
 // Where stated, the active slots of the firmware the new bundle states hold the versions it states, as an operator's move
 // leaves them; a move the slots made finds them so already.
 func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
-	tree := treeOf(res, n.cfg)
-	bp, err := blueprint.Of(res, tree, writeClasses())
+	own, tree, places, err := treesOf(res, n.cfg)
+	if err != nil {
+		return err
+	}
+	bp, err := blueprint.Of(res, own, writeClasses())
 	if err != nil {
 		return err
 	}
@@ -110,7 +113,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 		defer n.opmu.Unlock()
 		return n.swap(old, l, mo, number, stated, func() {
 			v.Exposure = n.validity.Exposure
-			n.res, n.tree, n.limits, n.validity, n.captures = res, tree, made.Limits, v, caps
+			n.res, n.tree, n.places, n.limits, n.validity, n.captures = res, tree, places, made.Limits, v, caps
 		})
 	}()
 	if err != nil {

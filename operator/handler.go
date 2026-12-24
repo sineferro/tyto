@@ -116,6 +116,7 @@ func (bl *builder) machineReads() {
 		}) (*reply[MachineChanges], error) {
 			c := b.Changes(in.After)
 			c.Changes = some(c.Changes)
+			c.Seed = b.Seed
 			return &reply[MachineChanges]{c}, nil
 		})
 	}

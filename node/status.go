@@ -35,7 +35,7 @@ func (n *Node) Validity() operator.Validity {
 	}
 	n.mu.Unlock()
 	v.Unvalidated, v.Source = slices.Clone(v.Unvalidated), slices.Clone(v.Source)
-	v.Pins = n.pins.List()
+	v.Pins, v.Placement = n.pins.List(), n.Placement()
 	v.Dropped, v.IPMIDropped = n.logDropped()
 	v.SOLLost = n.solLost.Load()
 	v.ScheduleFailed = n.sched.failures()
@@ -66,6 +66,26 @@ func (n *Node) Validity() operator.Validity {
 		v.Unmodelled, v.Unlisted = n.unmodelled()
 	}
 	return operator.Present(v)
+}
+
+// Placement is what the node shows at each place its platform declares; none where the BMC's own firmware answers, which knows
+// of none.
+func (n *Node) Placement() []operator.Placed {
+	if n.cfg.Emulate != nil {
+		return nil
+	}
+	n.mu.Lock()
+	tree, places := n.tree, n.places
+	n.mu.Unlock()
+	var out []operator.Placed
+	for _, s := range places.Shown(tree) {
+		p := operator.Placed{Name: s.Name, Value: s.Value, From: "capture"}
+		if s.Given {
+			p.From = "start"
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // requests are the requests of every surface, in the order they came.

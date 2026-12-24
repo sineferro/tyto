@@ -25,6 +25,7 @@ import (
 // for.
 type Replicas struct {
 	Count      int
+	First      int // the number of the first in the deployment, from 1; 0 is 1
 	Deployment string
 	Deployed   bool // the deployment was named, if only as empty
 }
@@ -36,17 +37,18 @@ var (
 	ErrIdentities = errors.New("node: the capture's identities cannot be drawn apart for so many nodes")
 )
 
-// Bind binds reps.Count nodes of the start r and cfg, node i on the addresses nth gives, each serving its own identity when
+// Bind binds reps.Count nodes of the start r and cfg, the i-th on the addresses nth gives, each serving its own identity when
 // there are several or a deployment was named. A node that cannot be bound closes them all.
 func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]*Node, error) {
 	if !made(r) {
 		return nil, ErrConfig
 	}
+	first := max(reps.First, 1)
 	var captured *recorded.Tree // which the nodes serve under their own identities; nil for one that serves it as it is
 	var views []recorded.Store
 	if reps.Count > 1 || reps.Deployed {
 		var err error
-		if views, err = replica.Draw(r.Store(), reps.Deployment, reps.Count); err != nil {
+		if views, err = replica.Draw(r.Store(), reps.Deployment, first, reps.Count); err != nil {
 			return nil, ErrIdentities
 		}
 		captured = recorded.New(r.Store())
@@ -59,13 +61,13 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 	cfgs := make([]Config, reps.Count)
 	for i := range cfgs {
 		c := cfg
-		c.Index = i + 1
+		c.Index = first + i
 		var err error
-		if c.RedfishAddr, err = nth(cfg.RedfishAddr, c.Index); err == nil {
-			c.AdminAddr, err = nth(cfg.AdminAddr, c.Index)
+		if c.RedfishAddr, err = nth(cfg.RedfishAddr, i+1); err == nil {
+			c.AdminAddr, err = nth(cfg.AdminAddr, i+1)
 		}
 		if err == nil && wantsIPMI(r, cfg) {
-			c.IPMIAddr, err = nth(cfg.IPMIAddr, c.Index)
+			c.IPMIAddr, err = nth(cfg.IPMIAddr, i+1)
 		}
 		if err != nil {
 			return nil, err
@@ -108,7 +110,7 @@ func built(r *admission.Resolved, cfgs []Config, clk clock.Clock) ([]*Node, erro
 	return nodes, cmp.Or(errs...)
 }
 
-// nth is the address of node i, given node 1's: the port i-1 past it, any free one for port 0, or for a unix
+// nth is the address of the i-th node, given the first's: the port i-1 past it, any free one for port 0, or for a unix
 // socket the path with .i after it.
 func nth(addr string, i int) (string, error) {
 	if i == 1 {

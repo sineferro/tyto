@@ -358,8 +358,8 @@ var layers = []string{"machine", "machine/null", "machine/machinetest", "machine
 	"machine/backend", "controller", "controller/controllertest", "controller/pins", "controller/capability",
 	"controller/ipmitable", "controller/literal", "controller/update", "view/https", "view/ipmi", "operator", "node", "serve",
 	"compare", "internal/roostcheck", "node/nodetest", "scenario", "admission", "internal/jsonwalk",
-	"ingest/recorded", "ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/rmcp",
-	"internal/rfbody", "machine/software"}
+	"ingest/placement", "ingest/recorded", "ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars",
+	"internal/rmcp", "internal/rfbody", "machine/software"}
 
 // hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it
 // breaks none: only the package that runs one, and what composes a node, know it.

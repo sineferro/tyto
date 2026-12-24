@@ -10,6 +10,7 @@ import (
 	"iter"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -363,8 +364,22 @@ func TestReplicatedClasses(t *testing.T) {
 	replicated("unlisted")
 }
 
+// A GUID of 16 hex digits stays one, as a tool that parses it needs, and stays apart from node to node.
+func TestReplicaGUID(t *testing.T) {
+	const guid = "9c63c003004f1a2b"
+	guids := found{values: []identity.Original{{Class: identity.Serial, Value: guid}}}
+	seen := map[string]bool{guid: true}
+	for i, r := range drawnFor(t, guids, "deployment-a", 8) {
+		got := r.swaps[guid]
+		if _, err := strconv.ParseUint(got, 16, 64); err != nil || len(got) != len(guid) || seen[got] {
+			t.Errorf("node %d serves %q for the GUID %s, want another 16 hex digits of its own", i+1, got, guid)
+		}
+		seen[got] = true
+	}
+}
+
 func TestDraw(t *testing.T) {
-	views, err := Draw(everywhere{}, "deployment-d", 3)
+	views, err := Draw(everywhere{}, "deployment-d", 1, 3)
 	if err != nil || len(views) != 3 {
 		t.Fatalf("Draw = %d views, %v; want 3", len(views), err)
 	}

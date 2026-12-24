@@ -128,7 +128,7 @@ func TestReplicaStartsAsItsBodies(t *testing.T) {
 	captured := recorded.New(res.Store())
 	bp, err := Of(res, captured, nil)
 	testkit.Must(t, err)
-	views, err := replica.Draw(res.Store(), "lab", 2)
+	views, err := replica.Draw(res.Store(), "lab", 1, 2)
 	testkit.Must(t, err)
 	for i, view := range views {
 		tree := captured.Under(view)

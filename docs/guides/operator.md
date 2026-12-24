@@ -348,13 +348,14 @@ To follow it, read `machine` once, then ask for the changes after its `seq`, and
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. The keys and their values are the machine's own and may change with
 a release of tyto. Read `machine` again where `whole` is false, as the node no longer has every change since then, and where
 `life` is not the one you read it in: events are numbered within a life, which a move to another level or a restart after a
-crash ends.
+crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts its lives and its
+events from the start. A node given a `--seed` has the same one in every run, so leave the flag out where you need to tell.
 
 ### Give a signal a value from outside
 

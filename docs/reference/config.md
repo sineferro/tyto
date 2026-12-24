@@ -221,6 +221,8 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own |
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
 | `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |
+| `node-number` | flag, file | `1` | the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id |
+| `place` | flag, file |  | the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured |
 | `test-ca` | flag, file | `false` | attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root |
 | `inventory` | flag, file |  | the file to write each node's record to |
 | `replay-writes` | flag, file | `refuse` | what a write does: refuse, as the family refuses it, or pin, stored as an operator pin |

@@ -12,10 +12,12 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 func TestNodeAddresses(t *testing.T) {
@@ -100,5 +102,27 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	}
 	if far.down || !near.down {
 		t.Errorf("down: near %v, far %v; want near alone", near.down, far.down)
+	}
+}
+
+// A node bound alone under its number is that node to all that tells nodes apart, on the addresses it was given.
+func TestFirstReplica(t *testing.T) {
+	cfg := identified(t, machines.Named(t, "counted"))
+	cfg.Seed = []byte("seed")
+	bound := func(first, count int) *Node {
+		t.Helper()
+		nodes, err := cfg.Bind(t, Replicas{Count: count, First: first, Deployment: "lab", Deployed: true}, clock.NewDriven(epoch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			nodetest.Serving(t, n)
+		}
+		return nodes[count-1]
+	}
+	alone, among := bound(3, 1), bound(1, 3)
+	if alone.index != 3 || among.index != 3 || alone.att.Node != 3 || !slices.Equal(alone.lifeSeed(1), among.lifeSeed(1)) {
+		t.Errorf("the third node alone is numbered %d and attests as %d; want 3, and the draws that it has among three",
+			alone.index, alone.att.Node)
 	}
 }

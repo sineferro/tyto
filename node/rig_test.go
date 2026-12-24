@@ -24,6 +24,7 @@ import (
 type rig struct {
 	nodetest.Rig
 	view        recorded.Store
+	Place       map[string]string
 	Host        *HostVM
 	HostProgram string
 	Emulate     *EmulatedBMC
@@ -35,7 +36,7 @@ func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
-		EmulateHMC: c.EmulateHMC}
+		EmulateHMC: c.EmulateHMC, Place: c.Place}
 	if c.view != nil {
 		cfg.view = recorded.New(c.view)
 	}

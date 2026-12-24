@@ -26,6 +26,8 @@ type record struct {
 	Password string   `json:"password,omitempty"`
 	Systems  []system `json:"systems"`
 	MACs     []nic    `json:"macs"`
+	// Places is what the node shows at each place its platform declares, by name; none where it declares none.
+	Places map[string]json.RawMessage `json:"places,omitempty"`
 }
 
 type system struct {
@@ -41,7 +43,7 @@ type nic struct {
 	MAC  string `json:"mac"`
 }
 
-// inventory is the record of node n, the index-th.
+// inventory is the record of node n, by its number in the deployment.
 func inventory(n *node.Node, index int, a controller.Account) record {
 	r := record{Node: index, Redfish: n.RedfishAddr().String(), User: a.UserName, Password: a.Password,
 		Systems: []system{}, MACs: []nic{}}
@@ -70,6 +72,12 @@ func inventory(n *node.Node, index int, a controller.Account) record {
 			r.MACs = append(r.MACs, nic{Role: role, Path: res.Path, MAC: f["/MACAddress"].Text})
 		}
 	}
+	for _, p := range n.Placement() {
+		if r.Places == nil {
+			r.Places = map[string]json.RawMessage{}
+		}
+		r.Places[p.Name] = p.Value
+	}
 	return r
 }
 
@@ -86,14 +94,14 @@ func firstAdministrator(as []controller.Account) controller.Account {
 	return as[0]
 }
 
-// writeInventory writes each node's record, in node order, to path, readable by its owner alone: written whole to a
-// file beside it, then renamed over it. A path that is there and is not a regular file of one link is refused, so the
-// records go nowhere but the file named.
-func writeInventory(path string, nodes []*node.Node, a controller.Account) error {
+// writeInventory writes each node's record, in node order from the number first, to path, readable by its owner alone:
+// written whole to a file beside it, then renamed over it. A path that is there and is not a regular file of one link is
+// refused, so the records go nowhere but the file named.
+func writeInventory(path string, nodes []*node.Node, first int, a controller.Account) error {
 	refused := exit.Usagef("--inventory names no regular file it can write")
 	records := make([]record, len(nodes))
 	for i, n := range nodes {
-		records[i] = inventory(n, i+1, a)
+		records[i] = inventory(n, first+i, a)
 	}
 	b, err := json.MarshalIndent(records, "", "  ") //nolint:gosec // the record is for logging in: its file is 0600
 	if err != nil {

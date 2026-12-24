@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,6 +44,11 @@ func TestServeCount(t *testing.T) {
 	refusedWithCode(t, load, 2, "--inventory", append(local, "--inventory", "")...)
 	refusedWithCode(t, load, 2, "--deployment-id", append(local, "--deployment-id", "")...)
 	refusedWithCode(t, load, 2, "--inventory", append(local, "--inventory", filepath.Join(t.TempDir(), "no", "dir"))...)
+	refusedWithCode(t, load, 2, "--deployment-id", append(local, "--node-number", "2")...)
+	for _, c := range [][2]string{{"0", "1"}, {"65", "1"}, {"64", "2"}, {"two", "1"}} {
+		refusedWithCode(t, load, 2, "--node-number", append(local, "--deployment-id", "lab", "--node-number", c[0],
+			"--count", c[1])...)
+	}
 
 	t.Run("each node listens on its own addresses and only the unnamed deployment is warned of", func(t *testing.T) {
 		for _, named := range []bool{false, true} {
@@ -233,6 +240,74 @@ func TestServeDeployment(t *testing.T) {
 			t.Errorf("serials %q, %q and %q; want lab-a's twice and lab-b's apart, none the capture's own", a, again, b)
 		}
 	})
+}
+
+// A node started alone under its number is the one that a run of the whole deployment serves there, and none beside it.
+func TestServeNodeNumber(t *testing.T) {
+	m := machines.Named(t, "plain")
+	dump := m.Capture(t, fixtures.CrawlDir, m.Tree(t))
+	t.Setenv("TYTO_TEST_FAMILY", m.Machine.Family)
+	served := func(n int, args ...string) (serials []string, nodes []record) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "nodes.json")
+		rf, _, _ := launchedNodes(t, dump, n, append(args, "--replay", "x", "--roost", m.Roost, "--deployment-id", "rack",
+			"--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--accounts", accountsFile(t, replayAccount),
+			"--count", strconv.Itoa(n), "--inventory", path)...)
+		for _, addr := range rf {
+			_, body := getWith(t, addr, m.System(), loginAt(t, addr, replayAccount))
+			serials = append(serials, leaves(t, []byte(body))["/SerialNumber"])
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(b, &nodes) != nil {
+			t.Fatalf("the inventory cannot be read: %v", err)
+		}
+		return serials, nodes
+	}
+	all, _ := served(3)
+	alone, _ := served(1, "--node-number", "3")
+	last, listed := served(2, "--node-number", "2")
+	if all[0] == all[2] || !slices.Equal(alone, all[2:]) || !slices.Equal(last, all[1:]) {
+		t.Errorf("three nodes have the serials %q, the third alone %q, and the last two %q", all, alone, last)
+	}
+	if len(listed) != 2 || listed[0].Node != 2 || listed[1].Node != 3 {
+		t.Errorf("the inventory of the last two is %+v, want nodes 2 and 3", listed)
+	}
+}
+
+func TestServePlace(t *testing.T) {
+	const chassis = "/redfish/v1/Chassis/Self"
+	t.Setenv("TYTO_TEST_FAMILY", "") // the helper adds no family to a line that names none
+	m := machines.CraftedNamed(t, "levels", append(nodetest.WithAccounts("levels"),
+		machines.Replace("machines/levels.yaml", "Model: LEVELS-BOARD}", "Model: LEVELS-BOARD, Slot: 8, Rack: R1}"),
+		machines.Write("platforms/levels/placement.yaml", "apiVersion: tyto/v1\nkind: Placement\nentries:\n"+
+			"  slot: {type: integer, min: 1, max: 27, at: ["+chassis+"#/Slot]}\n"+
+			"  rack: {type: string, min: 1, max: 8, at: ["+chassis+"#/Rack]}\n"))...)
+	at := []string{"--roost", m.Roost, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(), "--admin-addr",
+		testkit.Loopback(), "--accounts", accountsFile(t, replayAccount)}
+	path := filepath.Join(t.TempDir(), "nodes.json")
+	rf, _, _ := launchedNodes(t, "", 1, append(at, "--place", "slot=12", "--inventory", path)...)
+	_, body := getWith(t, rf[0], chassis, loginAt(t, rf[0], replayAccount))
+	var shown struct {
+		Slot int
+		Rack string
+	}
+	if err := json.Unmarshal([]byte(body), &shown); err != nil || shown.Slot != 12 || shown.Rack != "R1" {
+		t.Errorf("the chassis shows %+v (%v), want the slot 12 given and the captured rack R1", shown, err)
+	}
+	var nodes []record
+	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &nodes) != nil || len(nodes) != 1 ||
+		string(nodes[0].Places["slot"]) != "12" || string(nodes[0].Places["rack"]) != `"R1"` {
+		t.Errorf("the inventory is %s (%v), want slot 12 of rack R1", b, err)
+	}
+	for place, want := range map[string]string{
+		"row=1":          "--place row: the node's platform declares no such place",
+		"slot=28":        "--place slot: the place takes an integer from 1 to 27",
+		"rack=R12345678": "--place rack: the place takes 1 to 8 characters of printable ASCII, none of them a comma",
+		"rack=R1,b":      "--place is name=value, once for each place, as slot=12,index=11; no value holds a comma",
+		"slot":           "--place is name=value", "slot=1,slot=2": "--place is name=value", "": "--place is name=value",
+	} {
+		refusedWithCode(t, "", 2, want, append(at, "--place", place)...)
+	}
 }
 
 // unwritable is a standard output that takes no write.

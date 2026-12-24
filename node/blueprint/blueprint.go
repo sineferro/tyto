@@ -25,6 +25,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
 )
@@ -84,6 +85,14 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 	}
 	identify := pl.Sets[string(answerer.BMC)].IPMI
 	d.Binding.Rows = slices.DeleteFunc(d.Binding.Rows, func(r generate.Row) bool { return identifies(identify, t, r) })
+	partial := slices.ContainsFunc(r.Relays(), func(x admission.Relay) bool { return !x.Answered })
+	if err := placement.Prove(pl.Placement, t, partial, func(path, pointer string) bool {
+		return slices.ContainsFunc(d.Binding.Rows, func(r generate.Row) bool {
+			return t.Kept(r.Path) == path && r.Pointer == pointer
+		})
+	}); err != nil {
+		return nil, modelRefused(stepPlaces, err)
+	}
 	computer := pl.Hardware.Wiring[string(answerer.BMC)].Power
 	bp := &Blueprint{pl: pl, bundle: r.Bundle(), derived: d, Computer: computer, systems: d.Systems, classes: classes,
 		taken:   r.Taken(),

@@ -36,6 +36,9 @@ machine's physical acts.
 
 **Pin.** A value the operator fixes on a node, which the node then serves whatever the machine does.
 
+**Placement.** Where a machine stands, as its slot in a rack, which a tool reads from places of its bodies that the platform
+tree names. `tyto serve --place` gives it.
+
 **Proposal.** The YAML `tyto roost gaps --propose` prints to close a gap, with the file and pointer it belongs at. It is
 printed, never written.
 

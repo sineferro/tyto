@@ -585,8 +585,25 @@ stored  surface  update  uplevels
 
 To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr`, `--admin-addr` and
 `--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
-a JSON record for each node, at mode 0600: its addresses, first Administrator and password, and the serials, UUIDs and
-MACs it serves.
+a JSON record for each node, at mode 0600: its number, addresses, first Administrator and password, the serials, UUIDs
+and MACs it serves, and its places.
+
+To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
+identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
+
+Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
+what the machine shows of it, and `--place` gives it:
+
+```
+tyto serve --roost my-roost --platform my-tray --deployment-id rack-a --node-number 5 --place slot=12,index=4 ...
+```
+
+Every resource the place points at then shows the value. A text over IPMI, as a FRU field, shows it too where its source is
+one of the place's pointers and the place is a string; a FRU field is empty for a string it cannot hold, as one of a single
+character. The value is the start's: a move to another level, a crash and a restore of a snapshot taken elsewhere leave it as
+given, and no snapshot holds it. A place not given shows as captured. A name the platform lacks, a value out of the
+place's range and a string with a comma in it are refused with exit 2, and so is any place on a node whose BMC runs its own
+firmware. With `--count` above 1, every node shows the same places.
 
 `--test-ca` has a node whose tree attests parts re-sign them under a test certificate authority, whose root is drawn
 from `--deployment-id`, so that every node of a deployment shares it. A client that trusts the root, which the operator
@@ -614,6 +631,7 @@ The answer is one object, `runValidity`. Its members:
 | `warnings` | what the import noted, in fixed words, such as `importer: the bodies give no platform key` |
 | `unknown` | answers no fingerprint of the family names, served as the BMC's |
 | `exposure` | true when the operator listener is on an address the tool under test could reach |
+| `placement` | each place the platform declares: its name, the value the node shows and `from`, `start` for one given with `--place` and `capture` for one left as captured |
 | `uncalibrated` | the capacity values (session cap, connection cap, socket guard) no capture calibrated |
 | `fixtures` | the capture each controller's set came from: its level, when it was taken and its age on the node clock |
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
@@ -688,3 +706,4 @@ internal. [exit-codes.md](../reference/exit-codes.md) lists them all.
 [roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
+[roost: roost.md#placementyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#placementyaml

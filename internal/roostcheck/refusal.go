@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/node"
@@ -87,7 +88,7 @@ func describe(ref *admission.Refusal, where string) string {
 	}
 	why := cmp.Or(said[*importer.Refusal](ref), said[*admission.UsersError](ref), said[*blueprint.FirmwareError](ref),
 		said[*blueprint.ReadingError](ref), said[*blueprint.DeviceError](ref), said[*blueprint.ParameterError](ref),
-		said[*blueprint.CommandError](ref), rowWords(ref), wordsOf(ref, reasons))
+		said[*blueprint.CommandError](ref), said[*placement.PointerError](ref), rowWords(ref), wordsOf(ref, reasons))
 	if m, ok := errors.AsType[*blueprint.ModelError](ref); ok && why == "" {
 		why = m.Step
 	}

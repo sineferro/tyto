@@ -26,6 +26,7 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[Unvalidated]():                "Unvalidated",
 	reflect.TypeFor[pins.Pin]():                   "Pin",
 	reflect.TypeFor[Sourced]():                    "Sourced",
+	reflect.TypeFor[Placed]():                     "Placed",
 	reflect.TypeFor[Uncalibrated]():               "Uncalibrated",
 	reflect.TypeFor[Fixture]():                    "Fixture",
 	reflect.TypeFor[Captured]():                   "Captured",

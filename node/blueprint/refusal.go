@@ -26,6 +26,7 @@ func (e *ModelError) Unwrap() error { return e.Err }
 const (
 	stepSets         = "the tree holds no set of the BMC, or of a relay that answered"
 	stepDerive       = "the tree's rows and hosts derive no start from the capture"
+	stepPlaces       = "the capture does not bear out the tree's placement"
 	stepStart        = "the machine does not start at the state the capture shows"
 	stepMachine      = "the hardware is not one the machine can run"
 	stepBelief       = "a set's desync rules are not ones its controller can run"
