@@ -51,3 +51,12 @@ func TestCutOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestCutVersion(t *testing.T) {
+	var errs bytes.Buffer
+	if code := Main([]string{"--version"}, fullDisk{}, &errs); code != int(exit.Internal) ||
+		errs.String() != "tyto: internal error\n" {
+		t.Errorf("--version with standard output full: exit %d, stderr %q; want %d and an internal error alone", code,
+			errs.String(), exit.Internal)
+	}
+}

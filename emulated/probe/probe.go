@@ -32,7 +32,8 @@ const (
 	consoleCap  = 4 << 20
 	maxFlash    = 4 << 30
 	boundFactor = 2
-	maxReady    = 30 * time.Minute
+	// MaxWithin is the longest Config.Within.
+	MaxWithin = 30 * time.Minute
 	// loaderQuiet is how long a console at the loader's stage is silent before the report tells it: a loader writes as it
 	// counts down, loads and hands over, so a minute of nothing is more than a slow loader takes.
 	loaderQuiet = time.Minute
@@ -194,8 +195,8 @@ func follow(ctx context.Context, cfg Config, c *emulated.Controller, s *sink, p 
 
 // recipe is what the run uses, held to the rules an emulation file is.
 func recipe(cfg Config) (*platform.Recipe, error) {
-	if cfg.Within <= 0 || cfg.Within > maxReady {
-		return nil, fmt.Errorf("%w: a bound that is not above 0 and within %v", emulated.ErrSettings, maxReady)
+	if cfg.Within <= 0 || cfg.Within > MaxWithin {
+		return nil, fmt.Errorf("%w: a bound that is not above 0 and within %v", emulated.ErrSettings, MaxWithin)
 	}
 	st, err := os.Stat(cfg.Image)
 	if err != nil || !st.Mode().IsRegular() {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"io"
 	"net/url"
 	"os"
 	"os/signal"
@@ -44,10 +43,7 @@ var Flags = []config.Flag{
 }
 
 // Env is what the commands take from their process.
-type Env struct {
-	Stdin          io.Reader
-	Stdout, Stderr io.Writer
-}
+type Env = config.Env
 
 // Main is tyto record, given the flags set, by name. Its error carries the run's exit code (exit.Code).
 func Main(ctx context.Context, env Env, set map[string]string) error { return execute(ctx, env, set) }
@@ -93,8 +89,6 @@ func signals(parent context.Context) (ctx context.Context, second, third <-chan 
 	}
 }
 
-var errSettings = exit.Usagef("a setting or the settings file is not as required: see tyto record --help")
-
 // configure reads the flags into a proxy, making nothing: every refusal comes before the output exists. Its
 // messages never repeat a value, which may be a secret.
 func configure(set map[string]string) (*Proxy, error) {
@@ -103,16 +97,22 @@ func configure(set map[string]string) (*Proxy, error) {
 		return nil, exit.Usagef("%v", config.ErrFile)
 	}
 	if err != nil {
-		return nil, errSettings
+		return nil, err
 	}
 	str := func(name string) string { return eff[name].Val }
 	p := &Proxy{Listen: str("listen"), Label: str("label"), Clock: clock.Real(), Mode: ModeLocal,
 		Intent: Intent(str("intent"))}
+	if eff["intent"].From == "" {
+		return nil, exit.Usagef("--intent is required: read-only or write")
+	}
 	if p.Intent != IntentReadOnly && p.Intent != IntentWrite {
 		return nil, exit.Usagef("--intent is read-only or write")
 	}
 	if !loopback(p.Listen) {
 		return nil, exit.Usagef("--listen is a loopback address with its port")
+	}
+	if eff["upstream"].From == "" {
+		return nil, exit.Usagef("--upstream is required: https://host[:port]")
 	}
 	if p.Upstream, err = url.Parse(str("upstream")); err != nil || p.Upstream.Scheme != "https" ||
 		p.Upstream.Hostname() == "" || p.Upstream.User != nil || p.Upstream.Path != "" || p.Upstream.RawQuery != "" ||
@@ -130,22 +130,25 @@ func configure(set map[string]string) (*Proxy, error) {
 		return nil, exit.Usagef("--debug is a boolean")
 	}
 	if p.InsecureUpstream && eff["ca"].From != "" {
-		return nil, exit.Usagef("--ca and --insecure-upstream are not taken together")
+		return nil, exit.Usagef("the ca key of --config and --insecure-upstream are not taken together")
 	}
 	if name := eff["path-rules"]; name.From != "" {
 		if p.PathRules, err = pathRules(name.Val); err != nil {
-			return nil, exit.Usagef("--path-rules names no file that holds a list of patterns")
+			return nil, exit.Usagef("the path-rules key of --config names no file that holds a list of patterns")
 		}
 		if _, err := NewTemplater(p.PathRules); err != nil {
-			return nil, exit.Usagef("--path-rules holds a pattern that does not compile")
+			return nil, exit.Usagef("the path-rules key of --config holds a pattern that does not compile")
 		}
 	}
 	if name := eff["ca"]; name.From != "" {
 		data, err := atrest.ReadFile(name.Val, maxFile)
 		p.RootCAs = x509.NewCertPool()
 		if err != nil || !p.RootCAs.AppendCertsFromPEM(data) {
-			return nil, exit.Usagef("--ca names no file of certificates")
+			return nil, exit.Usagef("the ca key of --config names no file of certificates")
 		}
+	}
+	if p.Label == "" {
+		return nil, exit.Usagef("--label is required")
 	}
 	if p.Out, err = atrest.Open("", str("out"), p.Label, p.Clock.Now()); err != nil {
 		return nil, err

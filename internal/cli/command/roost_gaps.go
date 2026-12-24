@@ -151,9 +151,9 @@ func noCaptures(all []author.Gaps) string {
 	return "the roost holds no captures to compare"
 }
 
-func gapsCommand(environ []string) *cobra.Command {
+func gapsTool(environ []string) tool {
 	return tool{use: "gaps", short: "List what a capture shows that the roost does not say", long: roostGapsLong,
-		exits: gapsExits, flags: gapsFlags, noArgs: true,
+		exits: gapsExits, flags: gapsFlags,
 		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
 			req, err := authorRequest(environ, set, gapsFlags)
 			if err != nil {
@@ -204,7 +204,7 @@ func gapsCommand(environ []string) *cobra.Command {
 				return out.or(&exit.Error{Kind: exit.Findings, Err: fmt.Errorf("%d gaps", found)})
 			}
 			return out.or(nil)
-		}}.command(environ)
+		}}
 }
 
 // propose prints the fragments that would close the gaps of the request's captures, and is a finding where it prints any.

@@ -14,7 +14,7 @@ The API lives under `/admin/v1/` on the operator listener, which answers plain H
 `--admin-addr` says otherwise. Every call bears the token the node was started with:
 
 ```
-export TYTO_ADMIN_TOKEN=...        # the value the node was started with
+export TYTO_ADMIN_TOKEN=...        # the value the node was started with, or the one it printed as "token <value>"
 O=http://127.0.0.1:9443/admin/v1
 AUTH="Authorization: Bearer $TYTO_ADMIN_TOKEN"
 ```

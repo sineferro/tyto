@@ -15,7 +15,10 @@ Build tyto first, from the repository root, with `go build`. The commands below 
   no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
   A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` holds at least 16 bytes. It is read from the environment alone, never
-  from a flag or a file. Without it `serve` exits 2.
+  from a flag or a file. Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
+  or `::1`; not a name) or `unix:<path>`, `serve` draws a token from the system's random source and prints it once on
+  standard output, as `token <value>` after the addresses; it is in no log, status or file that `serve` writes, but
+  whoever reads that output, or a file it is redirected to, has it. On any other address `serve` exits 2 without it.
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
   roost `--roost` names.
 
@@ -25,9 +28,6 @@ The examples use these, and the test roost, `testing/roost/`, which holds no cap
 (umask 077; echo 'admin:example-password-1:Administrator' > accounts)
 export TYTO_ADMIN_TOKEN=$(head -c 24 /dev/urandom | base64)
 ```
-
-The token stays exported in that shell, and any other tyto command run there refuses it as a variable it does not
-read: run the others from another shell, or `unset TYTO_ADMIN_TOKEN` first.
 
 ## Replay a sanitized capture
 

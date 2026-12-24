@@ -5,6 +5,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -144,6 +145,14 @@ func TestProbeCommandPlayed(t *testing.T) {
 			}
 			if b, err := os.ReadFile(filepath.Join(out, "report.txt")); err != nil || string(b) != "mine" {
 				t.Errorf("report.txt: %q, %v", b, err)
+			}
+		})
+		t.Run("a report that standard output does not take exits 5, whatever the run found", func(t *testing.T) {
+			fakeProbe(t, func(probe.Config) *probe.Report { return answered })
+			var errs bytes.Buffer
+			code := Run(context.Background(), append([]string(nil), base...), nil, strings.NewReader(""), fullDisk{}, &errs)
+			if code != 5 || !strings.HasSuffix(errs.String(), "tyto fw probe: internal error\n") {
+				t.Errorf("exit %d, stderr %q; want 5 and an internal error", code, errs.String())
 			}
 		})
 		t.Run("an interrupted run exits 1 with its word", func(t *testing.T) {

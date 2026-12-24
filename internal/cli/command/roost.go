@@ -107,27 +107,19 @@ var compareFlags = []config.Flag{
 // checkFlags are tyto roost check's settings.
 var checkFlags = []config.Flag{serve.RevisionFlag}
 
-func roostCommand(environ []string) *cobra.Command {
-	cmd := tool{use: "roost", short: "Make, check or compare a roost", long: roostLong, exits: roostExits,
-		noArgs: true}.command(environ)
-	cmd.AddCommand(
-		tool{use: "init DIR", short: "Make a directory a roost", long: roostInitLong, exits: roostExits,
+func roostTool(environ []string) tool {
+	return tool{use: "roost", short: "Make, check or compare a roost", long: roostLong, exits: roostExits, sub: []tool{
+		{use: "init DIR", short: "Make a directory a roost", long: roostInitLong, exits: roostExits, args: 1,
 			run: func(cmd *cobra.Command, _ map[string]string, args []string) error {
-				if len(args) != 1 {
-					return malformed(cmd)
+				if len(args) == 0 {
+					return exit.Usagef("init takes one directory")
 				}
 				return roostExit(roost.Init(args[0]))
-			}}.command(environ),
-		tool{use: "check [DIR]", short: "Check a roost", long: roostCheckLong, exits: roostExits,
-			flags: checkFlags,
+			}},
+		{use: "check [DIR]", short: "Check a roost", long: roostCheckLong, exits: roostExits,
+			flags: checkFlags, args: 1,
 			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
-				if len(args) > 1 {
-					return malformed(cmd)
-				}
-				dir := "."
-				if len(args) == 1 {
-					dir = args[0]
-				}
+				dir := dirArg(args)
 				eff, err := config.Settings(checkFlags, set, lookup(environ))
 				if err != nil {
 					return err
@@ -149,17 +141,11 @@ func roostCommand(environ []string) *cobra.Command {
 					}
 				}
 				return out.or(roostExit(err))
-			}}.command(environ),
-		tool{use: "compare [DIR]", short: "Prove that what tyto serves of a roost is what was captured", long: roostCompareLong,
-			exits: compare.Exits, flags: compareFlags,
+			}},
+		{use: "compare [DIR]", short: "Prove that what tyto serves of a roost is what was captured", long: roostCompareLong,
+			exits: compare.Exits, flags: compareFlags, args: 1,
 			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
-				if len(args) > 1 {
-					return malformed(cmd)
-				}
-				dir := "."
-				if len(args) == 1 {
-					dir = args[0]
-				}
+				dir := dirArg(args)
 				var names []string
 				if v, ok := set["set"]; ok {
 					if names = strings.Split(v, ","); slices.Contains(names, "") {
@@ -171,10 +157,9 @@ func roostCommand(environ []string) *cobra.Command {
 					return err
 				}
 				return roostExit(err)
-			}}.command(environ),
-		scaffoldCommand(environ), gapsCommand(environ),
-	)
-	return cmd
+			}},
+		scaffoldTool(environ), gapsTool(environ),
+	}}
 }
 
 // roostExit is err as the command's exit: a node's refusal takes its kind's, a check that failed of itself is internal,

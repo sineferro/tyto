@@ -73,8 +73,12 @@ func newRoot(environ []string) *cobra.Command {
 		// tyto prints help: a word that names no command, a --, or --version set false is a usage error.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if v, _ := cmd.Flags().GetBool("version"); v && len(args) == 0 {
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), version.String())
-				return err
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), version.String()); err != nil {
+					failed := &exit.Error{Kind: exit.Internal, Err: err}
+					exit.Report(cmd.ErrOrStderr(), "tyto", failed)
+					return failed
+				}
+				return nil
 			}
 			if len(args) > 0 || cmd.ArgsLenAtDash() >= 0 || cmd.Flags().Changed("version") {
 				return errUsage
@@ -85,9 +89,16 @@ func newRoot(environ []string) *cobra.Command {
 	root.Flags().Bool("version", false, "print the version of this build")
 	root.SetHelpCommand(helpCommand(root))
 	root.SetFlagErrorFunc(func(*cobra.Command, error) error { return errUsage })
-	root.AddCommand(captureCommand(environ), recordCommand(environ), serveCommand(environ), roostCommand(environ),
-		fwCommand(environ), completionCommand())
+	for _, t := range tools(environ) {
+		root.AddCommand(t.command(environ))
+	}
+	root.AddCommand(completionCommand())
 	return root
+}
+
+// tools are tyto's commands, which the references are drawn from too.
+func tools(environ []string) []tool {
+	return []tool{captureTool(environ), recordTool(environ), serveTool(environ), roostTool(environ), fwTool(environ)}
 }
 
 // helpCommand is Cobra's, but a topic that names no command is a usage error.

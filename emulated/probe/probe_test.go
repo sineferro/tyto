@@ -888,7 +888,7 @@ func TestPrintedFile(t *testing.T) {
 		})
 		t.Run("the bound has room over the answer's time, within 30 minutes", func(t *testing.T) {
 			for at, want := range map[time.Duration]time.Duration{0: time.Minute, 30 * time.Second: time.Minute,
-				100 * time.Second: 4 * time.Minute, 20 * time.Minute: maxReady} {
+				100 * time.Second: 4 * time.Minute, 20 * time.Minute: MaxWithin} {
 				r := &Report{reached: []Reached{{StageRedfish, at}}}
 				if r.bound(within); r.recipe.Ready.Within != want {
 					t.Errorf("an answer at %v: %v, want %v", at, r.recipe.Ready.Within, want)
@@ -1102,7 +1102,7 @@ func TestNotStarted(t *testing.T) {
 			})
 		t.Run("the largest bound and flash are taken", func(t *testing.T) {
 			b := newBench(t)
-			b.cfg.Within = maxReady
+			b.cfg.Within = MaxWithin
 			if err := os.Truncate(b.cfg.Image, maxFlash); err != nil {
 				t.Fatal(err)
 			}

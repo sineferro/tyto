@@ -67,12 +67,7 @@ var Exits = []exit.Row{
 
 // Env is what a run takes from its process: the terminal the credentials are asked on, standard input and error
 // both, the log, standard error, and the sanitize phase's words, standard output.
-type Env struct {
-	Stdin          io.Reader
-	Stdout, Stderr io.Writer
-	// Getenv reads the environment; nil reads none.
-	Getenv func(string) (string, bool)
-}
+type Env = config.Env
 
 // Main is tyto capture, given the flags set, by name. Its error carries the run's exit code (exit.Code).
 func Main(ctx context.Context, env Env, set map[string]string) error { return execute(ctx, env, set) }

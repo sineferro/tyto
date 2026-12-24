@@ -4,6 +4,7 @@ package config
 
 import (
 	"errors"
+	"io"
 	"maps"
 	"slices"
 
@@ -17,6 +18,14 @@ const MaxFile = 1 << 20
 // ErrFile is the refusal of a --config that names anything but a regular file of at most MaxFile bytes, read without
 // waiting on it. Its words name no path.
 var ErrFile = errors.New("--config names no regular file of at most 1 MiB that can be read")
+
+// Env is what a command takes from its process.
+type Env struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	// Getenv reads the environment; nil reads none.
+	Getenv func(string) (string, bool)
+}
 
 // Kind is how the command line reads a flag's value.
 type Kind int

@@ -294,9 +294,6 @@ redfish 127.0.0.1:8443
 admin 127.0.0.1:9443
 ```
 
-The token stays exported in that shell, and any other tyto command run there refuses it as a variable it does not
-read: run the others from another shell, or `unset TYTO_ADMIN_TOKEN` first.
-
 From another terminal, `curl -sk -u admin:example-password-1 https://127.0.0.1:8443/redfish/v1/Systems/1` answers the
 machine's system, and `PowerState` moves when a client resets it. Stop the node with Ctrl-C. [serve.md](serve.md) and
 [test-a-tool.md](test-a-tool.md) go on from here.

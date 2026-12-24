@@ -4,8 +4,13 @@ package command
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestRecord(t *testing.T) {
@@ -70,4 +75,31 @@ func TestRecordSanitize(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRecordKeysAreNamedAsKeys(t *testing.T) {
+	ran := []string{"record", "--intent", "write", "--upstream", "https://127.0.0.1:1", "--label", "p"}
+	for name, c := range map[string]struct {
+		file, want string
+		more       []string
+	}{
+		"ca with --insecure-upstream": {"ca: x\n", "the ca key of --config and --insecure-upstream are not taken together",
+			[]string{"--insecure-upstream"}},
+		"ca naming no certificates": {"ca: /dev/null\n", "the ca key of --config names no file of certificates", nil},
+		"path-rules naming no file": {"path-rules: /nonexistent\n",
+			"the path-rules key of --config names no file that holds a list of patterns", nil},
+		"path-rules that do not compile": {"path-rules: RULES\n",
+			"the path-rules key of --config holds a pattern that does not compile", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			rules, conf := filepath.Join(dir, "rules"), filepath.Join(dir, "conf")
+			testkit.Must(t, os.WriteFile(rules, []byte("- '('\n"), 0o600))
+			testkit.Must(t, os.WriteFile(conf, []byte(strings.ReplaceAll(c.file, "RULES", rules)), 0o600))
+			code, stderr := runWith(t, nil, append(slices.Concat(ran, c.more), "--config", conf)...)
+			if want := "tyto record: " + c.want + "\n"; code != 2 || stderr != want {
+				t.Errorf("exit %d, stderr %q; want 2 and %q", code, stderr, want)
+			}
+		})
+	}
 }

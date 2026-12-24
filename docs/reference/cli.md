@@ -53,8 +53,8 @@ given in the file is one of 1, t, T, TRUE, true, True, 0, f, F, FALSE, false or 
 The credentials come from TYTO_USER and TYTO_PASSWORD. One unset is asked for when standard input and
 standard error are both terminals, and is a usage error otherwise.
 
-Any other TYTO_ variable that is set is refused, naming it, so that none is dropped without a word;
-those that begin TYTO_TEST_ belong to the tests and are not.
+A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not
+dropped without a word; those that begin TYTO_TEST_ belong to the tests and are not.
 
 Exit codes:
   0   complete and sanitized clean; the session deleted
@@ -324,7 +324,7 @@ Exit codes:
   0   done: the image's service root answered
   1   the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed
   2   usage error: a bad flag or file, or a directory that cannot be used
-  5   internal error
+  5   internal error, or the report could not be written to standard output
 
 Usage:
   tyto fw probe [flags]
@@ -354,8 +354,9 @@ A flag can also be set under its name in the --config YAML file, and a flag beat
 file alone, with no flag: path-rules, ca. These limits are fixed and no setting: max-auth-failures, drain. --insecure-upstream is a flag alone. No
 environment variable is read.
 
-Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
-TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.
+A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not dropped without a
+word; those that begin TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the
+environment to ipmitool.
 
 Exit codes:
   0   stopped cleanly
@@ -881,9 +882,8 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 --platform names a platform tree of the --roost, and --bundle the bundle in it the node runs, which may be left out
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
-and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, button-hold, reset-button, nmi-button, ac-loss, ac-restore, ac-cycle, reseat, replace,
-firmware, hold and release), how a
+and listing in status each write no model stands behind. The operator API gains the machine's physical acts, under
+POST /admin/v1/machine/ (GET /admin/v1/openapi.json lists every route the node answers), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
@@ -924,7 +924,9 @@ from); network: {} is the user network alone. The snapshot and restore of the op
 is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
 The flag needs a modelled node whose computer has a host.
 
-The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Keep the operator
+The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
+--admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
+once on standard output, as "token <value>" after the addresses; on any other address it must be set. Keep the operator
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 

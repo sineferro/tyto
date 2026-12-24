@@ -101,7 +101,7 @@ func (r *Report) bound(used time.Duration) {
 	for _, x := range r.reached {
 		if x.Stage == StageRedfish {
 			minutes := (boundFactor*x.At + time.Minute - 1) / time.Minute
-			r.recipe.Ready.Within = min(max(minutes, 1)*time.Minute, maxReady)
+			r.recipe.Ready.Within = min(max(minutes, 1)*time.Minute, MaxWithin)
 		}
 	}
 }

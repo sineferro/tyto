@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -84,6 +85,8 @@ func New(path string, args []string, stderr io.Writer) (*Process, []*os.File) {
 func build(path string, args []string, stderr io.Writer, reap bool) (*Process, []*os.File) {
 	cmd := exec.Command(path, args...) //nolint:gosec // the program is the one the user named
 	cmd.Stderr = stderr
+	// A shell set up for capture holds a BMC's credentials in these, which are no business of the program's.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TYTO_") })
 	cmd.SysProcAttr = attrs(reap)
 	cmd.WaitDelay = stragglers
 	p := &Process{Cmd: cmd, Started: make(chan struct{}), killed: make(chan struct{}), Exited: make(chan struct{})}

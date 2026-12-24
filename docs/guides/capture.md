@@ -34,11 +34,9 @@ any git work tree, and give it with `--key`. Keep it as you keep the raw capture
 
 The BMC's credentials come from `TYTO_USER` and `TYTO_PASSWORD`, never from a flag or a file. When one is unset and
 standard input and standard error are both terminals, capture asks for it. Set them on the capture command alone, not
-exported: every tyto command refuses, with exit 2, a `TYTO_` variable it does not read. `tyto capture verify` reads
-only `TYTO_ROOST`, `tyto capture sanitize` and `tyto record sanitize` read only `TYTO_KEY` and `TYTO_ROOST`, and
-`tyto roost` and the other `tyto record` commands read none; [config.md](../reference/config.md) lists the variables
-each command reads. The same holds for `TYTO_KEY` and `TYTO_ROOST`, so the examples pass `--roost`, and `--key` where
-they use a key, instead.
+exported, so that no other program inherits them. A tyto command leaves alone a variable that another command reads, and
+refuses, with exit 2, a `TYTO_` variable that no command reads; [config.md](../reference/config.md) lists the variables
+each command reads. The examples pass `--roost`, and `--key` where they use a key.
 
 ## Try it on a node of your own
 
@@ -52,9 +50,8 @@ TYTO_ADMIN_TOKEN=$(head -c 24 /dev/urandom | base64) \
     tyto serve --roost testing/roost --platform boot --accounts accounts --addr 127.0.0.1:18443
 ```
 
-Then capture it from a shell where `TYTO_ADMIN_TOKEN` is not set, as the capture below does, with
-`--target https://127.0.0.1:18443 --insecure` in place of the pin, and the credentials of the accounts file. Every
-step below works on what it leaves.
+Then capture it from another terminal, as the capture below does, with `--target https://127.0.0.1:18443 --insecure` in
+place of the pin, and the credentials of the accounts file. Every step below works on what it leaves.
 Stop the node with Ctrl-C when you are done.
 
 ## Capture

@@ -29,7 +29,7 @@ func staleLine(name, path string) string {
 }
 
 func TestStaleVariable(t *testing.T) {
-	t.Run("a variable the verb does not read is refused, named and never its value, before anything is made", func(t *testing.T) {
+	t.Run("a variable no command reads is refused, named and never its value, before anything is made", func(t *testing.T) {
 		out := filepath.Join(t.TempDir(), "out")
 		for _, c := range []struct {
 			path string
@@ -53,6 +53,22 @@ func TestStaleVariable(t *testing.T) {
 			t.Errorf("a refused run made the output: %v", err)
 		}
 	})
+	t.Run("a name that another command reads is no refusal: capture's settings stay exported for every command",
+		func(t *testing.T) {
+			dir := t.TempDir()
+			exported := []string{"TYTO_ROOST=" + dir, "TYTO_KEY=" + dir, "TYTO_USER=u", "TYTO_PASSWORD=p",
+				"TYTO_ADMIN_TOKEN=HUNTER2", "TYTO_ROOST_REVISION=r"}
+			for _, args := range [][]string{{"serve"}, {"record"}, {"fw", "probe"}, {"roost", "init"}, {"roost", "check", dir}} {
+				code, stderr := runWith(t, exported, args...)
+				if strings.Contains(stderr, "reads no such variable") {
+					t.Errorf("%q: exit %d, stderr %q; want the command's own", args, code, stderr)
+				}
+				if code, stderr = runWith(t, append([]string{"TYTO_ROOTS=" + dir}, exported...), args...); code != 2 ||
+					!strings.Contains(stderr, ": TYTO_ROOTS is set, and ") || strings.Contains(stderr, "more") {
+					t.Errorf("%q with a misspelt name: exit %d, stderr %q; want it alone refused", args, code, stderr)
+				}
+			}
+		})
 	t.Run("the ipmitool shim refuses none: it passes the environment to ipmitool, as serve's harness set it", func(t *testing.T) {
 		dir := t.TempDir()
 		tool := filepath.Join(dir, "ipmitool")
@@ -168,6 +184,16 @@ func TestStaleVariable(t *testing.T) {
 		}
 		if code, _ := runWith(t, stale, "capture"); code != 2 {
 			t.Errorf("a run with the variable: exit %d, want 2", code)
+		}
+	})
+	t.Run("arguments past what a command takes are refused before the variable", func(t *testing.T) {
+		for _, path := range []string{"roost check", "roost compare", "roost init", "serve"} {
+			args := append(strings.Fields(path), "HUNTER2", "HUNTER2")
+			_, stderr := runWith(t, []string{"TYTO_MAX_BODY=x"}, args...)
+			want := "tyto " + path + ": a flag or an argument is unknown or malformed: see tyto " + path + " --help\n"
+			if stderr != want {
+				t.Errorf("%s: stderr %q, want %q", path, stderr, want)
+			}
 		}
 	})
 	t.Run("a flag the verb does not know keeps its own words, and the check comes after the parse", func(t *testing.T) {

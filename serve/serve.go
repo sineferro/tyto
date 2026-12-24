@@ -4,10 +4,12 @@ package serve
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -28,7 +30,8 @@ import (
 )
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
-// --config, read from the command line alone. The operator API's token is the environment's alone.
+// --config, read from the command line alone. The operator API's token comes from the environment alone, or is drawn
+// where the operator listener is private.
 var Flags = []config.Flag{
 	{Name: "replay", Help: "the capture directory to serve, or to model with --platform; with --platform alone, the tree's " +
 		"own capture is served"},
@@ -189,21 +192,50 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 		fmt.Fprintf(cfg.Log, "tyto serve: no accounts given: generated the %s %s; %s\n", a.RoleID, a.UserName, where)
 	}
-	for _, n := range nodes {
-		_, err := fmt.Fprintf(env.Stdout, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr())
-		if a := n.IPMIAddr(); err == nil && a != nil {
-			_, err = fmt.Fprintf(env.Stdout, "ipmi %s\n", a)
+	token := ""
+	if many.drawn {
+		token = cfg.AdminToken
+	}
+	if err := announce(env.Stdout, nodes, token); err != nil {
+		closed(nodes)
+		// The inventory may hold a generated password, for nodes that now never serve.
+		if many.inventory != "" {
+			_ = os.Remove(many.inventory)
 		}
-		if err != nil {
-			closed(nodes)
-			// The inventory may hold a generated password, for nodes that now never serve.
-			if many.inventory != "" {
-				_ = os.Remove(many.inventory)
-			}
-			return err
-		}
+		return err
 	}
 	return node.ServeAll(ctx, nodes)
+}
+
+// announce tells each node's addresses and then the drawn token, if there is one: on standard output alone, so that no
+// log holds it.
+func announce(w io.Writer, nodes []*node.Node, token string) error {
+	for _, n := range nodes {
+		if _, err := fmt.Fprintf(w, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr()); err != nil {
+			return err
+		}
+		if a := n.IPMIAddr(); a != nil {
+			if _, err := fmt.Fprintf(w, "ipmi %s\n", a); err != nil {
+				return err
+			}
+		}
+	}
+	if token == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "token %s\n", token)
+	return err
+}
+
+// private says whether a listener on addr can be reached from this host alone: a unix socket, or a loopback address
+// written as one. A name is not taken on trust.
+func private(addr string) bool {
+	if strings.HasPrefix(addr, "unix:") {
+		return true
+	}
+	host, _, err := net.SplitHostPort(addr)
+	ip := net.ParseIP(host)
+	return err == nil && ip != nil && ip.IsLoopback()
 }
 
 func closed(nodes []*node.Node) {
@@ -218,6 +250,8 @@ type replicaSettings struct {
 	node.Replicas
 	inventory, scenario, machine string
 	table                        profile.Table
+	// drawn is an operator token no one gave, which the run tells once.
+	drawn bool
 }
 
 const maxCount, maxSeed = 64, 64
@@ -289,7 +323,7 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 		return cfg, req, "", many, exit.Usagef("%v", config.ErrFile)
 	}
 	if rerr != nil {
-		return cfg, req, "", many, exit.Usagef("a setting or the settings file is not as required: see tyto serve --help")
+		return cfg, req, "", many, rerr
 	}
 	table, err := started(eff)
 	if err != nil {
@@ -354,14 +388,18 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	bad := func(format string, a ...any) (node.Config, replicaSettings, error) {
 		return cfg, many, exit.Usagef(format, a...)
 	}
-	if len(eff["admin-token"].Val) < node.MinToken {
+	token := eff["admin-token"]
+	if many.drawn = token.From == "" && private(eff["admin-addr"].Val); many.drawn {
+		token.Val = rand.Text()
+	}
+	if len(token.Val) < node.MinToken {
 		return bad("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes")
 	}
 	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
 		return bad("--replay-writes is refuse or pin")
 	}
 	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val,
-		AdminToken: eff["admin-token"].Val}
+		AdminToken: token.Val}
 	if cfg.RoostRevision, err = Revision(eff); err != nil {
 		return cfg, many, err
 	}

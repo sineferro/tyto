@@ -330,26 +330,25 @@ func TestScenarioProblems(t *testing.T) {
 	})
 }
 
-// ciGated are the names of the gates files CI's one gate run judges, read from the workflow that runs it, so the two never
-// drift.
+// ciGated are the names of the gates files CI's one gate run judges: the Makefile's list, which the workflow runs
+// by make gate-ci, so the two never drift.
 func ciGated(t *testing.T) []string {
 	t.Helper()
-	wf, err := os.ReadFile("../../../.github/workflows/unit.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`make gate GATES='([^']+)'`).FindAllSubmatch(wf, -1)
-	if len(m) != 1 {
-		t.Fatalf("the unit workflow holds %d make gate runs with GATES, want one", len(m))
-	}
-	var out []string
-	for f := range strings.FieldsSeq(string(m[0][1])) {
-		if filepath.Dir(f) != "testing/gates" {
-			t.Fatalf("the unit workflow names %s, which is not a gates file of the repository", f)
+	read := func(path string) []byte {
+		b, err := os.ReadFile("../../../" + path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		out = append(out, filepath.Base(f))
+		return b
 	}
-	return out
+	if n := len(regexp.MustCompile(`make gate-ci\b`).FindAll(read(".github/workflows/unit.yml"), -1)); n != 1 {
+		t.Fatalf("the unit workflow holds %d make gate-ci runs, want one", n)
+	}
+	m := regexp.MustCompile(`(?m)^CIGATES +:= \$\(addprefix testing/gates/,([^)]+)\)$`).FindSubmatch(read("Makefile"))
+	if m == nil {
+		t.Fatal("the Makefile holds no list of the gates files CI judges")
+	}
+	return strings.Fields(string(m[1]))
 }
 
 // The repository's case lines name scenarios the test roost holds, and the test roost holds no scenario that no case line

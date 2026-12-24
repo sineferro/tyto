@@ -53,8 +53,8 @@ given in the file is one of 1, t, T, TRUE, true, True, 0, f, F, FALSE, false or 
 The credentials come from TYTO_USER and TYTO_PASSWORD. One unset is asked for when standard input and
 standard error are both terminals, and is a usage error otherwise.
 
-Any other TYTO_ variable that is set is refused, naming it, so that none is dropped without a word;
-those that begin TYTO_TEST_ belong to the tests and are not.`
+A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not
+dropped without a word; those that begin TYTO_TEST_ belong to the tests and are not.`
 
 const captureSanitizeLong = `Make a capture directory or a directory of IPMI dumps safe to share.
 
@@ -89,40 +89,32 @@ if given, must name the same files in the same order. The run exits 2, naming th
 or a file's digest is not the one the report lists. Without the report it says so, and holds no file to a digest.
 TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.`
 
-func captureCommand(environ []string) *cobra.Command {
-	cmd := tool{
+func captureTool(environ []string) tool {
+	return tool{
 		use: "capture", short: "Record a BMC's Redfish service and sanitize the capture",
 		long: fmt.Sprintf(captureLong, strings.Join(config.Names(capture.Flags, config.Config), ", "),
 			strings.Join(config.Names(capture.Flags, config.Default), ", ")),
-		exits: capture.Exits, flags: capture.Flags, noArgs: true,
+		exits: capture.Exits, flags: capture.Flags,
 		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return capture.Main(cmd.Context(), capture.Env{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(),
-				Stderr: cmd.ErrOrStderr(), Getenv: lookup(environ)}, set)
+			return capture.Main(cmd.Context(), processEnv(cmd, environ), set)
 		},
-	}.command(environ)
-	cmd.AddCommand(tool{
-		use: "sanitize", short: "Make a capture directory safe to share",
-		long:  fmt.Sprintf(captureSanitizeLong, strings.Join(config.Names(sanitize.Flags, config.Config), ", ")),
-		exits: sanitizeExits, flags: sanitize.Flags, noArgs: true,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return sanitize.Main(sanitizeEnv(cmd, environ), set)
-		},
-	}.command(environ), tool{
-		use: "tag", short: "Record the named states, the unit and the family a complete capture directory shows",
-		long: captureTagLong, exits: tagExits, flags: capture.TagFlags, noArgs: true,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error { return capture.Tag(set) },
-	}.command(environ), tool{
-		use:   "verify",
-		short: "Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps",
-		long:  captureVerifyLong, exits: verifyExits, flags: sanitize.VerifyFlags, noArgs: true,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return sanitize.Verify(sanitizeEnv(cmd, environ), set)
-		},
-	}.command(environ))
-	return cmd
-}
-
-// sanitizeEnv is what the sanitizer's commands take from their process.
-func sanitizeEnv(cmd *cobra.Command, environ []string) sanitize.Env {
-	return sanitize.Env{Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(), Getenv: lookup(environ)}
+		sub: []tool{{
+			use: "sanitize", short: "Make a capture directory safe to share",
+			long:  fmt.Sprintf(captureSanitizeLong, strings.Join(config.Names(sanitize.Flags, config.Config), ", ")),
+			exits: sanitizeExits, flags: sanitize.Flags,
+			run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
+				return sanitize.Main(processEnv(cmd, environ), set)
+			},
+		}, {
+			use: "tag", short: "Record the named states, the unit and the family a complete capture directory shows",
+			long: captureTagLong, exits: tagExits, flags: capture.TagFlags,
+			run: func(cmd *cobra.Command, set map[string]string, _ []string) error { return capture.Tag(set) },
+		}, {
+			use:   "verify",
+			short: "Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps",
+			long:  captureVerifyLong, exits: verifyExits, flags: sanitize.VerifyFlags,
+			run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
+				return sanitize.Verify(processEnv(cmd, environ), set)
+			},
+		}}}
 }

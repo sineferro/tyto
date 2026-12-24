@@ -5,7 +5,6 @@ package sanitize
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -97,11 +96,7 @@ var VerifyFlags = []config.Flag{
 }
 
 // Env is what the commands take from their process.
-type Env struct {
-	Stdout, Stderr io.Writer
-	// Getenv reads the environment; nil reads none.
-	Getenv func(string) (string, bool)
-}
+type Env = config.Env
 
 // Main is tyto capture sanitize, the run on a capture directory, given the flags set, by name. Its error carries the
 // exit code (exit.Code).

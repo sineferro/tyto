@@ -5,6 +5,8 @@ SHELL       := bash
 GO          ?= go
 GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GATES       ?= testing/gates/tools.txt
+# The gates files CI judges, which make gate-ci runs.
+CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt proxy.txt ipmi.txt host.txt emulated.txt)
 FUZZTIME    ?= 30s
 SHA256SUM   ?= sha256sum
 PUBDOCS     := internal/rules/files/public-documents.txt
@@ -59,8 +61,6 @@ COUNT       ?=
 PART        ?=
 PARTARG      = $(if $(PART),-part $(PART))
 TESTFLAGS    = $(if $(COUNT),-count=$(COUNT))
-# The product variables, unset for a step whose command reads none of them, which it would refuse as stale.
-UNREAD       = env -u TYTO_ROOST -u TYTO_KEY -u TYTO_USER -u TYTO_PASSWORD -u TYTO_ADMIN_TOKEN -u TYTO_ROOST_REVISION
 # The revision label a run on a roost reports beside the roost's digest: what git says of the roost's work tree, read here
 # since tyto runs no git; empty where the roost is not the top of a work tree of its own, whose revision would be that
 # of a repository around it. ROOST_REVISION=<label> gives another.
@@ -205,7 +205,7 @@ CROSSVET    ?= both
 # test that measures peak memory sets its own. race keeps Go's setting: the detector's memory is many times a test's own.
 test test-release: export GOGC ?= 400
 
-.PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate \
+.PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate gate-ci \
 	scenarios journeys emulation times public-documents clean help
 
 all: build
@@ -301,6 +301,10 @@ cross:
 spdx:
 	scripts/check-spdx.sh
 
+## gate-ci: the gate over every gates file CI judges, as CI runs it; FROM=<file> as for gate
+gate-ci:
+	@$(MAKE) --no-print-directory gate GATES='$(CIGATES)'
+
 ## gate: the gate before a merge: every suite sharded and run once (-count=1), the scenarios the gates files' case lines
 ## name run on tyto's own test roost, and then the cases of each gates file checked against both, all of them before it fails
 ## (GATES="a.txt b.txt" names several files, tools.txt by default); a run that fails first lists every test and package it
@@ -315,7 +319,7 @@ gate:
 	if [ -n '$(ROOST)' ] && [ -n '$(FROM)' ]; then echo 'gate: ROOST runs no Go cases, so FROM has none to judge'; exit 2; fi; \
 	if [ -n '$(ROOST)' ]; then \
 		rev='$(call ROOST_REVISION,$(ROOST))'; \
-		$(UNREAD) $(GO) run . roost check --roost-revision "$$rev" '$(ROOST)' || exit 2; \
+		$(GO) run . roost check --roost-revision "$$rev" '$(ROOST)' || exit 2; \
 		test -n "$$names" || { echo 'gate: the gates files name no scenario to run on ROOST'; exit 2; }; \
 		$(GATERUN) -json -roost-revision "$$rev" -roost '$(abspath $(ROOST))' $$names > "$$tmp/scen.jsonl" || exit 1; \
 		for g in $(GATES); do $(GATECHECK) -external -scenarios "$$tmp/scen.jsonl" "$$g" || rc=1; done; \
@@ -351,7 +355,7 @@ scenarios:
 		exit 2; }; fi
 	@ls "$$ROOST"/machines/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no machines'; exit 2; }
 	@ls "$$ROOST"/scenarios/*.yaml >/dev/null 2>&1 || { echo 'scenarios: the roost ROOST names holds no scenarios'; exit 2; }
-	$(UNREAD) $(GO) run . roost check --roost-revision '$(call ROOST_REVISION,$(ROOST))' "$$ROOST"
+	$(GO) run . roost check --roost-revision '$(call ROOST_REVISION,$(ROOST))' "$$ROOST"
 	$(if $(HOST),$(GUESTKERNEL)) $(GATERUN) -roost-revision '$(call ROOST_REVISION,$(ROOST))' \
 		-roost "$$(cd "$$ROOST" && pwd)" $(if $(HOST),-vm "$$TYTO_TEST_QEMU" -timeout $(VMTIMEOUT) $(JOURNEYS)) \
 		$(if $(EMULATE),-emulate "$$TYTO_TEST_QEMU_ARM" -image "$$TYTO_TEST_BMC_IMAGE" -emulation testing/emulation \

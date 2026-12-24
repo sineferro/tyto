@@ -24,13 +24,25 @@ type tool struct {
 	use, short, long string
 	exits            []exit.Row
 	flags            []config.Flag
-	// noArgs refuses an argument as it refuses a flag it does not know.
-	noArgs bool
+	// args is the most arguments the command takes, anyArgs where it judges them itself. One more is refused as a flag
+	// it does not know is, so that a group, which takes none, refuses a word that names none of its commands.
+	args int
 	// passes is a command that passes its environment to a program it runs, and so refuses no TYTO_ variable as
 	// stale: one set for serve, in the harness the program runs in, is not the command's.
 	passes bool
+	sub    []tool
 	// run is nil for a command that only prints its help.
 	run func(cmd *cobra.Command, set map[string]string, args []string) error
+}
+
+const anyArgs = -1
+
+// dirArg is the directory a command was given, else the working directory.
+func dirArg(args []string) string {
+	if len(args) == 0 {
+		return "."
+	}
+	return args[0]
 }
 
 // malformed is the refusal of a flag or an argument the command does not know. Its words repeat nothing of the
@@ -45,20 +57,25 @@ func (t tool) command(environ []string) *cobra.Command {
 	if len(t.exits) > 0 {
 		long += "\n\n" + exit.Block(t.exits)
 	}
-	cmd := &cobra.Command{Use: t.use, Short: t.short, Long: long, Args: cobra.ArbitraryArgs}
+	var env []string
+	for _, f := range t.flags {
+		env = append(env, f.Env)
+	}
+	cmd := &cobra.Command{Use: t.use, Short: t.short, Long: long, Args: cobra.ArbitraryArgs,
+		Annotations: map[string]string{envAnnotation: strings.Join(env, " ")}}
 	report := func(cmd *cobra.Command, err error) error {
 		exit.Report(cmd.ErrOrStderr(), cmd.CommandPath(), err)
 		return err
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if t.noArgs && len(args) > 0 {
+		if t.args != anyArgs && len(args) > t.args {
 			return report(cmd, malformed(cmd))
 		}
 		if t.run == nil {
 			return cmd.Help()
 		}
 		if !t.passes {
-			if err := stale(environ, cmd.CommandPath(), t.flags); err != nil {
+			if err := stale(environ, cmd); err != nil {
 				return report(cmd, err)
 			}
 		}
@@ -66,7 +83,15 @@ func (t tool) command(environ []string) *cobra.Command {
 	}
 	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error { return report(cmd, malformed(cmd)) })
 	bind(cmd, t.flags)
+	for _, s := range t.sub {
+		cmd.AddCommand(s.command(environ))
+	}
 	return cmd
+}
+
+// processEnv is the process as cmd and the environment environ lists show it.
+func processEnv(cmd *cobra.Command, environ []string) config.Env {
+	return config.Env{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(), Getenv: lookup(environ)}
 }
 
 // lookup is os.LookupEnv over the environment environ lists.
@@ -84,15 +109,24 @@ func lookup(environ []string) func(string) (string, bool) {
 // testPrefix begins the variables of the test lanes, which no command reads and none refuses.
 const testPrefix = "TYTO_TEST_"
 
-// stale refuses a TYTO_ variable that is set though the command at path, whose settings are flags, reads no such
-// variable: one left over, misspelled or meant for another command would otherwise be dropped without a word. It
-// names the first in byte order and never a value.
-func stale(environ []string, path string, flags []config.Flag) error {
+// envAnnotation holds, on a command, the variables its settings read.
+const envAnnotation = "env"
+
+// reads says whether cmd or a command under it reads the variable name.
+func reads(cmd *cobra.Command, name string) bool {
+	return slices.Contains(strings.Fields(cmd.Annotations[envAnnotation]), name) ||
+		slices.ContainsFunc(cmd.Commands(), func(c *cobra.Command) bool { return reads(c, name) })
+}
+
+// stale refuses cmd a TYTO_ variable that is set though no command reads it: a misspelt name would otherwise be dropped
+// without a word. One another command reads passes, so that a shell set up for one command runs the rest. It names the
+// first in byte order and never a value.
+func stale(environ []string, cmd *cobra.Command) error {
+	path := cmd.CommandPath()
 	var names []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "TYTO_") && !strings.HasPrefix(name, testPrefix) &&
-			!slices.ContainsFunc(flags, func(f config.Flag) bool { return f.Env == name }) {
+		if strings.HasPrefix(name, "TYTO_") && !strings.HasPrefix(name, testPrefix) && !reads(cmd.Root(), name) {
 			names = append(names, name)
 		}
 	}

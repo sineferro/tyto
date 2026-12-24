@@ -74,7 +74,7 @@ func TestRoost(t *testing.T) {
 			{[]string{"roost", "init", held}, "tyto roost init: the directory is not empty\n"},
 			{[]string{"roost", "init", filepath.Join(t.TempDir(), "HUNTER2", "r")},
 				"tyto roost init: the directory cannot be made\n"},
-			{[]string{"roost", "init"}, args("roost init")},
+			{[]string{"roost", "init"}, "tyto roost init: init takes one directory\n"},
 			{[]string{"roost", "init", "a", "b"}, args("roost init")},
 			{[]string{"roost", "check", "a", "b"}, args("roost check")},
 			{[]string{"roost", "HUNTER2"}, args("roost")},

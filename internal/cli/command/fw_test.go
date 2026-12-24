@@ -76,7 +76,7 @@ func TestProbeCommand(t *testing.T) {
 			{"a flag it has not", "unknown", []string{"--nope"}},
 			{"an argument", "unknown", []string{"extra"}},
 			{"a bound that is no duration", "unknown", []string{"--within", "soon"}},
-			{"a bound over 30 minutes", "bound", []string{"--within", "1h"}},
+			{"a bound over 30 minutes", "--within is above 0 and at most 30m", []string{"--within", "1h"}},
 			{"a sandbox flag that is neither", "true or false", []string{"--no-sandbox=maybe"}},
 			{"a memory of nothing", "--memory", []string{"--memory", "0"}},
 			{"a memory that is no size", "--memory", []string{"--memory", "much"}},

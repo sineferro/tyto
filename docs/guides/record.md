@@ -61,8 +61,8 @@ drain cut a request in flight; the rest are in [exit-codes.md](../reference/exit
 `--debug` writes a debug log into the output directory. `path-rules`, a key of the `--config` file, names a YAML list
 of patterns, each templating a path segment in the trace beside the default ones.
 
-`tyto record` reads no environment variable, and like every tyto command it refuses, with exit 2, a `TYTO_` variable
-it does not read: unset `TYTO_USER`, `TYTO_KEY` and the like before you start it.
+`tyto record` reads no environment variable. Like every tyto command but `record ipmi` it leaves alone a variable that
+another command reads, and refuses, with exit 2, a `TYTO_` variable that no command reads.
 
 ## Summarize
 

@@ -33,7 +33,7 @@ var probeExits = []exit.Row{
 	{Kind: exit.Findings, Words: "the service root did not answer, the emulator did not start, the run was interrupted, or " +
 		"a file of --out could not be written at the end; the report is printed"},
 	{Kind: exit.Usage, Words: "usage error: a bad flag or file, or a directory that cannot be used"},
-	{Kind: exit.Internal, Words: "internal error"},
+	{Kind: exit.Internal, Words: "internal error, or the report could not be written to standard output"},
 }
 
 var probeFlags = []config.Flag{
@@ -82,14 +82,13 @@ file that puts it on an eMMC drive, after a blank boot flash of the board's flas
 a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
 and the report lists each by kind and place; the printed file still holds them.`
 
-func fwCommand(environ []string) *cobra.Command {
-	cmd := tool{use: "fw", short: "Work with a controller's firmware image", long: fwLong, exits: fwExits}.command(environ)
-	cmd.AddCommand(tool{use: "probe", short: "Boot a firmware image and report what it wanted", long: fwProbeLong,
-		exits: probeExits, flags: probeFlags, noArgs: true,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return runProbe(cmd, environ, set)
-		}}.command(environ))
-	return cmd
+func fwTool(environ []string) tool {
+	return tool{use: "fw", short: "Work with a controller's firmware image", long: fwLong, exits: fwExits,
+		sub: []tool{{use: "probe", short: "Boot a firmware image and report what it wanted", long: fwProbeLong,
+			exits: probeExits, flags: probeFlags,
+			run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
+				return runProbe(cmd, environ, set)
+			}}}}
 }
 
 // probeSandbox refuses a sandboxed run where the emulator has no sandbox.
@@ -112,6 +111,9 @@ func probeConfig(cmd *cobra.Command, environ []string, set map[string]string) (p
 	}
 	if cfg.Within, err = time.ParseDuration(eff["within"].Val); err != nil {
 		return cfg, "", exit.Usagef("--within is no duration")
+	}
+	if cfg.Within <= 0 || cfg.Within > probe.MaxWithin {
+		return cfg, "", exit.Usagef("--within is above 0 and at most 30m")
 	}
 	switch eff["no-sandbox"].Val {
 	case "true":
@@ -215,8 +217,10 @@ func runProbe(cmd *cobra.Command, environ []string, set map[string]string) (err 
 		}
 		return probeFailed(err)
 	}
-	if r.Leave(cmd.OutOrStdout(), o) != nil {
-		return &exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; the report is printed")}
+	stdout := &written{w: cmd.OutOrStdout()}
+	if r.Leave(stdout, o) != nil {
+		return stdout.or(&exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; " +
+			"the report is printed")})
 	}
-	return probeExit(r)
+	return stdout.or(probeExit(r))
 }

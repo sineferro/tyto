@@ -23,9 +23,6 @@ redfish 127.0.0.1:8443
 admin 127.0.0.1:9443
 ```
 
-The token stays exported in that shell, and any other tyto command run there refuses it as a variable it does not
-read: run the others from another shell, or `unset TYTO_ADMIN_TOKEN` first.
-
 It runs until stopped, so give it its own terminal, or run it in the background and keep its process id to stop it with
 `kill -INT`. A node serves the roost's machine: a `--platform` node models it, so its power and boot move as the real
 one's would, and a `--replay` node serves a capture and never moves.

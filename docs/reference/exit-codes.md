@@ -62,7 +62,7 @@ A command's `--help` lists the same codes.
 | 0 | done: the image's service root answered |
 | 1 | the service root did not answer, the emulator did not start, the run was interrupted, or a file of --out could not be written at the end; the report is printed |
 | 2 | usage error: a bad flag or file, or a directory that cannot be used |
-| 5 | internal error |
+| 5 | internal error, or the report could not be written to standard output |
 
 ## `tyto record`
 

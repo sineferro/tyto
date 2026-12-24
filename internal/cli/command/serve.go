@@ -29,9 +29,8 @@ roost (see tyto roost --help): its families load beside tyto's own, and one with
 --platform names a platform tree of the --roost, and --bundle the bundle in it the node runs, which may be left out
 when the tree has one: the capture --replay names is then modelled on the tree, served through the platform's
 machine, its bound values moving with the machine's state, and the BMC judges writes as the family does, refusing
-and listing in status each write no model stands behind. The operator API gains the machine's physical acts
-(POST /admin/v1/machine/button, button-hold, reset-button, nmi-button, ac-loss, ac-restore, ac-cycle, reseat, replace,
-firmware, hold and release), how a
+and listing in status each write no model stands behind. The operator API gains the machine's physical acts, under
+POST /admin/v1/machine/ (GET /admin/v1/openapi.json lists every route the node answers), how a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
@@ -72,7 +71,9 @@ from); network: {} is the user network alone. The snapshot and restore of the op
 is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
 The flag needs a modelled node whose computer has a host.
 
-The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Keep the operator
+The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
+--admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
+once on standard output, as "token <value>" after the addresses; on any other address it must be set. Keep the operator
 listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
 exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
 
@@ -95,13 +96,12 @@ var serveExits = []exit.Row{
 	{Kind: exit.Internal, Words: "internal error"},
 }
 
-func serveCommand(environ []string) *cobra.Command {
+func serveTool(environ []string) tool {
 	return tool{
 		use: "serve", short: "Serve a simulated node", long: serveLong, exits: serveExits, flags: serve.Flags,
-		noArgs: true,
 		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
 			return serve.Main(cmd.Context(), serve.Env{Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 				Getenv: lookup(environ)}, set)
 		},
-	}.command(environ)
+	}
 }

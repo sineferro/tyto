@@ -37,8 +37,9 @@ A flag can also be set under its name in the --config YAML file, and a flag beat
 file alone, with no flag: %s. These limits are fixed and no setting: %s. --insecure-upstream is a flag alone. No
 environment variable is read.
 
-Any TYTO_ variable that is set is refused, naming it, so that none is dropped without a word; those that begin
-TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the environment to ipmitool.`
+A TYTO_ variable that no command of tyto reads is refused, naming it, so that a misspelt one is not dropped without a
+word; those that begin TYTO_TEST_ belong to the tests and are not. tyto record ipmi refuses none: it passes the
+environment to ipmitool.`
 
 const recordVerifyLong = `Scan a trace and every sidecar with the sanitizer's residual scan.
 
@@ -98,45 +99,39 @@ var (
 	}
 )
 
-func recordEnv(cmd *cobra.Command) record.Env {
-	return record.Env{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
-}
-
-func recordCommand(environ []string) *cobra.Command {
-	cmd := tool{
+func recordTool(environ []string) tool {
+	return tool{
 		use: "record", short: "Record a Redfish client's traffic to a BMC",
 		long: fmt.Sprintf(recordLong, strings.Join(config.Names(record.Flags, config.Config), ", "),
 			strings.Join(config.Names(record.Flags, config.Default), ", ")),
 		exits: recordExits,
-		flags: record.Flags, noArgs: true,
+		flags: record.Flags,
 		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return record.Main(cmd.Context(), recordEnv(cmd), set)
+			return record.Main(cmd.Context(), processEnv(cmd, environ), set)
 		},
-	}.command(environ)
-	cmd.AddCommand(
-		tool{use: "verify [--denylist file] [--waivers file] <trace directory>",
-			short: "Scan a trace for what it must not hold", long: recordVerifyLong, exits: recordVerifyExits,
-			flags: record.VerifyFlags,
-			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
-				return record.Verify(recordEnv(cmd), set, args)
-			}}.command(environ),
-		tool{use: "sanitize", short: "Make a trace or metrics file safe to share",
-			long:  fmt.Sprintf(recordSanitizeLong, strings.Join(config.Names(sanitize.PairedFlags, config.Config), ", ")),
-			exits: recordSanitizeExits, flags: sanitize.PairedFlags, noArgs: true,
-			run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-				return sanitize.Paired(sanitizeEnv(cmd, environ), set)
-			}}.command(environ),
-		tool{use: "summarize <trace directory>", short: "Report what a trace shows", long: recordSummarizeLong,
-			exits: recordSummarizeExits,
-			run: func(cmd *cobra.Command, _ map[string]string, args []string) error {
-				return record.Summarize(recordEnv(cmd), args)
-			}}.command(environ),
-		tool{use: "ipmi --log file [--ipmitool path] [--] <ipmitool arguments>",
-			short: "Log an ipmitool call's sub-command and option names, then run it", long: recordShimLong,
-			exits: recordShimExits, flags: record.ShimFlags, passes: true,
-			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
-				return record.Shim(recordEnv(cmd), set, args)
-			}}.command(environ),
-	)
-	return cmd
+		sub: []tool{
+			{use: "verify [--denylist file] [--waivers file] <trace directory>",
+				short: "Scan a trace for what it must not hold", long: recordVerifyLong, exits: recordVerifyExits,
+				flags: record.VerifyFlags, args: anyArgs,
+				run: func(cmd *cobra.Command, set map[string]string, args []string) error {
+					return record.Verify(processEnv(cmd, environ), set, args)
+				}},
+			{use: "sanitize", short: "Make a trace or metrics file safe to share",
+				long:  fmt.Sprintf(recordSanitizeLong, strings.Join(config.Names(sanitize.PairedFlags, config.Config), ", ")),
+				exits: recordSanitizeExits, flags: sanitize.PairedFlags,
+				run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
+					return sanitize.Paired(processEnv(cmd, environ), set)
+				}},
+			{use: "summarize <trace directory>", short: "Report what a trace shows", long: recordSummarizeLong,
+				exits: recordSummarizeExits, args: anyArgs,
+				run: func(cmd *cobra.Command, _ map[string]string, args []string) error {
+					return record.Summarize(processEnv(cmd, environ), args)
+				}},
+			{use: "ipmi --log file [--ipmitool path] [--] <ipmitool arguments>",
+				short: "Log an ipmitool call's sub-command and option names, then run it", long: recordShimLong,
+				exits: recordShimExits, flags: record.ShimFlags, passes: true, args: anyArgs,
+				run: func(cmd *cobra.Command, set map[string]string, args []string) error {
+					return record.Shim(processEnv(cmd, environ), set, args)
+				}},
+		}}
 }

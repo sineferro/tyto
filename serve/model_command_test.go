@@ -128,7 +128,7 @@ func TestServeModel(t *testing.T) {
 			want string
 		}{
 			"--model":                      {mo.line("--model", mo.platform, "--bundle", mo.bundle), 2, "unknown or malformed"},
-			"model in the settings file":   {mo.line("--config", conf), 2, "settings file"},
+			"model in the settings file":   {mo.line("--config", conf), 2, "config file: line 1: an unknown key"},
 			"a bundle and no platform":     {mo.line("--bundle", mo.bundle), 2, "--platform"},
 			"a platform and no roost":      {unroosted, 2, "--roost"},
 			"a family and no capture":      {mo.alone("--family", mo.family), 2, "--family"},

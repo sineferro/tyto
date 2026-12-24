@@ -15,10 +15,10 @@ page explains what the pieces are.
   roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
   with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
-  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt`, `ipmi.txt` and `host.txt` with one
-  `make gate FROM=<file>`, which takes the Go cases from the tagged pass `make test COUNT=1 JSONDIR=<dir>` already made
-  (`<dir>/test-hooks.json`) instead of running the tests again, and still runs the scenarios; it needs `python3` and
-  the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
+  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt`, `ipmi.txt`, `host.txt` and
+  `emulated.txt` (the Makefile's `CIGATES`) with one `make gate-ci FROM=<file>`, which takes the Go cases from the tagged
+  pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the tests again, and
+  still runs the scenarios; it needs `python3` and the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
   on that roost's scenarios of those names: a case it lacks scenarios for is pending, the Go cases are not run, and
   only a failure fails. After editing a gates file, run `go test ./internal/dev/gatecheck`, which pins what the files
   say, among them that every scenario of the test roost is named by a case line.
@@ -111,7 +111,7 @@ its timer with `BlockUntil`; advancing first is the classic flake.
 - CI runs the quick checks (`.github/workflows/check.yml`: one job lints with and without the tag and checks SPDX
   headers, a second runs the simulator's short tests beside it) on every push and pull request. The slow runs go on
   every push to `main` and every pull request, and may be dispatched by hand: the full tests and the gates (`unit.yml`,
-  one `make test COUNT=1`, then `make gate FROM=` over every CI gates file, judged from that run), the race run
+  one `make test COUNT=1`, then `make gate-ci FROM=` over every CI gates file, judged from that run), the race run
   (`race.yml`, `make race PART=1/2` and `2/2`) and the build (`build.yml`). The build runs one job per target, in
   parallel: Linux and macOS on amd64 and arm64, and FreeBSD, NetBSD and OpenBSD on amd64. Each builds the release binary
   for its target (no tags, `CGO_ENABLED=0`, `-trimpath`), checks it with `scripts/check-release-binary.sh` (no test hook

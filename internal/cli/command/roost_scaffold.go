@@ -99,16 +99,16 @@ written into: if it, or any file to write, is there, nothing is written.
 A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
 roost check exits 0 on what is written.`
 
-func scaffoldCommand(environ []string) *cobra.Command {
+func scaffoldTool(environ []string) tool {
 	return tool{use: "scaffold", short: "Write a platform tree from a sanitized capture", long: roostScaffoldLong,
-		exits: scaffoldExits, flags: scaffoldFlag, noArgs: true,
+		exits: scaffoldExits, flags: scaffoldFlag,
 		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
 			req, err := authorRequest(environ, set, scaffoldFlag)
 			if err != nil {
 				return err
 			}
 			if req.Capture == "" || req.Platform == "" {
-				return malformed(cmd)
+				return exit.Usagef("--capture and --platform are required")
 			}
 			// A signal ends the run between the steps of its read and plan, or between files, removing those written.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -133,7 +133,7 @@ func scaffoldCommand(environ []string) *cobra.Command {
 					d.Breaks)
 			}
 			return out.or(nil)
-		}}.command(environ)
+		}}
 }
 
 // scaffoldExit is err, a scaffold's refusal, as the command's exit: as authorExit has it, but for a run a signal ended,

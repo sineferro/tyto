@@ -4,11 +4,14 @@ package command
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/serve"
+	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestServe(t *testing.T) {
@@ -77,4 +80,29 @@ func serveFlagNames() string {
 		names += f.Name + " "
 	}
 	return names
+}
+
+// A list of the operator's routes written by hand drifts from the ones registered, so the help lists none and every
+// route it does name is one the operator document holds.
+func TestServeHelpNamesRegisteredRoutes(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/reference/operator-api.json")
+	testkit.Must(t, err)
+	var doc struct{ Paths map[string]any }
+	testkit.Must(t, json.Unmarshal(raw, &doc))
+	const listing = "/admin/v1/openapi.json"
+	if !strings.Contains(serveLong, "GET "+listing+" lists every route") {
+		t.Errorf("serve's help does not say where every route is listed")
+	}
+	for _, path := range regexp.MustCompile(`/admin/v1/[a-z./-]*[a-z/]`).FindAllString(serveLong, -1) {
+		found := path == listing
+		for registered := range doc.Paths {
+			found = found || registered == path || strings.HasSuffix(path, "/") && strings.HasPrefix(registered, path)
+		}
+		if !found {
+			t.Errorf("serve's help names %s, which is no route", path)
+		}
+	}
+	if strings.Contains(serveLong, "button-hold") {
+		t.Errorf("serve's help lists machine acts by hand")
+	}
 }

@@ -50,7 +50,7 @@ variables unset, as the `capture-safely` skill says.
 6. **Serve it and read its status:**
 
    ```
-   token=<at least 16 bytes>    # not exported: every other tyto command refuses TYTO_ADMIN_TOKEN
+   token=<at least 16 bytes>
    TYTO_ADMIN_TOKEN=$token tyto serve --roost <roost> --platform <tree> --accounts <file> \
        --addr 127.0.0.1:18443 --admin-addr 127.0.0.1:18444 &
    # once it prints "admin 127.0.0.1:18444":
