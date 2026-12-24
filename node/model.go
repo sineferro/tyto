@@ -29,6 +29,7 @@ type model struct {
 	beliefs  map[answerer.ID]*belief.Machine // the controllers that desync, each over the machine as it believes it
 	b        generate.Binding
 	pl       *platform.Platform
+	tree     string       // the path of the platform tree in its roost
 	bundle   string       // the bundle of the platform tree that the model is of
 	computer string       // the computer the BMC powers; "" for none
 	host     machine.Host // that computer, as the machine runs it
@@ -39,7 +40,7 @@ type model struct {
 // modelOf is the model of the node as the start r has it, its capture as t serves it, made from bp. What the node's controllers
 // attest with outlives the model, with the state that the first of its machines started in.
 func (n *Node) modelOf(bp *blueprint.Blueprint, r *admission.Resolved, t *recorded.Tree) (*model, error) {
-	mo := &model{pl: r.Platform(), bundle: r.Bundle(), computer: bp.Computer, host: bp.Host, hosted: bp.Hosted}
+	mo := &model{pl: r.Platform(), tree: r.Tree(), bundle: r.Bundle(), computer: bp.Computer, host: bp.Host, hosted: bp.Hosted}
 	made, err := bp.Model(r, t, blueprint.Settings{Clock: n.clk, Index: n.index, Seed: n.cfg.Seed, Ledger: n.ledger,
 		Attesting: n.att, NextID: func() int { return int(mo.ids.Add(1)) }})
 	if err != nil {

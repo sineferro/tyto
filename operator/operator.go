@@ -21,7 +21,7 @@ type Validity struct {
 	Unvalidated  []Unvalidated                `json:"unvalidated"`
 	Pins         []pins.Pin                   `json:"pins"`
 	Source       []Sourced                    `json:"source"`
-	Warnings     []string                     `json:"warnings"` // the import's warnings, in fixed words
+	Warnings     []string                     `json:"warnings"` // the import's, and what the node does without
 	Unknown      int                          `json:"unknown"`  // answers no fingerprint of the family names, served as the BMC's
 	Exposure     bool                         `json:"exposure"`
 	Uncalibrated []Uncalibrated               `json:"uncalibrated,omitempty"`

@@ -31,6 +31,7 @@ import (
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 )
@@ -266,9 +267,9 @@ func TestModelCannotPin(t *testing.T) {
 		pin   bool
 		want  admission.Kind
 	}{
-		{"a model with pins is refused", true, true, admission.KindPin},
-		{"a model without pins starts", true, false, ""},
-		{"a replay with pins starts", false, true, ""},
+		{"a model with pins is refused", true, true, blueprint.KindPin},
+		{"a model without pins starts", true, false, admission.Kind{}},
+		{"a replay with pins starts", false, true, admission.Kind{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cfg := capturedCfg(t, m)
@@ -280,7 +281,7 @@ func TestModelCannotPin(t *testing.T) {
 			if err == nil {
 				n.Close()
 			}
-			if got := refusalKind(err); got != c.want || (n == nil) != (c.want != "") {
+			if got := refusalKind(err); got != c.want || (n == nil) != (c.want != (admission.Kind{})) {
 				t.Errorf("New = %v, %v; want kind %q", n, err, c.want)
 			}
 		})
@@ -657,7 +658,7 @@ func TestRelayModelServes(t *testing.T) {
 	t.Run("a bundle's images are what the machine runs and the versions show, not the capture's", func(t *testing.T) {
 		cfg := editedCfg(t, m, "b2", func(tree string) {
 			levels := pl.Bundle.Controllers
-			nodetest.WriteAt(t, tree, "bundles/b2.yaml", "apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: "+
+			nodetest.WriteAt(t, tree, "bundles/b2.yaml", "apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: "+
 				levels[string(answerer.BMC)]+", "+string(m.RelayAnswerer(t))+": "+levels[string(m.RelayAnswerer(t))]+
 				"}\ncomponents: {"+image(bmc)+": \""+bmcImage+"\", "+image(ctl)+": \""+ctlImage+"\", "+image(accel)+": \""+
 				accelImage+"\"}\n")

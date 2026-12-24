@@ -15,6 +15,7 @@ import (
 
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // Console is a remote console of the machine's IPMI over LAN.
@@ -81,13 +82,30 @@ func (r *play) hangUp(ctx context.Context) {
 	HangUp(ctx, open...)
 }
 
+// errSuite ends the reading of a scenario at a command whose session no login here can open.
+var errSuite = errors.New("a cipher suite that tyto does not serve")
+
+// unserved is the step of the first command of s over IPMI in a session of a cipher suite that tyto does not serve, -1 where
+// there is none.
+func unserved(s *scenariofile.Scenario) int {
+	at := -1
+	_ = s.EachIPMI(func(step int, _ string, c *scenariofile.IPMI) error {
+		if suite, ok := c.Cipher(); !ok || !rmcp.Serves(suite) {
+			at = step
+			return errSuite
+		}
+		return nil
+	})
+	return at
+}
+
 // ipmiLogin is what the step's session is opened with, its placeholders filled in.
 func (r *play) ipmiLogin(st *scenariofile.IPMI) (IPMILogin, bool) {
 	l, ok := r.login(st.Login.Login)
-	suite, served := st.Cipher()
+	suite, _ := st.Cipher() // one that Run found can be served
 	admin := st.Login.Admin
 	return IPMILogin{Login: l, Level: st.Privilege(), Suite: suite},
-		ok && served && (admin || len(l.User) <= scenariofile.MaxIPMIUser && len(l.Password) <= scenariofile.MaxIPMIPassword)
+		ok && (admin || len(l.User) <= scenariofile.MaxIPMIUser && len(l.Password) <= scenariofile.MaxIPMIPassword)
 }
 
 // opened is the session of the login that an earlier step opened, or a new one.

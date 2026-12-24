@@ -11,6 +11,7 @@ import (
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/machine"
@@ -41,12 +42,19 @@ func Refused(ref *admission.Refusal) error {
 	return &refusedStart{ref: ref, text: ref.Describe("", modelled)}
 }
 
+// suiteError is a scenario's command over IPMI under a cipher suite that tyto does not serve, by its place in the file.
+type suiteError struct{ at string }
+
+func (e *suiteError) Error() string { return e.at + ": a cipher suite that tyto does not serve" }
+
 // modelled is why a model refused, of a firmware, a reading, a device or a LAN parameter that IPMI's set cannot have, of a
-// family without a cipher suite to offer, of stated rows, or one of reasons, and else the step of the model that refused.
+// family without a cipher suite to offer, of what a recipe or a step asks and tyto cannot do, of stated rows, or one of
+// reasons, and else the step of the model that refused.
 func modelled(err error) string {
 	why := cmp.Or(said[*blueprint.FirmwareError](err), said[*blueprint.ReadingError](err), said[*blueprint.DeviceError](err),
 		said[*blueprint.ParameterError](err), said[*blueprint.CommandError](err), said[*blueprint.SuitesError](err),
-		said[*placement.PointerError](err), quantity.Words(err), wordsOf(err, reasons), admission.Unread(err))
+		said[*emulated.RecipeError](err), said[*suiteError](err), said[*placement.PointerError](err),
+		quantity.Words(err), wordsOf(err, reasons), admission.Unread(err))
 	if m, ok := errors.AsType[*blueprint.ModelError](err); ok && why == "" {
 		why = m.Step
 	}

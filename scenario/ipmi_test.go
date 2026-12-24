@@ -17,6 +17,27 @@ import (
 	"github.com/sineferro/tyto/scenario"
 )
 
+// A scenario with a command under a suite that is not served fails at its step before any step is run.
+func TestIPMISuiteNotServed(t *testing.T) {
+	const first = "  - request: {login: admin, method: GET, path: /redfish/v1/Plain}\n"
+	for name, step := range map[string]string{
+		"a command": cmd(", suite: 4"),
+		"a wait":    "  - wait: {polls: 1, ipmi: {login: admin, netFn: 6, command: 1, suite: 19}, expect: {code: 0}}\n",
+		"a login":   "  - ipmi: {login: {user: a, password: b}, suite: 4, expect: {login: refused}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, c := newSCBMC(t), &scConsole{}
+			tg := b.target()
+			tg.IPMI = c
+			scFailed(t, scRun(t, scNeeds, first+cmd("")+step, tg), 2, -1, -1, "suite")
+			c.wantLog(t)
+			if got := b.sent(); len(got) != 0 {
+				t.Errorf("the service was sent %v", got)
+			}
+		})
+	}
+}
+
 // scConsole is a console whose node takes the password pw at any level but a callback's, and answers as answer says. It
 // tells what was asked of it, in order, in log.
 type scConsole struct {

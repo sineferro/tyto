@@ -163,7 +163,7 @@ func (s *settings) offer(suites []Suite) error {
 	for _, o := range suites {
 		suite, ok := ipmi.LookupSuite(o.ID)
 		switch {
-		case !ok:
+		case !ok || !rmcp.Serves(suite):
 			return refused("cipher suite")
 		case seen[o.ID]:
 			return refused("cipher suite twice")

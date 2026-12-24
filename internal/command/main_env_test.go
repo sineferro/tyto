@@ -89,3 +89,29 @@ func TestStaleVariable(t *testing.T) {
 		}
 	})
 }
+
+// Who has gone over to the program roost has its ROOST_ variables set: a command that both have says that tyto takes none.
+func TestRoostsVariables(t *testing.T) {
+	const (
+		key   = "tyto: warning: no effect from ROOST_KEY: tyto reads TYTO_KEY\n"
+		roost = "tyto: warning: no effect from ROOST_ROOST: tyto reads TYTO_ROOST\n"
+	)
+	t.Chdir(t.TempDir())
+	for _, c := range []struct {
+		command string
+		environ []string
+		want    string
+	}{
+		{"capture sanitize", []string{"ROOST_KEY=HUNTER2"}, key},
+		{"capture sanitize", []string{"ROOST_KEY=HUNTER2", "TYTO_KEY=k"}, ""},
+		{"serve", []string{"ROOST_ROOST=HUNTER2"}, roost},
+		{"serve", []string{"ROOST_ROOST=HUNTER2", "TYTO_ROOST=r"}, ""},
+		{"roost check", []string{"ROOST_ROOST=HUNTER2"}, roost},
+		{"roost compare", []string{"ROOST_ROOST=HUNTER2"}, roost},
+	} {
+		_, stderr := runWith(t, c.environ, strings.Fields(c.command)...)
+		if got, _, _ := strings.Cut(stderr, "tyto "+c.command+": "); got != c.want {
+			t.Errorf("%s with %q: warned %q, want %q", c.command, c.environ, got, c.want)
+		}
+	}
+}

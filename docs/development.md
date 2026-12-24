@@ -28,6 +28,7 @@ Commands:
 - `internal/command`: the `tyto` command tree. `internal/command/e2e` holds the tests of roost's authoring aids that need a
   node, run as this command runs them.
 - `internal/roostcheck`: holds a roost's starts to the start a node makes of each.
+- `internal/provenance`: how a roost's digest and the label of its revision are named together.
 
 Internal codecs:
 

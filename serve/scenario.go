@@ -11,17 +11,17 @@ import (
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/roost/yamlread"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/node"
 )
 
 // scenarioStart is the request that starts machine as the scenario of the roost starts it, by the families of table, and
 // the entries of its schedule with the machine's values in. The machine is the only one the scenario applies to when none
 // is named.
-func scenarioStart(r *roostdir.Roost, table profile.Table, scenario, machine string, pin bool) (admission.Request,
-	[]node.Entry, error) {
+func scenarioStart(r *roostdir.Roost, table profile.Table, scenario, machine string) (admission.Request, []node.Entry,
+	error) {
 	s, err := r.Scenario(scenario)
-	if errors.Is(err, yamlread.ErrMissing) {
+	if errors.Is(err, yamlfile.ErrMissing) {
 		return admission.Request{}, nil, exit.Usagef("--scenario names no scenario of the roost")
 	}
 	if err != nil {
@@ -62,9 +62,7 @@ func scenarioStart(r *roostdir.Roost, table profile.Table, scenario, machine str
 	if err != nil {
 		return admission.Request{}, nil, refusal(exit.Policy, "the scenario's schedule does not fill in on the machine")
 	}
-	req := admission.For(l)
-	req.Pin = pin
-	return req, loads(entries), nil
+	return admission.For(l), loads(entries), nil
 }
 
 // loads are the entries of a schedule as a node is loaded with them.

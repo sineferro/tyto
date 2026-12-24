@@ -41,6 +41,9 @@ type Clock struct {
 	written bool // a time register was written since the start
 }
 
+// HasClock says whether the clock chip of that name is played: the one whose registers a Clock has.
+func HasClock(name string) bool { return name == "nct3018y" }
+
 // NewClock is a chip that tells what now says, and gives set the time each write of the firmware leaves, once it has ended.
 // It does not answer where now is nil; where set is nil, what is written is dropped. Both return without waiting.
 func NewClock(now func() time.Time, set func(time.Time)) *Clock { return &Clock{now: now, set: set} }

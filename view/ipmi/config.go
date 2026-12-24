@@ -120,7 +120,7 @@ type Ran struct {
 	Lost    bool      // it was not carried out, as the fault had no session left for it, and has no code
 }
 
-// Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by.
+// Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by. It is one that rmcp.Serves.
 type Suite struct {
 	ID uint8
 	// Limit is the highest level the suite may be used at, zero being every level, which is told as that of an administrator.

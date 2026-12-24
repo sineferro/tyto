@@ -61,6 +61,7 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/program/version"
 	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/roostrun"
@@ -128,7 +129,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		vmHost = &roostrun.VMHost{QEMU: *qemu}
 	}
-	if !roostdir.ValidRevision(*revision) {
+	if !provenance.ValidRevision(*revision) {
 		return fail(2, "-roost-revision is at most 128 bytes of printable ASCII, with no space")
 	}
 	for _, n := range fs.Args() {
@@ -181,7 +182,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	out := &report{w: stdout, json: *asJSON}
 	if !out.json {
-		out.write("scenarios: " + roostdir.Provenance(digest, *revision) + ran + "\n")
+		out.write("scenarios: " + provenance.Line(digest, *revision) + ran + "\n")
 	}
 	err = roostrun.Run(ctx, roostrun.Options{Roost: served, Scenarios: only, VM: vmHost, Emulated: emu}, out.add)
 	out.finish()

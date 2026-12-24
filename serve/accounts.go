@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sineferro/roost/yamlread"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -72,7 +72,7 @@ func credential(s string) bool {
 
 // readAccounts reads the accounts file at path, no further than its cap, and a regular file alone, never waiting on a FIFO.
 func readAccounts(path string) ([]controller.Account, error) {
-	b, err := yamlread.ReadFile(path, maxAccountsFile)
+	b, err := yamlfile.ReadFile(path, maxAccountsFile)
 	if err != nil {
 		return nil, err
 	}

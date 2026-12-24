@@ -15,7 +15,7 @@ import (
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/yamlread"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
 )
@@ -197,7 +197,7 @@ func (w *world) built(ctx context.Context, reg *Registry, s *scenariofile.Scenar
 	names := toolsOf(s)
 	for _, name := range names {
 		switch _, err := w.r.Tool(name); {
-		case errors.Is(err, yamlread.ErrMissing):
+		case errors.Is(err, yamlfile.ErrMissing):
 			return nil, nil, errUnknown
 		case err != nil:
 			return nil, nil, err

@@ -159,7 +159,7 @@ func TestEngineOperate(t *testing.T) {
 			t.Errorf("an answer of exactly the bound was refused: %v", err)
 		}
 		_, got, err := e.send(ctx, http.MethodGet, "/admin/v1/clock", nil, int64(len(body))-1)
-		if !errors.Is(err, errLevel) || got != nil {
+		if !errors.Is(err, errLong) || got != nil {
 			t.Errorf("an answer past the bound gave %q, %v", got, err)
 		}
 	})

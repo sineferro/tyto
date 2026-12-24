@@ -7,9 +7,8 @@ then the environment, then the `--config` file, then the default. The file is on
 to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
 A fixed setting is no setting: its default always stands. A `TYTO_` variable whose name no command
 reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests. The program
-roost has the commands of `capture`, `record` and `roost` too, but for `roost check` and
-`roost compare`, and reads `ROOST_` variables: where one is set, and nothing gives tyto the same
-setting, those commands say so on standard error and go on without it.
+roost reads `ROOST_` variables: where one is set, and nothing gives tyto the same setting, tyto says so on
+standard error and goes on without it.
 
 ## `tyto capture`
 
@@ -73,7 +72,7 @@ setting, those commands say so on standard error and go on without it.
 | `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
 | `denylist` | flag, file |  | a file of words the residual scan reports, one per line |
 | `waivers` | file |  | a file of waivers for residual findings |
-| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
+| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
 | `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
 | `time-shift` | file | `0s` | shift every timestamp by this duration |
@@ -128,7 +127,7 @@ setting, those commands say so on standard error and go on without it.
 | ------- | -------- | ------- | ------- |
 | `upstream` | flag, file |  | https://host[:port] of the BMC; required |
 | `label` | flag, file |  | the label of the run, one path element; required |
-| `intent` | flag, file |  | read-only or write; required |
+| `intent` | flag, file |  | read-only or write; required. It is stated and not enforced: record verify lists the writes of a read-only run |
 | `listen` | flag, file | `127.0.0.1:8443` | the loopback address to listen on |
 | `out` | flag, file |  | the output directory; default captures/raw/\<label\>-\<UTC\>/ |
 | `path-rules` | file |  | a YAML file listing patterns that template a path segment |
@@ -159,7 +158,7 @@ setting, those commands say so on standard error and go on without it.
 | `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
 | `denylist` | file |  | a file of words the residual scan reports, one per line |
 | `waivers` | file |  | a file of waivers for residual findings |
-| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
+| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
 | `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
 | `time-shift` | file | `0s` | shift every timestamp by this duration |
@@ -180,6 +179,7 @@ setting, those commands say so on standard error and go on without it.
 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `roost-revision` | flag, `TYTO_ROOST_REVISION` |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
 
 ## `tyto roost compare`
@@ -187,6 +187,7 @@ setting, those commands say so on standard error and go on without it.
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
 | `set` | flag |  | the sets to compare, comma-separated, each \<tree\>/\<controller\>/\<level\>; every set that lists captures, by default |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 
 ## `tyto roost gaps`
 

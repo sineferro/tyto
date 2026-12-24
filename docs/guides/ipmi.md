@@ -205,6 +205,8 @@ controller's writes. A write of an account does not wait for an update.
 
 ## What it does not do
 
+- **Cipher suites with xRC4, or with the MD5-128 integrity**: 4, 5, 9 to 14, 18 and 19. A login with one is refused as with a
+  suite that is not offered.
 - **IPMI 1.5 sessions.** They are dropped without an answer. What a client asks before it logs in is answered in the 1.5
   framing too.
 - **A BMC key** (Kg), the second secret of a login. Leave it empty in your client: a login with one fails.
@@ -219,6 +221,28 @@ controller's writes. A write of an account does not wait for an update.
   Status, Suspend/Resume Payload Encryption.
 - **IPv6 settings** in the LAN configuration, and a limit on the sessions of one user, which Set User Access refuses.
 - **Redfish credentials** given out over IPMI, whatever a family states.
+
+### What a node does without
+
+A family says what its controller does, which may be more than that. A client that asks for none of it sees no difference, so
+the node starts, does without, and says so: on standard error as `tyto serve` starts, in the status's
+[`warnings`](serve.md#read-the-runs-validity), and in the report of [`tyto roost
+check`](../reference/roost-check.md#output-and-exit-codes).
+
+| The family states | The node |
+|---|---|
+| in `cipherSuites`, a suite that is not served | offers the others, and counts and lists those alone |
+| `legacySessions: true` | tells a client that it has sessions of IPMI 2.0 only |
+| `sdrs: true` | leaves the bit for device SDRs clear in Get Device ID |
+
+```
+tyto serve: families/<family>.yaml states cipher suite 4 in its profile at /ipmi/cipherSuites/value/1/id, which tyto does not serve, so the node does not offer it
+```
+
+The pointer is within the profile: the `defaults` of the family or the `profile` of an image. A family whose suites are all of
+the kind that is not served is refused, by the check and at a start, since no client could log in. A level that `commandLevels`
+gives a command that is not served changes nothing, and nor does a boot option of `unservedBootOptions` that the node never
+has: the command and the option are refused either way.
 
 ## Break it
 
@@ -383,9 +407,10 @@ defaults:
 
 `tyto roost check` refuses what cannot be: a place that the capture has no value at, a reading that the hardware never
 has, a record that breaks its own format, an event log that the set does not model. It tells of a family that limits a
-cipher suite and leaves out `suiteLimits`, as no login is held to that limit then. What you leave out it does not tell:
-start a node and read its [status](serve.md#read-the-runs-validity), where each default is a `provisional` row. The
-`counted` platform and family of the test roost are an example of nearly every key.
+cipher suite and leaves out `suiteLimits`, as no login is held to that limit then, and of what a family states and [no node
+does](#what-a-node-does-without). What you leave out it does not tell: start a node and read its
+[status](serve.md#read-the-runs-validity), where each default is a `provisional` row. The `counted` platform and family of
+the test roost are an example of nearly every key.
 
 ## How each part behaves
 

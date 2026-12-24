@@ -21,6 +21,9 @@ const (
 	Readings
 )
 
+// ReadingNames are the names of the readings, as a recipe keys the signals of a part by them.
+var ReadingNames = [Readings]string{VIN: "vin", VOUT: "vout", IOUT: "iout", PIN: "pin", TEMP: "temp"}
+
 // PMBusState is what the board's power part is to show: whether it is there, whether its power is on, and each reading with
 // whether it holds.
 type PMBusState struct {
@@ -215,6 +218,12 @@ type PMBus struct {
 	refused bool // the transfer was refused a byte, so it takes no more
 	reading bool // the transfer has turned to reading
 	out     []byte
+}
+
+// HasPMBus says whether the power part of that name is played, and whether its scale hangs on the board's shunt.
+func HasPMBus(name string) (shunt, ok bool) {
+	c, ok := powerChips[name]
+	return c.perShunt != [Readings]bool{}, ok
 }
 
 // NewPMBus is the part of the chip of that name at the 7-bit address, false where there is none; shunt, in micro-ohms, is the

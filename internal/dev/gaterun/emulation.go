@@ -12,7 +12,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/sineferro/roost/yamlread"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
@@ -30,7 +30,7 @@ const copyPrefix = "gaterun-roost-"
 // not replaced, and the copy passes the check of a roost. It gives the copy, made under parent, which the caller removes;
 // a copy that a process which has ended left under parent is removed first.
 func emulationOf(ctx context.Context, parent, dir, setup string) (string, *roostrun.Emulated, error) {
-	data, err := yamlread.ReadFile(filepath.Join(setup, "settings.yaml"), maxSettings)
+	data, err := yamlfile.ReadFile(filepath.Join(setup, "settings.yaml"), maxSettings)
 	if err != nil {
 		return "", nil, errSettings
 	}
@@ -39,8 +39,8 @@ func emulationOf(ctx context.Context, parent, dir, setup string) (string, *roost
 		Password string            `yaml:"password"`
 		Roles    map[string]string `yaml:"roles"`
 	}
-	_, err = yamlread.New(yamlread.Limits{Bytes: maxSettings, Nodes: 64, Width: 16, Depth: 4}).Parse(data)
-	if err != nil || yamlread.DecodeText(data, &f) != nil || f.User == "" || f.Password == "" || f.Roles["system"] == "" {
+	_, err = yamlfile.New(yamlfile.Limits{Bytes: maxSettings, Nodes: 64, Width: 16, Depth: 4}).Parse(data)
+	if err != nil || yamlfile.DecodeText(data, &f) != nil || f.User == "" || f.Password == "" || f.Roles["system"] == "" {
 		return "", nil, errSettings
 	}
 	prune(parent)

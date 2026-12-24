@@ -1,6 +1,7 @@
 # The roost check
 
-`tyto roost check [DIR]` checks the roost at DIR, the working directory by default, as `tyto serve` would at a node's start.
+`tyto roost check [DIR]` checks the roost at DIR, which `--roost` or `TYTO_ROOST` may name instead, the working directory by
+default, as `tyto serve` would at a node's start.
 What a roost holds, and every key of its files, is in [the roost reference][roost: roost.md] of the roost project.
 
 It makes the check of [`roost check`][roost: roost.md#roost-check] first, which holds each file to its form and to the
@@ -13,6 +14,10 @@ files it names. Then it does what needs a simulator:
 2. It holds each operator step and each entry of each schedule of each scenario to [the operator API](operator-api.json): an
    act it does not have, a body it refuses or a status it does not answer is refused with the scenario's file and the
    step's or entry's index.
+3. It holds each recipe of each emulation file, whatever level it is for, to
+   [what tyto plays](../guides/emulate.md#what-tyto-plays), and each IPMI command of each scenario to
+   [the cipher suites it serves](../guides/ipmi.md#what-it-does-not-do). What tyto cannot do is refused with the file and the
+   pointer, as a start with `--emulate` and the scenario runner refuse it. The check needs no `--emulate` and starts no emulator.
 
 It reads nothing outside a roost's layout, and of `captures/` only the sanitized captures a set names: one at a time, all of
 them within one budget of bytes, twice the bound serve reads one capture within.
@@ -76,6 +81,7 @@ The reasons:
 | the family's profile has a negative limit, or a surface trigger or load step waits for more connections or sessions than it allows | 4 |
 | the family's profile gives no form for a write the node must answer | 4 |
 | the platform cannot model the capture | 4 |
+| it asks what the simulator cannot do: a recipe of an emulation file, or an IPMI command of a scenario | 4 |
 | the tree's bundles that serve IPMI differ in the ipmi.users of their family | 4 |
 
 ## Output and exit codes
@@ -90,6 +96,7 @@ scenario is no directory that a roost has, so nothing in it was checked
 ```
 
 That notice is of a stray directory, or link, at the roost's top, which may be a kind's name misspelled: here `scenarios/`.
+Others are of what a family's IPMI states and [a node does without](../guides/ipmi.md#what-a-node-does-without).
 
 `tyto serve --roost` reports the same digest in its status, as `roostDigest`, and the reports of `make scenarios` and
 `make gate` name it. The status lists in `captures` each sanitized capture the node has served, the one it started on and

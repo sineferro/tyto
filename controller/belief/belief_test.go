@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -20,7 +21,7 @@ func TestDesync(t *testing.T) {
 		w := worldOf(t, "s", rule("power-on", platform.DesyncDropped))
 		w.operate(machine.Power{Computer: "host", Op: machine.Off})
 		w.clk.Advance(time.Minute)
-		if v, _ := w.core.View().Value(hostPower); v.Text != machine.PowerOff {
+		if v, _ := w.core.View().Value(hostPower); v.Text != statekey.PowerOff {
 			t.Fatalf("the host is %q, want it off", v.Text)
 		}
 		id := w.arm("power-on", 1)
@@ -29,7 +30,7 @@ func TestDesync(t *testing.T) {
 			t.Fatalf("the dropped power-on answered %+v, want it applied", r)
 		}
 		w.clk.Advance(time.Minute)
-		if v, _ := w.core.View().Value(hostPower); v.Text != machine.PowerOff {
+		if v, _ := w.core.View().Value(hostPower); v.Text != statekey.PowerOff {
 			t.Errorf("the host is %q after a dropped power-on, want it still off", v.Text)
 		}
 		rep := w.b.Report()
@@ -37,14 +38,14 @@ func TestDesync(t *testing.T) {
 			rep.Armed[0].Applied != 1 {
 			t.Errorf("report %+v, want one dropped, the armed entry applied once and no difference", rep)
 		}
-		if v, _ := w.b.View().Value(hostPower); v.Text != machine.PowerOff {
+		if v, _ := w.b.View().Value(hostPower); v.Text != statekey.PowerOff {
 			t.Errorf("the controller sees %q, want the truth", v.Text)
 		}
 		if r := w.b.Do(on); r.Outcome != machine.Applied {
 			t.Fatalf("the second power-on answered %+v", r)
 		}
 		w.clk.Advance(time.Minute)
-		if v, _ := w.core.View().Value(hostPower); v.Text != machine.PowerOn {
+		if v, _ := w.core.View().Value(hostPower); v.Text != statekey.PowerOn {
 			t.Errorf("the host is %q after the armed entry was used up, want it on", v.Text)
 		}
 		if rep := w.b.Report(); rep.Dropped != 1 {
@@ -304,9 +305,9 @@ func TestDesyncEffects(t *testing.T) {
 		{"dc cycle", "power-cycle", machine.Reset{Target: "host", Class: machine.DCCycle}, false},
 		{"boot override", "boot-override", machine.Boot{Computer: "host", Target: "Pxe", Mode: "UEFI"}, false},
 		{"boot order", "boot-order", machine.BootOrder{Computer: "host", Entries: []string{"b", "a"}}, false},
-		{"settings", "settings", machine.Stage{Computer: "host", Settings: map[string]string{machine.BootMode: "UEFI"}}, false},
+		{"settings", "settings", machine.Stage{Computer: "host", Settings: map[string]string{statekey.BootMode: "UEFI"}}, false},
 		{"media", "media", machine.Media{Computer: "host", Slot: "cd", Image: "x"}, false},
-		{"firmware write", "firmware-write", machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: machine.Pending,
+		{"firmware write", "firmware-write", machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Pending,
 			Version: "2.0"}, false},
 	}
 	for _, c := range cases {
@@ -527,7 +528,7 @@ func TestDesyncPassesThrough(t *testing.T) {
 	if v, ok := w.b.View().Value(hostOrder); !ok || v.Text != `["x"]` {
 		t.Errorf("belief %q, %v; want the truth", v.Text, ok)
 	}
-	serial := machine.Serial("bios")
+	serial := statekey.Serial("bios")
 	w.core.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
 		Act: machine.Replace{Component: "bios", Serial: "SN-2"}})
 	if got := w.b.LastChange(serial); got == 0 || got != w.core.LastChange(serial) {

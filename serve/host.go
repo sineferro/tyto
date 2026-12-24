@@ -11,7 +11,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/roost/yamlread"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
@@ -67,7 +67,7 @@ func (n networkFile) network(at func(string) string) vm.Network {
 	return vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
 }
 
-var hostLimits = yamlread.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 4, KeyWork: 1 << 10}
+var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 4, KeyWork: 1 << 10}
 
 // settingsFile is the settings file at path read and decoded, and where a path in it points: a relative path in it is the
 // directory of the file's.
@@ -75,19 +75,19 @@ func settingsFile(path string) (f hostFile, at func(string) string, doc *yaml.No
 	bad := func(why string) (hostFile, func(string) string, *yaml.Node, error) {
 		return hostFile{}, nil, nil, exit.Usagef("--vm: %s", why)
 	}
-	data, err := yamlread.ReadFile(path, hostLimits.Bytes)
+	data, err := yamlfile.ReadFile(path, hostLimits.Bytes)
 	if err != nil {
 		return bad("names no readable file")
 	}
-	root, err := yamlread.New(hostLimits).Parse(data)
+	root, err := yamlfile.New(hostLimits).Parse(data)
 	if err != nil || root.Content[0].Kind != yaml.MappingNode {
 		return bad("the file is not one YAML mapping")
 	}
 	doc = root.Content[0]
-	switch err := yamlread.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
+	switch err := yamlfile.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
 	case err != nil:
 		return bad("memory, processors, disk and a card's speed are whole numbers, written in digits alone")
-	case yamlread.Decode(doc, &f) != nil:
+	case yamlfile.Decode(doc, &f) != nil:
 		return bad("the file holds a key it does not take, or a value of the wrong kind")
 	}
 	abs, err := filepath.Abs(path)

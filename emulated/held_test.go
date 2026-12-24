@@ -24,7 +24,7 @@ func heldRecipe() *platform.Recipe {
 	r := recipe(time.Minute)
 	// Before the eMMC, so that what follows it is built again too.
 	r.Storage = slices.Insert(r.Storage, 2, platform.RecipeStorage{As: "flash", Index: indexed(3), Size: heldSize,
-		Holds: &platform.RecipeHolds{Component: "bios", Firmware: "fw", Format: platform.FormatFFS}})
+		Holds: &platform.RecipeHolds{Component: "bios", Firmware: "fw", Format: formatFFS}})
 	return r
 }
 

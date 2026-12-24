@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -156,6 +157,11 @@ func givenRecipe(path string) (*platform.Recipe, error) {
 	e, err := platform.ParseEmulation(b)
 	if err != nil {
 		return nil, err
+	}
+	for i := range e.Recipes {
+		if err := emulated.Playable("/recipes/"+strconv.Itoa(i), &e.Recipes[i]); err != nil {
+			return nil, err
+		}
 	}
 	if r, ok := e.For(""); ok {
 		return r, nil

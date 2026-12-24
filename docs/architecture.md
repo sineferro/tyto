@@ -37,7 +37,7 @@ that hold them.
   records for the controllers behind it, and holding an answer of every exposed controller. A modelled node then starts
   in the state its capture showed, settled: the machine is stepped in virtual time until nothing is left to change, and
   a capture that no settled state matches is refused. A replayed node has no machine and serves its capture as it is.
-  A refusal is one of a closed set of kinds, each with fixed words and an exit code, and names the place in the roost
+  A refusal is of a kind, roost's or tyto's own, each with fixed words and an exit code, and names the place in the roost
   it refuses, where there is one.
 - **Machine.** The state tyto models a machine as holding, regardless of how it is asked: power, resets, boot settings,
   firmware and keys, its signals and counters, and how its parts are seated, linked and faulted. It is the truth:

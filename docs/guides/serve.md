@@ -632,7 +632,7 @@ The answer is one object, `runValidity`. Its members:
 | `unvalidated` | each controller running on no profile of its own: its key, and why |
 | `source` | each value in use that no capture supplied: its controller, name, value (text, or a list) and `from` |
 | `pins` | the operator pins in force |
-| `warnings` | what the import noted, in fixed words, such as `importer: the bodies give no platform key` |
+| `warnings` | what the import noted, in fixed words, such as `importer: the bodies give no platform key`, and [what the family's IPMI states and the node does without](ipmi.md#what-a-node-does-without) |
 | `unknown` | answers no fingerprint of the family names, served as the BMC's |
 | `exposure` | true when the operator listener is on an address the tool under test could reach |
 | `placement` | each place the platform declares: its name, the value the node shows and `from`, `start` for one given with `--place` and `capture` for one left as captured |

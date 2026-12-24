@@ -17,6 +17,7 @@ import (
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/compare"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/serve"
 )
@@ -43,9 +44,12 @@ there, each machine over the platform tree that models it and the profile of its
 start, each tool file and the source directories it names, which are walked but never built or run, and each
 scenario's operator steps and scheduled entries against the operator API: an act it does not have, a body it refuses or
 a status it does not answer is refused with the scenario's file and the step's or entry's index, and a client step that
-names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Nothing outside the layout is
+names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Each recipe of an emulation
+file that asks for what tyto cannot play, and each IPMI command of a scenario under a cipher suite that tyto does not
+serve, is refused with the file and the pointer, whether or not a node would emulate. Nothing outside the layout is
 read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all; a tree whose
 capture the checkout does not hold is listed, one line for its set, and the check goes on.
+--roost or TYTO_ROOST may name the roost in place of DIR.
 
 A roost that passes is named first on standard output, as "roost sha256:<hex>": the SHA-256 of its tracked content,
 roost.yaml and every file and link under families, goldens, machines, platforms, sanitizer, scenarios and tools, by
@@ -76,6 +80,7 @@ an answer either side gave chunked alone, a Transfer-Encoding of chunked and the
 transport's, which a client reads either way, and a node frames every answer by its length. Another transfer coding, and
 an answer framed both ways, are not the transport's, and are compared. A set is named <tree>/<controller>/<level>, as
 its file under platforms/<tree>/controllers/ is.
+--roost or TYTO_ROOST may name the roost in place of DIR.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
 capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,
@@ -104,10 +109,11 @@ It proves that served equals captured, and nothing of the hardware the capture w
 var compareFlags = []config.Flag{
 	{Name: "set", Help: "the sets to compare, comma-separated, each <tree>/<controller>/<level>; every set that lists " +
 		"captures, by default"},
+	commands.RoostFlag,
 }
 
 // checkFlags are tyto roost check's settings.
-var checkFlags = []config.Flag{serve.RevisionFlag}
+var checkFlags = []config.Flag{commands.RoostFlag, serve.RevisionFlag}
 
 func roostTool() cli.Tool {
 	exits := commands.RoostExits()
@@ -116,11 +122,11 @@ func roostTool() cli.Tool {
 		{Use: "check [DIR]", Short: "Check a roost", Long: roostCheckLong, Exits: exits,
 			Flags: checkFlags, Args: 1,
 			Run: func(ctx context.Context, env config.Env, set map[string]string, args []string) error {
-				dir := dirArg(args)
-				eff, err := config.Settings(checkFlags, set, env.Getenv)
+				eff, err := commands.RoostSettings(env, checkFlags, set, args)
 				if err != nil {
 					return err
 				}
+				dir := eff["roost"].Val
 				revision, err := serve.Revision(eff)
 				if err != nil {
 					return err
@@ -132,7 +138,7 @@ func roostTool() cli.Tool {
 				}
 				out := cli.NewOutput(env.Stdout)
 				if err == nil {
-					fmt.Fprintln(out, roostdir.Provenance(digest, revision))
+					fmt.Fprintln(out, provenance.Line(digest, revision))
 					for _, line := range report {
 						fmt.Fprintln(out, line)
 					}
@@ -142,15 +148,18 @@ func roostTool() cli.Tool {
 		{Use: "compare [DIR]", Short: "Prove that what tyto serves of a roost is what was captured", Long: roostCompareLong,
 			Exits: compare.Exits, Flags: compareFlags, Args: 1,
 			Run: func(ctx context.Context, env config.Env, set map[string]string, args []string) error {
-				dir := dirArg(args)
+				eff, err := commands.RoostSettings(env, compareFlags, set, args)
+				if err != nil {
+					return err
+				}
 				var names []string
-				if v, ok := set["set"]; ok {
-					if names = strings.Split(v, ","); slices.Contains(names, "") {
+				if v, ok := eff["set"]; ok {
+					if names = strings.Split(v.Val, ","); slices.Contains(names, "") {
 						return exit.Usagef("--set names an empty set: name each <tree>/<controller>/<level>")
 					}
 				}
 				out := cli.NewOutput(env.Stdout)
-				err := compare.Run(ctx, dir, names, out, clock.Real())
+				err = compare.Run(ctx, eff["roost"].Val, names, out, clock.Real())
 				if _, own := errors.AsType[*exit.Error](err); !own && err != nil {
 					err = roostExit(err)
 				}
@@ -158,14 +167,6 @@ func roostTool() cli.Tool {
 			}},
 		commands.Scaffold(), commands.Gaps(roostcheck.Models), commands.PCI(),
 	}}
-}
-
-// dirArg is the directory a command was given, else the working directory.
-func dirArg(args []string) string {
-	if len(args) == 0 {
-		return "."
-	}
-	return args[0]
 }
 
 // roostExit is err as commands.RoostExit has it, but that a node's refusal takes its kind's exit, and that a check that

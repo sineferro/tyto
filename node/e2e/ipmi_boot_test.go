@@ -139,7 +139,7 @@ func TestIPMIBoot(t *testing.T) {
 			family string
 			keep   byte // what parameter 3 is set to
 		}{"kept by a family that says nothing, whatever parameter 3 says": {"", 0x17}, "kept by parameter 3": {expiring, 8},
-			"kept by a family without parameters 0 and 3": {"{unservedBootOptions: {value: [0, 3], from: manual}}", 0}} {
+			"kept by a family without parameters 0 and 3": {"{unservedBootOptions: {value: [0, 3, 6, 96], from: manual}}", 0}} {
 			t.Run(name, func(t *testing.T) {
 				r := booting(t, "{}", c.family)
 				l := lanOf(t, r)
@@ -150,6 +150,8 @@ func TestIPMIBoot(t *testing.T) {
 					l.chassis("begin", s, code, setBootOptions, bootProgress, 1)
 					l.chassis("read 0", s, code, getBootOptions, bootProgress, 0, 0)
 					l.chassis("read 3", s, code, getBootOptions, bootClearing, 0, 0)
+					l.chassis("read 6", s, code, getBootOptions, 6, 0, 0)
+					l.chassis("read 96", s, code, getBootOptions, 96, 0, 0)
 				}
 				l.setsFlags("PXE once", s, onceUEFI, toPXE)
 				l.chassis("what clears the flags", s, code, setBootOptions, bootClearing, c.keep)

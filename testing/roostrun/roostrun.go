@@ -88,7 +88,7 @@ func unmade(stage string, err error) string {
 	case errors.Is(err, node.ErrConfig) || errors.Is(err, node.ErrAddr) || errors.Is(err, node.ErrTestCA):
 		cause = "config refused"
 	case errors.As(err, &ref):
-		cause = "refused " + string(ref.Kind)
+		cause = "refused " + ref.Kind.String()
 	case errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
 		cause = "no space"
 	case errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE):

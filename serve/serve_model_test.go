@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -40,13 +41,13 @@ func modelledFrom(t *testing.T, m *machines.M) relayModel {
 // line is the command line that models mo's capture, with the settings in extra after it.
 func (mo relayModel) line(extra ...string) []string {
 	return append([]string{"--replay", mo.dump, "--roost", mo.roost, "--family", mo.family, "--addr", testkit.Loopback(),
-		"--admin-addr", testkit.Loopback()}, extra...)
+		"--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, extra...)
 }
 
 // alone is the command line that models mo's platform on its own capture, with the settings in extra after it.
 func (mo relayModel) alone(extra ...string) []string {
 	return append([]string{"--roost", mo.roost, "--platform", mo.platform, "--addr", testkit.Loopback(), "--admin-addr",
-		testkit.Loopback()}, extra...)
+		testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, extra...)
 }
 
 // listening is a node's two addresses, as the wire helpers take them.
@@ -162,9 +163,9 @@ func TestRefusedNode(t *testing.T) {
 			{admission.KindLimits, exit.Policy,
 				"the family's profile has a negative limit, or a surface trigger or load step waits for more connections " +
 					"or sessions than it allows"},
-			{admission.KindWrites, exit.Policy, "the family's profile gives no form for a write the node must answer"},
+			{blueprint.KindWrites, exit.Policy, "the family's profile gives no form for a write the node must answer"},
 			{admission.KindModel, exit.Policy, "the platform cannot model the capture"},
-			{admission.KindPin, exit.Usage, "a modelled node judges writes as its family does, so it cannot pin them"},
+			{blueprint.KindPin, exit.Usage, "a modelled node judges writes as its family does, so it cannot pin them"},
 			{admission.KindReference, exit.Policy, "a capture the platform tree lists does not hold"},
 			{admission.KindKey, exit.Policy, "the capture is not the one the tree's sets are keyed by"},
 			{admission.KindTemplates, exit.Policy,

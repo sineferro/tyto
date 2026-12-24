@@ -133,7 +133,29 @@ Each part of `i2c` is at an address of a bus, and its `kind` says what tyto play
 | `pmbus` | a PMBus power part, which reads signals of a component |
 | `pldm` | a PLDM firmware device reached by MCTP over I2C |
 
-The reference says which chips each kind can be and which other keys it takes.
+The reference says which other keys each kind takes.
+
+### What tyto plays
+
+The reference holds a file to its form. What tyto can do of it is less, and is listed here:
+
+| What the file names | What tyto has |
+|---|---|
+| the `chip` of a `clock` | `nct3018y` |
+| the `chip` of a `pmbus` | `mp5990` and `xdp710`, which take no `shunt`, and `ltc4287`, which needs it; each reads `vin`, `vout`, `iout`, `pin` and `temp` |
+| the `chip` of a `cpld-config` | `lcmxo2-4000hc` and `lcmxo3lf-4300c` |
+| the `rtc` of `clock` | `two-counter` |
+| the `format` of a drive's `holds` | `ffs` |
+| the `pin` of a line | `gpio`, a bank `A` to `Z` or `AA` to `AC`, and a digit 0 to 7 |
+| `console` | `ttyS0` to `ttyS12`, but for the port of the firmware's own console |
+| `i2c` | on the BMC's board alone, not on that of a second controller |
+
+`tyto roost check` refuses a recipe that asks for anything else, whatever level it is for, as does `tyto fw probe
+--emulation`. `tyto serve --emulate` refuses the recipe that it would run; a node with a simulated controller reads none:
+
+```
+tyto roost check: platforms/site/emulation/bmc.yaml is refused: it asks what the simulator cannot do: /recipes/0/i2c/2/chip: a power part that tyto does not play
+```
 
 ## Finding your board's wiring
 
@@ -303,6 +325,9 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - A link carries all the firmware's connections to its peer over one stream, so it serves one connection at a time:
   connections open at once mix their bytes. Toward an emulated peer the stream is cut, and the emulator makes it again,
   once the peer takes nothing for 10 seconds or the BMC's firmware takes nothing of the answer for a minute.
+- A peer cannot refuse a connection over a link. Where an emulated peer's port refuses, or its firmware is not up, tyto
+  drops the stream, but the emulator does not end the firmware's connection: a request there gets no answer and ends at
+  its client's own timeout.
 - A snapshot holds no part's flash, and an emulated node takes no snapshot at all. What the firmware and the parts have
   written stays in the node's directory only.
 - tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish

@@ -35,7 +35,9 @@ type Life struct {
 	Seed      []byte               // the life's own
 	Accounts  []controller.Account // of the BMC
 	Generated bool                 // Accounts is one made for want of any given
+	Emulated  bool                 // the BMC's own firmware answers its clients, and no controller of the composition
 	Undelayed bool                 // a query that the family answers after a delay is answered at once
+	PinWrites bool                 // a write is stored as an operator pin
 	Expands   controller.Reads     // the bounds that every expand is held to, with no Queries and no capture
 
 	// Serial over LAN as it starts, and its rows; nil for none.
@@ -54,7 +56,7 @@ type Composition struct {
 	// one; the zero ones where the level serves none.
 	IPMI     ipmi.Config
 	Revision func(version string) proto.Revision
-	Remarks  []Remark // what the controllers' sets state that the capture makes no thing of
+	Remarks  []Remark
 
 	res      *admission.Resolved
 	t        *recorded.Tree
@@ -69,8 +71,9 @@ type Composition struct {
 	sourced  []profile.Sourced // the values in use that no capture supplied, in the order status lists them
 }
 
-// Remark is what the set of a controller states that its capture makes no thing of, its Text to be read after the set's name.
-type Remark struct{ Controller, Text string }
+// Remark is what a roost states and the node does without: the set of Controller, where its capture makes no thing of it, or
+// Family, where no node serves it. Its Text is to be read after the name of the set or the family.
+type Remark struct{ Controller, Family, Text string }
 
 // Compose makes what a life of the start res is made of, from t, its capture as the node serves it: one controller for each
 // that answered in the capture, on its profile, and each relayed one behind the BMC. On the model mo they write through its
@@ -209,6 +212,15 @@ func (c *Composition) learn() (unauthorised string, err error) {
 	c.m, c.binding = c.mo.Machine, c.mo.binding(c.t, c.Reports)
 	c.sourced = append(c.sourced, c.mo.sourced()...)
 	if set := c.mo.ipmi(); set != nil {
+		family := c.mo.pl.Topology.Controllers[string(answerer.BMC)].Family
+		var without []Remark
+		p.IPMI, without, err = servable(family, p.IPMI)
+		if !c.life.Emulated { // where the firmware does what it does, whatever tyto serves
+			if err != nil {
+				return "", err
+			}
+			c.Remarks = without
+		}
 		p.IPMI.Device.V = claimed(p.IPMI.Device.V, set)
 	}
 	c.p = p

@@ -137,11 +137,16 @@ func (c *Composition) Validity(ctl *controller.Sim) operator.Validity {
 	for _, w := range rep.Warnings {
 		v.Warnings = append(v.Warnings, w.String())
 	}
+	for _, r := range c.Remarks {
+		if r.Family != "" {
+			v.Warnings = append(v.Warnings, "families/"+r.Family+".yaml "+r.Text)
+		}
+	}
 	if sel.Why != "" {
 		v.Unvalidated = []operator.Unvalidated{{Controller: "bmc", Key: sel.Key, Why: sel.Why}}
 	}
 	sourced := slices.Clip(c.sourced)
-	if c.res.Pinned() {
+	if c.life.PinWrites {
 		sourced = append(sourced, profile.Sourced{Name: "pinned write answer", Value: "204 with no body",
 			From: profile.Provisional})
 	}

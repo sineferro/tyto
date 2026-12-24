@@ -36,7 +36,7 @@ type rig struct {
 func (c rig) config() node.Config {
 	cfg := node.Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, Level: c.Level, Host: c.Host, Emulate: c.Emulate}
+		Index: c.Index, Level: c.Level, Host: c.Host, Emulate: c.Emulate, PinWrites: c.PinWrites}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}

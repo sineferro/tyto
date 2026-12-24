@@ -11,11 +11,12 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/tyto/internal/provenance"
 )
 
-// provenance is the line roost check gives first on a roost that passes: the roost at dir's digest, and the revision
+// provenanceOf is the line roost check gives first on a roost that passes: the roost at dir's digest, and the revision
 // label after it where one is given.
-func provenance(t *testing.T, dir, revision string) string {
+func provenanceOf(t *testing.T, dir, revision string) string {
 	t.Helper()
 	r, err := roostdir.Open(dir)
 	if err != nil {
@@ -26,7 +27,7 @@ func provenance(t *testing.T, dir, revision string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return roostdir.Provenance(d, revision) + "\n"
+	return provenance.Line(d, revision) + "\n"
 }
 
 // digestLine is roost check's first line on a roost that passes, with no revision label.
@@ -61,7 +62,7 @@ func TestRoostProvenance(t *testing.T) {
 		path := "PATH=" + trap + string(os.PathListSeparator) + os.Getenv("PATH")
 		bare := regexp.MustCompile(`^roost sha256:[0-9a-f]{64}\n$`)
 		code, first, stderr := checked([]string{path}, dir)
-		if code != 0 || !bare.MatchString(first) || first != provenance(t, dir, "") || stderr != "" {
+		if code != 0 || !bare.MatchString(first) || first != provenanceOf(t, dir, "") || stderr != "" {
 			t.Fatalf("exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, first, stderr)
 		}
 		for _, c := range []struct {
@@ -78,7 +79,7 @@ func TestRoostProvenance(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				code, stdout, stderr := checked(append([]string{path}, c.environ...), append(c.args, dir)...)
-				if want := provenance(t, dir, c.want); code != 0 || stdout != want || stderr != "" {
+				if want := provenanceOf(t, dir, c.want); code != 0 || stdout != want || stderr != "" {
 					t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q", code, stdout, stderr, want)
 				}
 			})

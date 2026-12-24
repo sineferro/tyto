@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/format/naming"
-	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
@@ -61,7 +61,7 @@ type Roost struct {
 
 // String is the lines a report names the roost by: its own, then one for each capture served.
 func (r Roost) String() string {
-	s := roostdir.Provenance(r.Digest, r.Revision)
+	s := provenance.Line(r.Digest, r.Revision)
 	for _, c := range r.Captures {
 		s += "\nserved " + c.Name + " " + c.Digest
 	}
@@ -191,7 +191,7 @@ func roostOf(keys map[string]json.RawMessage) (Roost, error) {
 	switch {
 	case at.Digest == "" && len(keys) > 1, at.Digest != "" && !digestForm.MatchString(at.Digest):
 		return Roost{}, errors.New("a count whose roost is no digest")
-	case named && (at.Revision == "" || !roostdir.ValidRevision(at.Revision)):
+	case named && (at.Revision == "" || !provenance.ValidRevision(at.Revision)):
 		return Roost{}, errors.New("a count whose revision is not a label")
 	}
 	return at, nil

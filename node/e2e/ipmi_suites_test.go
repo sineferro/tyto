@@ -3,13 +3,19 @@
 package e2e_test
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/tyto/node/blueprint"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
@@ -37,6 +43,54 @@ func TestIPMISuiteLevels(t *testing.T) {
 		l.sets(what, s, c.code, 24, c.data...)
 	}
 	l.WantLAN("as they were set", s, map[uint8][]byte{22: {2}, 23: {0, 3, 17}, 24: set})
+}
+
+// A node of a family whose controller does more than tyto serves offers the rest, whose levels keep their places, and tells of
+// what it does without. One that is left without a suite does not start.
+func TestIPMIUnserved(t *testing.T) {
+	t.Parallel()
+	stating := func(suites string) machines.Change {
+		return machines.Replace(plainFamily, "defaults:\n", "defaults:\n  ipmi:\n    cipherSuites: {value: ["+suites+
+			"], from: manual}\n    authentication: {value: {login: [other-names], legacySessions: true}, from: manual}\n"+
+			"    device: {value: {revision: 3, sdrs: true}, from: manual}\n")
+	}
+	r := modelServed(t, levelRig(t, "surface", stating("{id: 4}, {id: 17, limit: operator}, {id: 12}, {id: 3, limit: user}")))
+	l := lanOf(t, r)
+	s := l.As(replayAccount, proto.PrivilegeOperator)
+	l.WantLAN("of the suites served", s, map[uint8][]byte{22: {2}, 23: {0, 17, 3}, 24: levelsOf(0x23, 0)})
+	want := cipherSuite(3).AppendRecord(cipherSuite(17).AppendRecord(nil))
+	if got, err := l.C.CipherSuites(l.Ctx); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("the suites offered are % x, %v, want % x", got, err, want)
+	}
+	if got, err := l.C.Capabilities(l.Ctx, proto.PrivilegeOperator); err != nil || got[3] != 2 {
+		t.Errorf("the versions of a session are told as % x, %v, want 2.0 alone", got, err)
+	}
+	if got := l.Runs("the device", s, 0, 0x01); got[1] != 3 {
+		t.Errorf("the revision of the device is told as %#x, want 3 with no device SDRs", got[1])
+	}
+	v := r.n.Validity()
+	const at, rest = "families/plain.yaml states ", ", which tyto does not serve, so the node "
+	if want := []string{"importer: the bodies give no platform key",
+		at + "cipher suite 4 in its profile at /ipmi/cipherSuites/value/0/id" + rest + "does not offer it",
+		at + "cipher suite 12 in its profile at /ipmi/cipherSuites/value/2/id" + rest + "does not offer it",
+		at + "IPMI 1.5 sessions in its profile at /ipmi/authentication/value/legacySessions" + rest +
+			"reports those of 2.0 alone",
+		at + "device SDRs in its profile at /ipmi/device/value/sdrs" + rest + "reports none"}; !slices.Equal(v.Warnings, want) {
+		t.Errorf("the status warns %q, want %q", v.Warnings, want)
+	}
+	if !slices.ContainsFunc(v.Source, func(s operator.Sourced) bool {
+		return s.Name == "IPMI cipher suites" && s.Value == "17 at operator, 3 at user"
+	}) {
+		t.Errorf("the status lists %+v, want the suites served", v.Source)
+	}
+
+	without := levelRig(t, "surface", stating("{id: 4}, {id: 19}"))
+	_, started := without.New(t, clock.NewDriven(epoch))
+	for by, err := range map[string]error{"a check": without.Check(t), "a start": started} {
+		if none := (*blueprint.SuitesError)(nil); !errors.As(err, &none) || none.Family != "plain" {
+			t.Errorf("%s with no suite to offer: %v, want it refused", by, err)
+		}
+	}
 }
 
 // The levels that were set are a setting of the controller, which a factory default takes away.

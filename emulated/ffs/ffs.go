@@ -255,8 +255,8 @@ func Holds(version string) bool {
 	return len(version) >= 1 && len(version) <= maxVersion && printable([]byte(version))
 }
 
-// fits says whether an image can be written onto a chip of size bytes.
-func fits(size int64) bool {
+// Fits says whether an image can be written onto a chip of size bytes.
+func Fits(size int64) bool {
 	return size >= 3*writeBlock && size%writeBlock == 0 && size/writeBlock < 1<<31
 }
 
@@ -268,7 +268,7 @@ const extended = "\n\tsynthetic\n\x00"
 // backup table at the chip's end. Each table names its own place as its first partition and the other's as its last.
 func Write(w io.WriterAt, size int64, version string) error {
 	switch {
-	case !fits(size):
+	case !Fits(size):
 		return ErrSize
 	case !Holds(version):
 		return ErrVersion

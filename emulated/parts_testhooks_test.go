@@ -135,9 +135,10 @@ func TestParts(t *testing.T) {
 	})
 	t.Run("T-EMUC-062", func(t *testing.T) {
 		r := newRig(t)
+		read := map[string]string{"vin": "v", "vout": "v", "iout": "v", "pin": "v", "temp": "v"}
 		rec := recipe(30 * time.Minute)
 		rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"},
-			{Bus: "aspeed.i2c.bus.1", Address: 0x22, Kind: platform.PartPMBus, Chip: "mp5990",
+			{Bus: "aspeed.i2c.bus.1", Address: 0x22, Kind: platform.PartPMBus, Chip: "mp5990", Signals: read,
 				Mux: &platform.RecipeMux{Address: 0x70, Channel: new(0)}}}
 		c := r.open(rec)
 		sensor := c.Parts()[0].Device.(*i2c.Sensor)

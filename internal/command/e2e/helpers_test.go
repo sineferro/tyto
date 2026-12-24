@@ -7,8 +7,8 @@ import (
 
 	"github.com/sineferro/roost/characterize"
 	"github.com/sineferro/roost/testing/authortest"
-	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/internal/roostcheck"
+	tyto "github.com/sineferro/tyto/serve"
 )
 
 // The helpers shared with roost's own tests of the aids, under the names the tests use.
@@ -40,7 +40,7 @@ var (
 
 // asked is r as tyto's own commands make it: in tyto's name, and with a node to start.
 func asked(r characterize.Request) characterize.Request {
-	r.Program, r.Starts = command.Program, roostcheck.Models
+	r.Program, r.Starts = tyto.Program, roostcheck.Models
 	return r
 }
 

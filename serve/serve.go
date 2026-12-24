@@ -27,11 +27,15 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/placement"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine/software"
 	"github.com/sineferro/tyto/node"
 )
+
+// Program is tyto, to the commands that name it.
+var Program = config.Program{Name: "tyto", Env: "TYTO_", Other: "ROOST_", Roost: "tyto roost"}
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
 // --config, read from the command line alone. The operator API's token comes from the environment alone, or is drawn
@@ -113,7 +117,7 @@ var RevisionFlag = config.Flag{Name: "roost-revision", Env: "TYTO_ROOST_REVISION
 // Revision is the revision label the settings eff give, none where they give the empty one.
 func Revision(eff config.Effective) (string, error) {
 	v := eff[RevisionFlag.Name].Val
-	if !roostdir.ValidRevision(v) {
+	if !provenance.ValidRevision(v) {
 		return "", exit.Usagef("--roost-revision is at most 128 bytes of printable ASCII, with no space")
 	}
 	return v, nil
@@ -157,7 +161,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	}
 	var preload []node.Entry
 	if many.scenario != "" {
-		if req, preload, err = scenarioStart(r, many.table, many.scenario, many.machine, req.Pin); err != nil {
+		if req, preload, err = scenarioStart(r, many.table, many.scenario, many.machine); err != nil {
 			return err
 		}
 	}
@@ -195,7 +199,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 			return err
 		}
 	}
-	for _, w := range res.Report().Warnings {
+	for _, w := range nodes[0].Validity().Warnings {
 		fmt.Fprintf(cfg.Log, "tyto serve: %s\n", w)
 	}
 	if many.Count > 1 && !many.Deployed {
@@ -357,7 +361,7 @@ func (l *locked) Write(p []byte) (int, error) {
 // The roost is the directory --roost names, not yet opened.
 func settings(env Env, set map[string]string) (cfg node.Config, req admission.Request, dir string, many replicaSettings,
 	err error) {
-	eff, rerr := config.Settings(Flags, set, env.Getenv)
+	eff, rerr := config.Env{Program: Program, Stderr: env.Stderr, Getenv: env.Getenv}.Settings(Flags, set)
 	if errors.Is(rerr, config.ErrFile) {
 		return cfg, req, "", many, exit.Usagef("%v", config.ErrFile)
 	}
@@ -376,8 +380,8 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	}
 	replay := eff["replay"].Val
 	many.scenario, many.machine, many.table = eff["scenario"].Val, eff["machine"].Val, table
-	req = admission.Request{Platform: eff["platform"].Val, Bundle: eff["bundle"].Val, Family: eff["family"].Val,
-		Pin: eff["replay-writes"].Val == "pin"}
+	req = admission.Request{Platform: eff["platform"].Val, Bundle: eff["bundle"].Val, Family: eff["family"].Val}
+	cfg.PinWrites = eff["replay-writes"].Val == "pin"
 	if replay == "" {
 		return cfg, req, eff["roost"].Val, many, nil
 	}

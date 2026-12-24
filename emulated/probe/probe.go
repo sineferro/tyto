@@ -22,7 +22,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/roost/yamlread"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/emulated"
 )
 
@@ -248,7 +248,7 @@ func ignored(r *platform.Recipe) (out []string) {
 }
 
 func emulationOf(r platform.Recipe) platform.Emulation {
-	return platform.Emulation{Header: platform.Header{APIVersion: yamlread.APIVersion, Kind: "Emulation"},
+	return platform.Emulation{Header: platform.Header{APIVersion: yamlfile.APIVersion, Kind: "Emulation"},
 		Recipes: []platform.Recipe{r}}
 }
 

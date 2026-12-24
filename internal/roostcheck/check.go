@@ -13,6 +13,10 @@ import (
 	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
@@ -23,12 +27,13 @@ import (
 // it stops a roost whose starts read without end, not one whose captures sit far below that bound.
 var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 
-// CheckRoost checks the roost at dir as roostdir.Checked does, and then holds each start the roost declares to the start a
-// node makes of it: resolved as serve resolves it, and checked as a node starts. Each capture a set lists beside its
-// primary is held so too, at the bundle it starts on, so that what a check takes a node can model whichever capture of
-// a set it serves. The roost is opened once, and its sanitized captures are read one at a time, all of them within one
-// budget of bytes. A start whose sanitized capture the checkout does not hold is not refused: its set's file is listed in
-// the report, and the rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
+// CheckRoost checks the roost at dir as roostdir.Checked does, and then holds each start the roost declares to the
+// start a node makes of it: resolved as serve resolves it, and checked as a node starts. Each capture a set lists
+// beside its primary is held so too, at the bundle it starts on, so that what a check takes a node can model whichever
+// capture of a set it serves. It holds each emulation recipe and each IPMI command of a scenario to what tyto can do.
+// The roost is opened once, and its sanitized captures are read one at a time, all of them within one budget of bytes.
+// A start whose sanitized capture the checkout does not hold is not refused: its set's file is listed in the report,
+// and the rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
 // Between two starts it ends with the error of ctx, where that has ended.
 func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 	var absent, remarks []string
@@ -42,6 +47,9 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := able(ch); err != nil {
+		return nil, err
+	}
 	for _, s := range append(ch.Starts(), ch.Entries()...) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -53,7 +61,11 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 			var got []blueprint.Remark
 			got, err = node.Remarks(res)
 			for _, g := range got {
-				line := "platforms/" + s.Tree + "/controllers/" + res.Platform().Sets[g.Controller].ID + ".yaml " + g.Text
+				file := "families/" + g.Family
+				if g.Family == "" {
+					file = "platforms/" + s.Tree + "/controllers/" + res.Platform().Sets[g.Controller].ID
+				}
+				line := file + ".yaml " + g.Text
 				if !slices.Contains(remarks, line) {
 					remarks = append(remarks, line)
 				}
@@ -73,7 +85,7 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 	acts := operator.Acts()
 	if err := ch.EachAct(func(a scenariofile.StepAct) error {
 		if err := takenAct(acts, a); err != nil {
-			ref := admission.Refuse(admission.KindScenario, err)
+			ref := admission.Refuse(kindScenario, err)
 			ref.Where = fmt.Sprintf("%s step %d", a.File, a.Step)
 			if a.Scheduled {
 				ref.Where = fmt.Sprintf("%s schedule %d", a.File, a.Step)
@@ -90,6 +102,30 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 	return append(append(report, ch.Notices()...), remarks...), nil
 }
 
+// able refuses the first recipe, whatever the level it is for, and the first command over IPMI of a scenario that asks what
+// tyto cannot do. No start of a check emulates a controller, so none would come to a recipe.
+func able(ch *roostdir.Checked) error {
+	refused := func(file string, err error) error {
+		if err == nil {
+			return nil
+		}
+		ref := admission.Refuse(blueprint.KindUnable, err)
+		ref.Where = file
+		return Refused(ref)
+	}
+	if err := ch.EachRecipe(func(file, controller, at string, r *platform.Recipe) error {
+		return refused(file, node.Emulates(answerer.ID(controller), at, r))
+	}); err != nil {
+		return err
+	}
+	return ch.EachIPMI(func(file, at string, s *scenariofile.IPMI) error {
+		if suite, ok := s.Cipher(); !ok || !rmcp.Serves(suite) {
+			return refused(file, &suiteError{at + "/suite"})
+		}
+		return nil
+	})
+}
+
 // Why the operator API does not take a step or an entry of a schedule. A body past its bound is one no release takes.
 var (
 	errNoAct    = errors.New("it has no such act; a later release may")
@@ -98,6 +134,10 @@ var (
 	errSchedule = errors.New("the schedule refuses the act, the wait or the body; a later release may take it")
 	errPast     = errors.New("the body is past the bound of one")
 )
+
+// kindScenario is an operator step or scheduled entry of a scenario that names an act the operator API lacks, a body it
+// refuses, or a status it does not answer; the cause says which.
+var kindScenario = admission.NewKind("scenario", "the operator API does not take it", exit.Policy)
 
 // takenAct is nil where the operator API has the act of the step, takes its body (or, where a value is only known at a
 // run, the names of its members) and documents the status the step expects of it.

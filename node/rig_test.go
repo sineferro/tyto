@@ -36,7 +36,7 @@ func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
-		EmulateHMC: c.EmulateHMC, Place: c.Place}
+		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites}
 	if c.view != nil {
 		cfg.view = recorded.New(c.view)
 	}

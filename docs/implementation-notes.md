@@ -57,7 +57,7 @@ connection.
 ## One bounded parse path per input
 
 **Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through roost's
-[yamlread][roost: yamlread/doc.go]; BMC bodies through the strict decoders of roost's [redfish][roost: redfish/doc.go]
+[yamlfile][roost: yamlfile/doc.go]; BMC bodies through the strict decoders of roost's [redfish][roost: redfish/doc.go]
 and of its [redfish/rfbody][roost: redfish/rfbody/doc.go], which refuse a name given twice or count it for the caller to
 refuse; tyto's own JSON, such as a snapshot, through [internal/jsonwalk](../internal/jsonwalk/jsonwalk.go) within the
 bounds its caller names.
@@ -242,4 +242,4 @@ a user does.
 [roost: redfish/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/doc.go
 [roost: redfish/rfbody/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/rfbody/doc.go
 [roost: wire/doc.go]: https://github.com/sineferro/roost/blob/main/wire/doc.go
-[roost: yamlread/doc.go]: https://github.com/sineferro/roost/blob/main/yamlread/doc.go
+[roost: yamlfile/doc.go]: https://github.com/sineferro/roost/blob/main/yamlfile/doc.go

@@ -33,6 +33,11 @@ synthetic data, and its gates run on artificial machines and prove the engine. W
 its captures show is for that site to check, by running against the roost that holds it. See
 [two kinds of proof](concepts.md#two-kinds-of-proof).
 
+**What tyto lacks is tyto's to say.** roost holds a file to its form and to what is possible, and never asks whether tyto can do
+it ([why][roost: design-decisions.md]). So each table of what is played, driven or computed is here, once, beside the code
+that does it: `tyto roost check` and a start read the same one, and what they refuse they name by file and pointer. A new chip
+is added here alone.
+
 ## Data over code
 
 **Differences between machines are data.** Redfish facts live in tyto's code and in roost's `dmtf` baseline; machine facts

@@ -33,12 +33,42 @@ func TestRoost(t *testing.T) {
 			t.Errorf("roost init: exit %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
 		}
 		code, stdout, stderr := ran("roost", "check", dir)
-		if code != 0 || stdout != provenance(t, dir, "") || stderr != "" {
+		if code != 0 || stdout != provenanceOf(t, dir, "") || stderr != "" {
 			t.Errorf("roost check: exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, stdout, stderr)
 		}
 		t.Chdir(dir)
 		if code, _, stderr := ran("roost", "check"); code != 0 {
 			t.Errorf("roost check in the roost: exit %d, stderr %q; want 0", code, stderr)
+		}
+	})
+	t.Run("check and compare read the roost that DIR, --roost or the variable names, in that order", func(t *testing.T) {
+		dir, other := filepath.Join(t.TempDir(), "r"), t.TempDir()
+		if code, _, _ := ran("roost", "init", dir); code != 0 {
+			t.Fatal("roost init failed")
+		}
+		t.Chdir(other)
+		const none = "the roost has no set that lists captures, so there is nothing to compare"
+		for _, c := range []struct {
+			variable       string
+			args           []string
+			check, compare string
+		}{
+			{"", nil, "roost.yaml is missing", "roost.yaml is missing"},
+			{dir, nil, "", none},
+			{other, []string{"--roost", dir}, "", none},
+			{other, []string{dir}, "", none},
+			{"", []string{dir, "--roost", other}, "DIR and --roost name different directories: give one",
+				"DIR and --roost name different directories: give one"},
+		} {
+			t.Setenv("TYTO_ROOST", c.variable)
+			for command, want := range map[string]string{"check": c.check, "compare": c.compare} {
+				if want != "" {
+					want = "tyto roost " + command + ": " + want + "\n"
+				}
+				if _, _, stderr := ran(append([]string{"roost", command}, c.args...)...); stderr != want {
+					t.Errorf("%s %q with TYTO_ROOST=%q: stderr %q; want %q", command, c.args, c.variable, stderr, want)
+				}
+			}
 		}
 	})
 	t.Run("a roost refused exits 4, naming why", func(t *testing.T) {
@@ -50,7 +80,7 @@ func TestRoost(t *testing.T) {
 			t.Fatal(err)
 		}
 		const want = "tyto roost check: profile: family plain.yaml has an unknown version: /apiVersion: left out, " +
-			"where tyto/v1 is read\n"
+			"where roost/v1 is read\n"
 		if code, stdout, stderr := ran("roost", "check", dir); code != 4 || stdout != "" || stderr != want {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)
 		}
@@ -105,7 +135,7 @@ func TestRoost(t *testing.T) {
 }
 
 func TestRoostCheckScenarios(t *testing.T) {
-	const head = "apiVersion: tyto/v1\nkind: Scenario\nsteps:\n"
+	const head = "apiVersion: roost/v1\nkind: Scenario\nsteps:\n"
 	const step = "  - bundle: {bundle: b1}\n"
 	ran := func(args ...string) (code int, stdout, stderr string) {
 		var out, errs bytes.Buffer
@@ -135,18 +165,18 @@ func TestRoostCheckScenarios(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"a scenario with a field tyto does not know", head + step + "HUNTER2: x\n",
 			"tyto roost check: scenarios/s1.yaml has an unknown field: line 5: /HUNTER2: the keys here are apiVersion, " +
-				"checks, kind, machines, needs, require, roles, schedule, start, steps, with\n"},
+				"checks, kind, machines, needs, require, roles, schedule, start, steps, with; a later release may read more\n"},
 		{"a scenario with an act that is no operation id", head + "  - operator: {act: HUNTER2, body: {}}\n",
 			"tyto roost check: scenarios/s1.yaml is not a valid scenario: " +
 				"line 4: /steps/0/operator/act: an act that is not an operation id\n"},
 		{"a scenario no machine runs, with an act the operator API lacks",
 			head + "  - operator: {act: no-such-act, body: {a: HUNTER2}}\n",
-			"tyto roost check: scenarios/s1.yaml step 0 is refused: names an act the operator API does not have, " +
-				"a body it refuses, or a status it does not answer; a later release may take it\n"},
+			"tyto roost check: scenarios/s1.yaml step 0 is refused: the operator API does not take it: " +
+				"it has no such act; a later release may\n"},
 		{"a scenario with a placeholder outside the set", head + "  - bundle: {bundle: \"{HUNTER2}\"}\n",
 			"tyto roost check: scenarios/s1.yaml is not a valid scenario: line 4: /steps/0/bundle/bundle: a " +
 				"placeholder that is no parameter and no role of the scenario\n"},
-		{"a scenario naming a role no family has", "apiVersion: tyto/v1\nkind: Scenario\nroles: [HUNTER2]\nsteps:\n" + step,
+		{"a scenario naming a role no family has", "apiVersion: roost/v1\nkind: Scenario\nroles: [HUNTER2]\nsteps:\n" + step,
 			"tyto roost check: scenarios/s1.yaml names a role no family has\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -158,9 +188,9 @@ func TestRoostCheckScenarios(t *testing.T) {
 }
 
 func TestRoostCheckTools(t *testing.T) {
-	const tool = "apiVersion: tyto/v1\nkind: Tool\nbuild:\n  steps: [[no-such-command-here, \"{install}/x\"]]\n  exe: x\n" +
+	const tool = "apiVersion: roost/v1\nkind: Tool\nbuild:\n  steps: [[no-such-command-here, \"{install}/x\"]]\n  exe: x\n" +
 		"run:\n  argv: [\"{auth}\", \"{args}\"]\n  auth: {basic: [--login-file, \"{login-file}\"]}\noutput: json\n"
-	const scenario = "apiVersion: tyto/v1\nkind: Scenario\nsteps:\n  - client: {tool: t, auth: basic, args: [x]}\n"
+	const scenario = "apiVersion: roost/v1\nkind: Scenario\nsteps:\n  - client: {tool: t, auth: basic, args: [x]}\n"
 	check := func(t *testing.T, files map[string]string) (int, string, string) {
 		t.Helper()
 		t.Setenv("PATH", "")
@@ -193,7 +223,7 @@ func TestRoostCheckTools(t *testing.T) {
 	}{
 		{"a tool with a field tyto does not know", map[string]string{"tools/t.yaml": tool + "HUNTER2: x\n"},
 			"tyto roost check: tools/t.yaml has an unknown field: line 10: /HUNTER2: the keys here are apiVersion, " +
-				"build, kind, output, prebuilt, run\n"},
+				"build, kind, output, prebuilt, run; a later release may read more\n"},
 		{"a tool with a placeholder outside the set",
 			map[string]string{"tools/t.yaml": strings.Replace(tool, "{args}", "{HUNTER2}", 1)},
 			"tyto roost check: tools/t.yaml is not a valid tool: line 7: /run/argv/1: a placeholder that has no " +
@@ -227,7 +257,7 @@ func TestRoostCheckModels(t *testing.T) {
 	})
 	t.Run("a rule file holding a rule base also gives is a notice on stdout, exit 0", func(t *testing.T) {
 		const want = "sanitizer/acme.yaml holds a rule that base also gives\n"
-		file := "apiVersion: tyto/v1\nkind: SanitizerRules\nrevision: 1\n" +
+		file := "apiVersion: roost/v1\nkind: SanitizerRules\nrevision: 1\n" +
 			"properties:\n  - {property: SerialNumber, action: replace, class: name}\n"
 		code, stdout, stderr := ran(machines.Crafted(t, machines.Write("sanitizer/acme.yaml", file)))
 		if rest, named := afterDigest(stdout); code != 0 || !named || rest != want || stderr != "" {
@@ -299,8 +329,8 @@ func TestRoostExit(t *testing.T) {
 	}{
 		{"no error", nil, 0},
 		{"a refusal of policy exits as its kind", fmt.Errorf("roost: x %w", admission.Refuse(admission.KindModel, nil)), 4},
-		{"a refusal of usage exits as its kind", fmt.Errorf("roost: x %w", admission.Refuse(admission.KindPin, nil)), 2},
-		{"a refusal of no known kind is internal", fmt.Errorf("roost: x %w", admission.Refuse("other", nil)), 5},
+		{"a refusal of usage exits as its kind", fmt.Errorf("roost: x %w", admission.Refuse(admission.KindBundle, nil)), 2},
+		{"a refusal of no kind is internal", fmt.Errorf("roost: x %w", admission.Refuse(admission.Kind{}, nil)), 5},
 		{"a directory the caller must fix is a usage error", fmt.Errorf("roost: %w", roostdir.ErrNoDir), 2},
 		{"anything else the roost refused is policy", errors.New("roost: a file is not valid"), 4},
 		{"a check that failed of itself is internal", fmt.Errorf("x: %w", roostcheck.ErrInternal), 5},
@@ -449,7 +479,7 @@ func TestRoostCompare(t *testing.T) {
 			machines.Replace("platforms/pair/topology.yaml", "far: {exposed: [], levels: [L1]}",
 				"far: {exposed: [], levels: [L1, L2]}"),
 			machines.Write("platforms/pair/controllers/far/L2.yaml",
-				"apiVersion: tyto/v1\nkind: ControllerSet\ntemplatesFrom: far/L1\n"),
+				"apiVersion: roost/v1\nkind: ControllerSet\ntemplatesFrom: far/L1\n"),
 			machines.Write("platforms/pair/bundles/a0.yaml", strings.Replace(other, "far: L1}", "far: L2}", 1)),
 			machines.Write("platforms/pair/bundles/b3.yaml", other))
 		if code, stdout, stderr := compared(t, dir, "--set", "pair/bmc/L1"); code != 0 || stdout != "pair/bmc/L1: same\n" {
@@ -472,9 +502,8 @@ func TestRoostCompare(t *testing.T) {
 		// An act the operator API lacks is refused by roost check alone: the roost loads, and the set would serve.
 		dir := machines.Crafted(t, machines.Replace("scenarios/client-ac-scheduled.yaml",
 			"operator: {act: clock-advance, body: {by: 2m}}", "operator: {act: clock-rewind, body: {by: 2m}}"))
-		const want = "tyto roost compare: scenarios/client-ac-scheduled.yaml step 2 is refused: names an act the operator " +
-			"API does not have, a body it refuses, or a status it does not answer; " +
-			"a later release may take it\n"
+		const want = "tyto roost compare: scenarios/client-ac-scheduled.yaml step 2 is refused: the operator API " +
+			"does not take it: it has no such act; a later release may\n"
 		if code, stdout, stderr := compared(t, dir, "--set", "stage/bmc/L1"); code != 4 || stdout != "" || stderr != want {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4, nothing served and %q", code, stdout, stderr, want)
 		}

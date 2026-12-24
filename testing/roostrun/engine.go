@@ -42,6 +42,7 @@ var (
 	errAct   = errors.New("roostrun: the node refused the operator's act")
 	errNoAct = errors.New("roostrun: the operator API has no such act")
 	errLevel = errors.New("roostrun: bundle refused")
+	errLong  = errors.New("roostrun: the operator API's answer is past the bound")
 )
 
 // served is one node serving a start: stopped by close, on every path out of the run.
@@ -255,7 +256,7 @@ func (e *engine) send(ctx context.Context, method, path string, body []byte, lim
 		return 0, nil, err
 	}
 	if int64(len(b)) > limit {
-		return resp.StatusCode, nil, errLevel
+		return resp.StatusCode, nil, errLong
 	}
 	return resp.StatusCode, b, nil
 }

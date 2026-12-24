@@ -281,6 +281,16 @@ func TestServeWarnings(t *testing.T) {
 			t.Errorf("stderr %q, want the no-key warning alone", warned)
 		}
 	})
+	t.Run("so is what the family's BMC does and the node does not", func(t *testing.T) {
+		t.Setenv("TYTO_TEST_FAMILY", "")
+		m := machines.CraftedNamed(t, "surface", machines.Replace("families/plain.yaml", "defaults:\n",
+			"defaults:\n  ipmi: {cipherSuites: {value: [{id: 17}, {id: 4}], from: manual}}\n"))
+		_, _, warned := launched(t, "", modelledFrom(t, m).alone("--accounts", accounts)...)
+		if want := "tyto serve: families/plain.yaml states cipher suite 4 in its profile at /ipmi/cipherSuites/value/1/id, " +
+			"which tyto does not serve, so the node does not offer it\n"; warned != want {
+			t.Errorf("stderr %q, want %q", warned, want)
+		}
+	})
 }
 
 func TestServeRefusals(t *testing.T) {

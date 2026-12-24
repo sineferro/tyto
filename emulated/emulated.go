@@ -172,6 +172,9 @@ func Open(cfg Config) (*Controller, error) {
 		slices.ContainsFunc(cfg.Recipe.Storage, func(s platform.RecipeStorage) bool { return s.Index == nil }) {
 		return nil, ErrSettings
 	}
+	if err := Playable("", cfg.Recipe); err != nil {
+		return nil, err
+	}
 	// The emulator runs in the directory, so that a name it is handed is the controller's file and none of ours.
 	var err error
 	if cfg.Directory, err = filepath.Abs(cfg.Directory); err != nil {

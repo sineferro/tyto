@@ -81,7 +81,7 @@ func TestCheckAgreesWithBind(t *testing.T) {
 		return checked
 	}
 	var mu sync.Mutex
-	reached := map[admission.Kind]bool{}
+	reached := map[string]bool{}
 	t.Run("crafted", func(t *testing.T) {
 		for _, c := range machines.ModelCases() {
 			t.Run(c.Name, func(t *testing.T) {
@@ -100,9 +100,9 @@ func TestCheckAgreesWithBind(t *testing.T) {
 					if got := agree(t, res, err); got != nil {
 						refused = true
 						mu.Lock()
-						reached[refusalKind(got)] = true
+						reached[refusalKind(got).String()] = true
 						mu.Unlock()
-						if refusalKind(got) != admission.Kind(c.Refusal) {
+						if refusalKind(got).String() != string(c.Refusal) {
 							t.Errorf("at %s the start is refused as %q, want %q", s.Bundle, refusalKind(got), c.Refusal)
 						}
 					}
@@ -115,7 +115,7 @@ func TestCheckAgreesWithBind(t *testing.T) {
 		}
 	})
 	for _, k := range []machines.Refusal{machines.Model, machines.Writes, machines.Relays, machines.Join, machines.Templates} {
-		if !reached[admission.Kind(k)] {
+		if !reached[string(k)] {
 			t.Errorf("no crafted case reaches %q", k)
 		}
 	}
@@ -344,7 +344,7 @@ func TestControllerFailureIsNoRefusal(t *testing.T) {
 	if err := started(controller.MaxAccounts); err != nil {
 		t.Fatalf("New with %d accounts = %v, want it to start", controller.MaxAccounts, err)
 	}
-	if err := started(controller.MaxAccounts + 1); err == nil || refusalKind(err) != "other" {
+	if err := started(controller.MaxAccounts + 1); err == nil || refusalKind(err).String() != "other" {
 		t.Errorf("New with %d accounts = %v, want an error that is no refusal", controller.MaxAccounts+1, err)
 	}
 }

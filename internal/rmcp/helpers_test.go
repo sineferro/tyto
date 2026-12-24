@@ -132,7 +132,7 @@ func login(t testing.TB, suite uint8) exchange {
 var suites = func() map[uint8]ipmi.Suite {
 	all := map[uint8]ipmi.Suite{}
 	for id := range 0x100 {
-		if s, ok := ipmi.LookupSuite(uint8(id)); ok {
+		if s, ok := ipmi.LookupSuite(uint8(id)); ok && Serves(s) {
 			all[uint8(id)] = s
 		}
 	}

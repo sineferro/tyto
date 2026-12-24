@@ -12,7 +12,7 @@ code and their guides are.
 ## `tyto`
 
 ```text
-usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|scaffold|gaps|compare [flags], tyto fw probe [flags], or tyto --version
+usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci [flags], tyto fw probe [flags], or tyto --version
 
 Usage:
   tyto [flags]
@@ -124,8 +124,8 @@ With --out it is written there. Without it a roost is needed, from --roost or TY
 <input name>.sanitized under the roost's captures/raw/, and a clean one is moved with its report to the roost's
 captures/sanitized/<input name>/, while one with findings stays staged, marked, and the run says where. --roost is
 ignored when --out is given. A --metrics-out output is marked by the file beside it named for it with .UNSANITIZED
-added, which comes off with the output's marker. Inside a git work tree --out, --trace-out and --metrics-out must
-be paths git ignores, or the run is refused.
+added, which comes off with the output's marker. Inside a git work tree --out, --report, --trace-out and
+--metrics-out must be paths git ignores, or the run is refused.
 
 SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
 signal ends it at once, and what it wrote stays: remove it.
@@ -153,7 +153,7 @@ Flags:
       --metrics string       an exporter /metrics file taken with the input, sanitized with the same mapping
       --metrics-out string   the metrics file's output, a new file; required with --metrics
       --out string           the output, in the input's form; default: staged in the roost and moved into it when clean
-      --report string        the report file; default <output name>.sanitize-report.json beside the output
+      --report string        the report file; default <output name>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored
       --roost string         the roost a default output goes into, required without --out, and whose sanitizer directory holds the rule files --rules names
       --rules string         names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied
       --tools string         the files of --in that hold in-band output, each as FILE=TOOL, comma-separated, where TOOL is lspci, lspci-vvv, lshw.json, dmidecode or sys-devices; default: the files that have a tool's name
@@ -402,7 +402,7 @@ Flags:
       --debug[=true|false]               write a debug log into the output directory
   -h, --help[=true|false]                help for record
       --insecure-upstream[=true|false]   take the upstream's first certificate and pin it for the run
-      --intent string                    read-only or write; required
+      --intent string                    read-only or write; required. It is stated and not enforced: record verify lists the writes of a read-only run
       --label string                     the label of the run, one path element; required
       --listen string                    the loopback address to listen on (default "127.0.0.1:8443")
       --out string                       the output directory; default captures/raw/<label>-<UTC>/
@@ -443,8 +443,8 @@ Each output is new, at --trace-out or --metrics-out, and is scanned where it is 
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
 output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
 metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
-only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
-ignores, or the run is refused.
+only when it finds nothing: a run with findings leaves both. Inside a git work tree each output, and a --report, must be a
+path git ignores, or the run is refused.
 
 SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
 signal ends it at once, and what it wrote stays: remove it.
@@ -470,7 +470,7 @@ Flags:
       --map-in string        a directory holding the identity map of an earlier run, whose originals join the sweep
       --metrics string       an exporter /metrics file
       --metrics-out string   the metrics file's output, a new file; required with --metrics
-      --report string        the report file; default <output name>.sanitize-report.json beside the output
+      --report string        the report file; default <output name>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored
       --roost string         the roost whose sanitizer directory holds the rule files --rules names
       --rules string         names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied
       --trace string         a recorded trace directory
@@ -578,9 +578,13 @@ there, each machine over the platform tree that models it and the profile of its
 start, each tool file and the source directories it names, which are walked but never built or run, and each
 scenario's operator steps and scheduled entries against the operator API: an act it does not have, a body it refuses or
 a status it does not answer is refused with the scenario's file and the step's or entry's index, and a client step that
-names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Nothing outside the layout is
-read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all; a tree whose
-capture the checkout does not hold is listed, one line for its set, and the check goes on.
+names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Each recipe of an emulation
+file that asks for what tyto cannot play, and each IPMI command of a scenario under a cipher suite that tyto does not
+serve, is refused with the file and the pointer, whether or not a node would emulate. Nothing outside the layout is
+read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all, and of every
+other sanitized capture its capture.json, for the sanitizer's stamp; a tree whose capture the checkout does not hold is
+listed, one line for its set, and the check goes on.
+--roost or TYTO_ROOST may name the roost in place of DIR.
 
 A roost that passes is named first on standard output, as "roost sha256:<hex>": the SHA-256 of its tracked content,
 roost.yaml and every file and link under families, goldens, machines, platforms, sanitizer, scenarios and tools, by
@@ -599,6 +603,7 @@ Usage:
 
 Flags:
   -h, --help[=true|false]       help for check
+      --roost string            the roost; the working directory by default (default ".")
       --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
 ```
 
@@ -628,6 +633,7 @@ an answer either side gave chunked alone, a Transfer-Encoding of chunked and the
 transport's, which a client reads either way, and a node frames every answer by its length. Another transfer coding, and
 an answer framed both ways, are not the transport's, and are compared. A set is named <tree>/<controller>/<level>, as
 its file under platforms/<tree>/controllers/ is.
+--roost or TYTO_ROOST may name the roost in place of DIR.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
 capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,
@@ -667,6 +673,7 @@ Usage:
 
 Flags:
   -h, --help[=true|false]   help for compare
+      --roost string        the roost; the working directory by default (default ".")
       --set string          the sets to compare, comma-separated, each <tree>/<controller>/<level>; every set that lists captures, by default
 ```
 

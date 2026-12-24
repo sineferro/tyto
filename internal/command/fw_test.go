@@ -86,6 +86,8 @@ func TestProbeCommand(t *testing.T) {
 			{"an emulation file that is not there", "--emulation", []string{"--emulation", filepath.Join(dir, "none.yaml")}},
 			{"an emulation file that is none", "--emulation", []string{"--emulation", image}},
 			{"an image that is not there", "image", []string{"--image", filepath.Join(dir, "none")}},
+			{"an emulation file of a chip that is not played", "--emulation: /recipes/0/i2c/0/chip: a clock chip that tyto",
+				[]string{"--emulation", unplayed(t)}},
 			{"an emulation file over its bound", "--emulation", []string{"--emulation", overBound(t)}},
 			{"an emulation file that is a pipe", "--emulation", []string{"--emulation", pipe(t)}},
 		} {
@@ -153,6 +155,18 @@ func TestProbeCommand(t *testing.T) {
 			playedProbes(t, base)
 		}
 	})
+}
+
+// unplayed is an emulation file whose board has a chip that tyto does not play.
+func unplayed(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "unplayed.yaml")
+	if err := os.WriteFile(path, []byte("apiVersion: tyto/v1\nkind: Emulation\nrecipes:\n  - machine: {type: m}\n"+
+		"    storage: [{as: flash, size: 1MiB}]\n    network: [{port: eth0, serves: true}]\n"+
+		"    i2c: [{bus: b, address: 0x51, kind: clock, chip: ds1338}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // overBound is an emulation file that is valid up to the size one may have, and longer than it.

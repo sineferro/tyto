@@ -57,7 +57,7 @@ func TestDefaultProfiles(t *testing.T) {
 		}
 	})
 	t.Run("a capture of a roost's family is refused, and served on the roost's table", func(t *testing.T) {
-		if err := serve(t, "plain", false); refusalKind(err) == "" {
+		if err := serve(t, "plain", false); refusalKind(err) == (admission.Kind{}) {
 			t.Errorf("a capture of a roost's family with no roost: %v, want it refused", err)
 		}
 		if err := serve(t, "plain", true); err != nil {

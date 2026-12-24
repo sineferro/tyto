@@ -60,6 +60,8 @@ type Config struct {
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool
+	// PinWrites has a replay store a write as an operator pin, where the family refuses it. A modelled node cannot.
+	PinWrites bool
 	// Level resolves a bundle of the node's platform tree, for the operator's act that moves the node to it: the start
 	// of that bundle, admission.ErrNoBundle for one the tree lacks. A node without it has no such act. It is called with the
 	// node's acts held off, once a call.
@@ -234,6 +236,9 @@ func made(r *admission.Resolved) bool { return r != nil && r.Store() != nil }
 func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if !made(r) {
 		return nil, ErrConfig
+	}
+	if cfg.PinWrites && r.Platform() != nil {
+		return nil, admission.Refuse(blueprint.KindPin, nil)
 	}
 	if err := started(); err != nil {
 		return nil, err

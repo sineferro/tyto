@@ -65,7 +65,7 @@ func (c Rig) Resolved(t testing.TB) (*admission.Resolved, error) {
 	}
 	from := o.(origin)
 	req := admission.Request{Platform: c.Platform, Bundle: c.Bundle, Capture: &admission.Capture{Dir: from.dir},
-		Family: from.family, Pin: c.PinWrites}
+		Family: from.family}
 	if len(c.Profiles.Defaults) == 0 {
 		return admission.Resolve(nil, req)
 	}

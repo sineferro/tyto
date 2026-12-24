@@ -44,9 +44,9 @@ func TestCheckRoost(t *testing.T) {
 				}
 				return
 			}
-			kind := admission.Kind(c.Refusal)
+			kind, _ := admission.KindOf(err)
 			want := c.Refused() + " is refused: " + admission.Refuse(kind, nil).Error()
-			if !refusedAs(err, kind) || !strings.HasPrefix(err.Error(), want) {
+			if kind.String() != string(c.Refusal) || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("CheckRoost = %v, want %q", err, want)
 			}
 		})
@@ -62,7 +62,7 @@ func TestCheckRoostPlacement(t *testing.T) {
 			machines.Replace("machines/levels.yaml", "Model: LEVELS-BOARD}", "Model: LEVELS-BOARD, Slot: 8, Index: 7}"),
 			// At the first level alone.
 			machines.Replace("machines/levels.yaml", "Version: IMG-ALPHA-STD-L1.bin}", "Version: IMG-ALPHA-STD-L1.bin, Slot: 8}"),
-			machines.Write("platforms/levels/placement.yaml", "apiVersion: tyto/v1\nkind: Placement\nentries:\n"+places)))
+			machines.Write("platforms/levels/placement.yaml", "apiVersion: roost/v1\nkind: Placement\nentries:\n"+places)))
 		return err
 	}
 	if err := check("  slot: {type: integer, min: 1, max: 27, at: [" + slot + "]}\n"); err != nil {
@@ -94,8 +94,8 @@ func TestDescribe(t *testing.T) {
 		want string
 	}{
 		"the kind alone": {admission.Refuse(admission.KindModel, errors.New(canary)), "m.yaml is refused: " + model},
-		"a sentinel the cause is": {admission.Refuse(admission.KindModel, fmt.Errorf("%s: %w", canary, machine.ErrEvent)),
-			"m.yaml is refused: " + model + ": " + machine.ErrEvent.Error()},
+		"a sentinel the cause is": {admission.Refuse(admission.KindModel, fmt.Errorf("%s: %w", canary, machine.ErrUnreplaceable)),
+			"m.yaml is refused: " + model + ": " + machine.ErrUnreplaceable.Error()},
 		"the refusal's own place": {&admission.Refusal{Kind: admission.KindPlatform, Where: "platforms/p"},
 			"platforms/p is refused: the platform tree does not load"},
 		"an import's refusal, by its cause and place": {admission.Refuse(admission.KindCapture,
@@ -137,9 +137,12 @@ func TestDescribe(t *testing.T) {
 			Err: &blueprint.CommandError{Family: "fam", OEMError: &controller.OEMError{Row: 3, Key: "write/at",
 				Err: controller.ErrOEMSet}}}),
 			"m.yaml is refused: " + model + ": families/fam.yaml: /ipmi/oem/value/3/write/at: " + controller.ErrOEMSet.Error()},
+		"a family of no cipher suite to offer": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.SuitesError{Family: "fam"}}),
+			"m.yaml is refused: " + model + ": families/fam.yaml: /ipmi/cipherSuites/value: no cipher suite that tyto serves"},
 		"a sentinel, not the step of the model": {admission.Refuse(admission.KindModel,
-			&blueprint.ModelError{Step: "the step", Err: machine.ErrStandby}),
-			"m.yaml is refused: " + model + ": " + machine.ErrStandby.Error()},
+			&blueprint.ModelError{Step: "the step", Err: machine.ErrNeverCleared}),
+			"m.yaml is refused: " + model + ": " + machine.ErrNeverCleared.Error()},
 	} {
 		if got := c.ref.Describe("m.yaml", modelled); got != c.want || strings.Contains(got, canary) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -208,7 +211,7 @@ func TestCheckRoostActs(t *testing.T) {
 		tooLong  = words + "the body is past the bound of one"
 	)
 	scenario := func(steps string) []machines.Change {
-		return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nsteps:\n"+
+		return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\nsteps:\n"+
 			"  - session: {login: admin, requests: [{method: GET, path: /redfish/v1, save: [{name: s, answer: true}]}]}\n"+steps)}
 	}
 	const at = "scenarios/act.yaml step 1"
@@ -220,18 +223,18 @@ func TestCheckRoostActs(t *testing.T) {
 	}
 	dormant := []machines.Change{
 		machines.Write("families/lone.yaml",
-			"apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
-		machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nroles: [lone]\nsteps:\n"+
+			"apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
+		machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\nroles: [lone]\nsteps:\n"+
 			"  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n"+
 			"  - operator: {act: no-such-act, body: {a: "+canary+"}}\n"),
 	}
 	// Its member names are the act's, so only the bound refuses it.
-	past := []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+	past := []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
 		"with: {a: "+strings.Repeat("a", 1<<10)+"}\nsteps:\n"+
 		"  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n"+
 		"  - operator: {act: machine-button, body: {computer: ["+strings.Repeat("\"{a}\", ", 70)+"]}}\n")}
 	t.Run("T-MODEL-246", func(t *testing.T) {
-		if k := admission.KindScenario; k.Exit() != exit.Policy {
+		if k := kindScenario; k.Exit() != exit.Policy {
 			t.Errorf("the kind exits %v, want %v", k.Exit(), exit.Policy)
 		}
 		for _, c := range []struct {
@@ -265,7 +268,7 @@ func TestCheckRoostActs(t *testing.T) {
 					return
 				}
 				want := c.where + " is refused: " + c.why
-				if !refusedAs(err, admission.KindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
+				if !refusedAs(err, kindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
 					t.Errorf("CheckRoost = %v, want %q", err, want)
 				}
 			})
@@ -273,9 +276,10 @@ func TestCheckRoostActs(t *testing.T) {
 	})
 	t.Run("T-MODEL-443", func(t *testing.T) {
 		entry := func(after, act, body string) []machines.Change {
-			return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\n"+
-				"schedule:\n  - {after: 1m, act: machine-button, body: {computer: c}}\n  - {after: "+after+", act: "+act+
-				", body: "+body+"}\nsteps:\n  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n")}
+			return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
+				"needs: [reset]\nschedule:\n  - {after: 1m, act: machine-button, body: {computer: c}}\n  - {after: "+after+
+				", act: "+act+", body: "+body+
+				"}\nsteps:\n  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n")}
 		}
 		const sched = "scenarios/act.yaml schedule 1"
 		for _, c := range []struct {
@@ -306,7 +310,7 @@ func TestCheckRoostActs(t *testing.T) {
 					return
 				}
 				want := c.where + " is refused: " + c.why
-				if !refusedAs(err, admission.KindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
+				if !refusedAs(err, kindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
 					t.Errorf("CheckRoost = %v, want %q", err, want)
 				}
 			})
@@ -321,9 +325,9 @@ func TestCheckRoostActs(t *testing.T) {
 					e.entry = "after: 1m, " + e.entry
 				}
 				dir := machines.Crafted(t, machines.Write("families/lone.yaml",
-					"apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
+					"apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
 					machines.Write("scenarios/act.yaml",
-						"apiVersion: tyto/v1\nkind: Scenario\nroles: [lone]\nschedule:\n  - {"+e.entry+"}\n"))
+						"apiVersion: roost/v1\nkind: Scenario\nroles: [lone]\nschedule:\n  - {"+e.entry+"}\n"))
 				if _, err := CheckRoost(t.Context(), dir); err == nil ||
 					err.Error() != "scenarios/act.yaml schedule 0 is refused: "+e.why {
 					t.Errorf("CheckRoost = %v, want the entry refused", err)
@@ -331,7 +335,7 @@ func TestCheckRoostActs(t *testing.T) {
 			})
 		}
 		t.Run("an entry the machine's values take past the bound of a body is refused", func(t *testing.T) {
-			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
 				pastBound+"schedule:\n  - {after: 1m, act: machine-button, body: {computer: \"{l}\", other: \"{l}\"}}\n"))
 			if _, err := CheckRoost(t.Context(), dir); err == nil ||
 				err.Error() != "scenarios/act.yaml schedule 0 is refused: "+tooLong {
@@ -339,7 +343,7 @@ func TestCheckRoostActs(t *testing.T) {
 			}
 		})
 		t.Run("a scenario of entries alone is checked", func(t *testing.T) {
-			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nschedule:\n"+
+			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\nschedule:\n"+
 				"  - {after: 1m, act: no-such-act, body: {a: 1}}\n"))
 			if _, err := CheckRoost(t.Context(), dir); err == nil ||
 				err.Error() != "scenarios/act.yaml schedule 0 is refused: "+noAct {
@@ -352,15 +356,69 @@ func TestCheckRoostActs(t *testing.T) {
 			t.Fatalf("the roost with the family alone = %v", err)
 		}
 		_, err := CheckRoost(t.Context(), machines.Crafted(t, dormant...))
-		if want := at + " is refused: " + noAct; !refusedAs(err, admission.KindScenario) || err.Error() != want ||
+		if want := at + " is refused: " + noAct; !refusedAs(err, kindScenario) || err.Error() != want ||
 			strings.Contains(err.Error(), canary) {
 			t.Errorf("CheckRoost = %v, want a scenario no machine runs checked: %q", err, want)
 		}
 	})
 }
 
+// A recipe of an emulation file, at whatever level, and a command over IPMI that ask what tyto cannot do are refused at their
+// place, though no start of the check emulates a controller.
+func TestCheckRoostUnable(t *testing.T) {
+	t.Parallel()
+	const (
+		recipe = "    machine: {type: m}\n    storage: [{as: flash, size: 1MiB}]\n    network: [{port: eth0, serves: true}]\n"
+		clock  = "    i2c: [{bus: b, address: 0x51, kind: clock, chip: "
+		levels = "platforms/levels/emulation/bmc.yaml"
+		relay  = "platforms/relay/emulation/satellite.yaml"
+		words  = " is refused: it asks what the simulator cannot do: "
+		suite  = "/suite: a cipher suite that tyto does not serve"
+	)
+	emulation := func(file, recipes string) machines.Change {
+		return machines.Write(file, "apiVersion: roost/v1\nkind: Emulation\nrecipes:\n"+recipes)
+	}
+	sent := func(step string) machines.Change {
+		return machines.Write("scenarios/sent.yaml", "apiVersion: roost/v1\nkind: Scenario\nneeds: [ipmi]\nsteps:\n"+
+			"  - ipmi: {login: admin, netFn: 6, command: 1}\n  - "+step+"\n")
+	}
+	both := func(second string) string {
+		return "  - levels: [L1]\n" + recipe + clock + "nct3018y}]\n  - levels: [L2]\n" + recipe + clock + second + "}]\n"
+	}
+	for _, c := range []struct {
+		name   string
+		change machines.Change
+		want   string // empty: taken
+	}{
+		{"chips that are played", emulation(levels, both("nct3018y")), ""},
+		{"a chip that is not, at the second level", emulation(levels, both("ds1338")),
+			levels + words + "/recipes/1/i2c/0/chip: a clock chip that tyto does not play"},
+		{"another controller's recipe", emulation(relay, "  -"+recipe[3:]), ""},
+		{"another controller's recipe with parts", emulation(relay, "  -"+recipe[3:]+clock+"nct3018y}]\n"),
+			relay + words + "/recipes/0/i2c: parts that tyto plays on the BMC's board alone"},
+		{"a command under a suite that is served", sent("ipmi: {login: admin, suite: 3, netFn: 6, command: 1}"), ""},
+		{"a command under one that is not", sent("ipmi: {login: admin, suite: 4, netFn: 6, command: 1}"),
+			"scenarios/sent.yaml" + words + "/steps/1/ipmi" + suite},
+		{"a wait under one that is not",
+			sent("wait: {polls: 1, ipmi: {login: admin, suite: 4, netFn: 6, command: 1}, expect: {code: 0}}"),
+			"scenarios/sent.yaml" + words + "/steps/1/wait/ipmi" + suite},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := CheckRoost(t.Context(), machines.Crafted(t, c.change))
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("CheckRoost = %v, want the roost taken", err)
+			case c.want != "" && (!refusedAs(err, blueprint.KindUnable) || err.Error() != c.want):
+				t.Errorf("CheckRoost = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
 // A set that states none for the target after a one-time boot, where the capture lists no none, is remarked on by the
-// check, and is taken; where the capture lists none, or the set keeps the target, nothing is said.
+// check, and is taken, as is what a family states and no node serves; where the capture lists none, or the set keeps the
+// target, nothing is said.
 func TestCheckRoostRemarks(t *testing.T) {
 	const (
 		set     = "platforms/kept-target/controllers/bmc/L1.yaml"
@@ -382,6 +440,10 @@ func TestCheckRoostRemarks(t *testing.T) {
 			twin(t, "kept-two", "none", listed, lacking)...),
 			[]string{set + remark, strings.Replace(set, "kept-target", "kept-two", 1) + remark}},
 		{"none, where the capture lists none", []machines.Change{stated}, nil},
+		{"a cipher suite of the family's that no node serves", []machines.Change{machines.Replace("families/plain.yaml",
+			"defaults:\n", "defaults:\n  ipmi: {cipherSuites: {value: [{id: 17}, {id: 4}], from: manual}}\n")},
+			[]string{"families/plain.yaml states cipher suite 4 in its profile at /ipmi/cipherSuites/value/1/id, " +
+				"which tyto does not serve, so the node does not offer it"}},
 		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

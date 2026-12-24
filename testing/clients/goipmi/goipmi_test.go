@@ -164,7 +164,7 @@ func TestClient(t *testing.T) {
 	password, bmcKey := fill("password", 20), fill("bmc key", 20)
 	for id := range uint8(0xff) {
 		suite, ok := ipmi.LookupSuite(id)
-		if !ok {
+		if !ok || !rmcp.Serves(suite) {
 			if slices.Contains([]uint8{0, 1, 2, 3, 6, 7, 8, 15, 16, 17}, id) {
 				t.Errorf("no cipher suite %d", id)
 			}

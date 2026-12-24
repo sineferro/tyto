@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
@@ -20,6 +21,7 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
@@ -214,7 +216,22 @@ func (n *Node) recipeFor(id answerer.ID) (*platform.Recipe, error) {
 	if !ok {
 		return nil, ErrNoRecipe
 	}
+	at := slices.IndexFunc(file.Recipes, func(r platform.Recipe) bool { return slices.Equal(r.Levels, recipe.Levels) })
+	if err := Emulates(id, "/recipes/"+strconv.Itoa(at), recipe); err != nil {
+		ref := admission.Refuse(blueprint.KindUnable, err)
+		ref.Where = path.Join(n.model.tree, "emulation", string(id)+".yaml")
+		return nil, ref
+	}
 	return recipe, nil
+}
+
+// Emulates refuses what a node cannot do of the recipe r of the controller id, whose place in its file is at, as a start that
+// emulates the controller refuses it.
+func Emulates(id answerer.ID, at string, r *platform.Recipe) error {
+	if id != answerer.BMC && len(r.I2C) > 0 {
+		return &emulated.RecipeError{At: at + "/i2c", Why: "parts that tyto plays on the BMC's board alone"}
+	}
+	return emulated.Playable(at, r)
 }
 
 // openController opens the emulator of the controller id as its recipe and the settings e say, with a forward of each of

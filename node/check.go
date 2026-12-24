@@ -18,7 +18,8 @@ func Check(r *admission.Resolved) error {
 	return err
 }
 
-// Remarks checks the start r as Check does, and returns what it remarks on the sets of its controllers: no refusal.
+// Remarks checks the start r as Check does, and returns what it remarks on the sets of its controllers and on the BMC's
+// family: no refusal.
 func Remarks(r *admission.Resolved) ([]blueprint.Remark, error) {
 	n, err := start(r, Config{}, clock.NewDriven(time.Unix(0, 0).UTC()))
 	if err != nil {

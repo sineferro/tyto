@@ -143,6 +143,21 @@ func TestNullBMCKey(t *testing.T) {
 	}
 }
 
+func TestServes(t *testing.T) {
+	var got []uint8
+	for id := range uint8(20) {
+		if s, ok := ipmi.LookupSuite(id); ok && Serves(s) {
+			got = append(got, id)
+		}
+	}
+	if want := []uint8{0, 1, 2, 3, 6, 7, 8, 15, 16, 17}; !slices.Equal(got, want) {
+		t.Errorf("the suites served are %d, want %d", got, want)
+	}
+	if Serves(ipmi.Suite{Authentication: 0x3f}) {
+		t.Error("an authentication that IPMI does not define is served")
+	}
+}
+
 func TestHandshakeRefuses(t *testing.T) {
 	good := login(t, 3).handshake()
 	for _, c := range []struct {
@@ -151,7 +166,7 @@ func TestHandshakeRefuses(t *testing.T) {
 		want   error
 	}{
 		{"a suite with an algorithm not served",
-			func(h *Handshake, _ byte) { h.Suite.ID, h.Suite.Confidentiality = 4, 0x02 }, ipmi.ErrUnserved},
+			func(h *Handshake, _ byte) { h.Suite, _ = ipmi.LookupSuite(4) }, ipmi.ErrUnserved},
 		{"algorithms of two suites", func(h *Handshake, _ byte) { h.Suite.Integrity = ipmi.IntegrityHMACSHA256 },
 			ipmi.ErrUnserved},
 		{"another suite's id", func(h *Handshake, _ byte) { h.Suite.ID = 17 }, ipmi.ErrUnserved},

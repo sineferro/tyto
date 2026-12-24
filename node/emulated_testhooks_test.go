@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
@@ -28,6 +29,7 @@ import (
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	surf "github.com/sineferro/tyto/view/life"
@@ -102,6 +104,29 @@ func TestEmulatedStart(t *testing.T) {
 			if len(p.Procs) != 0 {
 				t.Error("an emulator ran")
 			}
+		})
+		t.Run("a recipe that tyto cannot play refuses the start of its own level, at its place in the file", func(t *testing.T) {
+			p := qemutest.NewProgram(t)
+			_, first, _ := strings.Cut(emutest.Recipe(strings.Repeat("0", 64)), "recipes:\n")
+			second := strings.Replace(first, "levels: [L1]", "levels: [L2]", 1) +
+				"    i2c: [{bus: b, address: 0x51, kind: clock, chip: ds1338}]\n"
+			m := craftedNamed(t, "levels", machines.Write(emuFile,
+				"apiVersion: roost/v1\nkind: Emulation\nrecipes:\n"+first+second))
+			cfg := modelledCfg(t, m, "b2")
+			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: t.TempDir(), Image: "image"}
+			_, err := cfg.New(t, clock.NewDriven(epoch))
+			ref, ok := errors.AsType[*admission.Refusal](err)
+			why, _ := errors.AsType[*emulated.RecipeError](err)
+			if !ok || ref.Kind != blueprint.KindUnable || ref.Where != emuFile || why == nil ||
+				why.At != "/recipes/1/i2c/0/chip" {
+				t.Errorf("the start = %v, want the chip of the second recipe refused", err)
+			}
+			cfg.Emulate = nil
+			n, err := cfg.New(t, clock.NewDriven(epoch))
+			if err != nil {
+				t.Fatalf("the start with a simulated controller = %v", err)
+			}
+			n.Close()
 		})
 		t.Run("a controller that does not open is ErrEmulated", func(t *testing.T) {
 			cfg, _ := emuRig(t, true)

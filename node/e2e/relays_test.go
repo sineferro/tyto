@@ -390,7 +390,7 @@ func TestRelaysBeyondOne(t *testing.T) {
 	for name, c := range map[string]struct {
 		changes []machines.Change
 		want    admission.Kind
-	}{"two relays": {two, ""}, "one": {nil, ""}} {
+	}{"two relays": {changes: two}, "one": {}} {
 		t.Run(name, func(t *testing.T) {
 			cfg := capturedCfg(t, machines.CraftedNamed(t, "relay", c.changes...))
 			n, started := cfg.New(t, clock.NewDriven(epoch))

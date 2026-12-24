@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
@@ -240,12 +241,12 @@ func CapturedTag(hs []importer.Header) string {
 // RefusalKind is the kind err refuses with: none for no error, and "other" for an error that is no refusal.
 func RefusalKind(err error) admission.Kind {
 	if err == nil {
-		return ""
+		return admission.Kind{}
 	}
 	if k, ok := admission.KindOf(err); ok {
 		return k
 	}
-	return "other"
+	return admission.NewKind("other", "", exit.Internal)
 }
 
 // ReadsWith fails unless a GET of the systems collection in the session of token answers 200; what names the case.

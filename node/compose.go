@@ -26,13 +26,14 @@ const sensorHook = string(answerer.BMC) + ".sensors"
 func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, number int) (*life, *blueprint.Composition, error) {
 	seed := n.lifeSeed(number)
 	c, err := blueprint.Compose(res, t, mo.making(), blueprint.Life{Clock: n.clk, Seed: seed, Accounts: n.cfg.Accounts,
-		Generated: n.cfg.Generated, Undelayed: n.cfg.Undelayed, Expands: n.expands(), SOL: mo.sol(), SOLRows: mo.solStarts()})
+		Generated: n.cfg.Generated, Emulated: n.cfg.Emulate != nil, Undelayed: n.cfg.Undelayed, PinWrites: n.cfg.PinWrites,
+		Expands: n.expands(), SOL: mo.sol(), SOLRows: mo.solStarts()})
 	if err != nil {
 		return nil, nil, err
 	}
 	l := newLife(n.index)
 	clk := nodeclock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
-	pinned := controller.WithPins(t.Pins(n.pins), res.Pinned())
+	pinned := controller.WithPins(t.Pins(n.pins), n.cfg.PinWrites)
 	relays, err := n.relays(l, c, t, mo, seed, clk, pinned)
 	if err != nil {
 		return nil, nil, err

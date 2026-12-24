@@ -22,6 +22,5 @@ func assembled(t testing.TB, c Rig, from origin) (*admission.Resolved, error) {
 			t.Fatal(err)
 		}
 	}
-	return admission.Assembled(admission.Given{Store: c.Capture, Report: from.report, Table: c.Profiles, Platform: pl,
-		Pin: c.PinWrites})
+	return admission.Assembled(admission.Given{Store: c.Capture, Report: from.report, Table: c.Profiles, Platform: pl})
 }

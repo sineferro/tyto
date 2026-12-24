@@ -16,7 +16,7 @@ and holds the second answer's `ETag` to the first's. It `needs` nothing, so it r
 role. Write `scenarios/etag-stable.yaml`:
 
 ```yaml
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [system]
 steps:
@@ -44,7 +44,7 @@ Change `{$tag}` to `other` and the run says
 ## The shape of a scenario
 
 ```yaml
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [reset]
 roles: [system]
@@ -181,8 +181,9 @@ Bytes are written as quoted hexadecimal digits, and a placeholder in them takes 
 so write `with: {n: "30"}` for the byte 0x30. `netFn`, `command`, `suite`, `code` and `length` are numbers in plain decimal
 or after `0x`. The keys of `at` are offsets into the answer's data, where 0 is the byte
 after the completion code, and `mask` picks the bits that count. With no `code` the command must succeed, so a refusal is
-`expect: {code: 0xc1}`. `suite` is the session's cipher suite, 17 without it. `save: [{name: id, at: 3, length: 1}]` keeps
-bytes as hexadecimal text, for `data: "{$id}02"` or a test of a later step.
+`expect: {code: 0xc1}`. `save: [{name: id, at: 3, length: 1}]` keeps bytes as hexadecimal text, for `data: "{$id}02"` or a
+test of a later step. `suite` is the session's cipher suite, 17 without it. A run of a scenario with a suite that tyto
+[does not serve](ipmi.md#what-it-does-not-do) fails at the step that names it, as `suite`, before any step is run.
 
 `level` is the session's privilege level, an administrator's without it. A machine may stop its IPMI channel below that, as
 the test roost's `counted` does at an operator's, and refuses the login there: give each step the level its command needs.
@@ -351,17 +352,24 @@ tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/name: a ste
 tyto roost check: scenarios/t.yaml names a role no family has
 tyto roost check: scenarios/t.yaml names a machine the roost does not have
 tyto roost check: scenarios/t.yaml names a bundle a machine that would run it lacks
-tyto roost check: scenarios/t.yaml step 0 is refused: names an act the operator API does not have, a body it refuses,
-  or a status it does not answer; a later release may take it
-tyto roost check: scenarios/t.yaml schedule 0 is refused: names an act the operator API does not have, a body it
-  refuses, or a status it does not answer; a later release may take it
+tyto roost check: scenarios/t.yaml step 0 is refused: the operator API does not take it: it has no such act; a later
+  release may
+tyto roost check: scenarios/t.yaml step 0 is refused: the operator API does not take it: the act refuses the body; a
+  later release may take it
+tyto roost check: scenarios/t.yaml step 0 is refused: the operator API does not take it: the act never answers the
+  status expected; a later release may
+tyto roost check: scenarios/t.yaml schedule 0 is refused: the operator API does not take it: the schedule refuses the
+  act, the wait or the body; a later release may take it
+tyto roost check: scenarios/t.yaml is refused: it asks what the simulator cannot do: /steps/0/ipmi/suite: a cipher
+  suite that tyto does not serve
 ```
 
 Each of these came from one mistake in a copy of the test roost: a `needs` of `bogus`, a `{bogus}`, an unsaved
 `{$name}`, a step of two kinds, `steps: []`, a sentence as a `name`, a role no family names, a machine under `machines`
-that is not there, a `start` bundle `zz`, and an act `machine-bang`, an extra body member, a missing one or a
-`clock-advance` of `25h`. The last line is an entry of a `schedule` that names a `no-such-act`. A step's or entry's index
-counts from 0, and a place leaves out what the file names itself, such as a parameter: `/with` is one of them.
+that is not there, a `start` bundle `zz`, an act `machine-bang`, a `clock-advance` of `25h` (as an extra body member or
+a missing one is refused), and an `expect` of status 418. The last line but one is an entry of a `schedule`
+that makes a `clock-advance`; one whose act is no act at all is told as a step's is. The last is a `suite` of 4. A step's or entry's index counts from 0, and a
+place leaves out what the file names itself, such as a parameter: `/with` is one of them.
 
 A machine with no platform tree has no `level` act, so a scenario that such a machine would run may not make one, as a
 step, as an entry of its `schedule` or as the act a `schedule-add` step holds:

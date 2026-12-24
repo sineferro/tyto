@@ -21,7 +21,7 @@ func TestCloseRemovesSockets(t *testing.T) {
 	r := newRig(t)
 	rec := pldmBoard()
 	rec.SSIF = &platform.RecipeSSIF{Bus: "aspeed.i2c.bus.2", Address: 0x10}
-	rec.Clock = &platform.RecipeClock{RTC: "ds1338", At: 0x68}
+	rec.Clock = &platform.RecipeClock{RTC: layoutTwoCounter, At: 0x1e781000}
 	rec.USB = &platform.RecipeUSB{Hub: "/machine/soc/vhub", Driver: "usb-export", Ports: 2}
 	rec.Console = "ttyS0"
 	cfg := r.config(rec)

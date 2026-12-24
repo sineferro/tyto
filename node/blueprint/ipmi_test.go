@@ -3,6 +3,7 @@
 package blueprint
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -127,12 +128,13 @@ func TestIPMIReportsNothing(t *testing.T) {
 	}
 }
 
-// FuzzIPMIConfig holds the family's guard to the engine: whatever IPMI keys a family loads with, the engine takes.
+// FuzzIPMIConfig holds the family's guard to the engine: whatever IPMI keys a family loads with, the engine takes, but for what
+// a node is found to do without.
 func FuzzIPMIConfig(f *testing.F) {
 	for _, keys := range []string{"{}", "{authentication: {value: {authTypes: [none, oem], login: [anonymous]}, from: manual}}",
 		"{cipherSuites: {value: [{id: 0, limit: callback}, {id: 15}], from: manual}}",
 		"{authentication: {value: {}, from: manual}}", "{sessions: ~}",
-		"{cipherSuites: {value: [{id: 3}, {id: 3}], from: manual}}", "{cipherSuites: {value: [{id: 4}], from: manual}}",
+		"{cipherSuites: {value: [{id: 3}, {id: 3}], from: manual}}", "{cipherSuites: {value: [{id: 4}, {id: 3}], from: manual}}",
 		"{sessions: {cap: {value: 63, from: manual}, timeout: {value: 1ns, from: manual}}}",
 		"{sessions: {cap: {value: 64, from: manual}}}", "{statuses: {noSuchLevel: {value: 255, from: manual}}}",
 		"{codes: {field: {value: 0, from: manual}}}",
@@ -152,10 +154,63 @@ func FuzzIPMIConfig(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if _, err := engineOf(ipmiConfig(table.Defaults["fam"].IPMI, platform.IPMI{})); err != nil {
+		p, _, err := servable("fam", table.Defaults["fam"].IPMI)
+		if err != nil {
+			return
+		}
+		if _, err := engineOf(ipmiConfig(p, platform.IPMI{})); err != nil {
 			t.Fatalf("the engine refuses what loaded: %v", err)
 		}
 	})
+}
+
+// What a family states and no node serves is left out and remarked on, and all else is as stated.
+func TestServable(t *testing.T) {
+	t.Parallel()
+	of := func(keys string) profile.IPMI {
+		table, err := profile.Families(fstest.MapFS{"fam.yaml": {Mode: 0o644,
+			Data: []byte("apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\ndefaults: {ipmi: " + keys + "}\n")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return table.Defaults["fam"].IPMI
+	}
+	const rest = ", which tyto does not serve, so the node "
+	for name, c := range map[string]struct {
+		stated, served string
+		remarks        []string
+	}{
+		"nothing": {"{}", "{}", nil},
+		"suites among others": {
+			"{cipherSuites: {value: [{id: 4}, {id: 17, limit: user}, {id: 12, limit: oem}, {id: 3}], from: manual}}",
+			"{cipherSuites: {value: [{id: 17, limit: user}, {id: 3}], from: manual}}",
+			[]string{"states cipher suite 4 in its profile at /ipmi/cipherSuites/value/0/id" + rest + "does not offer it",
+				"states cipher suite 12 in its profile at /ipmi/cipherSuites/value/2/id" + rest + "does not offer it"}},
+		"legacy sessions": {"{authentication: {value: {authTypes: [md5], legacySessions: true}, from: manual}}",
+			"{authentication: {value: {authTypes: [md5]}, from: manual}}",
+			[]string{"states IPMI 1.5 sessions in its profile at /ipmi/authentication/value/legacySessions" + rest +
+				"reports those of 2.0 alone"}},
+		"device SDRs": {"{device: {value: {id: 3, sdrs: true}, from: manual}}", "{device: {value: {id: 3}, from: manual}}",
+			[]string{"states device SDRs in its profile at /ipmi/device/value/sdrs" + rest + "reports none"}},
+	} {
+		got, remarks, err := servable("fam", of(c.stated))
+		var texts []string
+		for _, r := range remarks {
+			if r.Family != "fam" || r.Controller != "" {
+				t.Errorf("%s: a remark on %+v, want one on the family", name, r)
+			}
+			texts = append(texts, r.Text)
+		}
+		if err != nil || !reflect.DeepEqual(got, of(c.served)) || !slices.Equal(texts, c.remarks) {
+			t.Errorf("%s: served %+v with the remarks %q, %v", name, got, texts, err)
+		}
+	}
+	var none *SuitesError
+	const want = "families/fam.yaml: /ipmi/cipherSuites/value: no cipher suite that tyto serves"
+	if _, _, err := servable("fam", of("{cipherSuites: {value: [{id: 4}, {id: 19}], from: manual}}")); !errors.As(err, &none) ||
+		none.Error() != want {
+		t.Errorf("a family of no suite that is served: %v, want %q", err, want)
+	}
 }
 
 func TestIPMIDevice(t *testing.T) {

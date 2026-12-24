@@ -7,17 +7,33 @@ import (
 	"context"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/program/commands"
-	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/tyto/serve"
 )
 
-const usage = "usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], " +
-	"tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], " +
-	"tyto roost init|check|scaffold|gaps|compare [flags], tyto fw probe [flags], or tyto --version"
+// usage is the line of all that tools offer.
+func usage(tools []cli.Tool) string {
+	line := "usage: "
+	for _, t := range tools {
+		if t.Run != nil {
+			line += "tyto " + t.Use + " [flags], "
+		}
+		var verbs []string
+		for _, s := range t.Sub {
+			verb, _, _ := strings.Cut(s.Use, " ")
+			verbs = append(verbs, verb)
+		}
+		if len(verbs) > 0 {
+			line += "tyto " + t.Use + " " + strings.Join(verbs, "|") + " [flags], "
+		}
+	}
+	return line + "or tyto --version"
+}
 
 // Main runs the tyto command line with args, writing to stdout and stderr, and returns the process exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
@@ -30,11 +46,10 @@ func Run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 	return cli.Run(ctx, newRoot(environ), args, stdin, stdout, stderr)
 }
 
-// Program is tyto, to the commands that name it.
-var Program = config.Program{Name: "tyto", Env: "TYTO_", Roost: "tyto roost"}
-
 // newRoot is tyto's command tree, run with the environment environ lists.
-func newRoot(environ []string) *cobra.Command { return cli.New(Program, usage, tools(), environ) }
+func newRoot(environ []string) *cobra.Command {
+	return cli.New(serve.Program, usage(tools()), tools(), environ)
+}
 
 // tools are tyto's commands, which the references are drawn from too.
 func tools() []cli.Tool {

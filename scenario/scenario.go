@@ -75,7 +75,7 @@ func (s Status) String() string {
 // of the element, for a step with none; -1 where it has none), Check that of the check in its expect (-1 where none).
 // Why is one of: outcome, status, exit, code, length, headers, equals, not, oneOf, has, same, captured, contains, golden
 // and the name of the golden, excludes, wait bound, bundle refused, bound exceeded, login, transport, timeout,
-// substitution, match, save, act, unavailable, unoffered, unknown step. After outcome, an operator's step says the status
+// substitution, match, save, act, suite, unavailable, unoffered, unknown step. After outcome, an operator's step says the status
 // that its act was answered with, and the reason where it gave one.
 type Failure struct {
 	Step, Request, Check int
@@ -227,11 +227,15 @@ func Require(ctx context.Context, s *scenariofile.Scenario, t Target) (Report, e
 	return Report{Status: Passed}, nil
 }
 
-// Run runs the scenario's steps against t, in order, stopping at the first that fails. It returns an error only
-// for a run it cannot make or one the context ended; every other failure is in the report, in fixed words.
+// Run runs the scenario's steps against t, in order, stopping at the first that fails. None is run where one of them logs in
+// over IPMI with a cipher suite that tyto does not serve. It returns an error only for a run it cannot make or one the
+// context ended; every other failure is in the report, in fixed words.
 func Run(ctx context.Context, s *scenariofile.Scenario, t Target) (Report, error) {
 	if s == nil || t.Client == nil || t.Redfish == "" {
 		return Report{}, errTarget
+	}
+	if step := unserved(s); step >= 0 {
+		return reportAt(Failed, step, bad("suite")), nil
 	}
 	r := newPlay(s, held(t))
 	run, cancel := context.WithTimeout(ctx, maxRunTime)
