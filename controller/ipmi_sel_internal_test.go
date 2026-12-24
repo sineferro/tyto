@@ -250,6 +250,28 @@ func TestRecordDropped(t *testing.T) {
 	}
 }
 
+// The log tells of an event that it dropped as it was full, until it is cleared. One that wraps drops none.
+func TestLogOverflow(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		full string
+		want bool
+	}{{"stop", true}, {"wrap", false}} {
+		s, i, _ := logKeeper(t, 1)
+		s.book.logs[0].Model.Full = c.full
+		for n, want := range []bool{false, c.want} {
+			_ = s.AppendLog("log", "noted") // refused by a full log that stops
+			if got := i.EventLog().Info().Overflow; got != want {
+				t.Errorf("full: %s: with %d events told of, the log says it overflowed: %v, want %v", c.full, n+1, got, want)
+			}
+		}
+		testkit.Must(t, i.ClearLog())
+		if i.EventLog().Info().Overflow {
+			t.Errorf("full: %s: a cleared log says it overflowed", c.full)
+		}
+	}
+}
+
 // A record that a client adds is sent to a subscriber, dated on the controller's clock and under a message's id, which DMTF
 // has in every event.
 func TestRecordSent(t *testing.T) {

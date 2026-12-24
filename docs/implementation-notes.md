@@ -96,6 +96,10 @@ so that no write and no countdown that a controller ends by itself lands between
 its own and of the machine together must be done in that turn, and nothing that holds the turn may wait for the
 operator's lock.
 
+**Trap.** An update runs beside the machine, on a timer in its verify and on the machine's batches after that. Ended only
+as the controllers commit, one could flash the machine just put back, or take what `Install` changed for its own outcome.
+So `Restoring` ends the updates once every check has passed and before `Install`.
+
 **Trap.** Applying each part as it is read is shorter and leaves a refused restore half done. Anything new a snapshot
 carries must be checkable before the first commit.
 

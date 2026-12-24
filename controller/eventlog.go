@@ -709,19 +709,6 @@ func (b *logbook) commit(ks []SavedLog) {
 	}
 }
 
-// Restoring has the logs take no machine event until the restore commits. A restore fails past this point only on a
-// stopped machine, which the logs never follow again.
-func (s *Sim) Restoring() {
-	b := s.book
-	if b == nil {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sync()
-	b.restoring = true
-}
-
 // Follow has the controller append what the machine's events name as they happen, and send what its logs append, until
 // ctx ends or the machine stops; nothing of it runs on after. A controller that grows no log has nothing to follow.
 func (s *Sim) Follow(ctx context.Context) {

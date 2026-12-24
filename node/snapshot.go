@@ -69,7 +69,7 @@ func (n *Node) save(of func(io.Writer, func()) error) ([]byte, error) {
 	crashPoint(n.index, "machine saved")
 	states := map[string]controller.Durable{}
 	for id, sim := range l.controllers() {
-		states[id] = sim.Save()
+		states[id] = sim.Snapshot()
 	}
 	for id, h := range dark {
 		states[id] = h.d

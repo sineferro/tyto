@@ -83,14 +83,14 @@ a JSON object.
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's | 204 | modelled |
-| `machine-firmware` | `{"component", "firmware", "slot", "version"}` | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's nor an image that waited in it | 204 | modelled |
+| `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
 | `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -204,6 +204,10 @@ A body that names a computer the machine does not have is refused: `{"computer":
 A snapshot is the machine's state and each controller's durable state, a dark one's included, and, where a controller
 desyncs, what it holds out of step with the machine (below). A restore puts all of them back together, or refuses and
 changes nothing, and drops every pin.
+
+A snapshot holds no firmware update and no task. A restore abandons each update that is not over, whatever its phase, an image
+still being fetched too, and drops every task: nothing of them reaches the machine it put back, and the controller is free
+for another. A flash that the machine was at when the snapshot was taken goes on, with no task to show it.
 
 A snapshot bears secrets: each account's password digest, BIOS settings as they were staged or applied, passwords
 included, and, where a certificate was replaced, the replacement's private key in clear PEM. Keep a snapshot file as
@@ -651,8 +655,8 @@ $ curl -s -H "$AUTH" -d '{"sha256": "<64 hex>", "refuse": "bad-image"}' $O/updat
 
 Expecting a digest already expected, or more than 64, is a 409, as is any expectation or clear on a node whose
 controllers take no updates; an expectation of a refusal no set states is a 400. A second image pushed while one is read
-is refused as the set's `busy` form. The tasks are lost with the controller's reset, and a level move abandons an image
-still being read; the runs `updates` lists are the node's, and stay, and no task id is given twice.
+is refused as the set's `busy` form. The tasks are lost with the controller's reset and with a restore, and a level move
+abandons an image still being read; the runs `updates` lists are the node's, and stay, and no task id is given twice.
 
 An update can be refused by an act too, as a BMC refuses one for a reason tyto does not model. `update-refuse` arms one of
 the forms the set states under `refusals`, which answers as the roost says it does: an immediate answer, or a task that
@@ -686,7 +690,8 @@ takes time. The 202 comes at the start of the verify, with a running task that s
 messages. After the verify's `for` the images are flashed, in one act of the machine that takes them all or none: each
 firmware is flashed for its rule's `applyFor`, or the apply phase's `for`, counted from the verify's end however the
 clock is advanced. When the flash ends the image waits pending, the run is in `activate`, and the controller is free;
-the reset that realises it completes the run, and the task with it. A set whose `task` states `completes: applied` has the
+the reset that realises it completes the run, and the task with it. A computer that is powered off and then on again
+realises what a DC cycle of it does, as its power comes on. A set whose `task` states `completes: applied` has the
 task `Completed`, at 100 %, as soon as the flash ends, and nothing changes it from then; the run stays in `activate` until
 the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. Until the
 verify and the apply end the controller is busy, and a second update is refused as its `busy` form. A controller reset
@@ -696,7 +701,7 @@ cut of AC, or a power-off or DC cycle that the chart carries to the part. So doe
 away, by its own reset or with the unit's AC: a controller is on standby power, and a chart that carries a power-off,
 standby or DC cycle to a part holding a controller's own image is refused. A warm reset takes no part's power, and an OS
 that restarts or shuts down its host takes only what the chart carries the power-off to, so a BMC's flash runs on
-through both. An ended flash leaves what the firmware's `interrupted` rule says: the run is `interrupted` and holds the
+through both. A part that is taken out loses its power too, and a flash of one that is out is refused. An ended flash leaves what the firmware's `interrupted` rule says: the run is `interrupted` and holds the
 first `outcome`, the task ends in an exception, and `status` counts it. A part left `dark` answers nothing, and a
 controller whose own image it holds is down, through a return of AC and a restore of a snapshot, until `replace` brings
 the part back; `reseat` does not. A part a rule may leave `dark` must have its serial bound, or the node refuses the

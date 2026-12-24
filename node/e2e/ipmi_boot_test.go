@@ -305,6 +305,32 @@ func TestIPMIBootStoreKept(t *testing.T) {
 	l.wantFlags("restored, at its end", l.Operates(), bootSpent, toPXE)
 }
 
+// A snapshot holds the other options too, and what else the flags ask for.
+func TestIPMIBootOptionsKept(t *testing.T) {
+	t.Parallel()
+	r := booting(t, "{}", "")
+	l := lanOf(t, r)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	l.chassis("flags", s, 0, setBootOptions, bootFlags, onceUEFI, toPXE, 0x40, 0, 0)
+	l.chassis("clear", s, 0, setBootOptions, bootClearing, 0x15)
+	l.chassis("acknowledge", s, 0, setBootOptions, bootAcknowledge, 0x1f, 0x12)
+	l.chassis("begin", s, 0, setBootOptions, bootProgress, 1)
+	l.chassis("lock", s, 0, setBootOptions, 0x80|bootAcknowledge)
+	snap := snapshotOf(t, r.n)
+	bmcReset(t, r.n)
+	bmcBooted(t, r)
+	l.wantOption("after a reset", l.Operates(), bootClearing, 0)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+	s = l.Operates()
+	l.wantOption("restored", s, bootFlags, onceUEFI, toPXE, 0x40, 0, 0)
+	l.wantOption("restored", s, bootClearing, 0x15)
+	l.wantOption("restored", s, bootProgress, 1)
+	if got := l.chassis("restored", s, 0, getBootOptions, bootAcknowledge, 0, 0); !bytes.Equal(got,
+		[]byte{1, 0x80 | bootAcknowledge, 0, 0x12}) {
+		t.Errorf("restored, parameter 4 is % x", got)
+	}
+}
+
 // A store that only the controller holds has all of the override but the boot order, which is one for both, and nothing that
 // a boot took of the other.
 // A boot that takes a one-time override leaves the target None and no next boot, over either surface and whichever set it,

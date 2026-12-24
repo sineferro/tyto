@@ -266,6 +266,83 @@ func TestFlashGate(t *testing.T) {
 	})
 }
 
+// What a write of an image finds: a part that is out or dark, or an image of the same firmware being applied.
+func TestWriteSlotGate(t *testing.T) {
+	stage := func(from machine.Source, slot string) machine.Command {
+		return cmd(from, machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: slot, Version: "3"})
+	}
+	applying := flashes(bmc, image("gpu1", "fw", "2", time.Minute))
+	for _, c := range []struct {
+		name       string
+		before     []machine.Command
+		constraint string // of a controller's, "" where it is taken
+	}{
+		{"a part that is in", nil, ""},
+		{"a part applying another firmware", []machine.Command{flashes(bmc, image("gpu1", "vbios", "2", time.Minute))}, ""},
+		{"a part applying the firmware", []machine.Command{applying}, machine.Applying},
+		{"a part that is out", []machine.Command{gpu1Gone}, machine.FaultAbsent},
+		{"a dark part", []machine.Command{applying, cutAC(), restoreAC()}, machine.FaultDark},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := rigOpts{hw: flashRules(platform.FirmwareRule{Interrupted: platform.Dark}), state: flashState()}
+			m, _ := driven(t, o)
+			applied(t, m, c.before...)
+			want := machine.Result{Outcome: machine.Refused, Constraint: c.constraint}
+			if c.constraint == "" {
+				want = machine.Result{Outcome: machine.Applied}
+			}
+			if r := m.Do(stage(bmc, machine.Pending)); r != want {
+				t.Errorf("a controller's write = %+v, want %+v", r, want)
+			}
+			if r := m.Do(flash(bmc, "gpu1", "3", time.Minute)); r != want {
+				t.Errorf("a flash = %+v, want %+v", r, want)
+			}
+			applied(t, m, stage(operator, machine.Active), stage(operator, machine.Pending))
+			wantSlot(t, m.View(), "gpu1", "3", "3")
+			restoresInto(t, m, o, "the state the operator's write left")
+		})
+	}
+	t.Run("the operator's pending image takes the place of the one applied, and leaves the part's others", func(t *testing.T) {
+		m, clk := flashRig(t, platform.FirmwareRule{})
+		mustDo(t, m, flashes(bmc, image("gpu1", "fw", "2", time.Minute), image("gpu1", "vbios", "v2", time.Minute)),
+			machine.Applied)
+		mustDo(t, m, stage(operator, machine.Pending), machine.Applied)
+		wantNo(t, m, gpuApplying, gpuFallback)
+		clk.Advance(time.Minute)
+		wantSlot(t, m.View(), "gpu1", "1", "3")
+		wantValue(t, m, gpuVBIOSPending, "v2", "once its apply ended")
+	})
+}
+
+// A part that is taken out takes its images with it: a flash of it is cut, no reset realises what it holds pending, and the
+// part put in its place has none of them.
+func TestFlashOfPartOut(t *testing.T) {
+	back := cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent, Clear: true})
+	t.Run("a flash under way is cut", func(t *testing.T) {
+		m, clk := flashRig(t, platform.FirmwareRule{})
+		applied(t, m, flash(bmc, "gpu1", "2", time.Minute), gpu1Gone)
+		clk.Advance(time.Hour)
+		wantSlot(t, m.View(), "gpu1", "1", "")
+		wantValue(t, m, gpuFallback, "fallback", "after the part was taken out")
+	})
+	for _, c := range []struct {
+		name string
+		act  machine.Command
+		want string
+	}{
+		{"the part put back has been without power", back, "2"},
+		{"another part has none", cmd(operator, machine.Replace{Component: "gpu1", Serial: "S2"}), "1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, _ := flashRig(t, platform.FirmwareRule{})
+			applied(t, m, flash(bmc, "gpu1", "2", 0), gpu1Gone, reset(operator, machine.ACCycle))
+			wantSlot(t, m.View(), "gpu1", "1", "2")
+			mustDo(t, m, c.act, machine.Applied)
+			wantSlot(t, m.View(), "gpu1", c.want, "")
+		})
+	}
+}
+
 func TestFlashInterrupted(t *testing.T) {
 	cut := func(t *testing.T, o platform.FirmwareRule) (*machine.Core, *clock.Driven) {
 		m, clk := flashRig(t, o)

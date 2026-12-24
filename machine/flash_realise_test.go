@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
@@ -57,6 +58,9 @@ func TestRealisingEverywhere(t *testing.T) {
 			{"a DC cycle", []machine.Command{reset(bmc, machine.DCCycle)}, []string{"bios.fw"}},
 			{"an AC cycle", []machine.Command{reset(operator, machine.ACCycle)}, imgs},
 			{"AC off and on", []machine.Command{feedOff, feedOn}, imgs},
+			{"a power-off", []machine.Command{hostTo(machine.Off)}, nil},
+			{"a power-off and a power-on", []machine.Command{hostTo(machine.Off), hostTo(machine.On)}, []string{"bios.fw"}},
+			{"a power-on of a host that is on", []machine.Command{hostTo(machine.On)}, nil},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				m := modelledMachine(t)
@@ -124,6 +128,66 @@ func TestRealisingEverywhere(t *testing.T) {
 			t.Errorf("gpu %+v after a DC cycle it sees as PERST, want the image realised", v)
 		}
 	})
+}
+
+// hostTo is the host's controller asking its power for op.
+func hostTo(op machine.PowerOp) machine.Command {
+	return cmd(bmc, machine.Power{Computer: "host", Op: op})
+}
+
+// A computer that went off, by whoever's act, takes the images a DC cycle realises as its power comes on, once, and those of
+// its own parts alone.
+func TestPowerOnRealises(t *testing.T) {
+	hw := twinHardware()
+	hw.Components = map[string]platform.Component{"ga": {Kind: "gpu", Firmware: []string{"fw"}},
+		"gb": {Kind: "gpu", Firmware: []string{"fw"}}, "ca": {Kind: "cpld", Firmware: []string{"fw"}}}
+	hw.FirmwareRules = map[string]platform.FirmwareRule{"gpu.fw": {RealisedBy: string(machine.DCCycle)},
+		"cpld.fw": {RealisedBy: string(machine.ACCycle)}}
+	hw.Wiring = map[string]platform.Wiring{"bmc": {Power: "host", Flash: []string{"ga", "ca"}},
+		"armbmc": {Power: "arm", Flash: []string{"gb"}}}
+	hw.Statechart["host"] = chart("", []string{machine.PowerRegion, machine.BootProgress},
+		map[string]string{"ac-loss": "propagate"}, nil)
+	for _, off := range []machine.PowerOp{machine.Off, machine.Shutdown} {
+		t.Run("after its "+string(off), func(t *testing.T) {
+			m, clk := driven(t, rigOpts{hw: hw, hosts: none(machine.OSHonours), state: map[machine.Key]machine.Value{
+				nodePower: valid(machine.Main), hostPower: valid(machine.PowerOn), armPower: valid(machine.PowerOn),
+				hostBoot: valid(complete)},
+				delays: map[string]machine.Delays{"host": {On: 2 * time.Second, Off: 3 * time.Second}}})
+			for _, part := range []string{"ga", "gb", "ca"} {
+				mustDo(t, m, stageImage(part, "2"), machine.Applied)
+			}
+			pending := func(when string, want ...string) {
+				t.Helper()
+				for _, part := range []string{"ga", "gb", "ca"} {
+					if _, held := m.View().Value(staged(part)); held != slices.Contains(want, part) {
+						t.Errorf("%s, that the image of %s is pending is %v", when, part, held)
+					}
+				}
+			}
+			mustDo(t, m, hostTo(off), machine.Applied)
+			clk.Advance(time.Minute)
+			wantValue(t, m, hostPower, machine.PowerOff, "after the "+string(off))
+			pending("off", "ga", "gb", "ca")
+			mustDo(t, m, hostTo(machine.On), machine.Applied)
+			pending("powering on", "ga", "gb", "ca")
+			seq := m.View().Seq()
+			clk.Advance(2 * time.Second)
+			pending("on", "gb", "ca")
+			wantValue(t, m, active("ga"), "2", "on")
+			clk.Advance(time.Hour)
+			var realised int
+			for _, b := range since(t, m, seq) {
+				for _, e := range b.Events {
+					if e.Key == active("ga") {
+						realised++
+					}
+				}
+			}
+			if realised != 1 {
+				t.Errorf("the image was realised %d times, want once", realised)
+			}
+		})
+	}
 }
 
 // Which parts a reset reaches, and which rule names an image's class.

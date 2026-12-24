@@ -346,7 +346,9 @@ func resolve(addr string) (*net.UDPAddr, error) {
 
 // Start launches the emulator unless one runs. It returns at once, with the number of the run it launches, which that
 // run's words carry: a word of a run before it is one that the run's end has made out of date. Where one runs when the
-// order is carried out, no run bears the number, and the next start's is the one after it.
+// order is carried out, no run bears the number, and the next start's is the one after it. A run whose process has died runs
+// until its loss is taken: a Start before that launches nothing, and the word of the loss comes after it. One made once Lost
+// is true, or the word was told, launches.
 func (c *Controller) Start() uint64 { return c.order(start) }
 
 // Stop kills the emulator, keeping the storage. It returns at once.

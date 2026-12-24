@@ -121,10 +121,16 @@ func TestBootParametersLost(t *testing.T) {
 		name  string
 		ends  func(b *booter)
 		keeps bool // the parameters that a system reset does not touch
+		begun bool
 	}{
-		{"a reset of the system", func(b *booter) { b.controls(chassisReset) }, true},
-		{"a reset of the controller", func(b *booter) { b.c.Reset() }, false},
-		{"a restore", func(b *booter) { b.restores(b.saves()) }, false},
+		{"a reset of the system", func(b *booter) { b.controls(chassisReset) }, true, false},
+		{"a reset of the controller", func(b *booter) { b.c.Reset() }, false, false},
+		{"a restore", func(b *booter) {
+			saved := b.saves()
+			b.c.Reset()
+			b.restores(saved)
+		}, true, true},
+		{"a restore from before them", func(b *booter) { b.restores(bootOf(b.t, b.world).saves()) }, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := bootOf(t, bootWorld{store: lastingOne})
@@ -134,7 +140,7 @@ func TestBootParametersLost(t *testing.T) {
 			b.changes(ipmitable.BootChange{Parameter: ipmi.BootAcknowledge, Invalid: true}, nil)
 			c.ends(b)
 			got := b.table().BootOptions()
-			want := ipmitable.BootOptions{Served: got.Served, Flags: noFlags}
+			want := ipmitable.BootOptions{Served: got.Served, Flags: noFlags, InProgress: c.begun}
 			if c.keeps {
 				want.Clearing, want.Acknowledged, want.Invalid = 0x15, 0x12, 1<<ipmi.BootAcknowledge
 			}

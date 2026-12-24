@@ -157,6 +157,8 @@ func TestNode(t *testing.T) {
 			t.Errorf("the AfterFunc ran %d times and the stopped one %d, want once and never", ran, stoppedRan)
 		}
 	})
+	due, _ := nodeOn(t)
+	clocktest.DueNow(t, due)
 	clocktest.ArmsAt(t, func() (clock.Clock, func(time.Duration)) {
 		n, _ := nodeOn(t)
 		return n, func(d time.Duration) { testkit.Must(t, n.Advance(d)) }

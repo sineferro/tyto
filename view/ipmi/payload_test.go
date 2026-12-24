@@ -277,8 +277,26 @@ func TestPayloadActive(t *testing.T) {
 	}
 }
 
-// A payload is its own session's to end, that of one of the same user, and an administrator's, whatever level activates it. Where
-// none is active that is told whoever asks.
+// A payload activated while another activation is outside the engine's lock is the one that stands.
+func TestActivateOvertaken(t *testing.T) {
+	t.Parallel()
+	r := serialOf(t, view.Config{})
+	first, second := r.raised(r.console(1), as("root"), administrator), r.raised(r.console(2), as("root"), administrator)
+	r.host.read = func() {
+		r.host.read = nil
+		if _, err := second.Activate(r.ctx); err != nil {
+			t.Errorf("the activation that overtakes: %v", err)
+		}
+	}
+	_, err := first.Activate(r.ctx)
+	wantErr(t, "the activation overtaken", err, code(0x80))
+	if m, err := first.Command(r.ctx, app, payloadInstance, 1, 1); err != nil || !slices.Equal(m.Data[:4], le32(second.ID)) {
+		t.Errorf("the instance is %x, %v, want the session %x", m.Data, err, second.ID)
+	}
+}
+
+// A payload is its own session's to end, that of one of the same user, and an administrator's or a higher level's, whatever
+// level activates it. Where none is active that is told whoever asks.
 func TestDeactivateAnothers(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -287,7 +305,7 @@ func TestDeactivateAnothers(t *testing.T) {
 		code          uint8
 	}{
 		{"root", "root", user, 0}, {"root", "oper", operator, 0xd4}, {"oper", "root", administrator, 0},
-		{"oper", "root", operator, 0xd4}, {"root", "oper", ipmi.PrivilegeOEM, 0xd4}, {"", "viewer", user, 0x80},
+		{"oper", "root", operator, 0xd4}, {"root", "oper", ipmi.PrivilegeOEM, 0}, {"", "viewer", user, 0x80},
 	} {
 		t.Run(fmt.Sprintf("%q by %s at %d", c.holder, c.login, c.level), func(t *testing.T) {
 			t.Parallel()

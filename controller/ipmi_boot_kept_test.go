@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -92,7 +93,7 @@ func TestBootKeepsNothing(t *testing.T) {
 				t.Fatal("the state keeps nothing of the flags while they stand")
 			}
 			c.ends(b)
-			if k := b.c.Save().Boot; k != nil {
+			if k := b.c.Snapshot().Boot; k != nil {
 				t.Errorf("the state kept is %+v, want none", *k)
 			}
 		})
@@ -113,7 +114,9 @@ func TestBootStateRefused(t *testing.T) {
 	as := func(*controller.AsideBoot) {}
 	redfishs := aside(as)
 	redfishs.OfIPMI = false
-	split := bootWorld{store: redfishTaken}
+	more := func(m ipmitable.BootMore) *controller.BootKept { return &controller.BootKept{More: m} }
+	held := func(o ipmitable.BootOptions) *controller.BootKept { return &controller.BootKept{Held: o} }
+	split, none := bootWorld{store: redfishTaken}, bootWorld{noOverride: true}
 	for _, c := range []struct {
 		name  string
 		world bootWorld
@@ -133,8 +136,16 @@ func TestBootStateRefused(t *testing.T) {
 		{"a countdown of a whole minute", bootWorld{}, count(bootExpiry), true},
 		{"a countdown of more", bootWorld{}, count(bootExpiry + 1), false},
 		{"a countdown of flags that never expire", bootWorld{store: lastingOne}, count(0), false},
-		{"a CMOS clear", bootWorld{}, &controller.BootKept{ClearCMOS: true}, true},
-		{"a CMOS clear of a controller without flags", bootWorld{noOverride: true}, &controller.BootKept{ClearCMOS: true}, false},
+		{"a CMOS clear", bootWorld{}, more(ipmitable.BootMore{ClearCMOS: true}), true},
+		{"a CMOS clear of a controller without flags", none, more(ipmitable.BootMore{ClearCMOS: true}), false},
+		{"the highest verbosity", bootWorld{}, more(ipmitable.BootMore{Verbosity: 2}), true},
+		{"a verbosity that there is not", bootWorld{}, more(ipmitable.BootMore{Verbosity: 3}), false},
+		{"a verbosity of a controller without flags", none, more(ipmitable.BootMore{Verbosity: 1}), false},
+		{"every other option", bootWorld{}, held(ipmitable.BootOptions{InProgress: true, Clearing: 0x1f, Acknowledged: 0xff,
+			Invalid: 1<<ipmi.BootProgress | 1<<ipmi.BootFlagsOption}), true},
+		{"a bit of parameter 3 that there is not", bootWorld{}, held(ipmitable.BootOptions{Clearing: 0x20}), false},
+		{"a mark of a parameter that is not served", bootWorld{}, held(ipmitable.BootOptions{Invalid: 1 << 1}), false},
+		{"a set begun at a controller without options", none, held(ipmitable.BootOptions{InProgress: true}), false},
 		{"a countdown of a controller without flags", bootWorld{noOverride: true}, count(0), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -148,44 +159,44 @@ func TestBootStateRefused(t *testing.T) {
 	}
 }
 
-// A CMOS clear outlives what the flags that ask for it do, and the verbosity does not. Neither is there without its flags.
+// A CMOS clear outlives what the flags that ask for it do, and the verbosity a restore alone. Neither is there without its flags.
 func TestBootMoreKept(t *testing.T) {
-	asks := asking(pxeOnce, true, 2)
+	asks, clears := asking(pxeOnce, true, 2), asking(pxeOnce, true, 0)
 	for _, c := range []struct {
 		name  string
 		store controller.BootStore
 		ends  func(b *booter)
-		want  bool // the CMOS clear
+		want  ipmitable.BootFlags
 	}{
-		{"a reset of the controller", lastingOne, func(b *booter) { b.c.Reset() }, true},
-		{"a reset as a boot begins", oneStore, func(b *booter) { b.controls(chassisReset); b.c.Reset() }, true},
-		{"a loss of AC", lastingOne, (*booter).losesAC, true},
-		{"a restore", lastingOne, func(b *booter) { saved := b.saves(); b.sets(pxeOnce); b.restores(saved) }, true},
+		{"a reset of the controller", lastingOne, func(b *booter) { b.c.Reset() }, clears},
+		{"a reset as a boot begins", oneStore, func(b *booter) { b.controls(chassisReset); b.c.Reset() }, clears},
+		{"a loss of AC", lastingOne, (*booter).losesAC, clears},
+		{"a restore", lastingOne, func(b *booter) { saved := b.saves(); b.sets(pxeOnce); b.restores(saved) }, asks},
 		{"a restore of a store of its own", redfishTaken, func(b *booter) {
 			saved := b.saves()
 			b.overrides("Once", "Pxe", "UEFI")
 			b.sets(pxeOnce)
 			b.restores(saved)
-		}, true},
+		}, asks},
 		{"a restore from before it", lastingOne, func(b *booter) {
 			b.sets(pxeOnce)
 			saved := b.saves()
 			b.sets(asks)
 			b.restores(saved)
-		}, false},
+		}, pxeOnce},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := bootOf(t, bootWorld{store: c.store})
 			b.sets(asks)
 			c.ends(b)
-			b.wantFlags("after it", asking(pxeOnce, c.want, 0))
+			b.wantFlags("after it", c.want)
 		})
 	}
 }
 
 // A controller of another level takes of the flags' state what it could have made itself: the countdown where its flags
-// expire, the store held aside where that is the same surface's and takes its words, and the CMOS clear where the flags that
-// ask for it go too.
+// expire, the store held aside where that is the same surface's and takes its words, and the countdown and the CMOS clear where
+// the flags that they are of go too. The verbosity and the other options go nowhere.
 func TestBootMoved(t *testing.T) {
 	const enabled = "BootSourceOverrideEnabled"
 	split := bootWorld{store: redfishTaken}
@@ -206,6 +217,9 @@ func TestBootMoved(t *testing.T) {
 		{"split alike", split, false, []bootWorld{split}, true, false, true, "Disabled"},
 		{"split for another", split, false, []bootWorld{{store: ipmiTaken}}, false, false, false, "Disabled"},
 		{"split, to joined", split, false, []bootWorld{{}}, false, false, false, "Disabled"},
+		{"split, to joined, with Redfish's", split, true, []bootWorld{{}}, true, true, false, "Once"},
+		{"split alike, with Redfish's", split, true, []bootWorld{split}, true, false, true, "Once"},
+		{"joined, to a boot by Redfish's of two", bootWorld{}, false, []bootWorld{split}, false, false, false, "Once"},
 		{"a boot by IPMI's, to joined", bootWorld{store: ipmiTaken}, true, []bootWorld{{}}, true, false, true, "Disabled"},
 		{"split, to a set that does not take the mode", split, false, []bootWorld{legacy}, false, false, false, "Disabled"},
 	} {
@@ -214,13 +228,17 @@ func TestBootMoved(t *testing.T) {
 			if c.both {
 				b.overrides("Once", "Hdd", "UEFI")
 			}
-			b.sets(asking(pxeOnce, true, 0))
+			b.sets(asking(pxeOnce, true, 2))
+			b.option(ipmi.BootAcknowledge, ipmitable.BootOptions{Acknowledged: 0x12})
 			b.after(20 * time.Second)
 			for _, w := range c.to {
 				b.moves(w)
 			}
 			if got := b.flags(); got.Valid != c.then || got.More.ClearCMOS != c.clears {
 				t.Errorf("after the move the flags are %+v, want them valid %v, with a CMOS clear %v", got, c.then, c.clears)
+			}
+			if got := b.table().BootOptions(); got.Flags.More.Verbosity != 0 || got.Acknowledged != 0 {
+				t.Errorf("after the move the options are %+v, want no verbosity and nothing acknowledged", got)
 			}
 			b.after(40 * time.Second)
 			if got := b.flags(); got.Valid != c.ends {

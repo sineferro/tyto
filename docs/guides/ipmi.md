@@ -567,7 +567,7 @@ boot takes, its mode too, and it shows what was captured.
 
 - A CMOS clear and a verbosity read back as they were set, until the boot that takes the flags, their expiry, another
   Set or a PATCH of the override. The CMOS clear goes where the flags go, over a restart, a loss of AC, a crash, a move,
-  and a snapshot and its restore; the verbosity outlasts none of them. Where a [desync
+  and a snapshot and its restore; of these the verbosity outlasts the restore alone. Where a [desync
   rule][roost: capabilities.md#desync] loses a Set or puts it off, both stay those of the flags that stand, unless the
   rule reports what was asked; they come with a Set that lands late.
 - These are taken and read as zero: a locked keyboard, reset, power or sleep button, a blank screen, console
@@ -584,7 +584,8 @@ boot takes, its mode too, and it shows what was captured.
 - 4, the boot info acknowledge: the bits that its mask names are set.
 
 A Set without data marks a parameter as locked or invalid, or takes the mark off. Get shows the mark, and it does
-nothing else. A restart, a crash, a move and a restore each put parameters 0, 3 and 4, and the marks, back to zero.
+nothing else. A restart, a crash and a move each put parameters 0, 3 and 4, and the marks, back to zero. A restore puts
+them back as the snapshot has them, and to zero from a snapshot that says nothing of them.
 
 Any other parameter has the code 80h. So has each of these where the family's `unservedBootOptions` lists it, and all of
 them where the controller writes no boot override: the `IPMI boot store` row of the status says so.
@@ -612,7 +613,7 @@ flags that IPMI set. This becomes of the countdown and of those flags:
 | A factory default | is over | taken away, whatever boot has begun |
 | A loss of AC, an AC cycle included | is over | no longer valid, whatever boot has begun or follows |
 | A loss of the controller's own image | is over as the controller boots again | stay until then |
-| A crash of the controller, a move between bundles | goes on with what it had left | as they were; a bundle that serves no IPMI boot flags, or whose flags never expire, drops the countdown and keeps the flags |
+| A crash of the controller, a move between bundles | goes on with what it had left | as they were; a bundle that serves no IPMI boot flags, or whose flags never expire, drops the countdown and keeps the flags; one that drops IPMI's boot store, or gives it one of its own, drops the countdown with them |
 | A snapshot and its restore | goes on from what it had left when the snapshot was taken | as the snapshot has them |
 
 Flags set at a level whose family never expires them have no countdown after a move to one whose family does, until a

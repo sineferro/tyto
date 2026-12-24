@@ -302,7 +302,7 @@ func (b *booter) saves() bootSaved {
 	b.t.Helper()
 	var out bytes.Buffer
 	testkit.Must(b.t, b.m.Save(&out, func() {}))
-	return bootSaved{out.Bytes(), b.c.Save()}
+	return bootSaved{out.Bytes(), b.c.Snapshot()}
 }
 
 func (b *booter) restores(s bootSaved) {
@@ -320,7 +320,7 @@ func (b *booter) moves(w bootWorld) {
 	b.t.Helper()
 	next, err := b.made(w)
 	testkit.Must(b.t, err)
-	p, err := next.Prepare(next.Fit(b.c.Save()))
+	p, err := next.Prepare(next.Fit(b.c.Snapshot()))
 	testkit.Must(b.t, err)
 	b.c.Crashed()
 	next.Commit(p)

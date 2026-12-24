@@ -3,6 +3,7 @@
 package i2c
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,6 +75,16 @@ func TestClock(t *testing.T) {
 			want := time.Date(2027, 5, 31, 10, 0, 0, 0, time.UTC)
 			if len(c.sets) != 1 || !c.sets[0].Equal(want) {
 				t.Errorf("sets of %v, want one of %v", c.sets, want)
+			}
+		})
+		t.Run("a repeated start ends a write as the stop does, and what follows it reads the time set", func(t *testing.T) {
+			for _, next := range []string{"W w00 R r r r p", "W w01 w00 p W w00 R r r r p"} {
+				c := newChip()
+				got, _ := drive(t, c.Clock, "W w00 w05 "+next)
+				want := time.Date(2026, 3, 11, 14, 37, 5, 750e6, time.UTC)
+				if len(c.sets) != 1 || !c.sets[0].Equal(want) || !strings.HasSuffix(got, "050037") {
+					t.Errorf("%s: answered %s, sets of %v, want one of %v", next, got, c.sets, want)
+				}
 			}
 		})
 		t.Run("a seconds write keeps the date", func(t *testing.T) {

@@ -797,6 +797,12 @@ func TestUpdateTasks(t *testing.T) {
 		t.Run("a Task and the collection read, and an unknown Task is not found", func(t *testing.T) {
 			w := updateRig(t, families[0], updated())
 			loc, _, _, _ := taskOf(t, w.push(pushURI, imgGood))
+			for _, p := range []string{tasks, loc} {
+				bare, slashed := w.read(p), w.read(p+"/")
+				if slashed.Status != 200 || !bytes.Equal(slashed.Body, bare.Body) {
+					t.Errorf("GET %s/ = %d %s, want what it is without its slash", p, slashed.Status, slashed.Body)
+				}
+			}
 			coll := w.read(tasks)
 			if n, _ := valueAt(t, coll, "/Members@odata.count"); n != "1" {
 				t.Errorf("the collection counts %s members, want 1", n)
@@ -820,6 +826,9 @@ func TestUpdateTasks(t *testing.T) {
 			}
 			if a := w.do("GET", tasks+"/99", "", basicFor(admin)); a.Status != 404 {
 				t.Errorf("an unknown Task = %d, want 404", a.Status)
+			}
+			if a := w.do("GET", tasks+"/99/", "", basicFor(admin)); a.Status != 404 {
+				t.Errorf("an unknown Task with a slash = %d, want 404", a.Status)
 			}
 			if a := w.do("GET", tasks+"/1/extra", "", basicFor(admin)); a.Status != 404 {
 				t.Errorf("a path below a Task = %d, want 404", a.Status)

@@ -17,7 +17,7 @@ var _ clock.Clock = (*Scaled)(nil)
 // fire on node time; a timer whose due time an Advance reaches fires before that Advance returns, in due order on the
 // goroutine that called it, and one the base time reaches fires when the base clock wakes it. Timers that one Advance
 // or SetScale finds due together fire in the order they were armed; those the base clock wakes fire one at a time as it
-// wakes them, and an AfterFuncAt at an instant already reached runs on a goroutine of its own, unordered against
+// wakes them, and a function already due as it is armed runs on a goroutine of its own, unordered against
 // anything. Each pending timer holds a timer of the base clock, which a Driven base counts as a waiter. A Scaled is
 // safe for concurrent use; a timer's function may use the Scaled.
 type Scaled struct {
@@ -238,8 +238,8 @@ func fire(ts []*scaledTimer) {
 }
 
 // arm adds a timer due at what due gives of the node time it is armed at, with no step between the two. One due at once
-// fires inside the call, or where apart is set, runs its function on a goroutine of its own.
-func (n *Scaled) arm(due func(now time.Time) time.Time, fn func(), apart bool) *scaledTimer {
+// has its channel filled inside the call, or runs its function on a goroutine of its own.
+func (n *Scaled) arm(due func(now time.Time) time.Time, fn func()) *scaledTimer {
 	n.mu.Lock()
 	b := n.base.Now()
 	now := n.at(b)
@@ -250,10 +250,10 @@ func (n *Scaled) arm(due func(now time.Time) time.Time, fn func(), apart bool) *
 	}
 	if !t.due.After(now) {
 		n.mu.Unlock()
-		if apart {
+		if fn != nil {
 			go fn()
 		} else {
-			fire([]*scaledTimer{t})
+			t.ch <- t.due
 		}
 		return t
 	}
@@ -267,17 +267,18 @@ func (n *Scaled) arm(due func(now time.Time) time.Time, fn func(), apart bool) *
 func (n *Scaled) After(d time.Duration) <-chan time.Time { return n.NewTimer(d).C() }
 
 // NewTimer arms a timer that fires when node time has run d. A d of zero or less fires at once.
-func (n *Scaled) NewTimer(d time.Duration) clock.Timer { return n.arm(after(d), nil, false) }
+func (n *Scaled) NewTimer(d time.Duration) clock.Timer { return n.arm(after(d), nil) }
 
 // NewTimerAt arms a timer that fires when node time reads at, at once where it reads that or later.
-func (n *Scaled) NewTimerAt(at time.Time) clock.Timer { return n.arm(instant(at), nil, false) }
+func (n *Scaled) NewTimerAt(at time.Time) clock.Timer { return n.arm(instant(at), nil) }
 
-// AfterFunc runs f once node time has run d, inside the Advance that reaches it when one does.
-func (n *Scaled) AfterFunc(d time.Duration, f func()) clock.Timer { return n.arm(after(d), f, false) }
+// AfterFunc runs f once node time has run d, inside the Advance that reaches it when one does, and on a goroutine of its
+// own where d is zero or less.
+func (n *Scaled) AfterFunc(d time.Duration, f func()) clock.Timer { return n.arm(after(d), f) }
 
 // AfterFuncAt runs f once node time reads at, inside the Advance that reaches it when one does, and on a goroutine of its
 // own where node time already reads at or later.
-func (n *Scaled) AfterFuncAt(at time.Time, f func()) clock.Timer { return n.arm(instant(at), f, true) }
+func (n *Scaled) AfterFuncAt(at time.Time, f func()) clock.Timer { return n.arm(instant(at), f) }
 
 func instant(at time.Time) func(time.Time) time.Time {
 	return func(time.Time) time.Time { return at }

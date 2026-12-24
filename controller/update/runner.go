@@ -148,11 +148,7 @@ func (r *Runner) Reset() {
 func (r *Runner) lost() []*flight {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.epoch++
-	r.tasks = nil
-	for _, stop := range r.stops {
-		stop()
-	}
+	r.forget()
 	out := r.unlanded()
 	for _, run := range slices.Sorted(maps.Keys(r.flying)) {
 		if f := r.flying[run]; f.held != "" {
@@ -162,6 +158,35 @@ func (r *Runner) lost() []*flight {
 			r.step(f)
 		}
 	}
+	return out
+}
+
+// forget ends a life of the controller: its Tasks, and the fetches under way; r.mu is held.
+func (r *Runner) forget() {
+	r.epoch++
+	r.tasks = nil
+	for _, stop := range r.stops {
+		stop()
+	}
+}
+
+// Discard ends every Task and abandons every update under way, those with images in the machine too: its state is about to
+// be replaced by one saved, which is of none of them.
+func (r *Runner) Discard() {
+	r.abandon(r.discarded())
+}
+
+// discarded is Discard, but for the runs of the updates it gives.
+func (r *Runner) discarded() []*flight {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forget()
+	out := slices.Collect(maps.Values(r.flying))
+	for _, f := range out {
+		f.stop()
+	}
+	clear(r.flying)
+	r.flights = 0
 	return out
 }
 
@@ -190,7 +215,7 @@ func (r *Runner) unlanded() []*flight {
 	return out
 }
 
-// abandon ends the runs of the updates a reset or a move took the verify from.
+// abandon ends the runs of the updates that a reset, a move or a restore took from the controller.
 func (r *Runner) abandon(fs []*flight) {
 	for _, f := range fs {
 		f.cfg.Ledger.end(f.run, r.c.Clock.Now(), func(run *Run) { run.State, run.Stalled = RunAbandoned, false })

@@ -543,17 +543,17 @@ type BootKept struct {
 	Aside  *AsideBoot
 	OfIPMI bool
 	Count  *BootCount
-	// ClearCMOS says that the flags ask for a CMOS clear.
-	ClearCMOS bool
+	// More is what else the flags ask for, and Held the options but for Served and Flags. A crash loses the verbosity and Held.
+	More ipmitable.BootMore
+	Held ipmitable.BootOptions
 }
 
-// kept is what a snapshot keeps of the options, whose flags are of the words given, nil for nothing. It requires Sim.wmu held.
-func (b *bootOptions) kept(store BootStore, words AsideBoot) *BootKept {
-	clears := b.moreOf(words).ClearCMOS
-	if b.aside == nil && b.count == nil && !clears {
+// kept is what a durable state keeps of the options, more and held of them as given, nil for nothing. It requires Sim.wmu held.
+func (b *bootOptions) kept(store BootStore, more ipmitable.BootMore, held ipmitable.BootOptions) *BootKept {
+	k := &BootKept{OfIPMI: b.aside != nil && store.Redfish, More: more, Held: held}
+	if b.aside == nil && b.count == nil && *k == (BootKept{}) {
 		return nil
 	}
-	k := &BootKept{OfIPMI: b.aside != nil && store.Redfish, ClearCMOS: clears}
 	if b.aside != nil {
 		k.Aside = new(*b.aside)
 	}
@@ -563,18 +563,22 @@ func (b *bootOptions) kept(store BootStore, words AsideBoot) *BootKept {
 	return k
 }
 
-// fit is k with only what this controller can take: the store of one surface is none of the other's, nor of an override that
+// fit is k with only what a move to this controller leaves, neither the verbosity nor what is Held, and of that what it can
+// take: the store of one surface is none of the other's, nor of an override that
 // refuses a word of it, and flags that it never clears have no countdown.
 func (s *Sim) fit(k *BootKept) *BootKept {
 	if k == nil {
 		return nil
 	}
 	out := *k
+	out.Held, out.More = ipmitable.BootOptions{}, ipmitable.BootMore{ClearCMOS: k.More.ClearCMOS && s.BootFlags()}
 	if !s.takesAside(k) {
-		out.ClearCMOS = out.ClearCMOS && !k.OfIPMI
 		out.Aside, out.OfIPMI = nil, false
 	}
-	out.ClearCMOS = out.ClearCMOS && s.BootFlags()
+	// The countdown and the clear are of the flags, which stay behind with a store that this controller does not have IPMI's in.
+	if out.OfIPMI != k.OfIPMI || k.OfIPMI != s.asideOf(s.ipmi.boot.system, true) {
+		out.Count, out.More = nil, ipmitable.BootMore{}
+	}
 	if !s.counts() {
 		out.Count = nil
 	}
@@ -588,7 +592,7 @@ func (s *Sim) keeps(k *BootKept, saved time.Time) bool {
 	if k == nil {
 		return true
 	}
-	if k.ClearCMOS && !s.BootFlags() {
+	if k.More != (ipmitable.BootMore{}) && !s.BootFlags() || k.More.Verbosity > 2 || !k.Held.Within(s.bootServed()) {
 		return false
 	}
 	if c := k.Count; c != nil && (!s.counts() || c.Until.Sub(saved) > bootWait) {
@@ -624,13 +628,13 @@ func (s *Sim) restoreBoot(k *BootKept, left time.Duration) {
 	if k == nil {
 		return
 	}
-	b.aside = k.Aside
-	if k.ClearCMOS {
+	b.held, b.resets, b.aside = k.Held, s.ipmi.chassis.resets(s.m.View()), k.Aside
+	if k.More != (ipmitable.BootMore{}) {
 		store := s.m.View()
 		if s.asideOf(b.system, true) {
 			store = overBoot{store, s.ipmi.chassis.Computer, b.asideNow()}
 		}
-		b.more = []bootMore{{ipmitable.BootMore{ClearCMOS: true}, s.wordsIn(store)}}
+		b.more = []bootMore{{k.More, s.wordsIn(store)}}
 	}
 	if k.Count != nil {
 		b.count = new(*k.Count)

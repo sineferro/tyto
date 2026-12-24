@@ -57,10 +57,12 @@ func ended(t update.Task) string {
 	return t.End.UTC().Format(time.RFC3339)
 }
 
-// taskAnswer answers a GET of the Task collection or a member of it as of view, and reports whether the path is one of those.
+// taskAnswer answers a GET of the Task collection or a member of it, in either slash form, as of view, and reports whether the
+// path is one of those.
 func (s *Sim) taskAnswer(r *Request, view View) (Answer, bool) {
 	u := s.writeRules.Update
-	rest, below := strings.CutPrefix(r.Path, u.Collection)
+	p := strings.TrimSuffix(r.Path, "/")
+	rest, below := strings.CutPrefix(p, u.Collection)
 	if !below || rest != "" && !strings.HasPrefix(rest, "/") {
 		return Answer{}, false
 	}
@@ -79,8 +81,8 @@ func (s *Sim) taskAnswer(r *Request, view View) (Answer, bool) {
 		return Answer{Status: 200, Header: head, Body: b}, true
 	}
 	for _, t := range tasks {
-		if r.Path == u.TaskPath(t.ID) {
-			return Answer{Status: 200, Header: head, Body: taskView(t, r.Path, u)}, true
+		if p == u.TaskPath(t.ID) {
+			return Answer{Status: 200, Header: head, Body: taskView(t, p, u)}, true
 		}
 	}
 	return s.missing(r.Path, view.Machine.Now()), true

@@ -2,6 +2,8 @@
 
 package ipmitable
 
+import "github.com/sineferro/roost/ipmi"
+
 // Device is what a managed system says it is, beside its firmware revision.
 type Device struct {
 	ID, Revision uint8 // the revision is of four bits
@@ -69,6 +71,18 @@ type BootOptions struct {
 
 // Serves says whether there is an option of the parameter.
 func (o BootOptions) Serves(parameter uint8) bool { return o.Served>>parameter&1 != 0 }
+
+// Within says whether what o holds beside its flags is of parameters that served has a bit for, as a Set could have left them.
+func (o BootOptions) Within(served uint8) bool {
+	of := o.Invalid
+	for parameter, set := range map[uint8]bool{ipmi.BootProgress: o.InProgress, ipmi.BootClearing: o.Clearing != 0,
+		ipmi.BootAcknowledge: o.Acknowledged != 0} {
+		if set {
+			of |= 1 << parameter
+		}
+	}
+	return of&^served == 0 && o.Clearing < 1<<5
+}
 
 // BootFlags are what the next boot is told, or each boot where they persist. Without Valid no boot takes the rest.
 type BootFlags struct {

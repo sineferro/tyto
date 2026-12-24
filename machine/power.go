@@ -295,6 +295,9 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		}
 		return
 	default:
+		if ev == "power-on" { // off and on again is a DC cycle to the parts, one that a reset realises as it begins
+			m.realise(tx, m.reach(computer, ev), string(DCCycle))
+		}
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, PowerOn)
 		m.fanOut(tx, computer, "power-on")

@@ -88,6 +88,9 @@ func (c *call) activatePayload(s *session, data []byte) (uint8, []byte) {
 		_, p.next, _ = e.cfg.sol.Console().Output(math.MaxUint64) // what was written before is none of it
 		port = e.cfg.sol.Port()
 	})
+	if e.active() != nil { // of another request, while this one was outside
+		return payloadActive, nil
+	}
 	e.sol = p
 	out := binary.LittleEndian.AppendUint16(make([]byte, 4, 12), rmcp.MaxSOL)
 	out = binary.LittleEndian.AppendUint16(out, rmcp.MaxSOL)
@@ -96,7 +99,8 @@ func (c *call) activatePayload(s *session, data []byte) (uint8, []byte) {
 	return 0, binary.LittleEndian.AppendUint16(out, noVLAN)
 }
 
-// deactivatePayload is Deactivate Payload. That of another session is for one of the same user or an administrator to ask for.
+// deactivatePayload is Deactivate Payload. That of another session is for one of the same user or an
+// administrator, or a level above it, to ask for.
 func (c *call) deactivatePayload(s *session, data []byte) (uint8, []byte) {
 	codes := &c.e.cfg.codes
 	switch {
@@ -109,7 +113,7 @@ func (c *call) deactivatePayload(s *session, data []byte) (uint8, []byte) {
 	switch {
 	case p == nil:
 		return payloadInactive, nil
-	case p.s.user != s.user && s.level != ipmi.PrivilegeAdministrator:
+	case p.s.user != s.user && s.level < ipmi.PrivilegeAdministrator:
 		return codes.Privilege, nil
 	}
 	c.deactivate()

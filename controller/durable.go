@@ -107,8 +107,13 @@ type ReportValue struct {
 // ErrDurable is the error Restore returns for state this controller could not have saved.
 var ErrDurable = errors.New("controller: durable state this controller could not hold")
 
-// Save is the controller's durable state.
-func (s *Sim) Save() Durable {
+// Save is the controller's durable state, of its boot options what a crash leaves.
+func (s *Sim) Save() Durable { return s.save(false) }
+
+// Snapshot is the controller's durable state whole.
+func (s *Sim) Snapshot() Durable { return s.save(true) }
+
+func (s *Sim) save(whole bool) Durable {
 	d := Durable{Saved: s.clk.Now()}
 	d.Reports = s.reports.Held()
 	d.Moved = s.apart.held()
@@ -126,13 +131,19 @@ func (s *Sim) Save() Durable {
 		d.IPMIUsers.Users, d.IPMIUsers.Next = s.ipmi.users.saved()
 	}
 	var flags AsideBoot
+	var resets string
 	if s.BootFlags() {
-		flags = s.flagWords(Live(s.m.View()))
+		snap := s.m.View()
+		flags, resets = s.flagWords(Live(snap)), s.ipmi.chassis.resets(snap)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	d.Lockdown = s.locked
-	d.Boot = s.ipmi.boot.kept(s.ipmi.chassis.Boot, flags)
+	more, held := s.ipmi.boot.moreOf(flags), s.ipmi.boot.working(resets)
+	if !whole {
+		more.Verbosity, held = 0, ipmitable.BootOptions{}
+	}
+	d.Boot = s.ipmi.boot.kept(s.ipmi.chassis.Boot, more, held)
 	d.Suites = s.ipmi.params.suiteLevels()
 	if s.served != nil {
 		d.Served = slices.Clone(s.served.PEM)
@@ -144,13 +155,14 @@ func (s *Sim) Save() Durable {
 }
 
 // Restore replaces the controller's durable state with d, whole, or refuses it and changes nothing. A value is
-// taken only as a PATCH would take it, and the report entries only as the controller's whole set. It must not be
-// called from within a request.
+// taken only as a PATCH would take it, and the report entries only as the controller's whole set. d holds no update and no
+// Task, so those the controller has end. It must not be called from within a request.
 func (s *Sim) Restore(d Durable) error {
 	p, err := s.Prepare(d)
 	if err != nil {
 		return err
 	}
+	s.Restoring()
 	s.Commit(p)
 	return nil
 }
@@ -253,7 +265,26 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		boot: d.Boot, left: left, sensors: d.Sensors}, nil
 }
 
-// Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
+// Restoring readies the controller for the machine's state to be replaced: its updates and Tasks end, so that none of them
+// reaches the state put back or takes it for its own outcome, and the logs take no machine event until Commit. A restore
+// fails past this point only on a stopped machine, which the controller never follows again. It must not be called from
+// within a request.
+func (s *Sim) Restoring() {
+	defer s.operate()()
+	if u := cmp.Or(s.updates, s.carried); u != nil {
+		u.Discard()
+	}
+	b := s.book
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.restoring = true
+}
+
+// Commit makes p the controller's durable state, after Restoring. It cannot fail: what Prepare read is fixed once the controller is
 // made, or moves only forward. It must not be called from within a request.
 func (s *Sim) Commit(p Prepared) {
 	defer s.operate()()

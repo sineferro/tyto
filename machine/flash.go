@@ -13,7 +13,9 @@ import (
 
 // WriteSlot puts an image of one firmware kind of a component into one of its slots. A controller writes only
 // the pending slot; the operator writes any, as a fixture several releases behind needs. An image of a kind no
-// reset need realise lands in the active slot whichever is named.
+// reset need realise lands in the active slot whichever is named. A controller writes no part
+// that is out, dark or applying an image of the firmware. The operator, who has the part at hand, writes any, and a pending
+// image takes the place of the one being applied.
 type WriteSlot struct{ Component, Firmware, Slot, Version string }
 
 func (a WriteSlot) form(m *Core, _ Source) (scope, bool) {
@@ -21,7 +23,14 @@ func (a WriteSlot) form(m *Core, _ Source) (scope, bool) {
 		a.Version != "" && savable(a.Version) && (a.Slot == Active || a.Slot == Pending)
 }
 
-func (a WriteSlot) do(m *Core, tx *txn, _ Source) Result {
+func (a WriteSlot) do(m *Core, tx *txn, from Source) Result {
+	if from.Kind != Operator {
+		if r := writable(tx, a.Component, a.Firmware); r.Outcome != "" {
+			return r
+		}
+	} else if a.Slot == Pending {
+		m.drop(tx, a.Component, a.Firmware)
+	}
 	if a.Slot == Active || m.pl.slots[Slot(a.Component, a.Firmware, a.Slot)] == fw.None {
 		m.activate(tx, a.Component, a.Firmware, a.Version)
 	} else {
@@ -51,16 +60,12 @@ func (a Flash) form(m *Core, from Source) (scope, bool) {
 	return s, len(a.Images) > 0 && from.Kind != Operator
 }
 
-// do starts writing the images of a, all of them or none: it refuses them where a part is dark or already applying
-// the firmware. An image drops the pending one of its slot, which it overwrites.
+// do starts writing the images of a, all of them or none: it refuses them where a part is not writable. An image drops the pending one of its slot, which it overwrites.
 func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 	for _, im := range a.Images {
 		k := Slot(im.Component, im.Firmware, Applying)
-		if _, dark := tx.get(Faulted(im.Component, FaultDark)); dark {
-			return refused(FaultDark)
-		}
-		if _, held := tx.get(k); held {
-			return refused(Applying)
+		if r := writable(tx, im.Component, im.Firmware); r.Outcome != "" {
+			return r
 		}
 		tx.clear(Slot(im.Component, im.Firmware, Pending))
 		if im.For <= 0 {
@@ -76,6 +81,19 @@ func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 		} else {
 			tx.sched = append(tx.sched, pending{Due: due, Target: im.Component, Event: evApplyDone})
 		}
+	}
+	return Result{}
+}
+
+// writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware.
+func writable(tx *txn, part, firmware string) Result {
+	for _, fault := range []string{FaultAbsent, FaultDark} {
+		if _, stands := tx.get(Faulted(part, fault)); stands {
+			return refused(fault)
+		}
+	}
+	if _, held := tx.get(Slot(part, firmware, Applying)); held {
+		return refused(Applying)
 	}
 	return Result{}
 }
@@ -104,8 +122,12 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	return Result{}
 }
 
+// realise makes active the pending images that ev realises in those of parts that are there.
 func (m *Core) realise(tx *txn, parts []string, ev string) {
 	for _, part := range parts {
+		if _, out := tx.get(Faulted(part, FaultAbsent)); out {
+			continue
+		}
 		for _, f := range m.hw.Components[part].Firmware {
 			k := Slot(part, f, Pending)
 			if pend, ok := tx.get(k); ok && fw.Realises(m.pl.slots[k], ev) {
@@ -201,12 +223,23 @@ func (m *Core) interrupt(tx *txn, parts []string) {
 	}
 }
 
-// discard drops the apply of a part with no outcome, and what an outcome left: it is a new part.
+// drop ends the apply of one firmware of a part with no outcome, and with it the part's where it applies no other.
+func (m *Core) drop(tx *txn, part, firmware string) {
+	tx.clear(Slot(part, firmware, Applying))
+	if !slices.ContainsFunc(m.hw.Components[part].Firmware, func(f string) bool {
+		_, held := tx.get(Slot(part, f, Applying))
+		return held
+	}) {
+		tx.cancel(part, evApplyDone)
+	}
+}
+
+// discard drops the images a part had pending or was applying, and what an outcome left: it is a new part.
 func (m *Core) discard(tx *txn, part string) {
 	for _, f := range m.hw.Components[part].Firmware {
-		tx.clear(Slot(part, f, Applying))
+		tx.clear(Slot(part, f, Pending))
+		m.drop(tx, part, f)
 	}
-	tx.cancel(part, evApplyDone)
 	tx.clear(Faulted(part, FaultDark))
 	tx.clear(Faulted(part, FaultFallback))
 }

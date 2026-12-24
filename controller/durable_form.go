@@ -29,7 +29,7 @@ import (
 //	 "ipmiSOL": {"enabled", "level", "accumulate", "threshold", "retries", "retryInterval"},
 //	 "ipmiSuites": {"ids", "levels"},
 //	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"},
-//	              "clearCMOS": <bool>},
+//	              "clearCMOS": <bool>, "verbosity", "inProgress": <bool>, "clearing", "acknowledged", "invalid"},
 //	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>, "dated": [{"key", "at", "shown"}]}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
@@ -40,10 +40,10 @@ import (
 // them that has one and no role, "ipmiChannel", "ipmiSOL", "ipmiSuites", both its members in hex, "size", "access" and
 // "noSOL" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and
 // each of its members only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or
-// "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, and "clearCMOS" where they ask
-// for that. "clockAhead", in nanoseconds, is written only where the controller's clock was set or NTP keeps it from an
-// RTC that is off the node's, as is "dated", and "shown" of a report's entry only where that clock had its date
-// otherwise than the node's. Of a log "added", "erased" and "overflow" are written only where it is the system event
+// "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, "clearCMOS" and "verbosity"
+// where they ask for that, and the rest where a Set of another boot option left it so. "clockAhead", in nanoseconds, is
+// written only where the controller's clock was set or NTP keeps it from an RTC that is off the node's, as is "dated", and
+// "shown" of a report's entry only where that clock had its date otherwise than the node's. Of a log "added", "erased" and "overflow" are written only where it is the system event
 // log of IPMI and they say something, and "record", in hex, only for an entry that a client of IPMI gave. So the state
 // of a controller that holds none of them reads as it always has.
 type durableForm struct {
@@ -79,6 +79,12 @@ type bootForm struct {
 	Aside *asideForm `json:"aside,omitempty"`
 	Count *countForm `json:"count,omitempty"`
 	Clear bool       `json:"clearCMOS,omitzero"`
+
+	Verbosity    uint8 `json:"verbosity,omitzero"`
+	InProgress   bool  `json:"inProgress,omitzero"`
+	Clearing     uint8 `json:"clearing,omitzero"`
+	Acknowledged uint8 `json:"acknowledged,omitzero"`
+	Invalid      uint8 `json:"invalid,omitzero"`
 }
 
 type asideForm struct {
@@ -205,7 +211,8 @@ func (d Durable) Encode() ([]byte, error) {
 		f.IPMISuites = &suitesForm{hex.EncodeToString(l.Suites), hex.EncodeToString(l.Levels)}
 	}
 	if b := d.Boot; b != nil {
-		f.IPMIBoot = &bootForm{Count: (*countForm)(b.Count), Clear: b.ClearCMOS}
+		f.IPMIBoot = &bootForm{Count: (*countForm)(b.Count), Clear: b.More.ClearCMOS, Verbosity: b.More.Verbosity,
+			InProgress: b.Held.InProgress, Clearing: b.Held.Clearing, Acknowledged: b.Held.Acknowledged, Invalid: b.Held.Invalid}
 		if a := b.Aside; a != nil {
 			f.IPMIBoot.Aside = &asideForm{ofRedfish, a.Enabled, a.Target, a.Mode, a.Next}
 			if b.OfIPMI {
@@ -409,7 +416,12 @@ func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
 				"resets": textTo(w, maxNumber, &b.Count.Resets),
 			}, map[string]func() error{"until": instantTo(w, &b.Count.Until)})
 		},
-		"clearCMOS": boolTo(w, &b.ClearCMOS),
+		"clearCMOS":    boolTo(w, &b.More.ClearCMOS),
+		"verbosity":    octetTo(w, &b.More.Verbosity),
+		"inProgress":   boolTo(w, &b.Held.InProgress),
+		"clearing":     octetTo(w, &b.Held.Clearing),
+		"acknowledged": octetTo(w, &b.Held.Acknowledged),
+		"invalid":      octetTo(w, &b.Held.Invalid),
 	})
 }
 

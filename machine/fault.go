@@ -260,11 +260,14 @@ func (m *Core) reseat(tx *txn, part string) {
 	}
 }
 
-// pull takes a part out, and with it every part it carries that is not out already, marked out by it; or puts it back.
+// pull takes a part out, and with it every part it carries that is not out already, marked out by it, which cuts the apply
+// of each; or puts it back.
 func (m *Core) pull(tx *txn, part string, back bool) {
 	if back {
 		_, out := tx.get(Faulted(part, FaultAbsent))
 		if seated, in := m.putBack(tx, part); out && in {
+			// They were without power while they were out, as they are through a reseat.
+			m.realise(tx, seated, string(ACCycle))
 			m.supply(tx, seated)
 		}
 		return
@@ -276,6 +279,7 @@ func (m *Core) pull(tx *txn, part string, back bool) {
 				by = ""
 			}
 			tx.put(Faulted(p, FaultAbsent), by)
+			m.interrupt(tx, []string{p})
 		}
 	}
 }
