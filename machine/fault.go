@@ -128,11 +128,59 @@ type Link struct {
 
 func (a Link) form(m *Core, _ Source) (scope, bool) {
 	l, ok := m.pl.links[a.Component]
-	return scope{seat: a.Component}, ok && a.Width >= 0 && a.Width <= l.width
+	return scope{seats: []string{a.Component}}, ok && a.Width >= 0 && a.Width <= l.width
 }
 
 func (a Link) do(m *Core, tx *txn, _ Source) Result {
 	tx.put(Region(a.Component, LinkSet), strconv.Itoa(a.Width))
+	return Result{}
+}
+
+// Links sets many links, of parts and of network ports, at one instant: all of them, or none where one would be refused. No part
+// and no port is named twice.
+type Links struct {
+	Links []Link
+	Ports []PortLink
+}
+
+func (a Links) form(m *Core, from Source) (scope, bool) {
+	var all scope
+	sets := map[Key]bool{}
+	for _, l := range a.Links {
+		s, ok := l.form(m, from)
+		if !ok {
+			return scope{}, false
+		}
+		sets[Region(l.Component, LinkSet)] = true
+		all.seats = append(all.seats, s.seats...)
+	}
+	for _, p := range a.Ports {
+		if _, ok := p.form(m, from); !ok {
+			return scope{}, false
+		}
+		sets[LinkDown(p.Computer, p.Port)] = true
+	}
+	n := len(a.Links) + len(a.Ports)
+	return all, n > 0 && len(sets) == n
+}
+
+func (a Links) do(m *Core, tx *txn, from Source) Result {
+	for _, l := range a.Links {
+		if r := l.do(m, tx, from); r.Outcome != "" {
+			return r
+		}
+	}
+	// The ports that come up make room for those that go down, as it is one instant, whatever the order they are named in.
+	for _, down := range []bool{false, true} {
+		for _, p := range a.Ports {
+			if p.Down != down {
+				continue
+			}
+			if r := p.do(m, tx, from); r.Outcome != "" {
+				return r
+			}
+		}
+	}
 	return Result{}
 }
 
@@ -141,7 +189,7 @@ func (a Link) do(m *Core, tx *txn, _ Source) Result {
 type Misseat struct{ Component string }
 
 func (a Misseat) form(m *Core, _ Source) (scope, bool) {
-	return scope{seat: a.Component}, m.misseats(a.Component)
+	return scope{seats: []string{a.Component}}, m.misseats(a.Component)
 }
 
 func (a Misseat) do(m *Core, tx *txn, _ Source) Result {

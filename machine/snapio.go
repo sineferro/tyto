@@ -187,7 +187,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}
-	limit := min(maxEntries, len(m.pl.known)+(3+2*maxSettings+maxMedia+maxCables)*len(m.hw.Computers)+maxQuantities)
+	limit := min(maxEntries, len(m.pl.known)+(3+2*maxSettings+maxMedia+maxCables+maxLinksDown)*len(m.hw.Computers)+maxQuantities)
 	w := walker{w: jsonwalk.New(data), limit: limit}
 	err = w.top()
 	if err == nil {

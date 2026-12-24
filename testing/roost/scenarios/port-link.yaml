@@ -1,0 +1,39 @@
+# The link of a network port, as the port's other end has it, is a fact beside the port's cable: the interface shows its link up
+# only where both let it be, and neither act undoes the other. A link that is down stays so through a move to another level and
+# a loss of AC, until the operator or the schedule has it up. Many are set at once with others, and a port the system does not
+# list leaves them all as they were.
+apiVersion: tyto/v1
+kind: Scenario
+needs: [network-links]
+roles: [system]
+with: {computer: host, port: Eth0, plain: Eth1, feed: feed-a}
+machines:
+  media: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{system}/EthernetInterfaces/{plain}"},
+      expect: {outcome: ok, excludes: [LinkStatus]}}}
+schedule:
+  - {after: 60m, act: machine-link, body: {computer: "{computer}", port: "{port}", up: true}}
+steps:
+  - operator: {act: machine-link, body: {computer: "{computer}", port: "{port}", up: false}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkDown}}}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: true}}
+  - operator: {act: machine-link, body: {computer: "{computer}", port: "{port}", up: true}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkDown}}}}
+  - operator: {act: machine-cable, body: {computer: "{computer}", port: "{port}", out: false}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkUp}}}}
+  - operator: {act: machine-links, body: {links: [{computer: "{computer}", port: "{port}", up: false},
+      {computer: "{computer}", port: nowhere, up: false}]}, expect: {status: 400}}
+  - operator: {act: machine-link, body: {computer: "{computer}", port: nowhere, up: false}, expect: {status: 400}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkUp}}}}
+  - operator: {act: machine-links, body: {links: [{computer: "{computer}", port: "{port}", up: false},
+      {computer: "{computer}", port: "{plain}", up: false}]}}
+  - operator: {act: level, body: {bundle: b2}}
+  - operator: {act: machine-ac-loss, body: {feed: "{feed}"}}
+  - operator: {act: machine-ac-restore, body: {feed: "{feed}"}}
+  - operator: {act: clock-advance, body: {by: 20m}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkDown}}}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{plain}", expect: {excludes: [LinkStatus]}}}
+  - operator: {act: clock-advance, body: {by: 41m}}
+  - {request: {login: admin, method: GET, path: "{system}/EthernetInterfaces/{port}", expect: {at: {/LinkStatus: LinkUp}}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [scheduleFailed]}}

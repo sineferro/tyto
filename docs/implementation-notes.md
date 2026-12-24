@@ -197,7 +197,9 @@ controller's comes first, never the reverse, so that two writes never wait on ea
 **Guarantee.** A scheduled entry makes its act through the node's own operator API, so it is validated, serialised and
 answered as the same call from outside. Entries fire in due order, equal ones in the order added, one at a time and
 outside every node lock. A scenario's `schedule` and `serve --scenario` load entries through the same path
-(`schedule-add`). See [node/schedule.go](../node/schedule.go).
+(`schedule-add`). See [node/schedule.go](../node/schedule.go). `snapshot-take` makes the call that the read `snapshot` makes,
+so it is refused where that is; what it keeps is held by the API, not by the node. See
+[operator/snapshot.go](../operator/snapshot.go).
 
 **Why.** One vocabulary of acts means a fault armed by hand, by a schedule or by a scenario behaves the same, and a
 higher-fidelity layer later only has to answer the acts.

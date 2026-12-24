@@ -308,7 +308,7 @@ func (m *Core) MayHold(k Key) bool {
 	p := k.parts()
 	h := m.hosts[p.owner]
 	switch p.class {
-	case StagedKey, SettingKey, MediaKey, CableKey:
+	case StagedKey, SettingKey, MediaKey, CableKey, LinkDownKey:
 		_, computer := m.hw.Computers[p.owner]
 		return computer
 	case SlotKey:
@@ -392,13 +392,15 @@ func (m *Core) mailboxText(k Key, p parts, text string) bool {
 // pending transition ends; nil allows none. Every region must be present, and only a quantity may be other than
 // valid. Without AC every power region is off and nothing is pending; on standby every computer is off and idle.
 func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
-	names, size, attached, pulled := map[string]map[string]struct{}{}, map[string]int{}, map[string]int{}, map[string]int{}
+	names, size, attached := map[string]map[string]struct{}{}, map[string]int{}, map[string]int{}
+	pulled, down := map[string]int{}, map[string]int{}
 	for k, v := range vals {
 		p := k.parts()
 		_, computer := m.hw.Computers[p.owner]
 		isSetting := computer && (p.class == StagedKey || p.class == SettingKey)
 		isMedia, isCable := computer && p.class == MediaKey, computer && p.class == CableKey
-		if !m.pl.has(k, p.class) && !isSetting && !isMedia && !isCable || !slices.Contains(Validities, v.Validity) ||
+		isDown := computer && p.class == LinkDownKey
+		if !m.pl.has(k, p.class) && !isSetting && !isMedia && !isCable && !isDown || !slices.Contains(Validities, v.Validity) ||
 			v.Validity != Valid && p.class != QuantityKey && !unreadable(p, v.Validity) || !m.mailboxText(k, p, v.Text) {
 			return false
 		}
@@ -409,6 +411,11 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		}
 		if isCable {
 			if pulled[p.owner]++; v.Text != "" || pulled[p.owner] > maxCables {
+				return false
+			}
+		}
+		if isDown {
+			if down[p.owner]++; v.Text != "" || down[p.owner] > maxLinksDown {
 				return false
 			}
 		}

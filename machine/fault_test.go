@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"testing"
@@ -319,6 +320,27 @@ func TestLinks(t *testing.T) {
 				}
 			}
 		})
+	links := func(of ...machine.Link) machine.Command { return cmd(operator, machine.Links{Links: of}) }
+	t.Run("the links of one act are set at one instant, in one batch", func(t *testing.T) {
+		m := seatRig(t, platform.Faults{}, nil)
+		seq := m.View().Seq()
+		c := links(machine.Link{Component: "card1", Width: 4}, machine.Link{Component: "nic1"})
+		applied(t, m, c)
+		wantTexts(t, m, "set", map[machine.Key]string{card1Set: "4", card1Link: "4", card2Link: "1", nicLink: "0"})
+		bs, _, _ := m.Events(seq)
+		if len(bs) != 1 || len(bs[0].Events) != 4 || !reflect.DeepEqual(bs[0].Cause, c) {
+			t.Errorf("batches %+v, want the one act's, with two links set and shown", bs)
+		}
+	})
+	t.Run("one link that is refused leaves every link of its act as it was", func(t *testing.T) {
+		m := seatRig(t, platform.Faults{}, nil)
+		good := machine.Link{Component: "nic1", Width: 4}
+		refusedAll(t, m, machine.Invalid, links(), links(good, machine.Link{Component: "card1", Width: 17}),
+			links(good, machine.Link{Component: "card9"}), links(good, machine.Link{Component: "nic1", Width: 2}))
+		mustDo(t, m, cmd(operator, machine.Fault{Target: "riser", Name: machine.FaultAbsent}), machine.Applied)
+		refusedBy(t, m, links(good, machine.Link{Component: "card1", Width: 4}), machine.FaultAbsent)
+		wantValue(t, m, nicLink, "8", "after the refusals")
+	})
 	t.Run("a reseat trains a link set narrower at its width again", func(t *testing.T) {
 		m := seatRig(t, platform.Faults{}, seatOff())
 		applied(t, m, link("card1", 0), cmd(operator, machine.Reseat{Component: "riser"}))

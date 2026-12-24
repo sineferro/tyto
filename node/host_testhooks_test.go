@@ -289,6 +289,15 @@ func TestHostRefusals(t *testing.T) {
 			r := modelServed(t, hostCfg(t))
 			adminWant(t, r.n, 409, "GET", "/admin/v1/snapshot", "", "host-on")
 		})
+		t.Run("one scheduled while the computer is on fails as the request does, and its fetch says why", func(t *testing.T) {
+			hostsFaked(t)
+			r := modelServed(t, hostCfg(t))
+			id := scheduled(t, r.n, "0s", "snapshot-take", `{"name":"a"}`)
+			if e := slotOf(t, r.n, id); e.State != "failed" || e.Status != 409 || e.Reason != "host-on" {
+				t.Errorf("the entry is %+v, want failed with 409 host-on", e)
+			}
+			adminWant(t, r.n, 409, "GET", "/admin/v1/snapshot/taken?name=a", "", "host-on")
+		})
 		t.Run("a snapshot is refused in a transition, and taken once the computer is off", func(t *testing.T) {
 			hostsFaked(t)
 			r := modelServed(t, hostCfg(t))

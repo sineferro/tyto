@@ -186,13 +186,16 @@ func Handler(token string, b Backend) http.Handler {
 		r()
 	}
 	h, _ := bl.handler(token)
+	if b.Schedule != nil {
+		vocab() // so that no entry waits for it, at an instant that may be near
+	}
 	return h
 }
 
 // steps register the API's operations, each group of them once.
 func (bl *builder) steps() []func() {
-	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.desync, bl.updates, bl.attestation, bl.surfaces,
-		bl.schedule}
+	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.snapshots, bl.desync, bl.updates, bl.attestation,
+		bl.surfaces, bl.schedule}
 }
 
 // handler serves what the steps registered, and the document that describes it, through the api it gives.

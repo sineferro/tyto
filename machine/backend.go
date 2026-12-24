@@ -216,11 +216,12 @@ func (m *Core) attachedOf(computer string) backend.Attached {
 		switch p.class {
 		case MediaKey:
 			images[p.name] = v.Text
-		case CableKey:
+		case CableKey, LinkDownKey: // a port that PortUp has as not up
 			ports = append(ports, p.name)
 		}
 	}
 	slices.Sort(ports)
+	ports = slices.Compact(ports)
 	var out backend.Attached
 	if len(images) > 0 {
 		b, _ := json.Marshal(images)

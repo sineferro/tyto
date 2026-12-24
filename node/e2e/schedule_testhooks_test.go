@@ -14,10 +14,12 @@ import (
 
 func TestScheduleSurvivesRestart(t *testing.T) {
 	{
-		t.Run("a restart after a crash leaves the schedule as it is", func(t *testing.T) {
+		t.Run("a restart after a crash leaves the schedule, and the snapshot kept, as they are", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			addr := r.n.RedfishAddr().String()
 			id := scheduled(t, r.n, "5m", "clock-scale", scaleAct(6))
+			adminWant(t, r.n, 204, "POST", "/admin/v1/snapshot/take", takeAct)
+			kept := adminWant(t, r.n, 200, "GET", takenAt, "")
 			panicsOnce(t, 1, "redfish")
 			tried(t, addr, systemsAt)
 			servingAgain(t, addr)
@@ -26,6 +28,9 @@ func TestScheduleSurvivesRestart(t *testing.T) {
 			}
 			if e := slotOf(t, r.n, id); e.State != "pending" {
 				t.Fatalf("the entry after a restart is %s, want pending", e.State)
+			}
+			if got := adminWant(t, r.n, 200, "GET", takenAt, ""); got != kept {
+				t.Errorf("the snapshot kept after a restart is\n%s\nwant\n%s", got, kept)
 			}
 			advancedBy(t, r.n, "5m")
 			if e := slotOf(t, r.n, id); e.State != "fired" || scaleOf(t, r.n) != 6 {

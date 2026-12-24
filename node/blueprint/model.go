@@ -46,7 +46,7 @@ type Model struct {
 	Attesting capability.Attesting            // the settings', with the state that the node first started in
 
 	unset  []profile.Sourced // the regions at their chart's start, no event or capture having set them
-	ports  []string          // the ids of the network interfaces its system lists, whose cables may be pulled
+	ports  []string          // the ids of the network interfaces its system lists, which an act may name
 	ledger *update.Ledger
 	start  map[machine.Key]string // the machine's state as the level starts it, which no later level's is
 }
@@ -144,9 +144,19 @@ func machineSeed(seed []byte, index int) uint64 {
 	return binary.BigEndian.Uint64(sum[:8])
 }
 
-// Cabled says whether c names a port of the computer the BMC powers, which the system it serves lists.
-func (mo *Model) Cabled(c machine.Cable) bool {
-	return c.Computer == mo.Computer && slices.Contains(mo.ports, c.Port)
+// Ported says whether every network port that a names, if any, is one of the computer the BMC powers, which the system it
+// serves lists.
+func (mo *Model) Ported(a machine.Act) bool {
+	listed := func(computer, port string) bool { return computer == mo.Computer && slices.Contains(mo.ports, port) }
+	switch a := a.(type) {
+	case machine.Cable:
+		return listed(a.Computer, a.Port)
+	case machine.PortLink:
+		return listed(a.Computer, a.Port)
+	case machine.Links:
+		return !slices.ContainsFunc(a.Ports, func(p machine.PortLink) bool { return !listed(p.Computer, p.Port) })
+	}
+	return true
 }
 
 // System is the first system resource that stands for the computer the BMC powers; "" for none.

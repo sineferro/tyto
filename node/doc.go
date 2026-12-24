@@ -40,7 +40,7 @@
 //   - gate.go: the sockets, with the port_ and socket_ files for what each system can do; hooked.go: a request from the door of
 //     a life to its answer; query.go: the bounds of an expand; lan.go and the ipmi files: IPMI over LAN
 //   - level.go, selflevel.go: a move to another level, asked for or found; snapshot.go, snapshot_form.go: a snapshot and its
-//     restore; turn.go: what takes these one at a time
+//     restore, where package operator holds one taken to be kept; turn.go: what takes these one at a time
 //   - admin.go: the operator listener; operate.go: the operator's acts, with those of a kind of their own in pins.go, updates.go,
 //     attest.go, schedule.go and preload.go; status.go, machine_reads.go: what the operator reads; refused.go: what a node
 //     with an emulated BMC refuses
@@ -54,6 +54,7 @@
 // Who waits for more than one of a node's locks takes them in the order turn, opmu, mu. The turn is held by a level move, a
 // restore or a self-levelling, one at a time, and through its wait for the requests under way. opmu is held by the operator's
 // acts, calls and snapshots, by each restart, and by the holder of the turn only while it takes the state. mu guards fields
-// alone. What settles an operator's act gives up its wait for a turn whose holder waits for requests, since one of those may
-// wait on node time that only the operator moves.
+// alone. A snapshot that the operator API is to keep is taken with a lock of that API's own held, before any of these. What
+// settles an operator's act gives up its wait for a turn whose holder waits for requests, since one of those may wait on node
+// time that only the operator moves.
 package node

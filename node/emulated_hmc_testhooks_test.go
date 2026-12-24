@@ -332,6 +332,7 @@ func TestEmulatedHMCActs(t *testing.T) {
 			cfg, p := hmcRig(t, false)
 			e, _ := hmcUp(t, cfg, p, 1)
 			adminWant(t, e.n, 409, "GET", "/admin/v1/snapshot", "", "hmc-emulated-simulated")
+			adminWant(t, e.n, 409, "POST", "/admin/v1/snapshot/take", `{"name":"a"}`, "hmc-emulated-simulated")
 			adminWant(t, e.n, 409, "POST", "/admin/v1/restore", `{}`, "hmc-emulated-simulated")
 			adminWant(t, e.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "hmc-emulated-simulated")
 		})

@@ -79,8 +79,8 @@ func actsAgree(t *testing.T) {
 		d := servedDocument(t)
 		want := d.writes()
 		got := operator.Acts()
-		if len(got) != 53 || len(want) != 53 {
-			t.Fatalf("%d acts, %d writes in the document; want 53 of each", len(got), len(want))
+		if len(got) != 55 || len(want) != 55 {
+			t.Fatalf("%d acts, %d writes in the document; want 55 of each", len(got), len(want))
 		}
 		wide := []string{"clock-advance", "clock-scale", "protocol-faults-add", "desync-arm", "update-expect", "update-refuse",
 			"update-stall", "machine-console", "schedule-add"}
@@ -114,8 +114,8 @@ func actsAgree(t *testing.T) {
 		}
 	})
 	t.Run("what is no act is none: the reads, the restore, the document, a path and a name of another case", func(t *testing.T) {
-		for _, name := range []string{"status", "requests", "ipmi-requests", "clock", "protocol-faults", "snapshot", "restore",
-			"openapi.json", "machine/button", "Machine-Button", "", "no-such-act"} {
+		for _, name := range []string{"status", "requests", "ipmi-requests", "clock", "protocol-faults", "snapshot",
+			"snapshot-taken", "restore", "openapi.json", "machine/button", "Machine-Button", "", "no-such-act"} {
 			if err := operator.Check(name, []byte(`{}`)); !errors.Is(err, operator.ErrUnknownAct) {
 				t.Errorf("Check(%q) = %v, want ErrUnknownAct", name, err)
 			}
@@ -304,6 +304,9 @@ func namesAgree(t *testing.T) {
 				{"machine-firmware", []string{"component", "firmware", "slot", "version", "extra"}, false},
 				{"machine-os", []string{"computer", "response", "delay"}, true},
 				{"machine-os", []string{"computer"}, false},
+				{"machine-link", []string{"component", "width"}, true},
+				{"machine-link", []string{"computer", "port", "up"}, true},
+				{"machine-link", []string{"computer", "port", "width"}, false},
 				{"protocol-faults-clear", []string{"id"}, true}, {"protocol-faults-clear", []string{"all"}, true},
 				{"protocol-faults-clear", []string{"id", "all"}, false}, {"protocol-faults-clear", nil, false},
 				{"machine-button", []string{"computer", "computer"}, false}, {"machine-button", []string{"Computer"}, false},

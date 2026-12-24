@@ -178,7 +178,7 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 256 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 258 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") ||
@@ -193,9 +193,9 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
 			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") ||
-			!slices.Contains(m, "T-MODEL-463") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 256 cases from T-MODEL-001 to "+
-				"T-MODEL-463 without T-MODEL-012", model)
+			!slices.Contains(m, "T-MODEL-465") {
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 258 cases from T-MODEL-001 to "+
+				"T-MODEL-465 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003"}) {
 			t.Errorf("SETTING = %v, want T-SETTING-001 to T-SETTING-003", s)
@@ -236,7 +236,8 @@ func TestParseGates(t *testing.T) {
 		if !slices.Equal(faults.IDs, []string{"T-FAULT-001", "T-FAULT-004", "T-FAULT-005", "T-FAULT-006", "T-FAULT-007",
 			"T-FAULT-008", "T-FAULT-009", "T-FAULT-010", "T-FAULT-011", "T-FAULT-002", "T-FAULT-003"}) ||
 			!slices.Equal(faults.Cases["T-FAULT-002"], []string{"fault-absent", "fault-condition", "fault-freeze", "fault-hold",
-				"fault-link", "fault-range"}) || !slices.Equal(faults.Cases["T-FAULT-003"], []string{"fault-misseat"}) {
+				"fault-link", "fault-links", "fault-range"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-003"], []string{"fault-misseat"}) {
 			t.Errorf("FAULT = %+v, want T-FAULT-001 and T-FAULT-004 to T-FAULT-011 in Go, and "+
 				"T-FAULT-002 and T-FAULT-003 carried by the fault scenarios", faults)
 		}

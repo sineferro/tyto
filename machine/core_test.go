@@ -291,6 +291,7 @@ func TestMayHold(t *testing.T) {
 		"host.boot-enabled": {true, true}, "gpu1.boot-enabled": {}, "card9.boot-enabled": {},
 		"host.staged.Mode": {true, true}, "host.setting.Mode": {true, true}, "gpu1.setting.Mode": {},
 		"host.media.1": {true, true}, "gpu1.media.1": {},
+		"host.cable.eth0": {true, true}, "gpu1.cable.eth0": {}, "host.link-down.eth0": {true, true}, "gpu1.link-down.eth0": {},
 		"host.power": {true, true}, "card9.power": {}, "host.link-set": {},
 		"gpu1.fw.active": {true, true}, "gpu1.fw.pending": {true, true}, "gpu1.fw.applying": {true, true},
 		"sbcard.fw.pending": {true, true}, "sbcard.rom.active": {true, true}, "sbcard.rom.pending": {}, "host.bios.active": {},

@@ -39,7 +39,7 @@
 // as the list of the boot options in the rank it gives them, and is told only where it differs from the one last given or told.
 //
 // A start and a reset carry too what is attached to the computer: the image each of its virtual media slots holds, and which of
-// its network cables are out. A media and a cable order tell of a change while a start runs, and a computer that is off is told
+// its network ports are not up. A media and a cable order tell of a change while a start runs, and a computer that is off is told
 // at its start. Each carries all of it, not the change, so that a backend keeps no memory of it, and one that a kill left unheard
 // of the changes is right at its next start. Of the media and cable orders that wait only the last of each matters: a newer
 // takes the place of the one that waits, when no start, kill or reset follows that one, and past the bound it takes the place of
@@ -83,10 +83,10 @@ type Order struct {
 }
 
 // Attached is what is attached to a computer, which is all comparable: the image each virtual media slot holds, and the network
-// ports whose cable is out. It is whole, not what changed.
+// ports whose link is not up, as their cable is out or their other end is down. It is whole, not what changed.
 type Attached struct {
 	Media  string // the slots and their images, as a JSON object; "" where none holds one
-	Cables string // the ports whose cable is out, in order, as a JSON list; "" where none is
+	Cables string // the ports whose link is not up, in order, as a JSON list; "" where all are
 }
 
 // Boot is what a boot is given, which is all comparable. A request that a boot ignores is not given: its Target is empty.
@@ -128,5 +128,5 @@ const (
 	Type   Op = "type"   // text is typed at its serial console
 
 	Media Op = "media" // what is attached changed, in its media
-	Cable Op = "cable" // what is attached changed, in its cables
+	Cable Op = "cable" // what is attached changed, in the ports that are up
 )

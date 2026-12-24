@@ -42,6 +42,13 @@ const (
 	apiPrefix    = "/admin/v1/"
 	documentPath = apiPrefix + "openapi.json"
 	maxActBytes  = 4 << 10
+	// maxLinks is the most links one act sets, and maxLinksBytes the most its body holds: 64 bytes a link, which leaves a part's
+	// name over 30.
+	maxLinks      = 256
+	maxLinksBytes = maxLinks * 64
+	// maxEntryBytes is the most a schedule entry holds: the largest body of an act, and what any act may take for the rest. The
+	// entry's act still takes no more than the same act from outside does.
+	maxEntryBytes = maxLinksBytes + maxActBytes
 )
 
 // refusal is an answer that is a status, and for a 400 or a 409 the one reason it gives: the only error body of the API.

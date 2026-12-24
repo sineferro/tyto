@@ -61,7 +61,7 @@ func TestDocumentGolden(t *testing.T) {
 	t.Run("the document holds nothing a node that lacks a part cannot do", func(t *testing.T) {
 		full, replay := string(document(t, fullBackend(new(int)))), string(document(t, replayBackend()))
 		for _, id := range []string{"machine-button", "machine-power", "machine", "machine-changes", "controller-clocks",
-			"controller-reset", "level", "snapshot", "restore"} {
+			"controller-reset", "level", "snapshot", "snapshot-take", "snapshot-taken", "restore"} {
 			if !strings.Contains(full, `"operationId":"`+id+`"`) || strings.Contains(replay, `"operationId":"`+id+`"`) {
 				t.Errorf("%s is in the full document and not the replay one: want both", id)
 			}

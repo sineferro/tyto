@@ -83,7 +83,7 @@ func notHeld(err error) error {
 }
 
 // act is a physical act on the node's machine, by the operator: never refused, an unsafe one having its consequence. A
-// console write alone is the host's act, refused while the host does not run, and a cable's port must be one the served
+// console write alone is the host's act, refused while the host does not run, and a network port must be one the served
 // system lists.
 // The controllers follow the machine's AC, and an AC cycle is a loss of it and its return in one instant. They are
 // held down across an act that can change it, so that no request lands on either side of the change in the machine
@@ -105,7 +105,7 @@ func (n *Node) cycle(computer string) {
 
 // actHeld is act with the node's operations already held.
 func (n *Node) actHeld(a machine.Act) machine.Result {
-	if c, ok := a.(machine.Cable); ok && !n.model.made.Cabled(c) {
+	if !n.model.made.Ported(a) {
 		return machine.Result{Outcome: machine.Invalid}
 	}
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}

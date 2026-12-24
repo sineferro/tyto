@@ -37,6 +37,7 @@ Reads are `GET` and take no body:
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
+| `snapshot/taken?name=site-7` | the snapshot that the act `snapshot-take` kept under that name ([below](#take-a-snapshot-at-an-instant); a modelled node only) |
 
 On a node whose BMC runs from its firmware image, the three request logs are refused with `bmc-emulated-simulated`: the
 node reads none of the firmware's requests. `snapshot` is refused with it too, and `machine/power`, which reads the
@@ -92,6 +93,8 @@ a JSON object.
 | `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
+| `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
+| `machine-links` | `{"links": [{"component": ..., "width": 4}, {"computer": "host", "port": "eth0", "up": true}, ...]}`: what `machine-link` does, to at most 256 links at one instant, in any order: a port that it puts up makes room for one that it takes down; one that is refused leaves them all as they were | 204 | modelled, parts that are in (409 where one is out), none named twice (400) |
 | `machine-cable` | `{"computer": "host", "port": "eth0", "out": true}`: pulls the network cable out of a port, `false` puts it back; it stays out through power-offs, resets, a loss of AC and a move to another level, and a computer has at most 64 out | 204 | modelled, a port the system's `EthernetInterfaces` name by `Id` (400 for another); a controller with `network-links` shows its interface's `LinkStatus` as `LinkDown` meanwhile |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
@@ -100,6 +103,7 @@ a JSON object.
 | `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
 | `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
+| `snapshot-take` | `{"name": "site-7"}`: a snapshot, kept until the next is taken ([below](#take-a-snapshot-at-an-instant)) | 204 | modelled, where `snapshot` is answered (409 as it is otherwise) |
 | `schedule-add` | `{"after": "5m", "act": ..., "body": {...}}`, or `"at"`, an instant, in place of `after` | 200, `{"id": 1, "due": ...}` | any node |
 | `schedule-clear` | `{"id": 1}` or `{"all": true}` | 204 | any node |
 
@@ -245,7 +249,7 @@ while the computer is on or changing its power (a power-on or power-off waiting,
 condition and for a snapshot that holds the computer so. Take it with the computer off, as the example above does.
 
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
-`controller/session-timeout`), `snapshot` and `restore` answer 404.
+`controller/session-timeout`), the calls of snapshots and `restore` answer 404.
 
 ### Move to another bundle
 
@@ -406,11 +410,38 @@ fires one entry at a time, so an advance past an entry waiting behind that move 
 the entry's instant meanwhile: an advance answers once every entry it brought due has been made. An entry with a wait of `0s`
 has been made when its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time,
 so the add waits for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from
-outside does). The most is 256 entries pending, each `schedule-add` within an act's 4 KiB with the entry's body in it, and a
+outside does). The most is 256 entries pending, each with the body its act may have from outside, and a
 wait of none to 720 hours that falls due within the year 9999; the 256 newest finished entries are kept, and `dropped` counts
 those given up. The schedule is the node's, not a life's: a restart after a crash or a move to another level leaves it as it
 is, a snapshot neither holds it nor changes it, and a `restore` leaves it alone. A node that is stopped fires nothing, one
 closed before it serves included.
+
+### Take a snapshot at an instant
+
+`snapshot` is read when its request arrives, and a tool may change the node before that. The act `snapshot-take` takes the
+snapshot and the node keeps it, so it can be [scheduled](#schedule-an-act): a program that drives many nodes gives them all
+one instant, and fetches the snapshots when it likes, with no pause of their clocks, whatever tools go on doing.
+
+```
+$ curl -s -H "$AUTH" -d '{"at": "2026-03-04T12:10:00Z", "act": "snapshot-take", "body": {"name": "site-7"}}' $O/schedule/add
+{"id":2,"due":"2026-03-04T12:10:00Z"}
+$ curl -s -H "$AUTH" "$O/snapshot/taken?name=site-7"
+{"reason":"not-taken"}
+$ curl -s -H "$AUTH" -d '{"by": "10m"}' $O/clock/advance >/dev/null
+$ curl -s -H "$AUTH" "$O/snapshot/taken?name=site-7" -o site-7.json
+```
+
+It is what `snapshot` would have answered at that instant, in the act's turn: it shows what the entries before it did, and
+nothing of those after it. Its `machine.now` is when it was taken, on the node clock. No snapshot holds the schedule, so a node
+restored from one does not take another.
+
+The name is yours, of 1 to 64 characters. The node keeps the last snapshot taken and no other, and a fetch leaves it there, so
+one that was cut off is asked for again. A fetch by any other name answers 409, `not-taken`, as it does until the act has been
+made; so give each snapshot a new name. Where the node refuses a snapshot, the act fails as `snapshot` does, with the same
+status and reason, and so does its fetch; the snapshot before it is then gone too.
+
+What is kept is no part of the node's state: no snapshot holds it, and a restore, a move to another bundle and a restart after a
+crash leave it as it is. It is gone when the node stops. It bears the secrets that any snapshot does.
 
 ### A fault, for one answer
 
@@ -774,7 +805,7 @@ call in this order, and each step reads nothing the one before refused:
 - **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
 - **405**: The method is not one the path takes; the answer carries `Allow`.
-- **413**: The body is longer than the route reads: 4 KiB for an act.
+- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links` and 20 KiB for `schedule-add`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
@@ -821,6 +852,7 @@ The reasons a client can meet:
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |
 | `bundle-snapshot` | 409 | The bundle cannot hold the node's state |
 | `pins-full` | 409 | The pin table has no room |
+| `not-taken` | 409 | The node keeps no snapshot of that name: it has not been taken yet, or another was taken since |
 | `no-reports` | 409 | The controller has no reports to stop or run |
 | `not-logged` | 409 | The log appended nothing: it is full and stops, or its controller is down |
 | `no-desync` | 409 | The controller's set does not desync |

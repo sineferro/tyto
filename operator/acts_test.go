@@ -101,6 +101,13 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/misseat", `{"component":"riser"}`, machine.Misseat{Component: "riser"}},
 		{"/admin/v1/machine/link", `{"component":"gpu3","width":0}`, machine.Link{Component: "gpu3"}},
 		{"/admin/v1/machine/link", `{"component":"gpu3","width":8}`, machine.Link{Component: "gpu3", Width: 8}},
+		{"/admin/v1/machine/link", `{"computer":"host","port":"eth0","up":false}`,
+			machine.PortLink{Computer: "host", Port: "eth0", Down: true}},
+		{"/admin/v1/machine/link", `{"computer":"host","port":"eth0","up":true}`,
+			machine.PortLink{Computer: "host", Port: "eth0"}},
+		{"/admin/v1/machine/links", `{"links":[{"component":"gpu3","width":8},{"computer":"host","port":"eth0","up":false},` +
+			`{"component":"gpu4","width":0}]}`, machine.Links{Links: []machine.Link{{Component: "gpu3", Width: 8},
+			{Component: "gpu4"}}, Ports: []machine.PortLink{{Computer: "host", Port: "eth0", Down: true}}}},
 		{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`,
 			machine.Cable{Computer: "host", Port: "eth0", Out: true}},
 		{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":false}`,
@@ -166,7 +173,16 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/offset", `{"signal":"gpu1.temp0","by":4.5}`},
 			{"/admin/v1/machine/link", `{"component":"gpu3"}`},
 			{"/admin/v1/machine/link", `{"component":"gpu3","width":-1}`},
+			{"/admin/v1/machine/link", `{"component":"","width":1}`},
+			{"/admin/v1/machine/link", `{"component":"gpu3","width":65}`},
+			{"/admin/v1/machine/link", `{"computer":"host","port":"eth0"}`},
+			{"/admin/v1/machine/link", `{"computer":"host","port":"","up":true}`},
+			{"/admin/v1/machine/link", `{"component":"gpu3","width":8,"up":true}`},
+			{"/admin/v1/machine/link", `{"component":"gpu3","width":8,"computer":"host","port":"eth0","up":true}`},
 			{"/admin/v1/machine/link", `{"component":"gpu3","width":"8"}`},
+			{"/admin/v1/machine/links", `{"links":[]}`},
+			{"/admin/v1/machine/links", `{"links":[{"component":"gpu3","width":8},{"component":"gpu4"}]}`},
+			{"/admin/v1/machine/links", `{"component":"gpu3","width":8}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0"}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"","out":true}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":"yes"}`},
@@ -295,39 +311,6 @@ var logRefused = []string{`{"controller":"bmc","log":"other","entry":"note"}`, `
 var reportsRefused = []string{`{"controller":"bmc","refresh":"paused"}`, `{"controller":"bmc"}`,
 	`{"controller":"bmc","refresh":""}`, `{"controller":"bmc","refresh":true}`, `{"refresh":"stopped"}`,
 	`{"controller":"bmc","refresh":"Stopped"}`}
-
-func TestSnapshotAPI(t *testing.T) {
-	t.Parallel()
-	t.Run("a snapshot is the node's, and a restore hands the body to the node whole", func(t *testing.T) {
-		a := &acting{}
-		h := handler(secret, a.backend())
-		if w := send(h, "GET", "/admin/v1/snapshot", ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"format":1}` {
-			t.Errorf("GET snapshot = %d %s, want 200 and the node's", w.Code, w.Body)
-		}
-		big := `{"format":1,"pad":"` + strings.Repeat("x", 64<<10) + `"}`
-		if w := send(h, "POST", "/admin/v1/restore", big); w.Code != 204 || len(a.restored) != 1 ||
-			string(a.restored[0]) != big {
-			t.Errorf("POST restore of %d bytes = %d, want 204 and the body handed on whole", len(big), w.Code)
-		}
-	})
-	t.Run("a restore the node refuses is 400", func(t *testing.T) {
-		a := &acting{}
-		if w := send(handler(secret, a.backend()), "POST", "/admin/v1/restore", `"refuse"`); w.Code != 400 {
-			t.Errorf("a refused restore = %d, want 400", w.Code)
-		}
-	})
-	t.Run("a snapshot the node could not answer is 500, and a failure it did not name is a refusal", func(t *testing.T) {
-		b := (&acting{}).backend()
-		b.Snapshot = func() ([]byte, error) { return nil, fmt.Errorf("stopped: %w", operator.ErrUnavailable) }
-		if w := send(handler(secret, b), "GET", "/admin/v1/snapshot", ""); w.Code != 500 || w.Body.Len() != 0 {
-			t.Errorf("a failed snapshot = %d %q, want a bare 500", w.Code, w.Body.String())
-		}
-		b.Snapshot = func() ([]byte, error) { return nil, errors.New("stopped") }
-		if w := send(handler(secret, b), "GET", "/admin/v1/snapshot", ""); w.Code != 400 {
-			t.Errorf("an unnamed failure = %d, want 400", w.Code)
-		}
-	})
-}
 
 func TestLevelAct(t *testing.T) {
 	t.Parallel()

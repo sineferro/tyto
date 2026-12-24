@@ -362,7 +362,7 @@ func TestSessionTimeoutAPI(t *testing.T) {
 	})
 }
 
-// routes is every operator route and method that does something.
+// routes is every operator route and method that does something, in an order in which each succeeds on one node.
 var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/status", ""},
 	{"GET", "/admin/v1/requests", ""},
@@ -399,6 +399,7 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/remove", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/misseat", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/link", `{"component":"gpu1","width":1}`},
+	{"POST", "/admin/v1/machine/links", `{"links":[{"component":"gpu1","width":1}]}`},
 	{"POST", "/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`},
 	{"POST", "/admin/v1/machine/condition", `{"component":"gpu1","health":"ok"}`},
 	{"POST", "/admin/v1/machine/host-fault", `{"computer":"host","fault":"settings-unconsumed"}`},
@@ -431,6 +432,8 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/schedule/add", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`},
 	{"POST", "/admin/v1/schedule/clear", `{"id":1}`},
 	{"GET", "/admin/v1/snapshot", ""},
+	{"POST", "/admin/v1/snapshot/take", `{"name":"a"}`},
+	{"GET", "/admin/v1/snapshot/taken?name=a", ""},
 	{"POST", "/admin/v1/restore", `{"format":1}`},
 }
 
@@ -520,9 +523,9 @@ func (c *counted) SetScale(f float64) error      { *c.called++; return c.steered
 func TestOperatorAuth(t *testing.T) {
 	t.Parallel()
 	t.Run("every route answers with the token, and refuses without it before touching the node", func(t *testing.T) {
+		var called int
+		h := handler(secret, watched(&called))
 		for _, r := range routes {
-			var called int
-			h := handler(secret, watched(&called))
 			if w := send(h, r.method, r.path, r.body); w.Code >= 300 {
 				t.Errorf("%s %s with the token = %d, want success", r.method, r.path, w.Code)
 			}

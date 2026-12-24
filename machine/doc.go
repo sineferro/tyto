@@ -82,7 +82,8 @@
 //     the parts below
 //   - fault.go: parts pulled, replaced, badly seated or unwell, and their links; hold.go: signals held, offset or given
 //   - flash.go, found.go: firmware written, realised, cut short and read back
-//   - mailbox.go: boot requests, boot orders and settings; attached.go: virtual media and cables
+//   - mailbox.go: boot requests, boot orders and settings; attached.go: virtual media, cables and the
+//     links of network ports
 //   - guest.go, handover.go, clock.go: what a computer's guest tells
 //   - host.go, bios.go, backend.go, console.go: what runs a host, what its start waits for, and its console
 //

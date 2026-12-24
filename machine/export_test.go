@@ -73,6 +73,13 @@ func SetCables(n int) func() {
 	return func() { maxCables = c }
 }
 
+// SetLinksDown sets how many ports a computer has with a link that is down until the function it returns restores it.
+func SetLinksDown(n int) func() {
+	d := maxLinksDown
+	maxLinksDown = n
+	return func() { maxLinksDown = d }
+}
+
 // SetOrders sets how many orders wait for a backend until the function it returns restores it.
 func SetOrders(n int) func() {
 	o := maxOrders

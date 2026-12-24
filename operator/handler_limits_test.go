@@ -142,3 +142,35 @@ func TestGuardsArePositive(t *testing.T) {
 		}()
 	}
 }
+
+// linksOf is a body that sets n links of a part whose name is as long as given.
+func linksOf(n, name int) string {
+	l := `{"component":"` + strings.Repeat("g", name) + `","width":4}`
+	return `{"links":[` + strings.TrimSuffix(strings.Repeat(l+",", n), ",") + `]}`
+}
+
+// An act of many links holds as many as a large node has, from outside and in the schedule, and no other act holds more for it.
+func TestLinksBounds(t *testing.T) {
+	t.Parallel()
+	entry := func(act, body string) string { return `{"after":"1m","act":"` + act + `","body":` + body + `}` }
+	const links, add = "/admin/v1/machine/links", "/admin/v1/schedule/add"
+	long := `{"component":"` + strings.Repeat("g", 5<<10) + `"}`
+	for _, c := range []struct {
+		name, path, body string
+		want             int
+	}{
+		{"the most links", links, linksOf(256, 32), 204},
+		{"one more", links, linksOf(257, 1), 400},
+		{"names too long for the body", links, linksOf(256, 64), 413},
+		{"the most links in an entry", add, entry("machine-links", linksOf(256, 32)), 200},
+		{"one more in an entry", add, entry("machine-links", linksOf(257, 1)), 400},
+		{"names too long for the body, in an entry that holds them", add, entry("machine-links", linksOf(200, 64)), 400},
+		{"another act's body past that act's bound, in an entry", add, entry("machine-reseat", long), 400},
+	} {
+		var called int
+		w := send(handler(secret, watched(&called)), "POST", c.path, c.body)
+		if w.Code != c.want || (called == 1) != (c.want < 300) {
+			t.Errorf("%s = %d with %d calls, want %d", c.name, w.Code, called, c.want)
+		}
+	}
+}

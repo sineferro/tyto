@@ -306,8 +306,9 @@ and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refus
 the user network, a tap or `socket` that two cards have, however its path is written, and an `Id` that is empty or that no card
 has. The card that a machine without an EthernetInterface has cannot be named.
 
-The sockets carry frames and no state of the link: a cable that is pulled, or whose other end has lost its power, is told to
-each node by `machine-cable`. An HTTP boot of a card has the address of the card's own entry.
+The sockets carry frames and no state of the link, which each node is told: that a cable is pulled by `machine-cable`, and that
+the other end has no power by `machine-link` or `machine-links`, so that neither undoes the other. An HTTP
+boot of a card has the address of the card's own entry.
 
 ### The state of the machine, in the guest
 
@@ -350,8 +351,10 @@ guest writes to it is read and dropped.
 ### Cables and virtual media
 
 A cable that the operator pulls (`machine-cable`) puts that card's link down in the guest, which sees its carrier go, and
-the interface's `LinkStatus` in Redfish follows; put back, both are up again. The port is the `Id` of the card's
-EthernetInterface, and a port that no card stands for does nothing. A guest started again has the cables as they are.
+the interface's `LinkStatus` in Redfish follows; put back, both are up again. A `machine-link` that takes the port's link down
+does the same, as the port's other end would: the card's link is up only where the cable is in and that link is up. The port
+is the `Id` of the card's EthernetInterface, and a port that no card stands for does nothing. A guest started again has the
+cables and the links as they are.
 
 An image that a client inserts into a virtual media slot is fetched by the node from the address the client gave, so the node
 makes that request, from the machine that runs it: it follows the client's address, and reaches what the machine reaches. The
@@ -468,9 +471,9 @@ faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipm
 `method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
 refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
 `controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
-the update expectations, refusals and stalls, the attestation symptoms, a level move, the snapshot and the restore, and the
-request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the simulated controller keeps. The node's clock
-cannot be scaled or advanced, since the firmware runs on wall time.
+the update expectations, refusals and stalls, the attestation symptoms, a level move, `snapshot`,
+`snapshot-take` and the restore, and the request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the
+simulated controller keeps. The node's clock cannot be scaled or advanced, since the firmware runs on wall time.
 
 An update is the firmware's own: it writes its flash and restarts, and the node reads none of its tasks or versions, so the
 machine's versions and level do not change by it. Where an update leaves the boot environment without the file's variables,

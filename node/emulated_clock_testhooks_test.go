@@ -288,7 +288,8 @@ func TestEmulatedFlash(t *testing.T) {
 		t.Run("a level move and a snapshot are refused by name", func(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e, _ := emuUp(t, cfg, p)
-			for _, c := range [][3]string{{"POST", "level", `{"bundle":"b2"}`}, {"GET", "snapshot", ""}} {
+			for _, c := range [][3]string{{"POST", "level", `{"bundle":"b2"}`}, {"GET", "snapshot", ""},
+				{"POST", "snapshot/take", `{"name":"a"}`}, {"GET", "snapshot/taken?name=a", ""}} {
 				code, got := nodetest.AdminSend(t, e.n, c[0], "/admin/v1/"+c[1], c[2])
 				if code != 409 || got != nodetest.Refused("bmc-emulated-simulated") {
 					t.Errorf("%s = %d %q", c[1], code, got)

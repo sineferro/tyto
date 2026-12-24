@@ -51,7 +51,7 @@ type scope struct {
 	own      string   // a controller, which alone reaches itself
 	flash    []string // parts, reached by a controller whose wiring flashes all of them
 	active   bool     // of flash: an active slot, which no controller writes
-	seat     string   // a part, to have a link or a seat, that must not be out
+	seats    []string // parts, to have a link or a seat, that must not be out
 
 	guest              Guest  // the guest whose word it is, and no other's
 	resets             uint64 // how many resets the guest has been through
@@ -97,6 +97,9 @@ func owned(c Command) Command {
 		c.Act = a
 	case Flash:
 		a.Images = slices.Clone(a.Images)
+		c.Act = a
+	case Links:
+		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
 		c.Act = a
 	}
 	return c
@@ -171,8 +174,10 @@ func (m *Core) gate(c Command) Result {
 	switch c.From.Kind {
 	case Operator:
 		// A part off the bus has no link to set and no seat to sit badly in.
-		if _, out := m.head.Value(Faulted(s.seat, FaultAbsent)); s.seat != "" && out {
-			return refused(FaultAbsent)
+		for _, part := range s.seats {
+			if _, out := m.head.Value(Faulted(part, FaultAbsent)); out {
+				return refused(FaultAbsent)
+			}
 		}
 		return Result{}
 	case Controller:

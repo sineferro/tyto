@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/controller/pins"
@@ -87,6 +88,7 @@ func FuzzOperatorBody(f *testing.F) {
 	for _, c := range scheduleCases {
 		seed("/admin/v1/schedule/add", c.body)
 	}
+	seed("/admin/v1/snapshot/take", `{"name":""}`, `{"name":"`+strings.Repeat("a", 65)+`"}`, `{"name":1}`, `{}`)
 	seed("/admin/v1/schedule/clear", `{"id":3}`, `{"all":true}`, `{"id":3,"all":true}`, `{}`, `{"id":-1}`)
 	seed("/admin/v1/desync/clear", `{"id":3}`, `{"all":true}`, `{"id":3,"all":true}`, `{}`, `{"id":-1}`)
 	seed("/admin/v1/update/expect", `{"sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","refuse":"x"}`,
@@ -98,6 +100,11 @@ func FuzzOperatorBody(f *testing.F) {
 		`{"controller":"bmc","surface":"redfish","state":"stuck","for":"25h"}`,
 		`{"controller":"bmc","surface":"redfish","state":"asleep"}`,
 		`{"controller":"bmc","surface":"redfish","state":"stuck","for":null}`)
+	seed("/admin/v1/machine/link", `{"component":"gpu1","width":4}`, `{"computer":"host","port":"eth0","up":false}`,
+		`{"computer":"host","port":"eth0","width":1}`, `{"port":"eth0","up":true}`)
+	seed("/admin/v1/machine/links", `{"links":[{"computer":"host","port":"eth0","up":true},{"component":"gpu1","width":1}]}`,
+		`{"links":[{"component":"gpu1","width":4},{"component":"gpu2","width":0}]}`,
+		`{"links":[]}`, `{"links":[{}]}`, `{"links":[null]}`, `{"links":{"component":"gpu1","width":4}}`)
 	seed("/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`,
 		`{"computer":"host","port":"eth0","out":false}`, `{"computer":"host","port":"eth0"}`,
 		`{"computer":"host","port":"","out":true}`, `{"computer":"host","port":"eth0","out":1}`)

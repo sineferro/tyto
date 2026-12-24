@@ -36,8 +36,10 @@ POST /admin/v1/machine/ (GET /admin/v1/openapi.json lists every route the node a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
-and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin. A reset of a
-controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
+and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin.
+POST /admin/v1/snapshot/take {"name"}, which can be scheduled for an instant, keeps a snapshot until the next, and
+GET /admin/v1/snapshot/taken?name= answers with it.
+A reset of a controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
 connection unanswered, sessions ended unless its set has reset-keeps-sessions, and the relayed controller answers
 through the BMC's not-ready form. The controllers' power is the machine's: while its AC is lost every controller is
 dark, the BMC dropping every connection unanswered, writes included, and their sessions end with it; when the AC comes

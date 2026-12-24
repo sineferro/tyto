@@ -21,6 +21,7 @@ import (
 //	<computer>.setting.<name>             a setting applied
 //	<computer>.media.<slot>               an image attached to a virtual media slot
 //	<computer>.cable.<port>               a network cable pulled out of a port, held while it is out
+//	<computer>.link-down.<port>           a network port whose link its other end keeps down, held while it does
 //	<component>.<firmware>.<slot>         a firmware slot, active, pending or applying
 type Key string
 
@@ -43,6 +44,7 @@ const (
 	SettingKey
 	MediaKey
 	CableKey
+	LinkDownKey
 	InputKey
 )
 
@@ -147,15 +149,17 @@ var (
 		FaultUnconsumed, FaultIgnoreOverride, FaultNoBoot, FaultApplyFails}
 	// Slots are the slots of a firmware kind.
 	Slots = []string{Active, Pending}
-	// classWords are the words that start a setting, staged or applied, a media slot or a cable, after a computer.
-	classWords = []string{stagedWord, settingWord, mediaWord, cableWord}
+	// classWords are the words that start a setting, staged or applied, a media slot, a cable or a port's
+	// link, after a computer.
+	classWords = []string{stagedWord, settingWord, mediaWord, cableWord, linkDownWord}
 )
 
 const (
-	stagedWord  = "staged"
-	settingWord = "setting"
-	mediaWord   = "media"
-	cableWord   = "cable"
+	stagedWord   = "staged"
+	settingWord  = "setting"
+	mediaWord    = "media"
+	cableWord    = "cable"
+	linkDownWord = "link-down"
 )
 
 type parts struct {
@@ -202,6 +206,8 @@ func decode(s string) (p parts, ok bool) {
 		return parts{class: MediaKey, owner: owner, name: tail}, tail != ""
 	case cableWord:
 		return parts{class: CableKey, owner: owner, name: tail}, tail != ""
+	case linkDownWord:
+		return parts{class: LinkDownKey, owner: owner, name: tail}, tail != ""
 	}
 	return parts{class: SlotKey, owner: owner, name: word, slot: tail},
 		platform.IsName(word) && (slices.Contains(Slots, tail) || tail == Applying)
@@ -229,7 +235,7 @@ func (k Key) Class() KeyClass { return k.parts().class }
 func (k Key) Owner() string { return k.parts().owner }
 
 // Name is the region or item of a region key, the firmware kind of a slot, the name of a setting, the slot of a
-// media attachment, the port of a cable, the fault of a fault key and the id of a quantity or an input.
+// media attachment, the port of a cable or a link, the fault of a fault key and the id of a quantity or an input.
 func (k Key) Name() string { return k.parts().name }
 
 // Slot is the slot, Active or Pending, of a slot key.
@@ -252,6 +258,9 @@ func Attached(computer, slot string) Key { return Key(computer + "." + mediaWord
 
 // Unplugged is the key of the network cable of one port of a computer, held while the cable is out.
 func Unplugged(computer, port string) Key { return Key(computer + "." + cableWord + "." + port) }
+
+// LinkDown is the key of the link of one network port of a computer, held while the port's other end keeps it down.
+func LinkDown(computer, port string) Key { return Key(computer + "." + linkDownWord + "." + port) }
 
 // Staged is the key of a setting a computer applies at its next POST.
 func Staged(computer, name string) Key { return Key(computer + "." + stagedWord + "." + name) }

@@ -52,7 +52,8 @@ func Ports(ctx Context, collection string) []string {
 	return out
 }
 
-// links is the network-links capability: an interface whose cable is pulled shows its link down.
+// links is the network-links capability: an interface whose port is not up, its cable pulled or its link
+// down, shows its link down.
 type links struct {
 	computer string
 	ports    map[string]string // each interface's id, by its path, for those whose captured body states a link status
@@ -83,13 +84,13 @@ func (l *links) claims() []controller.Place {
 
 func (*links) properties(map[controller.Place]controller.WriteRule) {}
 
-// shown is an interface's link status as the machine holds its cable; none while the cable is in.
+// shown is an interface's link status as the machine holds its port; none while the port is up.
 func (l *links) shown(path string, snap machine.Instant) []controller.Property {
 	id, ok := l.ports[path]
 	if !ok {
 		return nil
 	}
-	if _, out := snap.Value(machine.Unplugged(l.computer, id)); !out {
+	if machine.PortUp(snap, l.computer, id) {
 		return nil
 	}
 	return []controller.Property{{Pointer: linkAt, Value: quoted("LinkDown")}}

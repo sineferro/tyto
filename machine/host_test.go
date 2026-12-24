@@ -890,6 +890,17 @@ func TestCommandsOwned(t *testing.T) {
 			t.Errorf("a reader's change reached the history: %q", got)
 		}
 	})
+	t.Run("the links of one act", func(t *testing.T) {
+		m := seatRig(t, platform.Faults{}, nil)
+		c := cmd(operator, machine.Links{Links: []machine.Link{{Component: "card1", Width: 4}},
+			Ports: []machine.PortLink{{Computer: "host", Port: "eth0", Down: true}}})
+		mustDo(t, m, c, machine.Applied)
+		given := c.Act.(machine.Links)
+		given.Links[0].Width, given.Ports[0].Port = 1, "eth1"
+		if got := allBatches(t, m)[0].Cause.Act.(machine.Links); got.Links[0].Width != 4 || got.Ports[0].Port != "eth0" {
+			t.Errorf("the caller's change reached the history: %+v", got)
+		}
+	})
 }
 
 // The instant a computer's boot progress last changed is kept beside it, as its controller shows it.

@@ -45,17 +45,17 @@
 // takes only as it starts. The order that the guest's firmware has comes back as one of Config.Options, as the process
 // ends, at its guest's reset and at its handover to a boot entry, and is told where it is not the one last told or given.
 //
-// Each order of a start, reset, media or cable carries what is attached. A cable that is out is the link of the card of that
-// port, set down in the process, and a process that is new has the links as they are before its guest runs. Each image is
-// fetched, on a goroutine of its own, to a file in the directory, within bounds of size, silence and time, and plugged as a
-// read-only USB device on the controller mediaUSB, for a guest that runs and, before it is let go, for a new process; at most
-// MaxMedia are held, a slot past them taking the first port that frees, and each that could not be is a word of Unmet for the
-// slot, never quoting the address. No order waits for a fetch. A boot request that names media which is not there while an
-// image is on its way makes the launch wait for the fetches, within a bound of the VM's clock, which a kill, a newer start or
-// reset and Close end. While it waits there is no guest that runs: a press, an NMI and a typing reach nothing, and the guest
-// is launched stopped if a pause was the last of a pause and a resume to come. An order of the boot options that names media
-// whose image is not in is put in at the first launch that has it, and Unmet says so until then. A kill and Close drop every
-// image, file and word.
+// Each order of a start, reset, media or cable carries what is attached. A port whose cable is out, or whose other end is
+// down, is the link of its card, set down in the process, and a process that is new has the links as they are before its
+// guest runs. Each image is fetched, on a goroutine of its own, to a file in the directory, within bounds of size, silence
+// and time, and plugged as a read-only USB device on the controller mediaUSB, for a guest that runs and, before it is let
+// go, for a new process; at most MaxMedia are held, a slot past them taking the first port that frees, and each that could
+// not be is a word of Unmet for the slot, never quoting the address. No order waits for a fetch. A boot request that names
+// media which is not there while an image is on its way makes the launch wait for the fetches, within a bound of the VM's
+// clock, which a kill, a newer start or reset and Close end. While it waits there is no guest that runs: a press, an NMI and
+// a typing reach nothing, and the guest is launched stopped if a pause was the last of a pause and a resume to come. An
+// order of the boot options that names media whose image is not in is put in at the first launch that has it, and Unmet says
+// so until then. A kill and Close drop every image, file and word.
 //
 // The guest's network cards are Config.Cards, at most MaxCards, each a virtio device at its own function of one slot with its
 // own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another has.
@@ -221,7 +221,7 @@ type VM struct {
 	endBase context.CancelFunc
 	dev     sync.Mutex // one device given or taken at a time; before mu
 	slots   map[string]*slot
-	cables  map[string]bool // the ports whose cable is out, by their ids
+	cables  map[string]bool // the ports that are not up, by their ids
 	pend    *pending        // a launch that waits for its images
 	// deleted are the devices that a process was asked to delete and has not said are gone, which wait for the word.
 	deleted map[string]chan struct{}

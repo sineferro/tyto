@@ -125,10 +125,18 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - Network cables pulled out, per computer: 64 (`machine.maxCables`).
+- Network ports whose link is down, per computer: 64 (`machine.maxLinksDown`).
 - The event history: 262144 events and 16 MiB (`machine.maxHistEvents`, `machine.maxHistBytes`).
 - The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`node.maxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
+
+The act `snapshot-take` has a node keep one snapshot, the last taken, until it stops: a fetch does not drop it, and the next takes
+its place once it is made, so two are held for that moment, and one being sent is held until it is. Its size is the machine's own,
+uncompressed and with no cap of its own: the operator is trusted, and what the machine and the controllers hold is bounded above.
+A machine of 2000 signals is some 0.1 MB and one of 15000 some 0.8 MB, so a process of 500 nodes of the first kind holds 50 MB,
+and one of 500 whose snapshots are 4 MB each holds 2 GB, until each takes its next.
+Its name is 1 to 64 characters.
 
 A restore is whole or changes nothing.
 
@@ -207,6 +215,12 @@ A scenario is trusted roost data: these bounds keep a broken service or a mistak
 The operator is trusted: these bounds keep a mistake from exhausting the node.
 
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
+- The links one `machine-links` sets: 256 (`operator.maxLinks`), past which it is a 400, in a body of 16 KiB
+  (`operator.maxLinksBytes`, 64 bytes a link). Past it, 413.
+- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the largest body of an act and 4 KiB for the rest). Past it, 413. The body
+  of the entry's act is held to that act's own bound, past which it is a 400.
+- Schedule entries: 256 pending (`node.maxPending`), past which an add is a 409, and the 256 finished last (`node.maxKept`). So a
+  schedule holds 8 MiB of bodies at most, and a read of `schedule` answers no more than that and what describes each entry.
 - A restore body: 80 MiB (`machine.MaxSnapshot` and `node.maxDurable`, the machine's 64 MiB and the 16 MiB durable
   state). Past it, 413.
   One restore body is held at a time.

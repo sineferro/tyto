@@ -275,6 +275,11 @@ func orderRows() []orderRow {
 		malformed("of no port", func(a *machine.Cable) { a.Port = "" }),
 		malformed("of a port too long", func(a *machine.Cable) { a.Port = long })},
 		fill("one too many", op(machine.Cable{Computer: "host", Port: "p2", Out: true})))...)
+	rows = append(rows, byOperator("a port's link", machine.PortLink{Computer: "host", Port: "p1", Down: true}, nil, []flaw{
+		malformed("of no computer", func(a *machine.PortLink) { a.Computer = "none" }),
+		malformed("of no port", func(a *machine.PortLink) { a.Port = "" }),
+		malformed("of a port too long", func(a *machine.PortLink) { a.Port = long })},
+		fill("one too many", op(machine.PortLink{Computer: "host", Port: "p2", Down: true})))...)
 
 	image := func(at func(*machine.FlashImage)) func(*machine.Flash) {
 		return func(a *machine.Flash) {
@@ -357,6 +362,17 @@ func orderRows() []orderRow {
 		byOperator("a link", machine.Link{Component: "gpu1", Width: 8}, nil, []flaw{
 			malformed("of a part with none", func(a *machine.Link) { a.Component = "psu1" }),
 			malformed("too wide", func(a *machine.Link) { a.Width = 17 })}, gone("of a part that is out")),
+		byOperator("many links", machine.Links{Links: []machine.Link{{Component: "gpu1", Width: 8}}}, nil, []flaw{
+			malformed("of none", func(a *machine.Links) { a.Links = nil }),
+			malformed("one too wide", func(a *machine.Links) { a.Links = []machine.Link{{Component: "gpu1", Width: 17}} }),
+			malformed("one twice", func(a *machine.Links) { a.Links = append(a.Links[:1:1], a.Links[0]) }),
+			malformed("a port of no computer", func(a *machine.Links) {
+				a.Ports = []machine.PortLink{{Computer: "none", Port: "p1"}}
+			}),
+			malformed("a port twice", func(a *machine.Links) {
+				a.Ports = []machine.PortLink{{Computer: "host", Port: "p1"}, {Computer: "host", Port: "p1", Down: true}}
+			})},
+			gone("one of a part that is out")),
 		byOperator("a misseat", machine.Misseat{Component: "gpu1"}, nil, []flaw{
 			malformed("of a part with no link", func(a *machine.Misseat) { a.Component = "psu1" })},
 			gone("of a part that is out")),
@@ -440,6 +456,7 @@ func guestRows() []orderRow {
 func TestOrderOfRefusal(t *testing.T) {
 	defer machine.SetMedia(1)()
 	defer machine.SetCables(1)()
+	defer machine.SetLinksDown(1)()
 	defer machine.SetSettings(1)()
 	try := func(t *testing.T, row orderRow, flaws ...flaw) machine.Result {
 		r := newOrderRig(t)

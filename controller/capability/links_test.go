@@ -11,7 +11,8 @@ import (
 	"github.com/sineferro/tyto/machine"
 )
 
-// A pulled cable shows its interface's link down, and only that interface's, and only where the capture states a link.
+// A pulled cable, or a link that is down, shows its interface's link down, and only that interface's, and only where the
+// capture states a link.
 func TestNetworkLinks(t *testing.T) {
 	linked := func(collection string) *capability.Set {
 		return built(t, over(capture()), platform.Capabilities{NetworkLinks: &platform.NetworkLinks{Collection: collection}})
@@ -28,6 +29,15 @@ func TestNetworkLinks(t *testing.T) {
 			s := linked(collection)
 			if got := shownAt(s, portAt, cables("Eth0")); len(got) != 1 || got["/LinkStatus"] != `"LinkDown"` {
 				t.Errorf("a pulled cable shows %v, want the link down alone", got)
+			}
+			down := func(id string) machine.Instant {
+				return snapOf(map[machine.Key]string{machine.LinkDown("host", id): ""})
+			}
+			if got := shownAt(s, portAt, down("Eth0")); len(got) != 1 || got["/LinkStatus"] != `"LinkDown"` {
+				t.Errorf("a link that is down with its cable in shows %v, want the link down alone", got)
+			}
+			if got := shownAt(s, portAt, down("Eth1")); len(got) != 0 {
+				t.Errorf("another port's link shows %v on this one, want what was captured", got)
 			}
 			if got := shownAt(s, portAt, cables("Eth1")); len(got) != 0 {
 				t.Errorf("another port's cable shows %v on this one, want what was captured", got)

@@ -110,9 +110,10 @@ the `network` mapping:
 reads of it. Beside the choices above a card can be one end of a cable to another machine's: a pair of unix sockets, `socket` and
 `peer`, with no root and no bridge. See [each card of its own](serve.md#each-card-of-its-own).
 
-The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's `machine-cable`
-pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put
-back. See [the network](serve.md#the-guests-network) for the rules.
+The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's
+`machine-cable` pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come
+back when it is put back. `machine-link` does the same for a port whose other end is down, and a port is up only where
+neither holds. See [the network](serve.md#the-guests-network) for the rules.
 
 ## The state of the machine
 
@@ -150,7 +151,7 @@ a second tyto, on the same directory refuses to start. Give the node a new direc
 | --- | --- | --- |
 | `machine-console-write` | 409 `guest-console` | the guest reads its console itself |
 | `clock-advance`, `clock-scale` | 409 `host-vm-clock` | the guest's RTC runs at the real rate |
-| `snapshot`, `restore`, computer on | 409 `host-on`, `snapshot-host-on` | a process is no part of a snapshot |
+| `snapshot`, `snapshot-take`, `restore`, computer on | 409 `host-on`, `snapshot-host-on` | a process is no part of a snapshot |
 
 [operator.md](operator.md#errors) lists the reasons. A move to another firmware level leaves the guest running.
 

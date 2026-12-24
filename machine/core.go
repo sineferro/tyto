@@ -37,6 +37,9 @@ var maxMedia = 16
 // The most network cables a computer has pulled out.
 var maxCables = 64
 
+// The most network ports of a computer whose link is down.
+var maxLinksDown = 64
+
 // The most the event stream keeps, whatever the history Config asks for: events, and bytes of keys and texts.
 var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 

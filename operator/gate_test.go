@@ -72,7 +72,7 @@ func fullBackend(called *int) operator.Backend {
 func sampleOf(t *testing.T, path string) (method, body string) {
 	t.Helper()
 	for _, r := range routes {
-		if r.path == path {
+		if at, _, _ := strings.Cut(r.path, "?"); at == path {
 			return r.method, r.body
 		}
 	}
@@ -94,6 +94,15 @@ func TestNodesApart(t *testing.T) {
 			if first, second = 0, 0; send(hs[1], method, r.Path, body).Code != w.Code || first != 0 || second != one {
 				t.Errorf("%s makes %d calls into its own node and %d into another, want %d and none", r.ID, second, first, one)
 			}
+		}
+	})
+	t.Run("the snapshot that one node keeps is not another's", func(t *testing.T) {
+		mine, other := operator.Handler(secret, fullBackend(new(int))), operator.Handler(secret, fullBackend(new(int)))
+		if w := takenAs(mine, "a"); w.Code != 204 {
+			t.Fatalf("the take = %d, want 204", w.Code)
+		}
+		if got := reasonOf(t, "the fetch from another node", takenOf(other, "a"), 409); got != "not-taken" {
+			t.Errorf("the fetch from another node is refused with %q, want not-taken", got)
 		}
 	})
 	t.Run("a node holds one restore's body at a time, and another node's restore waits for none of it", func(t *testing.T) {
@@ -250,7 +259,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
 			method, body := sampleOf(t, r.Path)
-			held := strings.HasPrefix(r.ID, "machine") || r.ID == "snapshot" || r.ID == "restore" ||
+			held := strings.HasPrefix(r.ID, "machine") || strings.HasPrefix(r.ID, "snapshot") || r.ID == "restore" ||
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
 			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
 			if held {

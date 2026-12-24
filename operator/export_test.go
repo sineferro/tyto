@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -42,6 +43,17 @@ func Documents() int {
 		return true
 	})
 	return n
+}
+
+// Forget has the vocabulary of the acts built afresh by whatever next needs it.
+func Forget() { built.once, built.v = sync.Once{}, nil }
+
+// Vocabulary is the vocabulary of the acts as built so far: nil for none, and one value for each building of it.
+func Vocabulary() any {
+	if built.v == nil {
+		return nil
+	}
+	return built.v
 }
 
 // Registrations builds the API over b with its registration steps in the order arrange leaves them, and lists its

@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -279,6 +280,56 @@ func TestScheduleNotSaved(t *testing.T) {
 		if e := slotOf(t, r.n, id); e.State != "pending" {
 			t.Errorf("the entry is %s, want pending", e.State)
 		}
+	})
+}
+
+const takeAct, takenAt = `{"name":"first"}`, "/admin/v1/snapshot/taken?name=first"
+
+func TestScheduleTakesSnapshot(t *testing.T) {
+	t.Parallel()
+	t.Run("T-MODEL-465", func(t *testing.T) {
+		m := machines.Named(t, "levels")
+		feed := feedBody(t, m)
+		t.Run("one taken in its turn at an instant is what a snapshot asked for then is", func(t *testing.T) {
+			r, twin := modelServed(t, levelsRig(t)), modelServed(t, levelsRig(t))
+			scheduled(t, r.n, "1m", "machine-ac-loss", feed)
+			take := scheduled(t, r.n, "1m", "snapshot-take", takeAct)
+			scheduled(t, r.n, "1m", "machine-ac-restore", feed)
+			scheduled(t, r.n, "2m", "clock-scale", scaleAct(2))
+			advancedBy(t, r.n, "90s")
+			if e := slotOf(t, r.n, take); e.State != "fired" || e.Status != 204 || !e.At.Equal(epoch.Add(time.Minute)) {
+				t.Errorf("the entry is %+v, want fired, answered 204, at its due instant", e)
+			}
+			if acOff(t, r.n) {
+				t.Error("the machine has no AC, though its restore came after the snapshot at that instant")
+			}
+			advancedBy(t, twin.n, "1m")
+			adminWant(t, twin.n, 204, "POST", "/admin/v1/machine/ac-loss", feed)
+			got := adminWant(t, r.n, 200, "GET", takenAt, "")
+			if want := snapshotOf(t, twin.n); got != want {
+				t.Errorf("the snapshot kept is\n%s\nwant what a node with no schedule gives then,\n%s", got, want)
+			}
+			var of struct{ Machine struct{ Now time.Time } }
+			testkit.Must(t, json.Unmarshal([]byte(got), &of))
+			if !of.Machine.Now.Equal(epoch.Add(time.Minute)) {
+				t.Errorf("the snapshot says that it was taken at %v, want its entry's instant", of.Machine.Now)
+			}
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", got)
+			if !acOff(t, r.n) {
+				t.Error("the machine restored has AC, want the state of the instant")
+			}
+		})
+		t.Run("a restore and a move to another level leave the one kept as it was", func(t *testing.T) {
+			r := modelServed(t, levelsRig(t))
+			before := snapshotOf(t, r.n)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/snapshot/take", takeAct)
+			advancedBy(t, r.n, "1m")
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", before)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			if got := adminWant(t, r.n, 200, "GET", takenAt, ""); got != before {
+				t.Errorf("the snapshot kept is\n%s\nwant it as it was taken,\n%s", got, before)
+			}
+		})
 	})
 }
 

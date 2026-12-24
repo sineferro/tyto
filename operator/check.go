@@ -145,6 +145,7 @@ func accepting() Backend {
 			Stalls: takes[update.Stalling]{}},
 		Surfaces:    unsurfaced{},
 		Level:       func(string) error { return nil },
+		Snapshot:    func() ([]byte, error) { return nil, nil },
 		Schedule:    unscheduled{},
 		Attestation: unattested{},
 		ReadGuard:   time.Minute,
