@@ -196,8 +196,9 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   that the client's build is kept too.
 - The `emulation` workflow (`emulation.yml`) runs what needs QEMU, on every push to `main` and every pull request but those
   that change only documentation. Neither `full suite` nor a release waits on it. Its jobs run side by side: one runs
-  `make journeys`, and seven `make emulation JOURNEY=<journey>`, each on one public firmware image: `sdk-emulated`,
-  `sdk-node` and `sdk-scenarios`, the parts of the longest journey, then `catalina`, `romulus`, `gb200nvl` and `cpld`.
+  `make journeys`, and eight `make emulation JOURNEY=<journey>`, each on one public firmware image: `sdk-emulated`,
+  `sdk-power`, `sdk-flash` and `sdk-scenarios`, the parts of the longest journey, then `catalina`, `romulus`, `gb200nvl` and
+  `cpld`.
   `make emulation` boots that image in an emulated board, runs the live tests of the journey's packages, judges them
   against its suite of `testing/gates/emulated-live.txt`, and for the SDK image runs the scenarios on the emulated BMC;
   `make help` names the variables it needs. The QEMU, a release of the project's build, and the images are pinned in the

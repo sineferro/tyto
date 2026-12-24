@@ -2,7 +2,7 @@ name: emulation
 # The host journeys: a guest of tyto's own booted in a virtual machine of the project's QEMU, judged against the cases of
 # testing/gates/host-vm.txt, and the journey scenarios on it.
 # The emulated controller: a job for each journey that has cases, each booting its own public firmware image, judged against
-# its suite of testing/gates/emulated-live.txt. The SDK image's journey, the longest, runs in three jobs, the last of them the
+# its suite of testing/gates/emulated-live.txt. The SDK image's journey, the longest, runs in four jobs, the last of them the
 # scenarios on an emulated BMC. An image is fetched by the URL pinned below, checked by its sha256 and cached by it.
 # Nothing else waits on this run, so a change of documentation alone starts none. While paths are ignored no job here may be made
 # a required check: a workflow that is skipped reports nothing, and the pull request would wait for ever. A run that fails
@@ -82,13 +82,13 @@ jobs:
   controller:
     name: ${{ matrix.journey }}
     runs-on: ubuntu-26.04
-    # Some three times a journey's measured run on a loaded machine: 29m for the three jobs of the SDK image one after
+    # Some three times a journey's measured run on a loaded machine: 29m for the four jobs of the SDK image one after
     # another, and 10m for catalina. A hung live test package ends at the Makefile's LIVETIMEOUT, well within its job.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        journey: [sdk-emulated, sdk-node, sdk-scenarios, catalina, romulus, gb200nvl, cpld]
+        journey: [sdk-emulated, sdk-power, sdk-flash, sdk-scenarios, catalina, romulus, gb200nvl, cpld]
         include:
           # The SDK image: with no journey of its own, this entry is every job's, until one below that names a journey
           # gives that job others. A job that keeps it by mistake fails, as make then finds no image for its journey.

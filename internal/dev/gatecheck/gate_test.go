@@ -328,7 +328,8 @@ func TestParseGates(t *testing.T) {
 			ids, dirs []string
 		}{
 			"SDK-EMULATED": {ids("T-EMUC", 10, 13, 53, 60, 95), []string{"./emulated", "./emulated/probe"}},
-			"SDK-NODE":     {ids("T-EMUC", 21, 22, 24, 30, 31, 32, 40, 41, 42, 43, 50, 52), []string{"./node"}},
+			"SDK-POWER":    {ids("T-EMUC", 21, 22, 24, 50, 52), []string{"./node"}},
+			"SDK-FLASH":    {ids("T-EMUC", 30, 31, 32, 40, 41, 42, 43), []string{"./node"}},
 			"CATALINA":     {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
 			"ROMULUS":      {ids("T-EMUC", 101, 102, 103), []string{"./node"}},
 			"GB200NVL":     {ids("T-EMUC", 130), []string{"./node"}},
@@ -338,7 +339,7 @@ func TestParseGates(t *testing.T) {
 				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)
 			}
 		}
-		if len(live) != 6 {
+		if len(live) != 7 {
 			t.Errorf("%d suites of live cases, want one for each journey or part of one that has a case", len(live))
 		}
 	})

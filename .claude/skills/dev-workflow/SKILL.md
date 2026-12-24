@@ -52,8 +52,8 @@ emulator or an image skips without it, so a green `make test` says nothing of th
 - `make emulation [JOURNEY=sdk|catalina|romulus|gb200nvl|cpld]`: the live tests of a controller run from its own firmware,
   with `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and each journey's variable
   (`make help`) its public image; judged against `emulated-live.txt`, then, for `sdk`, `make scenarios EMULATE=bmc`.
-  `sdk` is the longest: `sdk-emulated` (`./emulated`, `./emulated/probe`), `sdk-node` (`./node`) and `sdk-scenarios` are
-  its parts, which CI runs side by side.
+  `sdk` is the longest: `sdk-emulated` (`./emulated`, `./emulated/probe`), `sdk-power` and `sdk-flash` (`./node`) and
+  `sdk-scenarios` are its parts, which CI runs side by side.
 
 Run the lane a change touches; without its emulator or image, say it was not run.
 
