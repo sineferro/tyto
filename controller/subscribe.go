@@ -335,7 +335,7 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 	if b == nil || b.sent == nil {
 		return Answer{}, false
 	}
-	snd, f := b.sent, s.w.Forms
+	snd, f := b.sent, s.writeRules.Forms
 	coll := strings.TrimSuffix(r.Path, "/") == snd.svc.Subscriptions
 	id, member := snd.member(r.Path)
 	switch {
@@ -360,7 +360,7 @@ func (s *Sim) subscriptions(r *Request, now time.Time) (Answer, bool) {
 		}
 		return s.reply(f.Done.V, now, ""), true
 	case coll || member:
-		a := s.refused(r.Method, Resource{})
+		a := s.notAllowed(r.Method, Resource{})
 		a.Header = s.dated(a.Header, now)
 		return a, true
 	default:

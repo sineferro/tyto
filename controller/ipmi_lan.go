@@ -90,7 +90,7 @@ func (s *Sim) newLANParameters(stated []LANParameter) error {
 
 // firstInterface is the path of the first Ethernet interface that the controller's manager lists, "" for none.
 func (s *Sim) firstInterface() string {
-	if s.w == nil {
+	if s.writeRules == nil {
 		return ""
 	}
 	type link struct {
@@ -98,7 +98,7 @@ func (s *Sim) firstInterface() string {
 	}
 	var manager struct{ EthernetInterfaces link }
 	var listed struct{ Members []link }
-	if res, ok := s.src.Captured(s.w.Manager); !ok || strictly(res.Body, &manager) != nil {
+	if res, ok := s.src.Captured(s.writeRules.Manager); !ok || strictly(res.Body, &manager) != nil {
 		return ""
 	}
 	if res, ok := s.src.Captured(manager.EthernetInterfaces.ID); !ok || strictly(res.Body, &listed) != nil ||
@@ -124,7 +124,7 @@ func (s *Sim) capturedAt(at []Place) ([]json.RawMessage, bool) {
 func valuesOf(body []byte, at []Place) ([]json.RawMessage, bool) {
 	out := make([]json.RawMessage, len(at))
 	for i, pl := range at {
-		held := holds(body, []Property{{Pointer: pl.Pointer}})[0]
+		held := capturedFor(body, []Property{{Pointer: pl.Pointer}})[0]
 		if !held.isValue {
 			return nil, false
 		}
@@ -153,7 +153,7 @@ func (s *Sim) lanFault(p LANParameter) error {
 
 // patchable says whether a PATCH may change the value that the capture holds at pl, and Redfish then shows it there.
 func (s *Sim) patchable(pl Place) bool {
-	if s.w == nil || s.w.Settings[pl.Path] != "" {
+	if s.writeRules == nil || s.writeRules.Settings[pl.Path] != "" {
 		return false
 	}
 	res, _ := s.src.Captured(pl.Path)
@@ -189,7 +189,7 @@ func unitOf(body []byte, pointer string) Property {
 		}
 	}
 	var value bytes.Buffer
-	_ = json.Compact(&value, holds(body, []Property{{Pointer: unit}})[0].value) // none is no value that can be set
+	_ = json.Compact(&value, capturedFor(body, []Property{{Pointer: unit}})[0].value) // none is no value that can be set
 	return Property{Pointer: unit, Value: value.Bytes()}
 }
 
@@ -274,11 +274,8 @@ func (s *Sim) badPasswords() []byte {
 // would hold it. Data of another size is refused with ipmi.ErrLength. While DHCP gives the address, ipmi.ErrState refuses it,
 // its mask and its gateway, whatever the data.
 func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
-	return i.write(func() error {
+	return i.writeIdle(false, func() error {
 		s := i.s
-		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
-			return ipmi.ErrBusy
-		}
 		snap := s.m.View()
 		if number == ipmi.LANProgress {
 			return s.setProgress(data, s.chassis.resets(snap))

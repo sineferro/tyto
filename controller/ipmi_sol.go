@@ -47,7 +47,7 @@ func (i IPMITable) SetSOL(change func(*ipmi.SOLSettings) error) error {
 		if s.serial == nil {
 			return ipmi.ErrState
 		}
-		if _, refused := s.lockedOut(false, s.clk.Now()); refused {
+		if s.writesLocked(false) {
 			return ipmi.ErrBusy
 		}
 		c, life, resets := s.serial, s.lives.Load(), s.chassis.resets(s.m.View())

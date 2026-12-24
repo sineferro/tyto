@@ -55,9 +55,9 @@ func TestOEMWriteKinds(t *testing.T) {
 			`[{"Of":"new","Beside":"y"},{"Of":"z"}]`},
 		{"a byte of no word", "/On", words("true", "false"), "\x03", nil, ipmi.ErrField, "/On", "false"},
 		{"a null", "/None", text, "", ErrOEMPlace, nil, "", ""},
-		{"a text for a number", "/Count", text, "", ErrOEMForm, nil, "", ""},
-		{"a word that is no boolean", "/On", words("false", "tall"), "", ErrOEMForm, nil, "", ""},
-		{"a word that is another number", "/Count", words("7", "true"), "", ErrOEMForm, nil, "", ""},
+		{"a text for a number", "/Count", text, "", errOEMForm, nil, "", ""},
+		{"a word that is no boolean", "/On", words("false", "tall"), "", errOEMForm, nil, "", ""},
+		{"a word that is another number", "/Count", words("7", "true"), "", errOEMForm, nil, "", ""},
 		{"a captured word of none", "/Name", words("b", "c"), "", ErrOEMValue, nil, "", ""},
 	} {
 		s, err := oemSim(c.pointer, c.form)

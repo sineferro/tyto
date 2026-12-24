@@ -286,8 +286,14 @@ func (b *Machine) Shown() {
 	for k, r := range b.overlay {
 		overlay[k] = *r
 	}
-	b.shown = shown{deferred: slices.Clone(b.deferred), overlay: overlay, dropped: b.dropped, overflow: b.overflow,
-		refused: slices.Clone(b.refused)}
+	b.shown = shown{deferred: slices.Clone(b.deferred), overlay: overlay}
+	b.showHistory()
+}
+
+// showHistory shows the history held, apart from the rest of what is held: a clear shows it at once, in the middle of
+// a step as well, where the rest waits for the step.
+func (b *Machine) showHistory() {
+	b.shown.dropped, b.shown.overflow, b.shown.refused = b.dropped, b.overflow, slices.Clone(b.refused)
 }
 
 // pending says whether id is a deferred effect still to land.
@@ -443,7 +449,7 @@ func (b *Machine) ClearAll() {
 	s := State{held: b.held}
 	s.ClearAll()
 	b.held = s.held
-	b.shown.dropped, b.shown.overflow, b.shown.refused = 0, 0, nil
+	b.showHistory()
 }
 
 // Report is what the controller holds apart from the machine, and where it differs.

@@ -16,8 +16,8 @@ import (
 	"strings"
 )
 
-// MaxServed is the most bytes of a certificate and key the controller's service presents, as given and as kept.
-const MaxServed = 16 << 10
+// maxServed is the most bytes of a certificate and key the controller's service presents, as given and as kept.
+const maxServed = 16 << 10
 
 // The RSA keys the service presents: current client policies refuse a smaller leaf key, and a Go client any certificate
 // whose key is larger.
@@ -35,15 +35,15 @@ type Served struct {
 	pair  tls.Certificate
 }
 
-// ErrServed is the error ParseServed returns for a bundle the service could not present.
-var ErrServed = errors.New("controller: not a certificate and key the service can present")
+// errServed is the error ParseServed returns for a bundle the service could not present.
+var errServed = errors.New("controller: not a certificate and key the service can present")
 
 // ParseServed reads bundle, PEM certificates and the private key of the first, in any order and among any other text,
-// into the pair the service presents. It refuses a bundle past MaxServed, one whose chain reads back past a stored
+// into the pair the service presents. It refuses a bundle past maxServed, one whose chain reads back past a stored
 // value's bound, a certificate a client cannot read, and a key the service could not present at TLS 1.2 and 1.3 alike.
 func ParseServed(bundle []byte) (*Served, error) {
-	if len(bundle) > MaxServed {
-		return nil, ErrServed
+	if len(bundle) > maxServed {
+		return nil, errServed
 	}
 	var certs, key []byte
 	var chain []*x509.Certificate
@@ -56,7 +56,7 @@ func ParseServed(bundle []byte) (*Served, error) {
 		case b.Type == "CERTIFICATE":
 			c, err := x509.ParseCertificate(b.Bytes)
 			if err != nil || !presentable(c, len(chain) == 0) {
-				return nil, ErrServed
+				return nil, errServed
 			}
 			chain = append(chain, c)
 			certs = append(certs, pem.EncodeToMemory(&pem.Block{Type: b.Type, Bytes: b.Bytes})...)
@@ -66,16 +66,16 @@ func ParseServed(bundle []byte) (*Served, error) {
 	}
 	pair, err := tls.X509KeyPair(certs, key)
 	if err != nil {
-		return nil, ErrServed
+		return nil, errServed
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
 	if err != nil {
-		return nil, ErrServed
+		return nil, errServed
 	}
 	s := &Served{PEM: slices.Concat(certs, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 		Certs: string(certs), pair: pair}
-	if quoted, _ := json.Marshal(s.Certs); len(s.PEM) > MaxServed || len(quoted) > MaxValue {
-		return nil, ErrServed
+	if quoted, _ := json.Marshal(s.Certs); len(s.PEM) > maxServed || len(quoted) > maxValue {
+		return nil, errServed
 	}
 	return s, nil
 }

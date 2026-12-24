@@ -51,18 +51,18 @@ func setTo(pl Place, raw []byte) (int, Verdict) {
 func (s *Sim) setting(pl Place) bool {
 	res, ok := s.src.Captured(pl.Path)
 	return s.settingAt(pl, ok && res.Status/100 == 2 && Allows(res.Header, http.MethodPatch) &&
-		holds(res.Body, []Property{{Pointer: pl.Pointer}})[0].isValue)
+		capturedFor(res.Body, []Property{{Pointer: pl.Pointer}})[0].isValue)
 }
 
 // settingAt is setting for pl where shown says whether a resource that allows a PATCH shows it.
 func (s *Sim) settingAt(pl Place, shown bool) bool {
 	_, ok := ranges[pl]
-	return ok && shown && s.t != nil
+	return ok && shown && s.table != nil
 }
 
 // rule is what the controller takes a write at pl by: the family's data, but for a setting it holds, which it stores.
 func (s *Sim) rule(pl Place, setting bool) WriteRule {
-	r := s.w.Properties[pl]
+	r := s.writeRules.Properties[pl]
 	if setting {
 		r.Class = WriteStored
 	}
@@ -77,7 +77,7 @@ func (s *Sim) weighed(pl Place, p Property, c onCapture, setting bool) *profile.
 				return s.verdict(FormatError)
 			}
 		}
-		return s.refusal(p, c)
+		return s.captureRefusal(p, c)
 	}
 	_, v := setTo(pl, p.Value)
 	return s.verdict(v)
@@ -86,7 +86,7 @@ func (s *Sim) weighed(pl Place, p Property, c onCapture, setting bool) *profile.
 // clash is the length bound of set that leaves a minimum above a held maximum, which no password could meet, with
 // set's values over under's; "" where none does.
 func (s *Sim) clash(set []Kept, under func(Place) (json.RawMessage, bool)) string {
-	if s.t == nil {
+	if s.table == nil {
 		return ""
 	}
 	at := func(pl Place) (json.RawMessage, bool) {
@@ -95,7 +95,7 @@ func (s *Sim) clash(set []Kept, under func(Place) (json.RawMessage, bool)) strin
 		}
 		return under(pl)
 	}
-	if _, clashes := policyOf(s.t.values(at)); !clashes {
+	if _, clashes := policyOf(s.table.values(at)); !clashes {
 		return ""
 	}
 	for _, name := range []string{"MinPasswordLength", "MaxPasswordLength"} {

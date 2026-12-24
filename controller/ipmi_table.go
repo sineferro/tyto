@@ -59,10 +59,20 @@ func (i IPMITable) write(f func() error) error {
 	})
 }
 
+// writeIdle is write for what an update's lock refuses too, with ipmi.ErrBusy: reset says whether f resets the controller.
+func (i IPMITable) writeIdle(reset bool, f func() error) error {
+	return i.write(func() error {
+		if i.s.writesLocked(reset) {
+			return ipmi.ErrBusy
+		}
+		return f()
+	})
+}
+
 // turn is write by what a lockdown lets by.
 func (i IPMITable) turn(f func() error) error {
 	s := i.s
-	if s.w == nil {
+	if s.writeRules == nil {
 		return ipmi.ErrState
 	}
 	if !s.writer.take(i.ctx, writeWaits) {
@@ -162,7 +172,7 @@ func (i IPMITable) SetPassword(id uint8, password string, wide bool) error {
 			a.password = set
 			return ipmi.ErrSamePassword
 		}
-		t.setPassword(a, set, i.s.w.KeepSessions)
+		t.setPassword(a, set, i.s.writeRules.KeepSessions)
 		return nil
 	})
 }
@@ -240,10 +250,7 @@ func (i IPMITable) Channel() (active, kept ipmi.ChannelAccess) {
 // SetChannel changes how the channel may be used; change says whether it wrote the kept one, if only to what it was. Unlike an
 // account write, a lock that an update has on writes refuses it, with ipmi.ErrBusy.
 func (i IPMITable) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) error {
-	return i.write(func() error {
-		if _, refused := i.s.lockedOut(false, i.s.clk.Now()); refused {
-			return ipmi.ErrBusy
-		}
+	return i.writeIdle(false, func() error {
 		i.s.channel.change(i.s.lives.Load(), change)
 		return nil
 	})
@@ -252,7 +259,7 @@ func (i IPMITable) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool
 // roleOf is the role that this controller holds at a level, where there is one and no more.
 func (s *Sim) roleOf(level ipmi.Privilege) (string, error) {
 	var found []string
-	for role, l := range s.t.levels {
+	for role, l := range s.table.levels {
 		if l == level && s.knownRole(role) {
 			found = append(found, role)
 		}
@@ -266,7 +273,7 @@ func (s *Sim) roleOf(level ipmi.Privilege) (string, error) {
 // lowestRole is the role at the lowest level that any has.
 func (s *Sim) lowestRole() (string, error) {
 	var lowest ipmi.Privilege
-	for role, l := range s.t.levels {
+	for role, l := range s.table.levels {
 		if l != 0 && (lowest == 0 || l < lowest) && s.knownRole(role) {
 			lowest = l
 		}

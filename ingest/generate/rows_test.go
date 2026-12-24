@@ -385,3 +385,78 @@ func TestSharedKey(t *testing.T) {
 		}
 	})
 }
+
+// A link and the path it names are one resource whichever of the two closes with a slash: a collection's member, a
+// report entry's property and a report's definition.
+func TestLinksWithClosingSlash(t *testing.T) {
+	bodies := maps.Clone(stateCapture)
+	bodies[gpuTemp] = sensor("RELAY_ACC_1_TEMP_0", "Temperature", "Cel", "38.375", 0)
+	bodies[proc1] = strings.Replace(bodies[proc1], `"Id"`, `"Oem":{"Width":8},"Id"`, 1)
+	bodies[timed] = strings.Replace(bodies[timed], `"MetricValues":[`, `"MetricValues":[`+entry(gpuTemp, "38.375", stampA)+","+
+		entry(proc1+"#/Oem/Width", "8", stampA)+",", 1)
+	listed := gpuChass + "/ThermalSubsystem/ThermalMetrics"
+	bodies[listed] = `{"@odata.type":"#ThermalMetrics.v1_0_0.ThermalMetrics",` +
+		`"TemperatureReadingsCelsius":[{"DataSourceUri":"` + gpuTemp + `","Reading":38.375}]}`
+	generated := func(t *testing.T, bodies map[string]string) generate.Binding {
+		t.Helper()
+		b, err := generate.Generate(resources(bodies, nil), nil, nums)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	want := generated(t, bodies)
+	t.Run("the links close with a slash the captured paths do not", func(t *testing.T) {
+		closed := strings.NewReplacer(`"`+proc1+`"}`, `"`+proc1+`/"}`, `"`+def+`"}`, `"`+def+`/"}`, proc1+"#/", proc1+"/#/",
+			gpuChass+"#/", gpuChass+"/#/", `"MetricProperty":"`+gpuTemp+`"`, `"MetricProperty":"`+gpuTemp+`/"`,
+			`"DataSourceUri":"`+gpuTemp+`"`, `"DataSourceUri":"`+gpuTemp+`/"`)
+		linked := map[string]string{}
+		for p, b := range bodies {
+			linked[p] = closed.Replace(b)
+		}
+		got := generated(t, linked)
+		if !reflect.DeepEqual(tableOf(got.Table), tableOf(want.Table)) {
+			t.Errorf("table %+v,\nwant %+v", tableOf(got.Table), tableOf(want.Table))
+		}
+		every := func(b generate.Binding) map[string]time.Duration {
+			out := map[string]time.Duration{}
+			for _, e := range b.Entries() {
+				out[e.ID] = e.Every
+			}
+			return out
+		}
+		if g, w := every(got), every(want); !maps.Equal(g, w) || w[timed+"#/MetricValues/0/MetricValue"] != 10*time.Second {
+			t.Errorf("entries refresh every %v, want %v", g, w)
+		}
+	})
+	t.Run("the captured paths close with a slash the links do not", func(t *testing.T) {
+		slashed := maps.Clone(bodies)
+		for _, p := range []string{proc1, def, gpuTemp} {
+			slashed[p+"/"] = slashed[p]
+			delete(slashed, p)
+		}
+		got := generated(t, slashed)
+		table := tableOf(got.Table)
+		for id, place := range map[string]string{
+			proc1 + "/#/Status/State": place(procs, "/Members/0", 0, generate.MemberRule),
+			proc1 + "/#/Oem/Width":    place(timed, "/MetricValues/1/MetricValue", reportAt, byProperty, stampA),
+			gpuTemp + "/#/Reading":    place(timed, "/MetricValues/0/MetricValue", reportAt, byProperty, stampA),
+		} {
+			if !slices.Contains(table[id].places, place) {
+				t.Errorf("%s is shown at %q, want %q among them", id, table[id].places, place)
+			}
+		}
+		source := place(listed, "/TemperatureReadingsCelsius/0/Reading", profile.Listed, generate.SourceRule)
+		if id := gpuTemp + "/#/Reading"; !slices.Contains(table[id].places, source) {
+			t.Errorf("%s is shown at %q, want its listed reading %q", id, table[id].places, source)
+		}
+		for _, e := range got.Entries() {
+			if e.Every != 10*time.Second {
+				t.Errorf("%+v, want its definition's ten seconds", e)
+			}
+		}
+		if len(got.Entries()) == 0 {
+			t.Error("no entries")
+		}
+	})
+}

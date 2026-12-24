@@ -97,6 +97,9 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 
 // goBy has the refreshes from now on stamped by c.
 func (r *Reports) goBy(c *wallClock) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.clock = c
@@ -104,6 +107,9 @@ func (r *Reports) goBy(c *wallClock) {
 
 // catchUp takes every refresh due by now.
 func (r *Reports) catchUp() {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
@@ -201,6 +207,9 @@ func (r *Reports) refresh(until time.Time) {
 
 // Held is every entry as of its last refresh, in id order.
 func (r *Reports) Held() []Held {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
@@ -221,6 +230,9 @@ const maxHeldText = 4 << 10
 // pause has the entries miss every refresh due before until, as a controller's reboot does, once they have taken
 // those due by now. A reboot restarts what stopped the refresh, so it ends a stop.
 func (r *Reports) pause(until time.Time) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
@@ -229,6 +241,9 @@ func (r *Reports) pause(until time.Time) {
 
 // stop stops refreshing, or resumes it from the first refresh due after now: the refreshes missed stay missed.
 func (r *Reports) stop(stop bool) error {
+	if r == nil {
+		return ErrNoReports
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.entries) == 0 {
@@ -245,6 +260,9 @@ func (r *Reports) stop(stop bool) error {
 // commit replaces every entry with hs, which prepare took. The entries then refresh from the next refresh due,
 // never from the history the restore replaced. It ends a boot's pause and a stop, and never a halt.
 func (r *Reports) commit(hs []Held) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, h := range hs {
@@ -263,6 +281,9 @@ func (r *Reports) commit(hs []Held) {
 
 // prepare says whether commit would take hs.
 func (r *Reports) prepare(hs []Held) error {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.check(hs)

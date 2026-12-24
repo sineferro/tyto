@@ -94,7 +94,7 @@ func (a attribute) judge(v json.RawMessage) controller.Verdict {
 		}
 		return controller.Passed
 	case "Boolean":
-		if kind(v) == 'b' || isString && (s == "true" || s == "false") {
+		if controller.JSONKind(v) == 'b' || isString && (s == "true" || s == "false") {
 			return controller.Passed
 		}
 		return controller.TypeError

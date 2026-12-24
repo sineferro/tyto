@@ -24,7 +24,7 @@ type stored struct {
 
 // kindName is the name the platform gives the JSON kind of a value.
 func kindName(v []byte) string {
-	return map[byte]string{'b': "boolean", '0': "number", '"': "string"}[kind(v)]
+	return map[byte]string{'b': "boolean", '0': "number", '"': "string"}[controller.JSONKind(v)]
 }
 
 func buildStored(s *Set, b *building, caps platform.Capabilities) error {

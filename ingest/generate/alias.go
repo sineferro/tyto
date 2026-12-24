@@ -239,6 +239,7 @@ func (b *builder) named() map[string]map[string]bool {
 		for _, p := range bd.pointers {
 			prop := bd.at[p]
 			path, pointer, ok := strings.Cut(prop.text, "#")
+			path = linked(b.bodies, path)
 			target, held := b.bodies[path]
 			if !reportEntry.MatchString(p) || prop.kind != '"' || !ok || !held {
 				continue
@@ -351,7 +352,7 @@ func (b *builder) readings(bd *body) {
 		case strings.HasSuffix(p, "/DataSourceUri") && lit.kind == '"':
 			sibling := strings.TrimSuffix(p, "/DataSourceUri") + "/Reading"
 			r, ok := bd.at[sibling]
-			id, sensed := b.of[lit.text+"#/Reading"]
+			id, sensed := b.of[linked(b.bodies, lit.text)+"#/Reading"]
 			if !ok || r.kind != '0' && r.kind != '"' {
 				continue
 			}
@@ -442,10 +443,25 @@ func (b *builder) members(bd *body) {
 		if !memberRef.MatchString(p) || lit.kind != '"' {
 			continue
 		}
-		if id, ok := b.of[lit.text+"#/Status/State"]; ok {
+		if id, ok := b.of[linked(b.bodies, lit.text)+"#/Status/State"]; ok {
 			b.join(id, Place{Path: bd.path, Pointer: strings.TrimSuffix(p, "/@odata.id"), Rule: MemberRule})
 		}
 	}
+}
+
+// linked is the path held keeps what link names under: the link's own, else its other slash form, since a service
+// answers both alike.
+func linked[V any](held map[string]V, link string) string {
+	if _, ok := held[link]; ok {
+		return link
+	}
+	bare := strings.TrimRight(link, "/")
+	for _, path := range []string{bare, bare + "/"} {
+		if _, ok := held[path]; ok {
+			return path
+		}
+	}
+	return link
 }
 
 // entries joins each report entry to the quantity at its property, or makes that property one.
@@ -461,6 +477,7 @@ func (b *builder) entries(bd *body) {
 		entry := strings.TrimSuffix(p, "/MetricProperty")
 		value, stamp := bd.at[entry+"/MetricValue"], bd.at[entry+"/Timestamp"]
 		path, pointer, ok := strings.Cut(prop.text, "#")
+		path = linked(b.bodies, path)
 		if value.kind != '"' {
 			continue
 		}

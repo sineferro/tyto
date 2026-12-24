@@ -206,7 +206,7 @@ func (s *Sim) accountMember(path string) (string, bool) {
 // write. ConfigureSelf grants an account only itself, ConfigureUsers manages any account, and no one reaches an
 // account whose role holds a privilege they lack. It requires t.mu held.
 func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
-	if s.w == nil || s.accts == "" {
+	if s.writeRules == nil || s.accts == "" {
 		return false, false
 	}
 	held := s.held(p.role)
@@ -228,7 +228,7 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 	if !member {
 		return false, false
 	}
-	a := s.t.byID(id)
+	a := s.table.byID(id)
 	own := a != nil && a.name == p.user
 	reach := a == nil || own || covers(held, s.held(a.role))
 	manager := slices.Contains(held, "ConfigureUsers")
@@ -236,7 +236,7 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 	case http.MethodDelete:
 		return satisfied(sets("ManagerAccount", "DELETE", users), held) && reach, true
 	case http.MethodPatch:
-		if !manager && slices.ContainsFunc(written(r.Write), func(x Property) bool {
+		if !manager && slices.ContainsFunc(setProps(r.Write), func(x Property) bool {
 			return x.Pointer == "/RoleId" || strings.HasPrefix(x.Pointer, "/RoleId/")
 		}) {
 			return false, true
@@ -271,7 +271,7 @@ func (t *table) dropSessions(keep func(user string) bool) {
 // check and the write gates. It reports false for any other request, and on a controller that does not model
 // writes, which answers as the capture does.
 func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, bool) {
-	if s.w == nil || s.accts == "" || s.t == nil {
+	if s.writeRules == nil || s.accts == "" || s.table == nil {
 		return Answer{}, false
 	}
 	if s.accountsCollection(r.Path) {
@@ -287,7 +287,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 	if !member {
 		return Answer{}, false
 	}
-	t := s.t
+	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a := t.byID(id)
@@ -296,7 +296,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 		nf.Header = s.dated(nf.Header, now)
 		return nf, true
 	}
-	f := s.w.Forms
+	f := s.writeRules.Forms
 	switch r.Method {
 	case http.MethodGet:
 		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now),
@@ -321,7 +321,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 
 // disallowed is the refusal of method on an account resource that allows only allow.
 func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
-	a := s.refused(method, Resource{Header: []wire.Header{{Name: "Allow", Value: allow}}})
+	a := s.notAllowed(method, Resource{Header: []wire.Header{{Name: "Allow", Value: allow}}})
 	a.Header = s.dated(a.Header, now)
 	return a
 }
@@ -329,8 +329,8 @@ func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 // changePassword lands a PATCH of a's password, the one account property a PATCH may set. A refusal never echoes
 // the value. It requires t.mu held.
 func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
-	f := s.w.Forms
-	body := written(r.Write)
+	f := s.writeRules.Forms
+	body := setProps(r.Write)
 	if len(body) == 0 {
 		return s.reply(f.Malformed.V, now, "")
 	}
@@ -354,10 +354,10 @@ func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 		return s.reply(f.TypeError.V, now, "Password", "", "Password")
 	}
 	password, ok := text(raw)
-	if !ok || !s.t.validPassword(password) {
+	if !ok || !s.table.validPassword(password) {
 		return s.reply(f.Format.V, now, "Password", "", "Password")
 	}
-	s.t.setPassword(a, s.t.secretOf(password), s.w.KeepSessions)
+	s.table.setPassword(a, s.table.secretOf(password), s.writeRules.KeepSessions)
 	return s.reply(f.Done.V, now, "")
 }
 
@@ -417,7 +417,7 @@ func (s *Sim) accountBody(a *account) []byte {
 		Types    []string  `json:"AccountTypes"`
 		Links    links     `json:"Links"`
 	}{Type: "#ManagerAccount.v1_14_2.ManagerAccount", ODataID: s.accts + "/" + a.id, ID: a.id, Name: "User Account",
-		UserName: a.name, RoleID: a.role, Enabled: a.enabled, Locked: s.t.now().Before(a.lockedTo),
+		UserName: a.name, RoleID: a.role, Enabled: a.enabled, Locked: s.table.now().Before(a.lockedTo),
 		Types: []string{"Redfish"}, Links: links{ref{s.roles + "/" + a.role}}})
 	return b
 }
@@ -425,12 +425,12 @@ func (s *Sim) accountBody(a *account) []byte {
 // listAccounts is the account collection: every account, configured and created, under a tag of its own body where
 // the captured one came tagged or none was captured. The body repeats the tag where the captured one repeats its own.
 func (s *Sim) listAccounts(now time.Time) Answer {
-	s.t.mu.Lock()
-	ids := make([]string, len(s.t.accounts))
-	for i, a := range s.t.accounts {
+	s.table.mu.Lock()
+	ids := make([]string, len(s.table.accounts))
+	for i, a := range s.table.accounts {
 		ids[i] = s.accts + "/" + a.id
 	}
-	s.t.mu.Unlock()
+	s.table.mu.Unlock()
 	res, held := s.src.Captured(s.accts)
 	body := listing(res.Body, []byte(`{}`), s.accts, ids, nil)
 	captured, _ := header(res.Header, "ETag")
@@ -484,14 +484,14 @@ var accountProps = []string{"UserName", "Password", "RoleId", "Enabled"}
 // createAccount lands a create by p, or refuses it whole. A refusal never echoes a value, and one the account
 // rules make is the model's own, never listed as unmodelled.
 func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
-	f := s.w.Forms
-	t := s.t
+	f := s.writeRules.Forms
+	t := s.table
 	if r.Write == nil {
 		return s.reply(f.Malformed.V, now, "")
 	}
 	vals := map[string]json.RawMessage{}
 	var unknown []string
-	for _, x := range written(r.Write) {
+	for _, x := range setProps(r.Write) {
 		top, deeper := topOf(x.Pointer)
 		switch {
 		case !slices.Contains(accountProps, top):
@@ -573,7 +573,7 @@ func (t *table) saved() ([]Created, int) {
 // lock and failure time moves by since, so that what was left of it carries on. A controller that does not model writes
 // holds no accounts to restore, and answers nil.
 func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Duration) ([]*account, int, error) {
-	if t == nil || s.w == nil {
+	if t == nil || s.writeRules == nil {
 		if len(cs) > 0 || next != 0 {
 			return nil, 0, ErrDurable
 		}
@@ -598,7 +598,7 @@ func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Du
 	for _, c := range cs {
 		// Where the users of IPMI are apart each of them has its id, and no account has one. Joined, an account may have none:
 		// the controller that saved it may have served no IPMI.
-		if s.split() && (t == s.t) != (c.User == 0) {
+		if s.split() && (t == s.table) != (c.User == 0) {
 			return nil, 0, ErrDurable
 		}
 		if len(c.Digest) != sha256.Size || c.Failures < 0 || c.Failures > maxFailures || !c.keepsIPMI() {
@@ -642,7 +642,7 @@ func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Du
 // ranked says whether the account that c keeps, created in t, has what gives it its rights there: a role of this controller,
 // or in a table of IPMI's own a level.
 func (s *Sim) ranked(t *table, c Created) bool {
-	if t == s.t {
+	if t == s.table {
 		return c.Level == 0 && s.knownRole(c.RoleID)
 	}
 	return c.RoleID == "" && c.Level <= ipmi.PrivilegeOEM
@@ -693,7 +693,7 @@ func (a *account) reset() {
 func (s *Sim) factoryAccounts() {
 	s.channel.restore(nil)
 	s.serial.restore(nil)
-	s.t.factory()
+	s.table.factory()
 	if s.split() {
 		s.users.factory()
 	}

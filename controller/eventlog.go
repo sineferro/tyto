@@ -591,11 +591,11 @@ func (s *Sim) clearsLog(r *Request, now time.Time) (Answer, bool) {
 	if !ok || s.book == nil || !slices.ContainsFunc(s.book.logs, func(g *grown) bool { return g.Service == svc }) {
 		return Answer{}, false
 	}
-	if len(written(r.Write)) > 0 || r.Write == nil && len(strings.TrimSpace(string(r.Body))) > 0 {
-		return s.reply(s.w.Forms.Malformed.V, now, ""), true
+	if len(setProps(r.Write)) > 0 || r.Write == nil && len(strings.TrimSpace(string(r.Body))) > 0 {
+		return s.reply(s.writeRules.Forms.Malformed.V, now, ""), true
 	}
 	s.book.clear(svc)
-	return s.reply(s.w.Forms.Done.V, now, ""), true
+	return s.reply(s.writeRules.Forms.Done.V, now, ""), true
 }
 
 // kept is each log as a snapshot keeps it, in the order the controller holds them.

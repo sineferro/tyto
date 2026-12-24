@@ -47,11 +47,7 @@ func (s *Sim) Memory() *Memory {
 		}
 		b.mu.Unlock()
 	}
-	if s.upd != nil {
-		s.upd.mu.Lock()
-		m.tasks = slices.Clone(s.upd.tasks)
-		s.upd.mu.Unlock()
-	}
+	m.tasks = s.updates.held()
 	now := s.clk.Now()
 	m.clock = s.clock.at(now)
 	m.at = m.clock.tell(now)

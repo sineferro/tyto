@@ -104,25 +104,35 @@ type seeker struct {
 }
 
 func (w *seeker) value(at string) error {
-	if is, ok := w.want[at]; ok {
-		v, err := w.dec.ReadValue()
-		if err != nil {
-			return err
+	is, wanted := w.want[at]
+	if w.below[at] {
+		if k := w.dec.PeekKind(); k == '{' || k == '[' {
+			if _, err := w.dec.ReadToken(); err != nil {
+				return err
+			}
+			start := int(w.dec.InputOffset()) - 1
+			if err := w.within(at, k); err != nil {
+				return err
+			}
+			w.take(is, Span{start, int(w.dec.InputOffset())})
+			return nil
 		}
-		end := int(w.dec.InputOffset())
-		for _, i := range is {
-			w.spans[i], w.found[i] = Span{end - len(v), end}, true
-		}
-		return nil
 	}
-	if !w.below[at] {
+	if !wanted {
 		return w.dec.SkipValue()
 	}
-	switch w.dec.PeekKind() {
-	case '{':
-		if _, err := w.dec.ReadToken(); err != nil {
-			return err
-		}
+	v, err := w.dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	end := int(w.dec.InputOffset())
+	w.take(is, Span{end - len(v), end})
+	return nil
+}
+
+// within reads the rest of the object or array at at, its closing token too.
+func (w *seeker) within(at string, kind jsontext.Kind) error {
+	if kind == '{' {
 		for w.dec.PeekKind() != '}' {
 			name, err := w.dec.ReadToken()
 			if err != nil {
@@ -132,20 +142,21 @@ func (w *seeker) value(at string) error {
 				return err
 			}
 		}
-	case '[':
-		if _, err := w.dec.ReadToken(); err != nil {
-			return err
-		}
+	} else {
 		for i := 0; w.dec.PeekKind() != ']'; i++ {
 			if err := w.value(at + "/" + strconv.Itoa(i)); err != nil {
 				return err
 			}
 		}
-	default:
-		return w.dec.SkipValue()
 	}
 	_, err := w.dec.ReadToken()
 	return err
+}
+
+func (w *seeker) take(is []int, s Span) {
+	for _, i := range is {
+		w.spans[i], w.found[i] = s, true
+	}
 }
 
 var (

@@ -228,9 +228,7 @@ func (s *Sim) dated(head []wire.Header, now time.Time) []wire.Header {
 // ahead of the machine clock, or the reference where ref is set. It comes once the reports and the logs have taken what came
 // before, which is stamped by the clock as it was.
 func (s *Sim) turnClock(turn func(now time.Time, machine time.Duration) (ahead time.Duration, ref bool)) {
-	if s.rep != nil {
-		s.rep.catchUp()
-	}
+	s.reports.catchUp()
 	if b := s.book; b != nil {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -296,8 +294,8 @@ func (s *Sim) ntpClock(store []Kept, snap machine.Instant) {
 // datedKeys are the keys of the machine that hold a date which the controller shows.
 func (s *Sim) datedKeys() []machine.Key {
 	var out []machine.Key
-	if s.w != nil {
-		for _, computer := range slices.Compact(slices.Sorted(maps.Values(s.w.Systems))) {
+	if s.writeRules != nil {
+		for _, computer := range slices.Compact(slices.Sorted(maps.Values(s.writeRules.Systems))) {
 			out = append(out, machine.Region(computer, machine.BootProgressSince))
 		}
 	}
@@ -388,7 +386,7 @@ func (s *Sim) newRunning() {
 	for _, g := range s.book.logs {
 		pl := Place{g.Service, "/DateTime"}
 		_, _, dates := dateIn(g.dated)
-		if dates && s.unbound(pl) && s.w.Properties[pl].Class != WriteStored {
+		if dates && s.unbound(pl) && s.writeRules.Properties[pl].Class != WriteStored {
 			s.running = append(s.running, shownClock{pl, g.dated})
 		}
 	}
@@ -439,7 +437,7 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 		return body
 	}
 	var ks []Kept
-	for i, there := range holds(body, shown) {
+	for i, there := range capturedFor(body, shown) {
 		if there.isValue { // which a bare link has not
 			ks = append(ks, Kept{Place{path, shown[i].Pointer}, shown[i].Value})
 		}

@@ -268,10 +268,10 @@ func TestTokenCap(t *testing.T) {
 		tok := strings.Repeat("t", n)
 		planted := &session{id: "planted", user: "u", key: sha256.Sum256([]byte(tok)),
 			last: time.Unix(0, 0)}
-		s.t.mu.Lock()
-		s.t.live = append(s.t.live, planted)
-		s.t.byKey[planted.key] = planted
-		s.t.mu.Unlock()
+		s.table.mu.Lock()
+		s.table.live = append(s.table.live, planted)
+		s.table.byKey[planted.key] = planted
+		s.table.mu.Unlock()
 		got := s.Do(context.Background(), &Request{Method: "GET", Path: "/redfish/v1/Systems",
 			Header: []wire.Header{{Name: "X-Auth-Token", Value: tok}}})
 		if (got.Status == 200) != (n <= maxCredential) {
@@ -289,8 +289,8 @@ func TestSessionWithoutAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.t.byKey[sha256.Sum256([]byte("tok"))] = &session{id: "planted", user: "gone", last: time.Unix(0, 0)}
-	s.t.live = append(s.t.live, s.t.byKey[sha256.Sum256([]byte("tok"))])
+	s.table.byKey[sha256.Sum256([]byte("tok"))] = &session{id: "planted", user: "gone", last: time.Unix(0, 0)}
+	s.table.live = append(s.table.live, s.table.byKey[sha256.Sum256([]byte("tok"))])
 	got := s.Do(context.Background(), &Request{Method: "GET", Path: "/redfish/v1/Systems",
 		Header: []wire.Header{{Name: "X-Auth-Token", Value: "tok"}}})
 	if got.Status != 401 {

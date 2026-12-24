@@ -133,9 +133,11 @@ func Derive(in Inputs) (Derived, error) {
 		sys, ok := strings.CutPrefix(r.Path, "/redfish/v1/Systems/")
 		k, _ := r.Source.Key()
 		_, owned := pl.Hardware.Computers[k.Owner()]
+		sys = strings.TrimSuffix(sys, "/")
 		if power := k.Class() == machine.RegionKey && k.Name() == machine.PowerRegion; ok && power && owned && sys != "" &&
 			!strings.Contains(sys, "/") {
-			d.Systems[r.Path] = k.Owner()
+			// An action's path is cut from the system's unslashed form, whichever form was captured.
+			d.Systems[r.Path], d.Systems["/redfish/v1/Systems/"+sys] = k.Owner(), k.Owner()
 		}
 	}
 	d.Rows = append(rowsOf(pl, computer, d.Hosts, len(b.Entries()) > 0, gated), skipped...)
@@ -279,6 +281,7 @@ func progressing(r platform.StatedRow) bool {
 	sys, power := strings.CutSuffix(r.At, "#/PowerState")
 	k, _ := machine.ParseKey(r.Source)
 	id, system := strings.CutPrefix(sys, "/redfish/v1/Systems/")
+	id = strings.TrimSuffix(id, "/")
 	return power && system && id != "" && !strings.Contains(id, "/") && k.Class() == machine.RegionKey &&
 		k.Name() == machine.PowerRegion
 }

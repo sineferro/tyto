@@ -240,7 +240,7 @@ func intervals(rs []Resource) map[string]time.Duration {
 		if err != nil || !typ.IsText || !strings.HasPrefix(typ.Text, "#MetricReport.") || !def.IsText {
 			continue
 		}
-		g, err := redfish.Fields(bodies[def.Text], "/Schedule/RecurrenceInterval")
+		g, err := redfish.Fields(bodies[linked(bodies, def.Text)], "/Schedule/RecurrenceInterval")
 		if every, ok := seconds(g["/Schedule/RecurrenceInterval"].Text); err == nil && ok {
 			out[r.Path] = every
 		}

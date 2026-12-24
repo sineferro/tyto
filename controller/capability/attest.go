@@ -3,6 +3,7 @@
 package capability
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -236,7 +237,7 @@ func (b *building) measured(hw *platform.Hardware, p platform.AttestedPart) (*me
 		cert:   in.SPDM.IdentityAuthentication.ResponderAuthentication.ComponentCertificate.ID,
 		action: in.Actions["#ComponentIntegrity.SPDMGetSignedMeasurements"].Target}
 	for _, f := range c.Firmware {
-		m.recovery = append(m.recovery, cmpOr(fw.Rule(hw, p.Part, f).Recovery, "recovery"))
+		m.recovery = append(m.recovery, cmp.Or(fw.Rule(hw, p.Part, f).Recovery, "recovery"))
 	}
 	if err := m.measurements(in.SPDM.MeasurementSet); err != nil {
 		return nil, &shapeError{err}

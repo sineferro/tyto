@@ -106,10 +106,10 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 	}
 	relating := map[string]int{} // by part, the entries relating to it
 	for _, e := range es {
-		relating[parts[e.related]]++
+		relating[parts[linked(parts, e.related)]]++
 	}
 	for _, e := range es {
-		part := parts[e.related]
+		part := parts[linked(parts, e.related)]
 		kinds := hw.Components[part].Firmware
 		if len(kinds) != 1 || relating[part] != 1 {
 			continue

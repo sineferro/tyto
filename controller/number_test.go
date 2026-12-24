@@ -72,7 +72,7 @@ func TestWrittenScalars(t *testing.T) {
 				Report: func(string) (machine.Value, time.Time, bool) {
 					return machine.Value{Text: c.v, Validity: machine.Valid}, at, true
 				}}}
-			if got := string(s.written("/x", []byte(c.body), m.View(), nil)); got != c.want {
+			if got := string(s.withReadings("/x", []byte(c.body), m.View(), nil)); got != c.want {
 				t.Errorf("written %s = %s, want %s", c.body, got, c.want)
 			}
 		})

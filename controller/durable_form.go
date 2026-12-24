@@ -273,7 +273,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 					"path":    func() (err error) { k.Path, err = w.Text(maxField); return err },
 					"pointer": func() (err error) { k.Pointer, err = w.Text(maxField); return err },
 					"value": func() error {
-						v, err := w.Raw(MaxValue)
+						v, err := w.Raw(maxValue)
 						if err == nil && !jsontext.Value(v).IsValid() {
 							err = jsonwalk.ErrShape
 						}
@@ -321,8 +321,8 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"served": func() error {
 			// The pair is kept as PEM, each newline quoting as two bytes: the key's lines are full, a newline in 65 bytes,
 			// and the chain, real certificates only, is held to a stored value's bound, so the newlines add under
-			// MaxServed/32 and this bound leaves as much again to spare.
-			s, err := w.Text(MaxServed + MaxServed/16)
+			// maxServed/32 and this bound leaves as much again to spare.
+			s, err := w.Text(maxServed + maxServed/16)
 			d.Served = []byte(s)
 			return err
 		},

@@ -60,13 +60,13 @@ var (
 	ErrArming = errors.New("controller: an armed refusal not well formed")
 	// ErrArmFull is an armed refusal past the most a ledger holds.
 	ErrArmFull = errors.New("controller: the refusals armed are the most there may be")
-	// ErrNoArm is a clear of an armed refusal nobody holds.
-	ErrNoArm = errors.New("controller: no such armed refusal")
-	// ErrStalling is an armed stall that is not well formed: a phase not one of an update's, a name too long, or a count
+	// errNoArm is a clear of an armed refusal nobody holds.
+	errNoArm = errors.New("controller: no such armed refusal")
+	// errStalling is an armed stall that is not well formed: a phase not one of an update's, a name too long, or a count
 	// or a window that is negative.
-	ErrStalling = errors.New("controller: an armed stall not well formed")
-	// ErrNoStall is a clear of an armed stall nobody holds.
-	ErrNoStall = errors.New("controller: no such armed stall")
+	errStalling = errors.New("controller: an armed stall not well formed")
+	// errNoStall is a clear of an armed stall nobody holds.
+	errNoStall = errors.New("controller: no such armed stall")
 )
 
 // stallPhases are the phases a stall may hold an update in.
@@ -299,7 +299,7 @@ func (l *Ledger) ClearRefuse(id int) error {
 	n := len(l.arms)
 	l.arms = slices.DeleteFunc(l.arms, func(a *armed) bool { return a.id == id })
 	if len(l.arms) == n {
-		return ErrNoArm
+		return errNoArm
 	}
 	return nil
 }
@@ -329,7 +329,7 @@ func (l *Ledger) armedForm(controller string, components []string, states func(f
 func (l *Ledger) Stall(s Stalling, now time.Time) (int, error) {
 	e := arm.Entry{Count: s.Count, After: s.After, For: s.For, Added: now}
 	if !slices.Contains(stallPhases, s.Phase) || len(s.Controller) > maxName || len(s.Component) > maxName || !e.Valid() {
-		return 0, ErrStalling
+		return 0, errStalling
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -362,7 +362,7 @@ func (l *Ledger) clearStalls(drop func(*armed) bool) error {
 	wake := slices.Collect(maps.Values(l.waking))
 	l.mu.Unlock()
 	if !cleared {
-		return ErrNoStall
+		return errNoStall
 	}
 	for _, w := range wake {
 		w()

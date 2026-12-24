@@ -77,27 +77,27 @@ func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b }
 // maxScalars bounds the scalars of a body the controller writes into.
 const maxScalars = 1 << 20
 
-// bound is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
+// asServed is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
 // make it, with the pointers of the pins applied, whether the store or the family changed it, and whether anything but the
 // clock did. A pin wins over the store, the family and the binding at its place and below it. A body changed is tagged by the
 // rule of the controller that owns it, once.
-func (s *Sim) bound(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
+func (s *Sim) asServed(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
 	if m := s.remembered(snap); m != nil {
-		return s.boundWith(path, res, heldAt(m.store, path), snap)
+		return s.asServedWith(path, res, heldAt(m.store, path), snap)
 	}
 	ks, _ := s.keptAt(path, snap.Now())
-	return s.boundWith(path, res, ks, snap)
+	return s.asServedWith(path, res, ks, snap)
 }
 
-// boundWith is bound with ks as what the controller holds for path.
-func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
+// asServedWith is asServed with ks as what the controller holds for path.
+func (s *Sim) asServedWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
 	kept, changed bool) {
 	was := res.Body
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
 	}
 	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
-	res = s.tagged(path, res, was, s.written(path, res.Body, snap, pinned), snap)
+	res = s.tagged(path, res, was, s.withReadings(path, res.Body, snap, pinned), snap)
 	changed = !bytes.Equal(res.Body, was)
 	res.Body = s.run(path, res.Body, pinned, snap)
 	return res, pinned, kept, changed
@@ -106,7 +106,7 @@ func (s *Sim) boundWith(path string, res Resource, ks []Kept, snap machine.Insta
 // rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
 // and into every object within it that names a bound resource, tagged once where that changed it.
 func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
-	res = s.tagged(path, res, res.Body, s.written(path, res.Body, snap, nil), snap)
+	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, snap, nil), snap)
 	res.Body = s.run(path, res.Body, nil, snap)
 	return res
 }
@@ -157,7 +157,7 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.I
 
 const idSuffix = "/@odata.id"
 
-// written is body, captured at path, with each place the binding holds there written from snap, but those at or
+// withReadings is body, captured at path, with each place the binding holds there written from snap, but those at or
 // below a pinned pointer, and a report entry a pin meets left whole. The places are the resource's own, and those of
 // each resource an object below its top names by its @odata.id, an expanded member say, at that object; where two
 // claim one place, the resource's own or the outer object's is written. Each resource's places are looked up once,
@@ -165,7 +165,7 @@ const idSuffix = "/@odata.id"
 // element that links one is looked up too, to leave out those left out, and a collection's count is lessened by those
 // on its other pages. A report entry's stale mark is written where its forms place one and the entry was captured
 // holding it as true or false. A body the controller cannot read is left as it is.
-func (s *Sim) written(path string, body []byte, snap machine.Instant, pinned []string) []byte {
+func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinned []string) []byte {
 	if s.binding == nil || s.binding.At == nil {
 		return body
 	}

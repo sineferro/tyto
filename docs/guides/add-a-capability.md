@@ -46,8 +46,7 @@ through the building context and adds a part to the set: the places it claims, t
 writes, and what it shows at a path. Two capabilities that claim one place are refused.
 
 Test it in `controller/capability` against a synthetic capture, in the style of `TestReset` and `TestStoredSettings`:
-what it does when switched on, and that nothing changes when it is not named. Add the name to the list in the
-package comment of `capability.go`.
+what it does when switched on, and that nothing changes when it is not named.
 
 ## 3. Prove it on an artificial machine
 

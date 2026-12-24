@@ -3,6 +3,7 @@
 package capability
 
 import (
+	"cmp"
 	"encoding/json"
 	"path"
 	"slices"
@@ -61,8 +62,8 @@ func (b *building) optionsOf() (*bootOptions, error) {
 		if !body(b.ctx.Source, p, &opt) || opt.Ref == "" && opt.ID == "" {
 			return nil, ErrConfig
 		}
-		o.refs = append(o.refs, cmpOr(opt.Ref, opt.ID))
-		o.display[cmpOr(opt.Ref, opt.ID)] = opt.Display
+		o.refs = append(o.refs, cmp.Or(opt.Ref, opt.ID))
+		o.display[cmp.Or(opt.Ref, opt.ID)] = opt.Display
 	}
 	b.options = o
 	return o, nil
@@ -213,9 +214,9 @@ func permutation(order, options []string) bool {
 // act is the act a write of the system's boot properties asks for: the order alone, or the request as the machine
 // holds it with the write's values over it, bringing any order with it in the same act.
 func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.Act {
-	enabled := cmpOr(item(snap, bt.computer, machine.BootEnabled), machine.Disabled)
+	enabled := cmp.Or(item(snap, bt.computer, machine.BootEnabled), machine.Disabled)
 	target := bt.target(snap)
-	mode := cmpOr(item(snap, bt.computer, machine.BootMode), bt.captured[1])
+	mode := cmp.Or(item(snap, bt.computer, machine.BootMode), bt.captured[1])
 	next := bt.next(snap)
 	var order []string
 	for _, p := range props {
@@ -237,7 +238,7 @@ func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.A
 	if order != nil && len(props) == 1 {
 		return machine.BootOrder{Computer: bt.computer, Entries: order}
 	}
-	return machine.Boot{Computer: bt.computer, Target: cmpOr(target, bt.captured[0]), Mode: mode, Next: next,
+	return machine.Boot{Computer: bt.computer, Target: cmp.Or(target, bt.captured[0]), Mode: mode, Next: next,
 		Continuous: enabled == machine.Continuous, Disabled: enabled == machine.Disabled, Order: order}
 }
 
@@ -255,7 +256,7 @@ func (bt *boot) target(snap machine.Instant) string {
 	if bt.spent(snap) && bt.noneAfterOnce {
 		return noTarget
 	}
-	return cmpOr(item(snap, bt.computer, machine.BootTarget), item(snap, bt.computer, machine.BootConsumed))
+	return cmp.Or(item(snap, bt.computer, machine.BootTarget), item(snap, bt.computer, machine.BootConsumed))
 }
 
 func (bt *boot) next(snap machine.Instant) string {
@@ -274,7 +275,7 @@ func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
 		out = append(out, controller.Property{Pointer: pointer, Value: v})
 	}
 	if bt.override {
-		show(enabledAt, quoted(controller.Rendered(bt.enabledKey(), cmpOr(item(snap, bt.computer, machine.BootEnabled),
+		show(enabledAt, quoted(controller.Rendered(bt.enabledKey(), cmp.Or(item(snap, bt.computer, machine.BootEnabled),
 			machine.Disabled))))
 		if t := bt.target(snap); t != "" {
 			show(targetAt, quoted(t))
@@ -326,8 +327,8 @@ func buildMirror(s *Set, b *building, caps platform.Capabilities) error {
 	if err != nil {
 		return err
 	}
-	m := &mirror{path: at, pointer: c.Pointer, modePointer: c.ModePointer, showPointer: cmpOr(c.ShowPointer, c.Pointer),
-		showMode: cmpOr(c.ShowModePointer, c.ModePointer), setting: path.Base(at) + c.Pointer, modes: c.Modes,
+	m := &mirror{path: at, pointer: c.Pointer, modePointer: c.ModePointer, showPointer: cmp.Or(c.ShowPointer, c.Pointer),
+		showMode: cmp.Or(c.ShowModePointer, c.ModePointer), setting: path.Base(at) + c.Pointer, modes: c.Modes,
 		after: c.DeviceAfter, computer: b.ctx.Computer, opts: opts, order: sys.Boot.BootOrder}
 	// A capture that holds no such resource, or no list of entries in it, has no order to mirror.
 	res, ok := b.ctx.Source.Captured(at)

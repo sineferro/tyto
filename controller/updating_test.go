@@ -15,7 +15,7 @@ func TestUpdatingHold(t *testing.T) {
 		let, stopLet := stopped()
 		u.hold(0, stopHeld)
 		u.hold(0, stopLet)()
-		(&Sim{upd: u}).lose()
+		(&Sim{updates: u}).lose()
 		if held.Err() == nil {
 			t.Error("a reset left a fetch it overtook to go on")
 		}
@@ -28,7 +28,7 @@ func TestUpdatingHold(t *testing.T) {
 		u.hold(0, func() { panic("a fetch torn") })
 		func() {
 			defer func() { _ = recover() }()
-			(&Sim{upd: u}).lose()
+			(&Sim{updates: u}).lose()
 		}()
 		if !u.mu.TryLock() {
 			t.Error("a reset that panicked left the controller held")
@@ -36,7 +36,7 @@ func TestUpdatingHold(t *testing.T) {
 	})
 	t.Run("a fetch begun in a life a reset ended is ended at once", func(t *testing.T) {
 		u := newUpdating()
-		(&Sim{upd: u}).lose()
+		(&Sim{updates: u}).lose()
 		late, stop := stopped()
 		u.hold(0, stop)
 		if late.Err() == nil {

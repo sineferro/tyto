@@ -25,7 +25,7 @@ func (l *lanParameters) suiteLevels() *SuiteLevels {
 
 // takesLevels says whether the controller could have saved k: one that offers the same suites, in the same places.
 func (s *Sim) takesLevels(k *SuiteLevels) bool {
-	return k == nil || s.t != nil && s.users.ipmi && slices.Equal(k.Suites, s.params.suites) && validLevels(k.Levels)
+	return k == nil || s.table != nil && s.users.ipmi && slices.Equal(k.Suites, s.params.suites) && validLevels(k.Levels)
 }
 
 func validLevels(levels []byte) bool {

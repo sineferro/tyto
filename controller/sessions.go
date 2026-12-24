@@ -38,7 +38,7 @@ var writers = map[string]bool{administrator: true, "Operator": true}
 
 // writing says whether r is a write this controller takes: a PATCH it pins, or any write it judges, read or not.
 func (s *Sim) writing(r *Request) bool {
-	return s.pinWrites && r.Method == http.MethodPatch || s.w != nil && (writes[r.Method] || r.Unread)
+	return s.pinWrites && r.Method == http.MethodPatch || s.writeRules != nil && (writes[r.Method] || r.Unread)
 }
 
 // open are the paths a GET may read without credentials.
@@ -511,14 +511,14 @@ func (t *table) remove(s *session) {
 // EndSessions ends every session, as the process that held them has lost what it held lost times in all. A count it was
 // given before, or one below it, ends nothing, and a login its process read before the last loss opens no session.
 func (s *Sim) EndSessions(lost int) {
-	if s.t == nil {
+	if s.table == nil {
 		return
 	}
-	s.t.mu.Lock()
-	defer s.t.mu.Unlock()
-	if lost > s.t.lost {
-		s.t.lost = lost
-		s.t.clear()
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	if lost > s.table.lost {
+		s.table.lost = lost
+		s.table.clear()
 	}
 }
 
@@ -569,7 +569,7 @@ func InSessions(path, collection string) bool {
 
 // live is what the session table reads as at path, its collection or one of its sessions, as a GET answers it.
 func (s *Sim) live(path string) ([]byte, bool) {
-	t := s.t
+	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.expire(t.now())
@@ -588,9 +588,9 @@ func (s *Sim) live(path string) ([]byte, bool) {
 	return sessionBody(found, t.rules.Session, s.sessions), true
 }
 
-// listed is the head and body of the session collection's listing. It requires s.t.mu held.
+// listed is the head and body of the session collection's listing. It requires s.table.mu held.
 func (s *Sim) listed() ([]wire.Header, []byte) {
-	t := s.t
+	t := s.table
 	ids := make([]string, len(t.live))
 	for i, x := range t.live {
 		ids[i] = s.sessions + "/" + x.id
@@ -713,7 +713,7 @@ func wholeObject(body []byte) bool {
 // serveSessions answers a request that bears credentials and may reach the session table. It reports false when
 // the request is not the table's to answer.
 func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal) {
-	t := s.t
+	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if r.Method == http.MethodPost && s.collection(r.Path) {

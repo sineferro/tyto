@@ -134,7 +134,13 @@ func HostOff(pl *platform.Platform, s *importer.Store) bool {
 			if row.Source != hostPowerSource {
 				continue
 			}
-			if off = state[strings.TrimSuffix(path, "/")] == "Off"; !off {
+			// The capture keeps a path as the service linked it, so either side may close with a slash.
+			path = strings.TrimSuffix(path, "/")
+			held, ok := state[path]
+			if !ok {
+				held = state[path+"/"]
+			}
+			if off = held == "Off"; !off {
 				return false
 			}
 		}

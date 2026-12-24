@@ -147,7 +147,7 @@ func (m *media) action(path string, props []controller.Property) controller.Acte
 		case !slices.Contains(insertParams, p.Pointer):
 			return controller.Acted{Verdict: controller.Malformed}
 		case p.Pointer == "/Inserted" || p.Pointer == "/WriteProtected":
-			if kind(p.Value) != 'b' {
+			if controller.JSONKind(p.Value) != 'b' {
 				return controller.Acted{Verdict: controller.Malformed}
 			}
 		case !isString:

@@ -199,7 +199,7 @@ func TestRunningUnread(t *testing.T) {
 		WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{oneLog}}))
 	testkit.Must(t, err)
 	for _, want := range [][2]string{{"02:33:20+02:00", "00:33:20 GMT"}, {"03:33:20+02:00", "01:33:20 GMT"}} {
-		got, _ := s.unread(t.Context(), &Request{Method: http.MethodGet, Path: "/log", RawQuery: "$q=1"})
+		got, _ := s.unreadQuery(t.Context(), &Request{Method: http.MethodGet, Path: "/log", RawQuery: "$q=1"})
 		date, _ := header(got.Header, "Date")
 		if !strings.Contains(string(got.Body), want[0]) || !strings.HasSuffix(date, want[1]) {
 			t.Errorf("a query is answered %s at %s, want %v", got.Body, date, want)

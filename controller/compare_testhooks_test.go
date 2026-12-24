@@ -34,9 +34,9 @@ func TestUnknownUserStillCompares(t *testing.T) {
 	}
 	s := built("seed")
 	stored := sha256.Sum256([]byte(password))
-	unknown := s.t.unknown.d
+	unknown := s.table.unknown.d
 	if len(unknown) != sha256.Size || bytes.Equal(unknown, make([]byte, sha256.Size)) || bytes.Equal(unknown, stored[:]) ||
-		bytes.Equal(unknown, built("other-seed").t.unknown.d) {
+		bytes.Equal(unknown, built("other-seed").table.unknown.d) {
 		t.Fatalf("the unknown user's digest is %d bytes, zero, an account's or the same for another seed", len(unknown))
 	}
 	for name, c := range map[string]struct {
@@ -73,10 +73,10 @@ func TestTableTimeUnderLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reads, unlocked atomic.Int64
-	s.t.now = func() time.Time {
+	s.table.now = func() time.Time {
 		reads.Add(1)
-		if s.t.mu.TryLock() {
-			s.t.mu.Unlock()
+		if s.table.mu.TryLock() {
+			s.table.mu.Unlock()
 			unlocked.Add(1)
 		}
 		return clk.Now()

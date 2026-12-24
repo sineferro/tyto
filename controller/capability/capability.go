@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package capability is the behaviour a controller's data cannot say, as generic capabilities a controller set
-// switches on by name and parameterises: reset, boot-override, boot-order, mirrored-boot-order, staged-settings,
-// stored-settings, post-code, virtual-media, network-links, firmware-update, password-keeps-sessions, reset-keeps-sessions,
-// attestation, event-log, event-service, certificate-replace and machine-acts. A set of them is the controller's behaviour.
+// switches on by name and parameterises; platform.CapabilityNames lists them. A set of them is the controller's behaviour.
+//
+// Not every capability's behaviour is here. Firmware update, the event log, the event service, a replaced certificate's
+// presentation and the two session switches run in package controller, and this package only turns their parameters
+// into controller.Writes. A few run elsewhere and build nothing here.
 package capability
 
 import (
@@ -434,26 +436,8 @@ func text(snap machine.Instant, key machine.Key) string {
 }
 
 // kind is the JSON kind of a value: '"', '0', 'b', 'n', '[' or '{'.
-func kind(v []byte) byte {
-	switch c := v[0]; {
-	case c == 't' || c == 'f':
-		return 'b'
-	case c == '-' || c >= '0' && c <= '9':
-		return '0'
-	default:
-		return c
-	}
-}
-
 func quoted(s string) json.RawMessage {
 	b, _ := json.Marshal(s)
-	return b
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
 	return b
 }
 

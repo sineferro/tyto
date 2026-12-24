@@ -3,6 +3,7 @@
 package capability
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -55,7 +56,7 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 			return err
 		}
 	}
-	tokens, ok := redfish.Tokens(cmpOr(c.Attributes, "/Attributes"))
+	tokens, ok := redfish.Tokens(cmp.Or(c.Attributes, "/Attributes"))
 	res, captured := b.ctx.Source.Captured(live)
 	var settings struct {
 		Settings struct{ SettingsObject ref } `json:"@Redfish.Settings"`
@@ -70,7 +71,7 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 		object == "" && !below(b.ctx.System) && !below(live) {
 		return ErrConfig
 	}
-	at, err := redfish.Locate(res.Body, cmpOr(c.Attributes, "/Attributes"))
+	at, err := redfish.Locate(res.Body, cmp.Or(c.Attributes, "/Attributes"))
 	if err != nil {
 		return ErrConfig
 	}
@@ -91,8 +92,8 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 		}
 		st.attrs = append(st.attrs, name)
 		st.captured[name] = v
-		st.kinds[name] = kind(v)
-		st.integral[name] = kind(v) == '0' && !strings.ContainsAny(string(v), ".eE")
+		st.kinds[name] = controller.JSONKind(v)
+		st.integral[name] = controller.JSONKind(v) == '0' && !strings.ContainsAny(string(v), ".eE")
 	}
 	s.staged = st
 	s.parts = append(s.parts, st)
@@ -183,7 +184,7 @@ func (st *staged) canonical(name string, v json.RawMessage) string {
 	isString := v[0] == '"' && json.Unmarshal(v, &s) == nil
 	switch {
 	case st.integral[name]:
-		n, _ := strconv.ParseInt(cmpOr(s, string(v)), 10, 64)
+		n, _ := strconv.ParseInt(cmp.Or(s, string(v)), 10, 64)
 		return strconv.FormatInt(n, 10)
 	case st.kinds[name] == '0' && isString, st.kinds[name] == 'b' && isString:
 		return s
@@ -230,10 +231,11 @@ func (st *staged) check(p controller.Property) controller.Verdict {
 		ok = err == nil
 		if !st.integral[name] {
 			var n json.Number
-			ok = kind(v) == '0' || isString && json.Unmarshal([]byte(s), &n) == nil && s != "" && kind([]byte(s)) == '0'
+			ok = controller.JSONKind(v) == '0' ||
+				isString && json.Unmarshal([]byte(s), &n) == nil && s != "" && strings.IndexByte("-0123456789", s[0]) >= 0
 		}
 	case 'b':
-		ok = kind(v) == 'b' || isString && (s == "true" || s == "false")
+		ok = controller.JSONKind(v) == 'b' || isString && (s == "true" || s == "false")
 	}
 	if !ok {
 		return controller.TypeError
@@ -276,7 +278,7 @@ func (st *staged) shown(path string, snap machine.Instant) []controller.Property
 	for _, a := range st.attrs {
 		v := value(snap, machine.Staged(st.computer, a))
 		if v == "" && st.full {
-			v = cmpOr(value(snap, machine.Setting(st.computer, a)), string(st.captured[a]))
+			v = cmp.Or(value(snap, machine.Setting(st.computer, a)), string(st.captured[a]))
 		}
 		if v != "" {
 			if len(attrs) > 1 {

@@ -80,7 +80,7 @@ func (s *Sim) newSEL(c SEL) error {
 	g.reset()
 	if c.NTPAt != (Place{}) {
 		res, _ := s.src.Captured(c.NTPAt.Path)
-		if v := string(holds(res.Body, []Property{{Pointer: c.NTPAt.Pointer}})[0].value); v != "true" && v != "false" ||
+		if v := string(capturedFor(res.Body, []Property{{Pointer: c.NTPAt.Pointer}})[0].value); v != "true" && v != "false" ||
 			!s.unbound(c.NTPAt) {
 			return ErrNTPPlace
 		}
@@ -90,7 +90,7 @@ func (s *Sim) newSEL(c SEL) error {
 		return nil
 	}
 	res, _ := s.src.Captured(c.ClockAt.Path)
-	held := holds(res.Body, []Property{{Pointer: c.ClockAt.Pointer}})[0]
+	held := capturedFor(res.Body, []Property{{Pointer: c.ClockAt.Pointer}})[0]
 	if _, ok := instantOf(held.value); !ok || !s.unbound(c.ClockAt) ||
 		unitOf(res.Body, c.ClockAt.Pointer).Pointer != c.ClockAt.Pointer { // in an array, which a PATCH gives whole
 		return ErrClockPlace
@@ -315,26 +315,16 @@ func (i IPMITable) AddRecord(r sel.Record) (id uint16, err error) {
 }
 
 // DropRecord takes a record that the log does not keep: it passes the gates of AddRecord, and changes nothing.
-func (i IPMITable) DropRecord() error { return i.logTurn(func() error { return nil }) }
+func (i IPMITable) DropRecord() error { return i.writeIdle(false, func() error { return nil }) }
 
 // ClearLog clears the system event log as Redfish's ClearLog does.
 func (i IPMITable) ClearLog() error {
 	return i.logWrite(func(b *logbook) error { b.cleared(b.sel()); return nil })
 }
 
-// logTurn runs f in the turn of a write that an update's lock lets by.
-func (i IPMITable) logTurn(f func() error) error {
-	return i.write(func() error {
-		if _, refused := i.s.lockedOut(false, i.s.clk.Now()); refused {
-			return ipmi.ErrBusy
-		}
-		return f()
-	})
-}
-
-// logWrite is logTurn with the logs held, as they are now.
+// logWrite is a write that an update's lock lets by, with the logs held, as they are now.
 func (i IPMITable) logWrite(f func(b *logbook) error) error {
-	return i.logTurn(func() error {
+	return i.writeIdle(false, func() error {
 		b := i.s.book
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -349,7 +339,7 @@ func (i IPMITable) Clock() time.Time { return i.s.Clock() }
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
 // refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.
 func (i IPMITable) SetClock(t time.Time) error {
-	return i.logTurn(func() error {
+	return i.writeIdle(false, func() error {
 		if i.s.ntpOn(i.s.storeNow(), i.s.m.View()) {
 			return ipmi.ErrState
 		}
