@@ -82,11 +82,11 @@ type Table struct {
 	Quantities []Quantity
 }
 
-// maxScalars bounds the scalars of one body the table reads; maxTotal and maxTotalBytes bound, by count and by
+// maxScalars bounds the scalars of one body the table reads; totalBound and totalByteBound bound, by count and by
 // bytes, those it keeps of every body.
 const maxScalars = 1 << 16
 
-var maxTotal, maxTotalBytes = 1 << 20, 64 << 20
+const totalBound, totalByteBound = 1 << 20, 64 << 20
 
 // The readings the legacy Thermal and Power resources, and ThermalMetrics, give: each array member stands at its
 // index.

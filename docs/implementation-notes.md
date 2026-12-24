@@ -27,8 +27,9 @@ quick restarts, expand slots) stay on the wall clock on purpose: a node clock ma
 
 **Guarantee.** A test waits on an event, never on time. Where the code has no event to wait on, a hook supplies one,
 compiled in only under the `testhooks` build tag: an untagged `hook.go` holds the no-op the release links, and a tagged
-`hook_testhooks.go` forwards to [testing/hooks](../testing/hooks/doc.go). `release_test.go` fails if a hook symbol
-reaches the untagged binary.
+`hook_testhooks.go` holds the hook and the exported setter that other packages' tests call. A function or a
+bound that only the package's own tests replace is declared the same way: plain in `hook.go`, a variable in
+`hook_testhooks.go`. `release_test.go` fails if a hook symbol reaches the untagged binary.
 
 **Why.** A sleep is either too short on a loaded machine or wasted on an idle one; an event is exact. A hook in the
 release build would be a seam into timing and state that users run but no user needs.

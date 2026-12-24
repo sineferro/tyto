@@ -31,11 +31,7 @@ var (
 // a body keeps for them, the places rows bind in all, and the paths and pointers tried against their templates.
 const maxRows, maxRowText, maxHoles, maxBodyBytes = 1 << 15, 1 << 10, 8, 16 << 20
 
-var maxPlaces, maxTries = 1 << 16, 1 << 24
-
-// literalIndex tries a row of a literal path at that path alone, and one of a literal pointer at that pointer alone. A
-// test turns it off to hold the index to the try at every place.
-var literalIndex = true
+const placeBound, tryBound = 1 << 16, 1 << 24
 
 // segment is one segment of a template: literal text, a hole that binds the text between pre and post, or a
 // selector that binds the index of the array member whose string member prop equals value. A pointer's literal

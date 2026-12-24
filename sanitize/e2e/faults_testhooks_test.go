@@ -21,19 +21,19 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/sanitize"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // atPoint runs f at each sanitize step named event, with its path, for the rest of the test.
 func atPoint(t *testing.T, event string, f func(path string)) {
 	t.Helper()
-	hooks.OnSanitizeStep(func(step, path string) {
+	sanitize.OnStep(func(step, path string) {
 		if step == event {
 			f(path)
 		}
 	})
-	t.Cleanup(func() { hooks.OnSanitizeStep(nil) })
+	t.Cleanup(func() { sanitize.OnStep(nil) })
 }
 
 func hookedInputs(t *testing.T) {
@@ -134,8 +134,8 @@ const pinnedDoc = "/redfish/v1/Schemas/RvPinned.v1_0_0.json"
 // pin adds sums to the pinned public documents for the rest of the test.
 func pin(t *testing.T, sums ...string) {
 	t.Helper()
-	hooks.OnSanitizePinned(sums)
-	t.Cleanup(func() { hooks.OnSanitizePinned(nil) })
+	sanitize.OnPinned(sums)
+	t.Cleanup(func() { sanitize.OnPinned(nil) })
 }
 
 // pinnedShapes is a schema holding every shape the scan reports.
@@ -359,8 +359,8 @@ func combinedRun(t *testing.T) {
 // sameSecond makes every run of the test read one instant, as runs in one second do.
 func sameSecond(t *testing.T) {
 	t.Helper()
-	hooks.OnSanitizeClock(clock.NewDriven(time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)))
-	t.Cleanup(func() { hooks.OnSanitizeClock(nil) })
+	sanitize.OnClock(clock.NewDriven(time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)))
+	t.Cleanup(func() { sanitize.OnClock(nil) })
 }
 
 // hookedStaging holds what a run's staging leaves alone and leaves behind: another run's names in the same second,
@@ -407,7 +407,7 @@ func hookedStaging(t *testing.T) {
 				marked = marked || err == nil
 			})
 			r := runCommand(t, "--in", c.in, "--out", filepath.Join(base, c.out), "--key", key)
-			hooks.OnSanitizeStep(nil)
+			sanitize.OnStep(nil)
 			if r.code != 0 || !marked || !absent(t, filepath.Join(base, c.marker)) {
 				t.Errorf("%s: exit %d, marked while written %v, marker after %v; want 0, true, gone", c.what, r.code, marked,
 					!absent(t, filepath.Join(base, c.marker)))
@@ -492,8 +492,8 @@ func TestMarkedAgainOnFailure(t *testing.T) {
 			repo := aRoost(t)
 			dest := filepath.Join(repo, "captures", "sanitized", filepath.Base(in))
 			var staged string
-			t.Cleanup(func() { hooks.OnSanitizeStep(nil) })
-			hooks.OnSanitizeStep(func(step, path string) {
+			t.Cleanup(func() { sanitize.OnStep(nil) })
+			sanitize.OnStep(func(step, path string) {
 				if step == "staged" {
 					staged = path
 				}
@@ -530,7 +530,7 @@ func TestPromotedWithStagingLeft(t *testing.T) {
 			repo := aRoost(t)
 			dest := filepath.Join(repo, "captures", "sanitized", filepath.Base(in))
 			var staged string
-			hooks.OnSanitizeStep(func(step, path string) {
+			sanitize.OnStep(func(step, path string) {
 				if step == "staged" {
 					staged = path
 					testkit.Must(t, os.Chmod(filepath.Dir(path), 0o500))
@@ -543,7 +543,7 @@ func TestPromotedWithStagingLeft(t *testing.T) {
 				}
 			})
 			t.Cleanup(func() {
-				hooks.OnSanitizeStep(nil)
+				sanitize.OnStep(nil)
 				if staged != "" {
 					os.Chmod(filepath.Dir(staged), 0o700)
 				}
@@ -625,8 +625,8 @@ func reportStaged(t *testing.T, r ran, staged, dest string) {
 // withBudget sets the run's budget of decoded bytes for the rest of the test.
 func withBudget(t *testing.T, n int64) {
 	t.Helper()
-	hooks.OnSanitizeDecodeBudget(n)
-	t.Cleanup(func() { hooks.OnSanitizeDecodeBudget(0) })
+	sanitize.OnDecodeBudget(n)
+	t.Cleanup(func() { sanitize.OnDecodeBudget(0) })
 }
 
 // smallCap is the cap on a decoded body the budget cases run under, past the bytes the first pass holds.
@@ -635,8 +635,8 @@ const smallCap = 4 << 20
 // withBodyCap sets the most a body decodes to for the rest of the test.
 func withBodyCap(t *testing.T, n int64) {
 	t.Helper()
-	hooks.OnSanitizeBodyCap(n)
-	t.Cleanup(func() { hooks.OnSanitizeBodyCap(0) })
+	sanitize.OnBodyCap(n)
+	t.Cleanup(func() { sanitize.OnBodyCap(0) })
 }
 
 func decodeBudget(t *testing.T) {
@@ -652,13 +652,13 @@ func decodeBudget(t *testing.T) {
 				rs = append(rs, encodedReply(sys+"/big"+strconv.Itoa(i), "gzip", at))
 			}
 			in := handmade(t, rs)
-			hooks.ResetSanitizeWork()
+			sanitize.ResetWork()
 			var before, after runtime.MemStats
 			runtime.GC()
 			runtime.ReadMemStats(&before)
 			out, r := sanitized(t, in, testKey)
 			runtime.ReadMemStats(&after)
-			work := hooks.SanitizeWorkDone("decoded")
+			work := sanitize.WorkDone("decoded")
 			if grown, bound := after.TotalAlloc-before.TotalAlloc, 256<<20+256*(treeSize(t, in)+smallCap); grown > bound {
 				t.Errorf("%d bytes allocated, bound %d", grown, bound)
 			}
@@ -695,10 +695,10 @@ func decodeBudget(t *testing.T) {
 		for i := range 8 {
 			rs = append(rs, encodedReply(sys+"/bomb"+strconv.Itoa(i), "gzip", bomb))
 		}
-		hooks.ResetSanitizeWork()
+		sanitize.ResetWork()
 		out, r := sanitized(t, handmade(t, rs), testKey)
 		// The budget is spent once settling the input and once settling the output as verify does.
-		if work := hooks.SanitizeWorkDone("decoded"); work < 2*budget || work > 2*(budget+smallCap) {
+		if work := sanitize.WorkDone("decoded"); work < 2*budget || work > 2*(budget+smallCap) {
 			t.Errorf("%d bytes inflated for a budget of %d", work, budget)
 		}
 		if n := len(reportOf(t, out).Findings); r.code != 1 || n != 8 {
@@ -750,9 +750,9 @@ func codedPinned(t *testing.T) {
 			sum  string
 			want int
 		}{{sum(string(doc)), 0}, {sum(string(coded)), 1}} {
-			hooks.OnSanitizePinned([]string{c.sum})
+			sanitize.OnPinned([]string{c.sum})
 			out, r := sanitized(t, handmade(t, []reply{encodedReply(shapeSchema, "gzip", coded)}), testKey)
-			hooks.OnSanitizePinned(nil)
+			sanitize.OnPinned(nil)
 			if r.code != c.want {
 				t.Errorf("pinned by %s: exit %d, want %d (findings %+v)", c.sum[:8], r.code, c.want, reportOf(t, out).Findings)
 			}
@@ -770,10 +770,10 @@ func inflatedOnce(t *testing.T) {
 	t.Run("each coded body is inflated once a pass", func(t *testing.T) {
 		doc := []byte(`{"Note": "` + strings.Repeat("rv inflated once ", 4000) + `"}`)
 		in := handmade(t, []reply{encodedReply(sys, "gzip", gzipped(t, doc, ""))})
-		hooks.ResetSanitizeWork()
+		sanitize.ResetWork()
 		sanitized(t, in, testKey)
 		// The collector reads bodies twice, the writer once and the scan twice.
-		if work := hooks.SanitizeWorkDone("decoded"); work < int64(len(doc)) || work > 5*int64(len(doc)) {
+		if work := sanitize.WorkDone("decoded"); work < int64(len(doc)) || work > 5*int64(len(doc)) {
 			t.Errorf("%d bytes inflated for a body of %d", work, len(doc))
 		}
 	})

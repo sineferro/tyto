@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -31,8 +31,8 @@ func TestCommandEndOverPipes(t *testing.T) {
 			sc.Sessions.Delete = stubbmc.DeleteFail
 			sc.Rules = append(sc.Rules, delayed(jsonAnswer("GET", "/redfish/v1/odata", 1, "{}"), time.Second))
 		})
-		hooks.OnCaptureDial(b.dial)
-		t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+		capture.OnDial(b.dial)
+		t.Cleanup(func() { capture.OnDial(nil) })
 		out := filepath.Join(t.TempDir(), "out")
 		var stderr bytes.Buffer
 		stdin := devNull(t)
@@ -128,10 +128,10 @@ func TestCommandTrust(t *testing.T) {
 		withCredentials(t)
 		cert, ca := loopbackCertificate(t, wallValid)
 		b := serve(t, withCertificate(cert))
-		hooks.OnCaptureDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
+		capture.OnDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return b.dial(ctx, network, b.Addr())
 		})
-		t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+		t.Cleanup(func() { capture.OnDial(nil) })
 		_, port, err := net.SplitHostPort(b.Addr())
 		if err != nil {
 			t.Fatal(err)
@@ -193,14 +193,14 @@ func TestCommandTrust(t *testing.T) {
 			t.Fatal(err)
 		}
 		target := "https://" + net.JoinHostPort("127.0.0.1", port)
-		hooks.OnCaptureDial(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no route") })
-		t.Cleanup(func() { hooks.OnCaptureDial(nil) })
+		capture.OnDial(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no route") })
+		t.Cleanup(func() { capture.OnDial(nil) })
 		out := filepath.Join(t.TempDir(), "out")
 		if first := command(t, fileArgs(t, []string{"--target", target, "--label", "plat", "--out", out, "--no-probes"},
 			true)...); first.code != 3 {
 			t.Fatalf("the unreachable first run exited %d, want 3 (stderr %q)", first.code, first.stderr)
 		}
-		hooks.OnCaptureDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
+		capture.OnDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return b.dial(ctx, network, b.Addr())
 		})
 		for _, c := range []struct {

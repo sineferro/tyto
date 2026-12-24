@@ -9,7 +9,6 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -17,7 +16,7 @@ import (
 func rewrite(t *testing.T, method, target string, nth int) {
 	t.Helper()
 	seen := 0
-	hooks.OnCaptureSend(func(m, tg string) (string, string) {
+	capture.OnSend(func(m, tg string) (string, string) {
 		if m == method && tg == target {
 			if seen++; seen >= nth {
 				return "PATCH", tg
@@ -25,7 +24,7 @@ func rewrite(t *testing.T, method, target string, nth int) {
 		}
 		return m, tg
 	})
-	t.Cleanup(func() { hooks.OnCaptureSend(nil) })
+	t.Cleanup(func() { capture.OnSend(nil) })
 }
 
 func refused(t *testing.T, b *bmc, r *capture.Run) result {

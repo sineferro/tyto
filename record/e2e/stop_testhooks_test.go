@@ -13,7 +13,6 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/record"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -26,7 +25,7 @@ func init() {
 			return
 		}
 		var writes atomic.Int64
-		hooks.OnTraceWrite(func(file string, n int) (int, error) {
+		trace.OnWrite(func(file string, n int) (int, error) {
 			if file == trace.File && writes.Add(1) > 1 {
 				select {}
 			}
@@ -194,13 +193,13 @@ func TestStopWithWriteHeld(t *testing.T) {
 func TestAbortMidCut(t *testing.T) {
 	t.Run("a third signal while a cut request has yet to end counts it cut: exit 13", func(t *testing.T) {
 		entered, release := make(chan struct{}, 1), make(chan struct{})
-		hooks.OnRecordOverhead(func(int) {
+		record.OnOverhead(func(int) {
 			entered <- struct{}{}
 			<-release
 		})
 		t.Cleanup(func() {
 			close(release)
-			hooks.OnRecordOverhead(nil)
+			record.OnOverhead(nil)
 		})
 		cut, abort := make(chan struct{}), make(chan struct{})
 		r := setup(t, script())
@@ -222,14 +221,14 @@ func TestAbortMidCut(t *testing.T) {
 func TestReadAtStop(t *testing.T) {
 	t.Run("a request read as the stop lets its idle connection go is never sent", func(t *testing.T) {
 		entered, release := make(chan struct{}, 1), make(chan struct{})
-		hooks.OnRecordRead(func() {
+		record.OnRead(func() {
 			select {
 			case entered <- struct{}{}:
 			default:
 			}
 			<-release
 		})
-		t.Cleanup(func() { hooks.OnRecordRead(nil) })
+		t.Cleanup(func() { record.OnRead(nil) })
 		r := newRig(t, script(), nil)
 		c := r.sent(get("/redfish/v1/Systems", r.run.Addr()))
 		await(t, entered, "the request read")

@@ -20,7 +20,6 @@ import (
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -242,7 +241,7 @@ func fullAt(t *testing.T, r *capture.Run, seq int) (dir string, restore func()) 
 	dir = r.Out.Path
 	p := filepath.Join(dir, "requests.jsonl")
 	var size int64
-	hooks.OnCaptureKill(func(event string, at int) {
+	capture.OnKill(func(event string, at int) {
 		if event == "journal" && at == seq {
 			info, err := os.Stat(p)
 			if err != nil {
@@ -255,7 +254,7 @@ func fullAt(t *testing.T, r *capture.Run, seq int) (dir string, restore func()) 
 			}
 		}
 	})
-	t.Cleanup(func() { hooks.OnCaptureKill(nil) })
+	t.Cleanup(func() { capture.OnKill(nil) })
 	return dir, func() {
 		if err := os.Truncate(p, size); err != nil {
 			t.Fatal(err)

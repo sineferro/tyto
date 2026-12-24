@@ -82,9 +82,6 @@ file that puts it on an eMMC drive, after a blank boot flash of the board's flas
 a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
 and the report lists each by kind and place; the printed file still holds them.`
 
-// probeRun runs a probe, which a test replaces.
-var probeRun = probe.Run
-
 func fwCommand(environ []string) *cobra.Command {
 	cmd := tool{use: "fw", short: "Work with a controller's firmware image", long: fwLong, exits: fwExits}.command(environ)
 	cmd.AddCommand(tool{use: "probe", short: "Boot a firmware image and report what it wanted", long: fwProbeLong,

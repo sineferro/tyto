@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/internal/cli/command"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 // TestScaffoldInterrupted sends the process SIGINT while a scaffold reads its capture, so it must run alone: it is never
@@ -27,7 +27,7 @@ func TestScaffoldInterrupted(t *testing.T) {
 	signal.Notify(caught, os.Interrupt)
 	t.Cleanup(func() { signal.Stop(caught) })
 	dir := authortest.Roost(t, "plain", "cap")
-	hooks.OnScaffoldStep(func(ctx context.Context, step string) {
+	author.OnStep(func(ctx context.Context, step string) {
 		if step != "read" {
 			return
 		}
@@ -43,7 +43,7 @@ func TestScaffoldInterrupted(t *testing.T) {
 			t.Error("the scaffold's context did not end on SIGINT")
 		}
 	})
-	t.Cleanup(func() { hooks.OnScaffoldStep(nil) })
+	t.Cleanup(func() { author.OnStep(nil) })
 	var out, errs bytes.Buffer
 	args := []string{"roost", "scaffold", "--roost", dir, "--capture", "cap", "--platform", "scaf", "--machine", "mach"}
 	code := command.Run(t.Context(), args, nil, strings.NewReader(""), &out, &errs)

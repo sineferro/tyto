@@ -16,9 +16,6 @@ import (
 // maxDepth is the deepest a body may nest.
 const maxDepth = 56
 
-// decodeBody is object, which a test counts the calls of.
-var decodeBody = object
-
 // object is the JSON object of body as a Map that keeps its members in the order written, and whether it is one. It reads
 // the body as strict JSON, as every body is read, so a name given twice or text that is not UTF-8 is no object.
 func object(body []byte) (Map, bool) {

@@ -14,15 +14,15 @@ if [ $# -lt 1 ] || [ $# -gt 2 ]; then
 fi
 bin=$1 stamp=${2:-}
 
-symbols=$(go tool nm "$bin")
-if [ -z "$symbols" ]; then
-	echo "no symbols in $bin, so no check for test hooks"; exit 1
-fi
-if grep -q 'tyto/testing/' <<<"$symbols"; then
-	echo "test hooks found in $bin"; exit 1
-fi
-
 info=$(go version -m "$bin")
+setting() { awk -v k="$1=" '$1 == "build" && index($2, k) == 1 { print substr($2, length(k) + 1) }' <<<"$info"; }
+if [ -z "$(setting GOOS)" ]; then
+	echo "no build settings in $bin, so no check for test hooks"; exit 1
+fi
+# Every hook is behind a build tag, and a release is built with none.
+if [ -n "$(setting -tags)" ]; then
+	echo "$bin was built with the tags $(setting -tags), so it may hold test hooks"; exit 1
+fi
 linked=$(awk '$1 == "dep" || $1 == "=>" { print $1, $2 }' <<<"$info")
 if [ -z "$linked" ]; then
 	echo "no module lines in the build information of $bin"; exit 1
@@ -33,7 +33,6 @@ if [ -n "$off" ]; then
 	echo "modules off scripts/release-modules.txt in $bin:"; echo "$off"; exit 1
 fi
 
-setting() { awk -v k="$1=" '$1 == "build" && index($2, k) == 1 { print substr($2, length(k) + 1) }' <<<"$info"; }
 if [ -n "$stamp" ]; then
 	want=$stamp
 	if ! grep -aqF -- "$stamp" "$bin"; then

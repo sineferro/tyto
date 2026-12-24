@@ -49,7 +49,7 @@ func resolve(l Limits) (Limits, error) {
 	if min(l.Bytes, l.Held) < 0 || min(l.Records, l.Body, l.Headers, l.Header, l.AllHeaders, l.Entries) < 0 {
 		return l, ErrLimit
 	}
-	d := defaults
+	d := defaults()
 	l.Bytes = min(l.Bytes, maxBytes)
 	l.Bytes, l.Records, l.Body = cmp.Or(l.Bytes, d.Bytes), cmp.Or(l.Records, d.Records), cmp.Or(l.Body, d.Body)
 	l.Headers, l.Header = cmp.Or(l.Headers, d.Headers), cmp.Or(l.Header, d.Header)
@@ -326,9 +326,6 @@ func recordsWithin(lim Limits, recs []Record) error {
 	}
 	return nil
 }
-
-// toolBounds are the capture tool's bounds on a directory; a test lowers them.
-var toolBounds = capdir.CaptureBounds
 
 // dirBounds are the bounds a capture directory recording c is opened under: the capture tool's own, which sanitize
 // and confirm open it under, or lim's where lim is tighter, on each field.

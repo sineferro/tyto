@@ -340,11 +340,8 @@ func (b *builder) pair(last map[string]answer, aliases map[string]string) error 
 	return nil
 }
 
-// rootCaps are the importer's own caps on the service root's links, and the bytes of them it holds.
-var rootCaps = struct {
-	links int
-	bytes int64
-}{redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes}
+// The importer's own caps on the service root's links, and the bytes of them it holds.
+const linkCap, linkByteCap = redfish.DefaultMaxLinks, int64(redfish.DefaultMaxLinkBytes)
 
 // rootLinks are the targets the service root links, by whether it writes each with a trailing slash. The root's own
 // @odata.id is no link of it. A link to another service names no path here, so needs no test. The root is read under
@@ -361,7 +358,7 @@ func (b *builder) rootLinks(last map[string]answer) (slashed, unslashed map[stri
 	if err != nil {
 		return nil, nil, err
 	}
-	most, room := rootCaps.links, rootCaps.bytes
+	most, room := maxRootLinks, maxRootBytes
 	if b.dir != nil {
 		// The caps a capture records never raise the importer's own, which bound what it holds of the root.
 		recorded := b.dir.Capture.Limits

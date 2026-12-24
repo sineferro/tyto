@@ -713,8 +713,6 @@ github.com/sineferro/tyto/testing/fixtures TestTargetForms 2.200
 github.com/sineferro/tyto/testing/fixtures TestTracePlant 3.160
 github.com/sineferro/tyto/testing/fixtures TestTreeRecordsFailures 0.000
 github.com/sineferro/tyto/testing/gopin . 5.727
-github.com/sineferro/tyto/testing/hooks . 0.000
-github.com/sineferro/tyto/testing/hooks/stamp . 0.000
 github.com/sineferro/tyto/testing/local . 0.000
 github.com/sineferro/tyto/testing/machines . 4.799
 github.com/sineferro/tyto/testing/roostrun . 2.323

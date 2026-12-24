@@ -17,7 +17,6 @@ import (
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/record"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -37,7 +36,7 @@ func onHoldWrites(t *testing.T, prefix string) *holdWrites {
 	var armOnce, releaseOnce sync.Once
 	h.arm = func() { armOnce.Do(func() { close(h.armed) }) }
 	h.release = func() { releaseOnce.Do(func() { close(h.gate) }) }
-	hooks.OnTraceWrite(func(file string, n int) (int, error) {
+	trace.OnWrite(func(file string, n int) (int, error) {
 		select {
 		case <-h.armed:
 		default:
@@ -54,7 +53,7 @@ func onHoldWrites(t *testing.T, prefix string) *holdWrites {
 	})
 	t.Cleanup(func() {
 		h.release()
-		hooks.OnTraceWrite(nil)
+		trace.OnWrite(nil)
 	})
 	return h
 }

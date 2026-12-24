@@ -13,7 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/record"
 )
 
 func init() {
@@ -21,7 +21,7 @@ func init() {
 		r := newRig(t, script(), nil)
 		var once sync.Once
 		took, marked, headerOnly := false, false, false
-		hooks.OnRecordWrite(func(int) {
+		record.OnWrite(func(int) {
 			once.Do(func() {
 				took = true
 				_, err := os.Lstat(filepath.Join(r.out, marker.Name))
@@ -30,7 +30,7 @@ func init() {
 				headerOnly = err == nil && bytes.Count(data, []byte("\n")) == 1
 			})
 		})
-		t.Cleanup(func() { hooks.OnRecordWrite(nil) })
+		t.Cleanup(func() { record.OnWrite(nil) })
 		okExchange(t, r, get("/redfish/v1/", r.run.Addr()))
 		r.finish()
 		if !took || !marked || !headerOnly {

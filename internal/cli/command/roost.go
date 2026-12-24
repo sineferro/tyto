@@ -107,9 +107,6 @@ var compareFlags = []config.Flag{
 // checkFlags are tyto roost check's settings.
 var checkFlags = []config.Flag{serve.RevisionFlag}
 
-// checkRoost is the check roost check runs, which a test may replace.
-var checkRoost = serve.CheckRoost
-
 func roostCommand(environ []string) *cobra.Command {
 	cmd := tool{use: "roost", short: "Make, check or compare a roost", long: roostLong, exits: roostExits,
 		noArgs: true}.command(environ)

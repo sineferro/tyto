@@ -55,8 +55,8 @@ Run the lane a change touches; without its emulator or image, say it was not run
 
 ## The testhooks tag, both ways
 
-- Tests run with `-tags testhooks`. Hooks live in `testing/hooks` (`//go:build testhooks`); each package's release side
-  is a `hook.go` (`//go:build !testhooks`) whose functions do nothing.
+- Tests run with `-tags testhooks`. Each package holds its own hooks: `hook_testhooks.go` (`//go:build testhooks`) with
+  the setters tests call, beside `hook.go` (`//go:build !testhooks`), whose functions do nothing.
 - The untagged build is the release build. Run the untagged tests too, and vet and lint both tag sets
   (`make lint` does). A test that needs a hook goes in a file tagged `testhooks`; one named `*_release_test.go` holds
   what only the release build does.

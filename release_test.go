@@ -192,9 +192,9 @@ func TestReleaseReadsNoEnvironment(t *testing.T) {
 	}
 }
 
-// The release binary holds no test hook, and the build with the hooks does: the hook that forces a node's start to be
-// refused and the slot a test panics a node's units through are reachable from a test build alone.
-func TestReleaseHasNoNodeHook(t *testing.T) {
+// The release binary holds no test hook, and the build with the hooks does: what each package keeps a hook in, and the
+// variables a package's own tests replace, are reachable from a test build alone.
+func TestReleaseHasNoHook(t *testing.T) {
 	nm := func(bin string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "go", "tool", "nm", bin).Output()
@@ -208,14 +208,40 @@ func TestReleaseHasNoNodeHook(t *testing.T) {
 	if out, err := buildCmd(t.Context(), bin, "-tags", "testhooks").CombinedOutput(); err != nil {
 		t.Fatalf("go build -tags testhooks: %v\n%s", err, out)
 	}
+	if out, err := exec.CommandContext(t.Context(), "scripts/check-release-binary.sh", bin).CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "built with the tags testhooks") {
+		t.Errorf("the check of a binary to ship lets the hooks build pass: %v\n%s", err, out)
+	}
 	released, hooked := nm(releaseBin(t)), nm(bin)
-	for _, symbol := range []string{"github.com/sineferro/tyto/testing/hooks.NodeStart",
-		"github.com/sineferro/tyto/node.crashing"} {
-		if strings.Contains(released, symbol) {
-			t.Errorf("the release binary holds %s", symbol)
+	// A release build may hold a function of the same name, so only a data symbol is a variable that can be written.
+	variable := func(syms, name string) bool {
+		return regexp.MustCompile(`(?m) [BbDdRr] github\.com/sineferro/tyto/` + regexp.QuoteMeta(name) + `$`).MatchString(syms)
+	}
+	// One variable of each package that holds hooks: the hooks build holds every one, so that a name gone stale is seen.
+	for _, name := range []string{
+		"node.crashing", "capture.killing", "record.flushing", "sanitize.stepping", "internal/format/trace.granting",
+		"internal/version.overridden", "author.stepping", "ingest/generate.bound", "compare.passing", "view/https.heldHook",
+	} {
+		if variable(released, name) {
+			t.Errorf("the release binary holds the variable %s", name)
 		}
-		if !strings.Contains(hooked, symbol) {
-			t.Errorf("the hooks build lacks %s, so the probe sees nothing", symbol)
+		if !variable(hooked, name) {
+			t.Errorf("the hooks build lacks the variable %s, so the probe sees nothing", name)
 		}
+	}
+	for _, name := range []string{
+		"author.decodeBody", "author.maxRoostEntries", "ingest/generate.maxPlaces", "ingest/generate.maxTries",
+		"ingest/generate.maxTotal", "ingest/generate.maxTotalBytes", "ingest/generate.literalIndex",
+		"ingest/importer.defaults", "ingest/importer.maxRootLinks", "ingest/importer.maxRootBytes", "ingest/importer.toolBounds",
+		"ingest/replica.draw", "emulated/probe.open", "emulated/probe.stopRun", "emulated/probe.askOver",
+		"internal/cli/command.probeRun", "internal/cli/command.checkRoost", "roost.parse",
+	} {
+		if variable(released, name) {
+			t.Errorf("the release binary holds the variable %s", name)
+		}
+	}
+	// The constant is in neither build.
+	if !variable(hooked, "author.decodeBody") {
+		t.Error("the hooks build lacks the variable author.decodeBody, so the probe sees nothing")
 	}
 }

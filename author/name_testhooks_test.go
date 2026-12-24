@@ -6,14 +6,12 @@ package author
 
 import (
 	"testing"
-
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 // The search for a free name ends by the bound on signals in force, as the scaffold's count of them does.
 func TestSignalNameBound(t *testing.T) {
-	hooks.OnScaffoldSignals(3)
-	t.Cleanup(func() { hooks.OnScaffoldSignals(0) })
+	OnSignalBound(3)
+	t.Cleanup(func() { OnSignalBound(0) })
 	tried := 0
 	_, ok := signalName("/redfish/v1/Chassis/1#/A", func(string) bool { tried++; return true })
 	if ok || tried != 4 {

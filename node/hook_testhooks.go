@@ -15,15 +15,46 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 
-func started() error { return hooks.NodeStart() }
+// OnStart calls f as a node starts, before its model is built; the start is refused with the error it returns. nil
+// undoes it.
+func OnStart(f func() error) { starting.Store(&f) }
 
-func acceptedAt(local net.Addr) { hooks.NodeAccepted(local) }
+var starting atomic.Pointer[func() error]
 
-func writeClasses() map[controller.Place]controller.WriteRule { return hooks.NodeWriteClasses() }
+func started() error {
+	if f := starting.Load(); f != nil && *f != nil {
+		return (*f)()
+	}
+	return nil
+}
+
+// OnAccepted calls f each time a node's Redfish listener at local accepts a connection, before the node takes it: while
+// the surface is stuck it waits there, held. nil undoes it.
+func OnAccepted(f func(local net.Addr)) { accepting.Store(&f) }
+
+var accepting atomic.Pointer[func(net.Addr)]
+
+func acceptedAt(local net.Addr) {
+	if f := accepting.Load(); f != nil && *f != nil {
+		(*f)(local)
+	}
+}
+
+// OnWriteClasses sets where the BMC of a modelled node lands a write to each property its family classifies. nil
+// undoes it.
+func OnWriteClasses(c map[controller.Place]controller.WriteRule) { classed.Store(&c) }
+
+var classed atomic.Pointer[map[controller.Place]controller.WriteRule]
+
+func writeClasses() map[controller.Place]controller.WriteRule {
+	if c := classed.Load(); c != nil {
+		return *c
+	}
+	return nil
+}
 
 // crashing is what crashPoint calls: a test's hook on node index entering unit, which may block or panic there. A test
 // sets it with onCrashPoint, and nil undoes it.

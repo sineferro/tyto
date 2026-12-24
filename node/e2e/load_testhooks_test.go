@@ -30,9 +30,9 @@ import (
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -267,7 +267,7 @@ func TestLoadLadder(t *testing.T) {
 		answeredAtOnce(t, r, root, 200)
 		t.Run("a request still waiting out its delay as the surface goes silent is held there, unanswered", func(t *testing.T) {
 			r := bmcLadder(t, "{slow: {when: {requests: 1, within: 1h}, delay: 5s}, silent: {when: {connections: 2}}}")
-			held := heldOn(t, hooks.OnHTTPSHeld, r.n.RedfishAddr())
+			held := heldOn(t, https.OnHeld, r.n.RedfishAddr())
 			answeredAtOnce(t, r, root, 200)
 			answeredAtOnce(t, r, root, 200)
 			waiting := r.clk.Waiters()
@@ -405,7 +405,7 @@ func TestLoadStepsDown(t *testing.T) {
 			wantLoad(t, r, "bmc", "refusing", "past the second threshold")
 			refused(t, r, root, 503)
 			wantLoad(t, r, "bmc", "silent", "past the third threshold")
-			held := heldOn(t, hooks.OnHTTPSHeld, r.n.RedfishAddr())
+			held := heldOn(t, https.OnHeld, r.n.RedfishAddr())
 			hs := startedTLS(t, r.n)
 			received(t, held, "a connection to a silent surface was never held")
 			select {
@@ -445,7 +445,7 @@ func TestLoadStepsDown(t *testing.T) {
 				t.Skip("only Linux tells a client that left from one that waits")
 			}
 			r := bmcLadder(t, "{silent: {when: {connections: 1}}}")
-			held := heldOn(t, hooks.OnHTTPSHeld, r.n.RedfishAddr())
+			held := heldOn(t, https.OnHeld, r.n.RedfishAddr())
 			cs := dialled(t, r, 3)
 			awaitSurface(t, r.n, surf.Silent)
 			received(t, held, "no connection was held")
@@ -676,7 +676,7 @@ func TestLoadRelayed(t *testing.T) {
 			slowOwner := func(t *testing.T) (*replay, <-chan struct{}) {
 				t.Helper()
 				r := modelServed(t, cfg)
-				held := heldOn(t, hooks.OnHTTPSHeld, r.n.RedfishAddr())
+				held := heldOn(t, https.OnHeld, r.n.RedfishAddr())
 				answeredAtOnce(t, r, relayed, 200)
 				answeredAtOnce(t, r, relayed, 200)
 				wantLoad(t, r, "satellite", "slow", "two relayed requests")

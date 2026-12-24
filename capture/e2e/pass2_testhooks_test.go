@@ -23,7 +23,6 @@ import (
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -54,7 +53,7 @@ func bodyFileOf(t *testing.T, out, url string) string {
 func onSend(t *testing.T, f func(method, target string, before int)) {
 	var mu sync.Mutex
 	seen := map[[2]string]int{}
-	hooks.OnCaptureSend(func(method, target string) (string, string) {
+	capture.OnSend(func(method, target string) (string, string) {
 		mu.Lock()
 		n := seen[[2]string{method, target}]
 		seen[[2]string{method, target}]++
@@ -62,7 +61,7 @@ func onSend(t *testing.T, f func(method, target string, before int)) {
 		f(method, target, n)
 		return method, target
 	})
-	t.Cleanup(func() { hooks.OnCaptureSend(nil) })
+	t.Cleanup(func() { capture.OnSend(nil) })
 }
 
 // reachBytes is the bytes v holds, and those of everything it points to.
@@ -110,11 +109,11 @@ func TestSecondPassStops(t *testing.T) {
 	// writes counts the writes of volatile.json after create, each failed with fail when it is given.
 	writes := func(t *testing.T, fail error) *int {
 		n := new(int)
-		hooks.OnCaptureVolatile(func(capdir.Volatile) error {
+		capture.OnVolatile(func(capdir.Volatile) error {
 			*n++
 			return fail
 		})
-		t.Cleanup(func() { hooks.OnCaptureVolatile(nil) })
+		t.Cleanup(func() { capture.OnVolatile(nil) })
 		return n
 	}
 	once := func(t *testing.T, n *int) {
@@ -174,12 +173,12 @@ func TestSecondPassStops(t *testing.T) {
 			b := tree(t)
 			var lastBefore []stubbmc.Entry
 			n := 0
-			hooks.OnCaptureVolatile(func(capdir.Volatile) error {
+			capture.OnVolatile(func(capdir.Volatile) error {
 				n++
 				lastBefore = b.Log()
 				return errors.New("volatile fault")
 			})
-			t.Cleanup(func() { hooks.OnCaptureVolatile(nil) })
+			t.Cleanup(func() { capture.OnVolatile(nil) })
 			r := passing(t, b, capture.Pass2Default)
 			ended(t, driven(t, r, b), r.Out.Path, 10, "write-error")
 			once(t, &n)
@@ -250,7 +249,7 @@ func TestSecondPassStops(t *testing.T) {
 		// cutAfterCrawl runs the tree under --pass2 all, calling cut once S3's first answer is kept, the crawl's
 		// last, with S1's first body removed so that reading it first would stop the run otherwise.
 		cutAfterCrawl := func(t *testing.T, ctx context.Context, r *capture.Run, b *bmc, cut func()) result {
-			hooks.OnCaptureFirst(func(url string, _ any) {
+			capture.OnFirst(func(url string, _ any) {
 				if url == s3 {
 					if err := os.Remove(bodyFileOf(t, r.Out.Path, s1)); err != nil {
 						t.Error(err)
@@ -258,7 +257,7 @@ func TestSecondPassStops(t *testing.T) {
 					cut()
 				}
 			})
-			t.Cleanup(func() { hooks.OnCaptureFirst(nil) })
+			t.Cleanup(func() { capture.OnFirst(nil) })
 			r.Limits.Pass2Delay = 0 // so that a run the cut misses is not held past the failsafe
 			return finish(t, launch(ctx, r))
 		}
@@ -304,12 +303,12 @@ func TestSecondPassHolds(t *testing.T) {
 		keptFor := func(t *testing.T, etag, again string) map[string]any {
 			var mu sync.Mutex
 			kept := map[string]any{}
-			hooks.OnCaptureFirst(func(url string, v any) {
+			capture.OnFirst(func(url string, v any) {
 				mu.Lock()
 				defer mu.Unlock()
 				kept[url] = v
 			})
-			t.Cleanup(func() { hooks.OnCaptureFirst(nil) })
+			t.Cleanup(func() { capture.OnFirst(nil) })
 			tag := func(v string) wire.Header { return wire.Header{Name: "ETag", Value: v} }
 			ids := make([]string, many)
 			var rules []stubbmc.Rule

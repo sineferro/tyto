@@ -249,11 +249,6 @@ func emulationOf(r platform.Recipe) platform.Emulation {
 		Recipes: []platform.Recipe{r}}
 }
 
-var (
-	open    = emulated.Open
-	stopRun = (*emulated.Controller).Close
-)
-
 // sink takes the console as it is read: it parses it and keeps its first bytes.
 type sink struct {
 	mu    sync.Mutex

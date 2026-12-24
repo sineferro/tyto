@@ -21,7 +21,6 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -457,14 +456,14 @@ func TestResumeSessions(t *testing.T) {
 			b := serve(t, nil)
 			refusedResume(t, b, stoppedBy(t, b, "complete", nil), nil)
 			refusedResume(t, b, stoppedBy(t, serve(t, addRules(answer("POST", coll, 0, 401, nil, ""))), "auth", nil), nil)
-			hooks.OnCaptureSend(func(m, target string) (string, string) {
+			capture.OnSend(func(m, target string) (string, string) {
 				if target == "/redfish/v1/odata" {
 					return "PATCH", target
 				}
 				return m, target
 			})
 			policy := stoppedBy(t, b, "policy", nil)
-			hooks.OnCaptureSend(nil)
+			capture.OnSend(nil)
 			refusedResume(t, b, policy, nil)
 			// Refused at its first connection, a run leaves no capture; refused on a later one, it leaves one that ended.
 			swapped := serve(t, func(sc *stubbmc.Script) {

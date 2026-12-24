@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -36,13 +36,13 @@ func init() {
 		})})
 	probeHeaderTrips = append(probeHeaderTrips, trip{"If-None-Match on a crawl request trips the guard: stop policy",
 		func(t *testing.T) {
-			hooks.OnCaptureHeaders(func(method, target string, h []wire.Header) []wire.Header {
+			capture.OnHeaders(func(method, target string, h []wire.Header) []wire.Header {
 				if target == odataPath {
 					return append(h, wire.Header{Name: "If-None-Match", Value: firstETag})
 				}
 				return h
 			})
-			t.Cleanup(func() { hooks.OnCaptureHeaders(nil) })
+			t.Cleanup(func() { capture.OnHeaders(nil) })
 			b := smallTree(t)
 			r, _ := newRun(t, b)
 			r.Probes = true

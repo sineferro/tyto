@@ -173,9 +173,6 @@ func bodies(s recorded.Store) [][]byte {
 	return out
 }
 
-// draw draws pseudonyms; a test may stand in for it.
-var draw = identity.Pseudonyms
-
 // Draw is n views of s, view i serving the identity of node i of deployment in place of the capture's own: its identity
 // depends on the deployment and i alone, never on n. an error where they cannot be told apart.
 func Draw(s recorded.Store, deployment string, n int) ([]recorded.Store, error) {

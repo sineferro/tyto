@@ -241,7 +241,7 @@ func (p *proposer) roostUsed() int {
 
 // maxRoostEntries is the most entries of the roost's trees propose counts the bytes of: as many trees as a roost holds,
 // each with as many entries as a tree does.
-var maxRoostEntries = 256 * 4096
+const maxRoostEntries = 256 * 4096
 
 // over counts f in the one fragment of its class that judges what would take file, its tree or the roost's trees past
 // their bound, proposing none of it.

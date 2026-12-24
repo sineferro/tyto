@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/format/trace"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/record"
 )
 
 func TestDepartureLines(t *testing.T) {
@@ -56,13 +56,13 @@ func TestEarlyAnswer(t *testing.T) {
 		// As the answer's head is about to reach the client, the client sends the rest of the body and the next
 		// request, and the answer goes on once that is written.
 		heading, release := make(chan struct{}, 1), make(chan struct{})
-		hooks.OnRecordStamp(func(_ int, stamp string) {
+		record.OnStamp(func(_ int, stamp string) {
 			if stamp == "answer" {
 				heading <- struct{}{}
 				<-release
 			}
 		})
-		t.Cleanup(func() { hooks.OnRecordStamp(nil) })
+		t.Cleanup(func() { record.OnStamp(nil) })
 		r := hostileRig(t, h)
 		c := r.dial()
 		head := "POST /up HTTP/1.1\r\nHost: " + r.run.Addr() + "\r\nContent-Length: 100000\r\n\r\n"

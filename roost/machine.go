@@ -340,9 +340,6 @@ type flight struct {
 
 var errNotRead = errors.New("is not read: its parse failed")
 
-// parse is parseMachine, which a test replaces to hold a parse under way.
-var parse = parseMachine
-
 // fly parses the file of key for the readings waiting on f, and says how many there were once none can join.
 func (f *flight) fly(key string, data []byte) (m *Oracle, kept bool, waiting int, err error) {
 	defer func() {

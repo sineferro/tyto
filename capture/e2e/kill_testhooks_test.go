@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -36,7 +36,7 @@ func init() {
 	if at, ok := os.LookupEnv(childKill); ok {
 		event, n, _ := strings.Cut(at, " ")
 		line, _ := strconv.Atoi(n)
-		hooks.OnCaptureKill(func(e string, seq int) {
+		capture.OnKill(func(e string, seq int) {
 			if e == event && seq == line {
 				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 				select {}
@@ -44,7 +44,7 @@ func init() {
 		})
 	}
 	if _, ok := os.LookupEnv(childFrozen); ok {
-		hooks.OnCaptureClock(clock.NewDriven(epoch))
+		capture.OnClock(clock.NewDriven(epoch))
 	}
 }
 

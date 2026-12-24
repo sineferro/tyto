@@ -19,7 +19,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/record"
 	"github.com/sineferro/tyto/testing/stubbmc"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -27,7 +27,7 @@ import (
 // A child prints each line it flushes, so its parent can kill it knowing what is on disk.
 func init() {
 	childSetup = append(childSetup, func() {
-		hooks.OnRecordFlush(func(seq int) { fmt.Printf("flushed %d\n", seq) })
+		record.OnFlush(func(seq int) { fmt.Printf("flushed %d\n", seq) })
 	})
 }
 
@@ -39,8 +39,8 @@ type flushes struct {
 func onFlush(t *testing.T) *flushes {
 	t.Helper()
 	f := &flushes{ch: make(chan int, 1024)}
-	hooks.OnRecordFlush(func(seq int) { f.ch <- seq })
-	t.Cleanup(func() { hooks.OnRecordFlush(nil) })
+	record.OnFlush(func(seq int) { f.ch <- seq })
+	t.Cleanup(func() { record.OnFlush(nil) })
 	return f
 }
 

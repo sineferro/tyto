@@ -11,8 +11,9 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -21,8 +22,8 @@ import (
 func TestCheckRoostInternalError(t *testing.T) {
 	const canary = "zq9canary"
 	inject := func(err error) {
-		hooks.OnNodeStart(func() error { return err })
-		t.Cleanup(func() { hooks.OnNodeStart(nil) })
+		node.OnStart(func() error { return err })
+		t.Cleanup(func() { node.OnStart(nil) })
 	}
 	t.Run("an error that is no refusal", func(t *testing.T) {
 		inject(errors.New(canary))
@@ -43,8 +44,8 @@ func TestCheckRoostInternalError(t *testing.T) {
 // Rows over the bound on stated rows together are refused naming the bound, and no row.
 func TestCheckRoostRowsOver(t *testing.T) {
 	t.Run("T-ROOST-118", func(t *testing.T) {
-		hooks.OnStatedRows(64)
-		defer hooks.OnStatedRows(0)
+		generate.OnRowBound(64)
+		defer generate.OnRowBound(0)
 		const power = `  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}` + "\n"
 		rows := power
 		for i := range 64 {

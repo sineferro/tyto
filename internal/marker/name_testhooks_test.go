@@ -8,13 +8,13 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks/stamp"
+	"github.com/sineferro/tyto/internal/version"
 )
 
 func TestName(t *testing.T) {
-	defer stamp.OnVersion("")
+	defer version.OnStamp("")
 	for _, build := range []string{"ae54678-dirty"} {
-		stamp.OnVersion(build)
+		version.OnStamp(build)
 		for tool, name := range map[marker.Tool]string{
 			marker.Capture: "tyto capture", marker.Record: "tyto record",
 			marker.Fixtures: "tyto fixtures", marker.Sanitize: "tyto sanitize",

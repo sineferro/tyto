@@ -7,7 +7,7 @@ package e2e_test
 import (
 	"testing"
 
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/author"
 )
 
 // bindable lowers the signals a scaffold binds for the test to a few, and returns how many, so that a capture of a few
@@ -15,7 +15,7 @@ import (
 func bindable(t *testing.T) int {
 	t.Helper()
 	const n = 16
-	hooks.OnScaffoldSignals(n)
-	t.Cleanup(func() { hooks.OnScaffoldSignals(0) })
+	author.OnSignalBound(n)
+	t.Cleanup(func() { author.OnSignalBound(0) })
 	return n
 }

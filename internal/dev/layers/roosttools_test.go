@@ -21,7 +21,7 @@ var toolTrees = []string{"roost", "capture", "sanitize", "record", "platform"}
 
 // useList names one of a tree's two lists: what its code files import, or what its test files import. Test imports are
 // listed apart because a tree's tests stand and fall with its code, while test code never reaches a release. A code file that
-// only the hooks' tag compiles is a code file here, so testing/hooks stands in the code lists, though no release links it.
+// only the hooks' tag compiles is a code file here, though no release links it.
 type useList struct {
 	tree string
 	test bool
@@ -46,25 +46,25 @@ var toolUses = uses{
 		"internal/yamlread"),
 	{"capture", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
 		"internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish", "internal/transport",
-		"internal/version", "internal/wire", "testing/hooks"),
+		"internal/version", "internal/wire"),
 	{"capture", true}: pkgs("admission", "clock", "ingest/importer", "internal/atrest", "internal/cli/command",
 		"internal/config", "internal/credential", "internal/exit", "internal/format/capdir", "internal/logx",
-		"internal/marker", "internal/redfish", "internal/wire", "testing/admitted", "testing/hooks",
-		"testing/hooks/stamp", "testing/machines", "testing/stubbmc", "testing/testkit"),
+		"internal/marker", "internal/redfish", "internal/version", "internal/wire", "testing/admitted",
+		"testing/machines", "testing/stubbmc", "testing/testkit"),
 	{"sanitize", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
 		"internal/format/capdir", "internal/format/ipmi", "internal/format/trace", "internal/identity",
 		"internal/logx", "internal/marker", "internal/marker/unmark", "internal/redfish", "internal/rules",
-		"internal/scan", "internal/version", "internal/yamlread", "testing/hooks"),
+		"internal/scan", "internal/version", "internal/yamlread"),
 	{"sanitize", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/cli/command", "internal/config",
 		"internal/credential", "internal/exit", "internal/format/capdir", "internal/format/trace",
 		"internal/identity", "internal/marker", "internal/rules", "internal/scan", "internal/version",
-		"testing/fixtures", "testing/hooks", "testing/testkit"),
+		"testing/fixtures", "testing/testkit"),
 	{"record", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
 		"internal/format/trace", "internal/logx", "internal/marker", "internal/redfish", "internal/tlscert",
-		"internal/version", "internal/wire", "internal/yamlread", "testing/hooks"),
+		"internal/version", "internal/wire", "internal/yamlread"),
 	{"record", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/cli/command", "internal/config",
 		"internal/credential", "internal/exit", "internal/format/trace", "internal/logx", "internal/marker",
-		"internal/scan", "internal/version", "internal/wire", "testing/hooks", "testing/stubbmc", "testing/testkit"),
+		"internal/scan", "internal/version", "internal/wire", "testing/stubbmc", "testing/testkit"),
 	{"platform", false}: pkgs("internal/clone", "internal/format/capdir", "internal/ipmi", "internal/ipmi/records",
 		"internal/ipmi/sel", "internal/redfish", "internal/rules", "internal/yamlread"),
 	{"platform", true}: pkgs("internal/dev/tagdump", "internal/format/capdir", "internal/ipmi",
@@ -148,13 +148,13 @@ func under(listed uses) map[string]bool {
 	return out
 }
 
-// leaks lists each import by which a package under the trees would bring them one that no code list names. The hooks' own
-// imports are no release's, so test code is left out on either side.
+// leaks lists each import by which a package under the trees would bring them one that no code list names, the shared test
+// support under testing among them: what moves may not rest on it unseen.
 func leaks(all []edge, listed uses) []string {
 	names := under(listed)
 	var out []string
 	for _, e := range all {
-		if e.test || within(e.from, "testing") || within(e.to, "testing") {
+		if e.test {
 			continue
 		}
 		if names[e.from] && !names[e.to] && treeOf(e.to) == "" {
@@ -262,8 +262,15 @@ func TestToolTreesPlanted(t *testing.T) {
 			[]string{"internal/exit, which the trees stand on, imports machine/signal, which no code list names"}},
 		{"imports under the trees of a listed package, of a tree and by a test", map[string]string{"roost/a.go": "internal/exit",
 			"capture/a.go": "clock", "internal/exit/a.go": "clock", "internal/exit/b.go": "platform",
-			"internal/exit/a_test.go": "serve", "internal/exit/c.go": "testing/hooks", "testing/hooks/a.go": "node"},
+			"internal/exit/a_test.go": "serve"},
 			uses{{"roost", false}: pkgs("internal/exit"), {"capture", false}: pkgs("clock")}, nil, nil},
+		{"test support that a package under the trees brings them, and what it brings", map[string]string{
+			"roost/a.go": "internal/exit", "internal/exit/a.go": "testing/stamp", "testing/stamp/a.go": "node"},
+			uses{{"roost", false}: pkgs("internal/exit")}, nil,
+			[]string{"internal/exit, which the trees stand on, imports testing/stamp, which no code list names"}},
+		{"what listed test support brings them", map[string]string{"roost/a.go": "testing/stamp", "testing/stamp/a.go": "node"},
+			uses{{"roost", false}: pkgs("testing/stamp")}, nil,
+			[]string{"testing/stamp, which the trees stand on, imports node, which no code list names"}},
 		{"a new user of a tool-only package, in code and in a test",
 			map[string]string{"node/a.go": "internal/scan", "serve/a_test.go": "internal/scan"}, uses{},
 			map[string]map[string]bool{"internal/scan": pkgs()},

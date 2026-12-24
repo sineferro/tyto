@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/hooks/stamp"
+	"github.com/sineferro/tyto/internal/version"
 )
 
 func TestSummary(t *testing.T) {
-	defer stamp.OnVersion("")
+	defer version.OnStamp("")
 	gates := gatesFile(t, "GCX ./p: T-GCX-001..003\n")
 	for _, build := range []string{"v1.2.0-ae54678", "v1.3.0-1234567"} {
-		stamp.OnVersion(build)
+		version.OnStamp(build)
 		for name, c := range map[string]struct {
 			args  []string
 			input string

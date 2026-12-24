@@ -15,7 +15,6 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/hooks"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
@@ -36,8 +35,8 @@ func assembled(t testing.TB, c rig, from origin) (*admission.Resolved, error) {
 // withClasses lands the BMC's writes where classes say, in every node the test starts.
 func withClasses(t testing.TB, classes map[controller.Place]controller.WriteRule) {
 	t.Helper()
-	hooks.OnNodeWriteClasses(classes)
-	t.Cleanup(func() { hooks.OnNodeWriteClasses(nil) })
+	OnWriteClasses(classes)
+	t.Cleanup(func() { OnWriteClasses(nil) })
 }
 
 // stoppable serves cfg on clk until stop is called or the test ends.

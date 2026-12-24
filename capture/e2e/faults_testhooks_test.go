@@ -10,7 +10,6 @@ import (
 
 	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 func TestFaults(t *testing.T) {
@@ -25,7 +24,7 @@ func TestFaults(t *testing.T) {
 		arm         func()
 	}{
 		{"a panic in the crawl still logs out, and goes on", "crawl fault", func() {
-			hooks.OnCaptureSend(func(m, tg string) (string, string) {
+			capture.OnSend(func(m, tg string) (string, string) {
 				if tg == bb {
 					panic("crawl fault")
 				}
@@ -33,12 +32,12 @@ func TestFaults(t *testing.T) {
 			})
 		}},
 		{"a panic after the logout logs out no second time", "link fault", func() {
-			hooks.OnCaptureLink(func(capdir.Link) error { panic("link fault") })
+			capture.OnLink(func(capdir.Link) error { panic("link fault") })
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.arm()
-			t.Cleanup(func() { hooks.OnCaptureSend(nil); hooks.OnCaptureLink(nil) })
+			t.Cleanup(func() { capture.OnSend(nil); capture.OnLink(nil) })
 			b, r := tree(t)
 			func() {
 				defer func() {
@@ -61,13 +60,13 @@ func TestFaults(t *testing.T) {
 	t.Run("a panic in the logout's own line logs out no second time", func(t *testing.T) {
 		b, r := tree(t)
 		fired := false
-		hooks.OnCaptureKill(func(event string, _ int) {
+		capture.OnKill(func(event string, _ int) {
 			if log := b.Log(); event == "line" && !fired && log[len(log)-1].Method == "DELETE" {
 				fired = true
 				panic("logout fault")
 			}
 		})
-		t.Cleanup(func() { hooks.OnCaptureKill(nil) })
+		t.Cleanup(func() { capture.OnKill(nil) })
 		func() {
 			defer func() {
 				if p := recover(); p != "logout fault" {
@@ -85,13 +84,13 @@ func TestFaults(t *testing.T) {
 	})
 
 	t.Run("the links stop at the first that fails to write, leaving no gap", func(t *testing.T) {
-		hooks.OnCaptureLink(func(l capdir.Link) error {
+		capture.OnLink(func(l capdir.Link) error {
 			if l.Raw == a {
 				return errors.New("link fault")
 			}
 			return nil
 		})
-		t.Cleanup(func() { hooks.OnCaptureLink(nil) })
+		t.Cleanup(func() { capture.OnLink(nil) })
 		_, r := tree(t)
 		ended(t, complete(t, r), r.Out.Path, 10, "write-error")
 		linksAre(t, readOut(t, r.Out), linkFrom("/redfish/v1/", "/@odata.id", "/redfish/v1/", "fetched", ""))

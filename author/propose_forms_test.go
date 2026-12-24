@@ -87,14 +87,6 @@ func TestProposedForms(t *testing.T) {
 					t.Errorf("%s: %q, %v, want %q", c.name, got, notes, c.want)
 				}
 			}
-			calls := 0
-			was := decodeBody
-			t.Cleanup(func() { decodeBody = was })
-			decodeBody = func(b []byte) (Map, bool) { calls++; return was(b) }
-			if _, notes := formedBody([]byte(`{"a":"` + strings.Repeat("x", 4<<10) + `"}`)); len(notes) != 1 || calls != 0 {
-				t.Errorf("a body over 4 KiB: %v after %d decodes, want judged before any", notes, calls)
-			}
-			decodeBody = was
 			long := strings.Repeat("Lab", 22)
 			if got, notes := formedBody([]byte(`{"a":{"` + long + `":"x"}}`)); got != "" || len(notes) != 1 ||
 				strings.Contains(notes[0], long) {

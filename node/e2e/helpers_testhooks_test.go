@@ -13,7 +13,6 @@ import (
 
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/hooks"
 	surf "github.com/sineferro/tyto/view/life"
 
 	"github.com/sineferro/tyto/clock"
@@ -225,8 +224,8 @@ func supervisedConfig(t *testing.T, index int) rig {
 // withClasses lands the BMC's writes where classes say, in every node the test starts.
 func withClasses(t testing.TB, classes map[controller.Place]controller.WriteRule) {
 	t.Helper()
-	hooks.OnNodeWriteClasses(classes)
-	t.Cleanup(func() { hooks.OnNodeWriteClasses(nil) })
+	node.OnWriteClasses(classes)
+	t.Cleanup(func() { node.OnWriteClasses(nil) })
 }
 
 // operatedBatches is operated, returning the batches the act published.

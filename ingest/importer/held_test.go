@@ -19,7 +19,7 @@ func TestHeadersHeldOnce(t *testing.T) {
 		{Path: "/redfish/v1/Systems", Status: 200, Body: []byte("{}"), Headers: []answerer.Header{
 			{Name: "Allow", Value: "GET"}, {Name: "Content-Length", Value: "2"}}}}
 	var given [][]answerer.Header
-	b := builder{family: "marked", lim: defaults}
+	b := builder{family: "marked", lim: DefaultLimits()}
 	for i := range recs {
 		given = append(given, slices.Clone(recs[i].Headers))
 		b.answers = append(b.answers, answer{rec: &recs[i]})

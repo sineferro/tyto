@@ -12,7 +12,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/record"
 	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
@@ -22,8 +22,8 @@ type stamps struct{ ch chan string }
 func onStamp(t *testing.T) *stamps {
 	t.Helper()
 	s := &stamps{ch: make(chan string, 64)}
-	hooks.OnRecordStamp(func(_ int, stamp string) { s.ch <- stamp })
-	t.Cleanup(func() { hooks.OnRecordStamp(nil) })
+	record.OnStamp(func(_ int, stamp string) { s.ch <- stamp })
+	t.Cleanup(func() { record.OnStamp(nil) })
 	return s
 }
 

@@ -16,20 +16,20 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/record"
 )
 
 // failAccepts has the run's accepts fail with err, n times.
 func failAccepts(t *testing.T, n int64, err error) {
 	t.Helper()
 	var calls atomic.Int64
-	hooks.OnRecordAccept(func() error {
+	record.OnAccept(func() error {
 		if calls.Add(1) <= n {
 			return &net.OpError{Op: "accept", Net: "tcp", Err: err}
 		}
 		return nil
 	})
-	t.Cleanup(func() { hooks.OnRecordAccept(nil) })
+	t.Cleanup(func() { record.OnAccept(nil) })
 }
 
 // pacedAccepts has the run's first n accepts fail with err, and holds each of those and the next, which goes on to
@@ -38,7 +38,7 @@ func pacedAccepts(t *testing.T, n int64, err error) <-chan int64 {
 	t.Helper()
 	var calls atomic.Int64
 	taken, done := make(chan int64), make(chan struct{})
-	hooks.OnRecordAccept(func() error {
+	record.OnAccept(func() error {
 		c := calls.Add(1)
 		if c > n+1 {
 			return nil
@@ -54,7 +54,7 @@ func pacedAccepts(t *testing.T, n int64, err error) <-chan int64 {
 	})
 	t.Cleanup(func() {
 		close(done)
-		hooks.OnRecordAccept(nil)
+		record.OnAccept(nil)
 	})
 	return taken
 }
@@ -115,12 +115,12 @@ func TestTurnedAway(t *testing.T) {
 			r := newRig(t, script(), nil)
 			dialled := make(chan struct{})
 			var taken atomic.Int64
-			hooks.OnRecordTakeOn(func() {
+			record.OnTakeOn(func() {
 				if taken.Add(1) > 2 {
 					<-dialled
 				}
 			})
-			t.Cleanup(func() { hooks.OnRecordTakeOn(nil) })
+			t.Cleanup(func() { record.OnTakeOn(nil) })
 			for range 2 {
 				frameOne(t, bufio.NewReader(r.sent(keptGet("/redfish/v1/", r.run.Addr()))), "GET")
 			}

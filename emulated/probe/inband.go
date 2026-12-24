@@ -22,8 +22,6 @@ const patience = time.Minute
 // kcsChannels is how many KCS channels the emulated SoCs have; the emulator refuses those of one that has fewer.
 const kcsChannels = 4
 
-var askOver = (*emulated.Controller).AskOver
-
 var getDeviceID = emulated.Request{NetFn: 6, Cmd: 1}
 
 // Inband is what the firmware's in-band interfaces did with a request for the device id, asked once the service answered.

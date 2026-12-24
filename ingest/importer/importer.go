@@ -158,11 +158,13 @@ type Limits struct {
 }
 
 // Body is the capture tool's --max-body ceiling, so any body a run may keep imports, and no larger one.
-var defaults = Limits{Bytes: 4 << 30, Records: 1 << 20, Body: capdir.MaxBody, Headers: 1 << 10, Header: 64 << 10,
-	AllHeaders: 1 << 20, Entries: 1 << 21, Held: 1 << 30}
+func stated() Limits {
+	return Limits{Bytes: 4 << 30, Records: 1 << 20, Body: capdir.MaxBody, Headers: 1 << 10, Header: 64 << 10,
+		AllHeaders: 1 << 20, Entries: 1 << 21, Held: 1 << 30}
+}
 
 // DefaultLimits are the bounds of an import whose Limits leave a field zero.
-func DefaultLimits() Limits { return defaults }
+func DefaultLimits() Limits { return defaults() }
 
 // Options are an import's settings. Family names the family whose rules read the capture, and Families holds it; none
 // held, only tyto's baselines stand, and a family none holds reads nothing. Label is the operator's platform

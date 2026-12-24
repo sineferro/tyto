@@ -22,7 +22,7 @@ import (
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks"
+	"github.com/sineferro/tyto/sanitize"
 )
 
 func init() {
@@ -31,7 +31,7 @@ func init() {
 			in := small(t, nil, jsonAt(sys, classify("SerialNumber", "RVSER21799")), jsonAt(sys+"/Bios", `{"a": "b"}`))
 			for _, at := range []string{"read", "write", ""} {
 				bodies := 0
-				hooks.OnSanitizeStep(func(step, _ string) {
+				sanitize.OnStep(func(step, _ string) {
 					if step == "write" {
 						bodies++
 					}
@@ -42,7 +42,7 @@ func init() {
 				parent := t.TempDir()
 				out := filepath.Join(parent, "sanitized")
 				r := runSanitize(t, "--in", in, "--out", out, "--key", keyFile(t, testKey))
-				hooks.OnSanitizeStep(nil)
+				sanitize.OnStep(nil)
 				left, _ := os.ReadDir(parent)
 				switch {
 				case at != "" && (r.code != 5 || len(left) != 0 || strings.Contains(r.text(), "RVSER21799")):
@@ -77,14 +77,14 @@ func charged(t *testing.T, dir string) int64 {
 
 // totalOf makes every capture directory a run opens bounded to n bytes in all.
 func totalOf(n int64) {
-	hooks.OnSanitizeBounds(func(_, _ string, b *capdir.Bounds) { b.Bytes = n })
+	sanitize.OnBounds(func(_, _ string, b *capdir.Bounds) { b.Bytes = n })
 }
 
 // sweptTotal is the bytes charged of in or of what sanitize makes of it, whichever is more: the output is read back
 // under the same bound.
 func sweptTotal(t *testing.T, in string, extra ...string) int64 {
 	t.Helper()
-	hooks.OnSanitizeBounds(nil)
+	sanitize.OnBounds(nil)
 	out, _ := sanitized(t, in, testKey, extra...)
 	return max(charged(t, in), charged(t, out))
 }
@@ -102,7 +102,7 @@ func refusedFor(t *testing.T, in, line string) {
 // body is charged once, however often the run reads it. The output is read back under the same bound, so verify
 // reads whatever sanitize writes.
 func TestDirInputBytes(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeBounds(nil) })
+	t.Cleanup(func() { sanitize.OnBounds(nil) })
 	in := amplifier{links: 2000}.write(t)
 	total := charged(t, in)
 	if links := fileSize(t, in, "links.jsonl"); 2*links < total {
@@ -136,7 +136,7 @@ func TestDirInputBytes(t *testing.T) {
 
 // Each line that names a body pays for it, so lines naming one body over and over pass the total as copies of it would.
 func TestDirBodyNamedAgain(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeBounds(nil) })
+	t.Cleanup(func() { sanitize.OnBounds(nil) })
 	in := amplifier{}.write(t)
 	p := filepath.Join(in, "requests.jsonl")
 	data, err := os.ReadFile(p)
@@ -163,9 +163,9 @@ func TestDirBodyNamedAgain(t *testing.T) {
 
 // The operator's ceiling on the total reaches every directory a run opens.
 func TestDirMaxInput(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeBounds(nil) })
+	t.Cleanup(func() { sanitize.OnBounds(nil) })
 	var seen []int64
-	hooks.OnSanitizeBounds(func(_, _ string, b *capdir.Bounds) { seen = append(seen, b.Bytes) })
+	sanitize.OnBounds(func(_, _ string, b *capdir.Bounds) { seen = append(seen, b.Bytes) })
 	in := amplifier{}.write(t)
 	sanitized(t, in, testKey, "--max-input", fmt.Sprint(int64(5)<<30))
 	if len(seen) < 2 || slices.ContainsFunc(seen, func(n int64) bool { return n != 5<<30 }) {
@@ -183,8 +183,8 @@ func TestDirMaxInput(t *testing.T) {
 // The request headers of every line are bounded together and the response headers apart, not summed: here under a
 // bound of 20 a list, the body's line holding one response header.
 func TestDirListHeaders(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeBounds(nil) })
-	hooks.OnSanitizeBounds(func(_, _ string, b *capdir.Bounds) { b.ListHeaders = 20 })
+	t.Cleanup(func() { sanitize.OnBounds(nil) })
+	sanitize.OnBounds(func(_, _ string, b *capdir.Bounds) { b.ListHeaders = 20 })
 	t.Run("19 request and 20 response headers", func(t *testing.T) {
 		wantSanitized(t, amplifier{lines: 19, req: 1, resp: 1}.write(t))
 	})
@@ -198,8 +198,8 @@ func TestDirListHeaders(t *testing.T) {
 
 // What a capture directory's lines hold once decoded is bounded, here at 64 KiB: 40 small lines fit, 100 do not.
 func TestDirHeld(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeBounds(nil) })
-	hooks.OnSanitizeBounds(func(_, _ string, b *capdir.Bounds) { b.Held = 64 << 10 })
+	t.Cleanup(func() { sanitize.OnBounds(nil) })
+	sanitize.OnBounds(func(_, _ string, b *capdir.Bounds) { b.Held = 64 << 10 })
 	t.Run("40 lines", func(t *testing.T) {
 		wantSanitized(t, amplifier{lines: 40}.write(t))
 	})
@@ -211,7 +211,7 @@ func TestDirHeld(t *testing.T) {
 // A trace's output is held to twice what its input was read under, and a little room: an input at its bounds whose
 // pseudonyms more than triple it is refused, and taken when the bounds leave the output room.
 func TestTraceOutputBound(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeTraceBounds(nil) })
+	t.Cleanup(func() { sanitize.OnTraceBounds(nil) })
 	body := `{"HostName": "rvh1", "Description": "` + strings.Repeat("rvh1 ", 300000) + `"}`
 	dir := handTrace(t, handHost, []handLine{{line: trace.Line{RawPath: "/redfish/v1/Managers/1/NetworkProtocol",
 		Path: "/redfish/v1/Managers/1/NetworkProtocol", RespHeaderList: fields("Content-Type", "application/json")},
@@ -223,7 +223,7 @@ func TestTraceOutputBound(t *testing.T) {
 		want  int
 	}{{"the input at its bounds", total, 2}, {"room for the output", 4 * total, 0}} {
 		t.Run(c.name, func(t *testing.T) {
-			hooks.OnSanitizeTraceBounds(func(lines *int, tot, b *int64) { *tot, *b = c.total, max(one, 8*one) })
+			sanitize.OnTraceBounds(func(lines *int, tot, b *int64) { *tot, *b = c.total, max(one, 8*one) })
 			r, out := sanitizeHand(t, dir, testKey)
 			// A run with room exits 0 or 1, its findings aside.
 			if r.code != c.want && (c.want != 0 || r.code != 1) {
@@ -241,7 +241,7 @@ func TestTraceOutputBound(t *testing.T) {
 // A trace is bounded by its records after the header, by the bytes of the trace and its sidecars together, and
 // by the bytes of each sidecar: a trace at each bound is taken, one past it refused before anything is written.
 func TestTraceBounds(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeTraceBounds(nil) })
+	t.Cleanup(func() { sanitize.OnTraceBounds(nil) })
 	// An upstream whose pseudonym is as long as it, so the output is the input's size and the bounds are exactly the
 	// input's: the output is read back under them too.
 	l := func(p string) handLine {
@@ -276,7 +276,7 @@ func TestTraceBounds(t *testing.T) {
 		{"a byte over in one sidecar", records, total, body - 1, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			hooks.OnSanitizeTraceBounds(func(lines *int, tot, one *int64) { *lines, *tot, *one = c.lines, c.total, c.body })
+			sanitize.OnTraceBounds(func(lines *int, tot, one *int64) { *lines, *tot, *one = c.lines, c.total, c.body })
 			if r, _ := sanitizeHand(t, dir, testKey); r.code != c.want {
 				t.Errorf("exit %d (%q), want %d", r.code, r.stderr, c.want)
 			}
@@ -310,7 +310,7 @@ func traceBytes(t *testing.T, dir string) (total, body int64) {
 // A trace's ceilings are the operator's: --max-input bounds the trace and its sidecars together and --max-body one
 // sidecar, from their defaults up.
 func TestTraceCeilings(t *testing.T) {
-	t.Cleanup(func() { hooks.OnSanitizeTraceBounds(nil) })
+	t.Cleanup(func() { sanitize.OnTraceBounds(nil) })
 	for _, c := range []struct {
 		flags       []string
 		total, body int64
@@ -319,7 +319,7 @@ func TestTraceCeilings(t *testing.T) {
 		{[]string{"--max-input", "5368709120", "--max-body", "134217728"}, 5 << 30, 128 << 20},
 	} {
 		var total, body int64
-		hooks.OnSanitizeTraceBounds(func(_ *int, tot, one *int64) { total, body = *tot, *one })
+		sanitize.OnTraceBounds(func(_ *int, tot, one *int64) { total, body = *tot, *one })
 		if r, _ := sanitizeHand(t, plainTrace(t), testKey, c.flags...); r.code != 0 {
 			t.Errorf("%q: exit %d (%q)", c.flags, r.code, r.stderr)
 		}
@@ -334,7 +334,7 @@ func TestTraceCeilings(t *testing.T) {
 func bombRun(t *testing.T, ls []handLine) (ran, wantReport, int64, uint64) {
 	t.Helper()
 	dir := handTrace(t, handHost, ls, "", nil)
-	hooks.ResetSanitizeWork()
+	sanitize.ResetWork()
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
@@ -345,7 +345,7 @@ func bombRun(t *testing.T, ls []handLine) (ran, wantReport, int64, uint64) {
 			t.Errorf("answer %d changed", i+1)
 		}
 	}
-	return r, reportAt(t, out), hooks.SanitizeWorkDone("decoded"), after.TotalAlloc - before.TotalAlloc
+	return r, reportAt(t, out), sanitize.WorkDone("decoded"), after.TotalAlloc - before.TotalAlloc
 }
 
 // A gzip and a deflate bomb decode no further than a body's cap and the run's budget, hold no more than a bounded
@@ -424,7 +424,7 @@ func TestTraceChangedSidecar(t *testing.T) {
 		dir := handTrace(t, handHost, []handLine{get("/redfish/v1/x", 200, jsonType, `{"Name": "plain"}`)}, "", nil)
 		side := filepath.Join(dir, "bodies/1.resp")
 		loads := 0
-		hooks.OnSanitizeStep(func(step, path string) {
+		sanitize.OnStep(func(step, path string) {
 			if step != "trace sidecar" || path != "bodies/1.resp" {
 				return
 			}
@@ -441,7 +441,7 @@ func TestTraceChangedSidecar(t *testing.T) {
 		parent := t.TempDir()
 		r := runCommand(t, "--trace", dir, "--trace-out", filepath.Join(parent, "trace"), "--key", keyFile(t, testKey),
 			"--report", filepath.Join(parent, "report.json"))
-		hooks.OnSanitizeStep(nil)
+		sanitize.OnStep(nil)
 		changed := r.code == 2 && strings.Contains(r.stderr, "the trace changed while it was read")
 		if loads < 2 || changed != change {
 			t.Errorf("changed %v: exit %d (%q) after %d reads", change, r.code, r.stderr, loads)
@@ -556,8 +556,8 @@ func TestTraceStampLast(t *testing.T) {
 			dest := filepath.Join(repo, "captures", "sanitized", "capture")
 			var staged string
 			reached := false
-			t.Cleanup(func() { hooks.OnSanitizeStep(nil) })
-			hooks.OnSanitizeStep(func(step, path string) {
+			t.Cleanup(func() { sanitize.OnStep(nil) })
+			sanitize.OnStep(func(step, path string) {
 				switch step {
 				case "staged":
 					staged = path

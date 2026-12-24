@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/format/trace"
-	"github.com/sineferro/tyto/testing/hooks"
 )
 
 // failsafe bounds every wait on an event, so a writer that never delivers fails rather than hangs.
@@ -31,7 +30,7 @@ func onStall(t *testing.T, prefix string) *stall {
 	gate := make(chan struct{})
 	var once sync.Once
 	s := &stall{held: make(chan string, 1024), release: func() { once.Do(func() { close(gate) }) }}
-	hooks.OnTraceWrite(func(file string, n int) (int, error) {
+	trace.OnWrite(func(file string, n int) (int, error) {
 		if strings.HasPrefix(file, prefix) {
 			select {
 			case s.held <- file:
@@ -43,7 +42,7 @@ func onStall(t *testing.T, prefix string) *stall {
 	})
 	t.Cleanup(func() {
 		s.release()
-		hooks.OnTraceWrite(nil)
+		trace.OnWrite(nil)
 	})
 	return s
 }

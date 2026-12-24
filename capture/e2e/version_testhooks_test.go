@@ -11,20 +11,20 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/hooks/stamp"
+	"github.com/sineferro/tyto/internal/version"
 )
 
 // cleanBuild is the version every test here runs as, a child process's included, unless it says otherwise:
 // a resume needs one that names its code.
 const cleanBuild = "v1.2.0-ae54678"
 
-func init() { stamp.OnVersion(cleanBuild) }
+func init() { version.OnStamp(cleanBuild) }
 
 // buildAs makes the tests' build version v until t ends.
 func buildAs(t *testing.T, v string) {
 	t.Helper()
-	stamp.OnVersion(v)
-	t.Cleanup(func() { stamp.OnVersion(cleanBuild) })
+	version.OnStamp(v)
+	t.Cleanup(func() { version.OnStamp(cleanBuild) })
 }
 
 // toolsOf is the tool capture.json and the marker record for the capture at dir.

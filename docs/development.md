@@ -65,11 +65,11 @@ page explains what the pieces are.
 
 ## The testhooks tag and the release build
 
-Tests run with `-tags testhooks`, which compiles in the hooks of `testing/hooks`: seams that let a test wait on an event
-instead of on time. A package with a hook has an untagged `hook.go` whose functions do nothing, which is what the
-release binary links, and a tagged file that forwards to `testing/hooks`. Lint and vet cover both tag sets. A test that
-needs a hook lives in a file tagged `testhooks`; a test of what only the release build does, such as its fixed settings,
-lives in a file tagged `!testhooks`, and runs only in the pass without the tag.
+Tests run with `-tags testhooks`, which compiles in each package's hooks: seams that let a test wait on an event instead
+of on time. A package with a hook has an untagged `hook.go` whose functions do nothing, which is what the release binary
+links, and a tagged `hook_testhooks.go` that holds the hooks and the setters tests call. Lint and vet cover both tag sets. A test that needs a hook lives in a file tagged `testhooks`;
+a test of what only the release build does, such as its fixed settings, lives in a file tagged `!testhooks`, and runs
+only in the pass without the tag.
 
 ## The driven clock
 
