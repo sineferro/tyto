@@ -75,7 +75,7 @@ func TestStoreValueBound(t *testing.T) {
 	if d := s.Save(); len(d.Store) != 0 {
 		t.Errorf("after the refused value the store holds %+v", d.Store)
 	}
-	over := Durable{Store: []Kept{{Place: Place{Path: boundsPath, Pointer: "/Note"}, Value: text(maxValue + 1)}}}
+	over := Durable{Store: []StoredValue{{Place: Place{Path: boundsPath, Pointer: "/Note"}, Value: text(maxValue + 1)}}}
 	if err := s.Restore(over); !errors.Is(err, ErrDurable) {
 		t.Errorf("restore of a value over the bound = %v, want ErrDurable", err)
 	}

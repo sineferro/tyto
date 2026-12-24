@@ -535,10 +535,10 @@ type signedRequest struct {
 }
 
 // parseSigned reads the action's parameters, each optional: a refusal names the one out of its form, by its verdict.
-func parseSigned(props []controller.Property) (signedRequest, controller.Acted) {
+func parseSigned(props []controller.Property) (signedRequest, controller.ActionOutcome) {
 	var req signedRequest
-	refused := func(v controller.Verdict, name string) (signedRequest, controller.Acted) {
-		return signedRequest{}, controller.Acted{Verdict: v, Property: name}
+	refused := func(v controller.Verdict, name string) (signedRequest, controller.ActionOutcome) {
+		return signedRequest{}, controller.ActionOutcome{Verdict: v, Property: name}
 	}
 	for _, p := range props {
 		name := strings.TrimPrefix(p.Pointer, "/")
@@ -582,7 +582,7 @@ func parseSigned(props []controller.Property) (signedRequest, controller.Acted) 
 			return refused(controller.Malformed, "")
 		}
 	}
-	return req, controller.Acted{Verdict: controller.Passed}
+	return req, controller.ActionOutcome{Verdict: controller.Passed}
 }
 
 // small is v as an integer; false for any other JSON, null included.
@@ -596,11 +596,11 @@ func small(v json.RawMessage) (int, bool) {
 
 // action answers the signed-measurements action of a part, where the node runs the test CA: the measurements asked,
 // as the part reads them, signed by its device.
-func (a *attest) action(path string, props []controller.Property, snap machine.Instant) controller.Acted {
+func (a *attest) action(path string, props []controller.Property, snap machine.Instant) controller.ActionOutcome {
 	i := slices.IndexFunc(a.parts, func(m *measured) bool { return m.action != "" && m.action == path })
 	// A part with no certificate captured has none for a requester to check a signature by, so it signs nothing.
 	if i < 0 || a.at.CA == nil || a.parts[i].cert == "" {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	m := a.parts[i]
 	req, acted := parseSigned(props)
@@ -608,11 +608,11 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 		return acted
 	}
 	if req.slot != m.slot {
-		return controller.Acted{Verdict: controller.NotInList, Property: "SlotId"}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "SlotId"}
 	}
 	asked, ok := m.asked(req.indices)
 	if !ok {
-		return controller.Acted{Verdict: controller.NotInList, Property: "MeasurementIndices"}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "MeasurementIndices"}
 	}
 	r := a.read(m, snap)
 	d := a.device(m, r.serial)
@@ -636,7 +636,7 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 		out["Certificate"] = map[string]string{"@odata.id": m.cert}
 	}
 	body, _ := json.Marshal(out)
-	return controller.Acted{Verdict: controller.Passed, Body: body}
+	return controller.ActionOutcome{Verdict: controller.Passed, Body: body}
 }
 
 // asked is the positions in m.ms of the indices asked, every one where none are named or 255 alone is: false where

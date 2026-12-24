@@ -13,7 +13,8 @@ import (
 
 // Split stores are of the one system that IPMI has the boot flags of: any other's override is the machine's.
 func TestBootStoreOfOneSystem(t *testing.T) {
-	s := &Sim{chassis: chassis{Chassis: Chassis{Boot: BootStore{Split: true, Redfish: true}}}, options: bootOptions{system: "/a"}}
+	s := &Sim{ipmi: IPMI{
+		chassis: chassis{Chassis: Chassis{Boot: BootStore{Split: true, Redfish: true}}}, boot: bootOptions{system: "/a"}}}
 	for path, want := range map[string]bool{"/a": true, "/b": false} {
 		if got := s.asideOf(path, true); got != want {
 			t.Errorf("the store of IPMI at %s is held aside: %v, want %v", path, got, want)
@@ -48,7 +49,7 @@ func TestBootAsked(t *testing.T) {
 func TestBootCountArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
 		clk := ran{stepclock.New(time.Unix(0, 0)), make(chan struct{}, 1)}
-		s := &Sim{clk: clk, options: bootOptions{count: &BootCount{}}}
+		s := &Sim{clk: clk, ipmi: IPMI{boot: bootOptions{count: &BootCount{}}}}
 		s.crashed.Store(true) // so that the countdown's end only has to be seen
 		clk.Next(during)
 		s.wmu.Lock()

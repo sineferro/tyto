@@ -86,12 +86,12 @@ func (s *Sim) weighed(pl Place, p Property, c onCapture, setting bool) *profile.
 
 // clash is the length bound of set that leaves a minimum above a held maximum, which no password could meet, with
 // set's values over under's; "" where none does.
-func (s *Sim) clash(set []Kept, under func(Place) (json.RawMessage, bool)) string {
+func (s *Sim) clash(set []StoredValue, under func(Place) (json.RawMessage, bool)) string {
 	if s.table == nil {
 		return ""
 	}
 	at := func(pl Place) (json.RawMessage, bool) {
-		if i := slices.IndexFunc(set, func(k Kept) bool { return k.Place == pl }); i >= 0 {
+		if i := slices.IndexFunc(set, func(k StoredValue) bool { return k.Place == pl }); i >= 0 {
 			return set[i].Value, true
 		}
 		return under(pl)
@@ -100,7 +100,7 @@ func (s *Sim) clash(set []Kept, under func(Place) (json.RawMessage, bool)) strin
 		return ""
 	}
 	for _, name := range []string{"MinPasswordLength", "MaxPasswordLength"} {
-		if slices.ContainsFunc(set, func(k Kept) bool { return k.Place == Place{accountService, "/" + name} }) {
+		if slices.ContainsFunc(set, func(k StoredValue) bool { return k.Place == Place{accountService, "/" + name} }) {
 			return name
 		}
 	}
@@ -109,16 +109,16 @@ func (s *Sim) clash(set []Kept, under func(Place) (json.RawMessage, bool)) strin
 
 // storeNow is the configuration store as it stands, read under one hold, so that a write landing meanwhile is seen
 // whole or not at all.
-func (s *Sim) storeNow() []Kept {
+func (s *Sim) storeNow() []StoredValue {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	return slices.Clone(s.store)
 }
 
 // lookup is the value ks holds at a place, and whether it holds one.
-func lookup(ks []Kept) func(Place) (json.RawMessage, bool) {
+func lookup(ks []StoredValue) func(Place) (json.RawMessage, bool) {
 	return func(pl Place) (json.RawMessage, bool) {
-		i := slices.IndexFunc(ks, func(k Kept) bool { return k.Place == pl })
+		i := slices.IndexFunc(ks, func(k StoredValue) bool { return k.Place == pl })
 		if i < 0 {
 			return nil, false
 		}

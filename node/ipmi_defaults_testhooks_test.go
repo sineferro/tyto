@@ -125,7 +125,7 @@ func TestIPMINTPPlace(t *testing.T) {
 				machines.Replace(storedMachine, "{Name: Protocols, ", "{Name: Protocols, HostName: null, "))
 			_, started := cfg.New(t, clock.NewDriven(epoch))
 			for what, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-				var u *Unmodelled
+				var u *ModelError
 				if !errors.Is(err, controller.ErrNTPPlace) || !errors.As(err, &u) {
 					t.Errorf("%s: %v, want %v", what, err, controller.ErrNTPPlace)
 				}

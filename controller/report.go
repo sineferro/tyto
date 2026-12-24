@@ -222,18 +222,18 @@ func (r *Reports) take(e *entry, until time.Time) {
 }
 
 // Held is every entry as of its last refresh, in id order.
-func (r *Reports) Held() []Held {
+func (r *Reports) Held() []ReportValue {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
-	out := make([]Held, 0, len(r.entries))
+	out := make([]ReportValue, 0, len(r.entries))
 	for id, e := range r.entries {
-		out = append(out, Held{ID: id, Value: e.val, At: e.at, Shown: e.shown})
+		out = append(out, ReportValue{ID: id, Value: e.val, At: e.at, Shown: e.shown})
 	}
-	slices.SortFunc(out, func(a, b Held) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b ReportValue) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -272,7 +272,7 @@ func (r *Reports) stop(stop bool) error {
 
 // commit replaces every entry with hs, which prepare took. The entries then refresh from the next refresh due,
 // never from the history the restore replaced. It ends a boot's pause and a stop, and never a halt.
-func (r *Reports) commit(hs []Held) {
+func (r *Reports) commit(hs []ReportValue) {
 	if r == nil {
 		return
 	}
@@ -293,7 +293,7 @@ func (r *Reports) commit(hs []Held) {
 }
 
 // prepare says whether commit would take hs.
-func (r *Reports) prepare(hs []Held) error {
+func (r *Reports) prepare(hs []ReportValue) error {
 	if r == nil {
 		return nil
 	}
@@ -304,7 +304,7 @@ func (r *Reports) prepare(hs []Held) error {
 
 // check takes hs only when it names each entry once, each value one the machine could hold and each instant its capture
 // or one of its entry's refreshes since: one after now is history kept from a clock that was ahead.
-func (r *Reports) check(hs []Held) error {
+func (r *Reports) check(hs []ReportValue) error {
 	seen := map[string]bool{}
 	for _, h := range hs {
 		e, ok := r.entries[h.ID]

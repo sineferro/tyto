@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package controller
+package update
 
 import (
 	"errors"
@@ -48,25 +48,25 @@ const (
 var (
 	// ErrExpectation is an expectation that is not well formed: a digest that is not 64 lower-case hex digits, or one
 	// of no versions and no refusal, or of both, or of bounds past what an image sets.
-	ErrExpectation = errors.New("controller: an expectation not well formed")
+	ErrExpectation = errors.New("update: an expectation not well formed")
 	// ErrExpectFull is an expectation past the most a ledger holds.
-	ErrExpectFull = errors.New("controller: the expectations held are the most there may be")
+	ErrExpectFull = errors.New("update: the expectations held are the most there may be")
 	// ErrExpectRepeat is an expectation of a digest already stated.
-	ErrExpectRepeat = errors.New("controller: a digest already expected")
+	ErrExpectRepeat = errors.New("update: a digest already expected")
 	// ErrNoExpect is a clear of an expectation nobody holds.
-	ErrNoExpect = errors.New("controller: no such expectation")
+	ErrNoExpect = errors.New("update: no such expectation")
 	// ErrArming is an armed refusal that is not well formed: a form that is not a name, a name too long, or a count or a
 	// window that is negative.
-	ErrArming = errors.New("controller: an armed refusal not well formed")
+	ErrArming = errors.New("update: an armed refusal not well formed")
 	// ErrArmFull is an armed refusal past the most a ledger holds.
-	ErrArmFull = errors.New("controller: the refusals armed are the most there may be")
+	ErrArmFull = errors.New("update: the refusals armed are the most there may be")
 	// errNoArm is a clear of an armed refusal nobody holds.
-	errNoArm = errors.New("controller: no such armed refusal")
+	errNoArm = errors.New("update: no such armed refusal")
 	// errStalling is an armed stall that is not well formed: a phase not one of an update's, a name too long, or a count
 	// or a window that is negative.
-	errStalling = errors.New("controller: an armed stall not well formed")
+	errStalling = errors.New("update: an armed stall not well formed")
 	// errNoStall is a clear of an armed stall nobody holds.
-	errNoStall = errors.New("controller: no such armed stall")
+	errNoStall = errors.New("update: no such armed stall")
 )
 
 // stallPhases are the phases a stall may hold an update in.
@@ -154,25 +154,25 @@ type Run struct {
 	// fetch that failed) or of the machine gives none.
 	By string `json:"by,omitempty" enum:"act,image,steps"`
 	// Outcome is what an interrupted apply left, of the first firmware it left so.
-	Outcome *RunOutcome `json:"outcome,omitempty"`
-	Phase   string      `json:"phase" enum:"transfer,verify,apply,activate,done"`
-	State   string      `json:"state" enum:"running,completed,refused,abandoned,interrupted"`
+	Outcome *Outcome `json:"outcome,omitempty"`
+	Phase   string   `json:"phase" enum:"transfer,verify,apply,activate,done"`
+	State   string   `json:"state" enum:"running,completed,refused,abandoned,interrupted"`
 	// Stalled marks a run an armed stall holds in its phase.
 	Stalled bool       `json:"stalled,omitempty"`
 	Started time.Time  `json:"started"`
 	Ended   *time.Time `json:"ended,omitempty"`
 }
 
-// RunOutcome is what an interrupted apply left of a firmware of a component: Result is fallback (the other image
+// Outcome is what an interrupted apply left of a firmware of a component: Result is fallback (the other image
 // kept), recovery (the part answering as its recovery does) or dark.
-type RunOutcome struct {
+type Outcome struct {
 	Component string `json:"component"`
 	Firmware  string `json:"firmware"`
 	Result    string `json:"result" enum:"fallback,recovery,dark"`
 }
 
-// UpdateReport is what a ledger holds, for the operator to read.
-type UpdateReport struct {
+// Report is what a ledger holds, for the operator to read.
+type Report struct {
 	Expected []Expectation  `json:"expected"`
 	Armed    []ArmedRefusal `json:"armed" nullable:"false"`
 	Stalls   []ArmedStall   `json:"stalls" nullable:"false"`
@@ -181,9 +181,9 @@ type UpdateReport struct {
 	Dropped int `json:"dropped"`
 }
 
-// UpdateCounts are the runs status counts: those under way, and of every run the ledger has held, those refused, those
+// Counts are the runs status counts: those under way, and of every run the ledger has held, those refused, those
 // an apply was interrupted of, and those taken whose image set no version.
-type UpdateCounts struct {
+type Counts struct {
 	Running     int `json:"running,omitempty"`
 	Refused     int `json:"refused,omitempty"`
 	Interrupted int `json:"interrupted,omitempty"`
@@ -462,10 +462,10 @@ func (l *Ledger) running() int {
 }
 
 // Report is what the ledger holds, copied.
-func (l *Ledger) Report() UpdateReport {
+func (l *Ledger) Report() Report {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := UpdateReport{Expected: slices.Clone(l.expects), Armed: []ArmedRefusal{}, Stalls: []ArmedStall{},
+	out := Report{Expected: slices.Clone(l.expects), Armed: []ArmedRefusal{}, Stalls: []ArmedStall{},
 		Runs: slices.Clone(l.runs), Dropped: l.dropped}
 	for _, a := range l.stalls {
 		out.Stalls = append(out.Stalls, ArmedStall{ID: a.id, Phase: a.form, Controller: a.controller, Component: a.component,
@@ -485,8 +485,8 @@ func (l *Ledger) Report() UpdateReport {
 }
 
 // Counts are what status says of the runs held.
-func (l *Ledger) Counts() UpdateCounts {
+func (l *Ledger) Counts() Counts {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return UpdateCounts{Running: l.running(), Refused: l.refused, Interrupted: l.interrupted, Unmapped: l.unmapped}
+	return Counts{Running: l.running(), Refused: l.refused, Interrupted: l.interrupted, Unmapped: l.unmapped}
 }

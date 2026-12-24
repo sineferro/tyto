@@ -18,11 +18,12 @@ import (
 	"github.com/sineferro/tyto/internal/rfbody"
 )
 
-// ServeStream answers the plain HTTP requests that arrive on conn in turn as c does, until one cannot be framed, gets no
+// ServeStream answers the plain HTTP requests that arrive on conn in turn as do does, until one cannot be framed, gets no
 // answer or asks for the close, or the stream ends. It applies no fault and waits for the next request as long as the
 // caller lets it: it is for a stream of the node's own making, which the caller ends. A write that does not finish within
 // stall on clk closes conn, as the far end may be an emulator that stops while its writes are not taken.
-func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn, c Controller, stall time.Duration) {
+func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn,
+	do func(context.Context, *controller.Request) controller.Answer, stall time.Duration) {
 	br := bufio.NewReader(conn)
 	w := stalled{conn, clk, stall}
 	for ctx.Err() == nil {
@@ -39,7 +40,7 @@ func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn, c Controll
 		if req.Method == http.MethodPost {
 			r.Stream, r.Length = bytes.NewReader(body), int64(len(body))
 		}
-		a := c.Do(ctx, r)
+		a := do(ctx, r)
 		if !streamAnswer(w, req.Method, a) || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) {
 			return
 		}

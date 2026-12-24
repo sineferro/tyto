@@ -13,7 +13,7 @@ import (
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -76,9 +76,9 @@ func TestRecoveryLevel(t *testing.T) {
 		r := levelledIn(t, m.Roost, m.Machine.Platform, asked.through)
 		pushImage(t, r, imageGood)
 		r.clk.Advance(verifyTime)
-		runOf(t, r, controller.RunRunning, controller.PhaseApply)
+		runOf(t, r, update.RunRunning, update.PhaseApply)
 		adminWant(t, r.n, 204, "POST", by[0], by[1])
-		run := runOf(t, r, controller.RunInterrupted, controller.PhaseApply)
+		run := runOf(t, r, update.RunInterrupted, update.PhaseApply)
 		if run.Outcome == nil || run.Outcome.Result != "recovery" {
 			t.Fatalf("the run's outcome is %+v, want recovery", run.Outcome)
 		}

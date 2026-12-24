@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -14,11 +15,11 @@ import (
 // takes, and what its tags are drawn under. The accounts and the sessions are no part of it, since a stale surface judges
 // and shows those as they are.
 type Memory struct {
-	store    []Kept // with the identify state and the clock at their places
+	store    []StoredValue // with the identify state and the clock at their places
 	logs     []*grown
 	subs     []*subscription
 	captured [][]byte // the subscriptions captured that it still held
-	tasks    []task
+	tasks    []update.Task
 	moved    []machine.Key // the quantities held apart that had moved, sorted
 	tagKey   []byte
 	aside    AsideBoot
@@ -36,15 +37,17 @@ type Remembering interface {
 func (s *Sim) Memory() *Memory {
 	m := &Memory{moved: s.apart.held(), tagKey: s.tagKey()}
 	s.book.remember(m)
-	m.tasks = s.updates.held()
+	if s.updates != nil {
+		m.tasks = s.updates.Tasks()
+	}
 	now := s.clk.Now()
 	m.clock = s.clock.at(now)
 	m.at = m.clock.tell(now)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	// The identify state is settled here: the copy goes on being read past the end of one that was set for a time.
-	m.store = s.chassis.over(s.chassis.Identify.Path, slices.Clone(s.store), now)
-	m.aside = s.options.asideNow()
+	m.store = s.ipmi.chassis.over(s.ipmi.chassis.Identify.Path, slices.Clone(s.store), now)
+	m.aside = s.ipmi.boot.asideNow()
 	return m
 }
 

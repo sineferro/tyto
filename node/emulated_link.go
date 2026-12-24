@@ -38,7 +38,7 @@ func (n *Node) linkPeers(r *platform.Recipe, clk clock.Clock) []func(context.Con
 func (n *Node) serveLink(ctx context.Context, clk clock.Clock, id answerer.ID, port int, c net.Conn) {
 	e := n.emulatedOf(id)
 	if e == nil {
-		https.ServeStream(ctx, clk, c, linkPeer{n, id}, linkStall)
+		https.ServeStream(ctx, clk, c, linkPeer{n, id}.Do, linkStall)
 		return
 	}
 	forward.Pipe(ctx, clk, c, func(ctx context.Context) (net.Conn, error) {

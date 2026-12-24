@@ -51,7 +51,7 @@ func (f *famDouble) Check(path string, p controller.Property, _ machine.Instant)
 	return verdicts[string(p.Value)]
 }
 
-func (f *famDouble) Action(path string, props []controller.Property, _ machine.Instant) controller.Acted {
+func (f *famDouble) Action(path string, props []controller.Property, _ machine.Instant) controller.ActionOutcome {
 	f.mu.Lock()
 	f.acted = append(f.acted, path)
 	f.mu.Unlock()
@@ -63,15 +63,15 @@ func (f *famDouble) Action(path string, props []controller.Property, _ machine.I
 	}
 	switch image {
 	case "", "unhandled":
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	case "bad":
-		return controller.Acted{Verdict: controller.FormatError, Property: "Image"}
+		return controller.ActionOutcome{Verdict: controller.FormatError, Property: "Image"}
 	case "nothing":
-		return controller.Acted{Verdict: controller.Passed}
+		return controller.ActionOutcome{Verdict: controller.Passed}
 	}
 	q, _ := json.Marshal(image)
-	return controller.Acted{Verdict: controller.Passed, Act: machine.Media{Computer: "host", Slot: "VirtualMedia1",
-		Image: image}, Keep: []controller.Kept{{Place: controller.Place{Path: slotPath, Pointer: "/Image"}, Value: q}}}
+	return controller.ActionOutcome{Verdict: controller.Passed, Act: machine.Media{Computer: "host", Slot: "VirtualMedia1",
+		Image: image}, Keep: []controller.StoredValue{{Place: controller.Place{Path: slotPath, Pointer: "/Image"}, Value: q}}}
 }
 
 // hostPin pins the first system's host name.
@@ -187,7 +187,7 @@ func TestFamilyAction(t *testing.T) {
 				"Image")
 			w.wantRefusal("an insert the family does not carry out", w.write("POST", insertAt, insert("unhandled")),
 				f.forms.Unsupported)
-			w.wantUnmodelled("an insert the family does not carry out", controller.Unmodelled{Method: "POST",
+			w.wantUnmodelled("an insert the family does not carry out", controller.UnmodelledWrite{Method: "POST",
 				Path: insertAt, Count: 1})
 			w.wantDone("an insert passed with no act and nothing kept", w.write("POST", insertAt, insert("nothing")))
 			w.wantCommands("after every insert", machine.Media{Computer: "host", Slot: "VirtualMedia1",
@@ -231,10 +231,10 @@ func TestFamilyAction(t *testing.T) {
 			w := familyRig(t, f, &famDouble{})
 			w.wantRefusal("a PATCH of the image", w.write("PATCH", slotPath, `{"Image":"//share/c.iso"}`),
 				f.forms.NotWritable, "Image")
-			w.wantUnmodelled("a PATCH of the image", controller.Unmodelled{Method: "PATCH", Path: slotPath,
+			w.wantUnmodelled("a PATCH of the image", controller.UnmodelledWrite{Method: "PATCH", Path: slotPath,
 				Property: "Image", Count: 1})
 			w.wantStore("after the PATCH")
-			d := controller.Durable{Store: []controller.Kept{kept(slotPath, "/Image", `"//share/d.iso"`)}}
+			d := controller.Durable{Store: []controller.StoredValue{kept(slotPath, "/Image", `"//share/d.iso"`)}}
 			if err := w.sim.Restore(d); err != nil {
 				t.Errorf("%s: restoring a value an action keeps: %v", f.name, err)
 			}

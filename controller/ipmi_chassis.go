@@ -74,7 +74,7 @@ func (s *Sim) newChassis(c Chassis) (chassis, error) {
 		return chassis{}, err
 	}
 	out.stores = s.writeRules != nil && !slices.ContainsFunc([]string{c.Lit, c.Off}, func(v string) bool {
-		_, err := s.restorable([]Kept{{c.Identify, json.RawMessage(v)}})
+		_, err := s.restorable([]StoredValue{{c.Identify, json.RawMessage(v)}})
 		return err != nil
 	})
 	return out, nil
@@ -119,14 +119,14 @@ func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
 }
 
 // valueWith is valueAt with ks as what the controller holds for the resource.
-func (s *Sim) valueWith(pl Place, ks []Kept, snap machine.Instant) (json.RawMessage, bool) {
+func (s *Sim) valueWith(pl Place, ks []StoredValue, snap machine.Instant) (json.RawMessage, bool) {
 	c := capturedFor(s.unpinned(pl.Path, ks, snap), []Property{{Pointer: pl.Pointer}})[0]
 	return c.value, c.isValue
 }
 
 // unpinned is the body of the resource at path as the controller has it as of snap, with ks as what it holds for it: that of
 // Redfish but for the pins, which are of Redfish's view alone. It is nil where the capture holds no such resource.
-func (s *Sim) unpinned(path string, ks []Kept, snap machine.Instant) []byte {
+func (s *Sim) unpinned(path string, ks []StoredValue, snap machine.Instant) []byte {
 	res, ok := s.src.Captured(path)
 	if !ok || res.Status/100 != http.StatusOK/100 {
 		return nil
@@ -196,7 +196,7 @@ func (c *chassis) power(snap machine.Instant) string {
 func isOn(power string) bool { return power == machine.PowerOn || power == machine.PoweringOff }
 
 // over is ks, the store's values at path, with what Chassis Identify shows there at now and the store does not.
-func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
+func (c *chassis) over(path string, ks []StoredValue, now time.Time) []StoredValue {
 	timed := now.Before(c.until)
 	if c.Identify == (Place{}) || path != c.Identify.Path || !timed && !c.held {
 		return ks
@@ -205,13 +205,13 @@ func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
 	if timed || c.lit {
 		v = c.Lit
 	}
-	return with(ks, []Kept{{c.Identify, json.RawMessage(v)}})
+	return with(ks, []StoredValue{{c.Identify, json.RawMessage(v)}})
 }
 
 // with is ks with each of over in the place of what it holds there, ks itself left as it is.
-func with(ks, over []Kept) []Kept {
-	return append(slices.DeleteFunc(slices.Clone(ks), func(k Kept) bool {
-		return slices.ContainsFunc(over, func(o Kept) bool { return o.Place == k.Place })
+func with(ks, over []StoredValue) []StoredValue {
+	return append(slices.DeleteFunc(slices.Clone(ks), func(k StoredValue) bool {
+		return slices.ContainsFunc(over, func(o StoredValue) bool { return o.Place == k.Place })
 	}), over...)
 }
 
@@ -220,7 +220,7 @@ func (c *chassis) forget() { c.until, c.held, c.lit = time.Time{}, false, false 
 
 // identified is the identify state: what the place shows, whichever surface set it, or what was set where there is no place.
 func (s *Sim) identified(snap machine.Instant) ipmitable.IdentifyState {
-	ks, c := s.keptAt(s.chassis.Identify.Path, snap.Now())
+	ks, c := s.keptAt(s.ipmi.chassis.Identify.Path, snap.Now())
 	timed := snap.Now().Before(c.until)
 	lit := timed || c.lit
 	if c.Identify != (Place{}) {
@@ -249,7 +249,7 @@ var restorePolicies = map[string]ipmitable.RestorePolicy{"AlwaysOff": ipmitable.
 // Version is the version of the firmware the controller runs, empty where nothing tells it.
 func (i IPMITable) Version() string {
 	s, snap := i.s, i.s.m.View()
-	if v, ok := snap.Value(s.chassis.Version); ok && v.Validity == machine.Valid {
+	if v, ok := snap.Value(s.ipmi.chassis.Version); ok && v.Validity == machine.Valid {
 		return v.Text
 	}
 	if s.writeRules == nil || s.writeRules.Manager == "" {
@@ -263,7 +263,7 @@ func (i IPMITable) Chassis() ipmitable.ChassisState {
 	s, snap := i.s, i.s.m.View()
 	st := ipmitable.ChassisState{Identify: s.identified(snap)}
 	s.wmu.Lock()
-	c := s.chassis
+	c := s.ipmi.chassis
 	s.wmu.Unlock()
 	power := c.power(snap)
 	st.On = isOn(power)
@@ -288,7 +288,7 @@ func (i IPMITable) Reset() error {
 // too. ipmitable.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
 // that is stated to be.
 func (i IPMITable) Control(control ipmitable.ChassisControl) error {
-	return i.act(i.s.chassis.Acts[control], func(power string) error {
+	return i.act(i.s.ipmi.chassis.Acts[control], func(power string) error {
 		if power == machine.PowerOff && control == ipmitable.PowerCycle {
 			return ipmitable.ErrState
 		}
@@ -303,7 +303,7 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 		if s.writesLocked(false) {
 			return ipmitable.ErrBusy
 		}
-		c := &s.chassis
+		c := &s.ipmi.chassis
 		before := s.m.View()
 		power := c.power(before)
 		if err := judged(power); err != nil {
@@ -338,7 +338,7 @@ func (i IPMITable) Identify(on bool, lasts time.Duration) error {
 		if s.writesLocked(false) {
 			return ipmitable.ErrBusy
 		}
-		c, stays := &s.chassis, on && lasts == 0
+		c, stays := &s.ipmi.chassis, on && lasts == 0
 		s.wmu.Lock()
 		defer s.wmu.Unlock()
 		if c.stores {
@@ -346,7 +346,7 @@ func (i IPMITable) Identify(on bool, lasts time.Duration) error {
 			if stays {
 				v = c.Lit
 			}
-			s.put([]Kept{{c.Identify, json.RawMessage(v)}})
+			s.put([]StoredValue{{c.Identify, json.RawMessage(v)}})
 		}
 		c.forget()
 		c.held, c.lit = true, stays

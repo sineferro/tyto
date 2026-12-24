@@ -27,21 +27,21 @@ import (
 )
 
 const (
-	sys1        = "/redfish/v1/Systems/1"
-	sys2        = "/redfish/v1/Systems/2"
-	reset1      = sys1 + "/Actions/ComputerSystem.Reset"
-	reset2      = sys2 + "/Actions/ComputerSystem.Reset"
-	sys3        = "/redfish/v1/Systems/3"
-	reset3      = sys3 + "/Actions/ComputerSystem.Reset"
-	syslog      = "/redfish/v1/Managers/1/Oem/Vendor/Syslog"
-	biosLive    = sys1 + "/Bios"
-	biosPending = sys1 + "/Bios/Settings"
-	update      = "/redfish/v1/UpdateService"
-	inventory   = update + "/FirmwareInventory"
-	pushURI     = update + "/upload"
-	multiURI    = update + "/MultipartUpload"
-	simpleURI   = update + "/Actions/UpdateService.SimpleUpdate"
-	bootPause   = 30 * time.Second
+	sys1          = "/redfish/v1/Systems/1"
+	sys2          = "/redfish/v1/Systems/2"
+	reset1        = sys1 + "/Actions/ComputerSystem.Reset"
+	reset2        = sys2 + "/Actions/ComputerSystem.Reset"
+	sys3          = "/redfish/v1/Systems/3"
+	reset3        = sys3 + "/Actions/ComputerSystem.Reset"
+	syslog        = "/redfish/v1/Managers/1/Oem/Vendor/Syslog"
+	biosLive      = sys1 + "/Bios"
+	biosPending   = sys1 + "/Bios/Settings"
+	updateService = "/redfish/v1/UpdateService"
+	inventory     = updateService + "/FirmwareInventory"
+	pushURI       = updateService + "/upload"
+	multiURI      = updateService + "/MultipartUpload"
+	simpleURI     = updateService + "/Actions/UpdateService.SimpleUpdate"
+	bootPause     = 30 * time.Second
 )
 
 // Pointers into the system body.
@@ -99,7 +99,7 @@ func writeTree() captured {
 		`"@Redfish.Settings":{"SettingsObject":{"@odata.id":"`+biosPending+`"}}}`)
 	tree[biosPending] = allowing("GET, PATCH", `{"@odata.id":"`+biosPending+
 		`","Attributes":{"QuietBoot":"Enabled","BootMode":"UEFI","Banner":"x"}}`)
-	tree[update] = allowing("GET", `{"@odata.id":"`+update+`","HttpPushUri":"`+pushURI+`",`+
+	tree[updateService] = allowing("GET", `{"@odata.id":"`+updateService+`","HttpPushUri":"`+pushURI+`",`+
 		`"MultipartHttpPushUri":"`+multiURI+`","FirmwareInventory":{"@odata.id":"`+inventory+`"},`+
 		`"Actions":{"#UpdateService.SimpleUpdate":{"target":"`+simpleURI+`"}}}`)
 	tree[inventory] = allowing("GET", `{"@odata.id":"`+inventory+`","Members":[],"Members@odata.count":0}`)
@@ -282,8 +282,8 @@ func (acting) Check(string, controller.Property, machine.Instant) controller.Ver
 	return controller.Unjudged
 }
 
-func (acting) Action(string, []controller.Property, machine.Instant) controller.Acted {
-	return controller.Acted{}
+func (acting) Action(string, []controller.Property, machine.Instant) controller.ActionOutcome {
+	return controller.ActionOutcome{}
 }
 
 // writesWith are the write rig's writes, whose behaviour is b's acts alone, or none for a nil b.
@@ -521,7 +521,7 @@ func (w *wrig) wantCommands(what string, acts ...machine.Act) {
 }
 
 // wantUnmodelled fails unless the controller lists exactly want.
-func (w *wrig) wantUnmodelled(what string, want ...controller.Unmodelled) {
+func (w *wrig) wantUnmodelled(what string, want ...controller.UnmodelledWrite) {
 	w.t.Helper()
 	if got := w.sim.Unmodelled(); !slices.Equal(got, want) {
 		w.t.Errorf("%s: unmodelled writes %+v, want %+v", what, got, want)
@@ -529,18 +529,18 @@ func (w *wrig) wantUnmodelled(what string, want ...controller.Unmodelled) {
 }
 
 // wantStore fails unless the configuration store holds exactly want.
-func (w *wrig) wantStore(what string, want ...controller.Kept) {
+func (w *wrig) wantStore(what string, want ...controller.StoredValue) {
 	w.t.Helper()
 	got := w.sim.Save().Store
-	if !slices.EqualFunc(got, want, func(a, b controller.Kept) bool {
+	if !slices.EqualFunc(got, want, func(a, b controller.StoredValue) bool {
 		return a.Place == b.Place && string(a.Value) == string(b.Value)
 	}) {
 		w.t.Errorf("%s: the store holds %+v, want %+v", what, got, want)
 	}
 }
 
-func kept(path, pointer, value string) controller.Kept {
-	return controller.Kept{Place: controller.Place{Path: path, Pointer: pointer}, Value: json.RawMessage(value)}
+func kept(path, pointer, value string) controller.StoredValue {
+	return controller.StoredValue{Place: controller.Place{Path: path, Pointer: pointer}, Value: json.RawMessage(value)}
 }
 
 // forFamilies runs check once for each family, on a fresh write rig.

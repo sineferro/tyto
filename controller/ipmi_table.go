@@ -37,7 +37,7 @@ func (s *Sim) IPMITable(ctx context.Context, may func() error) IPMITable {
 
 // Users are the users, by their ids.
 func (i IPMITable) Users() ipmitable.UserTable {
-	t := i.s.users
+	t := i.s.ipmi.users
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := ipmitable.UserTable{Max: lastUser}
@@ -95,7 +95,7 @@ func (i IPMITable) turn(f func() error) error {
 // without a user has changes nothing, which is no error.
 func (i IPMITable) change(id uint8, nothing bool, f func(t *table, a *account) error) error {
 	return i.write(func() error {
-		t := i.s.users
+		t := i.s.ipmi.users
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a, err := t.user(id)
@@ -129,7 +129,7 @@ func (t *table) user(id uint8) (*account, error) {
 // user is shown to have, which is cut, is the one it has.
 func (i IPMITable) SetName(id uint8, name string) error {
 	return i.write(func() error {
-		s, t := i.s, i.s.users
+		s, t := i.s, i.s.ipmi.users
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a, err := t.user(id)
@@ -190,7 +190,7 @@ func sizeOf(wide bool) uint8 {
 // TestPassword says whether a user has a password, and has it in the size that it was set with, if that was over IPMI. It is
 // no login, so that the lockout is not concerned.
 func (i IPMITable) TestPassword(id uint8, password string, wide bool) error {
-	t := i.s.users
+	t := i.s.ipmi.users
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a, err := t.user(id)
@@ -246,14 +246,14 @@ func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error 
 
 // Channel is how the channel may be used.
 func (i IPMITable) Channel() (active, kept ipmitable.ChannelAccess) {
-	return i.s.channel.access(i.s.lives.Load())
+	return i.s.ipmi.channel.access(i.s.lives.Load())
 }
 
 // SetChannel changes how the channel may be used; change says whether it wrote the kept one, if only to what it was. Unlike an
 // account write, a lock that an update has on writes refuses it, with ipmitable.ErrBusy.
 func (i IPMITable) SetChannel(change func(active, kept *ipmitable.ChannelAccess) bool) error {
 	return i.writeIdle(false, func() error {
-		i.s.channel.change(i.s.lives.Load(), change)
+		i.s.ipmi.channel.change(i.s.lives.Load(), change)
 		return nil
 	})
 }

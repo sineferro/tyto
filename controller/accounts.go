@@ -535,12 +535,12 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 }
 
 // saved are every account as a snapshot keeps it, and the id the next create takes.
-func (t *table) saved() ([]Created, int) {
+func (t *table) saved() ([]SavedAccount, int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var out []Created
+	var out []SavedAccount
 	for _, a := range t.accounts {
-		c := Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
+		c := SavedAccount{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
 			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
 			LockedUntil: a.lockedTo, User: a.user, Key: a.password.key,
 			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size, Level: a.level, NoSOL: a.noSOL}
@@ -556,7 +556,7 @@ func (t *table) saved() ([]Created, int) {
 // for any account this controller could not have saved. A configured account cs leaves out is restored as configured. Each
 // lock and failure time moves by since, so that what was left of it carries on. A controller that does not model writes
 // holds no accounts to restore, and answers nil.
-func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Duration) ([]*account, int, error) {
+func (s *Sim) restorableAccounts(t *table, cs []SavedAccount, next int, since time.Duration) ([]*account, int, error) {
 	if t == nil || s.writeRules == nil {
 		if len(cs) > 0 || next != 0 {
 			return nil, 0, ErrDurable
@@ -625,7 +625,7 @@ func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Du
 
 // ranked says whether the account that c keeps, created in t, has what gives it its rights there: a role of this controller,
 // or in a table of IPMI's own a level.
-func (s *Sim) ranked(t *table, c Created) bool {
+func (s *Sim) ranked(t *table, c SavedAccount) bool {
 	if t == s.table {
 		return c.Level == 0 && s.knownRole(c.RoleID)
 	}
@@ -670,11 +670,11 @@ func (a *account) reset() {
 // factoryAccounts leaves only the configured accounts, as configured, in each table, and the IPMI channel and
 // serial over LAN as stated.
 func (s *Sim) factoryAccounts() {
-	s.channel.restore(nil)
-	s.serial.restore(nil)
+	s.ipmi.channel.restore(nil)
+	s.ipmi.serial.restore(nil)
 	s.table.factory()
 	if s.split() {
-		s.users.factory()
+		s.ipmi.users.factory()
 	}
 }
 

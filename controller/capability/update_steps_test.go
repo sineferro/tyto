@@ -12,13 +12,14 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
 // stepped is the update service of a controller that flashes a BIOS and a BMC image, over a tree of the bundles b1 to b3, each
 // stating both; z states b3's image and b1's BIOS. The steps take b1 to b2 and b2 to b3, and the node is at at.
-func stepped(t *testing.T, at string) *controller.Update {
+func stepped(t *testing.T, at string) *update.Config {
 	t.Helper()
 	hw := &platform.Hardware{
 		Components: map[string]platform.Component{"bios": {Kind: "bios", Firmware: []string{"fw"}},
@@ -28,7 +29,7 @@ func stepped(t *testing.T, at string) *controller.Update {
 	both := func(image, bios string) platform.Bundle {
 		return platform.Bundle{Components: map[string]string{"bmc.image": image, "bios.fw": bios}}
 	}
-	ctx := capability.Context{Hardware: hw, Ledger: controller.NewLedger(), Bundle: at,
+	ctx := capability.Context{Hardware: hw, Ledger: update.NewLedger(), Bundle: at,
 		Bundles: map[string]platform.Bundle{"b1": both("1", "a"), "b2": both("2", "b"), "b3": both("3", "c"),
 			"z": both("3", "a")},
 		Steps: &platform.Steps{Refusal: "blocked",
@@ -111,7 +112,7 @@ func TestFirmwareUpdateSteps(t *testing.T) {
 		}
 	})
 	t.Run("a context with no steps gives an update nothing judges", func(t *testing.T) {
-		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
 		s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{}})
 		if err != nil {
 			t.Fatal(err)

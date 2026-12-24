@@ -14,8 +14,8 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
 )
 
 const (
@@ -353,7 +353,7 @@ func TestClockMeasuresNothing(t *testing.T) {
 				t.Errorf("a read in the session of before = %d", got)
 			}
 			l.time(s)
-			var log []operator.Request
+			var log []controller.LogEntry
 			testkit.Must(t, json.Unmarshal([]byte(nodetest.AdminRead(t, r.n, "/admin/v1/requests")), &log))
 			if n := len(log); n == 0 || !log[n-1].At.Equal(epoch) {
 				t.Errorf("the requests are %+v, want the last at %v", log, epoch)

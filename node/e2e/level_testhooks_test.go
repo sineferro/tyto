@@ -19,7 +19,6 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/operator"
 )
 
 func TestLevelAfterInterruptedFlash(t *testing.T) {
@@ -182,7 +181,7 @@ func TestLevelBarrier(t *testing.T) {
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Fatalf("the act = %d, want 204", got)
 			}
-			if !slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool {
+			if !slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool {
 				return q.Path == levelsImage && q.Status == 503
 			}) {
 				t.Errorf("the request log at the new level %+v lacks the faulted read", requestLog(t, r.n))
@@ -203,7 +202,7 @@ func TestLevelBarrier(t *testing.T) {
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Fatalf("the act = %d, want 204", got)
 			}
-			if !slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool {
+			if !slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool {
 				return q.Path == levelsImage && q.Fault == "reset"
 			}) {
 				t.Errorf("the request log at the new level %+v lacks the request the fault broke", requestLog(t, r.n))
@@ -229,13 +228,13 @@ func TestLevelBarrier(t *testing.T) {
 				if slices.ContainsFunc(old.Log(), func(e controller.LogEntry) bool { return e.Path == levelsImage }) {
 					t.Errorf("the request log at the old level %+v holds the request refused", old.Log())
 				}
-				if slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool { return q.Path == levelsImage }) {
+				if slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool { return q.Path == levelsImage }) {
 					t.Errorf("the request log at the new level %+v holds the request refused", requestLog(t, r.n))
 				}
 				if got := r.fetch(t, "GET", levelsImage).Status; got != 503 {
 					t.Errorf("the faulted read at the new level = %d, want the fault's 503", got)
 				}
-				if !slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool {
+				if !slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool {
 					return q.Path == levelsImage && q.Status == 503 && q.Fault == "status"
 				}) {
 					t.Errorf("the request log at the new level %+v lacks the faulted read it answered", requestLog(t, r.n))

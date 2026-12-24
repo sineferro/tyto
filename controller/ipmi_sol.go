@@ -23,13 +23,13 @@ type serial struct {
 // SOL is how serial over LAN is served, zero where it is not.
 func (i IPMITable) SOL() ipmitable.SOLSettings {
 	s := i.s
-	if s.serial == nil {
+	if s.ipmi.serial == nil {
 		return ipmitable.SOLSettings{}
 	}
-	life, resets := s.lives.Load(), s.chassis.resets(s.m.View())
-	s.serial.mu.Lock()
-	defer s.serial.mu.Unlock()
-	return s.serial.at(life, resets)
+	life, resets := s.lives.Load(), s.ipmi.chassis.resets(s.m.View())
+	s.ipmi.serial.mu.Lock()
+	defer s.ipmi.serial.mu.Unlock()
+	return s.ipmi.serial.at(life, resets)
 }
 
 // at is what is in force in a life of the controller and after so many resets of the computer. It requires c.mu held.
@@ -44,13 +44,13 @@ func (c *serial) at(life uint64, resets string) ipmitable.SOLSettings {
 func (i IPMITable) SetSOL(change func(*ipmitable.SOLSettings) error) error {
 	return i.write(func() error {
 		s := i.s
-		if s.serial == nil {
+		if s.ipmi.serial == nil {
 			return ipmitable.ErrState
 		}
 		if s.writesLocked(false) {
 			return ipmitable.ErrBusy
 		}
-		c, life, resets := s.serial, s.lives.Load(), s.chassis.resets(s.m.View())
+		c, life, resets := s.ipmi.serial, s.lives.Load(), s.ipmi.chassis.resets(s.m.View())
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		before := c.at(life, resets)

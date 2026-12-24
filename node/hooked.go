@@ -34,14 +34,8 @@ type hooked struct {
 	clk   clock.Clock
 }
 
-// The listener finds these by type assertion, so a renamed method would turn its part off without a word.
-var (
-	_ https.Faultable = hooked{}
-	_ https.Streamer  = hooked{}
-	_ https.Delayer   = hooked{}
-	_ https.Certified = hooked{}
-	_ https.Shared    = (*door)(nil)
-)
+// The listener finds this by type assertion, so a renamed method would turn it off without a word.
+var _ https.Shared = (*door)(nil)
 
 // stale is the copy the surface answers from while it is stale, and nil while it is not.
 func (h hooked) stale() *controller.Frozen {

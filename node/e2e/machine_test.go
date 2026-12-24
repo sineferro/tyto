@@ -233,7 +233,8 @@ func TestModelUnmodelled(t *testing.T) {
 				t.Fatalf("an unmodelled PATCH = %d, want refused", got.Status)
 			}
 			rows, over := unmodelledOf(t, r.n)
-			if !reflect.DeepEqual(rows, []controller.Unmodelled{{Method: "PATCH", Path: sys, Property: "AssetTag", Count: 1}}) ||
+			if !reflect.DeepEqual(rows,
+				[]controller.UnmodelledWrite{{Method: "PATCH", Path: sys, Property: "AssetTag", Count: 1}}) ||
 				over != 0 {
 				t.Errorf("status lists %+v and %d, want the one write", rows, over)
 			}

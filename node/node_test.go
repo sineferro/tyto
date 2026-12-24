@@ -210,8 +210,8 @@ func (expanding) Asked(string, string) (controller.Resource, bool) {
 func (expanding) Conditional(string, string) (controller.Resource, bool) {
 	return controller.Resource{}, false
 }
-func (expanding) Expands() []controller.Queried {
-	return []controller.Queried{{Path: "/d", Query: "$expand=.", Answer: controller.Resource{Status: 200}}}
+func (expanding) Expands() []controller.QueryAnswer {
+	return []controller.QueryAnswer{{Path: "/d", Query: "$expand=.", Answer: controller.Resource{Status: 200}}}
 }
 
 // The depth a captured expand reaches is the capture's, unless the expanded resource is a defect, whose type is unread.

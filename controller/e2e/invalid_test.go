@@ -15,7 +15,7 @@ import (
 
 // unreadable answers readingsPath, captured as body, with bs bound, every key of values unpowered but those in valid.
 func unreadable(t *testing.T, body string, values map[machine.Key]string, valid []machine.Key, pins controller.Pins,
-	bs ...controller.Bound) string {
+	bs ...controller.BoundProperty) string {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
 	state := map[machine.Key]machine.Value{}
@@ -47,8 +47,8 @@ func unreadable(t *testing.T, body string, values map[machine.Key]string, valid 
 func TestInvalidForm(t *testing.T) {
 	const sensor = `{"Reading":31,"Status":{"State":"Enabled","Health":"OK"},"Name":"T"}`
 	vals := map[machine.Key]string{"r": "35", "a": "1", "b": "2", "c": "3"}
-	bound := func(f profile.Invalid) controller.Bound {
-		return controller.Bound{Pointer: "/Reading", Key: "r", Number: profile.AsCaptured, Invalid: f}
+	bound := func(f profile.Invalid) controller.BoundProperty {
+		return controller.BoundProperty{Pointer: "/Reading", Key: "r", Number: profile.AsCaptured, Invalid: f}
 	}
 	for _, c := range []struct {
 		name string
@@ -104,13 +104,13 @@ func TestInvalidForm(t *testing.T) {
 			{"spaced", "{ \"A\" : 1 ,\n \"B\" : 2 }", "{ \"B\" : 2 }"},
 		} {
 			p := map[string]string{"first": "/A", "between": "/B", "last": "/C", "alone": "/A", "spaced": "/A"}[c.name]
-			b := controller.Bound{Pointer: p, Key: machine.Key(map[string]string{"/A": "a", "/B": "b", "/C": "c"}[p]),
+			b := controller.BoundProperty{Pointer: p, Key: machine.Key(map[string]string{"/A": "a", "/B": "b", "/C": "c"}[p]),
 				Invalid: left}
 			if got := unreadable(t, c.body, vals, nil, nil, b); got != c.want {
 				t.Errorf("%s: %s, want %s", c.name, got, c.want)
 			}
 		}
-		every := []controller.Bound{{Pointer: "/A", Key: "a", Invalid: left}, {Pointer: "/B", Key: "b", Invalid: left},
+		every := []controller.BoundProperty{{Pointer: "/A", Key: "a", Invalid: left}, {Pointer: "/B", Key: "b", Invalid: left},
 			{Pointer: "/C", Key: "c", Invalid: left}}
 		if got := unreadable(t, `{"A":1, "B":2,"C":3,"D":4}`, vals, nil, nil, every...); got != `{"D":4}` {
 			t.Errorf("three side by side: %s, want {\"D\":4}", got)
@@ -122,7 +122,7 @@ func TestInvalidForm(t *testing.T) {
 	t.Run("a legacy member's status is its own, beside its reading", func(t *testing.T) {
 		const legacy = `{"Temperatures":[{"ReadingCelsius":40,"Status":{"State":"Enabled"}},` +
 			`{"ReadingCelsius":41,"Status":{"State":"Enabled"}}]}`
-		b := controller.Bound{Pointer: "/Temperatures/1/ReadingCelsius", Key: "r",
+		b := controller.BoundProperty{Pointer: "/Temperatures/1/ReadingCelsius", Key: "r",
 			Invalid: profile.Invalid{Reading: profile.Null, State: "Absent"}}
 		want := `{"Temperatures":[{"ReadingCelsius":40,"Status":{"State":"Enabled"}},` +
 			`{"ReadingCelsius":null,"Status":{"State":"Absent"}}]}`
@@ -138,7 +138,7 @@ func TestInvalidForm(t *testing.T) {
 	})
 	t.Run("the form's status is written over a state the machine gives the same place", func(t *testing.T) {
 		b := bound(profile.Invalid{Reading: profile.Null, State: "Absent"})
-		state := controller.Bound{Pointer: "/Status/State", Key: "s", Kind: controller.Text}
+		state := controller.BoundProperty{Pointer: "/Status/State", Key: "s", Kind: controller.Text}
 		values := map[machine.Key]string{"r": "35", "s": "Standby"}
 		want := `{"Reading":null,"Status":{"State":"Absent","Health":"OK"},"Name":"T"}`
 		if got := unreadable(t, sensor, values, []machine.Key{"s"}, nil, b, state); got != want {
@@ -151,7 +151,7 @@ func TestInvalidForm(t *testing.T) {
 	})
 	t.Run("an absent part's state is Absent, whatever the form's", func(t *testing.T) {
 		b := bound(profile.Invalid{Reading: profile.Null, State: "UnavailableOffline"})
-		state := controller.Bound{Pointer: "/Status/State", Part: "gpu3", Kind: controller.Text}
+		state := controller.BoundProperty{Pointer: "/Status/State", Part: "gpu3", Kind: controller.Text}
 		gone := machine.Faulted("gpu3", machine.FaultAbsent)
 		values := map[machine.Key]string{"r": "35", gone: ""}
 		want := `{"Reading":null,"Status":{"State":"Absent","Health":"OK"},"Name":"T"}`
@@ -184,9 +184,9 @@ func TestInvalidDropped(t *testing.T) {
 	links := `{"Links":{"Contains":[{"@odata.id":"` + a + `"},{"@odata.id":"` + b + `"},{"@odata.id":"` + thermal + `"}]}}`
 	bodies := map[string]string{sensors: listing, a: `{"Reading":31}`, b: `{"Reading":32}`, thermal: temps,
 		chassis: links}
-	at := func(form profile.Listing) map[string][]controller.Bound {
+	at := func(form profile.Listing) map[string][]controller.BoundProperty {
 		f := profile.Invalid{Reading: profile.Null, Resource: form}
-		return map[string][]controller.Bound{a: {{Pointer: "/Reading", Key: "ra", Invalid: f}},
+		return map[string][]controller.BoundProperty{a: {{Pointer: "/Reading", Key: "ra", Invalid: f}},
 			b:       {{Pointer: "/Reading", Key: "rb", Invalid: f}},
 			thermal: {{Pointer: "/Temperatures/1/ReadingCelsius", Key: "rb", Invalid: f}}}
 	}

@@ -42,9 +42,9 @@ func TestMemoryKeepsItsTags(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(0, 0))
 	m := machinetest.New(clk, map[machine.Key]machine.Value{"count": {Text: "3", Validity: machine.Valid}})
 	s, err := New(collections{}, profile.Errors{}, m, clk, WithTagSeed([]byte("seed")), WithBinding(Binding{
-		At: func(path string) []Bound {
+		At: func(path string) []BoundProperty {
 			if path == "/queried" {
-				return []Bound{{Pointer: "/Members@odata.count", Key: "count"}}
+				return []BoundProperty{{Pointer: "/Members@odata.count", Key: "count"}}
 			}
 			return nil
 		},
@@ -53,7 +53,7 @@ func TestMemoryKeepsItsTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.book = &logbook{m: m, clk: clk, logs: []*grown{{EventLog: EventLog{Entries: "/log"}, shell: collection.Body,
-		added: []Appended{{ID: 1}}, next: 2}}, sent: &sender{svc: &Events{Subscriptions: "/subscriptions"},
+		added: []AppendedEntry{{ID: 1}}, next: 2}}, sent: &sender{svc: &Events{Subscriptions: "/subscriptions"},
 		shell: collection.Body, subs: []*subscription{{id: 1}}}}
 	tagAt := func(path string, snap machine.Instant) string {
 		if path == "/queried" {
@@ -98,7 +98,7 @@ func TestMemoryTakesTheEventsBefore(t *testing.T) {
 
 func TestMemoryKeepsEachSettingToItsResource(t *testing.T) {
 	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), nil)
-	s := &Sim{clk: clock.NewDriven(time.Unix(0, 0)), m: m, store: []Kept{{Place{"/a", "/Set"}, json.RawMessage("1")},
+	s := &Sim{clk: clock.NewDriven(time.Unix(0, 0)), m: m, store: []StoredValue{{Place{"/a", "/Set"}, json.RawMessage("1")},
 		{Place{"/b", "/Set"}, json.RawMessage("2")}}}
 	held := copied{m.View(), s.Memory()}
 	for path, want := range map[string]string{"/a": `{"Set":1}`, "/b": `{"Set":2}`, "/c": "{}"} {

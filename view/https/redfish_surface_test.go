@@ -151,8 +151,8 @@ func livingOn(t *testing.T, conns int, made func(*clock.Driven) *life.Surface) *
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, c, clk, Limits{Conns: conns, Guard: time.Minute},
-			func() { t.Error("an answer panicked") }, WithFaults(fs), WithSurface(s))
+		done <- serve(ctx, ln, cert, c, fs, s, clk, Limits{Conns: conns, Guard: time.Minute},
+			func() { t.Error("an answer panicked") })
 	}()
 	var stopped atomic.Bool
 	var served error
@@ -726,8 +726,8 @@ func slowStreaming(t *testing.T) (addr string, clk *clock.Driven, sf *life.Surfa
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, s, clk, Limits{Conns: 4, Guard: time.Minute},
-			func() { t.Error("an answer panicked") }, WithSurface(w))
+		done <- serve(ctx, ln, cert, s, nil, w, clk, Limits{Conns: 4, Guard: time.Minute},
+			func() { t.Error("an answer panicked") })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -878,8 +878,8 @@ func TestSurfaceTook(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() {
-				done <- serve(ctx, takenFor{ln, tt.of, 1}, cert, &scripted{answer: okAnswer}, clk, defaults, func() {},
-					WithSurface(ours))
+				done <- serve(ctx, takenFor{ln, tt.of, 1}, cert, &scripted{answer: okAnswer}, nil, ours, clk, defaults,
+					func() {})
 			}()
 			defer func() {
 				cancel()

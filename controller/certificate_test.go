@@ -79,7 +79,7 @@ func TestServedKeys(t *testing.T) {
 		{"ECDSA P-224", ecKey(t, elliptic.P224()), false},
 	} {
 		cert, key := bundleOf(t, c.key)
-		sv, err := ParseServed([]byte(cert + key))
+		sv, err := ParseServiceCertificate([]byte(cert + key))
 		if (err == nil) != c.ok {
 			t.Errorf("%s: %v, want taken %v", c.name, err, c.ok)
 		}
@@ -168,17 +168,17 @@ func other(t testing.TB) string {
 func TestServedNormalised(t *testing.T) {
 	cert, key := bundleOf(t, ecKey(t, elliptic.P256()))
 	padded := "junk\n" + key + strings.Repeat("\x01", 5400) + "\n" + cert + "\x00\x00"
-	s, err := ParseServed([]byte(padded))
+	s, err := ParseServiceCertificate([]byte(padded))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(s.PEM) != cert+key || s.Certs != cert {
 		t.Errorf("kept %q reading back %q, want the certificate then the key, and the certificate", s.PEM, s.Certs)
 	}
-	if two, err := ParseServed([]byte(cert + key + other(t))); err != nil || string(two.PEM) != cert+key {
+	if two, err := ParseServiceCertificate([]byte(cert + key + other(t))); err != nil || string(two.PEM) != cert+key {
 		t.Errorf("a pair with a second key kept as %q, %v; want the first key", two.PEM, err)
 	}
-	again, err := ParseServed(s.PEM)
+	again, err := ParseServiceCertificate(s.PEM)
 	if err != nil || !bytes.Equal(again.PEM, s.PEM) {
 		t.Errorf("the kept pair parses to %q, %v; want itself", again.PEM, err)
 	}
@@ -193,7 +193,7 @@ func TestServedNormalised(t *testing.T) {
 			der, _ = x509.MarshalECPrivateKey(k)
 			kind = "EC PRIVATE KEY"
 		}
-		s, err := ParseServed(append(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), cert...))
+		s, err := ParseServiceCertificate(append(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), cert...))
 		if err != nil || string(s.PEM) != cert+pkcs8 {
 			t.Errorf("an %s kept as %q, %v; want the certificate then the key as PKCS #8", kind, s.PEM, err)
 		}
@@ -232,13 +232,13 @@ func TestServedRefused(t *testing.T) {
 		"a chain RSA past 8192":  cert + chainOf(t, rsaOf(10240)) + key,
 		"a junk block before it": junk + cert + key,
 	} {
-		if _, err := ParseServed([]byte(b)); err == nil {
+		if _, err := ParseServiceCertificate([]byte(b)); err == nil {
 			t.Errorf("%s: taken", name)
 		}
 	}
 	for name, chain := range map[string]string{"an RSA CA of 8192 bits": chainOf(t, rsaOf(8192)),
 		"an RSA CA of 1024 bits": chainOf(t, rsaOf(1024))} {
-		if s, err := ParseServed([]byte(cert + chain + key)); err != nil || s.Certs != cert+chain {
+		if s, err := ParseServiceCertificate([]byte(cert + chain + key)); err != nil || s.Certs != cert+chain {
 			t.Errorf("a chain with %s: %v, want it taken whole", name, err)
 		}
 	}
@@ -258,7 +258,7 @@ func FuzzCertificatePair(f *testing.F) {
 		f.Add([]byte(b))
 	}
 	f.Fuzz(func(t *testing.T, bundle []byte) {
-		s, err := ParseServed(bundle)
+		s, err := ParseServiceCertificate(bundle)
 		if err != nil {
 			return
 		}
@@ -271,7 +271,7 @@ func FuzzCertificatePair(f *testing.F) {
 				t.Fatalf("kept a byte %q", c)
 			}
 		}
-		if again, err := ParseServed(s.PEM); err != nil || !bytes.Equal(again.PEM, s.PEM) {
+		if again, err := ParseServiceCertificate(s.PEM); err != nil || !bytes.Equal(again.PEM, s.PEM) {
 			t.Fatalf("the kept pair parses to %q, %v", again.PEM, err)
 		}
 	})

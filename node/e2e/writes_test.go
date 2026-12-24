@@ -111,6 +111,11 @@ func (wireTree) Example(profile.Form) (controller.Resource, bool) {
 	return controller.Resource{}, false
 }
 
+// undelayed is a controller served without a node, which relays to none that is slow.
+type undelayed struct{ *controller.Sim }
+
+func (undelayed) Delay(*controller.Request) (time.Duration, clock.Clock) { return 0, nil }
+
 func (wireTree) Head() []wire.Header { return nil }
 
 const wireSyslog = "/redfish/v1/Managers/1/Oem/Vendor/Syslog"
@@ -167,7 +172,7 @@ func TestWritesOverTheWire(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- https.Serve(ctx, ln, cert, sim, https.Limits{}, func() { t.Error("a write panicked") })
+		done <- https.Serve(ctx, ln, cert, undelayed{sim}, nil, nil, https.Limits{}, func() { t.Error("a write panicked") })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -229,7 +234,7 @@ func TestWritesOverTheWire(t *testing.T) {
 	if rest, err := io.ReadAll(br); len(rest) != 0 || err != nil && !strings.Contains(err.Error(), "reset") {
 		t.Errorf("after the over-cap answer the connection gave %q, %v; want it closed", rest, err)
 	}
-	if u := sim.Unmodelled(); len(u) != 1 || u[0] != (controller.Unmodelled{Method: "POST", Path: wirePush, Count: 1}) {
+	if u := sim.Unmodelled(); len(u) != 1 || u[0] != (controller.UnmodelledWrite{Method: "POST", Path: wirePush, Count: 1}) {
 		t.Errorf("unmodelled writes %+v, want the push once", u)
 	}
 }

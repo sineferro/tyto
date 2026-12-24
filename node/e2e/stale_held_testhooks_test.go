@@ -13,17 +13,17 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 func TestStaleTaskRunning(t *testing.T) {
 	r := phasedNode(t, "", "", machines.Replace(phasedSet, "capabilities:\n", "capabilities:\n"+staleLife))
 	at, _ := wire.Get(pushImage(t, r, imageGood).Headers, "Location")
-	runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+	runOf(t, r, update.RunRunning, update.PhaseVerify)
 	was := r.fetch(t, "GET", at)
 	wantSet(t, r.n, "stale", "")
 	r.clk.Advance(verifyTime)
-	runOf(t, r, controller.RunRunning, controller.PhaseApply)
+	runOf(t, r, update.RunRunning, update.PhaseApply)
 	if got := r.fetch(t, "GET", at); got.Status != 200 || !bytes.Equal(got.Body, was.Body) {
 		t.Errorf("a stale surface reads the Task as %d %s, want the %s it held", got.Status, got.Body, was.Body)
 	}

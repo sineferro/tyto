@@ -148,7 +148,7 @@ func (e *logEntry) record(r sel.Record) {
 const entryCreated = "ResourceEvent.1.0.ResourceCreated"
 
 // modelOf is what a says as a model states it.
-func (g *grown) modelOf(a Appended) platform.LogEntry {
+func (g *grown) modelOf(a AppendedEntry) platform.LogEntry {
 	if a.Record == nil {
 		return g.Model.Entries[a.Entry]
 	}
@@ -163,7 +163,7 @@ func (g *grown) modelOf(a Appended) platform.LogEntry {
 }
 
 // record is the record of a, of no id and no time of the log's yet, and whether it has one.
-func (g *grown) record(a Appended) (sel.Record, bool) {
+func (g *grown) record(a AppendedEntry) (sel.Record, bool) {
 	if a.Record != nil {
 		return *a.Record, true
 	}
@@ -269,7 +269,7 @@ func (l *selNow) place(id uint16) int {
 	if n := len(l.added); n > 0 && id != 0 {
 		last := l.added[n-1].ID
 		want := last - (last-int(id)+recordIDs)%recordIDs
-		if i, ok := slices.BinarySearchFunc(l.added, want, func(a Appended, id int) int { return a.ID - id }); ok {
+		if i, ok := slices.BinarySearchFunc(l.added, want, func(a AppendedEntry, id int) int { return a.ID - id }); ok {
 			return l.kept + i
 		}
 	}
@@ -301,7 +301,7 @@ func (i IPMITable) EventLog() ipmitable.EventLog {
 func (i IPMITable) AddRecord(r sel.Record) (id uint16, err error) {
 	err = i.logWrite(func(b *logbook) error {
 		g := b.sel()
-		if !b.append(g, Appended{Record: &r}, b.clk.Now()) {
+		if !b.append(g, AppendedEntry{Record: &r}, b.clk.Now()) {
 			return ipmitable.ErrFull
 		}
 		id = recordID(g.next - 1)
@@ -350,7 +350,7 @@ func (i IPMITable) SetClock(t time.Time) error {
 // ntpOn says whether NTP is on as of snap with what store holds, as the controller has it whatever Redfish's view of that is
 // pinned to, and as captured where a PATCH of the array that had the member has left it out. Where no place says so it is off.
 // While it is on the controller's clock is the node's, and no client sets it.
-func (s *Sim) ntpOn(store []Kept, snap machine.Instant) bool {
+func (s *Sim) ntpOn(store []StoredValue, snap machine.Instant) bool {
 	if s.ntpAt == (Place{}) {
 		return false
 	}
@@ -370,8 +370,8 @@ func instantOf(v json.RawMessage) (time.Time, bool) {
 }
 
 // setsClock sets the clock where one of ks, which were judged, is at its place, and gives the others.
-func (s *Sim) setsClock(ks []Kept) []Kept {
-	i := slices.IndexFunc(ks, func(k Kept) bool { return s.shows.owns(k.Place) })
+func (s *Sim) setsClock(ks []StoredValue) []StoredValue {
+	i := slices.IndexFunc(ks, func(k StoredValue) bool { return s.shows.owns(k.Place) })
 	if i < 0 {
 		return ks
 	}

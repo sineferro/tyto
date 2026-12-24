@@ -40,30 +40,30 @@ func ipmiRig(t *testing.T, more ...controller.Account) *wrig {
 func ipmiRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controller.Account) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel, ss.Locks = true, levels, channelA, true
-	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+	is := controller.IPMISettings{Levels: levels, Channel: channelA, Locks: true}
+	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss), controller.WithIPMI(is))
 }
 
 // Where logins over IPMI do not count, none moves the failures that Redfish counts, and a lock of Redfish's still refuses one.
 func TestIPMILoginUncounted(t *testing.T) {
 	const name, password = "lock-a", "pw-lock-01"
 	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
-	w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+	is := controller.IPMISettings{Levels: levelsA, Channel: channelA}
+	w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss), controller.WithIPMI(is))
 	w.enrolled(name, password, "Operator")
 	u := w.user(name)
 	w.failTimes(name, 2)
-	if w.sim.IPMILogin(u, false) || w.user(name).Shut {
+	if w.sim.IPMI().Login(u, false) || w.user(name).Shut {
 		t.Error("a wrong login over IPMI is let in, or counts")
 	}
-	if !w.sim.IPMILogin(u, true) {
+	if !w.sim.IPMI().Login(u, true) {
 		t.Error("a right login over IPMI is refused")
 	}
 	w.failTimes(name, 1)
 	if !w.user(name).Shut {
 		t.Error("a right login over IPMI clears the failures over Redfish")
 	}
-	if w.sim.IPMILogin(u, true) {
+	if w.sim.IPMI().Login(u, true) {
 		t.Error("a right login of a locked account is let in")
 	}
 }
@@ -71,7 +71,7 @@ func TestIPMILoginUncounted(t *testing.T) {
 // user is the account of the name as IPMI has it, which must exist.
 func (w *wrig) user(name string) controller.IPMIUser {
 	w.t.Helper()
-	u, ok := w.sim.IPMIUser(name)
+	u, ok := w.sim.IPMI().User(name)
 	if !ok || u.Name != name {
 		w.t.Fatalf("IPMI knows no %s", name)
 	}
@@ -143,7 +143,7 @@ func TestIPMIKeys(t *testing.T) {
 	w.sim.FactoryDefault()
 	w.after(bootPause)
 	w.wantKey("after a factory default", admin2.UserName, admin2.Password)
-	if _, ok := w.sim.IPMIUser("nobody-here"); ok {
+	if _, ok := w.sim.IPMI().User("nobody-here"); ok {
 		t.Error("IPMI knows a user that no account names")
 	}
 
@@ -208,12 +208,12 @@ func TestIPMIUserIDs(t *testing.T) {
 	}
 	_, full := snapshotted(t, w.sim.Save())
 	testkit.Must(t, ipmiRig(t).sim.Restore(full))
-	for what, change := range map[string]func(cs []controller.Created){
-		"the null user's":               func(cs []controller.Created) { cs[len(cs)-1].User = 1 },
-		"one past any that is given":    func(cs []controller.Created) { cs[len(cs)-1].User = controller.MaxAccounts + 2 },
-		"another created account's":     func(cs []controller.Created) { cs[len(cs)-1].User = cs[len(cs)-2].User },
-		"a configured account's":        func(cs []controller.Created) { cs[len(cs)-1].User = 2 },
-		"a configured account's, moved": func(cs []controller.Created) { cs[0].User = 17 },
+	for what, change := range map[string]func(cs []controller.SavedAccount){
+		"the null user's":               func(cs []controller.SavedAccount) { cs[len(cs)-1].User = 1 },
+		"one past any that is given":    func(cs []controller.SavedAccount) { cs[len(cs)-1].User = controller.MaxAccounts + 2 },
+		"another created account's":     func(cs []controller.SavedAccount) { cs[len(cs)-1].User = cs[len(cs)-2].User },
+		"a configured account's":        func(cs []controller.SavedAccount) { cs[len(cs)-1].User = 2 },
+		"a configured account's, moved": func(cs []controller.SavedAccount) { cs[0].User = 17 },
 	} {
 		d := saved
 		d.Accounts = slices.Clone(saved.Accounts)
@@ -419,7 +419,7 @@ func TestIPMILockout(t *testing.T) {
 	locking := func(t *testing.T) (*wrig, func(right bool)) {
 		w := ipmiRig(t)
 		w.enrolled(name, password, "Operator")
-		return w, func(right bool) { w.sim.IPMILogin(w.user(name), right) }
+		return w, func(right bool) { w.sim.IPMI().Login(w.user(name), right) }
 	}
 	t.Run("failures of both surfaces make one count, whose lock shuts both until it ends", func(t *testing.T) {
 		w, ipmiLogin := locking(t)
@@ -465,21 +465,21 @@ func TestIPMILockout(t *testing.T) {
 		w, _ := locking(t)
 		before := w.user(name)
 		w.failTimes(name, 3)
-		if w.sim.IPMILogin(before, true) || !w.user(name).Shut {
+		if w.sim.IPMI().Login(before, true) || !w.user(name).Shut {
 			t.Error("a right login looked up before the lock opens it, or is let in")
 		}
 		w.after(lock)
 		before = w.user(name)
 		w.changed(name, "pw-lock-02")
 		w.failTimes(name, 2)
-		if w.sim.IPMILogin(before, true) {
+		if w.sim.IPMI().Login(before, true) {
 			t.Error("a login with the password before is let in")
 		}
-		if u := w.user(name); !w.sim.IPMILogin(u, true) || w.sim.IPMILogin(u, false) {
+		if u := w.user(name); !w.sim.IPMI().Login(u, true) || w.sim.IPMI().Login(u, false) {
 			t.Error("a right login of an open account is refused, or a wrong one let in")
 		}
 		w.failTimes(name, 2)
-		w.sim.IPMILogin(before, true)
+		w.sim.IPMI().Login(before, true)
 		w.failTimes(name, 1)
 		w.wantShutOut("a third failure after a right login with the password before", name, "pw-lock-02")
 
@@ -487,23 +487,23 @@ func TestIPMILockout(t *testing.T) {
 		before = w.user(name)
 		w.changed(name, password)
 		w.changed(name, "pw-lock-02")
-		if w.sim.IPMILogin(before, true) {
+		if w.sim.IPMI().Login(before, true) {
 			t.Error("a login is let in whose account had another password since it was looked up")
 		}
 		before = w.user(name)
 		w.wantDone("a delete", w.write("DELETE", w.memberOf(name), ""))
-		if w.sim.IPMILogin(before, true) {
+		if w.sim.IPMI().Login(before, true) {
 			t.Error("a login of an account that is gone is let in")
 		}
 		w.enrolled(name, password, "Operator")
 		w.failTimes(name, 2)
-		w.sim.IPMILogin(before, false)
+		w.sim.IPMI().Login(before, false)
 		w.wantLogsIn("two failures, and one of the account that had the name", name, password)
-		if w.sim.IPMILogin(controller.IPMIUser{}, true) {
+		if w.sim.IPMI().Login(controller.IPMIUser{}, true) {
 			t.Error("a login of no account is let in")
 		}
 		none, _ := sim(held{}, direct)
-		if none.IPMILogin(before, true) || len(none.IPMIRefusals()) != 0 {
+		if none.IPMI().Login(before, true) || len(none.IPMIRefusals()) != 0 {
 			t.Error("a controller that holds no accounts lets a login in, or lists one")
 		}
 
@@ -511,7 +511,7 @@ func TestIPMILockout(t *testing.T) {
 		d := w.sim.Save()
 		d.Accounts[len(d.Accounts)-1].UserName = "lock-b"
 		testkit.Must(t, w.sim.Restore(d))
-		w.sim.IPMILogin(before, false)
+		w.sim.IPMI().Login(before, false)
 		w.failTimes("lock-b", 2)
 		w.wantLogsIn("two failures, and one of the name a restore took the account from", "lock-b", password)
 	})
@@ -521,7 +521,7 @@ func TestIPMILockout(t *testing.T) {
 		if !w.user("idle").Shut || w.user(name).Shut {
 			t.Error("a disabled account is open, or an enabled one shut")
 		}
-		if w.sim.IPMILogin(w.user("idle"), true) {
+		if w.sim.IPMI().Login(w.user("idle"), true) {
 			t.Error("a right login of a disabled account is let in")
 		}
 	})
@@ -551,12 +551,12 @@ func TestIPMIConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, act := range []func(i int){
 		func(i int) {
-			u, ok := w.sim.IPMIUser("busy")
+			u, ok := w.sim.IPMI().User("busy")
 			code, err := h.RAKP2Code(u.Key)
 			if !ok || err != nil || u.Key.IsZero() || !codes[string(code)] {
 				t.Errorf("turn %d finds no account with a key of one of its passwords", i)
 			}
-			w.sim.IPMILogin(u, i%2 == 0)
+			w.sim.IPMI().Login(u, i%2 == 0)
 		},
 		func(i int) { w.sim.Do(t.Context(), changes[i%len(changes)]) },
 		func(int) {
@@ -586,7 +586,7 @@ func TestIPMIStanding(t *testing.T) {
 	const name, password = "oper-a", "pw-standing-1"
 	asked := func(w *wrig, what string, u controller.IPMIUser, want string) {
 		w.t.Helper()
-		if level := w.sim.IPMIStanding(u); level != levelsA[want] {
+		if level := w.sim.IPMI().Standing(u); level != levelsA[want] {
 			w.t.Errorf("%s: the session stands at level %d, want %q's", what, level, want)
 		}
 	}
@@ -625,14 +625,14 @@ func TestIPMIStanding(t *testing.T) {
 	t.Run("a disabled account ends it, and another role sets its level", func(t *testing.T) {
 		for _, c := range []struct {
 			what, want string
-			change     func(*controller.Created)
+			change     func(*controller.SavedAccount)
 		}{
-			{"disabled", "", func(a *controller.Created) { a.Enabled = false }},
-			{"of a lower role", "ReadOnly", func(a *controller.Created) { a.RoleID = "ReadOnly" }},
+			{"disabled", "", func(a *controller.SavedAccount) { a.Enabled = false }},
+			{"of a lower role", "ReadOnly", func(a *controller.SavedAccount) { a.RoleID = "ReadOnly" }},
 		} {
 			w, u := opened(t)
 			d := w.sim.Save()
-			i := slices.IndexFunc(d.Accounts, func(a controller.Created) bool { return a.UserName == name })
+			i := slices.IndexFunc(d.Accounts, func(a controller.SavedAccount) bool { return a.UserName == name })
 			c.change(&d.Accounts[i])
 			testkit.Must(t, w.sim.Restore(d))
 			asked(w, c.what, u, c.want)
@@ -640,9 +640,9 @@ func TestIPMIStanding(t *testing.T) {
 	})
 	t.Run("a restore that disables the account or gives it another password, undone by a second, does not bring it back",
 		func(t *testing.T) {
-			for what, change := range map[string]func(*controller.Created){
-				"disabled": func(a *controller.Created) { a.Enabled = false },
-				"of another password": func(a *controller.Created) {
+			for what, change := range map[string]func(*controller.SavedAccount){
+				"disabled": func(a *controller.SavedAccount) { a.Enabled = false },
+				"of another password": func(a *controller.SavedAccount) {
 					a.Digest = slices.Clone(a.Digest)
 					a.Digest[0]++
 				},
@@ -651,7 +651,7 @@ func TestIPMIStanding(t *testing.T) {
 				was, between := w.sim.Save(), w.sim.Save()
 				testkit.Must(t, w.sim.Restore(was))
 				asked(w, "restored as it was", u, "Operator")
-				i := slices.IndexFunc(between.Accounts, func(a controller.Created) bool { return a.UserName == name })
+				i := slices.IndexFunc(between.Accounts, func(a controller.SavedAccount) bool { return a.UserName == name })
 				change(&between.Accounts[i])
 				testkit.Must(t, w.sim.Restore(between))
 				testkit.Must(t, w.sim.Restore(was))
@@ -663,19 +663,20 @@ func TestIPMIStanding(t *testing.T) {
 
 func TestIPMILogged(t *testing.T) {
 	const bound = 4096
-	q := controller.IPMIRequest{Channel: 1, Session: 7, Privilege: 3, NetFn: 6, Command: 1, Code: 0xc1}
+	q := controller.IPMILogEntry{IPMIRequest: controller.IPMIRequest{Channel: 1, Session: 7, Privilege: 3, NetFn: 6, Command: 1,
+		Code: new(uint8(0xc1))}}
 	// asked has the rig answer n requests over IPMI that come now, the first of length from.
 	asked := func(w *wrig, n, from int) {
 		for i := range n {
 			q := q
 			q.At, q.Length = w.clk.Now(), from+i
-			w.sim.IPMIAnswered(q, w.sim.Arrival())
+			w.sim.IPMI().LogRequest(q, w.sim.Arrival())
 		}
 	}
 	// order is the requests of both surfaces, as they came.
 	order := func(w *wrig) (out string) {
 		for _, e := range w.sim.Requests() {
-			if (e.IPMI == nil) == (e.Redfish == nil) {
+			if (e.IPMI == nil) == (e.Path == "") {
 				t.Fatalf("an entry of both surfaces or of neither: %+v", e)
 			}
 			if e.IPMI != nil {
@@ -688,11 +689,11 @@ func TestIPMILogged(t *testing.T) {
 	}
 	wants := func(what string, w *wrig, redfish, gone, ipmi, ipmiGone int) {
 		t.Helper()
-		if a, b := len(w.sim.Log()), len(w.sim.IPMILog()); a != redfish || b != ipmi || len(w.sim.Requests()) != a+b {
+		if a, b := len(w.sim.Log()), len(w.sim.IPMI().Log()); a != redfish || b != ipmi || len(w.sim.Requests()) != a+b {
 			t.Errorf("%s: the logs hold %d and %d and together %d, want %d and %d", what, a, b, len(w.sim.Requests()),
 				redfish, ipmi)
 		}
-		if a, b := w.sim.Dropped(), w.sim.IPMIDropped(); a != gone || b != ipmiGone {
+		if a, b := w.sim.Dropped(), w.sim.IPMI().Dropped(); a != gone || b != ipmiGone {
 			t.Errorf("%s: the logs gave way %d and %d, want %d and %d", what, a, b, gone, ipmiGone)
 		}
 	}
@@ -702,9 +703,9 @@ func TestIPMILogged(t *testing.T) {
 		q.At, q.Length = w.clk.Now(), 2
 		came := w.sim.Arrival()
 		w.after(time.Second)
-		w.sim.IPMIAnswered(q, came)
+		w.sim.IPMI().LogRequest(q, came)
 		q.Done = w.clk.Now()
-		if got := w.sim.IPMILog(); !slices.Equal(got, []controller.IPMIRequest{q}) {
+		if got := w.sim.IPMI().Log(); !slices.Equal(got, []controller.IPMILogEntry{q}) {
 			t.Errorf("the log holds %+v, want %+v", got, q)
 		}
 	})
@@ -716,7 +717,7 @@ func TestIPMILogged(t *testing.T) {
 		wants("at the bound", w, 2, 0, bound, 0)
 		asked(w, 1, bound)
 		wants("one over it", w, 2, 0, bound, 1)
-		if got := w.sim.IPMILog(); len(got) != bound || got[0].Length != 1 || got[bound-1].Length != bound {
+		if got := w.sim.IPMI().Log(); len(got) != bound || got[0].Length != 1 || got[bound-1].Length != bound {
 			t.Errorf("the log holds %d entries, want the newest %d", len(got), bound)
 		}
 		for range bound {

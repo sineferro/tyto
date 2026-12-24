@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // managing names the manager resource whose reset action restarts the controller.
@@ -22,7 +23,7 @@ func preconditioned(_ testing.TB, f profile.Value[profile.Refusal]) controller.O
 }
 
 // dialing has f open its connections by dial.
-func dialing(f *controller.Fetch, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
+func dialing(f *update.Fetch, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
 	f.SetDial(dial)
 }
 

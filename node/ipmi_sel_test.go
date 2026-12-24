@@ -849,7 +849,7 @@ func TestIPMIClockRefused(t *testing.T) {
 			cfg := levelRig(t, "counted", changes...)
 			_, started := cfg.New(t, clock.NewDriven(epoch))
 			for what, err := range map[string]error{"a check": cfg.Check(t), "a start": started} {
-				var u *Unmodelled
+				var u *ModelError
 				if !errors.Is(err, controller.ErrClockPlace) || !errors.As(err, &u) {
 					t.Errorf("%s: %v, want %v", what, err, controller.ErrClockPlace)
 				}

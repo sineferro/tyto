@@ -4,6 +4,11 @@
 // protocol faults and pins, and the acts, calls, snapshot and restore of a modelled node. Handler serves it, and
 // describes it at /admin/v1/openapi.json, from the one list of operations it registers.
 //
+// A row that tells of a controller is the type, with its JSON names, of the package that keeps what it tells: the logs' and the
+// unmodelled writes' of package controller, a pin's, a desync's, an update's. What tells of the node or its machine, the
+// form a fault and the life of a surface are shown in, and every body a request carries are this package's. The names of the
+// schemas are of neither, but of the table in schema.go.
+//
 // A request is judged in this order, and each step reads nothing the one before it refused:
 //   - a request that does not bear the token is answered 401, whatever it asks for;
 //   - a path that is not exactly one of the API's, or a method it does not take, is answered 404 or 405 (with Allow);

@@ -39,28 +39,28 @@ func (*reset) shown(string, machine.Instant) []controller.Property  { return nil
 
 // action takes a POST of a system's reset: its body names one ResetType, a string the system advertises, inline or in
 // its ActionInfo.
-func (r *reset) action(path string, props []controller.Property) controller.Acted {
+func (r *reset) action(path string, props []controller.Property) controller.ActionOutcome {
 	system, ok := strings.CutSuffix(path, resetAction)
 	computer, known := r.systems[system]
 	if !ok || !known {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	if len(props) != 1 || props[0].Pointer != "/ResetType" {
-		return controller.Acted{Verdict: controller.Malformed}
+		return controller.ActionOutcome{Verdict: controller.Malformed}
 	}
 	var rt string
 	if props[0].Value[0] != '"' || json.Unmarshal(props[0].Value, &rt) != nil {
-		return controller.Acted{Verdict: controller.TypeError, Property: "ResetType"}
+		return controller.ActionOutcome{Verdict: controller.TypeError, Property: "ResetType"}
 	}
 	if allowed, _ := controller.Advertised(r.src, system, "ComputerSystem.Reset", "ResetType"); !slices.Contains(allowed, rt) {
-		return controller.Acted{Verdict: controller.NotInList, Property: "ResetType"}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "ResetType"}
 	}
 	act, given := r.acts[rt]
 	if !given {
 		act = dmtfResets[rt]
 	}
 	if do := controller.ActOf(act, computer); do != nil {
-		return controller.Acted{Verdict: controller.Passed, Act: do}
+		return controller.ActionOutcome{Verdict: controller.Passed, Act: do}
 	}
-	return controller.Acted{}
+	return controller.ActionOutcome{}
 }

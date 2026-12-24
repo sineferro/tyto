@@ -305,7 +305,7 @@ func (x storeReads) Resource(path string) (controller.Resource, bool) {
 
 func (storeReads) NotReady(string) ([]byte, bool) { return nil, false }
 
-func (storeReads) Expands() []controller.Queried { return nil }
+func (storeReads) Expands() []controller.QueryAnswer { return nil }
 
 func (x storeReads) Asked(path, raw string) (controller.Resource, bool) {
 	r, ok := x.r.store.Query(path, raw)

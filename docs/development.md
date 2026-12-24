@@ -15,6 +15,7 @@ Simulator:
 - `controller`, `machine`: the simulated management controller, and what every machine offers its observers.
 - `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
+- `controller/update`: what a controller does with a firmware image: reading, judging and running an update of it.
 - `controller/literal`: writes a machine's numbers over the JSON literals that a capture shows in their place.
 - `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
 - `admission`: resolves what a start names, and refuses what cannot be served.

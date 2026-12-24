@@ -118,7 +118,7 @@ func TestManagerReset(t *testing.T) {
 			w.wantRefusal("no type", w.write("POST", managerResetAt, `{"Other":"x"}`), f.forms.Malformed)
 			w.wantRefusal("a type no restart", w.write("POST", managerResetAt, `{"ResetType":"ForceOff"}`),
 				f.forms.Unsupported)
-			w.wantUnmodelled("after the refusals", controller.Unmodelled{Method: "POST", Path: managerResetAt,
+			w.wantUnmodelled("after the refusals", controller.UnmodelledWrite{Method: "POST", Path: managerResetAt,
 				Property: "ResetType", Count: 1})
 			if got := w.do("GET", sys1, "", basicFor(admin)); got.Unanswered || got.Status != 200 {
 				t.Errorf("a read after the refused resets = %d, want the service up", got.Status)

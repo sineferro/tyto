@@ -94,15 +94,15 @@ func (s *Sim) Continue(from *Sim) {
 		s.table.mu.Lock()
 		s.table.log, s.table.logBytes, s.table.dropped, s.table.arrivals = log, size, dropped, arrivals
 		s.table.mu.Unlock()
-		s.users.takeKeys(from.users)
+		s.ipmi.users.takeKeys(from.ipmi.users)
 	}
-	rows, gone := from.ipmiLog.held()
-	s.ipmiLog.mu.Lock()
-	s.ipmiLog.rows, s.ipmiLog.dropped = rows, gone
-	s.ipmiLog.mu.Unlock()
+	rows, gone := from.ipmi.log.held()
+	s.ipmi.log.mu.Lock()
+	s.ipmi.log.rows, s.ipmi.log.dropped = rows, gone
+	s.ipmi.log.mu.Unlock()
 	s.carryUpdates(from)
 	s.book.carried(from.book)
-	s.sensors.takeOn(from.sensors)
+	s.ipmi.sensors.takeOn(from.ipmi.sensors)
 	from.wmu.Lock()
 	until := from.downUntil
 	from.wmu.Unlock()
@@ -121,7 +121,9 @@ func (s *Sim) Continue(from *Sim) {
 // reboot boots the controller, by the act by; from its factory defaults where factory is set. Its sessions end, but for
 // those of a platform that keeps them across a reset, where the reset is clean: one its service exits by itself for.
 func (s *Sim) reboot(factory, clean bool, by string) {
-	s.lose()
+	if s.updates != nil {
+		s.updates.Reset()
+	}
 	if s.table != nil {
 		if !clean || s.writeRules == nil || !s.writeRules.ResetKeepsSessions {
 			s.table.mu.Lock()
@@ -144,19 +146,19 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	} else {
 		s.invalidate(s.counting())
 	}
-	s.sensors.restart(until)
-	resets := s.chassis.resets(s.m.View())
+	s.ipmi.sensors.restart(until)
+	resets := s.ipmi.chassis.resets(s.m.View())
 	s.wmu.Lock()
 	s.downUntil = until
-	s.lan.ended++
-	s.chassis.forget()
-	s.options.held = ipmitable.BootOptions{}
-	for i := range s.options.more {
-		s.options.more[i].Verbosity = 0
+	s.ipmi.lan.ended++
+	s.ipmi.chassis.forget()
+	s.ipmi.boot.held = ipmitable.BootOptions{}
+	for i := range s.ipmi.boot.more {
+		s.ipmi.boot.more[i].Verbosity = 0
 	}
-	s.params.setting = false
+	s.ipmi.params.setting = false
 	if by == ByAC {
-		s.chassis.lostAC = resets
+		s.ipmi.chassis.lostAC = resets
 	}
 	s.wmu.Unlock()
 	// A controller whose own image is dark does not boot, so its reset realises nothing.
@@ -170,7 +172,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	}
 	s.wmu.Lock()
 	if factory {
-		s.store, s.locked, s.options.aside, s.params.levels = nil, false, nil, nil
+		s.store, s.locked, s.ipmi.boot.aside, s.ipmi.params.levels = nil, false, nil, nil
 		s.present(nil)
 	}
 	s.wmu.Unlock()

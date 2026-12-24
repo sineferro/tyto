@@ -337,7 +337,7 @@ func (n *Node) relive() (err error) {
 // found no room, and how many entries of each request log go with it, given way or held.
 type handed struct {
 	kept                 controller.Durable
-	unmodelled           []controller.Unmodelled
+	unmodelled           []controller.UnmodelledWrite
 	unlisted             int
 	dropped, ipmiDropped int
 }
@@ -357,7 +357,7 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 	}
 	crashPoint(n.index, "handing")
 	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())
-	h.ipmiDropped = sim.IPMIDropped() + len(sim.IPMILog())
+	h.ipmiDropped = sim.IPMI().Dropped() + len(sim.IPMI().Log())
 	return h, true
 }
 

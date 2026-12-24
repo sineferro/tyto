@@ -28,15 +28,15 @@ type TextSource struct {
 // Device is the contents of a FRU inventory device with what the controller has its sources hold now, as a controller that
 // reads the part itself at each request has them. It is nil where there is none, or its part is gone.
 func (i IPMITable) Device(id uint8) []byte {
-	n := slices.IndexFunc(i.s.devices, func(d Device) bool { return d.ID == id })
+	n := slices.IndexFunc(i.s.ipmi.devices, func(d Device) bool { return d.ID == id })
 	if n < 0 {
 		return nil
 	}
-	return i.s.contents(i.s.devices[n : n+1])[id]
+	return i.s.contents(i.s.ipmi.devices[n : n+1])[id]
 }
 
 // Devices are what Device gives of every FRU inventory device, at one instant.
-func (i IPMITable) Devices() map[uint8][]byte { return i.s.contents(i.s.devices) }
+func (i IPMITable) Devices() map[uint8][]byte { return i.s.contents(i.s.ipmi.devices) }
 
 // contents are those of each of devices that is there, by its id.
 func (s *Sim) contents(devices []Device) map[uint8][]byte {

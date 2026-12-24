@@ -22,10 +22,10 @@ import (
 // judging is a family's code that judges every value alike and has the machine do nothing.
 type judging Verdict
 
-func (judging) Act(string, []Property, machine.Instant) machine.Act { return nil }
-func (judging) Shown(string, []byte, machine.Instant) []Property    { return nil }
-func (judging) Action(string, []Property, machine.Instant) Acted    { return Acted{} }
-func (j judging) Check(string, Property, machine.Instant) Verdict   { return Verdict(j) }
+func (judging) Act(string, []Property, machine.Instant) machine.Act      { return nil }
+func (judging) Shown(string, []byte, machine.Instant) []Property         { return nil }
+func (judging) Action(string, []Property, machine.Instant) ActionOutcome { return ActionOutcome{} }
+func (j judging) Check(string, Property, machine.Instant) Verdict        { return Verdict(j) }
 
 func addressAt(path string, settable bool) []LANParameter {
 	return []LANParameter{{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: ipmi.DefaultLAN(ipmi.LANAddress),
@@ -42,7 +42,8 @@ func TestLANByPatch(t *testing.T) {
 		return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 			WithWrites(Writes{Forms: writeForms(), Behaviour: judging(v), Settings: settings,
 				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteBound}}}),
-			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, settable)}))
+			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+			WithIPMI(IPMISettings{LANParameters: addressAt(boundsPath, settable)}))
 	}
 	for v, want := range map[Verdict]error{Passed: ipmitable.ErrState, NotInList: ipmitable.ErrField} {
 		s, err := with(v, nil, true)
@@ -73,12 +74,12 @@ func portSim(body string, rules map[string]WriteClass, b Behaviour, rows []strin
 	}
 	return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Behaviour: b, Properties: places}),
-		WithBinding(Binding{At: func(string) (out []Bound) {
+		WithBinding(Binding{At: func(string) (out []BoundProperty) {
 			for _, pointer := range rows {
-				out = append(out, Bound{Pointer: pointer, Key: "power", Kind: Text})
+				out = append(out, BoundProperty{Pointer: pointer, Key: "power", Kind: Text})
 			}
 			return out
-		}}), WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: params}))
+		}}), WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}), WithIPMI(IPMISettings{LANParameters: params}))
 }
 
 func settableAt(pointers ...string) LANParameter {
@@ -213,10 +214,12 @@ func TestLANOmitted(t *testing.T) {
 	s, err := New(src, testErrs, machinetest.New(clk, unread), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Behaviour: counting{judging(Passed), &acts},
 			Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteBound}}}),
-		WithBinding(Binding{At: func(string) []Bound {
-			return []Bound{{Pointer: "/Address", Key: "address", Kind: Text, Invalid: profile.Invalid{Reading: profile.Omitted}}}
+		WithBinding(Binding{At: func(string) []BoundProperty {
+			return []BoundProperty{{Pointer: "/Address", Key: "address", Kind: Text,
+				Invalid: profile.Invalid{Reading: profile.Omitted}}}
 		}}),
-		WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, true)}))
+		WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+		WithIPMI(IPMISettings{LANParameters: addressAt(boundsPath, true)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,10 +243,12 @@ func TestLANDropped(t *testing.T) {
 			WithBootTime("bmc", 0),
 			WithWrites(Writes{Forms: writeForms(),
 				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteStored}}}),
-			WithBinding(Binding{Drops: true, At: func(string) []Bound {
-				return []Bound{{Pointer: "/Power", Key: "power", Kind: Text, Invalid: profile.Invalid{Resource: profile.Dropped}}}
+			WithBinding(Binding{Drops: true, At: func(string) []BoundProperty {
+				return []BoundProperty{{Pointer: "/Power", Key: "power", Kind: Text,
+					Invalid: profile.Invalid{Resource: profile.Dropped}}}
 			}}),
-			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, true)}))
+			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+			WithIPMI(IPMISettings{LANParameters: addressAt(boundsPath, true)}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +274,8 @@ func TestLANInterface(t *testing.T) {
 		with := func(p LANParameter) (*Sim, error) {
 			return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 				WithWrites(Writes{Forms: writeForms(), Manager: manager}),
-				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: []LANParameter{p}}))
+				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+				WithIPMI(IPMISettings{LANParameters: []LANParameter{p}}))
 		}
 		address := LANParameter{Key: "address", Number: ipmi.LANAddress, Data: ipmi.DefaultLAN(ipmi.LANAddress)}
 		s, err := with(address)
@@ -290,7 +296,7 @@ func TestLANInterface(t *testing.T) {
 // A restore ends the IPMI sessions as turning IPMI over LAN off does, whichever way the controller came to be off.
 func TestRestoreEndsSessionsOfSwitchedOff(t *testing.T) {
 	at := Place{boundsPath, "/Enabled"}
-	place := func(on string) []Kept { return []Kept{{Place: at, Value: []byte(on)}} }
+	place := func(on string) []StoredValue { return []StoredValue{{Place: at, Value: []byte(on)}} }
 	for _, c := range []struct {
 		name         string
 		taken, now   string // the switch in the snapshot, and when it is restored
@@ -309,7 +315,7 @@ func TestRestoreEndsSessionsOfSwitchedOff(t *testing.T) {
 			s, err := New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 				WithWrites(Writes{Forms: writeForms(), Behaviour: judging(Passed),
 					Properties: map[Place]WriteRule{at: {Class: WriteStored}}}),
-				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LAN: at}))
+				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}), WithIPMI(IPMISettings{LAN: at}))
 			if err != nil {
 				t.Fatal(err)
 			}

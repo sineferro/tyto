@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -58,7 +59,7 @@ func wantApplied(t *testing.T, n *Node, what string, want ...int) {
 }
 
 // lastOf is the last row of the log of the requests over IPMI, checked by its fault, its command and its code, nil for none.
-func lastOf(t *testing.T, n *Node, what, fault string, command uint8, code *uint8) operator.IPMILogged {
+func lastOf(t *testing.T, n *Node, what, fault string, command uint8, code *uint8) controller.IPMILogEntry {
 	t.Helper()
 	rows := n.ipmiLog()
 	if len(rows) == 0 {

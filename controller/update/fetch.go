@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package controller
+package update
 
 import (
 	"context"
@@ -17,12 +17,10 @@ import (
 	"github.com/sineferro/tyto/internal/fetch"
 )
 
-// The bounds on a SimpleUpdate: the bytes of its body and of the address it names, and the bytes of response head a request
-// of the controller's own reads.
+// The bounds on a SimpleUpdate: the bytes of its body and of the address it names.
 const (
-	maxSimple   = 16 << 10
+	MaxSimple   = 16 << 10
 	maxImageURI = 1 << 10
-	maxHead     = 32 << 10
 )
 
 // fetchSchemes are the URL schemes of the protocols a fetch reads.
@@ -30,7 +28,7 @@ var fetchSchemes = map[string]string{"HTTP": "http", "HTTPS": "https"}
 
 // errFetch is an image that could not be fetched, for any reason: it never says which, so that nothing of the server's
 // answer or of the address named reaches a client.
-var errFetch = errors.New("controller: an image that could not be fetched")
+var errFetch = errors.New("update: an image that could not be fetched")
 
 // Fetch is what lets a SimpleUpdate name an image for the controller to fetch, over the protocols it lists, which are
 // among HTTP and HTTPS. The fetch asks for the address once and follows at most three redirects, each to a protocol
@@ -51,8 +49,8 @@ func (f *Fetch) valid() bool {
 		!slices.ContainsFunc(f.Protocols, func(p string) bool { _, ok := fetchSchemes[p]; return !ok })
 }
 
-// get is the digest of the image at u, or errFetch.
-func (f *Fetch) get(ctx context.Context, u *url.URL, max int64) (sum [32]byte, err error) {
+// Get is the digest of the image at u, or errFetch.
+func (f *Fetch) Get(ctx context.Context, u *url.URL, max int64) (sum [32]byte, err error) {
 	schemes := make([]string, 0, len(f.Protocols))
 	for _, p := range f.Protocols {
 		schemes = append(schemes, fetchSchemes[p])
@@ -73,22 +71,32 @@ type simpleParams struct {
 	TransferProtocol string `json:"TransferProtocol"`
 }
 
-// simpleRefusal is the verdict that refuses a SimpleUpdate body, the property it refuses, and the value it was given.
-type simpleRefusal struct {
-	verdict   Verdict
-	prop, arg string
+// SimpleFault is what is wrong with a SimpleUpdate body.
+type SimpleFault int
+
+// The faults: a body that is not the action's, a property whose value is none of those there are, and one of another form.
+const (
+	NotSimple SimpleFault = iota
+	NotListed
+	NotAddress
+)
+
+// SimpleRefusal is why a SimpleUpdate body is refused, and but for NotSimple the property at fault and the value it was given.
+type SimpleRefusal struct {
+	Fault           SimpleFault
+	Property, Value string
 }
 
-// simpleRequest is the address that a SimpleUpdate body names, over one of protocols, and the targets it names, or what
+// SimpleRequest is the address that a SimpleUpdate body names, over one of protocols, and the targets it names, or what
 // refuses it. The address's scheme must be the protocol's where the body names one, and one of protocols' where it does
 // not. It judges the form of the request and never the reach of the address: that is for the fetch.
-func simpleRequest(body []byte, protocols []string) (u *url.URL, targets []string, bad *simpleRefusal) {
+func SimpleRequest(body []byte, protocols []string) (u *url.URL, targets []string, bad *SimpleRefusal) {
 	var p simpleParams
 	if jsonv2.Unmarshal(body, &p) != nil || p.ImageURI == "" || !p.valid() {
-		return nil, nil, &simpleRefusal{verdict: Malformed}
+		return nil, nil, &SimpleRefusal{Fault: NotSimple}
 	}
 	if p.TransferProtocol != "" && !slices.Contains(protocols, p.TransferProtocol) {
-		return nil, nil, &simpleRefusal{NotInList, "TransferProtocol", p.TransferProtocol}
+		return nil, nil, &SimpleRefusal{NotListed, "TransferProtocol", p.TransferProtocol}
 	}
 	u, ok := imageURL(p.ImageURI)
 	if ok && p.TransferProtocol != "" {
@@ -98,7 +106,7 @@ func simpleRequest(body []byte, protocols []string) (u *url.URL, targets []strin
 		ok = slices.ContainsFunc(protocols, func(q string) bool { return fetchSchemes[q] == u.Scheme })
 	}
 	if !ok {
-		return nil, nil, &simpleRefusal{FormatError, "ImageURI", withoutLogin(p.ImageURI)}
+		return nil, nil, &SimpleRefusal{NotAddress, "ImageURI", withoutLogin(p.ImageURI)}
 	}
 	return u, p.Targets, nil
 }

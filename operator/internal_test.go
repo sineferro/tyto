@@ -27,7 +27,7 @@ func TestSchemaNames(t *testing.T) {
 		namer(reflect.TypeFor[unnamed](), "")
 	})
 	t.Run("a type that takes no schema of its own needs no name", func(t *testing.T) {
-		for _, v := range []reflect.Type{reflect.TypeFor[string](), reflect.TypeFor[[]Request](), reflect.TypeFor[*int]()} {
+		for _, v := range []reflect.Type{reflect.TypeFor[string](), reflect.TypeFor[[]Mode](), reflect.TypeFor[*int]()} {
 			if n := namer(v, ""); n != "" {
 				t.Errorf("%v named %q", v, n)
 			}

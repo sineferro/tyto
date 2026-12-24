@@ -10,7 +10,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -23,7 +23,7 @@ type (
 		Seed     string        `json:"seed,omitempty"`
 		Desync   *desyncStatus `json:"desync,omitempty"`
 		// Updates counts the firmware updates that run, were refused or were taken with no version set.
-		Updates *controller.UpdateCounts `json:"updates,omitempty"`
+		Updates *update.Counts `json:"updates,omitempty"`
 		// Surfaces are the surfaces of the controllers that have a life of their own, each in the state it is in.
 		Surfaces []Surface `json:"surfaces,omitempty"`
 

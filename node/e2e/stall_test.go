@@ -14,13 +14,13 @@ import (
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // stalledRun is the first run of the node's ledger once it is stalled in phase, waiting for the controller's moves.
-func stalledRun(t *testing.T, r *replay, phase string) controller.Run {
+func stalledRun(t *testing.T, r *replay, phase string) update.Run {
 	t.Helper()
 	for {
 		if rs := updatesOf(t, r).Runs; len(rs) > 0 && rs[0].Stalled && rs[0].Phase == phase {
@@ -75,10 +75,10 @@ var stallPhases = []struct {
 	reach   []time.Duration
 	locked  bool
 }{
-	{controller.PhaseTransfer, 0, nil, false},
-	{controller.PhaseVerify, 25, nil, true},
-	{controller.PhaseApply, 50, []time.Duration{verifyTime}, true},
-	{controller.PhaseActivate, 75, []time.Duration{verifyTime, applyTime}, false},
+	{update.PhaseTransfer, 0, nil, false},
+	{update.PhaseVerify, 25, nil, true},
+	{update.PhaseApply, 50, []time.Duration{verifyTime}, true},
+	{update.PhaseActivate, 75, []time.Duration{verifyTime, applyTime}, false},
 }
 
 // stalledIn is a phased node, changed as more says, whose first update, of the good image, a stall armed as body holds
@@ -110,7 +110,7 @@ func crashedStalled(t *testing.T, torn string) (*replay, int) {
 	r := modelServed(t, cfg)
 	id := armStall(t, r, `{"phase":"verify"}`)
 	pushImage(t, r, imageGood)
-	stalledRun(t, r, controller.PhaseVerify)
+	stalledRun(t, r, update.PhaseVerify)
 	var armed atomic.Bool
 	armed.Store(true)
 	faulting(t, func(node int, unit string) {
@@ -142,7 +142,7 @@ func TestUpdateStall(t *testing.T) {
 						t.Errorf("the Task is %s at %d%%, ended %v, want running at %d%% with no end", st, pc, ended,
 							c.percent)
 					}
-					if run := stalledRun(t, r, c.phase); run.State != controller.RunRunning || run.Ended != nil {
+					if run := stalledRun(t, r, c.phase); run.State != update.RunRunning || run.Ended != nil {
 						t.Errorf("the run is %+v, want it running", run)
 					}
 					if v := machineAt(t, r.n, biosApplying); v.Text != "" {
@@ -172,13 +172,13 @@ func TestUpdateStall(t *testing.T) {
 					}
 				})
 			}
-			r, _, _ := stalledIn(t, controller.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
+			r, _, _ := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
 			if v := machineAt(t, r.n, biosPending); v.Text != "3.1" {
 				t.Errorf("stalled in its activation the BIOS's pending slot holds %+v, want the image landed", v)
 			}
 		})
 		t.Run("a realising reset in an activation stall leaves the Task running and the controller busy", func(t *testing.T) {
-			r, loc, _ := stalledIn(t, controller.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
+			r, loc, _ := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
 			reset := r.fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 			if reset.Status/100 != 2 {
 				t.Fatalf("a host reset = %d, want it taken", reset.Status)
@@ -200,34 +200,34 @@ func TestUpdateStall(t *testing.T) {
 					r, _, id := stalledIn(t, c.phase, c.reach, fmt.Sprintf(`{"phase":%q}`, c.phase))
 					r.clk.Advance(time.Hour)
 					adminWant(t, r.n, 204, "POST", "/admin/v1/update/stall/clear", fmt.Sprintf(`{"id":%d}`, id))
-					next := controller.PhaseApply
+					next := update.PhaseApply
 					switch c.phase {
-					case controller.PhaseTransfer:
-						runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+					case update.PhaseTransfer:
+						runOf(t, r, update.RunRunning, update.PhaseVerify)
 						r.clk.Advance(verifyTime - time.Second)
-						runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+						runOf(t, r, update.RunRunning, update.PhaseVerify)
 						r.clk.Advance(time.Second)
-					case controller.PhaseVerify:
+					case update.PhaseVerify:
 						r.clk.Advance(verifyTime - time.Second)
-						runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+						runOf(t, r, update.RunRunning, update.PhaseVerify)
 						r.clk.Advance(time.Second)
-					case controller.PhaseApply:
+					case update.PhaseApply:
 						if v := machineAt(t, r.n, biosApplying); v.Text != "3.1" {
 							t.Errorf("the BIOS applies %+v at the clear, want the image", v)
 						}
 						r.clk.Advance(applyTime)
-						next = controller.PhaseActivate
+						next = update.PhaseActivate
 					}
-					if run := runOf(t, r, controller.RunRunning, next); run.Stalled {
+					if run := runOf(t, r, update.RunRunning, next); run.Stalled {
 						t.Errorf("the run is %+v after the clear, want it no longer stalled", run)
 					}
 				})
 			}
 			t.Run("activate", func(t *testing.T) {
-				r, _, id := stalledIn(t, controller.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
+				r, _, id := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
 				adminWant(t, r.n, 204, "POST", "/admin/v1/update/stall/clear", fmt.Sprintf(`{"id":%d}`, id))
 				for {
-					if run := runOf(t, r, controller.RunRunning, controller.PhaseActivate); !run.Stalled {
+					if run := runOf(t, r, update.RunRunning, update.PhaseActivate); !run.Stalled {
 						break
 					}
 					<-moves
@@ -237,10 +237,10 @@ func TestUpdateStall(t *testing.T) {
 				}
 			})
 			t.Run("all", func(t *testing.T) {
-				r, _, _ := stalledIn(t, controller.PhaseVerify, nil, `{"phase":"verify"}`)
+				r, _, _ := stalledIn(t, update.PhaseVerify, nil, `{"phase":"verify"}`)
 				adminWant(t, r.n, 204, "POST", "/admin/v1/update/stall/clear", `{"all":true}`)
 				r.clk.Advance(verifyTime)
-				runOf(t, r, controller.RunRunning, controller.PhaseApply)
+				runOf(t, r, update.RunRunning, update.PhaseApply)
 			})
 		})
 		t.Run("a controller reset abandons a stalled update as a reset in that phase does", func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestUpdateStall(t *testing.T) {
 				t.Run(c.phase, func(t *testing.T) {
 					r, loc, _ := stalledIn(t, c.phase, c.reach, fmt.Sprintf(`{"phase":%q}`, c.phase))
 					adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-					run := runOf(t, r, controller.RunAbandoned, c.phase)
+					run := runOf(t, r, update.RunAbandoned, c.phase)
 					if run.Ended == nil || run.Stalled {
 						t.Errorf("the run is %+v, want it ended and no longer stalled", run)
 					}
@@ -265,10 +265,10 @@ func TestUpdateStall(t *testing.T) {
 				})
 			}
 			t.Run("activate", func(t *testing.T) {
-				r, _, _ := stalledIn(t, controller.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
+				r, _, _ := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`)
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 				for {
-					if run := runOf(t, r, controller.RunRunning, controller.PhaseActivate); !run.Stalled {
+					if run := runOf(t, r, update.RunRunning, update.PhaseActivate); !run.Stalled {
 						break
 					}
 					<-moves
@@ -279,20 +279,20 @@ func TestUpdateStall(t *testing.T) {
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`)
 				r.clk.Advance(bootTimeOf(t))
-				runOf(t, r, controller.RunCompleted, controller.PhaseDone)
+				runOf(t, r, update.RunCompleted, update.PhaseDone)
 			})
 			t.Run("activate, its images all realised in the stall", func(t *testing.T) {
 				hostOnly := machines.Replace(phasedHW, "  bmc.image: {realisedBy: controller-reset",
 					"  bmc.image: {realisedBy: host-reset")
-				r, loc, _ := stalledIn(t, controller.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`, hostOnly)
+				r, loc, _ := stalledIn(t, update.PhaseActivate, stallPhases[3].reach, `{"phase":"activate"}`, hostOnly)
 				reset := r.fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 				if reset.Status/100 != 2 {
 					t.Fatalf("a host reset = %d, want it taken", reset.Status)
 				}
 				r.clk.Advance(time.Hour)
-				stalledRun(t, r, controller.PhaseActivate)
+				stalledRun(t, r, update.PhaseActivate)
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-				if run := runOf(t, r, controller.RunCompleted, controller.PhaseDone); run.Stalled || run.Ended == nil {
+				if run := runOf(t, r, update.RunCompleted, update.PhaseDone); run.Stalled || run.Ended == nil {
 					t.Errorf("the run is %+v, want it ended and no longer stalled", run)
 				}
 				r.clk.Advance(bootTimeOf(t))
@@ -302,9 +302,9 @@ func TestUpdateStall(t *testing.T) {
 			})
 		})
 		t.Run("a count of one stalls the first update alone", func(t *testing.T) {
-			r, _, _ := stalledIn(t, controller.PhaseVerify, nil, `{"phase":"verify","count":1}`)
+			r, _, _ := stalledIn(t, update.PhaseVerify, nil, `{"phase":"verify","count":1}`)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			runOf(t, r, controller.RunAbandoned, controller.PhaseVerify)
+			runOf(t, r, update.RunAbandoned, update.PhaseVerify)
 			r.clk.Advance(bootTimeOf(t))
 			if got := pushImage(t, r, imageGood); got.Status != 202 {
 				t.Fatalf("the second update = %d, want it taken", got.Status)
@@ -312,7 +312,7 @@ func TestUpdateStall(t *testing.T) {
 			r.clk.Advance(verifyTime)
 			for {
 				rs := updatesOf(t, r).Runs
-				if len(rs) == 2 && rs[1].Phase == controller.PhaseApply && !rs[1].Stalled {
+				if len(rs) == 2 && rs[1].Phase == update.PhaseApply && !rs[1].Stalled {
 					break
 				}
 				select {
@@ -321,7 +321,7 @@ func TestUpdateStall(t *testing.T) {
 					t.Fatalf("the second update did not pass its verify, the ledger holds %+v", rs)
 				}
 			}
-			if st := updatesOf(t, r).Stalls; len(st) != 1 || st[0].Applied != 1 || st[0].Phase != controller.PhaseVerify {
+			if st := updatesOf(t, r).Stalls; len(st) != 1 || st[0].Applied != 1 || st[0].Phase != update.PhaseVerify {
 				t.Errorf("the stalls armed are %+v, want the one applied once", st)
 			}
 		})
@@ -329,9 +329,9 @@ func TestUpdateStall(t *testing.T) {
 			r := phasedNode(t, "", "")
 			armStall(t, r, `{"phase":"apply","count":1}`)
 			pushImage(t, r, imageGood)
-			runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+			runOf(t, r, update.RunRunning, update.PhaseVerify)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			runOf(t, r, controller.RunAbandoned, controller.PhaseVerify)
+			runOf(t, r, update.RunAbandoned, update.PhaseVerify)
 			r.clk.Advance(bootTimeOf(t))
 			if st := updatesOf(t, r).Stalls; len(st) != 1 || st[0].Applied != 0 {
 				t.Errorf("the stalls armed are %+v after an update abandoned before its apply, want the one unspent", st)
@@ -342,7 +342,7 @@ func TestUpdateStall(t *testing.T) {
 			r.clk.Advance(verifyTime)
 			for {
 				rs := updatesOf(t, r).Runs
-				if len(rs) == 2 && rs[1].Phase == controller.PhaseApply && rs[1].Stalled {
+				if len(rs) == 2 && rs[1].Phase == update.PhaseApply && rs[1].Stalled {
 					break
 				}
 				select {
@@ -360,7 +360,7 @@ func TestUpdateStall(t *testing.T) {
 			for _, c := range []struct{ name, torn string }{{"its state taken", ""}, {"a panic taking its state", "keeping"}} {
 				t.Run(c.name, func(t *testing.T) {
 					r, id := crashedStalled(t, c.torn)
-					if run := updatesOf(t, r).Runs[0]; run.Stalled || run.State != controller.RunAbandoned || run.Ended == nil {
+					if run := updatesOf(t, r).Runs[0]; run.Stalled || run.State != update.RunAbandoned || run.Ended == nil {
 						t.Errorf("the run after the crash is %+v, want it abandoned as a reset abandons it, no longer stalled",
 							run)
 					}
@@ -385,7 +385,7 @@ func TestUpdateStall(t *testing.T) {
 		t.Run("an update a crash panicked partway through ending is never resumed by a clear", func(t *testing.T) {
 			var armed atomic.Bool
 			armed.Store(true)
-			t.Cleanup(controller.OnUnland(func() {
+			t.Cleanup(update.OnUnland(func() {
 				if armed.CompareAndSwap(true, false) {
 					panic("a controller torn by the crash")
 				}
@@ -399,7 +399,7 @@ func TestUpdateStall(t *testing.T) {
 			if v, p := machineAt(t, r.n, biosApplying), machineAt(t, r.n, biosPending); v.Text != "" || p.Text != "" {
 				t.Errorf("the BIOS holds %+v applying and %+v pending after the clear, want no image", v, p)
 			}
-			if run := updatesOf(t, r).Runs[0]; run.State != controller.RunAbandoned && run.Phase != controller.PhaseVerify {
+			if run := updatesOf(t, r).Runs[0]; run.State != update.RunAbandoned && run.Phase != update.PhaseVerify {
 				t.Errorf("the run after the clear is %+v, want it abandoned or still in its verify", run)
 			}
 		})
@@ -445,7 +445,7 @@ func TestUpdateStall(t *testing.T) {
 				`{"after":"1m","act":"update-stall","body":{"phase":"verify"}}`)
 			advancedBy(t, r.n, "1m")
 			pushImage(t, r, imageGood)
-			stalledRun(t, r, controller.PhaseVerify)
+			stalledRun(t, r, update.PhaseVerify)
 		})
 	})
 }

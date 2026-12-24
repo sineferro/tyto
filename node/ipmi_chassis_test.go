@@ -700,7 +700,7 @@ func TestIPMIPlacesRefused(t *testing.T) {
 			modelServed(t, cfg)
 			continue
 		}
-		var u *Unmodelled
+		var u *ModelError
 		if _, err := cfg.New(t, clock.NewDriven(epoch)); !errors.As(err, &u) || !errors.Is(err, c.want) {
 			t.Errorf("%s starts with %v, want it unmodelled for %v", c.key, err, c.want)
 		}

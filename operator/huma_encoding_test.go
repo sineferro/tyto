@@ -11,13 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 )
 
-var update = flag.Bool("update", false, "rewrite the testdata golden files")
+var rewrite = flag.Bool("update", false, "rewrite the testdata golden files")
 
 // faultRows are listed faults whose fields hold the zero values, empty values and nil slices an encoder may treat
 // differently.
@@ -44,7 +45,7 @@ func responses() (reqs []struct{ method, path, body string }, b operator.Backend
 				Unknown:      0,
 				Uncalibrated: []operator.Uncalibrated{{Controller: "bmc"}},
 				Fixtures:     []operator.Fixture{{Controller: "bmc", Level: "1", Taken: at, Age: "1h0m0s"}},
-				Unmodelled:   []operator.Unmodelled{{Method: "PATCH", Path: "/s", Property: "P", Count: 2}},
+				Unmodelled:   []controller.UnmodelledWrite{{Method: "PATCH", Path: "/s", Property: "P", Count: 2}},
 				Unlisted:     3,
 				Dropped:      4,
 				Divergences: []operator.Divergence{{Kind: "zero"},
@@ -52,9 +53,9 @@ func responses() (reqs []struct{ method, path, body string }, b operator.Backend
 				Failures: []operator.Failure{{Kind: "panic", Unit: "admin", Marker: "crash-1", At: at}},
 			}
 		},
-		Requests: func() ([]operator.Request, error) {
-			return []operator.Request{
-				{Method: "GET", Path: "/a\xffb", Query: "q=<&>", Auth: "none", At: at, Done: at},
+		Requests: func() ([]controller.LogEntry, error) {
+			return []controller.LogEntry{
+				{Method: "GET", Path: "/a\xffb", RawQuery: "q=<&>", Auth: "none", At: at, Done: at},
 				{Method: "POST", Path: "/p", Status: 201, At: at, Done: at, Fault: "reset", Pinned: true},
 			}, nil
 		},
@@ -92,7 +93,7 @@ func TestResponseEncoding(t *testing.T) {
 			fmt.Fprintf(&got, "%s %s\n%d %s\n%s\n", r.method, r.path, w.Code, w.Header().Get("Content-Type"), w.Body.String())
 		}
 		const golden = "testdata/responses.golden"
-		if *update {
+		if *rewrite {
 			if err := os.WriteFile(golden, []byte(got.String()), 0o644); err != nil {
 				t.Fatal(err)
 			}

@@ -73,7 +73,7 @@ func FuzzEntryForms(f *testing.F) {
 		if !valid {
 			v.Validity = machine.Unpowered
 		}
-		row := controller.Bound{Pointer: "/MetricValues/0/MetricValue", Key: "q0", Entry: "e0",
+		row := controller.BoundProperty{Pointer: "/MetricValues/0/MetricValue", Key: "q0", Entry: "e0",
 			Stamp: "/MetricValues/0/Timestamp", Forms: forms,
 			Kind:   []controller.Kind{controller.Number, controller.Bool, controller.Text}[kind%3],
 			Number: []profile.Number{profile.AsCaptured, profile.Shortest, profile.IntString}[number%3]}
@@ -83,7 +83,9 @@ func FuzzEntryForms(f *testing.F) {
 		s, err := controller.New(src, wrapped, machinetest.New(clk, map[machine.Key]machine.Value{}), clk,
 			controller.WithBinding(controller.Binding{
 				Report: func(string) (machine.Value, time.Time, bool) { return v, stamp, true },
-				At:     func(path string) []controller.Bound { return map[string][]controller.Bound{report: {row}}[path] }}))
+				At: func(path string) []controller.BoundProperty {
+					return map[string][]controller.BoundProperty{report: {row}}[path]
+				}}))
 		if err != nil {
 			t.Fatal(err)
 		}

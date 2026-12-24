@@ -294,7 +294,7 @@ func TestIPMILANAsPatch(t *testing.T) {
 	wantPatched(t, byRedfish, theOnlyLAN, `{"IPv4Addresses":`+strings.Replace(first, "192.0.2.10", "198.51.100.20", 1)+`}`)
 	wantPatched(t, byRedfish, theOnlyLAN, `{"VLAN":{"VLANId":43,"VLANEnable":false}}`)
 	a, b := byIPMI.n.current().Save(), byRedfish.n.current().Save()
-	if len(a.Store) != 3 || !slices.EqualFunc(a.Store, b.Store, func(x, y controller.Kept) bool {
+	if len(a.Store) != 3 || !slices.EqualFunc(a.Store, b.Store, func(x, y controller.StoredValue) bool {
 		return x.Place == y.Place && bytes.Equal(x.Value, y.Value)
 	}) {
 		t.Errorf("a Set leaves %s, want %s as a PATCH does", a.Store, b.Store)
@@ -536,7 +536,7 @@ func TestIPMILANRefused(t *testing.T) {
 			fits("a check", cfg.Check(t))
 			n, err := cfg.New(t, clock.NewDriven(epoch))
 			fits("a start", err)
-			var u *Unmodelled
+			var u *ModelError
 			if err == nil {
 				n.Close()
 			} else if !errors.As(err, &u) {

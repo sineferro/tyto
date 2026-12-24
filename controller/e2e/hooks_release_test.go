@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 const needsHook = "the controller options and fetch dial a test sets are only linked with the test hooks"
@@ -30,7 +31,7 @@ func preconditioned(t testing.TB, _ profile.Value[profile.Refusal]) controller.O
 }
 
 // dialing is never reached: a test that dials through its own function skips first, by needsHooks.
-func dialing(*controller.Fetch, func(ctx context.Context, network, addr string) (net.Conn, error)) {}
+func dialing(*update.Fetch, func(ctx context.Context, network, addr string) (net.Conn, error)) {}
 
 // needsHooks skips a test whose fetches dial through a function of its own.
 func needsHooks(t testing.TB) {

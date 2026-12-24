@@ -24,6 +24,7 @@ import (
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/ipmiclient"
@@ -580,7 +581,7 @@ const busy = 0xce
 func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	t.Helper()
 	moved := make(chan struct{}, 64)
-	t.Cleanup(controller.OnMove(func() {
+	t.Cleanup(update.OnMove(func() {
 		select {
 		case moved <- struct{}{}:
 		default:
@@ -623,9 +624,9 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 			nodetest.Within(t, moved)
 		}
 	}
-	runs(controller.PhaseVerify)
+	runs(update.PhaseVerify)
 	testkit.Must(t, r.n.clk.Advance(10*time.Second))
-	runs(controller.PhaseApply)
+	runs(update.PhaseApply)
 	s := l.as(replayAccount, proto.PrivilegeAdministrator)
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
 	l.chassis("boot flags", s, writes, setBootOptions, flags, onceUEFI, toPXE, 0, 0, 0)

@@ -218,12 +218,12 @@ func TestCapturedPagesDropped(t *testing.T) {
 	const k = 2
 	bodies, asked := firstPages(k, "")
 	sim := func(drop ...int) *qrig {
-		at := map[string][]controller.Bound{}
+		at := map[string][]controller.BoundProperty{}
 		vals := map[machine.Key]machine.Value{}
 		form := profile.Invalid{Reading: profile.Null, Resource: profile.Dropped}
 		for id := 1; id <= qEntryN; id++ {
 			key := machine.Key("r" + strconv.Itoa(id))
-			at[qEntries+"/"+strconv.Itoa(id)] = []controller.Bound{{Pointer: "/Reading", Key: key, Invalid: form}}
+			at[qEntries+"/"+strconv.Itoa(id)] = []controller.BoundProperty{{Pointer: "/Reading", Key: key, Invalid: form}}
 			vals[key] = valid("1")
 			if slices.Contains(drop, id) {
 				vals[key] = machine.Value{Text: "1", Validity: machine.Unpowered}

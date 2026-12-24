@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -29,15 +30,15 @@ const (
 )
 
 // phased is the update rig's service running its updates in phases.
-func phased() controller.Update {
+func phased() update.Config {
 	u := updated()
-	u.Phases = &controller.Phases{
+	u.Phases = &update.Phases{
 		Transfer: []string{"T.1"},
-		Verify:   controller.PhaseTime{For: verifyFor, Messages: []string{"V.1"}},
-		Apply:    controller.PhaseTime{For: applyFor, Messages: []string{"A.1"}},
+		Verify:   update.PhaseTime{For: verifyFor, Messages: []string{"V.1"}},
+		Apply:    update.PhaseTime{For: applyFor, Messages: []string{"A.1"}},
 		Activate: []string{"W.1"},
 	}
-	u.Rule = func(string, string) controller.FlashRule { return controller.FlashRule{} }
+	u.Rule = func(string, string) update.FlashRule { return update.FlashRule{} }
 	return u
 }
 
@@ -45,28 +46,28 @@ func phased() controller.Update {
 // machine does, and whose moves wait on.
 type flashed struct {
 	*wrig
-	cfg   controller.Update
+	cfg   update.Config
 	moved chan struct{}
 	mu    sync.Mutex
 	asked []time.Time // the node times the machine was asked to flash at
 }
 
-func flashRigOf(t *testing.T, cfg controller.Update, opts ...controller.Option) *flashed {
+func flashRigOf(t *testing.T, cfg update.Config, opts ...controller.Option) *flashed {
 	t.Helper()
 	return flashRigOn(t, writeTree(), cfg, opts...)
 }
 
 // flashRigOn is flashRigOf over tree.
-func flashRigOn(t *testing.T, tree captured, cfg controller.Update, opts ...controller.Option) *flashed {
+func flashRigOn(t *testing.T, tree captured, cfg update.Config, opts ...controller.Option) *flashed {
 	t.Helper()
 	wr := withReset(writesWith(families[0].forms, nil))
 	wr.Update = &cfg
 	w := writeRigOn(t, families[0], tree, append([]controller.Option{controller.WithWrites(wr)}, opts...)...)
 	f := &flashed{wrig: w, cfg: cfg, moved: make(chan struct{}, 1024)}
-	t.Cleanup(controller.OnMove(func() { f.moved <- struct{}{} }))
+	t.Cleanup(update.OnMove(func() { f.moved <- struct{}{} }))
 	t.Cleanup(func() {
 		w.m.Stop()
-		controller.Unwatched()
+		update.Unwatched()
 	})
 	w.m.Script(func(c machine.Command, s machine.Instant) (machine.Result, []machine.Change) {
 		if a, is := c.Act.(machine.Flash); is {
@@ -141,7 +142,7 @@ func (f *flashed) task(t *testing.T, loc string) (state, percent string, msgs []
 	return state, percent, msgs
 }
 
-func (f *flashed) run(t *testing.T) controller.Run {
+func (f *flashed) run(t *testing.T) update.Run {
 	t.Helper()
 	rs := f.cfg.Ledger.Report().Runs
 	if len(rs) == 0 {
@@ -150,7 +151,7 @@ func (f *flashed) run(t *testing.T) controller.Run {
 	return rs[0]
 }
 
-func (f *flashed) wantRun(t *testing.T, what, state, phase string) controller.Run {
+func (f *flashed) wantRun(t *testing.T, what, state, phase string) update.Run {
 	t.Helper()
 	r := f.run(t)
 	if r.State != state || r.Phase != phase {
@@ -167,7 +168,7 @@ func TestUpdatePhases(t *testing.T) {
 		if state != "Running" || !slices.Equal(msgs, []string{"T.1", "V.1"}) {
 			t.Errorf("at the answer the Task is %s with %v, want running in its verify", state, msgs)
 		}
-		f.wantRun(t, "at the answer", controller.RunRunning, controller.PhaseVerify)
+		f.wantRun(t, "at the answer", update.RunRunning, update.PhaseVerify)
 		if _, pc, _ := f.task(t, loc); pc != "25" {
 			t.Errorf("at the answer the Task is %s%% complete, want 25", pc)
 		}
@@ -194,18 +195,18 @@ func TestUpdatePhases(t *testing.T) {
 		if st != `"Running"` || pc != "50" || !slices.Equal(msgs, []string{"T.1", "V.1", "A.1"}) {
 			t.Errorf("in its apply the Task is %s at %s with %v", st, pc, msgs)
 		}
-		f.wantRun(t, "in its apply", controller.RunRunning, controller.PhaseApply)
+		f.wantRun(t, "in its apply", update.RunRunning, update.PhaseApply)
 		if b := f.push(pushURI, imgGood); b.Status == 202 {
 			t.Error("an update while one applies was taken")
 		}
 		f.after(applyFor)
 		f.applyDone("v2")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 		st, pc, msgs = f.task(t, loc)
 		if st != `"Running"` || pc != "75" || !slices.Equal(msgs, []string{"T.1", "V.1", "A.1", "W.1"}) {
 			t.Errorf("awaiting its activation the Task is %s at %s with %v", st, pc, msgs)
 		}
-		r := f.wantRun(t, "awaiting its activation", controller.RunRunning, controller.PhaseActivate)
+		r := f.wantRun(t, "awaiting its activation", update.RunRunning, update.PhaseActivate)
 		if r.Ended != nil {
 			t.Errorf("a run that awaits its activation ended at %v", r.Ended)
 		}
@@ -213,13 +214,13 @@ func TestUpdatePhases(t *testing.T) {
 			t.Errorf("an update while one awaits its activation = %d, want it taken", b.Status)
 		}
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, dropped(gpuPend), holding(gpuAct, "v2"))
-		f.settles(t, controller.RunCompleted, controller.PhaseDone)
+		f.settles(t, update.RunCompleted, update.PhaseDone)
 		st, pc, _ = f.task(t, loc)
 		if st != `"Completed"` || pc != "100" {
 			t.Errorf("after its activation the Task is %s at %s, want completed", st, pc)
 		}
 		first := f.cfg.Ledger.Report().Runs[0]
-		if first.State != controller.RunCompleted || first.Phase != controller.PhaseDone || first.Ended == nil ||
+		if first.State != update.RunCompleted || first.Phase != update.PhaseDone || first.Ended == nil ||
 			first.Sets["gpu1.firmware"] != "v2" {
 			t.Errorf("the run ended as %+v, want completed and done", first)
 		}
@@ -232,7 +233,7 @@ func TestUpdatePhases(t *testing.T) {
 		taskOf(t, f.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")))
 		f.after(verifyFor + applyFor)
 		f.applyDone("v2")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 		if b := f.push(pushURI, imgGood); b.Status != 202 {
 			t.Errorf("an update while a SimpleUpdate awaits its activation = %d, want it taken", b.Status)
 		}
@@ -267,7 +268,7 @@ func TestUpdatePhases(t *testing.T) {
 	})
 	t.Run("a rule's apply time wins over the phase's", func(t *testing.T) {
 		cfg := phased()
-		cfg.Rule = func(c, fw string) controller.FlashRule { return controller.FlashRule{Apply: 30 * time.Second} }
+		cfg.Rule = func(c, fw string) update.FlashRule { return update.FlashRule{Apply: 30 * time.Second} }
 		f := flashRigOf(t, cfg)
 		f.push(pushURI, imgGood)
 		f.after(verifyFor)
@@ -286,9 +287,9 @@ func TestUpdatePhases(t *testing.T) {
 		boardSlot := machine.Slot("board1", "firmware", machine.Applying)
 		boardPend := machine.Slot("board1", "firmware", machine.Pending)
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(boardSlot), holding(boardPend, "b7"))
-		f.wantRun(t, "with the gpu still applying", controller.RunRunning, controller.PhaseApply)
+		f.wantRun(t, "with the gpu still applying", update.RunRunning, update.PhaseApply)
 		f.applyDone("v3")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 	})
 	t.Run("an image's flash is one act of the machine", func(t *testing.T) {
 		f := flashRigOf(t, phased())
@@ -327,7 +328,7 @@ func TestUpdatePhases(t *testing.T) {
 			return machine.Result{Outcome: machine.Refused, Constraint: "dark"}, nil
 		})
 		f.after(verifyFor)
-		r := f.wantRun(t, "after the refusal", controller.RunRefused, controller.PhaseApply)
+		r := f.wantRun(t, "after the refusal", update.RunRefused, update.PhaseApply)
 		if st, _, _ := f.task(t, loc); st != `"Exception"` || r.Ended == nil {
 			t.Errorf("the Task is %s and the run ended %v, want an exception", st, r.Ended)
 		}
@@ -338,7 +339,7 @@ func TestUpdatePhases(t *testing.T) {
 }
 
 func TestUpdateInterrupted(t *testing.T) {
-	apply := func(t *testing.T, cfg controller.Update) (*flashed, string) {
+	apply := func(t *testing.T, cfg update.Config) (*flashed, string) {
 		t.Helper()
 		f := flashRigOf(t, cfg)
 		loc, _, _, _ := taskOf(t, f.push(pushURI, imgGood))
@@ -347,21 +348,21 @@ func TestUpdateInterrupted(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name, result string
-		rule         controller.FlashRule
+		rule         update.FlashRule
 		changes      []machine.Change
 	}{
-		{"fallback", "fallback", controller.FlashRule{}, []machine.Change{holding(gpuMark, "fallback")}},
-		{"recovery", "recovery", controller.FlashRule{Recovery: "BOOT-1"}, []machine.Change{holding(gpuAct, "BOOT-1")}},
-		{"dark", "dark", controller.FlashRule{}, []machine.Change{{Key: gpuBrick, Value: ok("")}}},
+		{"fallback", "fallback", update.FlashRule{}, []machine.Change{holding(gpuMark, "fallback")}},
+		{"recovery", "recovery", update.FlashRule{Recovery: "BOOT-1"}, []machine.Change{holding(gpuAct, "BOOT-1")}},
+		{"dark", "dark", update.FlashRule{}, []machine.Change{{Key: gpuBrick, Value: ok("")}}},
 	} {
 		t.Run("T-MODEL-355 "+c.name, func(t *testing.T) {
 			cfg := phased()
-			cfg.Rule = func(string, string) controller.FlashRule { return c.rule }
+			cfg.Rule = func(string, string) update.FlashRule { return c.rule }
 			f, loc := apply(t, cfg)
 			f.cut(c.changes...)
-			f.settles(t, controller.RunInterrupted, controller.PhaseApply)
-			r := f.wantRun(t, "after the cut", controller.RunInterrupted, controller.PhaseApply)
-			if r.Outcome == nil || *r.Outcome != (controller.RunOutcome{Component: "gpu1", Firmware: "firmware",
+			f.settles(t, update.RunInterrupted, update.PhaseApply)
+			r := f.wantRun(t, "after the cut", update.RunInterrupted, update.PhaseApply)
+			if r.Outcome == nil || *r.Outcome != (update.Outcome{Component: "gpu1", Firmware: "firmware",
 				Result: c.result}) || r.Ended == nil {
 				t.Errorf("the run's outcome is %+v, ended %v", r.Outcome, r.Ended)
 			}
@@ -379,21 +380,21 @@ func TestUpdateInterrupted(t *testing.T) {
 	t.Run("the outcome is the one the cut left, whatever the machine holds by the time it is read", func(t *testing.T) {
 		for _, c := range []struct {
 			name, result string
-			rule         controller.FlashRule
+			rule         update.FlashRule
 			cut, after   []machine.Change
 		}{
-			{"a recovery the level act then overwrites", "recovery", controller.FlashRule{Recovery: "BOOT-1"},
+			{"a recovery the level act then overwrites", "recovery", update.FlashRule{Recovery: "BOOT-1"},
 				[]machine.Change{holding(gpuAct, "BOOT-1")}, []machine.Change{holding(gpuAct, "v9")}},
-			{"a dark part then replaced", "dark", controller.FlashRule{},
+			{"a dark part then replaced", "dark", update.FlashRule{},
 				[]machine.Change{{Key: gpuBrick, Value: ok("")}}, []machine.Change{dropped(gpuBrick)}},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				cfg := phased()
-				cfg.Rule = func(string, string) controller.FlashRule { return c.rule }
+				cfg.Rule = func(string, string) update.FlashRule { return c.rule }
 				f, _ := apply(t, cfg)
 				f.cut(c.cut...)
 				f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, c.after...)
-				f.settles(t, controller.RunInterrupted, controller.PhaseApply)
+				f.settles(t, update.RunInterrupted, update.PhaseApply)
 				if r := f.run(t); r.Outcome == nil || r.Outcome.Result != c.result {
 					t.Errorf("the run's outcome is %+v, want %s", r.Outcome, c.result)
 				}
@@ -407,14 +408,14 @@ func TestUpdateInterrupted(t *testing.T) {
 		f.after(verifyFor)
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(gpuSlot), dropped(gpuMark),
 			holding(gpuPend, "v2"))
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 	})
 	t.Run("an image that lands active, which no reset need realise, completes the run with no activation", func(t *testing.T) {
 		cfg := phased()
-		cfg.Rule = func(string, string) controller.FlashRule { return controller.FlashRule{Recovery: "v2"} }
+		cfg.Rule = func(string, string) update.FlashRule { return update.FlashRule{Recovery: "v2"} }
 		f, loc := apply(t, cfg)
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(gpuSlot), holding(gpuAct, "v2"))
-		f.settles(t, controller.RunCompleted, controller.PhaseDone)
+		f.settles(t, update.RunCompleted, update.PhaseDone)
 		if _, _, msgs := f.task(t, loc); !slices.Equal(msgs, []string{"T.1", "V.1", "A.1"}) {
 			t.Errorf("the Task holds %v, want no activation's messages", msgs)
 		}
@@ -422,7 +423,7 @@ func TestUpdateInterrupted(t *testing.T) {
 	t.Run("an end of the apply the machine has forgotten is read from the machine as it stands", func(t *testing.T) {
 		f := flashRigOf(t, phased())
 		var once atomic.Bool
-		defer controller.OnMove(func() {
+		defer update.OnMove(func() {
 			// Only once the flash is made: a move before it is no part of this apply.
 			if len(f.flashes()) > 0 && once.CompareAndSwap(false, true) {
 				f.applyDone("v2")
@@ -432,13 +433,13 @@ func TestUpdateInterrupted(t *testing.T) {
 		})()
 		f.push(pushURI, imgGood)
 		f.after(verifyFor)
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 	})
 	t.Run("an apply that ends with no outcome and no image is abandoned: the part was replaced", func(t *testing.T) {
 		f, _ := apply(t, phased())
 		f.cut(holding(gpuAct, "v1"))
-		f.settles(t, controller.RunAbandoned, controller.PhaseApply)
-		if r := f.wantRun(t, "after the replace", controller.RunAbandoned, controller.PhaseApply); r.Outcome != nil {
+		f.settles(t, update.RunAbandoned, update.PhaseApply)
+		if r := f.wantRun(t, "after the replace", update.RunAbandoned, update.PhaseApply); r.Outcome != nil {
 			t.Errorf("the run holds the outcome %+v", r.Outcome)
 		}
 	})
@@ -446,8 +447,8 @@ func TestUpdateInterrupted(t *testing.T) {
 		f, loc := apply(t, phased())
 		f.sim.Reset()
 		f.cut(holding(gpuMark, "fallback"))
-		f.settles(t, controller.RunInterrupted, controller.PhaseApply)
-		f.wantRun(t, "after the reset", controller.RunInterrupted, controller.PhaseApply)
+		f.settles(t, update.RunInterrupted, update.PhaseApply)
+		f.wantRun(t, "after the reset", update.RunInterrupted, update.PhaseApply)
 		f.after(bootPause)
 		if a := f.do("GET", loc, "", basicFor(admin)); a.Status != 404 {
 			t.Errorf("a Task after the controller's reset = %d, want gone", a.Status)
@@ -456,7 +457,7 @@ func TestUpdateInterrupted(t *testing.T) {
 	t.Run("an apply whose machine has stopped ends abandoned, with nothing left to watch", func(t *testing.T) {
 		f, _ := apply(t, phased())
 		f.m.Stop()
-		f.settles(t, controller.RunAbandoned, controller.PhaseApply)
+		f.settles(t, update.RunAbandoned, update.PhaseApply)
 	})
 	t.Run("a controller that replaces another holds the apply it goes on with, as busy", func(t *testing.T) {
 		f, _ := apply(t, phased())
@@ -466,14 +467,14 @@ func TestUpdateInterrupted(t *testing.T) {
 			t.Error("an update at the next controller while the apply goes on was taken")
 		}
 		f.applyDone("v2")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 		if b := next.push(pushURI, imgGood); b.Status != 202 {
 			t.Errorf("an update at the next controller once the apply ended = %d, want it taken", b.Status)
 		}
 	})
 	t.Run("a cut the machine left behind holds the outcome of an apply carried to another", func(t *testing.T) {
 		cfg := phased()
-		cfg.Rule = func(string, string) controller.FlashRule { return controller.FlashRule{Recovery: "BOOT-1"} }
+		cfg.Rule = func(string, string) update.FlashRule { return update.FlashRule{Recovery: "BOOT-1"} }
 		f, _ := apply(t, cfg)
 		f.cut(holding(gpuAct, "BOOT-1"))
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, holding(gpuAct, "v9"))
@@ -481,7 +482,7 @@ func TestUpdateInterrupted(t *testing.T) {
 		t.Cleanup(m.Stop)
 		next := f.successorOn(t, m, nil)
 		next.sim.Continue(f.sim)
-		f.settles(t, controller.RunInterrupted, controller.PhaseApply)
+		f.settles(t, update.RunInterrupted, update.PhaseApply)
 		if r := f.run(t); r.Outcome == nil || r.Outcome.Result != "recovery" {
 			t.Errorf("the run's outcome is %+v, want recovery", r.Outcome)
 		}
@@ -493,13 +494,13 @@ func TestUpdateInterrupted(t *testing.T) {
 		next.sim.Continue(f.sim)
 		f.m.Stop()
 		m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(gpuSlot), holding(gpuPend, "v2"))
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 		m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, dropped(gpuPend), holding(gpuAct, "v2"))
-		f.settles(t, controller.RunCompleted, controller.PhaseDone)
+		f.settles(t, update.RunCompleted, update.PhaseDone)
 	})
 	t.Run("a cut whose batch the machine left has forgotten is read from that machine as it stands", func(t *testing.T) {
 		cfg := phased()
-		cfg.Rule = func(string, string) controller.FlashRule { return controller.FlashRule{Recovery: "BOOT-1"} }
+		cfg.Rule = func(string, string) update.FlashRule { return update.FlashRule{Recovery: "BOOT-1"} }
 		f, _ := apply(t, cfg)
 		f.cut(holding(gpuAct, "BOOT-1"))
 		f.m.Forget(f.m.View().Seq())
@@ -507,7 +508,7 @@ func TestUpdateInterrupted(t *testing.T) {
 		t.Cleanup(m.Stop)
 		next := f.successorOn(t, m, nil)
 		next.sim.Continue(f.sim)
-		f.settles(t, controller.RunInterrupted, controller.PhaseApply)
+		f.settles(t, update.RunInterrupted, update.PhaseApply)
 		if r := f.run(t); r.Outcome == nil || r.Outcome.Result != "recovery" {
 			t.Errorf("the run's outcome is %+v, want recovery", r.Outcome)
 		}
@@ -528,15 +529,15 @@ func TestUpdateInterrupted(t *testing.T) {
 		next.sim.Continue(mid.sim)
 		between.Stop()
 		last.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(gpuSlot), holding(gpuPend, "v2"))
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 	})
 	t.Run("a controller that replaces another goes on with its apply and its Task", func(t *testing.T) {
 		f, loc := apply(t, phased())
 		next := f.successor(t, phased())
 		next.sim.Continue(f.sim)
 		f.applyDone("v2")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
-		if r := f.wantRun(t, "at the next controller", controller.RunRunning, controller.PhaseActivate); r.Ended != nil {
+		f.settles(t, update.RunRunning, update.PhaseActivate)
+		if r := f.wantRun(t, "at the next controller", update.RunRunning, update.PhaseActivate); r.Ended != nil {
 			t.Errorf("the run ended at %v", r.Ended)
 		}
 		if a := next.read(loc); a.Status != 200 {
@@ -555,7 +556,7 @@ func TestUpdateAbandoned(t *testing.T) {
 		t.Run("a reset in the verify abandons the update: no flash, no Task, the controller free", func(t *testing.T) {
 			f, loc := verifying(t)
 			f.sim.Reset()
-			r := f.wantRun(t, "after the reset", controller.RunAbandoned, controller.PhaseVerify)
+			r := f.wantRun(t, "after the reset", update.RunAbandoned, update.PhaseVerify)
 			if r.Ended == nil {
 				t.Error("the abandoned run has no end")
 			}
@@ -574,7 +575,7 @@ func TestUpdateAbandoned(t *testing.T) {
 			f, loc := verifying(t)
 			next := f.successor(t, phased())
 			next.sim.Continue(f.sim)
-			f.wantRun(t, "after the move", controller.RunAbandoned, controller.PhaseVerify)
+			f.wantRun(t, "after the move", update.RunAbandoned, update.PhaseVerify)
 			f.after(verifyFor)
 			if len(f.flashes()) != 0 {
 				t.Errorf("flashes %+v after the move, want none", f.flashes())
@@ -587,14 +588,14 @@ func TestUpdateAbandoned(t *testing.T) {
 }
 
 // successor is a controller on the same machine and clock, with the node's ledger, that takes the place of the first.
-func (f *flashed) successor(t *testing.T, cfg controller.Update) *wrig {
+func (f *flashed) successor(t *testing.T, cfg update.Config) *wrig {
 	t.Helper()
 	cfg.Ledger = f.cfg.Ledger
 	return f.successorOn(t, f.m, &cfg)
 }
 
 // successorOn is a controller on m that takes the place of the first, taking updates as cfg says, or none where it is nil.
-func (f *flashed) successorOn(t *testing.T, m *machinetest.Machine, cfg *controller.Update) *wrig {
+func (f *flashed) successorOn(t *testing.T, m *machinetest.Machine, cfg *update.Config) *wrig {
 	t.Helper()
 	w := withReset(writesWith(f.f.forms, nil))
 	w.Update = cfg
@@ -617,7 +618,7 @@ func TestDarkOwnImage(t *testing.T) {
 			w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, c)
 		}
 		answers := func() bool {
-			return !w.do("GET", update, "", basicFor(admin)).Unanswered && !w.push(pushURI, imgGood).Unanswered
+			return !w.do("GET", updateService, "", basicFor(admin)).Unanswered && !w.push(pushURI, imgGood).Unanswered
 		}
 		if !answers() {
 			t.Fatal("a controller whose image is whole answers nothing")
@@ -630,7 +631,7 @@ func TestDarkOwnImage(t *testing.T) {
 		if answers() {
 			t.Error("a controller whose own image is dark answers")
 		}
-		if a := w.do("GET", update, "", basicFor(admin)); !a.Unanswered {
+		if a := w.do("GET", updateService, "", basicFor(admin)); !a.Unanswered {
 			t.Errorf("a read answered %d", a.Status)
 		}
 		mark("bmc1", false)
@@ -693,7 +694,7 @@ func TestUpdateLock(t *testing.T) {
 		t.Helper()
 		cfg := phased()
 		cfg.Busy = "busy"
-		cfg.Refusals["busy"] = controller.UpdateRefusal{Now: &busy}
+		cfg.Refusals["busy"] = update.Refusal{Now: &busy}
 		cfg.Phases.LockReset, cfg.Phases.LockWrites = reset, writes
 		return flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt))
 	}
@@ -713,13 +714,13 @@ func TestUpdateLock(t *testing.T) {
 	verifying := func(t *testing.T, f *flashed) {
 		t.Helper()
 		f.push(pushURI, imgGood)
-		f.wantRun(t, "in the verify", controller.RunRunning, controller.PhaseVerify)
+		f.wantRun(t, "in the verify", update.RunRunning, update.PhaseVerify)
 	}
 	applying := func(t *testing.T, f *flashed) {
 		t.Helper()
 		verifying(t, f)
 		f.after(verifyFor)
-		f.wantRun(t, "in the apply", controller.RunRunning, controller.PhaseApply)
+		f.wantRun(t, "in the apply", update.RunRunning, update.PhaseApply)
 	}
 	t.Run("with no lock a manager reset in the apply is taken, and its reset reaches the machine", func(t *testing.T) {
 		f := rig(t, false, false)
@@ -734,7 +735,7 @@ func TestUpdateLock(t *testing.T) {
 		verifying(t, f)
 		refused(t, "a manager reset in the verify", managerReset(f))
 		f.after(verifyFor)
-		f.wantRun(t, "after a refused reset", controller.RunRunning, controller.PhaseApply)
+		f.wantRun(t, "after a refused reset", update.RunRunning, update.PhaseApply)
 		refused(t, "a manager reset in the apply", managerReset(f))
 		if gaveReset(f) {
 			t.Error("the machine was given the controller's reset")
@@ -743,7 +744,7 @@ func TestUpdateLock(t *testing.T) {
 			t.Errorf("a PATCH under a lock of the manager reset alone = %d, want it judged as ever", a.Status)
 		}
 		f.applyDone("v2")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 		f.wantDone("a manager reset once the apply ended", managerReset(f))
 	})
 	t.Run("a lock of writes alone leaves the manager reset in the apply to be taken", func(t *testing.T) {
@@ -762,7 +763,7 @@ func TestUpdateLock(t *testing.T) {
 			t.Errorf("a GET in the apply = %d, want it answered", a.Status)
 		}
 		f.applyDone("v2")
-		f.settles(t, controller.RunRunning, controller.PhaseActivate)
+		f.settles(t, update.RunRunning, update.PhaseActivate)
 		if a := patch(f); a.Status == busy.Status {
 			t.Errorf("a PATCH once the apply ended = %d, want it judged as ever", a.Status)
 		}
@@ -777,7 +778,7 @@ func TestUpdateLock(t *testing.T) {
 		}
 		cfg := phased()
 		cfg.Busy = "busy"
-		cfg.Refusals["busy"] = controller.UpdateRefusal{Now: &busy}
+		cfg.Refusals["busy"] = update.Refusal{Now: &busy}
 		cfg.Phases.LockReset, cfg.Phases.LockWrites = true, true
 		f := flashRigOn(t, tree, cfg, controller.WithManager(managerAt))
 		applying(t, f)
@@ -800,7 +801,7 @@ func TestUpdateLock(t *testing.T) {
 				t.Error("the machine was not given the controller's reset")
 			}
 			f.cut(holding(gpuMark, "fallback"))
-			f.settles(t, controller.RunInterrupted, controller.PhaseApply)
+			f.settles(t, update.RunInterrupted, update.PhaseApply)
 		})
 	}
 }

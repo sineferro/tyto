@@ -538,7 +538,7 @@ func TestIPMIStatusOfAnother(t *testing.T) {
 // A machine without sensors has nothing follow it.
 func TestIPMISensorHook(t *testing.T) {
 	t.Parallel()
-	if h := modelServed(t, levelRig(t, "surface")).n.current().SensorHook(); h != nil {
+	if h := modelServed(t, levelRig(t, "surface")).n.current().IPMI().SensorHook(); h != nil {
 		t.Errorf("a machine without sensors is followed by %T", h)
 	}
 }

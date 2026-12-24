@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/operator"
 )
@@ -111,8 +112,8 @@ func TestPinsAPI(t *testing.T) {
 					{Target: pins.Target{Controller: "satellite", Path: "/r", MetricProperty: "/p#/a", MetricID: "T"},
 						Value: json.RawMessage(`40`), At: at.Add(time.Second)}}}
 			},
-			Requests: func() ([]operator.Request, error) {
-				return []operator.Request{{Method: "GET", Path: "/s", Auth: "basic", Status: 200, At: at, Done: at,
+			Requests: func() ([]controller.LogEntry, error) {
+				return []controller.LogEntry{{Method: "GET", Path: "/s", Auth: "basic", Status: 200, At: at, Done: at,
 					Pinned: true}, {Method: "GET", Path: "/t", Auth: "basic", Status: 200, At: at, Done: at}}, nil
 			},
 		})

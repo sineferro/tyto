@@ -61,7 +61,7 @@ type account struct {
 	initial          secret // a configured account's password as configured
 	failures         int
 	failed, lockedTo time.Time
-	user             uint8          // its IPMI user id, 0 where Sessions.IPMI is not set
+	user             uint8          // its IPMI user id, 0 where the controller serves no IPMI
 	access           uint8          // the bits of its access over IPMI
 	noSOL            bool           // it may not activate serial over LAN
 	level            ipmi.Privilege // its highest level over IPMI, where it has no role to give it one
@@ -81,8 +81,8 @@ type session struct {
 type table struct {
 	seed     []byte
 	accounts []*account
-	captured map[string]int // the captured policy values, by name
-	kept     func() []Kept  // the configuration store as it stands
+	captured map[string]int       // the captured policy values, by name
+	kept     func() []StoredValue // the configuration store as it stands
 	nextID   int
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
@@ -149,7 +149,8 @@ func ruleSetOf(p profile.Sessions) ruleSet {
 		DeleteOwn: p.DeleteOwnAccount.V}
 }
 
-func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
+// newTable is the table of the accounts, and of the users of IPMI where is, which is nil for none, does not split them.
+func newTable(ss Sessions, is *IPMISettings, src Recorded, now func() time.Time) (*table, error) {
 	r := ruleSetOf(ss.Profile)
 	if len(ss.Accounts) > MaxAccounts {
 		return nil, errRules
@@ -173,7 +174,10 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 	}
 	unknown := derive(unknownLabel, seed, 0)
 	t := &table{seed: seed, rules: r, byKey: map[[32]byte]*session{}, now: now, unknown: secret{d: unknown[:]},
-		ipmi: ss.IPMI && !ss.SplitUsers, levels: ss.Levels, unauthorized: [][]byte{r.Unauthorized.Body}}
+		unauthorized: [][]byte{r.Unauthorized.Body}}
+	if is != nil && !is.SplitUsers {
+		t.ipmi, t.levels = true, is.Levels
+	}
 	if ss.UnauthorizedPath != "" {
 		t.unauthorized = cut(r.Unauthorized.Body, ss.UnauthorizedPath)
 	}

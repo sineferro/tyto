@@ -33,7 +33,7 @@ func FuzzRestore(f *testing.F) {
 		w.wantDone("PATCH before the restore", w.write("PATCH", syslog, `{"SyslogServer":"192.0.2.1"}`))
 		before := w.sim.Save()
 		k := kept(path, pointer, value)
-		d := controller.Durable{Store: []controller.Kept{k}, Lockdown: lock}
+		d := controller.Durable{Store: []controller.StoredValue{k}, Lockdown: lock}
 		if twice {
 			d.Store = append(d.Store, k)
 		}

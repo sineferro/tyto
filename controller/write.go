@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
@@ -64,13 +65,13 @@ type Behaviour interface {
 	// Check judges p, a bound property a write sets at path; Unjudged leaves it to the captured checks.
 	Check(path string, p Property, snap machine.Instant) Verdict
 	// Action carries out the action advertised at path with the parameters props; Unjudged for one it does not.
-	Action(path string, props []Property, snap machine.Instant) Acted
+	Action(path string, props []Property, snap machine.Instant) ActionOutcome
 }
 
 // FormActor is a Behaviour that states forms that are neither a POST of an action nor a PATCH of a resource.
 type FormActor interface {
 	// Form carries out the form of method at path with the parameters props; Unjudged for one it does not state.
-	Form(method, path string, props []Property, snap machine.Instant) Acted
+	Form(method, path string, props []Property, snap machine.Instant) ActionOutcome
 }
 
 // Verdict is a family's judgement of a value or an action.
@@ -91,17 +92,17 @@ const (
 	Malformed
 )
 
-// Acted is what a family makes of an action: its verdict, the parameter a refusal names, the machine act an
+// ActionOutcome is what a family makes of an action: its verdict, the parameter a refusal names, the machine act an
 // accepted one carries out, nil for none, the values it keeps in the configuration store, and the body an accepted
 // one answers with where the action's schema gives it a result, nil for the family's done form.
-type Acted struct {
+type ActionOutcome struct {
 	Verdict  Verdict
 	Property string
 	Act      machine.Act
-	Keep     []Kept
+	Keep     []StoredValue
 	Body     []byte
 	// Serve is the certificate and key the controller's service presents from then on; nil changes nothing.
-	Serve *Served
+	Serve *ServiceCertificate
 	// Secret marks the property a refusal names as one whose value it must not quote.
 	Secret bool
 }
@@ -115,7 +116,7 @@ type Writes struct {
 	Resets     Behaviour           // carries out a system's reset; nil refuses one as unsupported
 	Forms      profile.Writes      // the family's answers
 	// Update is what takes a firmware image pushed to the update service; nil refuses every upload as unsupported.
-	Update *Update
+	Update *update.Config
 	// Certificate is the place that reads back the certificate the service presents, which a snapshot keeps with its
 	// key; zero for none.
 	Certificate Place
@@ -143,7 +144,7 @@ var ErrWrites = errors.New("controller: writes need every form, each one a contr
 // complete says whether w has every form in a Base message that its arguments fill or empty, with a status, and an update
 // service that can run.
 func (w *Writes) complete() bool {
-	if w.Update != nil && !w.Update.valid() {
+	if w.Update != nil && !answersUpdates(w.Update) {
 		return false
 	}
 	for _, f := range w.Forms.Forms() {
@@ -173,15 +174,17 @@ func WithWrites(w Writes) Option { return func(s *settings) { s.writes = &w } }
 // WithReports has the controller hold r, the metric report entries it refreshes, in its snapshot.
 func WithReports(r *Reports) Option { return func(s *settings) { s.reports = r } }
 
-// Unmodelled is one write the model cannot carry out, refused and listed in the run's validity: its method,
+// UnmodelledWrite is one write the model cannot carry out, refused and listed in the run's validity: its method,
 // path and property, the last empty for an upload, and how often it came.
-type Unmodelled struct {
-	Method, Path, Property string
-	Count                  int
+type UnmodelledWrite struct {
+	Method   string `json:"method"`
+	Path     string `json:"path"`
+	Property string `json:"property"`
+	Count    int    `json:"count"`
 }
 
 // Unmodelled lists the writes refused as unmodelled, in the order each first came.
-func (s *Sim) Unmodelled() []Unmodelled {
+func (s *Sim) Unmodelled() []UnmodelledWrite {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	return slices.Clone(s.unmod)
@@ -280,7 +283,7 @@ func (s *Sim) identifyOnly(r *Request) bool {
 
 // identifying says whether at is a place of the controller's own that shows the identify state, which a lockdown lets be set.
 func (s *Sim) identifying(at Place) bool {
-	return at.Pointer == "/LocationIndicatorActive" || at == s.chassis.Identify
+	return at.Pointer == "/LocationIndicatorActive" || at == s.ipmi.chassis.Identify
 }
 
 // gate answers a write the controller refuses before it is routed: while it boots, in lockdown, and unread.
@@ -443,9 +446,9 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 			return refuse(*bad, name(p), arg, name(p))
 		}
 	}
-	set := make([]Kept, len(props))
+	set := make([]StoredValue, len(props))
 	for i, p := range props {
-		set[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
+		set[i] = StoredValue{Place: Place{target, p.Pointer}, Value: p.Value}
 	}
 	if bad := s.clash(set, lookup(s.storeNow())); bad != "" {
 		return refuse(f.NotInList.V, bad, "", bad)
@@ -453,7 +456,8 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	if len(unclassified) > 0 {
 		return refuse(f.NotWritable.V, unclassified[0], unclassified[0])
 	}
-	if i := slices.IndexFunc(set, func(k Kept) bool { return s.shows.owns(k.Place) }); i >= 0 && s.ntpOn(s.storeNow(), snap) {
+	if i := slices.IndexFunc(set, func(k StoredValue) bool { return s.shows.owns(k.Place) }); i >= 0 &&
+		s.ntpOn(s.storeNow(), snap) {
 		return &denied{form: clockSynchronised, prop: name(props[i]),
 			args: []string{name(props[i]), name(Property{Pointer: s.ntpAt.Pointer})}, machine: true}
 	}
@@ -472,9 +476,9 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	if len(bound) > 0 && !s.enactProps(target, bound, snap, false) {
 		return &denied{form: f.Machine.V, machine: true}
 	}
-	ks := make([]Kept, len(stored))
+	ks := make([]StoredValue, len(stored))
 	for i, p := range stored {
-		ks[i] = Kept{Place: Place{target, p.Pointer}, Value: p.Value}
+		ks[i] = StoredValue{Place: Place{target, p.Pointer}, Value: p.Value}
 	}
 	s.keep(ks)
 	return nil
@@ -553,7 +557,7 @@ func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
 
 // carryOut is the answer to a write the family's code judged as acted, with props: its refusal, or its act carried out
 // and its values kept.
-func (s *Sim) carryOut(acted Acted, props []Property, now time.Time) Answer {
+func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Answer {
 	if bad := s.verdict(acted.Verdict); bad != nil {
 		if acted.Property == "" {
 			return s.reply(*bad, now, "")
@@ -732,14 +736,14 @@ func (s *Sim) record(method, path string, props ...string) {
 	added := 0
 	for _, prop := range props {
 		prop = capped(prop)
-		i := slices.IndexFunc(s.unmod, func(u Unmodelled) bool {
+		i := slices.IndexFunc(s.unmod, func(u UnmodelledWrite) bool {
 			return u.Method == method && u.Path == path && u.Property == prop
 		})
 		switch {
 		case i >= 0:
 			s.unmod[i].Count++
 		case len(s.unmod) < maxUnmodelled && added < maxPerRequest:
-			s.unmod = append(s.unmod, Unmodelled{Method: method, Path: path, Property: prop, Count: 1})
+			s.unmod = append(s.unmod, UnmodelledWrite{Method: method, Path: path, Property: prop, Count: 1})
 			added++
 		default:
 			s.unlisted++
@@ -843,15 +847,15 @@ func parentOf(pointer string) string { return pointer[:strings.LastIndexByte(poi
 
 // keptAt is what the controller holds for path as of now, the store's values and the identify state, and the chassis as it was
 // in the same hold.
-func (s *Sim) keptAt(path string, now time.Time) ([]Kept, chassis) {
+func (s *Sim) keptAt(path string, now time.Time) ([]StoredValue, chassis) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.chassis.over(path, heldAt(s.store, path), now), s.chassis
+	return s.ipmi.chassis.over(path, heldAt(s.store, path), now), s.ipmi.chassis
 }
 
 // heldAt is what store holds for path.
-func heldAt(store []Kept, path string) []Kept {
-	var ks []Kept
+func heldAt(store []StoredValue, path string) []StoredValue {
+	var ks []StoredValue
 	for _, k := range store {
 		if k.Path == path {
 			ks = append(ks, k)
@@ -862,14 +866,14 @@ func heldAt(store []Kept, path string) []Kept {
 
 // stored is body, captured at path, with ks, what the controller holds for path, and then what the family shows from snap
 // spliced into their places, and whether that changed it.
-func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap machine.Instant) ([]byte, bool) {
+func (s *Sim) stored(path string, body []byte, ks []StoredValue, pinned []string, snap machine.Instant) ([]byte, bool) {
 	out, changed := spliced(body, ks, pinned)
 	if s.writeRules == nil || s.writeRules.Behaviour == nil {
 		return out, changed
 	}
-	var shown []Kept
+	var shown []StoredValue
 	for _, p := range s.writeRules.Behaviour.Shown(path, body, s.storeOf(path, snap, false)) {
-		shown = append(shown, Kept{Place: Place{path, p.Pointer}, Value: p.Value})
+		shown = append(shown, StoredValue{Place: Place{path, p.Pointer}, Value: p.Value})
 	}
 	out, more := spliced(out, shown, pinned)
 	return out, changed || more
@@ -877,8 +881,8 @@ func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap 
 
 // spliced is body with each of ks spliced into its place, a place the body lacks added to its object, and whether
 // that changed it. A place at or above or below a pinned pointer is the pin's. Nothing else in body changes.
-func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
-	mine := slices.DeleteFunc(slices.Clone(ks), func(k Kept) bool { return meets(k.Pointer, pinned) })
+func spliced(body []byte, ks []StoredValue, pinned []string) ([]byte, bool) {
+	mine := slices.DeleteFunc(slices.Clone(ks), func(k StoredValue) bool { return meets(k.Pointer, pinned) })
 	if len(mine) == 0 {
 		return body, false
 	}

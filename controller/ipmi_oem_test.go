@@ -30,7 +30,8 @@ func oemSim(pointer string, form profile.OEMForm) (*Sim, error) {
 	at := Place{boundsPath, pointer}
 	return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Properties: rules}),
-		WithSessions(Sessions{Seed: []byte("oem"), Profile: logRules, OEM: []OEMCommand{{Set: at, Form: form},
+		WithSessions(Sessions{Seed: []byte("oem"), Profile: logRules}),
+		WithIPMI(IPMISettings{OEM: []OEMCommand{{Set: at, Form: form},
 			{Answer: []OEMField{{TextSource: TextSource{Place: at}, Form: form}}}}}))
 }
 

@@ -442,7 +442,7 @@ func TestSettledStart(t *testing.T) {
 			dir := machines.Crafted(t, machines.Replace("platforms/boot/controllers/bmc/L1.yaml",
 				`source: host.power}`, "source: host.power}\n  - {at: \"/redfish/v1/Nowhere#/Reading\", source: host.power}"))
 			_, err := bootStart(t, dir, epoch)
-			if m, ok := errors.AsType[*Unmodelled](err); !ok || m.Step != stepDerive {
+			if m, ok := errors.AsType[*ModelError](err); !ok || m.Step != stepDerive {
 				t.Errorf("New = %v, want the model refused at its derive", err)
 			}
 		})

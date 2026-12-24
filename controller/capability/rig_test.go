@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
@@ -154,7 +155,7 @@ func bmcAt(t *testing.T, mach *machines.M, bundle string, tune ...tuning) *bmc {
 	}
 	cs, err := capability.New(capability.Context{ID: "bmc", Source: own, Paths: paths, System: system, Computer: computer,
 		Post: post, Complete: complete, Enumerations: enumsOf(caps), Hardware: &pl.Hardware, Images: pl.Images.Entries,
-		Ledger: controller.NewLedger()}, caps)
+		Ledger: update.NewLedger()}, caps)
 	if err != nil {
 		t.Fatal(err)
 	}

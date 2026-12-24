@@ -30,7 +30,7 @@ func TestSendBounds(t *testing.T) {
 	go func() {
 		defer close(sent)
 		for i := range maxQueued + 1 {
-			snd.send(g, Appended{ID: i + 1, Entry: "e", At: time.Unix(0, 0)})
+			snd.send(g, AppendedEntry{ID: i + 1, Entry: "e", At: time.Unix(0, 0)})
 		}
 	}()
 	select {

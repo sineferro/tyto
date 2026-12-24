@@ -117,15 +117,15 @@ func TestLevelHooks(t *testing.T) {
 			if got := r.fetch(t, "POST", levelsHost, `{}`); got.Status/100 == 2 {
 				t.Fatalf("an unmodelled POST = %d, want refused", got.Status)
 			}
-			row := controller.Unmodelled{Method: "POST", Path: levelsHost, Count: 1}
-			if rows, _ := unmodelledOf(t, r.n); !slices.Equal(rows, []controller.Unmodelled{row}) {
+			row := controller.UnmodelledWrite{Method: "POST", Path: levelsHost, Count: 1}
+			if rows, _ := unmodelledOf(t, r.n); !slices.Equal(rows, []controller.UnmodelledWrite{row}) {
 				t.Fatalf("the unmodelled writes before the level are %+v, want %+v", rows, row)
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			if f := r.n.Validity().Failures; len(f) != 1 {
 				t.Errorf("the failures after the level are %+v, want the one before it", f)
 			}
-			if rows, _ := unmodelledOf(t, r.n); !slices.Equal(rows, []controller.Unmodelled{row}) {
+			if rows, _ := unmodelledOf(t, r.n); !slices.Equal(rows, []controller.UnmodelledWrite{row}) {
 				t.Errorf("the unmodelled writes after the level are %+v, want %+v", rows, row)
 			}
 		})

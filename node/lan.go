@@ -93,9 +93,13 @@ func (n *Node) ipmiOf(l *life, mo *model, p profile.IPMI, sdr []platform.StoredR
 	}
 	cfg.Opened = func(sessions int) bool { return answering(v.surface.Connected(sessions)) }
 	cfg.Ran = func(r ipmi.Ran) {
-		l.ctl.IPMIAnswered(controller.IPMIRequest{At: r.At, Channel: r.Channel, Session: r.Session, Privilege: uint8(r.Level),
-			NetFn: r.Command.NetFn, Command: r.Command.Number, Code: r.Code, Length: r.Length, Fault: string(r.Fault),
-			Lost: r.Lost}, v.came)
+		e := controller.IPMILogEntry{At: r.At, IPMIRequest: controller.IPMIRequest{Channel: r.Channel, Session: r.Session,
+			Privilege: uint8(r.Level), NetFn: r.Command.NetFn, Command: r.Command.Number, Length: r.Length,
+			Fault: string(r.Fault)}}
+		if !r.Lost {
+			e.Code = &r.Code
+		}
+		l.ctl.IPMI().LogRequest(e, v.came)
 	}
 	// The sessions are a process's: they end with each restart of the surface, and as the controller ends them.
 	cfg.Ended = func() uint64 {

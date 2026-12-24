@@ -286,7 +286,7 @@ func (b Binding) Bind(p profile.Profile, owner func(path string) string) control
 	drops := false
 	var apart map[machine.Key]string
 	for _, bs := range at {
-		drops = drops || slices.ContainsFunc(bs, func(x controller.Bound) bool {
+		drops = drops || slices.ContainsFunc(bs, func(x controller.BoundProperty) bool {
 			return x.Invalid.Resource == profile.Dropped || x.Invalid.Resource == profile.Unlisted
 		})
 		for _, x := range bs {
@@ -298,7 +298,7 @@ func (b Binding) Bind(p profile.Profile, owner func(path string) string) control
 			}
 		}
 	}
-	return controller.Binding{At: func(path string) []controller.Bound { return at[path] }, Drops: drops, Apart: apart,
+	return controller.Binding{At: func(path string) []controller.BoundProperty { return at[path] }, Drops: drops, Apart: apart,
 		ETag: func(path string) profile.ETag { return Bodies(p, owner(path)).ETag.V }}
 }
 
@@ -375,13 +375,13 @@ var interval = regexp.MustCompile(`^P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)
 // whose own state reads Absent, and the machine holds the presence of components alone. A reading the controller cannot take is
 // written null where p says its controller does, outside the reports; a report entry is read as the controller
 // refreshes it, its Timestamp beside it, in the entry forms p gives its controller.
-func (b Binding) Bounds(p profile.Profile) map[string][]controller.Bound {
-	out := map[string][]controller.Bound{}
+func (b Binding) Bounds(p profile.Profile) map[string][]controller.BoundProperty {
+	out := map[string][]controller.BoundProperty{}
 	for _, r := range b.Rows {
 		bodies := Bodies(p, r.Controller)
 		n := map[Form]profile.Number{AsCaptured: profile.AsCaptured, Shortest: profile.Shortest,
 			IntString: profile.IntString, BySurface: bodies.Numbers[r.Surface].V}[r.Form]
-		x := controller.Bound{Pointer: r.Pointer, Number: n, Floor: r.Transform == Floor}
+		x := controller.BoundProperty{Pointer: r.Pointer, Number: n, Floor: r.Transform == Floor}
 		if part, ok := r.Source.Part(); ok {
 			x.Part = part
 		} else {

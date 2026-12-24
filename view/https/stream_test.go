@@ -22,6 +22,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/controllertest"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -30,6 +31,7 @@ const upload = "/up"
 // streamer is a controller that takes the bodies of POSTs to upload as streams of at most limit bytes, and hands what
 // it saw of each to read, which answers it; every other request is answered 200.
 type streamer struct {
+	controllertest.Idle
 	limit int64
 	read  func(*controller.Request) controller.Answer
 	mu    sync.Mutex
@@ -60,8 +62,6 @@ func (s *streamer) Taken(r *controller.Request, status int) {
 func (s *streamer) Failure(_ string, status int) controller.Answer {
 	return controller.Answer{Status: status}
 }
-func (s *streamer) Expire(*controller.Request) {}
-func (s *streamer) Down() bool                 { return false }
 
 func (s *streamer) requests() []controller.Request {
 	s.mu.Lock()
@@ -104,7 +104,7 @@ func servedOn(t *testing.T, s *streamer, ln net.Listener, lim Limits) (addr stri
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, s, clk, lim, func() { t.Error("an answer panicked") }, WithFaults(fs))
+		done <- serve(ctx, ln, cert, s, fs, nil, clk, lim, func() { t.Error("an answer panicked") })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -444,6 +444,7 @@ func TestStreamedBodies(t *testing.T) {
 // drainer reads a streamed body whole and then waits, as a controller that fetches does, until it is released or its
 // context ends, and says which.
 type drainer struct {
+	controllertest.Idle
 	read, release chan struct{}
 	ended         chan bool
 }

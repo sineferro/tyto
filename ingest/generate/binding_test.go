@@ -48,7 +48,7 @@ func written(b generate.Binding, p profile.Profile) controller.Binding {
 	for _, r := range b.Rows {
 		relayed[r.Path] = r.Controller == string(relayIn(p))
 	}
-	return controller.Binding{At: func(path string) []controller.Bound { return at[path] },
+	return controller.Binding{At: func(path string) []controller.BoundProperty { return at[path] },
 		Apart: b.Bind(p, func(string) string { return "" }).Apart,
 		ETag: func(path string) profile.ETag {
 			if relayed[path] {
@@ -447,7 +447,7 @@ func TestBounds(t *testing.T) {
 		{Path: "/c", Pointer: "/D", Controller: "bmc", Source: "q:d", Form: generate.IntString, Transform: generate.Floor},
 		{Path: "/c", Pointer: "/E", Controller: "bmc", Source: "q:e", Form: generate.Shortest},
 	}}
-	want := map[string][]controller.Bound{
+	want := map[string][]controller.BoundProperty{
 		"/a": {{Pointer: "/R", Key: "q:a", Number: profile.AsCaptured, Null: true}},
 		"/b": {{Pointer: "/R", Key: "q:b", Number: profile.Shortest, Null: true},
 			{Pointer: "/S", Key: "q:c", Number: profile.AsCaptured, Null: true}},

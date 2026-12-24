@@ -78,8 +78,6 @@ const (
 	maxBytes   = maxBody
 )
 
-var errFaultable = errors.New("https: faults need a controller that can take them")
-
 // Clone is f with a body of its own.
 func (f Fault) Clone() fault.Fault {
 	f.Given = slices.Clone(f.Given)
@@ -242,7 +240,7 @@ func validRetry(v string) bool {
 }
 
 // override is the answer a Status fault gives in c's place for path.
-func override(c Faultable, f Fault, p string) controller.Answer {
+func override(c Controller, f Fault, p string) controller.Answer {
 	a := c.Failure(p, f.Code)
 	switch f.Body {
 	case EmptyBody:
@@ -272,7 +270,7 @@ func staled(seed []byte, head []wire.Header) []wire.Header {
 // faulting is a listener's fault table and the controller its faults reach.
 type faulting struct {
 	fs *fault.Table
-	c  Faultable
+	c  Controller
 }
 
 var (

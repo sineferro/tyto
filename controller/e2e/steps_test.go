@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -26,9 +26,9 @@ func (j *judged) times() int {
 
 // steppedBy is the update service whose firmware steps let an update through when allow says so, and the record of what it
 // was asked. Its blocked form answers 405, which no other refusal of the rig does.
-func steppedBy(allow bool) (controller.Update, *judged) {
+func steppedBy(allow bool) (update.Config, *judged) {
 	u, j := updated(), &judged{}
-	u.Refusals["blocked"] = controller.UpdateRefusal{Now: &profile.Refusal{Status: 405, Form: profile.Redfish,
+	u.Refusals["blocked"] = update.Refusal{Now: &profile.Refusal{Status: 405, Form: profile.Redfish,
 		Message: "ActionNotSupported"}}
 	u.Blocked = "blocked"
 	u.Follows = func(_ machine.Instant, writes []machine.WriteSlot) bool {
@@ -56,7 +56,7 @@ func TestFirmwareSteps(t *testing.T) {
 				a := w.push(pushURI, imgGood)
 				w.wantRefusal("an update the steps refuse", a, blocked)
 				w.wantNoCommand("an update the steps refuse")
-				want := controller.Run{Target: "push", State: "refused", Phase: "verify", SHA256: hexOf(imgGood)}
+				want := update.Run{Target: "push", State: "refused", Phase: "verify", SHA256: hexOf(imgGood)}
 				wantRun(t, f.name, cfg.Ledger, want)
 				if r := runs(t, cfg.Ledger)[0]; r.By != "steps" || len(r.Sets) != 0 {
 					t.Errorf("the run says it was refused by %q and set %v, want by steps and no version", r.By, r.Sets)
@@ -82,8 +82,8 @@ func TestFirmwareSteps(t *testing.T) {
 		}
 		t.Run("a Task refusal ends at once with its messages where the update runs in no phases", func(t *testing.T) {
 			cfg, _ := steppedBy(false)
-			end := controller.TaskEnd{Phase: "verify", Messages: []string{"Steps.1.0.No"}}
-			cfg.Refusals["blocked"] = controller.UpdateRefusal{Task: &end}
+			end := update.TaskEnd{Phase: "verify", Messages: []string{"Steps.1.0.No"}}
+			cfg.Refusals["blocked"] = update.Refusal{Task: &end}
 			w := updateRig(t, families[0], cfg)
 			if _, state, _, msgs := taskOf(t, w.push(pushURI, imgGood)); state != "Exception" ||
 				!slices.Equal(msgs, end.Messages) {
@@ -108,7 +108,7 @@ func TestFirmwareSteps(t *testing.T) {
 		t.Run("an armed refusal answers before the steps, and its count falls", func(t *testing.T) {
 			cfg, j := steppedBy(false)
 			w := updateRig(t, families[0], cfg)
-			arming(t, w, cfg.Ledger, controller.Arming{Form: "bad-image", Count: 1})
+			arming(t, w, cfg.Ledger, update.Arming{Form: "bad-image", Count: 1})
 			a := w.push(pushURI, imgGood)
 			w.wantRefusal("the update the armed refusal meets", a, armed)
 			if r := runs(t, cfg.Ledger)[0]; r.By != "act" || j.times() != 0 {

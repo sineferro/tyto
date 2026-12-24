@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -189,7 +190,7 @@ func TestMachineActs(t *testing.T) {
 					r := firstModelled(t, mappedMachine(t, mapped, phases, busy))
 					pushImage(t, r, imageGood)
 					r.clk.Advance(verifyTime)
-					runOf(t, r, controller.RunRunning, controller.PhaseApply)
+					runOf(t, r, update.RunRunning, update.PhaseApply)
 					before := machineState(t, r)
 					if got := r.fetch(t, c.method, c.path, c.body); got.Status != 409 {
 						t.Errorf("%s %s in the apply = %d %s, want the busy form's 409", c.method, c.path, got.Status, got.Body)

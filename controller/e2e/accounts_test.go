@@ -781,7 +781,7 @@ func TestAccountPrivileges(t *testing.T) {
 			got = w.write("PATCH", other, `{"RoleId":"Operator"}`)
 			w.wantPropRefusal("an Administrator's change of a role", got, f.forms.NotWritable, "RoleId")
 			w.wantUnmodelled("a role change",
-				controller.Unmodelled{Method: "PATCH", Path: other, Property: "RoleId", Count: 1})
+				controller.UnmodelledWrite{Method: "PATCH", Path: other, Property: "RoleId", Count: 1})
 			if v := w.member(other); v.RoleID != "ReadOnly" {
 				t.Errorf("%s: after the refused role change the account's role reads %s", f.name, v.RoleID)
 			}
@@ -1105,7 +1105,7 @@ func TestAccountFieldsAreHostile(t *testing.T) {
 			w.wantPropRefusal("a create setting Description", got, f.forms.NotWritable, "Description")
 			w.wantShutOut("the account refused for Description", "un-a", "pw-x-01234")
 			w.wantUnmodelled("a create setting Description",
-				controller.Unmodelled{Method: "POST", Path: acctsPath, Property: "Description", Count: 1})
+				controller.UnmodelledWrite{Method: "POST", Path: acctsPath, Property: "Description", Count: 1})
 		})
 	})
 }

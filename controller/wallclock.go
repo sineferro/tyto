@@ -266,7 +266,7 @@ func behind(a, b time.Duration) time.Duration {
 // it off to set the clock, so that the set is kept; where no PATCH could store it off, it stays on and has the clock.
 func (s *Sim) SetTime(at time.Time) {
 	if s.ntpOn(s.storeNow(), s.m.View()) {
-		off := []Kept{{Place: s.ntpAt, Value: json.RawMessage("false")}}
+		off := []StoredValue{{Place: s.ntpAt, Value: json.RawMessage("false")}}
 		if _, err := s.restorable(off); err != nil {
 			return
 		}
@@ -286,7 +286,7 @@ func (s *Sim) unsynchronise() {
 
 // ntpClock has the clock follow NTP as it stands in store as of snap: the reference's while it is on, and where it is not
 // and the reference's still, going on from there.
-func (s *Sim) ntpClock(store []Kept, snap machine.Instant) {
+func (s *Sim) ntpClock(store []StoredValue, snap machine.Instant) {
 	switch {
 	case s.ntpOn(store, snap):
 		s.synchronise()
@@ -447,10 +447,10 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 	}); err != nil || len(shown) == 0 {
 		return body
 	}
-	var ks []Kept
+	var ks []StoredValue
 	for i, there := range capturedFor(body, shown) {
 		if there.isValue { // which a bare link has not
-			ks = append(ks, Kept{Place{path, shown[i].Pointer}, shown[i].Value})
+			ks = append(ks, StoredValue{Place{path, shown[i].Pointer}, shown[i].Value})
 		}
 	}
 	out, _ := spliced(body, ks, pinned)

@@ -401,12 +401,12 @@ func TestShownKeys(t *testing.T) {
 func TestSamples(t *testing.T) {
 	t.Parallel()
 	t.Run("a copy keeps the entries it may, each within its bytes", func(t *testing.T) {
-		var held []controller.Held
+		var held []controller.ReportValue
 		for i := range maxSamples + 5 {
-			held = append(held, controller.Held{ID: strconv.Itoa(i), Value: machine.Value{Text: "1"}})
+			held = append(held, controller.ReportValue{ID: strconv.Itoa(i), Value: machine.Value{Text: "1"}})
 		}
-		wide := controller.Held{ID: "wide", Value: machine.Value{Text: strings.Repeat("9", maxSampleText+1)}}
-		held = append([]controller.Held{wide}, held...)
+		wide := controller.ReportValue{ID: "wide", Value: machine.Value{Text: strings.Repeat("9", maxSampleText+1)}}
+		held = append([]controller.ReportValue{wide}, held...)
 		held[1].Value.Text = strings.Repeat("9", maxSampleText)
 		got := samplesOf(held)
 		if len(got) != maxSamples {

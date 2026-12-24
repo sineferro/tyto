@@ -20,9 +20,9 @@ import (
 	"github.com/sineferro/tyto/machine"
 )
 
-// Bound is one property a controller writes from the machine: where it sits in its resource, the key of the
+// BoundProperty is one property a controller writes from the machine: where it sits in its resource, the key of the
 // machine value it shows, the form its surface writes a number in, and whether it shows the value's floor.
-type Bound struct {
+type BoundProperty struct {
 	Pointer string
 	Key     machine.Key
 	Number  profile.Number
@@ -58,7 +58,7 @@ const (
 // resource out; where none may, no read looks for one.
 type Binding struct {
 	Drops  bool
-	At     func(path string) []Bound
+	At     func(path string) []BoundProperty
 	ETag   func(path string) profile.ETag
 	Report func(id string) (machine.Value, time.Time, bool)
 	// Apart is the value each quantity of a place held apart was captured with.
@@ -91,7 +91,7 @@ func (s *Sim) asServed(path string, res Resource, snap machine.Instant) (_ Resou
 }
 
 // asServedWith is asServed with ks as what the controller holds for path.
-func (s *Sim) asServedWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
+func (s *Sim) asServedWith(path string, res Resource, ks []StoredValue, snap machine.Instant) (_ Resource, pinned []string,
 	kept, changed bool) {
 	if res.Defect {
 		return res, nil, false, false
@@ -180,13 +180,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	if f, ok := beneath(snap).(Sampled); ok {
 		report = f.Sample
 	}
-	byID := map[string]map[string]Bound{}
-	places := func(id string) map[string]Bound {
+	byID := map[string]map[string]BoundProperty{}
+	places := func(id string) map[string]BoundProperty {
 		m, ok := byID[id]
 		if !ok {
 			for _, b := range s.binding.At(id) {
 				if m == nil {
-					m = map[string]Bound{}
+					m = map[string]BoundProperty{}
 				}
 				m[b.Pointer] = b
 			}
@@ -224,7 +224,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	lits := map[string][]byte{}        // and its literal
 	words := map[string]string{}       // each Status's State and Health to write, by pointer
 	var omit []string                  // the places whose member is left out
-	var listed []Bound                 // members left out of their arrays: of parts absent, or holding a reading dropped
+	var listed []BoundProperty         // members left out of their arrays: of parts absent, or holding a reading dropped
 	for _, sc := range scalars {
 		pointer, at := sc.pointer, sc.at
 		lit := body[at.Start:at.End]
@@ -281,7 +281,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			}
 			leaves := b.Invalid.Resource == profile.Dropped || b.Invalid.Resource == profile.Unlisted
 			if el, ok := element(pointer); ok && leaves && !meets(el, pinned) {
-				listed = append(listed, Bound{Pointer: el})
+				listed = append(listed, BoundProperty{Pointer: el})
 			}
 			if b.Invalid.Reading == profile.Omitted {
 				omit = append(omit, pointer)
@@ -325,7 +325,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			cuts = append(cuts, overwrite{at: at, text: q})
 		}
 	}
-	member := func(prefix string, m map[string]Bound) {
+	member := func(prefix string, m map[string]BoundProperty) {
 		for _, b := range m {
 			b.Pointer = prefix + b.Pointer
 			if b.Kind == Member && !meets(b.Pointer, pinned) && s.gone(b, snap) {
@@ -340,7 +340,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	if s.binding.Drops {
 		for at, id := range named {
 			if indexed(at) && !meets(at, pinned) && s.unlisting(id, snap) != 0 {
-				listed = append(listed, Bound{Pointer: at})
+				listed = append(listed, BoundProperty{Pointer: at})
 			}
 		}
 	}
@@ -519,7 +519,9 @@ func escaped(body []byte, i int) bool {
 
 // gone says whether the part b names is absent, by the machine's absent fault, or dark, which a flash left it. A capture
 // lists members whose own state reads Absent, so only a part's absence takes a member out.
-func (s *Sim) gone(b Bound, snap machine.Instant) bool { return b.Part != "" && goneIn(b.Part, snap) }
+func (s *Sim) gone(b BoundProperty, snap machine.Instant) bool {
+	return b.Part != "" && goneIn(b.Part, snap)
+}
 
 func goneIn(part string, snap machine.Instant) bool {
 	for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
@@ -534,7 +536,7 @@ func goneIn(part string, snap machine.Instant) bool {
 // and whether it writes one. A state shown by a part reads Absent while the part is absent. A value the machine
 // cannot read is written as a report entry's forms say, or null where b asks for it over a number; any other is left
 // as captured.
-func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machine.Instant) ([]byte, bool) {
+func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, snap machine.Instant) ([]byte, bool) {
 	if b.Part != "" {
 		if lit[0] == '"' && s.gone(b, snap) {
 			return []byte(`"Absent"`), true
@@ -639,7 +641,7 @@ func stamped(lit []byte, t time.Time) ([]byte, bool) {
 // unlisted is body with each member of listed left out of its array, and the array's count, where it has one
 // beside it, lessened by those left out, and the count of its Members by those elsewhere besides. Members of one array
 // are rebuilt from those kept, joined as the first two were.
-func unlisted(body []byte, listed []Bound, elsewhere int) []byte {
+func unlisted(body []byte, listed []BoundProperty, elsewhere int) []byte {
 	arrays := map[string][]int{}
 	for _, b := range listed {
 		i := strings.LastIndexByte(b.Pointer, '/')

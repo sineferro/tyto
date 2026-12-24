@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package controller
+package update
 
 import (
 	"encoding/json"
@@ -11,7 +11,7 @@ import (
 
 // FuzzSimpleRequest holds the SimpleUpdate body reader to what it promises: a body it takes names an address with a host
 // and no login, whose scheme is that of the protocol it names or of one it was given, as a standard decode of the same
-// body reads it; one it refuses is refused by one of its three verdicts, whose value is never more than the body held
+// body reads it; one it refuses is refused by one of its three faults, whose value is never more than the body held
 // and never holds a login.
 func FuzzSimpleRequest(f *testing.F) {
 	for _, s := range []string{
@@ -44,15 +44,15 @@ func FuzzSimpleRequest(f *testing.F) {
 	}
 	protocols := []string{"HTTP", "HTTPS"}
 	f.Fuzz(func(t *testing.T, body string) {
-		u, targets, bad := simpleRequest([]byte(body), protocols)
+		u, targets, bad := SimpleRequest([]byte(body), protocols)
 		if len(targets) > maxTargets || slices.ContainsFunc(targets, func(t string) bool { return len(t) > maxTargetLen }) {
 			t.Fatalf("%q names %d targets, one past its bound", body, len(targets))
 		}
 		if bad != nil {
-			ok := bad.verdict == Malformed && bad.prop == "" && bad.arg == "" ||
-				bad.verdict == NotInList && bad.prop == "TransferProtocol" ||
-				bad.verdict == FormatError && bad.prop == "ImageURI" && !strings.Contains(bad.arg, "@")
-			if u != nil || targets != nil || !ok || len(bad.arg) > len(body) {
+			ok := bad.Fault == NotSimple && bad.Property == "" && bad.Value == "" ||
+				bad.Fault == NotListed && bad.Property == "TransferProtocol" ||
+				bad.Fault == NotAddress && bad.Property == "ImageURI" && !strings.Contains(bad.Value, "@")
+			if u != nil || targets != nil || !ok || len(bad.Value) > len(body) {
 				t.Fatalf("%q is refused as %+v with %v", body, bad, u)
 			}
 			return

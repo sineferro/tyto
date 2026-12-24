@@ -68,7 +68,8 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 	if err != nil {
 		return nil, lim, v, err
 	}
-	sessions, sdr, err := c.sessions(unauthorised)
+	c.sourced = append(c.sourced, c.unsupplied()...)
+	ipmiOpts, sdr, err := c.ipmi()
 	if err != nil {
 		return nil, lim, v, err
 	}
@@ -76,7 +77,10 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 	clk := nodeclock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
 	own := t.Source(answerer.BMC)
 	opts := []controller.Option{c.reads(answerer.BMC, c.p.Queries), controller.WithBinding(c.binding),
-		controller.WithTagSeed(seedOf(c.seed, "etag", string(answerer.BMC))), controller.WithSessions(sessions), c.pinned}
+		controller.WithTagSeed(seedOf(c.seed, "etag", string(answerer.BMC))), c.pinned,
+		controller.WithSessions(controller.Sessions{Seed: c.seed, Accounts: n.cfg.Accounts, Profile: c.p.Sessions,
+			UnauthorizedPath: unauthorised})}
+	opts = append(opts, ipmiOpts...)
 	if mo != nil {
 		w, rows, err := mo.writes(own, t.Held(answerer.BMC), c.p)
 		if err != nil {
@@ -109,7 +113,7 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 	for _, r := range l.relays {
 		r.bmc = l.ctl
 	}
-	if h := l.ctl.SensorHook(); h != nil {
+	if h := l.ctl.IPMI().SensorHook(); h != nil {
 		mo.m.Hook(sensorHook, h)
 	}
 	return l, https.Limits{Conns: c.p.Listener.Conns.V, Guard: c.p.Listener.Guard.V}, c.validity(l.ctl), nil
@@ -165,29 +169,31 @@ func (c *composition) reads(id answerer.ID, q profile.Queries) controller.Option
 		Expanding: c.expanding})
 }
 
-// sessions are the BMC's accounts and sessions, with what its IPMI answers from, and the sensor records it holds.
-func (c *composition) sessions(unauthorised string) (s controller.Sessions, sdr []platform.StoredRecord, err error) {
+// ipmi is what the BMC's IPMI answers from, and the sensor records it holds; no option where its tree serves none.
+func (c *composition) ipmi() (opts []controller.Option, sdr []platform.StoredRecord, err error) {
 	mo, p := c.mo, c.p.IPMI
+	if mo == nil || !mo.pl.ServesIPMI(string(answerer.BMC)) {
+		return nil, nil, nil
+	}
 	devices, deviceRows, err := mo.ipmiDevices(c.t.Source(answerer.BMC))
 	if err != nil {
-		return s, nil, err
+		return nil, nil, err
 	}
 	if sdr, err = mo.ipmiRecords(); err != nil {
-		return s, nil, err
+		return nil, nil, err
 	}
 	chassis, err := mo.ipmiChassis(p)
 	if err != nil {
-		return s, nil, err
+		return nil, nil, err
 	}
 	sensors, err := mo.ipmiSensors(sdr)
 	if err != nil {
-		return s, nil, err
+		return nil, nil, err
 	}
 	oem, err := mo.ipmiOEM(p)
 	if err != nil {
-		return s, nil, err
+		return nil, nil, err
 	}
-	c.sourced = append(c.sourced, c.unsupplied()...)
 	if i := mo.ipmi(); i != nil {
 		c.sourced = append(c.sourced, slices.Concat(channelRows(i.Channel), chassisRows(i, &mo.pl.Hardware), sensorRows(sdr),
 			deviceRows)...)
@@ -195,12 +201,11 @@ func (c *composition) sessions(unauthorised string) (s controller.Sessions, sdr 
 			c.sourced = append(c.sourced, solRows(i.SOL, consoleOf(mo.pl, string(answerer.BMC), i), solSettings(i.SOL))...)
 		}
 	}
-	return controller.Sessions{Seed: c.seed, Accounts: c.n.cfg.Accounts, Profile: c.p.Sessions,
-		UnauthorizedPath: unauthorised, IPMI: mo != nil && mo.pl.ServesIPMI(string(answerer.BMC)), LAN: mo.lanSwitch(),
+	return []controller.Option{controller.WithIPMI(controller.IPMISettings{LAN: mo.lanSwitch(),
 		SplitUsers: c.res.SplitUsers(), Levels: ipmiLevels(p), Channel: mo.ipmiChannel(p),
 		Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.Lockout.V,
 		BadPasswords: p.BadPasswords.V, Suites: suiteIDs(p),
-		SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.Versions()}, sdr, nil
+		SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.Versions()})}, sdr, nil
 }
 
 // The names of the profile's rows that an answer of the capture stands in for.
@@ -339,7 +344,7 @@ func (c *composition) validity(ctl *controller.Sim) operator.Validity {
 	}
 	if i := c.mo.ipmi(); i != nil {
 		v.Source = append(v.Source, bootRow(i.Boot, ctl.BootFlags()))
-		v.Source = append(v.Source, lanRows(ctl.LANPlaced())...)
+		v.Source = append(v.Source, lanRows(ctl.IPMI().LANPlaced())...)
 		v.Source = append(v.Source, c.mo.selRows(ctl)...)
 	}
 	return v

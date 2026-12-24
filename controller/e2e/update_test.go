@@ -23,6 +23,7 @@ import (
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -57,27 +58,27 @@ func slotsOf(sets map[string]string) []machine.WriteSlot {
 	return out
 }
 
-var badImage = controller.UpdateRefusal{Now: &profile.Refusal{Status: 422, Form: profile.Redfish, Message: "OperationNotAllowed"}}
+var badImage = update.Refusal{Now: &profile.Refusal{Status: 422, Form: profile.Redfish, Message: "OperationNotAllowed"}}
 
 // updated is the update service of the rig: a catalogue of three images and the refusals a roost could state.
-func updated() controller.Update {
-	return controller.Update{
-		Ledger: controller.NewLedger(), MaxImage: 1 << 20, Collection: tasks, Type: taskTyp,
-		Catalogue: map[[32]byte]controller.Image{
+func updated() update.Config {
+	return update.Config{
+		Ledger: update.NewLedger(), MaxImage: 1 << 20, Collection: tasks, Type: taskTyp,
+		Catalogue: map[[32]byte]update.Image{
 			sumOf(imgGood): {Sets: map[string]string{"gpu.firmware": "v2"}},
 			sumOf(imgTwo):  {Sets: map[string]string{"gpu.firmware": "v3", "board.firmware": "b7"}},
 			sumOf(imgBad):  {Refuse: "bad-image"},
 		},
-		Refusals: map[string]controller.UpdateRefusal{
+		Refusals: map[string]update.Refusal{
 			"bad-image":   badImage,
-			"verify-fail": {Task: &controller.TaskEnd{Phase: "verify", Messages: []string{"Update.1.0.VerificationFailed"}}},
+			"verify-fail": {Task: &update.TaskEnd{Phase: "verify", Messages: []string{"Update.1.0.VerificationFailed"}}},
 		},
 		Slots: slotsOf,
 	}
 }
 
 // updateRig is a write rig whose controller takes firmware updates as u says.
-func updateRig(t *testing.T, f family, u controller.Update, opts ...controller.Option) *wrig {
+func updateRig(t *testing.T, f family, u update.Config, opts ...controller.Option) *wrig {
 	t.Helper()
 	w := withReset(writesWith(f.forms, nil))
 	w.Update = &u
@@ -85,7 +86,7 @@ func updateRig(t *testing.T, f family, u controller.Update, opts ...controller.O
 }
 
 // each runs check on a rig of each family, given u built afresh.
-func eachUpdate(t *testing.T, u func() controller.Update, check func(f family, w *wrig, l *controller.Ledger)) {
+func eachUpdate(t *testing.T, u func() update.Config, check func(f family, w *wrig, l *update.Ledger)) {
 	t.Helper()
 	for _, f := range families {
 		cfg := u()
@@ -131,13 +132,13 @@ func mpart(parts ...part) ([]byte, wire.Header) {
 }
 
 // runs is the ledger's finished and running runs.
-func runs(t *testing.T, l *controller.Ledger) []controller.Run {
+func runs(t *testing.T, l *update.Ledger) []update.Run {
 	t.Helper()
 	return l.Report().Runs
 }
 
 // wantRun fails unless the ledger holds exactly one run, with the given fields; the rest are ignored.
-func wantRun(t *testing.T, what string, l *controller.Ledger, want controller.Run) {
+func wantRun(t *testing.T, what string, l *update.Ledger, want update.Run) {
 	t.Helper()
 	got := runs(t, l)
 	if len(got) != 1 {
@@ -187,7 +188,7 @@ func taskOf(t *testing.T, a controller.Answer) (loc, state, status string, msgs 
 
 func TestFirmwarePush(t *testing.T) {
 	t.Run("T-MODEL-340", func(t *testing.T) {
-		eachUpdate(t, updated, func(f family, w *wrig, l *controller.Ledger) {
+		eachUpdate(t, updated, func(f family, w *wrig, l *update.Ledger) {
 			a := w.push(pushURI, imgGood)
 			loc, state, status, _ := taskOf(t, a)
 			if loc != tasks+"/1" || state != "Completed" || status != "OK" {
@@ -198,12 +199,12 @@ func TestFirmwarePush(t *testing.T) {
 			}
 			w.wantCommands("a push the catalogue names", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
 				Slot: machine.Pending, Version: "v2"})
-			wantRun(t, f.name, l, controller.Run{Target: "push", State: "completed", Phase: "done", SHA256: hexOf(imgGood),
+			wantRun(t, f.name, l, update.Run{Target: "push", State: "completed", Phase: "done", SHA256: hexOf(imgGood),
 				Task: loc, Sets: map[string]string{"gpu1.firmware": "v2"}})
 			if got, _ := valueAt(t, w.read(loc), "/TaskState"); got != `"Completed"` {
 				t.Errorf("%s: the Task reads %s at its Location, want Completed", f.name, got)
 			}
-			if c := l.Counts(); c != (controller.UpdateCounts{}) {
+			if c := l.Counts(); c != (update.Counts{}) {
 				t.Errorf("%s: status counts %+v after a completed update, want none", f.name, c)
 			}
 		})
@@ -217,12 +218,12 @@ func TestFirmwarePush(t *testing.T) {
 		t.Run("the run records the slots written, not every key the image names", func(t *testing.T) {
 			cfg := updated()
 			w := updateRig(t, families[0], cfg)
-			if _, err := cfg.Ledger.Expect(controller.Expectation{SHA256: hexOf(imgGood),
+			if _, err := cfg.Ledger.Expect(update.Expectation{SHA256: hexOf(imgGood),
 				Sets: map[string]string{"gpu.firmware": "v9", "nic.firmware": "n1"}}); err != nil {
 				t.Fatal(err)
 			}
 			loc, _, _, _ := taskOf(t, w.push(pushURI, imgGood))
-			wantRun(t, "an image naming a part no slot takes", cfg.Ledger, controller.Run{Target: "push", State: "completed",
+			wantRun(t, "an image naming a part no slot takes", cfg.Ledger, update.Run{Target: "push", State: "completed",
 				Phase: "done", SHA256: hexOf(imgGood), Task: loc, Sets: map[string]string{"gpu1.firmware": "v9"}})
 			if got := runs(t, cfg.Ledger)[0].Sets["gpu1.firmware"]; got != "v9" {
 				t.Errorf("the run records version %q, want v9", got)
@@ -233,18 +234,18 @@ func TestFirmwarePush(t *testing.T) {
 			w := updateRig(t, families[0], cfg)
 			w.outcome = machine.Refused
 			w.wantRefusal("a push the machine refuses", w.push(pushURI, imgGood), families[0].forms.Machine)
-			wantRun(t, "a refused write", cfg.Ledger, controller.Run{Target: "push", State: "refused", Phase: "apply",
+			wantRun(t, "a refused write", cfg.Ledger, update.Run{Target: "push", State: "refused", Phase: "apply",
 				SHA256: hexOf(imgGood)})
 		})
 	})
 
 	t.Run("T-MODEL-341", func(t *testing.T) {
-		eachUpdate(t, updated, func(f family, w *wrig, l *controller.Ledger) {
+		eachUpdate(t, updated, func(f family, w *wrig, l *update.Ledger) {
 			a := w.push(pushURI, imgOther)
 			w.wantRefusal("an image no digest names", a, f.forms.Unsupported)
 			wantArgs(t, f.name+": an image no digest names", a, "upload")
 			w.wantNoCommand("an image no digest names")
-			wantRun(t, f.name, l, controller.Run{Target: "push", State: "refused", Phase: "verify", SHA256: hexOf(imgOther)})
+			wantRun(t, f.name, l, update.Run{Target: "push", State: "refused", Phase: "verify", SHA256: hexOf(imgOther)})
 			if c := l.Counts(); c.Refused != 1 || c.Unmapped != 0 {
 				t.Errorf("%s: status counts %+v, want one refused", f.name, c)
 			}
@@ -269,11 +270,11 @@ func TestFirmwarePush(t *testing.T) {
 							t.Errorf("the Task is %q %s %s %v, want an exception with the message",
 								loc, state, status, msgs)
 						}
-						wantRun(t, name, cfg.Ledger, controller.Run{Target: "push", State: "refused", Phase: "verify",
+						wantRun(t, name, cfg.Ledger, update.Run{Target: "push", State: "refused", Phase: "verify",
 							SHA256: hexOf(imgOther), Task: loc})
 					} else {
 						w.wantRefusal(name, a, refusalOf(422, profile.Redfish, "OperationNotAllowed"))
-						wantRun(t, name, cfg.Ledger, controller.Run{Target: "push", State: "refused", Phase: "verify",
+						wantRun(t, name, cfg.Ledger, update.Run{Target: "push", State: "refused", Phase: "verify",
 							SHA256: hexOf(imgOther)})
 					}
 					w.wantNoCommand(name)
@@ -297,18 +298,18 @@ func TestFirmwarePush(t *testing.T) {
 	})
 
 	t.Run("T-MODEL-342", func(t *testing.T) {
-		bare := func() controller.Update {
+		bare := func() update.Config {
 			u := updated()
 			u.Catalogue = nil
 			return u
 		}
-		eachUpdate(t, bare, func(f family, w *wrig, l *controller.Ledger) {
+		eachUpdate(t, bare, func(f family, w *wrig, l *update.Ledger) {
 			loc, state, _, _ := taskOf(t, w.push(pushURI, imgOther))
 			if state != "Completed" {
 				t.Errorf("%s: an undigested image's Task is %s, want Completed", f.name, state)
 			}
 			w.wantNoCommand("an image no digest names where none is stated")
-			wantRun(t, f.name, l, controller.Run{Target: "push", State: "completed", Phase: "done", SHA256: hexOf(imgOther),
+			wantRun(t, f.name, l, update.Run{Target: "push", State: "completed", Phase: "done", SHA256: hexOf(imgOther),
 				Unmapped: true, Task: loc})
 			if c := l.Counts(); c.Unmapped != 1 || c.Refused != 0 {
 				t.Errorf("%s: status counts %+v, want one unmapped", f.name, c)
@@ -317,7 +318,7 @@ func TestFirmwarePush(t *testing.T) {
 		t.Run("a digest the operator states makes every other image a mismatch", func(t *testing.T) {
 			cfg := bare()
 			w := updateRig(t, families[0], cfg)
-			v9 := controller.Expectation{SHA256: hexOf(imgGood), Sets: map[string]string{"gpu.firmware": "v9"}}
+			v9 := update.Expectation{SHA256: hexOf(imgGood), Sets: map[string]string{"gpu.firmware": "v9"}}
 			if _, err := cfg.Ledger.Expect(v9); err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +329,7 @@ func TestFirmwarePush(t *testing.T) {
 	t.Run("an expectation wins over the catalogue, and refuses what it would take", func(t *testing.T) {
 		cfg := updated()
 		w := updateRig(t, families[0], cfg)
-		v9 := controller.Expectation{SHA256: hexOf(imgGood), Sets: map[string]string{"gpu.firmware": "v9"}}
+		v9 := update.Expectation{SHA256: hexOf(imgGood), Sets: map[string]string{"gpu.firmware": "v9"}}
 		id, err := cfg.Ledger.Expect(v9)
 		if err != nil {
 			t.Fatal(err)
@@ -337,7 +338,7 @@ func TestFirmwarePush(t *testing.T) {
 		w.wantCommands("an expected image", machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: machine.Pending,
 			Version: "v9"})
 		cfg.Ledger.ClearExpect(id)
-		if _, err := cfg.Ledger.Expect(controller.Expectation{SHA256: hexOf(imgGood), Refuse: "bad-image"}); err != nil {
+		if _, err := cfg.Ledger.Expect(update.Expectation{SHA256: hexOf(imgGood), Refuse: "bad-image"}); err != nil {
 			t.Fatal(err)
 		}
 		w.wantRefusal("an image the operator refuses", w.push(pushURI, imgGood),
@@ -354,7 +355,7 @@ func TestFirmwarePush(t *testing.T) {
 		cfg := updated()
 		cfg.Mismatch = "verify-fail"
 		w := updateRig(t, families[0], cfg)
-		if _, err := cfg.Ledger.Expect(controller.Expectation{SHA256: hexOf(imgGood), Refuse: "unstated"}); err != nil {
+		if _, err := cfg.Ledger.Expect(update.Expectation{SHA256: hexOf(imgGood), Refuse: "unstated"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, state, _, msgs := taskOf(t, w.push(pushURI, imgGood)); state != "Exception" ||
@@ -366,7 +367,7 @@ func TestFirmwarePush(t *testing.T) {
 }
 
 func TestFirmwareRefusedUnread(t *testing.T) {
-	eachUpdate(t, updated, func(f family, w *wrig, l *controller.Ledger) {
+	eachUpdate(t, updated, func(f family, w *wrig, l *update.Ledger) {
 		for what, h := range map[string]struct {
 			who  []wire.Header
 			want controller.Answer
@@ -394,13 +395,13 @@ func TestFirmwareMultipart(t *testing.T) {
 	apply := `{"Targets":["` + inventory + `/gpu"],"@Redfish.OperationApplyTime":"Immediate"}`
 	t.Run("T-MODEL-344", func(t *testing.T) {
 		t.Run("only the file part is hashed", func(t *testing.T) {
-			eachUpdate(t, updated, func(f family, w *wrig, l *controller.Ledger) {
+			eachUpdate(t, updated, func(f family, w *wrig, l *update.Ledger) {
 				body, ct := mpart(paramsPart(apply), filePart(imgGood))
 				a := w.push(multiURI, body, ct)
 				loc, state, _, _ := taskOf(t, a)
 				w.wantCommands("a multipart push", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
 					Slot: machine.Pending, Version: "v2"})
-				wantRun(t, f.name, l, controller.Run{Target: "multipart", State: "completed", Phase: "done",
+				wantRun(t, f.name, l, update.Run{Target: "multipart", State: "completed", Phase: "done",
 					SHA256: hexOf(imgGood), Sets: map[string]string{"gpu1.firmware": "v2"}, Task: loc})
 				if state != "Completed" {
 					t.Errorf("%s: the Task is %s, want Completed", f.name, state)
@@ -461,7 +462,7 @@ func TestFirmwareMultipart(t *testing.T) {
 			"no Content-Type":                  {parts: []part{filePart(imgGood)}, ct: "-"},
 		} {
 			t.Run(name+" is refused", func(t *testing.T) {
-				eachUpdate(t, updated, func(f family, w *wrig, l *controller.Ledger) {
+				eachUpdate(t, updated, func(f family, w *wrig, l *update.Ledger) {
 					body, ct := mpart(tc.parts...)
 					hs := []wire.Header{ct}
 					switch tc.ct {
@@ -477,7 +478,7 @@ func TestFirmwareMultipart(t *testing.T) {
 						t.Errorf("%s: the refusal repeats what the client sent: %q", f.name, a.Body)
 					}
 					w.wantNoCommand(name)
-					wantRun(t, name, l, controller.Run{Target: "multipart", State: "refused", Phase: "transfer"})
+					wantRun(t, name, l, update.Run{Target: "multipart", State: "refused", Phase: "transfer"})
 				})
 			})
 		}
@@ -524,7 +525,7 @@ func TestFirmwareMultipart(t *testing.T) {
 			if a := w.stream(multiURI, broken, int64(len(body)), ct); !a.Unanswered {
 				t.Errorf("a broken form answered %d, want none", a.Status)
 			}
-			wantRun(t, "a broken form", cfg.Ledger, controller.Run{Target: "multipart", State: "abandoned", Phase: "transfer"})
+			wantRun(t, "a broken form", cfg.Ledger, update.Run{Target: "multipart", State: "abandoned", Phase: "transfer"})
 		})
 		t.Run("an extension part is held to 4 KiB", func(t *testing.T) {
 			w := updateRig(t, families[0], updated())
@@ -565,7 +566,7 @@ func TestFirmwareMultipart(t *testing.T) {
 		w := updateRig(t, families[0], cfg)
 		body, ct := mpart(filePart(bytes.Repeat([]byte("z"), 65)))
 		w.wantRefusal("a file part over the bound", w.push(multiURI, body, ct), families[0].forms.Malformed)
-		wantRun(t, "a file part over the bound", cfg.Ledger, controller.Run{Target: "multipart", State: "refused",
+		wantRun(t, "a file part over the bound", cfg.Ledger, update.Run{Target: "multipart", State: "refused",
 			Phase: "transfer"})
 		w.wantNoCommand("a file part over the bound")
 	})
@@ -585,7 +586,7 @@ func TestFirmwareBounds(t *testing.T) {
 					want = refusalOf(422, profile.Redfish, "OperationNotAllowed")
 				}
 				w.wantRefusal("an image over the bound", a, want)
-				wantRun(t, "an image over the bound", cfg.Ledger, controller.Run{Target: "push", State: "refused",
+				wantRun(t, "an image over the bound", cfg.Ledger, update.Run{Target: "push", State: "refused",
 					Phase: "transfer"})
 				w.wantNoCommand("an image over the bound")
 				if len(w.sim.Unmodelled()) != 0 {
@@ -604,10 +605,10 @@ func TestFirmwareBounds(t *testing.T) {
 			}
 		})
 		t.Run("an image of no bytes is malformed, and sets nothing", func(t *testing.T) {
-			eachUpdate(t, func() controller.Update { u := updated(); u.Catalogue = nil; return u },
-				func(f family, w *wrig, l *controller.Ledger) {
+			eachUpdate(t, func() update.Config { u := updated(); u.Catalogue = nil; return u },
+				func(f family, w *wrig, l *update.Ledger) {
 					w.wantRefusal("an empty image", w.push(pushURI, nil), f.forms.Malformed)
-					wantRun(t, f.name, l, controller.Run{Target: "push", State: "refused", Phase: "transfer"})
+					wantRun(t, f.name, l, update.Run{Target: "push", State: "refused", Phase: "transfer"})
 					w.wantNoCommand("an empty image")
 				})
 		})
@@ -655,7 +656,7 @@ func TestFirmwareBounds(t *testing.T) {
 					got[1].SHA256 != "" {
 					t.Errorf("the ledger holds %+v, want the first completed and the second refused with no digest", got)
 				}
-				if c := cfg.Ledger.Counts(); c != (controller.UpdateCounts{Refused: 1}) {
+				if c := cfg.Ledger.Counts(); c != (update.Counts{Refused: 1}) {
 					t.Errorf("status counts %+v, want one refused and none running", c)
 				}
 				taskOf(t, w.push(pushURI, imgGood)) // the first has ended: nothing holds the controller
@@ -695,7 +696,7 @@ func TestFirmwareBounds(t *testing.T) {
 			if a := w.stream(pushURI, broken, int64(len(imgGood))); !a.Unanswered {
 				t.Errorf("a broken transfer answered %+v, want none", a)
 			}
-			wantRun(t, "a broken transfer", cfg.Ledger, controller.Run{Target: "push", State: "abandoned", Phase: "transfer"})
+			wantRun(t, "a broken transfer", cfg.Ledger, update.Run{Target: "push", State: "abandoned", Phase: "transfer"})
 			w.wantNoCommand("a broken transfer")
 			taskOf(t, w.push(pushURI, imgGood))
 		})
@@ -716,7 +717,7 @@ func TestFirmwareBounds(t *testing.T) {
 			if a := <-first; !a.Unanswered {
 				t.Errorf("an update overtaken by a reset answered %+v, want none", a)
 			}
-			wantRun(t, "an update overtaken by a reset", cfg.Ledger, controller.Run{Target: "push", State: "abandoned",
+			wantRun(t, "an update overtaken by a reset", cfg.Ledger, update.Run{Target: "push", State: "abandoned",
 				Phase: "transfer", SHA256: hexOf(imgGood)})
 			for _, c := range w.m.Commands() {
 				if _, wrote := c.Act.(machine.WriteSlot); wrote {
@@ -733,7 +734,7 @@ func TestFirmwareBounds(t *testing.T) {
 				t.Error("a controller with no update service streams the push body")
 			}
 			w.wantRefusal("a push", w.push(pushURI, imgGood), families[0].forms.Unsupported)
-			w.wantUnmodelled("a push", controller.Unmodelled{Method: "POST", Path: pushURI, Count: 1})
+			w.wantUnmodelled("a push", controller.UnmodelledWrite{Method: "POST", Path: pushURI, Count: 1})
 		})
 	})
 }
@@ -788,7 +789,7 @@ func TestFirmwareStreams(t *testing.T) {
 		w := updateRig(t, families[0], updated())
 		w.wantRefusal("a SimpleUpdate", w.write("POST", simpleURI, `{"ImageURI":"http://192.0.2.9/fw.bin"}`),
 			families[0].forms.Unsupported)
-		w.wantUnmodelled("a SimpleUpdate", controller.Unmodelled{Method: "POST", Path: simpleURI, Count: 1})
+		w.wantUnmodelled("a SimpleUpdate", controller.UnmodelledWrite{Method: "POST", Path: simpleURI, Count: 1})
 	})
 }
 
@@ -830,9 +831,9 @@ func TestUpdateTasks(t *testing.T) {
 		})
 		t.Run("a path that only begins with the collection's is not a Task's", func(t *testing.T) {
 			cfg := updated()
-			cfg.Collection = update[:len(update)-len("Service")]
+			cfg.Collection = updateService[:len(updateService)-len("Service")]
 			w := updateRig(t, families[0], cfg)
-			if a := w.read(update); a.Status != 200 {
+			if a := w.read(updateService); a.Status != 200 {
 				t.Errorf("the update service beside a collection at %s = %d, want it read as captured", cfg.Collection, a.Status)
 			}
 		})
@@ -892,8 +893,8 @@ func TestUpdateLedger(t *testing.T) {
 	d := func(i int) string { return fmt.Sprintf("%064x", i) }
 	sets := map[string]string{"gpu.firmware": "v1"}
 	t.Run("an expectation takes a digest and exactly one of sets and a refusal", func(t *testing.T) {
-		l := controller.NewLedger()
-		for name, e := range map[string]controller.Expectation{
+		l := update.NewLedger()
+		for name, e := range map[string]update.Expectation{
 			"no digest":          {Sets: sets},
 			"a short digest":     {SHA256: "ab", Sets: sets},
 			"an upper-case one":  {SHA256: strings.ToUpper(d(0xab)), Sets: sets},
@@ -907,7 +908,7 @@ func TestUpdateLedger(t *testing.T) {
 			"a version too long": {SHA256: d(1), Sets: map[string]string{"gpu.firmware": strings.Repeat("v", 257)}},
 			"a key too long":     {SHA256: d(1), Sets: map[string]string{strings.Repeat("k", 257): "v"}},
 		} {
-			if _, err := l.Expect(e); !errors.Is(err, controller.ErrExpectation) {
+			if _, err := l.Expect(e); !errors.Is(err, update.ErrExpectation) {
 				t.Errorf("%s: Expect = %v, want ErrExpectation", name, err)
 			}
 		}
@@ -916,31 +917,31 @@ func TestUpdateLedger(t *testing.T) {
 		}
 	})
 	t.Run("expectations are bounded, numbered once, and cleared by id or all", func(t *testing.T) {
-		l := controller.NewLedger()
+		l := update.NewLedger()
 		var ids []int
 		for i := range 64 {
-			id, err := l.Expect(controller.Expectation{SHA256: d(i), Sets: sets})
+			id, err := l.Expect(update.Expectation{SHA256: d(i), Sets: sets})
 			if err != nil {
 				t.Fatal(err)
 			}
 			ids = append(ids, id)
 		}
-		if _, err := l.Expect(controller.Expectation{SHA256: d(64), Sets: sets}); !errors.Is(err, controller.ErrExpectFull) {
+		if _, err := l.Expect(update.Expectation{SHA256: d(64), Sets: sets}); !errors.Is(err, update.ErrExpectFull) {
 			t.Errorf("a 65th expectation = %v, want ErrExpectFull", err)
 		}
-		if _, err := l.Expect(controller.Expectation{SHA256: d(3), Refuse: "x"}); !errors.Is(err, controller.ErrExpectRepeat) {
+		if _, err := l.Expect(update.Expectation{SHA256: d(3), Refuse: "x"}); !errors.Is(err, update.ErrExpectRepeat) {
 			t.Errorf("a digest stated twice, with the ledger full = %v, want ErrExpectRepeat", err)
 		}
 		if err := l.ClearExpect(ids[5]); err != nil {
 			t.Fatal(err)
 		}
-		if err := l.ClearExpect(ids[5]); !errors.Is(err, controller.ErrNoExpect) {
+		if err := l.ClearExpect(ids[5]); !errors.Is(err, update.ErrNoExpect) {
 			t.Errorf("clearing an id twice = %v, want ErrNoExpect", err)
 		}
-		if _, err := l.Expect(controller.Expectation{SHA256: d(3), Refuse: "x"}); !errors.Is(err, controller.ErrExpectRepeat) {
+		if _, err := l.Expect(update.Expectation{SHA256: d(3), Refuse: "x"}); !errors.Is(err, update.ErrExpectRepeat) {
 			t.Errorf("a digest stated twice = %v, want ErrExpectRepeat", err)
 		}
-		id, err := l.Expect(controller.Expectation{SHA256: d(5), Sets: sets})
+		id, err := l.Expect(update.Expectation{SHA256: d(5), Sets: sets})
 		if err != nil || slices.Contains(ids, id) {
 			t.Errorf("a new expectation got id %d, %v, want an id never used", id, err)
 		}
@@ -977,7 +978,7 @@ func TestUpdateLedger(t *testing.T) {
 			t.Errorf("the ledger holds %+v first with %d dropped, want the running run kept and one refusal dropped",
 				r.Runs[0], r.Dropped)
 		}
-		if c := cfg.Ledger.Counts(); c != (controller.UpdateCounts{Running: 1, Refused: 65}) {
+		if c := cfg.Ledger.Counts(); c != (update.Counts{Running: 1, Refused: 65}) {
 			t.Errorf("status counts %+v, want one running and every refusal counted", c)
 		}
 		running.finish(t)
@@ -995,30 +996,30 @@ func manyKeys(n int) map[string]string {
 
 func TestUpdateWrites(t *testing.T) {
 	t.Run("a refusal the controller cannot answer is refused when it is built", func(t *testing.T) {
-		for name, mutate := range map[string]func(*controller.Update){
-			"nothing amiss": func(*controller.Update) {},
-			"an unknown message": func(u *controller.Update) {
-				u.Refusals["bad-image"] = controller.UpdateRefusal{Now: &profile.Refusal{Status: 400, Form: profile.Redfish,
+		for name, mutate := range map[string]func(*update.Config){
+			"nothing amiss": func(*update.Config) {},
+			"an unknown message": func(u *update.Config) {
+				u.Refusals["bad-image"] = update.Refusal{Now: &profile.Refusal{Status: 400, Form: profile.Redfish,
 					Message: "NoSuchMessage"}}
 			},
-			"a refusal that is neither": func(u *controller.Update) { u.Refusals["bad-image"] = controller.UpdateRefusal{} },
-			"a refusal that is both": func(u *controller.Update) {
+			"a refusal that is neither": func(u *update.Config) { u.Refusals["bad-image"] = update.Refusal{} },
+			"a refusal that is both": func(u *update.Config) {
 				r := u.Refusals["verify-fail"]
 				r.Now = badImage.Now
 				u.Refusals["verify-fail"] = r
 			},
-			"a form named that is not stated": func(u *controller.Update) { u.Busy = "nowhere" },
-			"steps that name no refusal": func(u *controller.Update) {
+			"a form named that is not stated": func(u *update.Config) { u.Busy = "nowhere" },
+			"steps that name no refusal": func(u *update.Config) {
 				u.Follows = func(machine.Instant, []machine.WriteSlot) bool { return true }
 			},
-			"steps that name a refusal not stated": func(u *controller.Update) {
+			"steps that name a refusal not stated": func(u *update.Config) {
 				u.Follows, u.Blocked = func(machine.Instant, []machine.WriteSlot) bool { return true }, "nowhere"
 			},
-			"no bound on an image": func(u *controller.Update) { u.MaxImage = 0 },
-			"no ledger":            func(u *controller.Update) { u.Ledger = nil },
-			"a lock whose busy form is a task": func(u *controller.Update) {
-				u.Phases = &controller.Phases{Verify: controller.PhaseTime{For: time.Second}, LockWrites: true}
-				u.Rule = func(string, string) controller.FlashRule { return controller.FlashRule{} }
+			"no bound on an image": func(u *update.Config) { u.MaxImage = 0 },
+			"no ledger":            func(u *update.Config) { u.Ledger = nil },
+			"a lock whose busy form is a task": func(u *update.Config) {
+				u.Phases = &update.Phases{Verify: update.PhaseTime{For: time.Second}, LockWrites: true}
+				u.Rule = func(string, string) update.FlashRule { return update.FlashRule{} }
 				u.Busy = "verify-fail"
 			},
 		} {
@@ -1087,7 +1088,7 @@ func wantArgs(t *testing.T, what string, a controller.Answer, args ...string) {
 
 // The 404 of an unknown Task is dated as any other answer is, at the time it is made.
 func TestUnknownTaskIsDated(t *testing.T) {
-	eachUpdate(t, updated, func(_ family, w *wrig, _ *controller.Ledger) {
+	eachUpdate(t, updated, func(_ family, w *wrig, _ *update.Ledger) {
 		w.after(time.Hour)
 		a := w.do("GET", tasks+"/99", "", basicFor(admin))
 		var dates []string

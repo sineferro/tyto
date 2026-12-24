@@ -26,8 +26,8 @@ const (
 	maxRSA = 8192
 )
 
-// Served is a certificate chain and its private key the controller's service presents.
-type Served struct {
+// ServiceCertificate is a certificate chain and its private key the controller's service presents.
+type ServiceCertificate struct {
 	// PEM is the chain and then the key, each block re-encoded alone, as a snapshot keeps them.
 	PEM []byte
 	// Certs is the chain alone, as PEM, as the certificate resource reads it back.
@@ -35,13 +35,13 @@ type Served struct {
 	pair  tls.Certificate
 }
 
-// errServed is the error ParseServed returns for a bundle the service could not present.
+// errServed is the error ParseServiceCertificate returns for a bundle the service could not present.
 var errServed = errors.New("controller: not a certificate and key the service can present")
 
-// ParseServed reads bundle, PEM certificates and the private key of the first, in any order and among any other text,
+// ParseServiceCertificate reads bundle, PEM certificates and the private key of the first, in any order and among any other text,
 // into the pair the service presents. It refuses a bundle past maxServed, one whose chain reads back past a stored
 // value's bound, a certificate a client cannot read, and a key the service could not present at TLS 1.2 and 1.3 alike.
-func ParseServed(bundle []byte) (*Served, error) {
+func ParseServiceCertificate(bundle []byte) (*ServiceCertificate, error) {
 	if len(bundle) > maxServed {
 		return nil, errServed
 	}
@@ -72,7 +72,7 @@ func ParseServed(bundle []byte) (*Served, error) {
 	if err != nil {
 		return nil, errServed
 	}
-	s := &Served{PEM: slices.Concat(certs, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+	s := &ServiceCertificate{PEM: slices.Concat(certs, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 		Certs: string(certs), pair: pair}
 	if quoted, _ := json.Marshal(s.Certs); len(s.PEM) > maxServed || len(quoted) > maxValue {
 		return nil, errServed

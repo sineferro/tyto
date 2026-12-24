@@ -16,21 +16,22 @@ import (
 
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 func TestUpdateShownEndedHoldsNothing(t *testing.T) {
-	pushOf := func(image []byte) func(*testing.T, *wrig, *controller.Ledger) <-chan controller.Answer {
-		return func(t *testing.T, w *wrig, _ *controller.Ledger) <-chan controller.Answer {
+	pushOf := func(image []byte) func(*testing.T, *wrig, *update.Ledger) <-chan controller.Answer {
+		return func(t *testing.T, w *wrig, _ *update.Ledger) <-chan controller.Answer {
 			return later(t, func() controller.Answer { return w.push(pushURI, image) })
 		}
 	}
 	for _, c := range []struct {
 		what, target, state string
-		cfg                 func() controller.Update // nil is the update service taking SimpleUpdates
-		first               func(t *testing.T, w *wrig, l *controller.Ledger) <-chan controller.Answer
+		cfg                 func() update.Config // nil is the update service taking SimpleUpdates
+		first               func(t *testing.T, w *wrig, l *update.Ledger) <-chan controller.Answer
 	}{
-		{"a SimpleUpdate whose request ends", "simple-update", controller.RunAbandoned, nil,
-			func(t *testing.T, w *wrig, _ *controller.Ledger) <-chan controller.Answer {
+		{"a SimpleUpdate whose request ends", "simple-update", update.RunAbandoned, nil,
+			func(t *testing.T, w *wrig, _ *update.Ledger) <-chan controller.Answer {
 				srv := serve(t, true, stalled(served(imgGood)))
 				ctx, cancel := context.WithCancel(context.Background())
 				ch := later(t, func() controller.Answer { return w.simpleBy(ctx, simpleBody(srv.uri("fw.bin"), "HTTPS")) })
@@ -38,21 +39,21 @@ func TestUpdateShownEndedHoldsNothing(t *testing.T) {
 				cancel()
 				return ch
 			}},
-		{"a push whose body breaks off", "push", controller.RunAbandoned, nil,
-			func(t *testing.T, w *wrig, _ *controller.Ledger) <-chan controller.Answer {
+		{"a push whose body breaks off", "push", update.RunAbandoned, nil,
+			func(t *testing.T, w *wrig, _ *update.Ledger) <-chan controller.Answer {
 				broken := io.MultiReader(bytes.NewReader(imgGood[:5]), errReader{})
 				return later(t, func() controller.Answer { return w.stream(pushURI, broken, int64(len(imgGood))) })
 			}},
-		{"a SimpleUpdate whose fetch fails", "simple-update", controller.RunRefused, nil,
-			func(t *testing.T, w *wrig, _ *controller.Ledger) <-chan controller.Answer {
+		{"a SimpleUpdate whose fetch fails", "simple-update", update.RunRefused, nil,
+			func(t *testing.T, w *wrig, _ *update.Ledger) <-chan controller.Answer {
 				srv := serve(t, true, plain(http.NotFound))
 				return later(t, func() controller.Answer { return w.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")) })
 			}},
-		{"a push that completes", "push", controller.RunCompleted, nil, pushOf(imgGood)},
-		{"a push the roost refuses", "push", controller.RunRefused, nil, pushOf(imgBad)},
-		{"a push refused in its transfer by phases", "push", controller.RunRefused, lockedRefusals,
-			func(t *testing.T, w *wrig, l *controller.Ledger) <-chan controller.Answer {
-				arming(t, w, l, controller.Arming{Form: "in-transfer"})
+		{"a push that completes", "push", update.RunCompleted, nil, pushOf(imgGood)},
+		{"a push the roost refuses", "push", update.RunRefused, nil, pushOf(imgBad)},
+		{"a push refused in its transfer by phases", "push", update.RunRefused, lockedRefusals,
+			func(t *testing.T, w *wrig, l *update.Ledger) <-chan controller.Answer {
+				arming(t, w, l, update.Arming{Form: "in-transfer"})
 				return pushOf(imgGood)(t, w, l)
 			}},
 	} {
@@ -64,7 +65,7 @@ func TestUpdateShownEndedHoldsNothing(t *testing.T) {
 			w := updateRig(t, families[0], cfg)
 			shown, goOn, queued := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
 			var held atomic.Bool
-			defer controller.OnEnd(func() {
+			defer update.OnEnd(func() {
 				if held.CompareAndSwap(false, true) {
 					close(shown)
 					<-goOn

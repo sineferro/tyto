@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
@@ -356,9 +357,9 @@ func (n *Node) updates() *operator.Updates {
 	phases := func() bool { return n.model.phased("") }
 	l, none, unphased := n.ledger, operator.Conflict("no-updates"), operator.Conflict("no-phases")
 	return &operator.Updates{
-		Expected: ledgerTable[controller.Expectation]{n, takes, none, n.expect, l.ClearExpect, l.ClearExpects},
-		Refusals: ledgerTable[controller.Arming]{n, takes, none, n.refuse, l.ClearRefuse, l.ClearRefuses},
-		Stalls:   ledgerTable[controller.Stalling]{n, phases, unphased, n.stall, l.ClearStall, l.ClearStalls},
+		Expected: ledgerTable[update.Expectation]{n, takes, none, n.expect, l.ClearExpect, l.ClearExpects},
+		Refusals: ledgerTable[update.Arming]{n, takes, none, n.refuse, l.ClearRefuse, l.ClearRefuses},
+		Stalls:   ledgerTable[update.Stalling]{n, phases, unphased, n.stall, l.ClearStall, l.ClearStalls},
 		Report:   l.Report, Counts: l.Counts,
 	}
 }
@@ -403,15 +404,15 @@ var errComponent = operator.Invalid("no-component",
 	errors.New("node: no such component flashed by a controller that takes updates"))
 
 // expect has the ledger hold e. One it cannot take for want of room, or of a digest already held, is a conflict.
-func (n *Node) expect(e controller.Expectation) (int, error) {
+func (n *Node) expect(e update.Expectation) (int, error) {
 	if e.Refuse != "" && !n.model.refusesAs("", e.Refuse) {
 		return 0, errNoRefusal
 	}
 	id, err := n.ledger.Expect(e)
 	switch {
-	case errors.Is(err, controller.ErrExpectFull):
+	case errors.Is(err, update.ErrExpectFull):
 		err = operator.Conflict("expectations-full", err)
-	case errors.Is(err, controller.ErrExpectRepeat):
+	case errors.Is(err, update.ErrExpectRepeat):
 		err = operator.Conflict("already-expected", err)
 	}
 	return id, err
@@ -421,7 +422,7 @@ func (n *Node) expect(e controller.Expectation) (int, error) {
 // the controller and component, where given, ones of the node's, the component flashed by a controller the refusal may
 // apply to: any other is a bad request. A controller that takes no updates, and a node that holds all the refusals it can,
 // are conflicts.
-func (n *Node) refuse(a controller.Arming) (int, error) {
+func (n *Node) refuse(a update.Arming) (int, error) {
 	mo := n.model
 	set, ok := mo.pl.Sets[a.Controller]
 	switch {
@@ -435,7 +436,7 @@ func (n *Node) refuse(a controller.Arming) (int, error) {
 		return 0, errNoRefusal
 	}
 	id, err := n.ledger.Refuse(a, n.clk.Now())
-	if errors.Is(err, controller.ErrArmFull) {
+	if errors.Is(err, update.ErrArmFull) {
 		err = operator.Conflict("arms-full", err)
 	}
 	return id, err
@@ -444,7 +445,7 @@ func (n *Node) refuse(a controller.Arming) (int, error) {
 // stall arms the stall s names, at the node's time, as refuse arms a refusal: the controller and component, where given,
 // must be the node's, the component flashed by a controller the stall may apply to. A node no controller of which, of
 // those it may apply to, runs its updates in phases is a conflict.
-func (n *Node) stall(s controller.Stalling) (int, error) {
+func (n *Node) stall(s update.Stalling) (int, error) {
 	mo := n.model
 	_, ok := mo.pl.Sets[s.Controller]
 	switch {
@@ -456,7 +457,7 @@ func (n *Node) stall(s controller.Stalling) (int, error) {
 		return 0, errComponent
 	}
 	id, err := n.ledger.Stall(s, n.clk.Now())
-	if errors.Is(err, controller.ErrArmFull) {
+	if errors.Is(err, update.ErrArmFull) {
 		err = operator.Conflict("arms-full", err)
 	}
 	return id, err

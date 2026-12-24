@@ -53,7 +53,7 @@ func servingLong(t *testing.T, n *Node, guard time.Duration, parts int) (addr st
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- https.Serve(ctx, ln, n.cert, long{atDoor(n), parts}, https.Limits{Guard: guard}, func() {})
+		done <- https.Serve(ctx, ln, n.cert, long{atDoor(n), parts}, nil, nil, https.Limits{Guard: guard}, func() {})
 	}()
 	t.Cleanup(func() {
 		cancel()

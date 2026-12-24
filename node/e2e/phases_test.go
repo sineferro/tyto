@@ -13,7 +13,7 @@ import (
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 const (
@@ -35,7 +35,7 @@ func phasedMachine(t *testing.T, bios, bmc string, more ...machines.Change) *mac
 	for len(moves) > 0 {
 		<-moves
 	}
-	t.Cleanup(controller.OnMove(func() {
+	t.Cleanup(update.OnMove(func() {
 		select {
 		case moves <- struct{}{}:
 		default:
@@ -64,7 +64,7 @@ func phasedMachine(t *testing.T, bios, bmc string, more ...machines.Change) *mac
 var moves = make(chan struct{}, 1024)
 
 // runOf is the first run of the node's ledger once it is in state and phase, waiting for the controller's moves.
-func runOf(t *testing.T, r *replay, state, phase string) controller.Run {
+func runOf(t *testing.T, r *replay, state, phase string) update.Run {
 	t.Helper()
 	for {
 		if rs := updatesOf(t, r).Runs; len(rs) > 0 && rs[0].State == state && rs[0].Phase == phase {
@@ -86,9 +86,9 @@ func TestPhasedUpdateNode(t *testing.T) {
 		if got.Status != 202 || loc == "" {
 			t.Fatalf("push = %d, want 202 and a Location", got.Status)
 		}
-		runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+		runOf(t, r, update.RunRunning, update.PhaseVerify)
 		r.clk.Advance(verifyTime)
-		runOf(t, r, controller.RunRunning, controller.PhaseApply)
+		runOf(t, r, update.RunRunning, update.PhaseApply)
 		if c := updateCounts(t, r); c == nil || c.Running != 1 {
 			t.Errorf("status counts %+v in the apply, want one running", c)
 		}
@@ -96,19 +96,19 @@ func TestPhasedUpdateNode(t *testing.T) {
 			t.Error("an update while one applies was taken")
 		}
 		r.clk.Advance(applyTime)
-		runOf(t, r, controller.RunRunning, controller.PhaseActivate)
+		runOf(t, r, update.RunRunning, update.PhaseActivate)
 		if code, _ := adminSend(t, r.n, "POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`); code != 204 {
 			t.Fatalf("ac-cycle = %d, want 204", code)
 		}
-		runOf(t, r, controller.RunCompleted, controller.PhaseDone)
+		runOf(t, r, update.RunCompleted, update.PhaseDone)
 	})
 	t.Run("a reset in the verify abandons the update", func(t *testing.T) {
 		r := phasedNode(t, "", "")
 		pushImage(t, r, imageGood)
 		adminSend(t, r.n, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-		runOf(t, r, controller.RunAbandoned, controller.PhaseVerify)
+		runOf(t, r, update.RunAbandoned, update.PhaseVerify)
 		r.clk.Advance(verifyTime + bootTimeOf(t))
-		if rs := updatesOf(t, r).Runs; len(rs) != 1 || rs[0].State != controller.RunAbandoned {
+		if rs := updatesOf(t, r).Runs; len(rs) != 1 || rs[0].State != update.RunAbandoned {
 			t.Errorf("the ledger holds %+v, want the one abandoned run", rs)
 		}
 	})
@@ -117,10 +117,10 @@ func TestPhasedUpdateNode(t *testing.T) {
 		for _, c := range []struct {
 			name, cut, state, phase string
 		}{
-			{"a cut before the apply abandons the update", "5s", controller.RunAbandoned, controller.PhaseVerify},
-			{"a cut inside the apply gives its outcome", "1m", controller.RunInterrupted, controller.PhaseApply},
-			{"a cut after the apply leaves the image to its activation", "2m", controller.RunRunning,
-				controller.PhaseActivate},
+			{"a cut before the apply abandons the update", "5s", update.RunAbandoned, update.PhaseVerify},
+			{"a cut inside the apply gives its outcome", "1m", update.RunInterrupted, update.PhaseApply},
+			{"a cut after the apply leaves the image to its activation", "2m", update.RunRunning,
+				update.PhaseActivate},
 		} {
 			for _, steps := range []int{1, 30} {
 				t.Run(fmt.Sprintf("%s, the clock advanced in %d steps", c.name, steps), func(t *testing.T) {
@@ -133,10 +133,10 @@ func TestPhasedUpdateNode(t *testing.T) {
 							fmt.Sprintf(`{"by":%q}`, (5*time.Minute/time.Duration(steps)).String()))
 					}
 					run := runOf(t, r, c.state, c.phase)
-					if c.state != controller.RunInterrupted {
+					if c.state != update.RunInterrupted {
 						return
 					}
-					want := controller.RunOutcome{Component: "bios", Firmware: "fw", Result: "recovery"}
+					want := update.Outcome{Component: "bios", Firmware: "fw", Result: "recovery"}
 					if run.Outcome == nil || *run.Outcome != want {
 						t.Errorf("the run's outcome is %+v, want the first firmware's %+v", run.Outcome, want)
 					}
@@ -167,8 +167,8 @@ func TestPhasedUpdateNode(t *testing.T) {
 						adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance",
 							fmt.Sprintf(`{"by":%q}`, (5*time.Minute/time.Duration(steps)).String()))
 					}
-					run := runOf(t, r, controller.RunInterrupted, controller.PhaseApply)
-					want := controller.RunOutcome{Component: "bios", Firmware: "fw", Result: "recovery"}
+					run := runOf(t, r, update.RunInterrupted, update.PhaseApply)
+					want := update.Outcome{Component: "bios", Firmware: "fw", Result: "recovery"}
 					if run.Outcome == nil || *run.Outcome != want {
 						t.Errorf("the run's outcome is %+v, want the first firmware's %+v", run.Outcome, want)
 					}
@@ -180,7 +180,7 @@ func TestPhasedUpdateNode(t *testing.T) {
 		r := phasedNode(t, "", "")
 		pushImage(t, r, imageGood)
 		r.clk.Advance(verifyTime)
-		runOf(t, r, controller.RunRunning, controller.PhaseApply)
+		runOf(t, r, update.RunRunning, update.PhaseApply)
 		patch := func() int {
 			return r.send(t, r.request("PATCH", "/redfish/v1/Systems/1", r.extra, `{"AssetTag":"x"}`)).Status
 		}
@@ -191,7 +191,7 @@ func TestPhasedUpdateNode(t *testing.T) {
 			t.Errorf("a GET in the apply = %d, want 200", got)
 		}
 		r.clk.Advance(2 * time.Minute)
-		runOf(t, r, controller.RunRunning, controller.PhaseActivate)
+		runOf(t, r, update.RunRunning, update.PhaseActivate)
 		if got := patch(); got == 409 {
 			t.Error("a PATCH once the apply ended was refused as busy")
 		}
@@ -200,10 +200,10 @@ func TestPhasedUpdateNode(t *testing.T) {
 		r := phasedNode(t, ", interrupted: recovery, recovery: BOOT-1", "")
 		pushImage(t, r, imageGood)
 		r.clk.Advance(verifyTime)
-		runOf(t, r, controller.RunRunning, controller.PhaseApply)
+		runOf(t, r, update.RunRunning, update.PhaseApply)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-		run := runOf(t, r, controller.RunInterrupted, controller.PhaseApply)
-		want := controller.RunOutcome{Component: "bios", Firmware: "fw", Result: "recovery"}
+		run := runOf(t, r, update.RunInterrupted, update.PhaseApply)
+		want := update.Outcome{Component: "bios", Firmware: "fw", Result: "recovery"}
 		if run.Outcome == nil || *run.Outcome != want {
 			t.Errorf("the run's outcome is %+v, want %+v", run.Outcome, want)
 		}
@@ -214,7 +214,7 @@ func TestPhasedUpdateNode(t *testing.T) {
 				r := phasedNode(t, "", ", interrupted: dark")
 				pushImage(t, r, imageGood)
 				r.clk.Advance(verifyTime)
-				runOf(t, r, controller.RunRunning, controller.PhaseApply)
+				runOf(t, r, update.RunRunning, update.PhaseApply)
 				code, _ := adminSend(t, r.n, "POST", "/admin/v1/machine/"+act, `{"computer":"host"}`)
 				r.clk.Advance(2 * time.Minute)
 				switch act {
@@ -222,10 +222,10 @@ func TestPhasedUpdateNode(t *testing.T) {
 					if code != 204 {
 						t.Fatalf("%s = %d, want 204", act, code)
 					}
-					runOf(t, r, controller.RunRunning, controller.PhaseActivate)
+					runOf(t, r, update.RunRunning, update.PhaseActivate)
 				default:
 					// An AC cycle takes the power of the whole node, the BMC with it.
-					runOf(t, r, controller.RunInterrupted, controller.PhaseApply)
+					runOf(t, r, update.RunInterrupted, update.PhaseApply)
 				}
 			})
 		}
@@ -265,8 +265,8 @@ func TestPhasedUpdateNode(t *testing.T) {
 		if code, body := adminSend(t, r.n, "POST", "/admin/v1/machine/replace", replaced); code != 204 {
 			t.Fatalf("replace = %d %s, want 204", code, body)
 		}
-		run := runOf(t, r, controller.RunInterrupted, controller.PhaseApply)
-		if want := (controller.RunOutcome{Component: "bmc", Firmware: "image", Result: "dark"}); run.Outcome == nil ||
+		run := runOf(t, r, update.RunInterrupted, update.PhaseApply)
+		if want := (update.Outcome{Component: "bmc", Firmware: "image", Result: "dark"}); run.Outcome == nil ||
 			*run.Outcome != want {
 			t.Errorf("the run's outcome is %+v, want %+v, though a replace followed the cut", run.Outcome, want)
 		}

@@ -26,8 +26,8 @@ var (
 func solRig(t *testing.T) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), slices.Clone(configured), families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel, ss.SOL, ss.Chassis.Computer = true, levelsA, channelA, &solA, "host"
-	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+	is := controller.IPMISettings{Levels: levelsA, Channel: channelA, SOL: &solA, Chassis: controller.Chassis{Computer: "host"}}
+	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss), controller.WithIPMI(is))
 }
 
 func (w *wrig) wantSOL(what string, want ipmitable.SOLSettings) {

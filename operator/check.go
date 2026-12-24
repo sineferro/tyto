@@ -13,9 +13,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/view/fault"
 )
@@ -141,8 +141,8 @@ func accepting() Backend {
 		Log:            func(string, string, string) error { return nil },
 		ApplyFails:     func(string, string) error { return nil },
 		Desync:         unarmed{},
-		Updates: &Updates{Expected: takes[controller.Expectation]{}, Refusals: takes[controller.Arming]{},
-			Stalls: takes[controller.Stalling]{}},
+		Updates: &Updates{Expected: takes[update.Expectation]{}, Refusals: takes[update.Arming]{},
+			Stalls: takes[update.Stalling]{}},
 		Surfaces:    unsurfaced{},
 		Level:       func(string) error { return nil },
 		Schedule:    unscheduled{},

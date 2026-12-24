@@ -9,23 +9,24 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/view/fault"
 )
 
 // Validity is the run-validity block: what makes a run's results mean less than they appear to.
 type Validity struct {
-	Mode         Mode           `json:"mode"`
-	Unvalidated  []Unvalidated  `json:"unvalidated"`
-	Pins         []pins.Pin     `json:"pins"`
-	Source       []Sourced      `json:"source"`
-	Warnings     []string       `json:"warnings"` // the import's warnings, in fixed words
-	Unknown      int            `json:"unknown"`  // answers no fingerprint of the family names, served as the BMC's
-	Exposure     bool           `json:"exposure"`
-	Uncalibrated []Uncalibrated `json:"uncalibrated,omitempty"`
-	Fixtures     []Fixture      `json:"fixtures,omitempty"`           // a modelled node's alone
-	Unmodelled   []Unmodelled   `json:"unmodelledWrite,omitempty"`    // a modelled node's alone
-	Unlisted     int            `json:"unmodelledUnlisted,omitempty"` // unmodelled writes the list had no room for
+	Mode         Mode                         `json:"mode"`
+	Unvalidated  []Unvalidated                `json:"unvalidated"`
+	Pins         []pins.Pin                   `json:"pins"`
+	Source       []Sourced                    `json:"source"`
+	Warnings     []string                     `json:"warnings"` // the import's warnings, in fixed words
+	Unknown      int                          `json:"unknown"`  // answers no fingerprint of the family names, served as the BMC's
+	Exposure     bool                         `json:"exposure"`
+	Uncalibrated []Uncalibrated               `json:"uncalibrated,omitempty"`
+	Fixtures     []Fixture                    `json:"fixtures,omitempty"`           // a modelled node's alone
+	Unmodelled   []controller.UnmodelledWrite `json:"unmodelledWrite,omitempty"`    // a modelled node's alone
+	Unlisted     int                          `json:"unmodelledUnlisted,omitempty"` // unmodelled writes the list had no room for
 	// Dark are the controllers a level the node was at served and its level now does not: the node holds each one's
 	// durable state aside, for a level that serves it again.
 	Dark []string `json:"dark,omitempty"`
@@ -77,14 +78,6 @@ type Fixture struct {
 	Age        string    `json:"age"`
 }
 
-// Unmodelled is one write refused because no model stands behind it, and how often it came.
-type Unmodelled struct {
-	Method   string `json:"method"`
-	Path     string `json:"path"`
-	Property string `json:"property"`
-	Count    int    `json:"count"`
-}
-
 // ExpandBounds is the divergence of an expand refused at tyto's own bounds, where the platform would answer it.
 const ExpandBounds = "expand-bounds"
 
@@ -128,43 +121,6 @@ type Sourced struct {
 	From       string `json:"from"`
 }
 
-// Request is a request of either log. Times are on the node clock.
-type Request struct {
-	Method string    `json:"method"`
-	Path   string    `json:"path"`
-	Query  string    `json:"query"`
-	Auth   string    `json:"auth"`
-	Status int       `json:"status"`
-	At     time.Time `json:"at"`
-	Done   time.Time `json:"done"`
-	Fault  string    `json:"fault,omitempty"`  // the protocol fault applied to it
-	Pinned bool      `json:"pinned,omitempty"` // a pin changed the answer
-	// IPMI is set for a request that came over IPMI, whose method, path, query and auth are empty and whose status is 0.
-	IPMI *IPMIRequest `json:"ipmi,omitempty"`
-}
-
-// IPMIRequest is a request that came over IPMI, with nothing of the data in it or in its answer: the session it came in and
-// that session's privilege level, both 0 where it came in none, the completion code it was answered with, how many bytes of
-// data it held and the kind of the fault that applied to it, if one did. The code is nil where the fault left it neither
-// carried out nor answered.
-type IPMIRequest struct {
-	Channel   uint8  `json:"channel"`
-	Session   uint32 `json:"session"`
-	Privilege uint8  `json:"privilege"`
-	NetFn     uint8  `json:"netFn"`
-	Command   uint8  `json:"command"`
-	Code      *uint8 `json:"code,omitempty"`
-	Length    int    `json:"length"`
-	Fault     string `json:"fault,omitempty"`
-}
-
-// IPMILogged is an entry of the log of the requests over IPMI. Times are on the node clock.
-type IPMILogged struct {
-	At   time.Time `json:"at"`
-	Done time.Time `json:"done"`
-	IPMIRequest
-}
-
 // Clock is the node clock as the operator drives it.
 type Clock interface {
 	Now() time.Time
@@ -178,11 +134,12 @@ type Clock interface {
 // An error a part returns is a refusal, 400, unless it wraps ErrConflict (409) or ErrUnavailable (500). Conflict and Invalid
 // give the refusal its reason.
 type Backend struct {
-	Validity       func() Validity
-	Seed           string                       // the seed every draw of the node derives from, in hex, which status reports
-	Requests       func() ([]Request, error)    // the requests of every surface, in the order they came
-	RedfishLog     func() ([]Request, error)    // those over Redfish
-	IPMILog        func() ([]IPMILogged, error) // those over IPMI
+	Validity func() Validity
+	// Seed is the seed every draw of the node derives from, in hex, which status reports.
+	Seed           string
+	Requests       func() ([]controller.LogEntry, error)     // the requests of every surface, in the order they came
+	RedfishLog     func() ([]controller.LogEntry, error)     // those over Redfish
+	IPMILog        func() ([]controller.IPMILogEntry, error) // those over IPMI
 	Clock          Clock
 	SessionTimeout func(time.Duration) error        // overrides the unit's session idle timeout
 	Faults         FaultTable                       // the protocol faults of every surface
@@ -315,11 +272,11 @@ type Armed[A any] interface {
 // Updates is the node's firmware updates as the operator states what its images are and reads what ran. An expectation of a
 // digest already held is a conflict, as is a stall where no controller runs its updates in phases.
 type Updates struct {
-	Expected Armed[controller.Expectation]
-	Refusals Armed[controller.Arming]
-	Stalls   Armed[controller.Stalling]
-	Report   func() controller.UpdateReport
-	Counts   func() controller.UpdateCounts
+	Expected Armed[update.Expectation]
+	Refusals Armed[update.Arming]
+	Stalls   Armed[update.Stalling]
+	Report   func() update.Report
+	Counts   func() update.Counts
 }
 
 // Exposed reports whether a listener bound to a could be reached from outside this host.

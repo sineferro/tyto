@@ -177,7 +177,7 @@ func TestReviveCarries(t *testing.T) {
 			if got := r.fetch(t, "PATCH", board, `{"Name":"x"}`); got.Status/100 == 2 {
 				t.Fatalf("an unclassed relayed PATCH = %d, want refused", got.Status)
 			}
-			want := controller.Unmodelled{Method: "PATCH", Path: board, Property: "Name", Count: 1}
+			want := controller.UnmodelledWrite{Method: "PATCH", Path: board, Property: "Name", Count: 1}
 			if rows, _ := unmodelledOf(t, r.n); !slices.Contains(rows, want) {
 				t.Fatalf("unmodelled %+v before the panic, want %+v", rows, want)
 			}

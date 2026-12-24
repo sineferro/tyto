@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -110,22 +111,23 @@ func (m *media) shown(path string, snap machine.Instant) []controller.Property {
 	return append(out, controller.Property{Pointer: "/ConnectedVia", Value: quoted(via)})
 }
 
-func (m *media) action(path string, props []controller.Property) controller.Acted {
+func (m *media) action(path string, props []controller.Property) controller.ActionOutcome {
 	if slot, ok := m.ejects[path]; ok {
 		if len(props) > 0 {
-			return controller.Acted{Verdict: controller.Malformed}
+			return controller.ActionOutcome{Verdict: controller.Malformed}
 		}
-		acted := controller.Acted{Verdict: controller.Passed, Act: machine.Media{Computer: m.computer, Slot: m.slots[slot]}}
+		acted := controller.ActionOutcome{Verdict: controller.Passed,
+			Act: machine.Media{Computer: m.computer, Slot: m.slots[slot]}}
 		if !m.keepImage {
 			null := json.RawMessage("null")
-			acted.Keep = []controller.Kept{{Place: controller.Place{Path: slot, Pointer: imageAt}, Value: null},
+			acted.Keep = []controller.StoredValue{{Place: controller.Place{Path: slot, Pointer: imageAt}, Value: null},
 				{Place: controller.Place{Path: slot, Pointer: protoAt}, Value: null}}
 		}
 		return acted
 	}
 	slot, ok := m.inserts[path]
 	if !ok {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	var image, protocol string
 	var hasImage, hasProtocol bool
@@ -134,13 +136,13 @@ func (m *media) action(path string, props []controller.Property) controller.Acte
 		isString := p.Value[0] == '"' && json.Unmarshal(p.Value, &s) == nil
 		switch {
 		case !slices.Contains(insertParams, p.Pointer):
-			return controller.Acted{Verdict: controller.Malformed}
+			return controller.ActionOutcome{Verdict: controller.Malformed}
 		case p.Pointer == "/Inserted" || p.Pointer == "/WriteProtected":
 			if controller.JSONKind(p.Value) != 'b' {
-				return controller.Acted{Verdict: controller.Malformed}
+				return controller.ActionOutcome{Verdict: controller.Malformed}
 			}
 		case !isString:
-			return controller.Acted{Verdict: controller.Malformed}
+			return controller.ActionOutcome{Verdict: controller.Malformed}
 		case p.Pointer == imageAt:
 			image, hasImage = s, true
 		case p.Pointer == protoAt:
@@ -149,20 +151,20 @@ func (m *media) action(path string, props []controller.Property) controller.Acte
 	}
 	if !hasProtocol && m.optional && hasImage {
 		if protocol, hasProtocol = m.protocolOf(image), true; protocol == "" {
-			return controller.Acted{Verdict: controller.FormatError, Property: imageAt[1:]}
+			return controller.ActionOutcome{Verdict: controller.FormatError, Property: imageAt[1:]}
 		}
 	}
 	switch {
 	case !hasImage || !hasProtocol:
-		return controller.Acted{Verdict: controller.Malformed}
+		return controller.ActionOutcome{Verdict: controller.Malformed}
 	case !slices.Contains(m.protocols, protocol):
-		return controller.Acted{Verdict: controller.NotInList, Property: protoAt[1:]}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: protoAt[1:]}
 	case !parsable(image, protocol):
-		return controller.Acted{Verdict: controller.FormatError, Property: imageAt[1:]}
+		return controller.ActionOutcome{Verdict: controller.FormatError, Property: imageAt[1:]}
 	}
-	return controller.Acted{Verdict: controller.Passed,
+	return controller.ActionOutcome{Verdict: controller.Passed,
 		Act: machine.Media{Computer: m.computer, Slot: m.slots[slot], Image: image},
-		Keep: []controller.Kept{{Place: controller.Place{Path: slot, Pointer: imageAt}, Value: quoted(image)},
+		Keep: []controller.StoredValue{{Place: controller.Place{Path: slot, Pointer: imageAt}, Value: quoted(image)},
 			{Place: controller.Place{Path: slot, Pointer: protoAt}, Value: quoted(protocol)}}}
 }
 
@@ -184,7 +186,7 @@ func (m *media) protocolOf(image string) string {
 // formatting character, a host, and one of the protocol's schemes. An image that may name no scheme may be host/path
 // or //host/path.
 func parsable(image, protocol string) bool {
-	if image == "" || len(image) > maxImage || strings.ContainsFunc(image, controller.Unaddressable) {
+	if image == "" || len(image) > maxImage || strings.ContainsFunc(image, update.Unaddressable) {
 		return false
 	}
 	text := image

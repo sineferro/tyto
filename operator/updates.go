@@ -8,7 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // expectBody is what an image is, by the SHA-256 of its bytes: the versions it sets by firmware key, or the refusal it is
@@ -45,11 +45,11 @@ type expectedBody struct {
 
 // updatesOf is the status member of u: how many updates run, were refused or were taken with no version set. It is
 // none where nothing is counted.
-func updatesOf(u *Updates) *controller.UpdateCounts {
+func updatesOf(u *Updates) *update.Counts {
 	if u == nil {
 		return nil
 	}
-	if c := u.Counts(); c != (controller.UpdateCounts{}) {
+	if c := u.Counts(); c != (update.Counts{}) {
 		return &c
 	}
 	return nil
@@ -60,8 +60,8 @@ func (bl *builder) updates() {
 	if u == nil {
 		return
 	}
-	add(bl, get("updates"), 0, func(context.Context, *struct{}) (*reply[controller.UpdateReport], error) {
-		return &reply[controller.UpdateReport]{u.Report()}, nil
+	add(bl, get("updates"), 0, func(context.Context, *struct{}) (*reply[update.Report], error) {
+		return &reply[update.Report]{u.Report()}, nil
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/expect"}, maxActBytes,
 		func(_ context.Context, in *named[expectBody]) (*reply[expectedBody], error) {
@@ -69,21 +69,21 @@ func (bl *builder) updates() {
 			if (len(b.Sets) == 0) == (b.Refuse == "") {
 				return nil, ErrBody
 			}
-			id, err := u.Expected.Arm(controller.Expectation{SHA256: b.SHA256, Sets: b.Sets, Refuse: b.Refuse})
+			id, err := u.Expected.Arm(update.Expectation{SHA256: b.SHA256, Sets: b.Sets, Refuse: b.Refuse})
 			if err != nil {
 				return nil, err
 			}
 			return &reply[expectedBody]{expectedBody{id}}, nil
 		})
 	clears(bl, post("update/expect/clear"), u.Expected.ClearAll, u.Expected.Clear)
-	arms(bl, "update/refuse", u.Refusals, func(b refuseBody) (controller.Arming, error) {
+	arms(bl, "update/refuse", u.Refusals, func(b refuseBody) (update.Arming, error) {
 		n, after, span, err := armShape(b.Count, b.Window)
-		return controller.Arming{Form: b.Form, Controller: b.Controller, Component: b.Component, Count: n, After: after,
+		return update.Arming{Form: b.Form, Controller: b.Controller, Component: b.Component, Count: n, After: after,
 			For: span}, err
 	})
-	arms(bl, "update/stall", u.Stalls, func(b stallBody) (controller.Stalling, error) {
+	arms(bl, "update/stall", u.Stalls, func(b stallBody) (update.Stalling, error) {
 		n, after, span, err := armShape(b.Count, b.Window)
-		return controller.Stalling{Phase: b.Phase, Controller: b.Controller, Component: b.Component, Count: n, After: after,
+		return update.Stalling{Phase: b.Phase, Controller: b.Controller, Component: b.Component, Count: n, After: after,
 			For: span}, err
 	})
 }

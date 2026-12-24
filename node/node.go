@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/framing"
@@ -110,18 +111,18 @@ type Node struct {
 	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
-	faults         *fault.Table       // kept across lives, as the operator set them
-	pins           *pins.Pins         // operator state: a restart keeps them
-	ledger         *controller.Ledger // the firmware updates the controllers took, and the images expected
-	vm             vm.Host            // the virtual machine that runs the host, nil for none
-	hostDisks      int                // the drives the VM was given
-	bmc            bmc                // how the node drives the controller that answers as its BMC
-	behind         *emulatedBMC       // the emulated controller behind it, nil for none
-	att            attestation        // what the controllers attest with, and the symptoms the operator armed
-	sched          *schedule          // operator state: a restart keeps it, and a snapshot does not hold it
-	levels         bool               // the node levels itself: modelled, with a tree to move in
-	retry          chan struct{}      // wakes the watch of the node's firmware after a restart
-	levelled       *sync.Cond         // on mu: signalled as a move or a restore begins to drain, and as it ends
+	faults         *fault.Table   // kept across lives, as the operator set them
+	pins           *pins.Pins     // operator state: a restart keeps them
+	ledger         *update.Ledger // the firmware updates the controllers took, and the images expected
+	vm             vm.Host        // the virtual machine that runs the host, nil for none
+	hostDisks      int            // the drives the VM was given
+	bmc            bmc            // how the node drives the controller that answers as its BMC
+	behind         *emulatedBMC   // the emulated controller behind it, nil for none
+	att            attestation    // what the controllers attest with, and the symptoms the operator armed
+	sched          *schedule      // operator state: a restart keeps it, and a snapshot does not hold it
+	levels         bool           // the node levels itself: modelled, with a tree to move in
+	retry          chan struct{}  // wakes the watch of the node's firmware after a restart
+	levelled       *sync.Cond     // on mu: signalled as a move or a restore begins to drain, and as it ends
 
 	// Safe for use without a lock of the node's.
 	refusedExpands atomic.Int64  // expands refused at the node's own bounds
@@ -149,9 +150,9 @@ type Node struct {
 	gates    []*gate // its sockets', while the node serves
 	failures []operator.Failure
 	crashes  int
-	timeout  time.Duration         // the operator's session timeout override; 0 for none
-	carried  []operator.Unmodelled // the unmodelled writes of the lives before this one
-	unlisted int                   // and those that found no room
+	timeout  time.Duration                // the operator's session timeout override; 0 for none
+	carried  []controller.UnmodelledWrite // the unmodelled writes of the lives before this one
+	unlisted int                          // and those that found no room
 	// dropped and ipmiDropped are the entries of each request log that the controllers of the lives before this one gave way.
 	dropped, ipmiDropped int
 	// seen is the active firmware versions the node last took into account, and held the status row of those that its bundle
@@ -224,7 +225,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		}
 	}
 	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1),
-		tree: treeOf(r, cfg), ledger: controller.NewLedger()}
+		tree: treeOf(r, cfg), ledger: update.NewLedger()}
 	n.bmc = &simBMC{n}
 	n.att = attestation{ca: cfg.TestCA, node: max(cfg.Index, 1), armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)

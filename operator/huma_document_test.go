@@ -41,7 +41,7 @@ func TestDocumentGolden(t *testing.T) {
 	golden := func(file string, b operator.Backend) func(*testing.T) {
 		return func(t *testing.T) {
 			got := document(t, b)
-			if *update {
+			if *rewrite {
 				if err := os.MkdirAll("../docs/reference", 0o755); err != nil {
 					t.Fatal(err)
 				}

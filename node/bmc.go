@@ -92,9 +92,9 @@ func (s *simBMC) reset(factory bool) error {
 
 func (s *simBMC) serve(ctx context.Context, l *life, gates []*gate, lim https.Limits) (err error) {
 	n := s.n
-	opts := []https.Option{https.WithFaults(n.faults)}
+	var surface https.Surface // nil, and no nil *surf.Surface, for none
 	if l.surface != nil {
-		opts = append(opts, https.WithSurface(l.surface))
+		surface = l.surface
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var (
@@ -114,7 +114,7 @@ func (s *simBMC) serve(ctx context.Context, l *life, gates []*gate, lim https.Li
 		})
 	}
 	return https.Serve(ctx, gates[0].door(n.index), n.cert, hooked{l.ctl, n.index, l.door, n.current, l.surface, l.loads, n.clk},
-		lim, func() { n.crash(l, "redfish") }, opts...)
+		n.faults, surface, lim, func() { n.crash(l, "redfish") })
 }
 
 func (s *simBMC) surfaces() (redfish, ipmi func() *surf.Surface) {

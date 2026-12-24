@@ -12,7 +12,6 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,11 +20,10 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
@@ -179,49 +177,21 @@ type Sessions struct {
 	Profile profile.Sessions
 	// UnauthorizedPath is the path the Unauthorized body names; an answer to another path names that path there.
 	UnauthorizedPath string
-	// IPMI says that the controller serves IPMI over LAN too, at this level of its node or at another that the node may be
-	// moved to, so that it holds each account's password as IPMI needs it, and gives each account an IPMI user id.
-	IPMI bool
-	// LAN is the place that says whether IPMI over LAN is enabled, which the capture must hold as a boolean; none where
-	// nothing turns it off.
-	LAN Place
-	// SplitUsers says that the users of IPMI are a table of their own, which starts as Accounts are. It counts only with IPMI.
-	SplitUsers bool
-	// Levels are the highest level over IPMI of an account of each role. A role not named has no access.
-	Levels map[string]ipmi.Privilege
-	// Channel is how the IPMI channel may be used until it is set.
-	Channel ipmitable.ChannelAccess
-	// SOL is how serial over LAN is served until that is set, nil where it is not.
-	SOL *ipmitable.SOLSettings
-	// Chassis is what IPMI's device and chassis commands are of, zero where the controller serves no IPMI at this level.
-	Chassis Chassis
-	// Sensors are the sensors of IPMI that have a reading, each of an id of its own.
-	Sensors []Sensor
-	// Devices are the FRU inventory devices of IPMI, each of an id of its own.
-	Devices []Device
-	// LANParameters are the parameters of IPMI's LAN configuration that a set may state, each of a number of its own.
-	LANParameters []LANParameter
-	// Suites are the ids of the cipher suites that IPMI offers, in their order.
-	Suites []uint8
-	// OEM are the OEM and group-extension commands of IPMI, whose fields read a version as Revision does.
-	OEM      []OEMCommand
-	Revision profile.Revision
-	// Locks has a login over IPMI count for the lockout of its account: a failed one toward it, and a right one clears the count.
-	Locks bool
-	// BadPasswords has the LAN configuration tell the policy of that lockout.
-	BadPasswords bool
-	// SEL is the system event log of IPMI, zero for none.
-	SEL SEL
 }
 
-// LogEntry is one request as the controller took it, in arrival order. It never holds a credential.
+// LogEntry is one request as the controller took it, in arrival order. It never holds a credential. Times are on the node clock.
 type LogEntry struct {
-	Method, Path, RawQuery string
-	Auth                   string // the credential presented: "none", "basic", "token" or "other"
-	Status                 int
-	At, Done               time.Time // on the node clock
-	Fault                  string    // the protocol fault applied to it; "" for none
-	Pinned                 bool      // an operator's pin changed the answer, or the request set one
+	Method   string    `json:"method"`
+	Path     string    `json:"path"`
+	RawQuery string    `json:"query"`
+	Auth     string    `json:"auth"` // the credential presented: "none", "basic", "token" or "other"
+	Status   int       `json:"status"`
+	At       time.Time `json:"at"`
+	Done     time.Time `json:"done"`
+	Fault    string    `json:"fault,omitempty"`  // the protocol fault applied to it
+	Pinned   bool      `json:"pinned,omitempty"` // an operator's pin changed the answer, or the request set one
+	// IPMI is set for a request that came over IPMI, whose method, path, query and auth are empty and whose status is 0.
+	IPMI *IPMIRequest `json:"ipmi,omitempty"`
 }
 
 // Sim is a simulated controller.
@@ -237,25 +207,18 @@ type Sim struct {
 	tagSeed   []byte        // the key a seeded tag is drawn under in the controller's first life
 	lives     atomic.Uint64 // the reboots since, each a life of its own tags
 	checks    checks
-	table     *table      // nil for a controller that answers any client, as one reached only through a relay does
-	users     *table      // the users of IPMI: table, or a table of their own, which has no session and no request
-	sessions  string      // the session collection the capture names
-	uploads   uploadURIs  // the update service's upload targets
-	updates   *updating   // what it holds of its updates; nil where it takes none
-	carried   *updating   // where it takes none, the updates of a controller it replaced that it follows to their end
-	crashed   atomic.Bool // set by a crash: a Crashed that panicked may leave an update held, which no clear may wake
-	priv      *privileges // what the captured privilege map says writes need; nil where it holds none
-	accts     string      // the account collection the account service names; "" where it names none below itself
-	roles     string      // the role collection
+	table     *table         // nil for a controller that answers any client, as one reached only through a relay does
+	sessions  string         // the session collection the capture names
+	uploads   uploadURIs     // the update service's upload targets
+	updates   *update.Runner // what it holds of its updates; nil where it takes none
+	carried   *update.Runner // where it takes none, the updates of a controller it replaced that it follows to their end
+	crashed   atomic.Bool    // a crash ended it, so that nothing it timed may act
+	priv      *privileges    // what the captured privilege map says writes need; nil where it holds none
+	accts     string         // the account collection the account service names; "" where it names none below itself
+	roles     string         // the role collection
 	pins      Pins
 	pinWrites bool // a PATCH is pinned, not refused
-	ipmiLog   ipmiLog
-	channel   *channel // nil where Sessions.IPMI is not set
-	serial    *serial  // nil where Sessions.SOL is
-	sensors   *sensors // nil for none
-	devices   []Device
-	oem       []OEMCommand
-	revision  profile.Revision // of a field of oem
+	ipmi      IPMI // wmu guards what it says so of
 	clock     *wallClock
 	shows     shownClock   // where a client sets the clock, none for none
 	running   []shownClock // each place that shows it, that of shows too
@@ -268,13 +231,9 @@ type Sim struct {
 	wmu        sync.Mutex // guards the fields below
 	locked     bool
 	downUntil  time.Time // the end of the boot that follows a reset, until when the controller answers nothing
-	lan        lanSwitch
-	chassis    chassis
-	options    bootOptions
-	params     lanParameters
-	holding    bool   // down with no end, until Hold's release
-	cycling    bool   // down for an AC cycle it handed on, until the cycle is over
-	cycle      string // the computer of the AC cycle a request hands on once it gives its turn
+	holding    bool      // down with no end, until Hold's release
+	cycling    bool      // down for an AC cycle it handed on, until the cycle is over
+	cycle      string    // the computer of the AC cycle a request hands on once it gives its turn
 	acCycle    func(computer string)
 	boot       time.Duration
 	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
@@ -282,9 +241,9 @@ type Sim struct {
 	rebooted   func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
 	guard      func(f func())  // runs each of its goroutines
 	clk        clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
-	store      []Kept
-	served     *Served // the certificate and key its service presents in place of the node's own; nil for none
-	unmod      []Unmodelled
+	store      []StoredValue
+	served     *ServiceCertificate // the certificate and key its service presents in place of the node's own; nil for none
+	unmod      []UnmodelledWrite
 	unlisted   int
 	book       *logbook // the logs it grows and the events it sends; nil for none
 	// presented is served as a handshake takes it, read with no lock held, so that a handshake waits on no write.
@@ -299,6 +258,7 @@ type settings struct {
 	relays    []Relayer // every one that route may name; none where that is not known
 	reads     *Reads
 	sessions  *Sessions
+	ipmi      *IPMISettings
 	binding   *Binding
 	pins      Pins
 	pinWrites bool
@@ -378,6 +338,9 @@ func WithTagSeed(seed []byte) Option { return func(s *settings) { s.tagSeed = sl
 // WithSessions has the controller authenticate its clients and keep their sessions and a log of their requests.
 func WithSessions(ss Sessions) Option { return func(s *settings) { s.sessions = &ss } }
 
+// WithIPMI has a controller that keeps sessions serve IPMI over LAN too, as is says.
+func WithIPMI(is IPMISettings) Option { return func(s *settings) { s.ipmi = &is } }
+
 // WithGuard has guard run what the controller runs of itself, off any request: each of its goroutines, and each function its
 // clock runs. guard runs f once and takes a panic in it, by when f holds no lock of the controller's. Without it, such a
 // panic ends the process.
@@ -407,6 +370,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
 		guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
+	s.ipmi.log.clk = s.clk
 	s.reports.goBy(s.clock)
 	if set.binding != nil {
 		s.apart = newApart(m, set.binding.Apart)
@@ -415,27 +379,20 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s.sessions = SessionCollection(src)
 	s.uploads = uploadsOf(src)
 	if set.writes != nil && set.writes.Update != nil {
-		s.updates = newUpdating()
+		s.updates = s.newUpdates(set.writes.Update)
 	}
+	served := set.ipmi != nil && set.sessions != nil
 	if set.sessions != nil {
-		t, err := newTable(*set.sessions, src, clk.Now)
+		t, err := newTable(*set.sessions, set.ipmi, src, clk.Now)
 		if err != nil {
 			return nil, err
 		}
 		t.kept = s.storeNow
-		s.table, s.users = t, t.usersOf(*set.sessions)
-		if s.lan, err = lanOf(set.sessions.LAN, src); err != nil {
+		s.table, s.ipmi.users = t, t
+	}
+	if served {
+		if err := s.newIPMIUsers(*set.ipmi, set.sessions.Accounts); err != nil {
 			return nil, err
-		}
-		if s.users.ipmi {
-			access := set.sessions.Channel
-			s.channel = &channel{m: m, stated: access, active: access, kept: access}
-			if s.writeRules != nil {
-				s.channel.computers = slices.Sorted(maps.Values(s.writeRules.Systems))
-			}
-			if sol := set.sessions.SOL; sol != nil {
-				s.serial = &serial{stated: *sol, now: *sol}
-			}
 		}
 	}
 	b, err := s.newLogbook(set.writes)
@@ -443,26 +400,8 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		return nil, err
 	}
 	s.book = b
-	if set.sessions != nil {
-		if s.chassis, err = s.newChassis(set.sessions.Chassis); err != nil {
-			return nil, err
-		}
-		if err := s.newBootOptions(); err != nil {
-			return nil, err
-		}
-		if s.sensors, err = newSensors(m, set.sessions.Sensors); err != nil {
-			return nil, err
-		}
-		s.devices = set.sessions.Devices
-		s.params.locks, s.params.tells = set.sessions.Locks, set.sessions.BadPasswords
-		s.params.suites = set.sessions.Suites
-		if err := s.newLANParameters(set.sessions.LANParameters); err != nil {
-			return nil, err
-		}
-		if err := s.newOEM(set.sessions.OEM, set.sessions.Revision); err != nil {
-			return nil, err
-		}
-		if err := s.newSEL(set.sessions.SEL); err != nil {
+	if served {
+		if err := s.newIPMICommands(*set.ipmi); err != nil {
 			return nil, err
 		}
 	}

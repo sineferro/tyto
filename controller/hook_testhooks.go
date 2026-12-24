@@ -6,7 +6,6 @@ package controller
 
 import (
 	"context"
-	"net"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -36,37 +35,11 @@ func (h *hook) on(f func()) func() {
 }
 
 // The hooks, each with the step that calls it below.
-var waiting, moving, ending, taking, looking, writeWaiting hook
+var waiting, looking, writeWaiting hook
 
 func waits()      { waiting.call() }
-func moved()      { moving.call() }
-func runEnded()   { ending.call() }
-func unlanding()  { taking.call() }
 func looked()     { looking.call() }
 func writeWaits() { writeWaiting.call() }
-
-// watchers are the update watchers running.
-var watchers sync.WaitGroup
-
-func watching() func() {
-	watchers.Add(1)
-	return watchers.Done
-}
-
-// Unwatched waits until no update watcher runs, as one whose machine has stopped ends: so the watchers of a rig that
-// is done call no hook of the next.
-func Unwatched() { watchers.Wait() }
-
-// OnMove has f called each time an update moves on in its phases or ends, until the returned func is called.
-func OnMove(f func()) func() { return moving.on(f) }
-
-// OnEnd has f called each time the ledger shows a run ended, until the returned func is called. An update that ends in
-// its phases calls f with the controller's update state locked, so f must not wait there on anything that needs it.
-func OnEnd(f func()) func() { return ending.on(f) }
-
-// OnUnland has f called, with the controller's update state locked, each time a reset or a move is about to take from
-// the controller an update nothing of which has reached the machine, until the returned func is called.
-func OnUnland(f func()) func() { return taking.on(f) }
 
 // onLook has f called for each report entry a refresh looks at, until the returned func is called.
 func onLook(f func()) func() { return looking.on(f) }
@@ -121,9 +94,4 @@ func WithPrecondition(f profile.Value[profile.Refusal]) Option {
 			s.writes = &w
 		}
 	}
-}
-
-// SetDial has f open its connections by dial.
-func (f *Fetch) SetDial(dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
-	f.dial = dial
 }

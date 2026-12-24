@@ -34,7 +34,7 @@ type queried struct {
 
 func (q queried) Resource(path string) (Resource, bool) { return q.Captured(path) }
 func (queried) NotReady(string) ([]byte, bool)          { return nil, false }
-func (queried) Expands() []Queried                      { return nil }
+func (queried) Expands() []QueryAnswer                  { return nil }
 func (q queried) Asked(path, _ string) (Resource, bool) {
 	if q.ask != nil {
 		q.ask()
@@ -64,7 +64,8 @@ func TestRunningInCapturedAnswers(t *testing.T) {
 	}
 	clk := clock.NewDriven(time.Unix(2000, 0))
 	s, err := New(src, testErrs, null.New(clk), clk, WithQueries(Reads{From: src}),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", ClockAt: Place{"/m", "/DateTime"}}}),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", ClockAt: Place{"/m", "/DateTime"}}}),
 		WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{{"log", "/log", "/log/Entries", platform.LogModel{Capacity: 8}},
 			{"other", "/other", "/other/Entries", platform.LogModel{Capacity: 8}}}}), WithBootTime("bmc", 0))
 	testkit.Must(t, err)
@@ -191,9 +192,9 @@ func TestRunningRelayed(t *testing.T) {
 			return far{sim: relayed}
 		}
 		return nil
-	}), WithBinding(Binding{At: func(path string) []Bound {
+	}), WithBinding(Binding{At: func(path string) []BoundProperty {
 		if path == "/a" || path == "/b" {
-			return []Bound{{Pointer: "/Since", Key: since, Kind: Text}}
+			return []BoundProperty{{Pointer: "/Since", Key: since, Kind: Text}}
 		}
 		return nil
 	}}))
@@ -212,8 +213,9 @@ func TestClockIdentify(t *testing.T) {
 	src["/led"] = Resource{Status: 200, Body: []byte(`{"Lit":false}`)}
 	clk := clock.NewDriven(time.Unix(2000, 0))
 	lit := Place{"/led", "/Lit"}
-	s, err := New(src, testErrs, null.New(clk), clk, WithBootTime("bmc", 0), WithSessions(Sessions{Seed: []byte("log"),
-		Profile: logRules, SEL: SEL{Log: "log"}, Chassis: Chassis{Identify: lit, Lit: "true", Off: "false"}}),
+	s, err := New(src, testErrs, null.New(clk), clk, WithBootTime("bmc", 0),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log"}, Chassis: Chassis{Identify: lit, Lit: "true", Off: "false"}}),
 		WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{oneLog}}))
 	testkit.Must(t, err)
 	i := IPMITable{s: s, ctx: t.Context(), may: func() error { return nil }}
@@ -259,7 +261,8 @@ func TestRunningPlaces(t *testing.T) {
 	}
 	clk := clock.NewDriven(time.Unix(2000, 0))
 	s, err := New(src, testErrs, null.New(clk), clk, WithBootTime("bmc", 0),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", ClockAt: own}}),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", ClockAt: own}}),
 		WithWrites(Writes{Forms: writeForms(), Claimed: []Place{claimed}, Logs: []EventLog{
 			{"log", own.Path, own.Path + "/Entries", platform.LogModel{Capacity: 8}},
 			{"claimed", claimed.Path, claimed.Path + "/Entries", platform.LogModel{Capacity: 8}}}}))
@@ -277,8 +280,8 @@ type answering struct{ Behaviour }
 
 func (answering) Shown(string, []byte, machine.Instant) []Property { return nil }
 
-func (answering) Action(string, []Property, machine.Instant) Acted {
-	return Acted{Verdict: Passed, Body: []byte("{}")}
+func (answering) Action(string, []Property, machine.Instant) ActionOutcome {
+	return ActionOutcome{Verdict: Passed, Body: []byte("{}")}
 }
 
 // Every answer is dated by the clock, whatever of the controller makes it, also in a family's own form that holds a Date.
@@ -307,8 +310,9 @@ func TestClockDatesAnswers(t *testing.T) {
 	}
 	shut := controllerShut{}
 	s, err := New(src, testErrs, null.New(clk), clk,
-		WithSessions(Sessions{Seed: []byte("log"), Profile: rules, SEL: SEL{Log: "log"},
+		WithSessions(Sessions{Seed: []byte("log"), Profile: rules,
 			Accounts: []Account{{UserName: "a", Password: "pw-a-0123", RoleID: "Administrator"}}}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log"}}),
 		WithRelays(func(path string) Relayer {
 			if path == "/relayed" {
 				return shut
@@ -423,7 +427,8 @@ func TestClockRestoredUnderNTP(t *testing.T) {
 	src := logCapture(nil)
 	src["/ntp"] = Resource{Status: 200, Body: []byte(`{"On":true}`)}
 	s, err := New(src, testErrs, m, clk, WithBootTime("bmc", 0),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
 		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"},
 			Logs: []EventLog{oneLog}}))
 	testkit.Must(t, err)
@@ -515,7 +520,9 @@ func TestClockLearnsLate(t *testing.T) {
 		m := &hiding{machinetest.New(clk, map[machine.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z",
 			Validity: machine.Valid}}), since, hidden}
 		s, err := New(src, testErrs, m, clk, WithBootTime("bmc", 0),
-			WithBinding(Binding{At: func(string) []Bound { return []Bound{{Pointer: "/Since", Key: since, Kind: Text}} }}),
+			WithBinding(Binding{At: func(string) []BoundProperty {
+				return []BoundProperty{{Pointer: "/Since", Key: since, Kind: Text}}
+			}}),
 			WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{oneLog}}))
 		testkit.Must(t, err)
 		s.setClock(func(time.Time) time.Duration { return time.Hour })

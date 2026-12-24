@@ -44,6 +44,7 @@ const (
 	maxSubscribe   = 4 << 10
 	maxDestination = 1 << 10
 	maxContext     = 256
+	maxHead        = 32 << 10 // of a destination's answer
 	maxPushAnswer  = 4 << 10
 )
 
@@ -176,7 +177,7 @@ func (snd *sender) dropped() {
 }
 
 // event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one.
-func (snd *sender) event(g *grown, a Appended, id int, with string) []byte {
+func (snd *sender) event(g *grown, a AppendedEntry, id int, with string) []byte {
 	m := g.modelOf(a)
 	type record struct {
 		EventType         string            `json:"EventType"`
@@ -202,7 +203,7 @@ func (snd *sender) event(g *grown, a Appended, id int, with string) []byte {
 
 // send queues the event of a, appended to g, for each subscription and each stream. A subscription whose queue is full
 // misses it; a stream whose client has not read what it was sent ends. It requires the logbook's mutex held.
-func (snd *sender) send(g *grown, a Appended) {
+func (snd *sender) send(g *grown, a AppendedEntry) {
 	id := snd.nextID
 	snd.nextID++
 	for _, sub := range snd.subs {

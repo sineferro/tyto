@@ -217,7 +217,7 @@ func TestServe(t *testing.T) {
 		ln := listening(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- Serve(ctx, ln, cert, &scripted{answer: answer}, Limits{}, func() {}) }()
+		go func() { done <- Serve(ctx, ln, cert, &scripted{answer: answer}, nil, nil, Limits{}, func() {}) }()
 		c := tlsDial(t, ln.Addr().String())
 		send(t, c, "GET /a HTTP/1.1\r\n\r\n")
 		br := bufio.NewReader(c)
@@ -283,6 +283,7 @@ func (h *held) Do(ctx context.Context, r *controller.Request) controller.Answer 
 
 // waited is a controller that waits for its release or its request's end, and tells which came.
 type waited struct {
+	controllertest.Idle
 	entered, release chan struct{}
 	ended            chan bool
 }
@@ -580,7 +581,7 @@ func TestServeEnding(t *testing.T) {
 		l, _, ctx := listener(t)
 		ln := &handingBack{ending: l}
 		ctl := &scripted{answer: controller.Answer{Status: 200}}
-		if err := serve(ctx, ln, cert, ctl, clock.NewDriven(epoch), defaults, func() {}); err != nil {
+		if err := serve(ctx, ln, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {}); err != nil {
 			t.Errorf("Serve = %v, want it ended cleanly", err)
 		}
 		if len(ln.back) != 1 || ln.back[0] != l.conn {
@@ -590,7 +591,7 @@ func TestServeEnding(t *testing.T) {
 	t.Run("one taken by a Serve that owns its listener is closed", func(t *testing.T) {
 		l, client, ctx := listener(t)
 		ctl := &scripted{answer: controller.Answer{Status: 200}}
-		if err := serve(ctx, l, cert, ctl, clock.NewDriven(epoch), defaults, func() {}); err != nil {
+		if err := serve(ctx, l, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {}); err != nil {
 			t.Errorf("Serve = %v, want it ended cleanly", err)
 		}
 		if _, err := client.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
@@ -610,7 +611,7 @@ func TestServeAcceptErrors(t *testing.T) {
 		done := make(chan error, 1)
 		failNext := &failAfterFirst{recorded: ln}
 		go func() {
-			done <- serve(context.Background(), failNext, cert, ctl, clock.NewDriven(epoch), defaults, func() {})
+			done <- serve(context.Background(), failNext, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {})
 		}()
 		c, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
@@ -668,7 +669,9 @@ func TestServeAcceptErrors(t *testing.T) {
 		clk := clock.NewDriven(epoch)
 		ctx := &unwatched{Context: context.Background(), done: make(chan struct{})}
 		done := make(chan error, 1)
-		go func() { done <- serve(ctx, listening(t, emfile), cert, &scripted{}, clk, defaults, func() {}) }()
+		go func() {
+			done <- serve(ctx, listening(t, emfile), cert, &scripted{}, nil, nil, clk, defaults, func() {})
+		}()
 		if err := clk.BlockUntil(1, 10*time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -850,6 +853,7 @@ func TestUnanswered(t *testing.T) {
 
 // handedOver records each request a controller gets, with the write the view parsed for it.
 type handedOver struct {
+	controllertest.Idle
 	mu   sync.Mutex
 	reqs []controller.Request
 }
@@ -1142,7 +1146,7 @@ func TestServePanics(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- serve(ctx, ln, cert, c, clock.NewDriven(epoch), defaults, func() {
+				done <- serve(ctx, ln, cert, c, nil, nil, clock.NewDriven(epoch), defaults, func() {
 					j.note("crashed")
 					crashed <- struct{}{}
 				})
@@ -1191,7 +1195,7 @@ func TestServePanics(t *testing.T) {
 		recovered := make(chan any, 1)
 		go func() {
 			defer func() { recovered <- recover() }()
-			_ = serve(context.Background(), ln, cert, ctl, clock.NewDriven(epoch), defaults, func() {})
+			_ = serve(context.Background(), ln, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {})
 		}()
 		select {
 		case v := <-recovered:
@@ -1225,7 +1229,7 @@ func TestServePanics(t *testing.T) {
 				close(h.lingered)
 				recovered <- v
 			}()
-			_ = serve(context.Background(), ln, cert, h, clock.NewDriven(epoch), defaults, func() {})
+			_ = serve(context.Background(), ln, cert, h, nil, nil, clock.NewDriven(epoch), defaults, func() {})
 		}()
 		conn := tlsDial(t, ln.Addr().String())
 		getOn(t, conn, "/hold")
@@ -1243,7 +1247,7 @@ func TestServePanics(t *testing.T) {
 		c := &cancels{scripted: &scripted{answer: controller.Answer{Status: 200, Body: []byte("{}")}}, path: "/last",
 			end: cancel}
 		done := make(chan error, 1)
-		go func() { done <- serve(ctx, ln, cert, c, clock.NewDriven(epoch), defaults, func() {}) }()
+		go func() { done <- serve(ctx, ln, cert, c, nil, nil, clock.NewDriven(epoch), defaults, func() {}) }()
 		conn := tlsDial(t, ln.Addr().String())
 		getOn(t, conn, "/last")
 		getOn(t, conn, "/after")

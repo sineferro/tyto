@@ -32,7 +32,7 @@ func TestPrepareCommit(t *testing.T) {
 		other, _ := rebooting(t, f)
 		before := other.Save()
 		bad := d
-		bad.Store = []controller.Kept{kept(sys1, host, `"h"`)}
+		bad.Store = []controller.StoredValue{kept(sys1, host, `"h"`)}
 		for what, in := range map[string]controller.Durable{"a good state": d, "a bad one": bad} {
 			_, err := other.Prepare(in)
 			if (what == "a good state") != (err == nil) {

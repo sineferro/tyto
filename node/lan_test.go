@@ -470,7 +470,7 @@ func TestIPMISwitch(t *testing.T) {
 				"ipmi: {enabledAt: \""+protocolsPath+"s")),
 		} {
 			cfg := levelRig(t, "surface", changes...)
-			var u *Unmodelled
+			var u *ModelError
 			if n, err := cfg.New(t, clock.NewDriven(epoch)); !errors.As(err, &u) || !errors.Is(err, controller.ErrLAN) {
 				if err == nil {
 					n.Close()
@@ -493,7 +493,7 @@ func TestIPMIRequestLog(t *testing.T) {
 	l.wantRefused("a wrong password", named(ipmiOperator, "not-the-password"), rmcp.ErrIntegrity,
 		rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 	s := l.in(ipmiOperator)
-	var rows []operator.IPMILogged
+	var rows []controller.IPMILogEntry
 	read := func(path string, into any) string {
 		t.Helper()
 		served := nodetest.AdminRead(t, r.n, "/admin/v1/"+path)
@@ -515,16 +515,16 @@ func TestIPMIRequestLog(t *testing.T) {
 		t.Errorf("a command that is not served: %v", err)
 	}
 	later := epoch.Add(time.Second)
-	logged := func(at time.Time, q operator.IPMIRequest) operator.IPMILogged {
-		return operator.IPMILogged{At: at, Done: at, IPMIRequest: q}
+	logged := func(at time.Time, q controller.IPMIRequest) controller.IPMILogEntry {
+		return controller.IPMILogEntry{At: at, Done: at, IPMIRequest: q}
 	}
 	ok, unserved := uint8(0), uint8(0xc1)
-	want := []operator.IPMILogged{
-		logged(epoch, operator.IPMIRequest{
+	want := []controller.IPMILogEntry{
+		logged(epoch, controller.IPMIRequest{
 			Channel: 1, Session: s.ID, Privilege: 2, NetFn: 6, Command: 0x3d, Length: 1, Code: &ok}),
-		logged(later, operator.IPMIRequest{
+		logged(later, controller.IPMIRequest{
 			Channel: 1, Session: s.ID, Privilege: 2, NetFn: 6, Command: 0x3b, Length: 1, Code: &ok}),
-		logged(later, operator.IPMIRequest{Channel: 1, NetFn: 0x0a, Command: 0x77, Code: &unserved, Length: 10}),
+		logged(later, controller.IPMIRequest{Channel: 1, NetFn: 0x0a, Command: 0x77, Code: &unserved, Length: 10}),
 	}
 	served := read("ipmi-requests", &rows)
 	if !reflect.DeepEqual(rows, want) {
@@ -535,16 +535,17 @@ func TestIPMIRequestLog(t *testing.T) {
 			t.Errorf("the log of IPMI holds %s", secret)
 		}
 	}
-	var redfish, all []operator.Request
+	var redfish, all []controller.LogEntry
 	if served := read("redfish-requests", &redfish); len(redfish) != 2 || strings.Contains(served, "ipmi") {
 		t.Fatalf("the log of Redfish is served as %s, want its two reads", served)
 	}
-	of := func(e operator.IPMILogged) operator.Request {
-		return operator.Request{At: e.At, Done: e.Done, IPMI: &e.IPMIRequest}
+	of := func(e controller.IPMILogEntry) controller.LogEntry {
+		return controller.LogEntry{At: e.At, Done: e.Done, IPMI: &e.IPMIRequest}
 	}
 	served = read("requests", &all)
-	if want := []operator.Request{redfish[0], of(want[0]), redfish[1], of(want[1]), of(want[2])}; !reflect.DeepEqual(all, want) {
-		t.Errorf("the requests of both are served as %s, want %+v", served, want)
+	inOrder := []controller.LogEntry{redfish[0], of(want[0]), redfish[1], of(want[1]), of(want[2])}
+	if !reflect.DeepEqual(all, inOrder) {
+		t.Errorf("the requests of both are served as %s, want %+v", served, inOrder)
 	}
 	for _, state := range []string{"crashed", "up"} {
 		ipmiSet(t, r.n, state, 204)

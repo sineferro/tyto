@@ -11,7 +11,7 @@ import (
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // The images the operator says set one part's firmware, and a bundle's whole combination, of the stepped machine, whose
@@ -81,7 +81,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			}
 		}
 		for i, run := range updatesOf(t, r).Runs {
-			if run.State != controller.RunCompleted || run.By != "" {
+			if run.State != update.RunCompleted || run.By != "" {
 				t.Errorf("run %d is %s by %q, want completed and by none", i, run.State, run.By)
 			}
 		}
@@ -100,7 +100,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			t.Fatalf("push of an image that skips to b3 = %d %.200s, want the steps' refusal, 409", got.Status, got.Body)
 		}
 		run := updatesOf(t, r).Runs[0]
-		if run.State != controller.RunRefused || run.By != "steps" || len(run.Sets) != 0 {
+		if run.State != update.RunRefused || run.By != "steps" || len(run.Sets) != 0 {
 			t.Errorf("the run is %s by %q setting %v, want refused by steps and no version", run.State, run.By, run.Sets)
 		}
 		if c := updateCounts(t, r); c == nil || c.Refused != 1 {

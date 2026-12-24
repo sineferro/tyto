@@ -25,8 +25,8 @@ func TestChassisWithoutWrites(t *testing.T) {
 	with := func(valid machine.Validity, at Place) (*Sim, error) {
 		m := machinetest.New(clk, map[machine.Key]machine.Value{version: {Text: "1.2", Validity: valid},
 			machine.Region("host", machine.PowerRegion): {Text: machine.PowerOn, Validity: machine.Valid}})
-		return New(src, testErrs, m, clk, WithSessions(Sessions{Seed: []byte("chassis"), Profile: logRules,
-			Chassis: Chassis{Computer: "host", Version: version, Identify: at, Lit: "true", Off: "false"}}))
+		return New(src, testErrs, m, clk, WithSessions(Sessions{Seed: []byte("chassis"), Profile: logRules}),
+			WithIPMI(IPMISettings{Chassis: Chassis{Computer: "host", Version: version, Identify: at, Lit: "true", Off: "false"}}))
 	}
 	for valid, want := range map[machine.Validity]string{machine.Valid: "1.2", machine.Absent: ""} {
 		s, err := with(valid, lamp)
@@ -61,8 +61,9 @@ func TestIdentifyClaimed(t *testing.T) {
 		{Path: boundsPath + "2", Pointer: "/Led/State"}: nil} {
 		_, err := New(src, testErrs, machinetest.New(clk, nil), clk,
 			WithWrites(Writes{Forms: writeForms(), Claimed: []Place{claimed}}), WithBootTime("bmc", 0),
-			WithSessions(Sessions{Seed: []byte("claimed"), Profile: logRules,
-				Chassis: Chassis{Identify: Place{Path: boundsPath, Pointer: "/Led/State"}, Lit: `"Lit"`, Off: `"Off"`}}))
+			WithSessions(Sessions{Seed: []byte("claimed"), Profile: logRules}),
+			WithIPMI(IPMISettings{Chassis: Chassis{Identify: Place{Path: boundsPath, Pointer: "/Led/State"},
+				Lit: `"Lit"`, Off: `"Off"`}}))
 		if !errors.Is(err, want) {
 			t.Errorf("with %+v claimed: %v, want %v", claimed, err, want)
 		}

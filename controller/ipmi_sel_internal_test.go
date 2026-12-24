@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
 )
@@ -57,7 +58,8 @@ func logKeeperAt(t *testing.T, now time.Time, capacity int, entries ...[2]string
 		Entries: map[string]platform.LogEntry{"cleared": cleared, "noted": {EntryType: "Oem", Severity: "OK"}}}
 	clk := clock.NewDriven(now)
 	s, err := New(logCapture(entries), testErrs, null.New(clk), clk,
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", ClockAt: Place{"/m", "/DateTime"}}}),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", ClockAt: Place{"/m", "/DateTime"}}}),
 		WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{{"log", "/log", "/log/Entries", model},
 			{"other", "/other", "/other/Entries", model}}}), WithBootTime("bmc", 0))
 	testkit.Must(t, err)
@@ -165,13 +167,13 @@ func TestNoRecordAdded(t *testing.T) {
 		t.Errorf("with a note added the log tells %q", got)
 	}
 	d := s.Save()
-	d.Logs[0].Entries[0] = Appended{ID: 2, At: time.Unix(60, 0), Record: &sel.Record{2: 2}}
+	d.Logs[0].Entries[0] = AppendedEntry{ID: 2, At: time.Unix(60, 0), Record: &sel.Record{2: 2}}
 	d.Logs[0].History = &LogHistory{Added: time.Unix(70, 0)} // of one that the log has since let go of
 	testkit.Must(t, s.Restore(d))
 	if got := told(i); !strings.HasSuffix(got, ", added 70") {
 		t.Errorf("restored with a history the log tells %q", got)
 	}
-	d.Logs[0].Entries[0] = Appended{ID: 2, Entry: "noted", At: time.Unix(60, 0)}
+	d.Logs[0].Entries[0] = AppendedEntry{ID: 2, Entry: "noted", At: time.Unix(60, 0)}
 	d.Logs[0].History = nil // as of a level where the log is not IPMI's
 	testkit.Must(t, s.Restore(d))
 	if got := told(i); got != "1@10; last 1@10, added 10" {
@@ -212,9 +214,13 @@ func TestLogGates(t *testing.T) {
 	}{
 		"a lockdown": {func(s *Sim, _ *IPMITable) { s.locked = true }, ipmitable.ErrState},
 		"an update's lock": {func(s *Sim, _ *IPMITable) {
-			s.updates = &updating{flights: 1}
-			s.writeRules.Update = &Update{Phases: &Phases{LockWrites: true}, Busy: "busy",
-				Refusals: map[string]UpdateRefusal{"busy": {Now: &profile.Refusal{Status: 409, Form: profile.Empty}}}}
+			s.writeRules.Update = &update.Config{Ledger: update.NewLedger(), Busy: "busy",
+				Phases: &update.Phases{LockWrites: true, Verify: update.PhaseTime{For: time.Hour}},
+				Refusals: map[string]update.Refusal{"busy": {Now: &profile.Refusal{Status: 409, Form: profile.Empty}},
+					"bad": {Task: &update.TaskEnd{Phase: update.PhaseVerify}}}}
+			s.updates = s.newUpdates(s.writeRules.Update)
+			now := s.clk.Now()
+			s.updates.RefuseInPhases(s.updates.Begin("push", now), update.Judgement{Refusal: "bad"}, now)
 		}, ipmitable.ErrBusy},
 		"its standing": {func(_ *Sim, i *IPMITable) { i.may = func() error { return ipmitable.ErrLevel } }, ipmitable.ErrLevel},
 	} {
@@ -328,7 +334,8 @@ func TestNTPPlaceFree(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(2000, 0))
 	for _, claimed := range [][]Place{nil, {at}} {
 		_, err := New(src, testErrs, null.New(clk), clk,
-			WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: at}}),
+			WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+			WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: at}}),
 			WithWrites(Writes{Forms: writeForms(), Claimed: claimed, Logs: []EventLog{{"log", "/log", "/log/Entries",
 				platform.LogModel{Capacity: 8, Full: "wrap"}}}}), WithBootTime("bmc", 0))
 		if refused := errors.Is(err, ErrNTPPlace); refused != (claimed != nil) || !refused && err != nil {
@@ -445,7 +452,7 @@ func TestLogCommandsCatchUp(t *testing.T) {
 		"a clock set":          func(i IPMITable) error { return i.SetClock(at.Add(time.Hour)) },
 		"a clock synchronised": func(i IPMITable) error { i.s.synchronise(); return nil },
 		"a clock patched": func(i IPMITable) error {
-			if left := i.s.setsClock([]Kept{{i.s.shows.at, json.RawMessage(`"1980-01-01T00:00:00Z"`)}}); len(left) != 0 {
+			if left := i.s.setsClock([]StoredValue{{i.s.shows.at, json.RawMessage(`"1980-01-01T00:00:00Z"`)}}); len(left) != 0 {
 				return ErrClockPlace
 			}
 			return nil

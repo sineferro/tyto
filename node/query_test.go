@@ -23,15 +23,15 @@ import (
 // expandsOf is a capture's reads that hold only the expands asked of resources.
 type expandsOf struct {
 	resources map[string]controller.Resource
-	expands   []controller.Queried
+	expands   []controller.QueryAnswer
 }
 
 func (e expandsOf) Resource(path string) (controller.Resource, bool) {
 	r, ok := e.resources[path]
 	return r, ok
 }
-func (expandsOf) NotReady(string) ([]byte, bool)  { return nil, false }
-func (e expandsOf) Expands() []controller.Queried { return e.expands }
+func (expandsOf) NotReady(string) ([]byte, bool)      { return nil, false }
+func (e expandsOf) Expands() []controller.QueryAnswer { return e.expands }
 func (expandsOf) Asked(string, string) (controller.Resource, bool) {
 	return controller.Resource{}, false
 }
@@ -45,8 +45,8 @@ func TestReached(t *testing.T) {
 	typed := func(typ string) controller.Resource {
 		return controller.Resource{Status: 200, Body: []byte(`{"@odata.type":"` + typ + `"}`)}
 	}
-	expand := func(path, query string, status int) controller.Queried {
-		return controller.Queried{Path: path, Query: query, Answer: controller.Resource{Status: status}}
+	expand := func(path, query string, status int) controller.QueryAnswer {
+		return controller.QueryAnswer{Path: path, Query: query, Answer: controller.Resource{Status: status}}
 	}
 	rules := map[string]profile.Value[profile.Expansion]{
 		"Processor": manual(profile.Expansion{Levels: 2}), "Port": manual(profile.Expansion{Levels: 3}),
@@ -62,29 +62,30 @@ func TestReached(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name    string
-		expands []controller.Queried
+		expands []controller.QueryAnswer
 		want    map[string]profile.From
 	}{
 		{"none", nil, map[string]profile.From{"Processor": profile.Manual, "Port": profile.Manual, "": profile.Manual}},
-		{"reaching its levels", []controller.Queried{expand("/p", "$expand=.($levels=2)", 200)},
+		{"reaching its levels", []controller.QueryAnswer{expand("/p", "$expand=.($levels=2)", 200)},
 			map[string]profile.From{"Processor": profile.Capture, "Port": profile.Manual, "": profile.Manual}},
-		{"past its levels", []controller.Queried{expand("/p", "$expand=.($levels=3)", 200)},
+		{"past its levels", []controller.QueryAnswer{expand("/p", "$expand=.($levels=3)", 200)},
 			map[string]profile.From{"Processor": profile.Capture, "Port": profile.Manual, "": profile.Manual}},
-		{"short of its levels", []controller.Queried{expand("/p", "$expand=.($levels=1)", 200)},
+		{"short of its levels", []controller.QueryAnswer{expand("/p", "$expand=.($levels=1)", 200)},
 			map[string]profile.From{"Processor": profile.Manual, "Port": profile.Manual, "": profile.Manual}},
-		{"a type, then another", []controller.Queried{expand("/p", "$expand=.($levels=2)", 200),
+		{"a type, then another", []controller.QueryAnswer{expand("/p", "$expand=.($levels=2)", 200),
 			expand("/q", "$expand=.($levels=3)", 204)},
 			map[string]profile.From{"Processor": profile.Capture, "Port": profile.Capture}},
-		{"refused", []controller.Queried{expand("/p", "$expand=.($levels=2)", 501), expand("/q", "$expand=.($levels=3)", 404)},
+		{"refused", []controller.QueryAnswer{expand("/p", "$expand=.($levels=2)", 501),
+			expand("/q", "$expand=.($levels=3)", 404)},
 			map[string]profile.From{"Processor": profile.Manual, "Port": profile.Manual, "": profile.Manual}},
-		{"no expand in the query", []controller.Queried{expand("/p", "$select=Id", 200), expand("/q", "only", 200)},
+		{"no expand in the query", []controller.QueryAnswer{expand("/p", "$select=Id", 200), expand("/q", "only", 200)},
 			map[string]profile.From{"Processor": profile.Manual, "Port": profile.Manual, "": profile.Manual}},
-		{"a query that cannot be read", []controller.Queried{expand("/p", "$expand=.($levels=2", 200)},
+		{"a query that cannot be read", []controller.QueryAnswer{expand("/p", "$expand=.($levels=2", 200)},
 			map[string]profile.From{"Processor": profile.Manual, "Port": profile.Manual, "": profile.Manual}},
-		{"a resource that is no capture, or a defect", []controller.Queried{expand("/gone", "$expand=.($levels=2)", 200),
+		{"a resource that is no capture, or a defect", []controller.QueryAnswer{expand("/gone", "$expand=.($levels=2)", 200),
 			expand("/d", "$expand=.($levels=2)", 200)},
 			map[string]profile.From{"Processor": profile.Manual, "Port": profile.Manual, "": profile.Manual}},
-		{"a type the rules do not name, or none, or two, or a number", []controller.Queried{
+		{"a type the rules do not name, or none, or two, or a number", []controller.QueryAnswer{
 			expand("/u", "$expand=.($levels=2)", 200), expand("/none", "$expand=.", 200),
 			expand("/two", "$expand=.($levels=3)", 200),
 			expand("/num", "$expand=.($levels=3)", 200), expand("/bare", "$expand=.($levels=3)", 200)},

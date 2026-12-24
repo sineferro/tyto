@@ -127,7 +127,7 @@ func TestSnapshotJoinsReports(t *testing.T) {
 			f.tick(1)
 			f.tick(2)
 			saved := sim.Save()
-			want := map[string]controller.Held{}
+			want := map[string]controller.ReportValue{}
 			for _, h := range saved.Reports {
 				want[h.ID] = h
 			}
@@ -154,11 +154,12 @@ func TestSnapshotJoinsReports(t *testing.T) {
 			w := &wrig{rig: &rig{t: t, sim: sim, clk: f.clk}, m: f.m, f: families[0]}
 			w.wantDone("PATCH before the restore", w.write("PATCH", syslog, `{"SyslogServer":"192.0.2.1"}`))
 			before := readAll(t, r)
-			temp99 := controller.Held{ID: "rpt.temp", Value: ok("99"), At: tickAt(0)}
+			temp99 := controller.ReportValue{ID: "rpt.temp", Value: ok("99"), At: tickAt(0)}
 			for what, bad := range map[string]controller.Durable{
-				"a bad store": {Store: []controller.Kept{kept(sys1, host, `"h"`)}, Reports: []controller.Held{temp99}},
-				"an unknown entry": {Store: []controller.Kept{kept(syslog, "/SyslogServer", `"192.0.2.7"`)},
-					Reports: []controller.Held{temp99, {ID: "rpt.none", Value: ok("1"), At: tickAt(0)}}},
+				"a bad store": {Store: []controller.StoredValue{kept(sys1, host, `"h"`)},
+					Reports: []controller.ReportValue{temp99}},
+				"an unknown entry": {Store: []controller.StoredValue{kept(syslog, "/SyslogServer", `"192.0.2.7"`)},
+					Reports: []controller.ReportValue{temp99, {ID: "rpt.none", Value: ok("1"), At: tickAt(0)}}},
 			} {
 				wantDurable(t, sim.Restore(bad), "restore of %s", what)
 				if after := readAll(t, r); after["rpt.temp"] != before["rpt.temp"] {
@@ -195,39 +196,48 @@ func TestRestoredReports(t *testing.T) {
 			}
 		}
 	})
-	with := func(change func([]controller.Held) []controller.Held) controller.Durable {
+	with := func(change func([]controller.ReportValue) []controller.ReportValue) controller.Durable {
 		d := saved
 		d.Reports = change(slices.Clone(saved.Reports))
 		return d
 	}
 	for what, d := range map[string]controller.Durable{
-		"no entries":          with(func([]controller.Held) []controller.Held { return nil }),
-		"two of three":        with(func(hs []controller.Held) []controller.Held { return hs[1:] }),
-		"an entry twice":      with(func(hs []controller.Held) []controller.Held { return append(hs[1:], hs[1]) }),
-		"one entry twice":     with(func(hs []controller.Held) []controller.Held { return append(hs, hs[0]) }),
-		"an unknown validity": with(func(hs []controller.Held) []controller.Held { hs[0].Value.Validity = "bogus"; return hs }),
-		"text not UTF-8":      with(func(hs []controller.Held) []controller.Held { hs[0].Value.Text = "\xff"; return hs }),
-		"no instant":          with(func(hs []controller.Held) []controller.Held { hs[0].At = time.Time{}; return hs }),
-		"an instant off its phase": with(func(hs []controller.Held) []controller.Held {
+		"no entries":      with(func([]controller.ReportValue) []controller.ReportValue { return nil }),
+		"two of three":    with(func(hs []controller.ReportValue) []controller.ReportValue { return hs[1:] }),
+		"an entry twice":  with(func(hs []controller.ReportValue) []controller.ReportValue { return append(hs[1:], hs[1]) }),
+		"one entry twice": with(func(hs []controller.ReportValue) []controller.ReportValue { return append(hs, hs[0]) }),
+		"an unknown validity": with(func(hs []controller.ReportValue) []controller.ReportValue {
+			hs[0].Value.Validity = "bogus"
+			return hs
+		}),
+		"text not UTF-8": with(func(hs []controller.ReportValue) []controller.ReportValue {
+			hs[0].Value.Text = "\xff"
+			return hs
+		}),
+		"no instant": with(func(hs []controller.ReportValue) []controller.ReportValue {
+			hs[0].At = time.Time{}
+			return hs
+		}),
+		"an instant off its phase": with(func(hs []controller.ReportValue) []controller.ReportValue {
 			hs[0].At = hs[0].At.Add(-time.Second)
 			return hs
 		}),
-		"an instant before its capture": with(func(hs []controller.Held) []controller.Held {
+		"an instant before its capture": with(func(hs []controller.ReportValue) []controller.ReportValue {
 			hs[0].At = time.Date(2025, 12, 31, 23, 59, 56, 0, time.UTC)
 			return hs
 		}),
-		"text over the cap": with(func(hs []controller.Held) []controller.Held {
+		"text over the cap": with(func(hs []controller.ReportValue) []controller.ReportValue {
 			hs[0].Value.Text = strings.Repeat("9", 4<<10+1)
 			return hs
 		}),
-		"an instant within a second": with(func(hs []controller.Held) []controller.Held {
+		"an instant within a second": with(func(hs []controller.ReportValue) []controller.ReportValue {
 			hs[0].At = hs[0].At.Add(-time.Millisecond)
 			return hs
 		}),
 	} {
 		wantDurable(t, sim.Restore(d), "restore of %s", what)
 	}
-	moved := with(func(hs []controller.Held) []controller.Held {
+	moved := with(func(hs []controller.ReportValue) []controller.ReportValue {
 		hs[0].Value, hs[0].At = machine.Value{Validity: machine.Absent}, hs[0].At.Add(-5*time.Second)
 		hs[1].Value.Text = strings.Repeat("9", 4<<10)
 		hs[2].At = time.Date(2025, 12, 31, 22, 0, 3, 0, time.UTC)
@@ -244,7 +254,7 @@ func TestRestoredReports(t *testing.T) {
 		g.tick(1)
 		g.tick(2)
 		behind := build(g, controller.WithWrites(writesWith(formsA, &recBinder{})), controller.WithBootTime("bmc", 0))
-		ahead := with(func(hs []controller.Held) []controller.Held {
+		ahead := with(func(hs []controller.ReportValue) []controller.ReportValue {
 			hs[0].At = hs[0].At.Add(time.Hour)
 			return hs
 		})

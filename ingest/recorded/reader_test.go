@@ -219,7 +219,7 @@ func readerOwners(t *testing.T, m *machines.M) {
 		}
 	})
 	t.Run("captured expands are each controller's own", func(t *testing.T) {
-		paths := func(qs []controller.Queried) []string {
+		paths := func(qs []controller.QueryAnswer) []string {
 			var out []string
 			for _, q := range qs {
 				out = append(out, q.Path+"?"+q.Query)

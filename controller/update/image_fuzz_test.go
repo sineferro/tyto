@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package controller
+package update
 
 import (
 	"bytes"
@@ -52,7 +52,7 @@ func FuzzFormImage(f *testing.F) {
 	f.Add("text/plain; boundary=tytob", []byte("x"))
 	f.Fuzz(func(t *testing.T, ctype string, body []byte) {
 		r := &tallied{r: bytes.NewReader(body)}
-		sum, targets, err := formImage(r, ctype, fuzzMax)
+		sum, targets, err := FormImage(r, ctype, fuzzMax)
 		if len(targets) > maxTargets || slices.ContainsFunc(targets, func(t string) bool { return len(t) > maxTargetLen }) {
 			t.Fatalf("a form names %d targets, one past its bound", len(targets))
 		}
@@ -63,7 +63,7 @@ func FuzzFormImage(f *testing.F) {
 			if targets != nil {
 				t.Fatalf("a form refused with %v names targets %q", err, targets)
 			}
-			if !errors.Is(err, errImage) && !errors.Is(err, errTooLarge) && !errors.Is(err, errTransfer) {
+			if !errors.Is(err, errImage) && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrTransfer) {
 				t.Fatalf("refused with %v, want a fixed error", err)
 			}
 			return
@@ -118,17 +118,17 @@ func FuzzPushed(f *testing.F) {
 	f.Add([]byte("image"), uint16(4))
 	f.Add([]byte{}, uint16(0))
 	f.Fuzz(func(t *testing.T, body []byte, max uint16) {
-		sum, err := pushed(bytes.NewReader(body), int64(max))
+		sum, err := Pushed(bytes.NewReader(body), int64(max))
 		switch {
 		case len(body) > int(max):
-			if !errors.Is(err, errTooLarge) {
+			if !errors.Is(err, ErrTooLarge) {
 				t.Fatalf("%d bytes under a bound of %d = %v, want too large", len(body), max, err)
 			}
 		case err != nil || sum != sha256.Sum256(body):
 			t.Fatalf("%d bytes under a bound of %d = %x, %v, want their digest", len(body), max, sum, err)
 		}
-		if _, err := pushed(io.MultiReader(bytes.NewReader(body), iotest.ErrReader(io.ErrClosedPipe)), 1<<20); !errors.Is(err,
-			errTransfer) {
+		if _, err := Pushed(io.MultiReader(bytes.NewReader(body), iotest.ErrReader(io.ErrClosedPipe)), 1<<20); !errors.Is(err,
+			ErrTransfer) {
 			t.Fatalf("a transfer that broke = %v, want errTransfer", err)
 		}
 	})

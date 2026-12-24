@@ -24,6 +24,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/framing"
@@ -36,16 +37,16 @@ var (
 	errShownTwice = errors.New("node: the binding writes a resource the staged settings show")
 )
 
-// Unmodelled is why a platform cannot model a capture: the step of the model that refused it, in fixed words, for its
+// ModelError is why a platform cannot model a capture: the step of the model that refused it, in fixed words, for its
 // cause.
-type Unmodelled struct {
+type ModelError struct {
 	Step string
 	Err  error
 }
 
-func (e *Unmodelled) Error() string { return "node: " + e.Step }
+func (e *ModelError) Error() string { return "node: " + e.Step }
 
-func (e *Unmodelled) Unwrap() error { return e.Err }
+func (e *ModelError) Unwrap() error { return e.Err }
 
 // The steps of the model a refusal names.
 const (
@@ -62,7 +63,7 @@ const (
 
 // modelRefused is the refusal of a platform that cannot model the capture, at step, for cause.
 func modelRefused(step string, cause error) error {
-	return admission.Refuse(admission.KindModel, &Unmodelled{Step: step, Err: cause})
+	return admission.Refuse(admission.KindModel, &ModelError{Step: step, Err: cause})
 }
 
 // blueprint is what a platform and its capture give every node of a start alike. Nothing changes it once it is made, so the
@@ -95,7 +96,7 @@ type model struct {
 	beliefs map[answerer.ID]*belief.Machine // the controllers that desync, each over the machine as it believes it
 	unset   []profile.Sourced               // the regions at their chart's start, no event or capture having set them
 	ports   []string                        // the ids of the network interfaces its system lists, whose cables may be pulled
-	ledger  *controller.Ledger              // the node's firmware updates, which outlive the model
+	ledger  *update.Ledger                  // the node's firmware updates, which outlive the model
 	att     attestation                     // what its controllers attest with, which outlives the model
 
 	start map[machine.Key]string // the machine's state as the level starts it, which no later level's is
@@ -167,7 +168,7 @@ func ownOf(r *admission.Resolved, t *recorded.Tree) []generate.Resource {
 // modelOf builds the machine and binding of a node of the blueprint bp and the start r, its capture as t serves it, so that a
 // replica's own identity is the state its machine starts in.
 func modelOf(bp *blueprint, r *admission.Resolved, t *recorded.Tree, clk clock.Clock, index int, seed []byte,
-	ledger *controller.Ledger, att attestation) (*model, error) {
+	ledger *update.Ledger, att attestation) (*model, error) {
 	pl := bp.pl
 	d, err := bp.derived.With(ownOf(r, t))
 	if err != nil {
@@ -293,7 +294,7 @@ const (
 )
 
 // samplesOf are the samples a surface's copy keeps of held, the most it may and each within its bytes.
-func samplesOf(held []controller.Held) map[string]belief.Sample {
+func samplesOf(held []controller.ReportValue) map[string]belief.Sample {
 	samples := map[string]belief.Sample{}
 	for _, h := range held {
 		if len(samples) < maxSamples && len(h.Value.Text) <= maxSampleText {
@@ -315,7 +316,7 @@ func (mo *model) freeze(clk clock.Clock, reps map[answerer.ID]*controller.Report
 		for id, c := range controllers() {
 			memories[id] = c.Memory()
 		}
-		var held []controller.Held
+		var held []controller.ReportValue
 		for _, id := range slices.Sorted(maps.Keys(reps)) {
 			if reps[id] != nil {
 				held = append(held, reps[id].Held()...)
@@ -465,7 +466,7 @@ func (mo *model) reports(t *recorded.Tree, relays []admission.Relay, clk clock.C
 // reports of the controller that owns it.
 func (mo *model) binding(t *recorded.Tree, reps map[answerer.ID]*controller.Reports) controller.Binding {
 	b := mo.writing
-	b.At = func(path string) []controller.Bound { return mo.writing.At(t.Kept(path)) }
+	b.At = func(path string) []controller.BoundProperty { return mo.writing.At(t.Kept(path)) }
 	b.Report = func(id string) (machine.Value, time.Time, bool) {
 		path, _, _ := strings.Cut(id, "#")
 		return reps[t.Owner(path)].Read(id)

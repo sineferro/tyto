@@ -119,7 +119,7 @@ func TestWordsRefused(t *testing.T) {
 // enablement, are mapped; the node's power, a boot target and a word of no table are as the machine holds them.
 func TestRenderWords(t *testing.T) {
 	const body = `{"P":"x","C":"x","N":"x","E":"x","B":"x","T":"x","S":"x"}`
-	bounds := []controller.Bound{
+	bounds := []controller.BoundProperty{
 		{Pointer: "/P", Key: machine.Region("host", machine.PowerRegion), Kind: controller.Text},
 		{Pointer: "/C", Key: machine.Region("psu1", machine.PowerRegion), Kind: controller.Text},
 		{Pointer: "/N", Key: machine.UnitPower, Kind: controller.Text},
@@ -139,7 +139,7 @@ func TestRenderWords(t *testing.T) {
 			machine.Region("host", machine.BootTarget):   valid("None"),
 			machine.Region("host", machine.BootMode):     valid("UEFI"),
 		}
-		return staged(t, map[string]string{one: body}, map[string][]controller.Bound{one: bounds}, vals).body(t, one)
+		return staged(t, map[string]string{one: body}, map[string][]controller.BoundProperty{one: bounds}, vals).body(t, one)
 	}
 	for _, power := range machine.PowerStates {
 		want := surface[machine.PowerRegion][power]

@@ -74,7 +74,7 @@ var (
 
 // newOEM takes the commands, whose places it judges by the capture.
 func (s *Sim) newOEM(commands []OEMCommand, revision profile.Revision) error {
-	s.oem, s.revision = commands, revision
+	s.ipmi.oem, s.ipmi.revision = commands, revision
 	for n, c := range commands {
 		for m, f := range c.Answer {
 			if f.Place == (Place{}) {
@@ -125,7 +125,7 @@ func (s *Sim) oemHeld(at Place, form profile.OEMForm) (json.RawMessage, error) {
 	if !ok {
 		return nil, ErrOEMPlace
 	}
-	if _, ok = OEMBytes(form, text, s.revision); !ok {
+	if _, ok = OEMBytes(form, text, s.ipmi.revision); !ok {
 		return nil, ErrOEMValue
 	}
 	return values[0], nil
@@ -172,10 +172,10 @@ func literalAs(held json.RawMessage, text string) json.RawMessage {
 }
 
 // OEMAnswer is what a command answers now, with zeros for what its sources have no value for.
-func (i IPMITable) OEMAnswer(row int) []byte { return i.s.oemAnswers(i.s.oem[row : row+1])[0] }
+func (i IPMITable) OEMAnswer(row int) []byte { return i.s.oemAnswers(i.s.ipmi.oem[row : row+1])[0] }
 
 // OEMAnswers are those of every command, at one instant.
-func (i IPMITable) OEMAnswers() [][]byte { return i.s.oemAnswers(i.s.oem) }
+func (i IPMITable) OEMAnswers() [][]byte { return i.s.oemAnswers(i.s.ipmi.oem) }
 
 func (s *Sim) oemAnswers(commands []OEMCommand) [][]byte {
 	snap := s.m.View()
@@ -196,7 +196,7 @@ func (s *Sim) oemAnswers(commands []OEMCommand) [][]byte {
 			}
 			field := make([]byte, f.Form.Size())
 			if text, ok := s.oemText(f, values, snap); ok {
-				if b, ok := OEMBytes(f.Form, text, s.revision); ok {
+				if b, ok := OEMBytes(f.Form, text, s.ipmi.revision); ok {
 					field = b
 				}
 			}
@@ -224,7 +224,7 @@ func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, snap machine
 // RunOEM does what a command does: an act as Control does one, refused with ipmitable.ErrGuard while the host is in the other
 // state, or a write of the setting that value says, by the PATCH that would.
 func (i IPMITable) RunOEM(row int, value []byte) error {
-	s, c := i.s, i.s.oem[row]
+	s, c := i.s, i.s.ipmi.oem[row]
 	if c.Act != "" {
 		return i.act(c.Act, func(power string) error {
 			if c.Guard != "" && isOn(power) != (c.Guard == profile.HostOn) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
@@ -25,21 +26,6 @@ func TestGuard(t *testing.T) {
 	for name, run := range map[string]func(s *Sim){
 		"what follows the machine": func(s *Sim) { s.Follow(t.Context()) },
 		"the logs' wake":           func(s *Sim) { s.book.wakeAt(s.clk.Now().Add(time.Second)) },
-		"the watch of an update": func(s *Sim) {
-			f := &flight{run: 1}
-			s.updates.begin(f, task{id: 1})
-			s.goWatch(s.updates, f)
-		},
-		"a refused update's end": func(s *Sim) {
-			f := &flight{run: 1, cfg: &Update{}, refusal: &TaskEnd{}}
-			s.updates.begin(f, task{id: 1})
-			s.refuseAfter(f, time.Second, false)
-		},
-		"a refused update's apply": func(s *Sim) {
-			f := &flight{run: 1, cfg: &Update{Phases: &Phases{}}, refusal: &TaskEnd{}}
-			s.updates.begin(f, task{id: 1})
-			s.refuseAfter(f, time.Second, true)
-		},
 		"a push": func(s *Sim) {
 			sub := &subscription{destination: "http://example.invalid/d", queue: make(chan []byte, 1)}
 			sub.queue <- []byte(`{}`)
@@ -58,7 +44,7 @@ func TestGuard(t *testing.T) {
 			base := clock.NewDriven(time.Unix(0, 0))
 			clk := nodeclock.Guarded(base, guard)
 			svc := &Events{Interval: time.Minute, EventService: platform.EventService{Timeout: time.Second}}
-			s := &Sim{m: broken{}, guard: guard, clk: clk, updates: newUpdating(), book: &logbook{m: broken{}, clk: clk,
+			s := &Sim{m: broken{}, guard: guard, clk: clk, book: &logbook{m: broken{}, clk: clk,
 				sent: &sender{svc: svc, clk: clk, guard: guard, client: &http.Client{Transport: broken{}}}}}
 			run(s)
 			base.Advance(time.Second)
@@ -70,7 +56,7 @@ func TestGuard(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("no panic came to the guard")
 			}
-			if !s.updates.mu.TryLock() || !s.book.mu.TryLock() {
+			if !s.book.mu.TryLock() {
 				t.Error("the controller holds a lock past the panic")
 			}
 		})
@@ -85,7 +71,7 @@ func TestPanicLeavesNoLock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			clk := clock.NewDriven(time.Unix(0, 0))
-			s := &Sim{m: broken{}, clk: clk, updates: newUpdating(), book: &logbook{m: broken{}, clk: clk}}
+			s := &Sim{m: broken{}, clk: clk, updates: update.New(update.Controller{}, nil), book: &logbook{m: broken{}, clk: clk}}
 			func() {
 				defer func() {
 					if recover() == nil {

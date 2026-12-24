@@ -306,7 +306,7 @@ func TestSettings(t *testing.T) {
 				formsA.NotWritable, "MaxPasswordLength")
 			w.wantRefusal("a reset-after not shown", w.write("PATCH", accountService,
 				`{"AccountLockoutCounterResetAfter":50}`), formsA.NotWritable, "AccountLockoutCounterResetAfter")
-			w.wantUnmodelled("a value not shown", controller.Unmodelled{Method: "PATCH", Path: accountService,
+			w.wantUnmodelled("a value not shown", controller.UnmodelledWrite{Method: "PATCH", Path: accountService,
 				Property: "AccountLockoutCounterResetAfter", Count: 1})
 			w.wantStore("after the refusals")
 			w.wantDone("a minimum the family leaves writable", w.write("PATCH", accountService, `{"MinPasswordLength":10}`))
@@ -326,7 +326,8 @@ func TestSettings(t *testing.T) {
 						t.Errorf("a PATCH of %s = %d %q, want the not-writable refusal", c.prop, got.Status, got.Body)
 					}
 				}
-				want := []controller.Unmodelled{{Method: "PATCH", Path: accountService, Property: "MinPasswordLength", Count: 1},
+				want := []controller.UnmodelledWrite{{Method: "PATCH", Path: accountService, Property: "MinPasswordLength",
+					Count: 1},
 					{Method: "PATCH", Path: sessionService, Property: "SessionTimeout", Count: 1}}
 				if got := sim.Unmodelled(); !slices.Equal(got, want) {
 					t.Errorf("unmodelled writes %+v, want %+v", got, want)
@@ -348,12 +349,12 @@ func TestSettings(t *testing.T) {
 					return settingsRig(t, families[0], tree, controller.WithWrites(withReset(ws)))
 				}
 				for _, v := range []string{`3`, `-1`, `99999999`} {
-					wantDurable(t, rig(controller.WriteStored).sim.Restore(controller.Durable{Store: []controller.Kept{
+					wantDurable(t, rig(controller.WriteStored).sim.Restore(controller.Durable{Store: []controller.StoredValue{
 						kept(accountService, "/AccountLockoutThreshold", v)}}), "a stored threshold of %s", v)
 				}
 				for _, v := range []string{`-1`, `4.5`, `99999999`} {
 					w := rig(controller.WriteActed)
-					testkit.Must(t, w.sim.Restore(controller.Durable{Store: []controller.Kept{
+					testkit.Must(t, w.sim.Restore(controller.Durable{Store: []controller.StoredValue{
 						kept(accountService, "/AccountLockoutThreshold", v)}}))
 					w.enrolled("acted-a", "pw-lock-0123", "Operator")
 					w.failTimes("acted-a", 3)
@@ -372,7 +373,7 @@ func TestSettings(t *testing.T) {
 			if _, err := controller.ReadDurable(jsonwalk.New(enc), w.sim.Storable(), 0, 0); err != nil {
 				t.Errorf("the saved settings do not read back within the controller's store bound: %v", err)
 			}
-			for what, k := range map[string]controller.Kept{
+			for what, k := range map[string]controller.StoredValue{
 				"a string":                          kept(accountService, "/MinPasswordLength", `"10"`),
 				"a fraction":                        kept(accountService, "/AccountLockoutThreshold", `4.5`),
 				"a negative":                        kept(accountService, "/AccountLockoutDuration", `-1`),
@@ -381,11 +382,11 @@ func TestSettings(t *testing.T) {
 				"a value the service does not show": kept(accountService, "/PasswordExpirationDays", `10`),
 			} {
 				other := settingsRig(t, families[0], tree)
-				wantDurable(t, other.sim.Restore(controller.Durable{Store: []controller.Kept{k}}), "%s", what)
+				wantDurable(t, other.sim.Restore(controller.Durable{Store: []controller.StoredValue{k}}), "%s", what)
 				other.wantPolicy(what+": after the refused restore", "dr", policyA)
 			}
 			other := settingsRig(t, families[0], tree)
-			testkit.Must(t, other.sim.Restore(controller.Durable{Store: []controller.Kept{
+			testkit.Must(t, other.sim.Restore(controller.Durable{Store: []controller.StoredValue{
 				kept(accountService, "/MinPasswordLength", `21`), kept(accountService, "/MaxPasswordLength", `30`)}}))
 			other.wantPolicy("a restored pair", "pr", policyA.with("MinPasswordLength", 21, "MaxPasswordLength", 30))
 		})
@@ -479,7 +480,7 @@ func TestSettings(t *testing.T) {
 			w.after(bootPause)
 			w.wantAt("after a factory default", sessionService, "/SessionTimeout", strconv.Itoa(capturedTimeout))
 			w.wantTimeout("after a factory default", capturedTimeout*time.Second)
-			wantDurable(t, settingsRig(t, families[0], tree).sim.Restore(controller.Durable{Store: []controller.Kept{
+			wantDurable(t, settingsRig(t, families[0], tree).sim.Restore(controller.Durable{Store: []controller.StoredValue{
 				kept(sessionService, "/SessionTimeout", `29`)}}), "a restored timeout below the bound")
 		})
 		t.Run("a timeout the service does not show is the family's to store, and governs only as a whole number in bounds",

@@ -246,7 +246,7 @@ func (d Durable) Encode() ([]byte, error) {
 	return jsonv2.Marshal(f)
 }
 
-func accountForms(accounts []Created) []accountForm {
+func accountForms(accounts []SavedAccount) []accountForm {
 	out := []accountForm{}
 	for _, a := range accounts {
 		f := accountForm{ID: a.ID, UserName: a.UserName, RoleID: a.RoleID,
@@ -268,7 +268,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 	err := w.ObjectWith(map[string]func() error{
 		"store": func() error {
 			return w.Elements(store, func() error {
-				var k Kept
+				var k StoredValue
 				err := w.Object(map[string]func() error{
 					"path":    textTo(w, maxField, &k.Path),
 					"pointer": textTo(w, maxField, &k.Pointer),
@@ -287,7 +287,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		},
 		"reports": func() error {
 			return w.Elements(reports, func() error {
-				var h Held
+				var h ReportValue
 				err := w.ObjectWith(map[string]func() error{
 					"id":       textTo(w, maxField, &h.ID),
 					"text":     textTo(w, maxField, &h.Value.Text),
@@ -414,8 +414,8 @@ func readBoot(w *jsonwalk.Walk) (*BootKept, error) {
 }
 
 // readLog reads one log, its entries taken from the bound left, which it lessens by them.
-func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
-	var l LogKept
+func readLog(w *jsonwalk.Walk, left *int) (SavedLog, error) {
+	var l SavedLog
 	var h LogHistory
 	err := w.ObjectWith(map[string]func() error{
 		"name":     textTo(w, maxField, &l.Name),
@@ -423,7 +423,7 @@ func readLog(w *jsonwalk.Walk, left *int) (LogKept, error) {
 		"next":     intTo(w, &l.Next),
 		"entries": func() error {
 			err := w.Elements(*left, func() error {
-				var e Appended
+				var e AppendedEntry
 				err := w.ObjectWith(map[string]func() error{
 					"id":    intTo(w, &e.ID),
 					"entry": textTo(w, maxField, &e.Entry),
@@ -462,8 +462,8 @@ func record(w *jsonwalk.Walk) (*sel.Record, error) {
 	return new(sel.Record(b)), nil
 }
 
-func readAccounts(w *jsonwalk.Walk) ([]Created, error) {
-	var out []Created
+func readAccounts(w *jsonwalk.Walk) ([]SavedAccount, error) {
+	var out []SavedAccount
 	err := w.Elements(MaxAccounts, func() error {
 		a, err := readAccount(w)
 		out = append(out, a)
@@ -472,8 +472,8 @@ func readAccounts(w *jsonwalk.Walk) ([]Created, error) {
 	return out, err
 }
 
-func readAccount(w *jsonwalk.Walk) (Created, error) {
-	var a Created
+func readAccount(w *jsonwalk.Walk) (SavedAccount, error) {
+	var a SavedAccount
 	var digest string
 	err := w.ObjectWith(map[string]func() error{
 		"id":          textTo(w, maxField, &a.ID),

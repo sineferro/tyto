@@ -153,13 +153,13 @@ func TestStatedKeys(t *testing.T) {
 		}
 	}
 	at := b.Bounds(profile.Profile{})
-	got := map[string]controller.Bound{}
+	got := map[string]controller.BoundProperty{}
 	for path, bs := range at {
 		for _, x := range bs {
 			got[path+"#"+x.Pointer] = x
 		}
 	}
-	for place, w := range map[string]controller.Bound{
+	for place, w := range map[string]controller.BoundProperty{
 		sys + "#/PowerState": {Pointer: "/PowerState", Key: "host.power", Kind: controller.Text},
 		bios + "#/Attributes/QuietBoot": {Pointer: "/Attributes/QuietBoot", Key: "host.setting.QuietBoot",
 			Kind: controller.Bool},

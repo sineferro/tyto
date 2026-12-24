@@ -50,14 +50,15 @@ func newRTCRig(t *testing.T) *rtcRig {
 	src["/a"] = Resource{Status: 200, Body: []byte(`{"Since":"then"}`)}
 	src["/ntp"] = Resource{Status: 200, Body: []byte(`{"On":false}`)}
 	r.s, err = New(src, testErrs, r.m, clk, WithBootTime("bmc", 10*time.Second), WithClockOf("host"), WithReports(r.reports),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}},
-			Devices: []Device{{ID: 1, Image: func(read func(string) string) []byte { return []byte(read("since")) },
-				Sources: map[string]TextSource{"since": {Key: r.since}}}},
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}, Devices: []Device{{ID: 1,
+			Image:   func(read func(string) string) []byte { return []byte(read("since")) },
+			Sources: map[string]TextSource{"since": {Key: r.since}}}},
 			OEM: []OEMCommand{{Answer: []OEMField{{TextSource: TextSource{Key: r.since},
 				Form: profile.OEMForm{Text: new(40)}}}}}}),
-		WithBinding(Binding{At: func(path string) []Bound {
+		WithBinding(Binding{At: func(path string) []BoundProperty {
 			if path == "/a" {
-				return []Bound{{Pointer: "/Since", Key: r.since, Kind: Text}}
+				return []BoundProperty{{Pointer: "/Since", Key: r.since, Kind: Text}}
 			}
 			return nil
 		}}),
@@ -83,7 +84,8 @@ func (r *rtcRig) withNTP(on string, stored bool) *Sim {
 	src["/ntp"] = Resource{Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"On":` + on + `}`)}
 	s, err := New(src, testErrs, r.m, clock.NewDriven(time.Unix(2000, 0)), WithBootTime("bmc", 0), WithClockOf("host"),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
 		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog},
 			Properties: rules}))
 	testkit.Must(r.t, err)

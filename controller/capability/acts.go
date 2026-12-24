@@ -97,23 +97,23 @@ func (*machineActs) shown(string, machine.Instant) []controller.Property { retur
 
 // action takes a POST of a stated action whose body holds only the value that names its act; any other is left to the
 // family, as where none is stated.
-func (m *machineActs) action(path string, props []controller.Property) controller.Acted {
+func (m *machineActs) action(path string, props []controller.Property) controller.ActionOutcome {
 	return taken(m.actions, path, props)
 }
 
 // form takes a form stated by the method its path does not imply, whose body holds only the value that names its act.
-func (m *machineActs) form(method, path string, props []controller.Property) controller.Acted {
+func (m *machineActs) form(method, path string, props []controller.Property) controller.ActionOutcome {
 	return taken(m.others, method+" "+path, props)
 }
 
-func taken(acts map[string]named, form string, props []controller.Property) controller.Acted {
+func taken(acts map[string]named, form string, props []controller.Property) controller.ActionOutcome {
 	if len(props) != 1 {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	if act := acts[form+"#"+props[0].Pointer].of(props[0]); act != nil {
-		return controller.Acted{Verdict: controller.Passed, Act: act}
+		return controller.ActionOutcome{Verdict: controller.Passed, Act: act}
 	}
-	return controller.Acted{}
+	return controller.ActionOutcome{}
 }
 
 // of is the act p's value names, nil for one that names none.

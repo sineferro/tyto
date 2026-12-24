@@ -209,7 +209,9 @@ func TestIPMIOEMWrites(t *testing.T) {
 		t.Errorf("it leaves %s of\n%s, want %s of\n%s as a PATCH does", aTag, a.Body, bTag, b.Body)
 	}
 	if a, b := r.n.current().Save().Store, byRedfish.n.current().Save().Store; len(a) != 1 ||
-		!slices.EqualFunc(a, b, func(x, y controller.Kept) bool { return x.Place == y.Place && bytes.Equal(x.Value, y.Value) }) {
+		!slices.EqualFunc(a, b, func(x, y controller.StoredValue) bool {
+			return x.Place == y.Place && bytes.Equal(x.Value, y.Value)
+		}) {
 		t.Errorf("it leaves %s, want %s as a PATCH does", a, b)
 	}
 	l.answers("no text", s, countedField, countedOEM, rackCommand, racked("a\xff")...)

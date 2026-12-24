@@ -87,7 +87,7 @@ func describe(ref *admission.Refusal, where string) string {
 	why := cmp.Or(said[*importer.Refusal](ref), said[*admission.UsersError](ref), said[*node.FirmwareError](ref),
 		said[*node.ReadingError](ref), said[*node.DeviceError](ref), said[*node.ParameterError](ref),
 		said[*node.CommandError](ref), rowWords(ref), wordsOf(ref, reasons))
-	if m, ok := errors.AsType[*node.Unmodelled](ref); ok && why == "" {
+	if m, ok := errors.AsType[*node.ModelError](ref); ok && why == "" {
 		why = m.Step
 	}
 	if why == "" {

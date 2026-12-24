@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // A write takes its turn behind the one under way: one whose life ends as it waits is not taken, and one that the turn comes
@@ -72,15 +73,16 @@ func TestIPMIWriteWaits(t *testing.T) {
 // written, as over Redfish.
 func TestIPMIUpdateLock(t *testing.T) {
 	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel, ss.SOL = true, levelsA, channelA, &solA
+	is := controller.IPMISettings{Levels: levelsA, Channel: channelA, SOL: &solA}
 	for _, locks := range []bool{false, true} {
 		t.Run(fmt.Sprintf("its lock %v", locks), func(t *testing.T) {
 			cfg := phased()
 			cfg.Busy = "busy"
-			cfg.Refusals["busy"] = controller.UpdateRefusal{Now: &profile.Refusal{Status: 409, Form: profile.Redfish,
+			cfg.Refusals["busy"] = update.Refusal{Now: &profile.Refusal{Status: 409, Form: profile.Redfish,
 				Message: "ResourceInUse"}}
 			cfg.Phases.LockWrites = locks
-			f := flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt), controller.WithSessions(ss))
+			f := flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt),
+				controller.WithSessions(ss), controller.WithIPMI(is))
 			set := func() error {
 				return f.table().SetChannel(func(a, _ *ipmitable.ChannelAccess) bool {
 					a.Limit = ipmi.PrivilegeUser
@@ -89,7 +91,7 @@ func TestIPMIUpdateLock(t *testing.T) {
 			}
 			serial := func() error { return f.table().SetSOL(func(*ipmitable.SOLSettings) error { return nil }) }
 			f.push(pushURI, imgGood)
-			f.wantRun(t, "in the verify", controller.RunRunning, controller.PhaseVerify)
+			f.wantRun(t, "in the verify", update.RunRunning, update.PhaseVerify)
 			want := error(nil)
 			if locks {
 				want = ipmitable.ErrBusy
@@ -98,9 +100,9 @@ func TestIPMIUpdateLock(t *testing.T) {
 			wantIs(t, "serial over LAN set in the verify", serial(), want)
 			testkit.Must(t, f.table().SetPassword(viewerID, "pw-under-01", false))
 			f.after(verifyFor)
-			f.wantRun(t, "in the apply", controller.RunRunning, controller.PhaseApply)
+			f.wantRun(t, "in the apply", update.RunRunning, update.PhaseApply)
 			f.applyDone("v2")
-			f.settles(t, controller.RunRunning, controller.PhaseActivate)
+			f.settles(t, update.RunRunning, update.PhaseActivate)
 			testkit.Must(t, errors.Join(set(), serial()))
 		})
 	}

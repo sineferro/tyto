@@ -19,7 +19,7 @@ func TestLands(t *testing.T) {
 
 // Members added to an object and to one inside it are both served.
 func TestSplicedNestedMembers(t *testing.T) {
-	got, changed := spliced([]byte(`{"A":{"B":{}}}`), []Kept{
+	got, changed := spliced([]byte(`{"A":{"B":{}}}`), []StoredValue{
 		{Place: Place{Pointer: "/A/New"}, Value: json.RawMessage("1")},
 		{Place: Place{Pointer: "/A/B/New"}, Value: json.RawMessage("2")},
 	}, nil)

@@ -45,10 +45,11 @@ func entrySim(t *testing.T, bodies profile.Bodies, body string, values map[strin
 	inMachine map[machine.Key]machine.Value, opts ...controller.Option) *controller.Sim {
 	t.Helper()
 	kinds := []controller.Kind{controller.Number, controller.Text, controller.Bool, controller.Bool, controller.Number}
-	var rows []controller.Bound
+	var rows []controller.BoundProperty
 	for i, k := range kinds {
 		at := "/MetricValues/" + string(rune('0'+i))
-		rows = append(rows, controller.Bound{Pointer: at + "/MetricValue", Key: machine.Quantity("q" + string(rune('0'+i))),
+		rows = append(rows, controller.BoundProperty{Pointer: at + "/MetricValue",
+			Key:  machine.Quantity("q" + string(rune('0'+i))),
 			Kind: k, Number: bodies.Numbers[profile.Report].V, Entry: "e" + string(rune('0'+i)), Stamp: at + "/Timestamp",
 			Forms: bodies.Report.V})
 	}
@@ -58,7 +59,9 @@ func entrySim(t *testing.T, bodies profile.Bodies, body string, values map[strin
 	clk := clock.NewDriven(epoch)
 	m := machinetest.New(clk, inMachine)
 	opts = append(opts, controller.WithBinding(controller.Binding{Report: read,
-		At: func(path string) []controller.Bound { return map[string][]controller.Bound{report: rows}[path] }}))
+		At: func(path string) []controller.BoundProperty {
+			return map[string][]controller.BoundProperty{report: rows}[path]
+		}}))
 	s, err := controller.New(src, wrapped, m, clk, opts...)
 	if err != nil {
 		t.Fatal(err)

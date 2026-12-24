@@ -263,12 +263,12 @@ func (h *sensors) Readings() ipmitable.SensorReadings {
 
 // SensorHook is what has the sensors of IPMI follow the machine, once the machine is given it under an id that sorts after the
 // controller's own hook, whose beliefs they read; nil where there are none.
-func (s *Sim) SensorHook() machine.Hook {
-	if s.sensors == nil {
+func (i *IPMI) SensorHook() machine.Hook {
+	if i.sensors == nil {
 		return nil
 	}
-	return s.sensors
+	return i.sensors
 }
 
 // Readings are what the sensors read, all at one instant.
-func (i IPMITable) Readings() ipmitable.SensorReadings { return i.s.sensors.Readings() }
+func (i IPMITable) Readings() ipmitable.SensorReadings { return i.s.ipmi.sensors.Readings() }

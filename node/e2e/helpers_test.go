@@ -410,10 +410,10 @@ func relayedAt(t *testing.T, id string) *machines.M {
 	return machines.CraftedNamed(t, "relay", machines.RelayedAs(id)...)
 }
 
-func requestLog(t *testing.T, n served) []operator.Request {
+func requestLog(t *testing.T, n served) []controller.LogEntry {
 	t.Helper()
 	code, out := adminSend(t, n, "GET", "/admin/v1/requests", "")
-	var l []operator.Request
+	var l []controller.LogEntry
 	if code != 200 || json.Unmarshal([]byte(out), &l) != nil {
 		t.Fatalf("reading the request log = %d %q", code, out)
 	}

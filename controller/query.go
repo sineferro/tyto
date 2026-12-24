@@ -33,15 +33,15 @@ type Reader interface {
 	// NotReady is the body captured at path when it is the relay's not-ready error.
 	NotReady(path string) ([]byte, bool)
 	// Expands are this controller's captured answers to an $expand alone, by path.
-	Expands() []Queried
+	Expands() []QueryAnswer
 	// Asked is the captured answer to path with the query raw, its parameters taken as a set.
 	Asked(path, raw string) (Resource, bool)
 	// Conditional is this controller's captured answer to a read of path with If-None-Match tag.
 	Conditional(path, tag string) (Resource, bool)
 }
 
-// Queried is a captured answer to a path with a query.
-type Queried struct {
+// QueryAnswer is a captured answer to a path with a query.
+type QueryAnswer struct {
 	Path, Query string
 	Answer      Resource
 }

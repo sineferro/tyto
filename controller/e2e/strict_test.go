@@ -33,7 +33,7 @@ func TestCapturedReadStrictly(t *testing.T) {
 			`{"HttpPushUri":"/redfish/v1/Other","HttpPushUri":"` + pushURI + `"}`: false,
 		} {
 			tree := writeTree()
-			tree[update] = allowing("GET", body)
+			tree[updateService] = allowing("GET", body)
 			w := writeRigOn(t, families[0], tree)
 			got := w.writeAs("POST", pushURI, []byte{0, 1}, nil)
 			refused := got.Status == w.f.forms.Unsupported.V.Status

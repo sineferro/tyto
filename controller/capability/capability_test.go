@@ -346,7 +346,7 @@ func TestActionDispatch(t *testing.T) {
 // A reset is the reset capability's action: its ResetType is judged against what the system advertises, and does
 // the act the set gives it over the DMTF defaults.
 func TestReset(t *testing.T) {
-	reset := func(s *capability.Set, rt string) controller.Acted {
+	reset := func(s *capability.Set, rt string) controller.ActionOutcome {
 		return s.Action(resetAt, []controller.Property{prop("/ResetType", `"`+rt+`"`)}, nil)
 	}
 	t.Run("a named act is done in place of the default, and the others keep theirs", func(t *testing.T) {

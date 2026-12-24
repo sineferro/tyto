@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package controller
+package update
 
 import (
 	"crypto/sha256"
@@ -26,16 +26,16 @@ const (
 	// headRoom is what the multipart reader may pull while it reads one part's head: the head, its read-ahead
 	// and the delimiter before it, or the preamble before the first of them.
 	headRoom = 2*maxPartHead + 1<<10
-	// envelope is the most bytes a form may hold besides its image: what the parts' heads, the parameters and the
+	// Envelope is the most bytes a form may hold besides its image: what the parts' heads, the parameters and the
 	// delimiters of four parts take, and a preamble, with room over.
-	envelope = 64 << 10
+	Envelope = 64 << 10
 )
 
 // The ways an image cannot be read, none quoting what the client sent.
 var (
-	errImage    = errors.New("controller: an image that is no well formed upload")
-	errTooLarge = errors.New("controller: an image over the bound")
-	errTransfer = errors.New("controller: an image whose transfer broke")
+	errImage    = errors.New("update: an image that is no well formed upload")
+	ErrTooLarge = errors.New("update: an image over the bound")
+	ErrTransfer = errors.New("update: an image whose transfer broke")
 )
 
 // applyTimes are the words a form's parameters may name as when the update applies.
@@ -50,17 +50,17 @@ func hashed(r io.Reader, max int64) (sum [32]byte, err error) {
 	case err != nil:
 		return sum, err
 	case n > max:
-		return sum, errTooLarge
+		return sum, ErrTooLarge
 	}
 	copy(sum[:], h.Sum(nil))
 	return sum, nil
 }
 
-// pushed is the digest of a pushed image: any error reading it is the transfer's.
-func pushed(r io.Reader, max int64) ([32]byte, error) {
+// Pushed is the digest of a pushed image: any error reading it is the transfer's.
+func Pushed(r io.Reader, max int64) ([32]byte, error) {
 	sum, err := hashed(r, max)
-	if err != nil && err != errTooLarge {
-		err = errTransfer
+	if err != nil && err != ErrTooLarge {
+		err = ErrTransfer
 	}
 	return sum, err
 }
@@ -73,7 +73,7 @@ type roomed struct {
 	err  error
 }
 
-var errRoom = errors.New("controller: a part head past its room")
+var errRoom = errors.New("update: a part head past its room")
 
 func (m *roomed) Read(p []byte) (int, error) {
 	if m.room == 0 {
@@ -105,11 +105,11 @@ func (p formParams) valid() bool {
 		(p.ApplyTime == "" || slices.Contains(applyTimes, p.ApplyTime))
 }
 
-// formImage is the SHA-256 of the file part of a multipart form of content type ctype that r holds, and the targets its
+// FormImage is the SHA-256 of the file part of a multipart form of content type ctype that r holds, and the targets its
 // parameters name, its parameters held to their form and each bound above. The digest is of the part's bytes as sent,
 // whatever transfer encoding its head claims. A form may hold the parameters part and the file part once each, and parts
 // of extension names, at most maxParts parts in all; the image may be no more than max bytes.
-func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []string, err error) {
+func FormImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []string, err error) {
 	media, args, err := mime.ParseMediaType(ctype)
 	boundary := args["boundary"]
 	if len(ctype) > maxFormType || err != nil || media != "multipart/form-data" || boundary == "" || len(boundary) > maxBoundary {
@@ -124,7 +124,7 @@ func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []st
 		in.room = -1
 		switch {
 		case in.err != nil:
-			return sum, nil, errTransfer
+			return sum, nil, ErrTransfer
 		case err == io.EOF:
 			if !haveFile {
 				return sum, nil, errImage
@@ -137,7 +137,7 @@ func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []st
 		case name == "UpdateFile" && !haveFile:
 			haveFile = true
 			switch sum, err = hashed(p, max); {
-			case errors.Is(err, errTooLarge):
+			case errors.Is(err, ErrTooLarge):
 				return sum, nil, err
 			case err != nil:
 				return sum, nil, partial(in, errImage)
@@ -163,7 +163,7 @@ func formImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []st
 // partial is err, unless the transfer itself broke, which it then is.
 func partial(in *roomed, err error) error {
 	if in.err != nil {
-		return errTransfer
+		return ErrTransfer
 	}
 	return err
 }

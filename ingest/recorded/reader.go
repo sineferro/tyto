@@ -118,14 +118,14 @@ func (r reader) NotReady(path string) ([]byte, bool) {
 }
 
 // Expands are this controller's captured answers to an $expand alone, in path order.
-func (r reader) Expands() []controller.Queried {
-	var out []controller.Queried
+func (r reader) Expands() []controller.QueryAnswer {
+	var out []controller.QueryAnswer
 	for _, a := range r.t.store.Queries() {
 		q, err := rfbody.ParseQuery(a.Query)
 		if err != nil || q.Expand == nil || strings.Contains(a.Query, "&") || r.t.Owner(a.Path) != r.c {
 			continue
 		}
-		out = append(out, controller.Queried{Path: a.Path, Query: a.Query, Answer: r.t.resource(a)})
+		out = append(out, controller.QueryAnswer{Path: a.Path, Query: a.Query, Answer: r.t.resource(a)})
 	}
 	return out
 }

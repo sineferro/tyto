@@ -25,11 +25,11 @@ func TestWrittenScalars(t *testing.T) {
 			m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[machine.Key]machine.Value{
 				"q": {Text: c.v, Validity: machine.Valid}})
 			at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-			var bs []Bound
+			var bs []BoundProperty
 			for _, p := range []string{"/0", "/A", "/B"} {
-				bs = append(bs, Bound{Pointer: p, Key: "q", Kind: c.kind})
+				bs = append(bs, BoundProperty{Pointer: p, Key: "q", Kind: c.kind})
 			}
-			s := &Sim{binding: &Binding{At: func(string) []Bound { return bs },
+			s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return bs },
 				Report: func(string) (machine.Value, time.Time, bool) {
 					return machine.Value{Text: c.v, Validity: machine.Valid}, at, true
 				}}}
@@ -46,7 +46,7 @@ func TestDefectUnbound(t *testing.T) {
 	const twice = `{"A":44,"B":1,"B":2}`
 	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[machine.Key]machine.Value{
 		"q": {Text: "45.5", Validity: machine.Valid}})
-	s := &Sim{binding: &Binding{At: func(string) []Bound { return []Bound{{Pointer: "/A", Key: "q"}} }}}
+	s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return []BoundProperty{{Pointer: "/A", Key: "q"}} }}}
 	for body, want := range map[string]string{twice: twice, `{"A":44,"B":1}`: `{"A":46,"B":1}`} {
 		res := Resource{Status: 200, Body: []byte(body), Defect: body == twice}
 		served, _, _, changed := s.asServedWith("/x", res, nil, m.View())

@@ -9,13 +9,13 @@ import (
 )
 
 func TestPolicyReadsOneStore(t *testing.T) {
-	kept := func(threshold, duration string) []Kept {
-		return []Kept{{Place: Place{accountService, "/AccountLockoutThreshold"}, Value: json.RawMessage(threshold)},
+	kept := func(threshold, duration string) []StoredValue {
+		return []StoredValue{{Place: Place{accountService, "/AccountLockoutThreshold"}, Value: json.RawMessage(threshold)},
 			{Place: Place{accountService, "/AccountLockoutDuration"}, Value: json.RawMessage(duration)}}
 	}
 	reads := 0
 	tb := &table{captured: map[string]int{}}
-	tb.kept = func() []Kept {
+	tb.kept = func() []StoredValue {
 		reads++
 		if reads > 1 {
 			return kept("2", "10") // a write landed after the first read

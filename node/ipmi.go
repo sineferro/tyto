@@ -194,7 +194,7 @@ type ipmiAccounts struct{ n *Node }
 
 // User is the account of the name.
 func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
-	u, _ := a.n.current().IPMIUser(name)
+	u, _ := a.n.current().IPMI().User(name)
 	crashPoint(a.n.index, "ipmi-lookup")
 	switch {
 	case u.Key.IsZero(): // no such account, or one that IPMI may not use, locked or not
@@ -203,8 +203,8 @@ func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
 		return ipmi.User{}, ipmi.AccessDisabled
 	}
 	return ipmi.User{ID: u.ID, Key: u.Key, Limit: u.Limit, Login: func(right bool) bool {
-		return a.n.current().IPMILogin(u, right)
-	}, Standing: func() proto.Privilege { return a.n.current().IPMIStanding(u) }}, ipmi.AccessGranted
+		return a.n.current().IPMI().Login(u, right)
+	}, Standing: func() proto.Privilege { return a.n.current().IPMI().Standing(u) }}, ipmi.AccessGranted
 }
 
 // ipmiLevels are the levels of the roles of the family's profile p. A role that it does not name has no access.

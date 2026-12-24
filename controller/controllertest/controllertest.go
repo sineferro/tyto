@@ -21,6 +21,7 @@ type Seen struct {
 // Controller is a scripted controller: it records every request and answers each by its script. Safe for
 // concurrent use.
 type Controller struct {
+	Idle
 	script func(context.Context, Seen) controller.Answer
 	mu     sync.Mutex
 	seen   []Seen

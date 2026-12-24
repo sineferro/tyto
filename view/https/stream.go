@@ -25,12 +25,8 @@ func bodyTime(length int64, guard time.Duration) time.Duration {
 
 // streams says whether c reads the body of req itself, and the most bytes it takes.
 func streams(c Controller, req *wire.Request) (int64, bool) {
-	s, ok := c.(Streamer)
-	if !ok {
-		return 0, false
-	}
 	path, _, _ := strings.Cut(req.Target, "?")
-	return s.Streams(req.Method, path)
+	return c.Streams(req.Method, path)
 }
 
 // unframed says whether req, read with err, is a body of no declared length: chunked, or with no Content-Length.
