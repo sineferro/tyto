@@ -66,11 +66,13 @@ func servedLate(t *testing.T, w *world, name, bundle string, later func() *world
 	}
 	e := newEngine(w, w.machines[i], nil, nil)
 	t.Cleanup(e.close)
-	if e.cur, err = serve(t.Context(), rs, epoch, func(bundle string) (*admission.Resolved, error) {
+	n, err := serve(t.Context(), rs, epoch, func(bundle string) (*admission.Resolved, error) {
 		return later().levelTo(w.machines[i])(bundle)
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	e.hold(n)
 	return e
 }
 

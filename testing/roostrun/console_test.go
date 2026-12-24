@@ -243,7 +243,7 @@ func TestIPMIPongFirst(t *testing.T) {
 	t.Parallel()
 	w := worldAt(t, machines.Crafted(t))
 	e := servedOn(t, w, "surface", "b1")
-	w.emu = emulation()
+	emulation().dress(e)
 	tg := e.target()
 	e.lan.at = pongingFirst(t, e.cur.n.IPMIAddr())
 	login := operatorOn(tg)

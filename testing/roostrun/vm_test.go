@@ -68,7 +68,7 @@ func advances(t *testing.T) {
 	start := time.Unix(1000, 0)
 	onVM := func(settled bool) (*engine, *clock.Driven, *restless) {
 		clk, node := clock.NewDriven(start), newRestless(settled)
-		return &engine{vmClk: clk, rest: node}, clk, node
+		return &engine{advance: vmAdvance(clk, node)}, clk, node
 	}
 	t.Run("an operator's step waits its whole length, whatever the machine does", func(t *testing.T) {
 		e, clk, node := onVM(false)

@@ -83,15 +83,8 @@ func (Entry) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
 	return s
 }
 
-// theVocabulary is vocab, for the code the registration list reaches: vocab is built from that list, and a variable
-// that names it there is an initialisation cycle. It is built when first used, as vocab is.
-var theVocabulary func() *vocabulary
-
-func init() { theVocabulary = vocab }
-
 // entry is how b's act is added, once the node could carry it out: a wait within bounds or an instant, an act that this
-// API holds and an entry may name, and a body the act takes. The advance of the clock and the changes to the schedule
-// are the acts an entry may not name, as one would fire inside what fires it.
+// API holds and an entry may name, and a body the act takes.
 func (bl *builder) entry(b scheduleBody) (add func(Schedule) (int, time.Time, error), err error) {
 	switch {
 	case (b.After == nil) == (b.At == nil):
@@ -108,11 +101,10 @@ func (bl *builder) entry(b scheduleBody) (add func(Schedule) (int, time.Time, er
 		}
 		add = func(s Schedule) (int, time.Time, error) { return s.Add(after, b.Act, b.Body) }
 	}
-	v := theVocabulary()
+	v := vocab()
 	a, ok := v.find(b.Act)
 	r, held := bl.table[a.Path]
-	if !ok || !held || r.method != a.Method || b.Act == "clock-advance" || b.Act == "schedule-add" ||
-		b.Act == "schedule-clear" {
+	if !ok || !held || r.method != a.Method || r.alone {
 		return nil, Invalid("no-act")
 	}
 	if served(v.handler, a, b.Body) != nil {
@@ -133,7 +125,8 @@ func (bl *builder) schedule() {
 		}
 		return &reply[Scheduled]{l}, nil
 	})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/add"}, maxActBytes,
+	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/add", Metadata: map[string]any{unschedulable: true}},
+		maxActBytes,
 		func(_ context.Context, in *named[scheduleBody]) (*reply[scheduleAdded], error) {
 			add, err := bl.entry(in.Body)
 			if err != nil {
@@ -145,24 +138,16 @@ func (bl *builder) schedule() {
 			}
 			return &reply[scheduleAdded]{scheduleAdded{id, due}}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				s.CancelAll()
-				return nil, nil
-			case in.Body.ID != nil:
-				return nil, s.Cancel(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
+	op := post("schedule/clear")
+	op.Metadata = map[string]any{unschedulable: true}
+	clears(bl, op, cannotFail(s.CancelAll), s.Cancel)
 }
 
 // Do sends the act named to h, as a client bearing token does, and gives the status h answered, and the reason it gave
 // where it refused with one. It is how a node makes one of its own entries through its own API: the entry is validated,
 // serialised and answered as the same call from outside. ErrUnknownAct is a name that is no act, and nothing is sent.
 func Do(h http.Handler, token, act string, body []byte) (status int, reason string, err error) {
-	a, ok := theVocabulary().find(act)
+	a, ok := vocab().find(act)
 	if !ok {
 		return 0, "", ErrUnknownAct
 	}

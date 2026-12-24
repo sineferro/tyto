@@ -212,7 +212,7 @@ func (r *play) request(ctx context.Context, s *sess, rq *roost.Request) Failure 
 				want = &roost.Expect{Outcome: "ok"}
 			}
 			if why, idx := r.judge(ctx, want, a, own); why != "" {
-				f = Failure{Request: -1, Check: idx, Why: why}
+				f = failed(why, idx)
 			} else {
 				f = r.save(rq.Save, a)
 			}
@@ -397,7 +397,7 @@ func (r *play) tool(ctx context.Context, t *roost.Client) Failure {
 	a := reply{exit: ran.Exit, client: true, status: ran.Status, body: ran.Out}
 	path := ""
 	if why, idx := r.judge(ctx, t.Expect, a, path); why != "" {
-		return Failure{Request: -1, Check: idx, Why: why}
+		return failed(why, idx)
 	}
 	return r.save(t.Save, a)
 }

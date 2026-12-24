@@ -143,9 +143,11 @@ func Run(ctx context.Context, o Options, emit func(Result)) error {
 	if err != nil {
 		return err
 	}
-	box.vm, box.emu = o.VM, o.Emulated
-	if o.VM != nil || o.Emulated != nil {
-		o.Jobs = 1
+	switch {
+	case o.VM != nil:
+		box.bench, o.Jobs = o.VM, 1
+	case o.Emulated != nil:
+		box.bench, o.Jobs = o.Emulated, 1
 	}
 	defer box.close()
 	own := tytoOwn()

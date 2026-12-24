@@ -89,16 +89,7 @@ func (bl *builder) updates() {
 			}
 			return &reply[armedBody]{armedBody{id}}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/refuse/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				return nil, u.ClearRefuses()
-			case in.Body.ID != nil:
-				return nil, u.ClearRefuse(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
+	clears(bl, post("update/refuse/clear"), u.ClearRefuses, u.ClearRefuse)
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/stall"}, maxActBytes,
 		func(_ context.Context, in *named[stallBody]) (*reply[armedBody], error) {
 			b := in.Body
@@ -113,24 +104,6 @@ func (bl *builder) updates() {
 			}
 			return &reply[armedBody]{armedBody{id}}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/stall/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				return nil, u.ClearStalls()
-			case in.Body.ID != nil:
-				return nil, u.ClearStall(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/expect/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				return nil, u.ClearExpects()
-			case in.Body.ID != nil:
-				return nil, u.ClearExpect(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
+	clears(bl, post("update/stall/clear"), u.ClearStalls, u.ClearStall)
+	clears(bl, post("update/expect/clear"), u.ClearExpects, u.ClearExpect)
 }

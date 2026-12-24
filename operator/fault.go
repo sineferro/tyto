@@ -3,6 +3,7 @@
 package operator
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -339,6 +340,27 @@ type (
 func (clearBody) Schema(r huma.Registry) *huma.Schema {
 	return &huma.Schema{OneOf: []*huma.Schema{r.Schema(reflect.TypeFor[clearByID](), true, ""),
 		r.Schema(reflect.TypeFor[clearByAll](), true, "")}}
+}
+
+// clears registers the route that drops one of a table's rows by its id, or all of them.
+func clears(bl *builder, op huma.Operation, all func() error, one func(int) error) {
+	add(bl, op, maxActBytes, func(_ context.Context, in *named[clearBody]) (*ack, error) {
+		switch {
+		case in.Body.All != nil:
+			return nil, all()
+		case in.Body.ID != nil:
+			return nil, one(*in.Body.ID)
+		}
+		return nil, ErrBody
+	})
+}
+
+// cannotFail is f as a clear of every row that has no error to give.
+func cannotFail(f func()) func() error {
+	return func() error {
+		f()
+		return nil
+	}
 }
 
 // listed is each fault as the API lists it.

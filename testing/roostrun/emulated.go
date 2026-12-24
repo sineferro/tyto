@@ -93,8 +93,9 @@ func (m *machine) closeBoots() {
 	m.boots = nil
 }
 
-// boot is the node of m on the bundle of l, made and waited for by the first scenario that needs it.
-func (w *world) boot(ctx context.Context, e *engine, m *machine, l roost.Launch, rs *admission.Resolved) *boot {
+// boot is the node of e's machine on the bundle of l, made and waited for by the first scenario that needs it.
+func (x *Emulated) boot(ctx context.Context, e *engine, l roost.Launch, rs *admission.Resolved) *boot {
+	m := e.m
 	if b := m.boots[l.Bundle]; b != nil {
 		return b
 	}
@@ -108,9 +109,9 @@ func (w *world) boot(ctx context.Context, e *engine, m *machine, l roost.Launch,
 		b.why = unmade("node", err)
 		return b
 	}
-	b.s, err = serveOn(ctx, rs, clock.Real(), w.levelTo(m), func(c *node.Config) {
-		c.Emulate = &node.EmulatedBMC{QEMU: w.emu.QEMU, Image: w.emu.Image, Directory: b.dir, NoSandbox: w.emu.NoSandbox}
-		c.Log = w.emu.Log
+	b.s, err = serveOn(ctx, rs, clock.Real(), e.w.levelTo(m), func(c *node.Config) {
+		c.Emulate = &node.EmulatedBMC{QEMU: x.QEMU, Image: x.Image, Directory: b.dir, NoSandbox: x.NoSandbox}
+		c.Log = x.Log
 	})
 	if err != nil {
 		b.why = unmade("node", err)
@@ -118,7 +119,7 @@ func (w *world) boot(ctx context.Context, e *engine, m *machine, l roost.Launch,
 	}
 	b.on = b.s.n.Powered()
 	e.cur = b.s
-	if err := e.awaitReady(ctx, clock.Real(), w.readyBound(), e.roles()["system"], answers); err != nil {
+	if err := e.awaitReady(ctx, clock.Real(), x.readyBound(), e.roles()["system"], answers); err != nil {
 		b.fail(whyNotReady)
 	}
 	e.cur = nil
@@ -134,11 +135,11 @@ func (b *boot) fail(why string) {
 	}
 }
 
-func (w *world) readyBound() time.Duration {
-	if w.emu.Ready == 0 {
+func (x *Emulated) readyBound() time.Duration {
+	if x.Ready == 0 {
 		return defaultReady
 	}
-	return w.emu.Ready
+	return x.Ready
 }
 
 // answers is any answer of the firmware that is a success.
@@ -168,7 +169,7 @@ func (e *engine) awaitReady(ctx context.Context, clk clock.Clock, bound time.Dur
 		if err != nil {
 			return err
 		}
-		req.SetBasicAuth(e.w.emu.User, e.w.emu.Password)
+		req.SetBasicAuth(e.login.User, e.login.Password)
 		if resp, err := e.web.Do(req); err == nil {
 			took := resp.StatusCode == http.StatusOK && ok(resp)
 			resp.Body.Close()
@@ -183,9 +184,9 @@ func (e *engine) awaitReady(ctx context.Context, clk clock.Clock, bound time.Dur
 }
 
 // start brings the node of b to where each scenario starts, and gives why it could not, or "".
-func (e *engine) start(ctx context.Context, b *boot) string {
+func (x *Emulated) start(ctx context.Context, e *engine, b *boot) string {
 	clk := clock.Real()
-	if e.awaitReady(ctx, clk, e.w.readyBound(), "/redfish/v1", answers) != nil {
+	if e.awaitReady(ctx, clk, x.readyBound(), "/redfish/v1", answers) != nil {
 		if ctx.Err() == nil {
 			b.fail(whyLost)
 		}
@@ -257,60 +258,64 @@ func settle(ctx context.Context, clk clock.Clock, s settler, held func() bool) e
 	}
 }
 
-// roles are the paths the scenario's steps name: the machine's, and on an emulated node the firmware's over them.
+// roles are the paths the scenario's steps name: the machine's, and over them the node's own, where it has any.
 func (e *engine) roles() map[string]string {
-	if e.w.emu == nil {
+	if len(e.over) == 0 {
 		return e.m.roles
 	}
 	out := maps.Clone(e.m.roles)
 	if out == nil {
 		out = map[string]string{}
 	}
-	maps.Copy(out, e.w.emu.Roles)
+	maps.Copy(out, e.over)
 	return out
 }
 
-// emulate runs s on the machine's emulated node for the bundle of l.
-func (w *world) emulate(ctx context.Context, s *roost.Scenario, m *machine, l roost.Launch, rs *admission.Resolved,
-	tools, own map[string]scenario.Client, res Result) (Result, error) {
+// dress sets e to what a scenario finds of an emulated node: the firmware's account and paths, a firmware that may answer a
+// ping out of turn, and a clock that is real. The firmware follows the machine with delays of its own, so a wait's poll
+// waits its whole length.
+func (x *Emulated) dress(e *engine) {
+	e.login, e.over, e.fenced = scenario.Login{User: x.User, Password: x.Password}, x.Roles, false
+	e.advance = firmwareAdvance(clock.Real())
+}
+
+func firmwareAdvance(clk clock.Clock) func(context.Context, []byte, bool) (int, string, error) {
+	return onClock(clk, func(ctx context.Context, by time.Duration) error { return waitOut(ctx, clk, by) })
+}
+
+// serve has the machine's scenarios of l's bundle run on one node, which the machine holds and e does not, and brings it
+// to where each starts.
+func (x *Emulated) serve(ctx context.Context, e *engine, s *roost.Scenario, l roost.Launch, rs *admission.Resolved) (
+	Status, string, error) {
 	if pl := rs.Platform(); pl == nil || pl.Emulation["bmc"] == nil {
-		res.Status, res.Why = NotApplicable, whyNoEmulation
-		return res, nil
+		return NotApplicable, whyNoEmulation, nil
 	}
 	if rep, ok := scenario.Unoffered(s, unofferedEmulated); ok {
-		res.Status, res.Why = NotApplicable, rep.Failure.String()
-		return res, nil
+		return NotApplicable, rep.Failure.String(), nil
 	}
-	entries, err := s.ScheduleOf(m.name, m.roles)
+	entries, err := s.ScheduleOf(e.m.name, e.m.roles)
 	switch {
 	case err != nil:
-		res.Status, res.Why = Fail, whySchedule
-		return res, nil
+		return Fail, whySchedule, nil
 	case len(entries) > 0: // the node is shared and already serving, so there is no start to load a schedule at
-		res.Status, res.Why = NotApplicable, whySchedules
-		return res, nil
+		return NotApplicable, whySchedules, nil
 	}
-	e := newEngine(w, m, tools, own)
-	e.shared, e.vmClk = true, clock.Real()
-	defer e.close()
-	b := w.boot(ctx, e, m, l, rs)
+	x.dress(e)
+	b := x.boot(ctx, e, l, rs)
 	if ctx.Err() != nil {
-		return res, ctx.Err()
+		return 0, "", ctx.Err()
 	}
 	if b.why != "" {
-		res.Status, res.Why = Fail, b.why
-		return res, nil
+		return Fail, b.why, nil
 	}
 	e.cur = b.s
 	for _, act := range []string{"protocol-faults-clear", "schedule-clear"} {
 		if code, _, err := e.Operate(ctx, act, []byte(`{"all":true}`)); err != nil || code >= 300 {
-			res.Status, res.Why = Fail, unmade("steps", errAct)
-			return res, ctx.Err()
+			return Fail, unmade("steps", errAct), ctx.Err()
 		}
 	}
-	if why := e.start(ctx, b); why != "" {
-		res.Status, res.Why = Fail, why
-		return res, ctx.Err()
+	if why := x.start(ctx, e, b); why != "" {
+		return Fail, why, ctx.Err()
 	}
-	return e.run(ctx, s, res)
+	return 0, "", nil
 }

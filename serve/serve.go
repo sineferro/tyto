@@ -284,107 +284,144 @@ func (l *locked) Write(p []byte) (int, error) {
 // The roost is the directory --roost names, not yet opened.
 func settings(env Env, set map[string]string) (cfg node.Config, req admission.Request, dir string, many replicaSettings,
 	err error) {
-	fail := func(err error) (node.Config, admission.Request, string, replicaSettings, error) {
-		return node.Config{}, admission.Request{}, "", replicaSettings{}, err
-	}
 	eff, rerr := config.Settings(Flags, set, env.Getenv)
 	if errors.Is(rerr, config.ErrFile) {
-		return fail(exit.Usagef("%v", config.ErrFile))
+		return cfg, req, "", many, exit.Usagef("%v", config.ErrFile)
 	}
 	if rerr != nil {
-		return fail(exit.Usagef("a setting or the settings file is not as required: see tyto serve --help"))
+		return cfg, req, "", many, exit.Usagef("a setting or the settings file is not as required: see tyto serve --help")
 	}
+	table, err := started(eff)
+	if err != nil {
+		return cfg, req, "", many, err
+	}
+	if cfg, many, err = nodeSettings(env, eff); err != nil {
+		return cfg, req, "", many, err
+	}
+	if err := guestSettings(&cfg, eff, many.Count); err != nil {
+		return cfg, req, "", many, err
+	}
+	replay := eff["replay"].Val
+	many.scenario, many.machine, many.table = eff["scenario"].Val, eff["machine"].Val, table
+	req = admission.Request{Platform: eff["platform"].Val, Bundle: eff["bundle"].Val, Family: eff["family"].Val,
+		Pin: eff["replay-writes"].Val == "pin"}
+	if replay == "" {
+		return cfg, req, eff["roost"].Val, many, nil
+	}
+	if info, err := os.Stat(replay); err != nil {
+		return cfg, req, "", many, exit.Usagef("--replay names nothing readable")
+	} else if !info.IsDir() {
+		return cfg, req, "", many, exit.Usagef("--replay names no capture directory")
+	}
+	req.Capture = &admission.Capture{Dir: replay}
+	return cfg, req, eff["roost"].Val, many, nil
+}
+
+// started judges what the node is started from, and gives the families --family and the roost may name.
+func started(eff config.Effective) (profile.Table, error) {
+	bad := func(msg string) (profile.Table, error) { return profile.Table{}, exit.Usagef("%s", msg) }
 	replay, platformName := eff["replay"].Val, eff["platform"].Val
 	scenario, machine := eff["scenario"].Val, eff["machine"].Val
 	switch {
 	case scenario != "" && (replay != "" || platformName != "" || eff["bundle"].Val != "" || eff["family"].Val != ""):
-		return fail(exit.Usagef("--scenario starts the node by itself: it excludes --replay, --platform, --bundle and --family"))
+		return bad("--scenario starts the node by itself: it excludes --replay, --platform, --bundle and --family")
 	case scenario != "" && eff["roost"].Val == "":
-		return fail(exit.Usagef("--scenario names a scenario of the roost: name it with --roost"))
+		return bad("--scenario names a scenario of the roost: name it with --roost")
 	case machine != "" && scenario == "":
-		return fail(exit.Usagef("--machine names the machine a --scenario starts: name the scenario too"))
+		return bad("--machine names the machine a --scenario starts: name the scenario too")
 	case scenario != "":
 	case replay == "" && platformName == "":
-		return fail(exit.Usagef("name the capture directory to serve with --replay, or a tree to model with --platform"))
+		return bad("name the capture directory to serve with --replay, or a tree to model with --platform")
 	case replay == "" && eff["family"].Val != "":
-		return fail(exit.Usagef("--family names the family of the capture --replay serves: the tree's own capture needs none"))
+		return bad("--family names the family of the capture --replay serves: the tree's own capture needs none")
 	case platformName == "" && eff["bundle"].Val != "":
-		return fail(exit.Usagef("--bundle names a bundle of the --platform tree: name the platform too"))
+		return bad("--bundle names a bundle of the --platform tree: name the platform too")
 	case platformName != "" && eff["roost"].Val == "":
-		return fail(exit.Usagef("--platform names a tree of the roost: name it with --roost"))
+		return bad("--platform names a tree of the roost: name it with --roost")
 	}
 	table, err := families(eff["roost"])
 	if err != nil {
-		return fail(err)
+		return profile.Table{}, err
 	}
 	if f := eff["family"]; f.Val != "" && !table.Has(f.Val) {
-		return fail(exit.Usagef("--family names no family this build has profiles for"))
+		return bad("--family names no family this build has profiles for")
+	}
+	return table, nil
+}
+
+// nodeSettings are the settings of the node itself and of how many run.
+func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaSettings, err error) {
+	bad := func(format string, a ...any) (node.Config, replicaSettings, error) {
+		return cfg, many, exit.Usagef(format, a...)
 	}
 	if len(eff["admin-token"].Val) < node.MinToken {
-		return fail(exit.Usagef("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes"))
+		return bad("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes")
 	}
-	writes := eff["replay-writes"].Val
-	if writes != "refuse" && writes != "pin" {
-		return fail(exit.Usagef("--replay-writes is refuse or pin"))
+	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
+		return bad("--replay-writes is refuse or pin")
 	}
 	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val,
 		AdminToken: eff["admin-token"].Val}
 	if cfg.RoostRevision, err = Revision(eff); err != nil {
-		return fail(err)
+		return cfg, many, err
 	}
 	if cfg.RoostRevision != "" && eff["roost"].Val == "" {
-		return fail(exit.Usagef("--roost-revision labels the roost: name it with --roost"))
+		return bad("--roost-revision labels the roost: name it with --roost")
 	}
 	if v := eff["seed"]; v.From != "" {
 		if cfg.Seed, err = hex.DecodeString(v.Val); err != nil || len(cfg.Seed) == 0 || len(cfg.Seed) > maxSeed {
-			return fail(exit.Usagef("--seed is from 1 to 64 bytes, written in hex"))
+			return bad("--seed is from 1 to 64 bytes, written in hex")
 		}
 	}
 	many.Count, err = strconv.Atoi(eff["count"].Val)
 	if err != nil || many.Count < 1 || many.Count > maxCount {
-		return fail(exit.Usagef("--count is a number of nodes from 1 to 64"))
+		return bad("--count is a number of nodes from 1 to 64")
 	}
 	d := eff["deployment-id"]
 	if d.From != "" && d.Val == "" {
-		return fail(exit.Usagef("--deployment-id is empty: name the deployment"))
+		return bad("--deployment-id is empty: name the deployment")
 	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
 	if on, perr := strconv.ParseBool(eff["test-ca"].Val); perr != nil {
-		return fail(exit.Usagef("--test-ca is true or false"))
+		return bad("--test-ca is true or false")
 	} else if on {
 		if cfg.TestCA, err = testca.New(d.Val); err != nil {
-			return fail(exit.Usagef("--test-ca draws its root from --deployment-id: name the deployment"))
+			return bad("--test-ca draws its root from --deployment-id: name the deployment")
 		}
 	}
 	if f := eff["inventory"]; f.From != "" && f.Val == "" {
-		return fail(exit.Usagef("--inventory is empty: name the file to write"))
+		return bad("--inventory is empty: name the file to write")
 	}
-	if cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"]); err != nil {
-		return fail(err)
-	}
+	cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"])
+	return cfg, many, err
+}
+
+// guestSettings adds to cfg the host and the emulated controllers that --vm and --emulate give each of count nodes.
+func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error) {
+	replay, platformName := eff["replay"].Val, eff["platform"].Val
 	unsandboxed, perr := strconv.ParseBool(eff["no-sandbox"].Val)
 	switch {
 	case perr != nil:
-		return fail(exit.Usagef("--no-sandbox is true or false"))
+		return exit.Usagef("--no-sandbox is true or false")
 	case unsandboxed && eff["vm"].From == "" && eff["emulate"].From == "":
-		return fail(exit.Usagef("--no-sandbox runs the host of --vm or the emulator of --emulate outside the sandbox: " +
-			"name --vm or --emulate too"))
+		return exit.Usagef("--no-sandbox runs the host of --vm or the emulator of --emulate outside the sandbox: " +
+			"name --vm or --emulate too")
 	}
 	switch f := eff["vm"]; {
 	case eff["emulate"].From != "" || eff["image"].From != "":
 		modelled := replay == "" || platformName != ""
 		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
-			return fail(err)
+			return err
 		}
 		if cfg.Host != nil {
 			cfg.Host.NoSandbox = unsandboxed
 		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
-			return fail(exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario"))
+			return exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario")
 		}
 		if cfg.Host, err = hostSettings(f.Val); err != nil {
-			return fail(err)
+			return err
 		}
 		cfg.Host.NoSandbox = unsandboxed
 	}
@@ -393,22 +430,11 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 		cfg.Accounts, cfg.Generated = nil, false
 	}
 	if cfg.Host != nil {
-		if n := cfg.Host.Network; n != nil && many.Count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
-			return fail(exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several"))
+		if n := cfg.Host.Network; n != nil && count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
+			return exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several")
 		}
 	}
-	many.scenario, many.machine, many.table = scenario, machine, table
-	req = admission.Request{Platform: platformName, Bundle: eff["bundle"].Val, Family: eff["family"].Val, Pin: writes == "pin"}
-	if replay == "" {
-		return cfg, req, eff["roost"].Val, many, nil
-	}
-	if info, err := os.Stat(replay); err != nil {
-		return fail(exit.Usagef("--replay names nothing readable"))
-	} else if !info.IsDir() {
-		return fail(exit.Usagef("--replay names no capture directory"))
-	}
-	req.Capture = &admission.Capture{Dir: replay}
-	return cfg, req, eff["roost"].Val, many, nil
+	return nil
 }
 
 // emulation is the host and the emulated controllers that --emulate, --image and the settings file --vm give, a replay being

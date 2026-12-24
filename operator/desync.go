@@ -93,15 +93,5 @@ func (bl *builder) desync() {
 			}
 			return &reply[armedBody]{armedBody{id}}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "desync/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				d.ClearAll()
-				return nil, nil
-			case in.Body.ID != nil:
-				return nil, d.Clear(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
+	clears(bl, post("desync/clear"), cannotFail(d.ClearAll), d.Clear)
 }

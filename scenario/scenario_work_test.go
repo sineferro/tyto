@@ -107,7 +107,9 @@ func TestJudgeSpentBudget(t *testing.T) {
 			}
 		})
 	}
-	if allocs["not: "] > allocs["equal: "] {
+	// Under the race detector a sync.Pool drops entries at random, so the counts wander by some dozens; comparing the
+	// 2000 members costs at least one allocation for each.
+	if allocs["not: "] > allocs["equal: "]+1000 {
 		t.Errorf("a not past the budget made %v allocations, an equal %v: it compared before it charged", allocs["not: "],
 			allocs["equal: "])
 	}

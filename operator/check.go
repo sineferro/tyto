@@ -44,7 +44,19 @@ type variant struct{ props, required []string }
 // checkToken is what Check bears: any one, as the empty one is refused.
 const checkToken = "check"
 
-var vocab = sync.OnceValue(func() *vocabulary {
+// built holds the vocabulary once vocab has built it. The registration list reaches vocab, so a variable that its
+// builder initialised would be an initialisation cycle.
+var built struct {
+	once sync.Once
+	v    *vocabulary
+}
+
+func vocab() *vocabulary {
+	built.once.Do(buildVocabulary)
+	return built.v
+}
+
+func buildVocabulary() {
 	bl := newBuilder(accepting())
 	for _, r := range bl.steps() {
 		r()
@@ -73,8 +85,8 @@ var vocab = sync.OnceValue(func() *vocabulary {
 		}
 	}
 	sort.Slice(v.acts, func(i, j int) bool { return v.acts[i].Name < v.acts[j].Name })
-	return v
-})
+	built.v = v
+}
 
 // variants are the shapes of a schema, the one-ofs and the references followed.
 func variants(reg huma.Registry, s *huma.Schema) []variant {

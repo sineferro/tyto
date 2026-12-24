@@ -698,6 +698,15 @@ func TestScenarioRetry(t *testing.T) {
 		tg.Bench = n
 		scFailed(t, scGo(t, scn(t, "", retried(2)), tg), 0, 0, 0, "status")
 	})
+	t.Run("a wait that retries with no step before it fails as one that does not retry", func(t *testing.T) {
+		b := newSCBMC(t)
+		dropping(b, 3, 204)
+		tg := b.target()
+		tg.Bench = newSCNode()
+		s := scn(t, "", retried(2))
+		s.Steps = s.Steps[1:] // which the roost refuses of a file
+		scFailed(t, scGo(t, s, tg), 0, -1, 0, "wait bound")
+	})
 }
 
 func TestScenarioOperator(t *testing.T) {

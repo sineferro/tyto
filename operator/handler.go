@@ -81,7 +81,8 @@ func (bl *builder) reads() {
 	}
 	now := func() *reply[clockBody] { return &reply[clockBody]{clockBody{b.Clock.Now(), b.Clock.Scale()}} }
 	add(bl, get("clock"), 0, func(context.Context, *struct{}) (*reply[clockBody], error) { return now(), nil })
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance"}, maxActBytes,
+	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance", Metadata: map[string]any{unschedulable: true}},
+		maxActBytes,
 		func(_ context.Context, in *named[advanceBody]) (*reply[clockBody], error) {
 			d, err := time.ParseDuration(in.Body.By)
 			if err != nil || d <= 0 || d > maxAdvance {
@@ -194,17 +195,7 @@ func (bl *builder) faults() {
 			}
 			return &reply[Fault]{listed([]fault.Listed{l})[0]}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/clear", DefaultStatus: 204}, maxActBytes,
-		func(_ context.Context, in *named[clearBody]) (*ack, error) {
-			switch {
-			case in.Body.All != nil:
-				f.ClearAll()
-				return nil, nil
-			case in.Body.ID != nil:
-				return nil, f.Clear(*in.Body.ID)
-			}
-			return nil, ErrBody
-		})
+	clears(bl, post("protocol/faults/clear"), cannotFail(f.ClearAll), f.Clear)
 }
 
 // Handler serves /admin/v1 to requests bearing token. A route whose part of the node b lacks is not found.

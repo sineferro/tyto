@@ -86,6 +86,13 @@ func (s *served) close() {
 	<-s.done
 }
 
+// bench is one way a run's nodes are made. serve has e's node serving where s starts on it, and sets e to what a scenario
+// finds of such a node. Where there is no run to make it gives the status and the why of the result instead, and its error
+// is that of a run cut short.
+type bench interface {
+	serve(ctx context.Context, e *engine, s *roost.Scenario, l roost.Launch, rs *admission.Resolved) (Status, string, error)
+}
+
 // engine is a served machine as the scenario engine sees it: the operator's acts, status and clock over its operator
 // API, what its capture holds, and the move to another bundle.
 type engine struct {
@@ -97,13 +104,13 @@ type engine struct {
 	web   *http.Client               // to the Redfish service
 	admin *http.Client               // to the operator API
 	lan   *console                   // to IPMI over LAN, nil until a scenario is given it
-	// Where the node's host is a virtual machine: the node's clock, which is real, the node as the wait for its rest sees
-	// it, and the VM's directory, removed once the node is closed. All nil on a node whose clock is driven.
-	vmClk clock.Clock
-	rest  settler
-	vmDir *hosting
-	// shared says the node serving is one that later scenarios use, which close leaves up.
-	shared bool
+
+	login  scenario.Login    // the account a scenario's admin is
+	over   map[string]string // the node's own paths, over those of the machine's family
+	fenced bool              // as a console's
+	// advance makes the clock's advance that a step asks for, or where poll is set a wait's poll.
+	advance func(ctx context.Context, body []byte, poll bool) (int, string, error)
+	cleanup []func() // what close undoes, the last first
 }
 
 var _ scenario.Bench = (*engine)(nil)
@@ -111,76 +118,90 @@ var _ scenario.Bench = (*engine)(nil)
 // unfollowed has a client hand back a redirect as it came, for the scenario to judge.
 func unfollowed(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+// newEngine is an engine of a node on a driven clock, with the run's own account.
 func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *engine {
-	return &engine{w: w, m: m, tools: tools, own: own,
+	e := &engine{w: w, m: m, tools: tools, own: own, fenced: true,
+		login: scenario.Login{User: adminUser, Password: adminPass},
 		//nolint:gosec // the run's own node, its certificate made for the run
 		web: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 			Timeout: time.Minute, CheckRedirect: unfollowed},
 		// A transport of its own: machines run in parallel, and closing a shared one's idle connections at one's end
 		// broke a request another had just made on one.
 		admin: &http.Client{Transport: &http.Transport{}, Timeout: time.Minute, CheckRedirect: unfollowed}}
+	e.advance = func(ctx context.Context, body []byte, _ bool) (int, string, error) {
+		return e.operator(ctx, scenario.ClockAdvance, body)
+	}
+	return e
 }
 
-// close stops the node serving now, and the connections to it, and then removes its VM's directory, which the node's VM
-// uses until the node has closed it.
+// hold has e run on s, a node of its own, which close stops.
+func (e *engine) hold(s *served) {
+	e.cur = s
+	e.cleanup = append(e.cleanup, s.close)
+}
+
+// close closes the connections to the node, and then does what cleanup holds. A node that e does not hold stays up.
 func (e *engine) close() {
 	e.web.CloseIdleConnections()
 	e.admin.CloseIdleConnections()
 	if e.lan != nil {
 		e.lan.close()
 	}
-	if e.cur != nil && !e.shared {
-		e.cur.close()
-	}
-	if e.vmDir != nil {
-		e.vmDir.remove()
+	for _, f := range slices.Backward(e.cleanup) {
+		f()
 	}
 }
 
-// play runs s on m, served from rs, with the clients it runs: the node is stopped however the run ends.
-func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, rs *admission.Resolved,
+// play runs s on m, served from rs as the world's bench does it, with the clients it runs: what the engine holds is
+// stopped however the run ends.
+func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, l roost.Launch, rs *admission.Resolved,
 	tools, own map[string]scenario.Client, res Result) (Result, error) {
-	if w.vm != nil {
-		if rep, ok := scenario.Unoffered(s, unoffered); ok {
-			res.Status, res.Why = NotApplicable, rep.Failure.String()
-			return res, nil
-		}
-		if !onFirstPort(rs.Platform()) {
-			res.Status, res.Why = NotApplicable, whyConsole
-			return res, nil
-		}
-	}
 	e := newEngine(w, m, tools, own)
 	defer e.close()
-	var err error
-	if w.vm == nil {
-		e.cur, err = serve(ctx, rs, epoch, w.levelTo(m))
-	} else if e.vmDir, err = w.vm.host(); err == nil {
-		e.cur, err = serveOn(ctx, rs, clock.Real(), w.levelTo(m), func(c *node.Config) { c.Host = e.vmDir.host })
+	status, why, err := w.bench.serve(ctx, e, s, l, rs)
+	if status != 0 || err != nil {
+		res.Status, res.Why = status, why
+		return res, err
 	}
+	return e.run(ctx, s, res)
+}
+
+// driven is the bench of a node whose clock is driven and whose machine is simulated.
+type driven struct{}
+
+func (driven) serve(ctx context.Context, e *engine, s *roost.Scenario, _ roost.Launch, rs *admission.Resolved) (
+	Status, string, error) {
+	n, err := serve(ctx, rs, epoch, e.w.levelTo(e.m))
+	if status, why := unserved(err); status != 0 {
+		return status, why, nil
+	}
+	e.hold(n)
+	status, why := e.schedule(s)
+	return status, why, nil
+}
+
+// unserved is the result where a node of the engine's own could not be made for err, and no status where err is nil.
+func unserved(err error) (Status, string) {
 	switch {
 	case errors.Is(err, node.ErrNoHost):
-		res.Status, res.Why = NotApplicable, whyNoHost
-		return res, nil
+		return NotApplicable, whyNoHost
 	case err != nil:
-		res.Status, res.Why = Fail, unmade("node", err)
-		return res, nil
-	case w.vm != nil && e.cur.n.HostDisks() == 0:
-		res.Status, res.Why = NotApplicable, whyNoDrive
-		return res, nil
-	case w.vm != nil:
-		e.vmClk, e.rest = clock.Real(), e.cur.n
+		return Fail, unmade("node", err)
 	}
-	entries, err := s.ScheduleOf(m.name, m.roles)
+	return 0, ""
+}
+
+// schedule loads what s schedules for the machine on the node, and gives the result where it is refused.
+func (e *engine) schedule(s *roost.Scenario) (Status, string) {
+	entries, err := s.ScheduleOf(e.m.name, e.m.roles)
 	loads := make([]node.Entry, len(entries))
 	for i, x := range entries {
 		loads[i] = node.Entry(x)
 	}
 	if err != nil || node.Preload(e.cur.n, loads) != nil {
-		res.Status, res.Why = Fail, whySchedule
-		return res, nil
+		return Fail, whySchedule
 	}
-	return e.run(ctx, s, res)
+	return 0, ""
 }
 
 // run runs s on the node serving now, and gives its result.
@@ -204,15 +225,12 @@ func (e *engine) run(ctx context.Context, s *roost.Scenario, res Result) (Result
 func (e *engine) target() scenario.Target {
 	addr := e.cur.n.RedfishAddr().String()
 	t := scenario.Target{Client: e.web, Redfish: "https://" + addr, Roles: e.roles(), Machine: e.m.name, Bench: e,
-		Admin: scenario.Login{User: adminUser, Password: adminPass}, Golden: e.w.r.Golden}
-	if e.w.emu != nil {
-		t.Admin = scenario.Login{User: e.w.emu.User, Password: e.w.emu.Password}
-	}
+		Admin: e.login, Golden: e.w.r.Golden}
 	if len(e.tools)+len(e.own) > 0 {
 		t.Clients, t.Tools, t.ClientAddr = e.tools, e.own, addr
 	}
 	if at := e.cur.n.IPMIAddr(); at != nil {
-		e.lan = &console{at: at, clk: clock.Real(), fenced: e.w.emu == nil}
+		e.lan = &console{at: at, clk: clock.Real(), fenced: e.fenced}
 		t.IPMI = e.lan
 	}
 	return t
@@ -243,12 +261,14 @@ func (e *engine) send(ctx context.Context, method, path string, body []byte, lim
 // Operate makes the act of the operator API that a scenario names, by its method and path, and gives the status it answered,
 // and the reason where it was refused with one.
 func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, string, error) {
-	switch {
-	case e.vmClk != nil && (act == scenario.ClockAdvance || act == scenario.WaitAdvance):
+	if act == scenario.ClockAdvance || act == scenario.WaitAdvance {
 		return e.advance(ctx, body, act == scenario.WaitAdvance)
-	case act == scenario.WaitAdvance:
-		act = scenario.ClockAdvance
 	}
+	return e.operator(ctx, act, body)
+}
+
+// operator is Operate of an act that the operator API itself makes.
+func (e *engine) operator(ctx context.Context, act string, body []byte) (int, string, error) {
 	acts := operator.Acts()
 	i := slices.IndexFunc(acts, func(a operator.Act) bool { return a.Name == act })
 	if i < 0 {
@@ -258,28 +278,30 @@ func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, str
 	return code, operator.Reason(code, answer), err
 }
 
-// advance is an advance of the clock on a node whose clock is real, where nothing moves it: an operator's step waits out
-// its whole length on that clock, and a wait's poll waits for the machine to come to rest, for no longer. It answers as
-// the operator's act does: 200, or 400 for a body that gives no length.
-func (e *engine) advance(ctx context.Context, body []byte, poll bool) (int, string, error) {
-	var step struct{ By string }
-	if json.Unmarshal(body, &step) != nil {
-		return http.StatusBadRequest, "", nil
+// onClock is the clock's advance on a node whose clock is clk, which is real, where nothing moves it: an operator's step
+// waits out its whole length on that clock, and a wait's poll waits as poll does. It answers as the operator's act does:
+// 200, or 400 for a body that gives no length.
+func onClock(clk clock.Clock, poll func(context.Context, time.Duration) error,
+) func(context.Context, []byte, bool) (int, string, error) {
+	return func(ctx context.Context, body []byte, polled bool) (int, string, error) {
+		var step struct{ By string }
+		if json.Unmarshal(body, &step) != nil {
+			return http.StatusBadRequest, "", nil
+		}
+		by, err := time.ParseDuration(step.By)
+		if err != nil || by <= 0 {
+			return http.StatusBadRequest, "", nil
+		}
+		if polled {
+			err = poll(ctx, by)
+		} else {
+			err = waitOut(ctx, clk, by)
+		}
+		if err != nil {
+			return 0, "", err
+		}
+		return http.StatusOK, "", nil
 	}
-	by, err := time.ParseDuration(step.By)
-	if err != nil || by <= 0 {
-		return http.StatusBadRequest, "", nil
-	}
-	// A node with no settler runs a firmware, which follows the machine with delays of its own.
-	if poll && e.rest != nil {
-		err = waitSettled(ctx, e.vmClk, e.rest, by)
-	} else {
-		err = waitOut(ctx, e.vmClk, by)
-	}
-	if err != nil {
-		return 0, "", err
-	}
-	return http.StatusOK, "", nil
 }
 
 // Status is the operator's status document.
