@@ -7,7 +7,7 @@ never code in tyto. Module `github.com/sineferro/tyto`, Go 1.27, unix only (Linu
 scope and settled: no Windows code paths, shims, CI, install notes or review findings.
 
 What reads and makes the data is in roost, `github.com/sineferro/roost`, which tyto imports and which never imports tyto:
-the capture, record and sanitize tools, the formats, and packages such as `wire`, `yamlread`, `exit` and `clock`. A change to
+the capture, record and sanitize tools, the formats, and packages such as `wire`, `yamlfile`, `exit` and `clock`. A change to
 one of them is made there. To work on both, use a Go workspace outside both; never commit a `replace` or a `go.work`.
 
 Read `docs/concepts.md` first, then the package comment of the package you are changing. `CONTRIBUTING.md` is the human
@@ -89,9 +89,9 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   parallel jobs, `make race PART=k/2`, only the packages whose test binaries start goroutines and those `RACEALSO`
   names, with every e2e package named there or in `RACESKIP`) and the build (a job per target, building and checking the
   release binary; the amd64 job of each system but linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`) run on
-  every push to `main` and on every pull request. A release from the releases page re-runs none: its commit must be on
-  `main` and have passed them all. It calls the build with its version stamp and ships the seven binaries with an SBOM
-  and an attestation each.
+  every push to `main` and on every pull request. A release, which a pushed tag starts, re-runs none: its commit must be
+  on `main` and have passed them all. It calls the build with its version stamp and puts the seven binaries, with an SBOM
+  and an attestation each, on a draft release, which the owner publishes.
 - A file only the release build compiles (`!testhooks`) is pinned by the untagged pass alone. `scripts/release-mutants.sh`
   breaks each such file in a copy of the tree and fails unless `make test-release` catches every break: run it when a
   `!testhooks` file changes, and give a new release file a mutant there.
@@ -104,7 +104,7 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 
 - Tight code: no slop, no API without a caller, no knob nothing sets.
 - Standard library first, then the de facto library for the job: Cobra (only in `internal/command` and roost's
-  `cli`), `log/slog`, `os.Root`, `go.yaml.in/yaml/v3` through roost's `yamlread`. Custom code needs a stated reason, as
+  `cli`), `log/slog`, `os.Root`, `go.yaml.in/yaml/v3` through roost's `yamlfile`. Custom code needs a stated reason, as
   roost's `wire` has: `net/http` canonicalises headers and hides the bytes tyto must replay. Avoiding a dependency is
   not a reason.
 - The release binary links only the modules in `scripts/release-modules.txt`; `release_test.go` enforces it.
@@ -136,6 +136,8 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   ids appear only there and in pull request descriptions. A new case takes the next free number in its suite.
 - A case whose fixture is missing is written anyway and reports pending (a skip whose message starts `PENDING`); it is
   never silently skipped.
+- The tests of `x.go` are in `x_test.go`, or `x_<aspect>_test.go`. `x_internal_test.go` is only for tests that need the
+  package's own names where `x_test.go` is an external test (`package p_test`).
 - Tests run with `-tags testhooks`. Hooks never reach the release build.
 - Test helpers never take names the implementation would naturally use (`session`, `usage`); prefer `login`,
   `wantUsage`. Tests share the package.
@@ -155,7 +157,7 @@ exhausting a run.
 - Errors and logs never quote input bytes; they use a fixed vocabulary, locations and counts.
 - Stream bodies under a size cap. Bound every input per item, per link and in total, by count and by bytes: a count
   cap alone once let a chain of large links exhaust memory.
-- One bounded parse path per kind of input: hand-written YAML through roost's `yamlread`, bodies through the strict
+- One bounded parse path per kind of input: hand-written YAML through roost's `yamlfile`, bodies through the strict
   JSON decoder. A second, unbounded decode path, snapshots included, is a hole.
 - Logout and cleanup run on every exit path, panics included (deferred).
 - A run removes only what it made itself, never a parent it found missing. Raw output is never served and never

@@ -14,7 +14,9 @@ if [ "$top" != "$(pwd -P)" ] || [ ! -f go.mod ]; then
 fi
 head=$(git rev-parse --verify HEAD)
 hash=$(printf '%s' "$head" | cut -c1-7)
-tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || tag=
+# A release's commit may have the tags of its rehearsals too, such as v1.2.0-rc.1: the release's is the one meant.
+tag=$(git describe --tags --exact-match --match 'v[0-9]*' --exclude '*-*' 2>/dev/null) ||
+	tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || tag=
 status=$(git --no-optional-locks status --porcelain --untracked-files=normal)
 version=${tag:+$tag-}$hash
 if [ -n "$status" ]; then

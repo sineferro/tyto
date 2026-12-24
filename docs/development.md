@@ -38,7 +38,8 @@ Internal codecs:
 Test support:
 
 - `testing/ipmiclient`: a remote console of IPMI over LAN.
-- `internal/dev`: the gate, scenario and generator programs, and the import rules in `internal/dev/layers`.
+- `internal/dev`: the gate, scenario and generator programs, and `internal/dev/layers`, the tests of the layers beyond what
+  each may import, which `.golangci.yml` says.
 
 From [roost](https://github.com/sineferro/roost), a module of its own, tyto takes what reads and makes the data: the
 layout of a roost and its platform trees, the capture, record and sanitize tools and their commands, the aids that write
@@ -206,11 +207,13 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   `make help` names the variables it needs. The QEMU, a release of the project's build, and the images are pinned in the
   workflow by URL and sha256. A job that fails keeps its recordings, or the consoles of its live tests, as an
   artifact for two weeks.
-- A release is published from the releases page. `release.yml` then re-runs no test, but refuses unless the tagged
+- A release starts with a pushed tag, `vX.Y.Z`. `release.yml` then re-runs no test, but refuses unless the tagged
   commit is on `main` and already passed all four, and unless the version stamp (`scripts/version.sh`) is the tag and
-  its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and attaches the seven
-  binaries, `tyto-<os>-<arch>`, their SBOMs and the licenses of what they hold
-  (`scripts/licenses.sh`) to the release; if any step fails, the release goes back to a draft.
+  its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and puts the seven
+  binaries, `tyto-<os>-<arch>`, their SBOMs, the licenses of what they hold (`scripts/licenses.sh`) and the checksums on
+  a draft release, which is then published by hand. A run that failed can be run again: it replaces the draft it left.
+  A tag such as `vX.Y.Z-rc.1` rehearses all of it on a draft marked as a pre-release.
+  Push the tag once `main` has passed: Go's module proxy keeps a version from the first time it is asked for.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.

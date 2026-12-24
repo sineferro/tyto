@@ -25,6 +25,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +43,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # A key is saved once, by the first job to end that has it, so the build has its own.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/build.yml
+          # A release is compiled from its sources alone, and not from what an earlier run left.
+          cache: ${{ inputs.stamp == '' }}
       - name: every package builds, in both tag sets, and vets with the test hooks
         if: matrix.vet
         run: make cross CROSS_OS=${{ matrix.os }} CROSSVET=testhooks
