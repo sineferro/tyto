@@ -2,6 +2,8 @@
 
 package machine
 
+import "github.com/sineferro/roost/platform/statekey"
+
 // SetSignal holds a signal at a value the operator chose. With no text it releases the signal, to be sampled again at
 // the next tick: from its hold or freeze where one stands, and else from its offset. An offset set under a hold shows
 // once a release ends the hold.
@@ -16,16 +18,16 @@ func (a SetSignal) form(m *Core, _ Source) (scope, bool) {
 // next tick: from its hold or freeze where one stands, which an offset set beneath it outlasts, and else from its
 // offset.
 func (a SetSignal) do(m *Core, tx *txn, _ Source) Result {
-	k := Held(a.Quantity)
+	k := statekey.Held(a.Quantity)
 	if a.Text == "" {
 		if _, ok := tx.get(k); !ok {
-			k = Biased(a.Quantity)
+			k = statekey.Biased(a.Quantity)
 		}
 		tx.clear(k)
 		return Result{}
 	}
 	tx.put(k, a.Text)
-	tx.put(Quantity(a.Quantity), a.Text)
+	tx.put(statekey.Quantity(a.Quantity), a.Text)
 	return Result{}
 }
 
@@ -35,11 +37,11 @@ type Freeze struct{ Quantity string }
 
 func (a Freeze) form(m *Core, _ Source) (scope, bool) {
 	// A signal never read has no reading to keep.
-	return scope{}, m.sig.graph.Takes(a.Quantity, m.head.text(Quantity(a.Quantity)))
+	return scope{}, m.sig.graph.Takes(a.Quantity, m.head.text(statekey.Quantity(a.Quantity)))
 }
 
 func (a Freeze) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Held(a.Quantity), tx.text(Quantity(a.Quantity)))
+	tx.put(statekey.Held(a.Quantity), tx.text(statekey.Quantity(a.Quantity)))
 	return Result{}
 }
 
@@ -49,11 +51,11 @@ func (a Freeze) do(m *Core, tx *txn, _ Source) Result {
 type Offset struct{ Quantity, By string }
 
 func (a Offset) form(m *Core, _ Source) (scope, bool) {
-	return scope{}, m.sig.graph.Shifts(a.Quantity, a.By, m.head.text(Input(a.Quantity)))
+	return scope{}, m.sig.graph.Shifts(a.Quantity, a.By, m.head.text(statekey.Input(a.Quantity)))
 }
 
 func (a Offset) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Biased(a.Quantity), a.By)
+	tx.put(statekey.Biased(a.Quantity), a.By)
 	return Result{}
 }
 
@@ -63,12 +65,12 @@ func (a Offset) do(m *Core, tx *txn, _ Source) Result {
 type SetInput struct{ Quantity, Text string }
 
 func (a SetInput) form(m *Core, _ Source) (scope, bool) {
-	by := m.head.text(Biased(a.Quantity))
-	_, input := m.pl.known[Input(a.Quantity)]
+	by := m.head.text(statekey.Biased(a.Quantity))
+	_, input := m.pl.known[statekey.Input(a.Quantity)]
 	return scope{}, input && m.sig.graph.Takes(a.Quantity, a.Text) && (by == "" || m.sig.graph.Shifts(a.Quantity, by, a.Text))
 }
 
 func (a SetInput) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Input(a.Quantity), a.Text)
+	tx.put(statekey.Input(a.Quantity), a.Text)
 	return Result{}
 }

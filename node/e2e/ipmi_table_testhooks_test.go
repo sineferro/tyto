@@ -15,6 +15,7 @@ import (
 	"time"
 
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
@@ -27,13 +28,13 @@ import (
 // slow is a machine's hook that holds up each command until free is closed.
 type slow struct{ taken, free chan struct{} }
 
-func (s slow) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool {
+func (s slow) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
 	s.taken <- struct{}{}
 	<-s.free
 	return true
 }
 
-func (slow) Took(machine.Command, time.Time, []machine.Key, machine.Instant, func(machine.Command) machine.Result) {
+func (slow) Took(machine.Command, time.Time, []statekey.Key, machine.Instant, func(machine.Command) machine.Result) {
 }
 
 func (slow) Shown() {}

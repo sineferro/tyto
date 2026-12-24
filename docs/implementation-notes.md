@@ -58,7 +58,7 @@ connection.
 
 **Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through roost's
 [yamlread][roost: yamlread/doc.go]; BMC bodies through the strict decoders of roost's [redfish][roost: redfish/doc.go]
-and of [internal/rfbody](../internal/rfbody/doc.go), which refuse a name given twice or count it for the caller to
+and of its [redfish/rfbody][roost: redfish/rfbody/doc.go], which refuse a name given twice or count it for the caller to
 refuse; tyto's own JSON, such as a snapshot, through [internal/jsonwalk](../internal/jsonwalk/jsonwalk.go) within the
 bounds its caller names.
 
@@ -133,7 +133,7 @@ blocking every update.
 
 **Trap.** Matching the machine's whole state against the graph refuses updates for parts they never touch. A host
 power-off or standby never reaches a controller's own image, which sits on standby power: a chart that says it does is
-refused when a machine is built on it, so a start and `tyto roost check` refuse it.
+refused as the tree loads, so `roost check`, `tyto roost check` and a start all refuse it.
 
 ## Surface life: the gate and the port hold
 
@@ -240,5 +240,6 @@ a user does.
 [roost: clock/doc.go]: https://github.com/sineferro/roost/blob/main/clock/doc.go
 [roost: implementation-notes.md]: https://github.com/sineferro/roost/blob/main/docs/implementation-notes.md
 [roost: redfish/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/doc.go
+[roost: redfish/rfbody/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/rfbody/doc.go
 [roost: wire/doc.go]: https://github.com/sineferro/roost/blob/main/wire/doc.go
 [roost: yamlread/doc.go]: https://github.com/sineferro/roost/blob/main/yamlread/doc.go

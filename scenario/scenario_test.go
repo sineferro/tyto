@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -771,7 +772,7 @@ func TestScenarioOperator(t *testing.T) {
 	t.Run("the clock's advance is an act like the others, and not the wait's own", func(t *testing.T) {
 		tg, n := setup(t)
 		scPassed(t, scGo(t, scn(t, "", act("{act: clock-advance, body: {by: 31s}}")), tg))
-		if want := []string{scenario.ClockAdvance + ` {"by":"31s"}`}; !slices.Equal(n.clockOps, want) || len(n.ops) != 0 {
+		if want := []string{scenariofile.ActClockAdvance + ` {"by":"31s"}`}; !slices.Equal(n.clockOps, want) || len(n.ops) != 0 {
 			t.Fatalf("advanced by %q, ops %v; want %q", n.clockOps, n.ops, want)
 		}
 		n.refuse = http.StatusBadRequest

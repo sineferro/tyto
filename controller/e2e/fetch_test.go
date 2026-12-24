@@ -24,6 +24,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
@@ -235,7 +236,7 @@ func TestSimpleUpdate(t *testing.T) {
 					t.Errorf("%s: the Task is %q %s %s, want %s/1 Completed OK", f.name, loc, state, status, tasks)
 				}
 				w.wantCommands("a fetched image the catalogue names", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
-					Slot: machine.Pending, Version: "v2"})
+					Slot: statekey.Pending, Version: "v2"})
 				wantRun(t, f.name, l, update.Run{Target: "simple-update", State: "completed", Phase: "done",
 					SHA256: hexOf(imgGood), Task: loc, Sets: map[string]string{"gpu1.firmware": "v2"}})
 				select {

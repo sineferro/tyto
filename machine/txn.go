@@ -5,15 +5,18 @@ package machine
 import (
 	"slices"
 	"time"
+
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // txn is one command's working copy: nothing reaches the machine until it commits.
 type txn struct {
 	scratch
-	at    time.Time // the instant the command or transition applies at
-	base  *view
-	over  map[Key]cell // what it sets outside the slots
-	again bool         // whether it is a tick straight after another, which leaves the validity of every signal as it sets it
+	at   time.Time // the instant the command or transition applies at
+	base *view
+	over map[statekey.Key]cell // what it sets outside the slots
+	// whether it is a tick straight after another, which leaves the validity of every signal as it sets it
+	again bool
 	sched []pending
 
 	wrote    ConsoleWrite // what a host writes to its console
@@ -29,7 +32,7 @@ type txn struct {
 // scratch is what a txn uses that the next can use again, so nothing keeps any of it past the txn.
 type scratch struct {
 	slots []slotCell // what it sets in the slots, by slot, once it sets any
-	order []Key
+	order []statekey.Key
 	place []int // by place in order, the key's slot, or -1 for one outside them
 
 	changes    []Change // what diff makes, for commit alone
@@ -53,7 +56,7 @@ func (m *Core) begin(at time.Time) *txn {
 	return tx
 }
 
-func (t *txn) get(k Key) (Value, bool) {
+func (t *txn) get(k statekey.Key) (Value, bool) {
 	if i, ok := t.base.lay.ix[k]; ok {
 		return t.slot(i)
 	}
@@ -71,12 +74,12 @@ func (t *txn) slot(i int) (Value, bool) {
 	return t.base.slot(i)
 }
 
-func (t *txn) text(k Key) string {
+func (t *txn) text(k statekey.Key) string {
 	v, _ := t.get(k)
 	return v.Text
 }
 
-func (t *txn) set(k Key, c cell) {
+func (t *txn) set(k statekey.Key, c cell) {
 	if i, ok := t.base.lay.ix[k]; ok {
 		t.setSlot(i, c)
 		return
@@ -85,7 +88,7 @@ func (t *txn) set(k Key, c cell) {
 		t.order, t.place = append(t.order, k), append(t.place, -1)
 	}
 	if t.over == nil {
-		t.over = map[Key]cell{}
+		t.over = map[statekey.Key]cell{}
 	}
 	t.over[k] = c
 }
@@ -100,12 +103,12 @@ func (t *txn) setSlot(i int, c cell) {
 	t.slots[i] = slotCell{c, true}
 }
 
-func (t *txn) put(k Key, text string) { t.set(k, cell{v: Value{Text: text, Validity: Valid}}) }
+func (t *txn) put(k statekey.Key, text string) { t.set(k, cell{v: Value{Text: text, Validity: Valid}}) }
 
-func (t *txn) drop(k Key) { t.set(k, cell{gone: true}) }
+func (t *txn) drop(k statekey.Key) { t.set(k, cell{gone: true}) }
 
 // putOrDrop has k hold text, or nothing where that is empty.
-func (t *txn) putOrDrop(k Key, text string) {
+func (t *txn) putOrDrop(k statekey.Key, text string) {
 	if text == "" {
 		t.drop(k)
 	} else {
@@ -114,7 +117,7 @@ func (t *txn) putOrDrop(k Key, text string) {
 }
 
 // clear drops k where it is held: a key dropped is one that the transaction set, whether it was held or not.
-func (t *txn) clear(k Key) {
+func (t *txn) clear(k statekey.Key) {
 	if _, ok := t.get(k); ok {
 		t.drop(k)
 	}
@@ -131,11 +134,11 @@ func (t *txn) cancel(target, ev string) {
 }
 
 // keys are the keys of one class that owner holds, sorted.
-func (t *txn) keys(class KeyClass, owner string) []Key {
-	var out []Key
-	of := func(k Key) bool {
-		p := k.parts()
-		return p.class == class && p.owner == owner
+func (t *txn) keys(class statekey.KeyClass, owner string) []statekey.Key {
+	var out []statekey.Key
+	of := func(k statekey.Key) bool {
+		p := k.Parts()
+		return p.Class == class && p.Owner == owner
 	}
 	// Every caller lists a class before it sets any key of it, but a key the txn has set must still come from what it
 	// set, once, and not at all once dropped, or keys would answer differently by where in a command it is called.

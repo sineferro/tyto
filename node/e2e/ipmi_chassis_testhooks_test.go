@@ -19,6 +19,7 @@ import (
 	"time"
 
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
@@ -62,13 +63,15 @@ func (l *lan) unanswers(what string, s *ipmiclient.Session, netFn, command uint8
 
 // hostState is the power, the boot and the resets of the counted machine's host, and its signals but the one that its
 // controller counts.
-func hostState(r *replay) map[machine.Key]machine.Value {
-	out := map[machine.Key]machine.Value{}
+func hostState(r *replay) map[statekey.Key]machine.Value {
+	out := map[statekey.Key]machine.Value{}
 	snap := r.n.Machine().View()
-	for _, k := range []machine.Key{machine.Region("host", machine.PowerRegion), machine.Region("host", machine.BootProgress),
-		machine.Region("host", machine.Resets), machine.Region("card1", machine.PowerRegion), machine.Quantity("card1.temp0"),
-		machine.Quantity("card1.errors0"), machine.Quantity("card1.retrains0"), machine.Quantity("card1.lifetime0"),
-		machine.Quantity("chassis.energy0"), machine.Quantity("chassis.inlet0")} {
+	for _, k := range []statekey.Key{statekey.Region("host", statekey.PowerRegion), statekey.Region("host",
+		statekey.BootProgress),
+		statekey.Region("host", statekey.Resets),
+		statekey.Region("card1", statekey.PowerRegion), statekey.Quantity("card1.temp0"),
+		statekey.Quantity("card1.errors0"), statekey.Quantity("card1.retrains0"), statekey.Quantity("card1.lifetime0"),
+		statekey.Quantity("chassis.energy0"), statekey.Quantity("chassis.inlet0")} {
 		if v, ok := snap.Value(k); ok {
 			out[k] = v
 		}
@@ -183,7 +186,7 @@ func controlsDo(t *testing.T) {
 					advancedBy(t, r.n, "7s")
 				}
 				done := since(r.n.Machine())
-				resets := machineAt(t, r.n, machine.Region("host", machine.Resets))
+				resets := machineAt(t, r.n, statekey.Region("host", statekey.Resets))
 				l.chassis("the control", s, 0, chassisControl, byte(n))
 				if n == chassisDiagnostic && want == nil || n == chassisCycle || n == resetsChassis {
 					going, after = before, before
@@ -217,7 +220,7 @@ func controlsDo(t *testing.T) {
 				if acts := done(); (want == nil || asked) != (len(acts) == 0) || len(acts) > 0 && acts[0] != want {
 					t.Errorf("the machine did %+v, want %+v", acts, want)
 				}
-				now := machineAt(t, r.n, machine.Region("host", machine.Resets))
+				now := machineAt(t, r.n, statekey.Region("host", statekey.Resets))
 				if reset := now != resets; reset != (want != nil && n != chassisUp) {
 					t.Errorf("the host was reset: %v", reset)
 				}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
@@ -72,7 +73,7 @@ func TestHostReplay(t *testing.T) {
 		m := n.Machine()
 		for {
 			_, more, _ := m.Events(m.View().Seq())
-			got, _ := m.View().Value(machine.Region(theComputer, machine.PowerRegion))
+			got, _ := m.View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 			if got.Text == "off" {
 				break
 			}
@@ -135,10 +136,10 @@ func TestHostNMIReplay(t *testing.T) {
 		testkit.Must(t, n.Host().Type("nmi\n"))
 		until("nmi 0")
 		power := func() string {
-			got, _ := n.Machine().View().Value(machine.Region(theComputer, machine.PowerRegion))
+			got, _ := n.Machine().View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 			return got.Text
 		}
-		if got := power(); got != machine.PowerOn {
+		if got := power(); got != statekey.PowerOn {
 			t.Fatalf("the computer is %q before the NMI", got)
 		}
 		nmi := machine.Command{From: bmcSource, Act: machine.Power{Computer: theComputer, Op: machine.NMI}}
@@ -148,7 +149,7 @@ func TestHostNMIReplay(t *testing.T) {
 		given.reached(t, "inject-nmi", 1)
 		testkit.Must(t, n.Host().Type("nmi\n"))
 		until("nmi 1")
-		if got := power(); got != machine.PowerOn || !host.Alive() {
+		if got := power(); got != statekey.PowerOn || !host.Alive() {
 			t.Errorf("after the NMI the computer is %q, its process alive %v", got, host.Alive())
 		}
 		if host.Mismatch() != "" {

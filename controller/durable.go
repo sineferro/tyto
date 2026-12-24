@@ -13,8 +13,9 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 )
@@ -37,7 +38,7 @@ type Durable struct {
 	// NextAccount is the id the next account created takes, so no id is given twice.
 	NextAccount int
 	// Moved are the quantities of the places held apart that have moved since they were captured, sorted.
-	Moved []machine.Key
+	Moved []statekey.Key
 	// Logs are the logs the controller grows.
 	Logs []SavedLog
 	// ClockAhead is how far the controller's clock is ahead of the machine's, under NTP what brings that back to the node's,
@@ -198,7 +199,7 @@ type Prepared struct {
 	users    []*account // nil where IPMI's users are the accounts
 	nextUser int
 	lockdown bool
-	moved    []machine.Key
+	moved    []statekey.Key
 	logs     []SavedLog
 	clock    reading
 	served   *ServiceCertificate
@@ -284,8 +285,8 @@ func (s *Sim) Restoring() {
 	b.restoring = true
 }
 
-// Commit makes p the controller's durable state, after Restoring. It cannot fail: what Prepare read is fixed once the controller is
-// made, or moves only forward. It must not be called from within a request.
+// Commit makes p the controller's durable state, after Restoring. It cannot fail: what Prepare read is fixed once the
+// controller is made, or moves only forward. It must not be called from within a request.
 func (s *Sim) Commit(p Prepared) {
 	defer s.operate()()
 	if s.ntpOn(p.store, s.m.View()) {

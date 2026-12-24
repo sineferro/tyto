@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
@@ -20,11 +21,11 @@ import (
 )
 
 const (
-	gpuSlot   = machine.Key("gpu1.firmware.applying")
-	gpuPend   = machine.Key("gpu1.firmware.pending")
-	gpuAct    = machine.Key("gpu1.firmware.active")
-	gpuMark   = machine.Key("f:gpu1.fallback")
-	gpuBrick  = machine.Key("f:gpu1.dark")
+	gpuSlot   = statekey.Key("gpu1.firmware.applying")
+	gpuPend   = statekey.Key("gpu1.firmware.pending")
+	gpuAct    = statekey.Key("gpu1.firmware.active")
+	gpuMark   = statekey.Key("f:gpu1.fallback")
+	gpuBrick  = statekey.Key("f:gpu1.dark")
 	verifyFor = 10 * time.Second
 	applyFor  = 2 * time.Minute
 )
@@ -76,7 +77,7 @@ func flashRigOn(t *testing.T, tree captured, cfg update.Config, opts ...controll
 			f.mu.Unlock()
 			var changes []machine.Change
 			for _, im := range a.Images {
-				changes = append(changes, machine.Change{Key: machine.Slot(im.Component, im.Firmware, machine.Applying),
+				changes = append(changes, machine.Change{Key: statekey.Slot(im.Component, im.Firmware, statekey.Applying),
 					Value: ok(im.Version)})
 			}
 			return machine.Result{Outcome: machine.Applied}, changes
@@ -112,9 +113,9 @@ func (f *flashed) flashes() []machine.FlashImage {
 	return out
 }
 
-func dropped(k machine.Key) machine.Change { return machine.Change{Key: k, Gone: true} }
+func dropped(k statekey.Key) machine.Change { return machine.Change{Key: k, Gone: true} }
 
-func holding(k machine.Key, v string) machine.Change { return machine.Change{Key: k, Value: ok(v)} }
+func holding(k statekey.Key, v string) machine.Change { return machine.Change{Key: k, Value: ok(v)} }
 
 // applyDone is the machine ending the apply of the gpu's image.
 func (f *flashed) applyDone(version string) {
@@ -284,8 +285,8 @@ func TestUpdatePhases(t *testing.T) {
 		if len(got) != 2 || got[0].Component != "board1" || got[1].Component != "gpu1" {
 			t.Fatalf("flashes %+v, want the board's and the gpu's", got)
 		}
-		boardSlot := machine.Slot("board1", "firmware", machine.Applying)
-		boardPend := machine.Slot("board1", "firmware", machine.Pending)
+		boardSlot := statekey.Slot("board1", "firmware", statekey.Applying)
+		boardPend := statekey.Slot("board1", "firmware", statekey.Pending)
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(boardSlot), holding(boardPend, "b7"))
 		f.wantRun(t, "with the gpu still applying", update.RunRunning, update.PhaseApply)
 		f.applyDone("v3")
@@ -478,7 +479,7 @@ func TestUpdateInterrupted(t *testing.T) {
 		f, _ := apply(t, cfg)
 		f.cut(holding(gpuAct, "BOOT-1"))
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, holding(gpuAct, "v9"))
-		m := machinetest.New(f.clk, map[machine.Key]machine.Value{gpuAct: ok("v9")})
+		m := machinetest.New(f.clk, map[statekey.Key]machine.Value{gpuAct: ok("v9")})
 		t.Cleanup(m.Stop)
 		next := f.successorOn(t, m, nil)
 		next.sim.Continue(f.sim)
@@ -489,7 +490,7 @@ func TestUpdateInterrupted(t *testing.T) {
 	})
 	t.Run("a controller that takes no updates still follows an apply it carries, on its own machine", func(t *testing.T) {
 		f, _ := apply(t, phased())
-		m := machinetest.New(f.clk, map[machine.Key]machine.Value{gpuSlot: ok("v2"), gpuAct: ok("v1")})
+		m := machinetest.New(f.clk, map[statekey.Key]machine.Value{gpuSlot: ok("v2"), gpuAct: ok("v1")})
 		next := f.successorOn(t, m, nil)
 		next.sim.Continue(f.sim)
 		f.m.Stop()
@@ -504,7 +505,7 @@ func TestUpdateInterrupted(t *testing.T) {
 		f, _ := apply(t, cfg)
 		f.cut(holding(gpuAct, "BOOT-1"))
 		f.m.Forget(f.m.View().Seq())
-		m := machinetest.New(f.clk, map[machine.Key]machine.Value{gpuAct: ok("v9")})
+		m := machinetest.New(f.clk, map[statekey.Key]machine.Value{gpuAct: ok("v9")})
 		t.Cleanup(m.Stop)
 		next := f.successorOn(t, m, nil)
 		next.sim.Continue(f.sim)
@@ -515,7 +516,7 @@ func TestUpdateInterrupted(t *testing.T) {
 	})
 	t.Run("an apply carried through a controller that takes no updates goes on at the one after it", func(t *testing.T) {
 		f, _ := apply(t, phased())
-		state := map[machine.Key]machine.Value{gpuSlot: ok("v2"), gpuAct: ok("v1")}
+		state := map[statekey.Key]machine.Value{gpuSlot: ok("v2"), gpuAct: ok("v1")}
 		between := machinetest.New(f.clk, state)
 		t.Cleanup(between.Stop)
 		mid := f.successorOn(t, between, nil)
@@ -614,7 +615,7 @@ func TestDarkOwnImage(t *testing.T) {
 		w := updateRig(t, families[0], updated(), controller.WithImage("bmc1"))
 		t.Cleanup(w.m.Stop)
 		mark := func(part string, on bool) {
-			c := machine.Change{Key: machine.Faulted(part, machine.FaultDark), Value: ok(""), Gone: !on}
+			c := machine.Change{Key: statekey.Faulted(part, statekey.FaultDark), Value: ok(""), Gone: !on}
 			w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, c)
 		}
 		answers := func() bool {
@@ -645,7 +646,7 @@ func TestDarkOwnImage(t *testing.T) {
 			t.Cleanup(w.m.Stop)
 			if dark {
 				w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}},
-					machine.Change{Key: machine.Faulted("bmc1", machine.FaultDark), Value: ok("")})
+					machine.Change{Key: statekey.Faulted("bmc1", statekey.FaultDark), Value: ok("")})
 			}
 			w.sim.Reset()
 			own := slices.ContainsFunc(w.m.Commands(), func(c machine.Command) bool {
@@ -669,7 +670,7 @@ func TestRebooted(t *testing.T) {
 				t.Cleanup(w.m.Stop)
 				if dark {
 					w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}},
-						machine.Change{Key: machine.Faulted("bmc1", machine.FaultDark), Value: ok("")})
+						machine.Change{Key: statekey.Faulted("bmc1", statekey.FaultDark), Value: ok("")})
 				}
 				if len(acts) != 0 {
 					t.Errorf("dark %v: told of reboots %v before any", dark, acts)

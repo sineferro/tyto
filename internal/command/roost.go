@@ -9,13 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/program/commands"
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/compare"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/serve"
@@ -110,12 +110,12 @@ var compareFlags = []config.Flag{
 var checkFlags = []config.Flag{serve.RevisionFlag}
 
 func roostTool() cli.Tool {
-	exits := commands.RoostExits
+	exits := commands.RoostExits()
 	return cli.Tool{Use: "roost", Short: "Make, check or compare a roost", Long: roostLong, Exits: exits, Sub: []cli.Tool{
 		commands.Init(),
 		{Use: "check [DIR]", Short: "Check a roost", Long: roostCheckLong, Exits: exits,
 			Flags: checkFlags, Args: 1,
-			Run: func(_ context.Context, env config.Env, set map[string]string, args []string) error {
+			Run: func(ctx context.Context, env config.Env, set map[string]string, args []string) error {
 				dir := dirArg(args)
 				eff, err := config.Settings(checkFlags, set, env.Getenv)
 				if err != nil {
@@ -125,19 +125,19 @@ func roostTool() cli.Tool {
 				if err != nil {
 					return err
 				}
-				report, err := checkRoost(dir)
+				report, err := checkRoost(ctx, dir)
 				var digest string
 				if err == nil {
 					digest, err = roostdir.DigestOf(dir)
 				}
-				out := &written{w: env.Stdout}
+				out := cli.NewOutput(env.Stdout)
 				if err == nil {
 					fmt.Fprintln(out, roostdir.Provenance(digest, revision))
 					for _, line := range report {
 						fmt.Fprintln(out, line)
 					}
 				}
-				return out.or(roostExit(err))
+				return out.Or(roostExit(err))
 			}},
 		{Use: "compare [DIR]", Short: "Prove that what tyto serves of a roost is what was captured", Long: roostCompareLong,
 			Exits: compare.Exits, Flags: compareFlags, Args: 1,
@@ -149,14 +149,14 @@ func roostTool() cli.Tool {
 						return exit.Usagef("--set names an empty set: name each <tree>/<controller>/<level>")
 					}
 				}
-				out := &written{w: env.Stdout}
+				out := cli.NewOutput(env.Stdout)
 				err := compare.Run(ctx, dir, names, out, clock.Real())
 				if _, own := errors.AsType[*exit.Error](err); !own && err != nil {
 					err = roostExit(err)
 				}
-				return out.or(err)
+				return out.Or(err)
 			}},
-		scaffoldTool(), gapsTool(), commands.PCI(),
+		commands.Scaffold(), commands.Gaps(roostcheck.Models), commands.PCI(),
 	}}
 }
 
@@ -168,16 +168,18 @@ func dirArg(args []string) string {
 	return args[0]
 }
 
-// roostExit is err as the command's exit: a node's refusal takes its kind's, a check that failed of itself is internal,
-// whose words the report hides, and any other is as commands.RoostExit has it.
+// roostExit is err as commands.RoostExit has it, but that a node's refusal takes its kind's exit, and that a check that
+// failed of itself or was ended is internal, whose words the report hides.
 func roostExit(err error) error {
-	refusal, refused := admission.KindOf(err)
-	kind := refusal.Exit()
-	switch {
-	case errors.Is(err, roostcheck.ErrInternal):
-		kind = exit.Internal
-	case !refused:
-		return commands.RoostExit(err)
+	if err == nil {
+		return nil
 	}
-	return &exit.Error{Kind: kind, Err: errors.New(strings.TrimPrefix(err.Error(), "roost: "))}
+	as, refusal := commands.RoostExit(err).(*exit.Error), (*admission.Refusal)(nil)
+	switch {
+	case errors.Is(err, roostcheck.ErrInternal), errors.Is(err, context.Canceled):
+		as.Kind = exit.Internal
+	case errors.As(err, &refusal):
+		as.Kind = refusal.Kind.Exit()
+	}
+	return as
 }

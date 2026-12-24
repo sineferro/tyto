@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"

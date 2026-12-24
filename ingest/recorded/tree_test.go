@@ -11,13 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
 )
 
 // withFailures is the machine's records with failures added, each a 404 at its path with its body and head.
@@ -147,7 +146,7 @@ func TestHeads(t *testing.T) {
 				}
 				held = append(held, r.Path)
 				if head == nil && isJSON(r.Headers) {
-					head = generate.General(generate.Headers(r.Headers))
+					head = importer.General(importer.Headers(r.Headers))
 				}
 			}
 			if known := c != "no-such-controller"; known != (head != nil) || known != (held != nil) {

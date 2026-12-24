@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
 var (
-	portA = machine.Unplugged("host", "eth0")
-	portB = machine.Unplugged("host", "NIC.Slot.1")
+	portA = statekey.Unplugged("host", "eth0")
+	portB = statekey.Unplugged("host", "NIC.Slot.1")
 )
 
 func pull(computer, port string, out bool) machine.Command {
@@ -24,12 +25,12 @@ func TestCable(t *testing.T) {
 	t.Run("pulled and put back, a port at a time", func(t *testing.T) {
 		m := build(t, rigOpts{})
 		applied(t, m, pull("host", "eth0", true), pull("host", "NIC.Slot.1", true))
-		both := map[machine.Key]machine.Value{portA: valid(""), portB: valid("")}
+		both := map[statekey.Key]machine.Value{portA: valid(""), portB: valid("")}
 		if got := read(m.View(), portA, portB); !maps.Equal(got, both) {
 			t.Errorf("cables %+v, want both out", got)
 		}
 		mustDo(t, m, pull("host", "eth0", false), machine.Applied)
-		if got := read(m.View(), portA, portB); !maps.Equal(got, map[machine.Key]machine.Value{portB: valid("")}) {
+		if got := read(m.View(), portA, portB); !maps.Equal(got, map[statekey.Key]machine.Value{portB: valid("")}) {
 			t.Errorf("after a put back %+v, want only the second out", got)
 		}
 	})
@@ -79,7 +80,7 @@ func TestCable(t *testing.T) {
 		applied(t, m, pull("host", "eth0", true))
 		out := func(when string) {
 			t.Helper()
-			if got := read(m.View(), portA); !maps.Equal(got, map[machine.Key]machine.Value{portA: valid("")}) {
+			if got := read(m.View(), portA); !maps.Equal(got, map[statekey.Key]machine.Value{portA: valid("")}) {
 				t.Errorf("%s: cable %+v, want it out", when, got)
 			}
 		}
@@ -105,7 +106,7 @@ func TestCable(t *testing.T) {
 		blob := saved(t, m)
 		applied(t, m, pull("host", "eth0", false), pull("host", "NIC.Slot.1", true))
 		mustRestore(t, m, blob)
-		if got := read(m.View(), portA, portB); !maps.Equal(got, map[machine.Key]machine.Value{portA: valid("")}) {
+		if got := read(m.View(), portA, portB); !maps.Equal(got, map[statekey.Key]machine.Value{portA: valid("")}) {
 			t.Errorf("restored %+v, want the first port out and the second in", got)
 		}
 	})
@@ -116,11 +117,11 @@ func TestCable(t *testing.T) {
 		tryRestore(t, blob)
 		for name, data := range map[string][]byte{
 			"a cable of no computer": mutate(t, blob, func(v map[string]any) {
-				stateOf(v)[machine.Unplugged("gpu1", "eth0").String()] = map[string]any{"text": "", "validity": "valid"}
+				stateOf(v)[statekey.Unplugged("gpu1", "eth0").String()] = map[string]any{"text": "", "validity": "valid"}
 			}),
 			"a cable with text": withText(t, blob, portA, "x"),
 			"a cable of no port": mutate(t, blob, func(v map[string]any) {
-				stateOf(v)[machine.Unplugged("host", "").String()] = map[string]any{"text": "", "validity": "valid"}
+				stateOf(v)[statekey.Unplugged("host", "").String()] = map[string]any{"text": "", "validity": "valid"}
 			}),
 		} {
 			t.Run(name, func(t *testing.T) { tryRestore(t, data, machine.ErrSnapshot) })

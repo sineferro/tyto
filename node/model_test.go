@@ -15,13 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -226,9 +227,9 @@ func TestPostStateWords(t *testing.T) {
 		t.Errorf("the host's POST %+v, want it to start at Init", post)
 	}
 	n.Close()
-	for _, state := range []string{machine.BootNone, "None"} {
-		if n, err := posted(state).New(t, clock.NewDriven(epoch)); refusalKind(err) != admission.KindModel || n != nil {
-			t.Errorf("a POST state %s: %v, want the model refused", state, err)
+	for _, state := range []string{statekey.BootNone, "None"} {
+		if n, err := posted(state).New(t, clock.NewDriven(epoch)); refusalKind(err) != admission.KindPlatform || n != nil {
+			t.Errorf("a POST state %s: %v, want the tree refused", state, err)
 		}
 	}
 }

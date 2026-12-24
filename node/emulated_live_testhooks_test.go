@@ -22,6 +22,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
@@ -194,7 +195,7 @@ func powerName(s string) string {
 func (f *liveBMC) off(t *testing.T, what string) {
 	t.Helper()
 	f.follows(t, what, "Off")
-	f.shows(t, "the host off", powerIs(machine.PowerOff))
+	f.shows(t, "the host off", powerIs(statekey.PowerOff))
 	f.await(t, "the firmware's power line released after "+what, liveSettle, func() bool {
 		on, err := f.e.n.bmc.(*emulatedBMC).Emulator().LineLevel("power-out")
 		return err == nil && !on
@@ -332,7 +333,7 @@ func (f *liveBMC) wentOff(seq uint64) bool {
 	batches, _, _ := f.e.n.Machine().Events(seq)
 	for _, b := range batches {
 		for _, e := range b.Events {
-			if e.Key == machine.Region("host", machine.PowerRegion) && e.Value.Text == machine.PowerOff {
+			if e.Key == statekey.Region("host", statekey.PowerRegion) && e.Value.Text == statekey.PowerOff {
 				return true
 			}
 		}
@@ -375,7 +376,7 @@ func TestEmulatedLive(t *testing.T) {
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 		if n := f.orders(press); n != 1 {
 			t.Errorf("the machine was pressed %d times for On, want once", n)
 		}
@@ -394,7 +395,7 @@ func TestEmulatedLive(t *testing.T) {
 		f.reset(t, "PowerCycle")
 		f.await(t, "the machine off for the power cycle", liveSettle, func() bool { return f.wentOff(seq) })
 		f.follows(t, "PowerCycle", "On")
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 		f.booted(t)
 		f.reset(t, "GracefulShutdown")
 		f.off(t, "GracefulShutdown")
@@ -431,7 +432,7 @@ func TestEmulatedLive(t *testing.T) {
 		f := boot(t)
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		adminWant(t, f.e.n, 204, "POST", "/admin/v1/machine/button-hold", hostBody)
-		f.shows(t, "the host off", powerIs(machine.PowerOff))
+		f.shows(t, "the host off", powerIs(statekey.PowerOff))
 		f.follows(t, "the hold", "Off")
 		// a press while the hold is shown is the same press to the firmware
 		f.await(t, "the hold's line released", emulated.Held+liveSettle, func() bool {
@@ -501,13 +502,13 @@ func TestEmulatedLive(t *testing.T) {
 		if code >= 300 {
 			t.Fatalf("the firmware answered %d to the override", code)
 		}
-		target := func() string { x, _ := m(f).View().Value(machine.Region("host", machine.BootTarget)); return x.Text }
+		target := func() string { x, _ := m(f).View().Value(statekey.Region("host", statekey.BootTarget)); return x.Text }
 		taken := func() int {
 			batches, _, _ := m(f).Events(0)
 			n := 0
 			for _, b := range batches {
 				for _, e := range b.Events {
-					if e.Key == machine.Region("host", machine.BootTarget) && e.Value.Text == "Pxe" {
+					if e.Key == statekey.Region("host", statekey.BootTarget) && e.Value.Text == "Pxe" {
 						n++
 					}
 				}
@@ -569,7 +570,7 @@ func TestEmulatedLive(t *testing.T) {
 			cat.reset(t, "On")
 			cat.follows(t, "On", "On")
 		}
-		cat.shows(t, "the host on", powerIs(machine.PowerOn))
+		cat.shows(t, "the host on", powerIs(statekey.PowerOn))
 		cat.booted(t)
 		resets := cat.orders(machine.Reset{Target: "host", Class: machine.HostReset})
 		cat.reset(t, "ForceRestart")

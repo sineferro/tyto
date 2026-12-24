@@ -75,8 +75,8 @@ func (s Status) String() string {
 // of the element, for a step with none; -1 where it has none), Check that of the check in its expect (-1 where none).
 // Why is one of: outcome, status, exit, code, length, headers, equals, not, oneOf, has, same, captured, contains, golden
 // and the name of the golden, excludes, wait bound, bundle refused, bound exceeded, login, transport, timeout,
-// substitution, match, save, act, unavailable, unoffered. After outcome, an operator's step says the status that its act
-// was answered with, and the reason where it gave one.
+// substitution, match, save, act, unavailable, unoffered, unknown step. After outcome, an operator's step says the status
+// that its act was answered with, and the reason where it gave one.
 type Failure struct {
 	Step, Request, Check int
 	Why                  string
@@ -109,7 +109,7 @@ func (r Report) String() string {
 // Bench is what a scenario needs of the machine beyond its Redfish service: the operator's acts, status and clock,
 // what the capture holds, and a move to another level. A real BMC has none of it, and a scenario that needs any is
 // not applicable there. The clock is the node's; the engine itself never reads or waits on the wall clock, and moves the
-// node's clock only by the acts ClockAdvance and WaitAdvance.
+// node's clock only by the acts scenariofile.ActClockAdvance and WaitAdvance.
 type Bench interface {
 	// Operate makes one act of the operator API, by name, with body, and gives the status it answered, and the reason of a
 	// refusal that gives one in the API's own form, never any other byte of the answer. An error is a failure of the call
@@ -127,13 +127,10 @@ type Bench interface {
 	Level(ctx context.Context, bundle string) error
 }
 
-// ClockAdvance is the operator's act that advances the node's clock, with the body {"by": duration}.
-const ClockAdvance = "clock-advance"
-
 // WaitAdvance is the one act the engine makes of its own, and no step may name: a wait's advance of the node's clock by
-// its every, after a poll that was not met, with the body of ClockAdvance. A bench whose node's clock is driven makes it as
-// ClockAdvance. One whose clock is real waits instead for the machine to come to rest, for no longer than the every: a
-// node that is at rest when the wait begins is waited on until it next changes.
+// its every, after a poll that was not met, with the body of scenariofile.ActClockAdvance. A bench whose node's clock is
+// driven makes it as that act. One whose clock is real waits instead for the machine to come to rest, for no longer than the
+// every: a node that is at rest when the wait begins is waited on until it next changes.
 const WaitAdvance = "wait-advance"
 
 // Target is where a scenario runs: the Redfish service, the login `admin` stands for, the paths of the family's
@@ -355,7 +352,7 @@ func (r *play) step(ctx context.Context, st scenariofile.Step) Failure {
 	case st.Bundle != nil:
 		return r.level(ctx, st.Bundle)
 	}
-	return bad("substitution")
+	return bad("unknown step")
 }
 
 func (r *play) operate(ctx context.Context, o *scenariofile.Operator) Failure {

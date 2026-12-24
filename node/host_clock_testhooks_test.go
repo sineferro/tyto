@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
@@ -75,7 +76,7 @@ func TestHostClockFollows(t *testing.T) {
 // stateSince is when the computer came to its state on the node's clock, as the machine has it and not the controller.
 func stateSince(t *testing.T, r *replay) time.Time {
 	t.Helper()
-	v, _ := r.n.Machine().View().Value(machine.Region(theComputer, machine.BootProgressSince))
+	v, _ := r.n.Machine().View().Value(statekey.Region(theComputer, statekey.BootProgressSince))
 	date, _, _ := strings.Cut(v.Text, " ")
 	at, err := time.Parse(time.RFC3339, date)
 	testkit.Must(t, err)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
 )
@@ -14,11 +15,11 @@ import (
 // lineStates are the inputs of the firmware as the computer the BMC powers shows them: each is asserted while the computer's
 // power region is in one of the states listed, and post-complete besides while it has reached the end of its boot.
 var lineStates = map[string][]string{
-	"power-good":     {machine.PowerOn, machine.PoweringOff},
-	"sio-power-good": {machine.PowerOn, machine.PoweringOff},
-	"sio-on-control": {machine.PowerOn, machine.PoweringOff},
-	"host-ready":     {machine.PowerOn, machine.PoweringOff},
-	"sio-s5":         {machine.PowerOff},
+	"power-good":     {statekey.PowerOn, statekey.PoweringOff},
+	"sio-power-good": {statekey.PowerOn, statekey.PoweringOff},
+	"sio-on-control": {statekey.PowerOn, statekey.PoweringOff},
+	"host-ready":     {statekey.PowerOn, statekey.PoweringOff},
+	"sio-s5":         {statekey.PowerOff},
 }
 
 // pushLines gives the controller what the firmware's input lines are to read, from the machine as it is now.
@@ -26,13 +27,13 @@ func (e *Controller) pushLines(mo Machine, view machine.Instant) {
 	if mo.Computer == "" {
 		return
 	}
-	power, _ := view.Value(machine.Region(mo.Computer, machine.PowerRegion))
+	power, _ := view.Value(statekey.Region(mo.Computer, statekey.PowerRegion))
 	levels := map[string]bool{}
 	for key, states := range lineStates {
 		levels[key] = power.Validity == machine.Valid && slices.Contains(states, power.Text)
 	}
-	boot, hasBoot := view.Value(machine.Region(mo.Computer, machine.BootProgress))
-	levels["post-complete"] = power.Validity == machine.Valid && power.Text == machine.PowerOn &&
+	boot, hasBoot := view.Value(statekey.Region(mo.Computer, statekey.BootProgress))
+	levels["post-complete"] = power.Validity == machine.Valid && power.Text == statekey.PowerOn &&
 		(!hasBoot || boot.Text == mo.Host.Complete)
 	e.c.Set(levels)
 }
@@ -110,7 +111,7 @@ const seenPasses = 3
 
 // seen is the computer's power as the node reads it to decide an order.
 func seen(mo Machine) string {
-	power, _ := mo.View().Value(machine.Region(mo.Computer, machine.PowerRegion))
+	power, _ := mo.View().Value(statekey.Region(mo.Computer, statekey.PowerRegion))
 	powerRead()
 	return power.Text
 }
@@ -123,9 +124,9 @@ func (e *Controller) press(mo Machine, held bool) machine.Act {
 		var a machine.Act
 		switch {
 		case !held:
-			e.started = power == machine.PowerOff
+			e.started = power == statekey.PowerOff
 			a = e.powering(mo, power, machine.Button)
-		case !e.started && (power == machine.PowerOn || power == machine.PoweringOn):
+		case !e.started && (power == statekey.PowerOn || power == statekey.PoweringOn):
 			a = machine.Power{Computer: mo.Computer, Op: machine.ButtonHold}
 		default:
 			return nil
@@ -145,7 +146,7 @@ func (e *Controller) follow(mo Machine) machine.Act {
 	for range seenPasses {
 		power := seen(mo)
 		// The transition's end publishes a batch, and the feed's settle orders it then.
-		if power == machine.PoweringOn || power == machine.PoweringOff {
+		if power == statekey.PoweringOn || power == statekey.PoweringOff {
 			return nil
 		}
 		var a machine.Act = machine.Power{Computer: mo.Computer, Op: machine.Off}
@@ -180,7 +181,7 @@ func (e *Controller) settle() {
 // the computer's flashes hold is told first, so that the POST that follows sees it.
 func (e *Controller) powering(mo Machine, power string, op machine.PowerOp) machine.Act {
 	a := machine.Power{Computer: mo.Computer, Op: op}
-	if power == machine.PowerOff && mo.Takes(byBMC(a)) {
+	if power == statekey.PowerOff && mo.Takes(byBMC(a)) {
 		e.takeImages(mo)
 	}
 	return a

@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -27,8 +28,8 @@ const (
 	farPath             = nodetest.FarPath
 	faultsAt            = nodetest.FaultsAt
 	heldState           = nodetest.HeldState
-	levelsHost          = nodetest.LevelsSystem
-	levelsImage         = nodetest.LevelsImage
+	levelsHost          = admitted.LevelsSystem
+	levelsImage         = admitted.LevelsImage
 	levelsL1            = nodetest.LevelsL1
 	levelsL2            = nodetest.LevelsL2
 	levelsOne           = nodetest.LevelsOne
@@ -97,7 +98,7 @@ var (
 	derived         = nodetest.Derived
 	differs         = nodetest.Differs
 	digest          = nodetest.Digest
-	dumped          = nodetest.Dumped
+	dumped          = admitted.Dumped
 	epoch           = nodetest.Epoch
 	errorObject     = nodetest.ErrorObject
 	failuresAt      = nodetest.FailuresAt
@@ -140,7 +141,7 @@ var (
 	resolved        = nodetest.Resolved
 	resourceAt      = nodetest.ResourceAt
 	restarted       = nodetest.Restarted
-	rootDump        = nodetest.RootDump
+	rootDump        = admitted.RootDump
 	scaleAct        = nodetest.ScaleAct
 	scaleOf         = nodetest.ScaleOf
 	scheduled       = nodetest.Scheduled

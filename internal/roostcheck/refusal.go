@@ -14,19 +14,17 @@ import (
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 )
 
-// reasons are the sentinels, of a model and of the check of an act, whose own words may follow a refusal's; those of what was read are admission's.
+// reasons are the sentinels, of a model and of the check of an act, whose own words may follow a refusal's; those of what
+// was read are admission's.
 var reasons = []error{
-	machine.ErrEvent, machine.ErrResetClass, machine.ErrRequest, machine.ErrOutcome, machine.ErrUnreplaceable,
-	machine.ErrStandby, machine.ErrNeverReset, machine.ErrNeverCleared, machine.ErrSettle, machine.ErrMidBoot,
+	machine.ErrUnreplaceable, machine.ErrNeverCleared, machine.ErrSettle, machine.ErrMidBoot,
 	generate.ErrHost, generate.ErrPart, belief.ErrConfig, belief.ErrRule,
 	controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace, controller.ErrIdentifyValue,
-	controller.ErrBootStore, signal.ErrExponent, signal.ErrDefinition,
-	errNoAct, errBody, errStatus, errSchedule, errPast,
+	controller.ErrBootStore, errNoAct, errBody, errStatus, errSchedule, errPast,
 }
 
 // refusedStart is a refusal as it prints: where, its kind's words, and the one reason the cause gives.
@@ -43,12 +41,12 @@ func Refused(ref *admission.Refusal) error {
 	return &refusedStart{ref: ref, text: ref.Describe("", modelled)}
 }
 
-// modelled is why a model refused, of a firmware, a reading, a device or a LAN parameter that IPMI's set cannot have, of
-// stated rows, or one of reasons, and else the step of the model that refused.
+// modelled is why a model refused, of a firmware, a reading, a device or a LAN parameter that IPMI's set cannot have, of a
+// family without a cipher suite to offer, of stated rows, or one of reasons, and else the step of the model that refused.
 func modelled(err error) string {
 	why := cmp.Or(said[*blueprint.FirmwareError](err), said[*blueprint.ReadingError](err), said[*blueprint.DeviceError](err),
-		said[*blueprint.ParameterError](err), said[*blueprint.CommandError](err), said[*placement.PointerError](err),
-		quantity.Words(err), wordsOf(err, reasons), admission.Unread(err))
+		said[*blueprint.ParameterError](err), said[*blueprint.CommandError](err), said[*blueprint.SuitesError](err),
+		said[*placement.PointerError](err), quantity.Words(err), wordsOf(err, reasons), admission.Unread(err))
 	if m, ok := errors.AsType[*blueprint.ModelError](err); ok && why == "" {
 		why = m.Step
 	}

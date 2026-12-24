@@ -11,11 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"
@@ -48,7 +49,7 @@ type Model struct {
 	unset  []profile.Sourced // the regions at their chart's start, no event or capture having set them
 	ports  []string          // the ids of the network interfaces its system lists, which an act may name
 	ledger *update.Ledger
-	start  map[machine.Key]string // the machine's state as the level starts it, which no later level's is
+	start  map[statekey.Key]string // the machine's state as the level starts it, which no later level's is
 }
 
 // Model builds the machine and binding of a node of the start r, its capture as t serves it, so that a replica's own identity
@@ -62,7 +63,7 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
 		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl)}
-	var untouched []machine.Key
+	var untouched []statekey.Key
 	if cfg.State, untouched, err = machine.Start(cfg, mo.Computer); err != nil {
 		return nil, modelRefused(stepStart, err)
 	}
@@ -80,7 +81,7 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 		mo.ports = capability.Ports(capability.Context{Source: controller.Opaque(t.Source(answerer.BMC)), System: mo.System(),
 			Computer: mo.Computer}, collection)
 	}
-	mo.start = make(map[machine.Key]string, len(cfg.State))
+	mo.start = make(map[statekey.Key]string, len(cfg.State))
 	for k, v := range cfg.State {
 		mo.start[k] = v.Text
 	}

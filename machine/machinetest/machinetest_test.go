@@ -8,16 +8,17 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
 var (
 	epoch    = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	hostPwr  = machine.Region("host", machine.PowerRegion)
-	gpuTemp  = machine.Quantity("gpu1.temp0")
-	on       = machine.Value{Text: machine.PowerOn, Validity: machine.Valid}
-	off      = machine.Value{Text: machine.PowerOff, Validity: machine.Valid}
+	hostPwr  = statekey.Region("host", statekey.PowerRegion)
+	gpuTemp  = statekey.Quantity("gpu1.temp0")
+	on       = machine.Value{Text: statekey.PowerOn, Validity: machine.Valid}
+	off      = machine.Value{Text: statekey.PowerOff, Validity: machine.Valid}
 	fromBMC  = machine.Source{Kind: machine.Controller, ID: "bmc"}
 	powerOn  = machine.Command{From: fromBMC, Act: machine.Power{Computer: "host", Op: machine.On}}
 	powerOff = machine.Command{From: fromBMC, Act: machine.Power{Computer: "host", Op: machine.Off}}
@@ -31,12 +32,12 @@ func hostPower(c machine.Command, s machine.Instant) (machine.Result, []machine.
 	}
 	cur, _ := s.Value(hostPwr)
 	switch {
-	case p.Op == machine.On && cur.Text == machine.PowerOn:
+	case p.Op == machine.On && cur.Text == statekey.PowerOn:
 		return machine.Result{Outcome: machine.Refused, Constraint: "already-on"}, nil
 	case p.Op == machine.On:
 		return machine.Result{Outcome: machine.Applied}, []machine.Change{{Key: hostPwr, Value: on},
 			{Key: gpuTemp, Value: machine.Value{Text: "44.5", Validity: machine.Valid}}}
-	case cur.Text == machine.PowerOff:
+	case cur.Text == statekey.PowerOff:
 		return machine.Result{Outcome: machine.Applied}, nil
 	}
 	return machine.Result{Outcome: machine.Applied}, []machine.Change{{Key: hostPwr, Value: off},
@@ -45,7 +46,7 @@ func hostPower(c machine.Command, s machine.Instant) (machine.Result, []machine.
 
 func TestScripted(t *testing.T) {
 	clk := clock.NewDriven(epoch)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{hostPwr: off})
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{hostPwr: off})
 	before := m.View()
 	t.Run("the initial state is served at sequence 0", func(t *testing.T) {
 		if v, ok := before.Value(hostPwr); !ok || v != off || before.Seq() != 0 || !before.Now().Equal(epoch) {
@@ -129,7 +130,7 @@ func TestScripted(t *testing.T) {
 		}
 	})
 	t.Run("every command is recorded in order", func(t *testing.T) {
-		m := machinetest.New(clock.NewDriven(epoch), map[machine.Key]machine.Value{hostPwr: off})
+		m := machinetest.New(clock.NewDriven(epoch), map[statekey.Key]machine.Value{hostPwr: off})
 		m.Script(hostPower)
 		for _, c := range []machine.Command{powerOn, powerOn, powerOff, powerOff} {
 			m.Do(c)
@@ -140,7 +141,7 @@ func TestScripted(t *testing.T) {
 		}
 	})
 	t.Run("a published batch takes the next sequence numbers", func(t *testing.T) {
-		m := machinetest.New(clock.NewDriven(epoch), map[machine.Key]machine.Value{hostPwr: off})
+		m := machinetest.New(clock.NewDriven(epoch), map[statekey.Key]machine.Value{hostPwr: off})
 		tick := machine.Command{From: machine.Source{Kind: machine.Scheduler}}
 		m.Publish(tick, machine.Change{Key: gpuTemp, Value: machine.Value{Validity: machine.Unpowered}})
 		m.Publish(tick)
@@ -240,7 +241,7 @@ func TestScriptedStop(t *testing.T) {
 
 func TestScriptedSnapshotInstant(t *testing.T) {
 	clk := clock.NewDriven(epoch)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{hostPwr: off})
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{hostPwr: off})
 	m.Script(hostPower)
 	t.Run("a snapshot after a clock step with no batch reads the clock", func(t *testing.T) {
 		clk.Advance(time.Second)
@@ -250,7 +251,7 @@ func TestScriptedSnapshotInstant(t *testing.T) {
 	})
 	t.Run("a snapshot after a batch reads the clock, and the batch keeps its own instant", func(t *testing.T) {
 		clk := clock.NewDriven(epoch)
-		m := machinetest.New(clk, map[machine.Key]machine.Value{hostPwr: off})
+		m := machinetest.New(clk, map[statekey.Key]machine.Value{hostPwr: off})
 		m.Script(hostPower)
 		clk.Advance(time.Second)
 		m.Do(powerOn)

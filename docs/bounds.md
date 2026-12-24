@@ -16,17 +16,9 @@ found in that package's sources. "Exit N" is the command's exit code.
 
 ## Importing a capture
 
-`tyto serve` imports a capture under `importer.DefaultLimits`:
-
-- Every file it reads, together: 4 GiB.
-- Request lines: 1048576.
-- One body: 1 GiB (`capdir.MaxBody`).
-- Headers: 1024 per answer, 64 KiB per header, 1048576 over all answers.
-- Entries a walk of the directory visits: 2097152, at most 64 directories deep (`importer.maxDepth`).
-- What the answers hold once imported: 1 GiB.
-
-Past any of these, serve exits 4, the capture refused. A sanitized capture a set names is read within the same bounds,
-and within the bytes the roost has left for its captures where it has a budget.
+`tyto serve` imports a capture under [the bounds of roost's importer][roost: bounds.md#importing-a-capture]: 4 GiB of files,
+1048576 request lines, 1 GiB held once imported. Past any of them, serve exits 4, the capture refused. A sanitized capture a
+set names is read within the same bounds, and within the bytes the roost has left for its captures where it has a budget.
 
 `tyto roost check` reads the sanitized captures the roost's sets name one at a time, all of them within 8 GiB, twice
 the bound on one: a capture at that bound leaves as much for the rest. Past it, the check exits 4, the set that names the
@@ -55,50 +47,14 @@ A flood over one surface takes nothing from the log of the other.
 
 ## Binding a capture
 
-A node started on a tree, and `tyto roost check` for each start it models, binds the capture's places under these
-bounds (`ingest/generate` package):
+A node started on a tree, and `tyto roost check` for each start it models, binds the capture's places under [the bounds of
+roost's binding][roost: bounds.md#binding-a-capture], such as 32768 stated rows. Past any of these, the start is refused, and
+`tyto roost check` exits 4, naming the bundle and the capture, and the row of the set where one is refused alone, or else
+which of the rows, tries and places the rows pass together.
 
-- Stated rows: 32768 (`generate.maxRows`), those of every set the bundle selects together, and the boot progress rows a
-  system's power row derives, two at most for each.
-- A row's place or source: 1 KiB (`generate.maxRowText`); holes in a row: 8 (`generate.maxHoles`).
-- Places the rows bind: 65536 (`generate.maxPlaces`). Paths and pointers tried against the rows: 16 Mi
-  (`generate.maxTries`). A row whose path and pointer hold no hole is tried at that path and pointer alone, so it costs
-  a try and a pointer; one with a hole is tried at every path, and at every pointer of each path it matches.
+## Compare
 
-Past any of these, the start is refused, and `tyto roost check` exits 4, naming the bundle and the capture, and the row
-of the set where one is refused alone, or else which of the rows, tries and places the rows pass together.
-
-## Authoring aids and compare
-
-`tyto roost scaffold` and `tyto roost gaps` read a capture under the capture directory's bounds ([roost's
-bounds][roost: bounds.md#reading-a-capture-directory]), and bound what they read of the roost and what they write and
-list (`author` package):
-
-- A directory they read, such as `captures/sanitized`: 4096 entries (`author.maxEntries`). Gaps over every capture: 64
-  captures (`author.maxCaptures`). Past either, the command exits 4.
-- Scaffold: 128 files (`author.maxFiles`); a tree file at most 32 MiB (`author.maxFileBytes`) and 256 MiB in all
-  (`author.maxTotalBytes`), the platform reader's own bounds; a machine file within [the bounds of
-  one][roost: bounds.md#machines]. Past any of these it writes nothing and exits 4. It derives at most 1024 signals
-  (`author.maxSignals`), leaving any further measures for you to bind.
-- A firmware image's version text, as an image, a firmware or a relay names it: 255 bytes (`author.imageBytes`, the
-  family's own bound on an image's name). A longer one is not read, as if no member gave a name.
-- A content type proposed as a form: its type, its subtype and its charset at most 64 characters each. A longer one
-  is left for you to write.
-- A key in a file they write: 1024 characters before its colon, YAML's bound on an implicit key. A longer one is
-  written as an explicit key (`? key` then `: value`), which YAML does not bound (`author.maxImplicit`).
-- Gaps lists at most 4096 gaps of one capture (`author.maxGaps`) and counts the rest as `more`.
-- Gaps `--propose` never proposes what would take a file past the bytes or nodes its loader reads it within (a tree
-  file's 32 MiB and 2 Mi nodes, a family file's 384 KiB and 64 Ki nodes), a tree past its 256 MiB and 16 Mi nodes, or the roost's
-  trees past the 256 MiB a check reads. It sizes a fragment as written at two spaces to a level, as tyto writes its
-  files, the keys on the way to it included, and counts what every capture of the run proposes. What would not fit is
-  counted in one judged fragment of that file and class, and a signal is proposed only with its row. Nor does it propose
-  a measure's row past the 32768 stated rows a bundle may hold (`generate.maxRows`), counting the rows of every set the
-  bundle selects, two more for each row of a system's power, which may derive its boot progress, and what the run
-  proposes, nor past the tries and places the bundle's rows of a pattern leave its rows of one place each; what would
-  pass them is counted in one judged fragment of the set. Nor does it propose a signal past the 32768 entries of a
-  hardware file's `signals`, or the key work of its tree past what the loader reads. What it reads of the captures the
-  set's bundles start, to tell whether each shows a row's place, is at most 64 MiB a run (`author.maxServed`), the
-  captures read within twice an import's bytes; past it, the measure is judged.
+`tyto roost scaffold` and `tyto roost gaps` are roost's, within [roost's bounds][roost: bounds.md#authoring-aids].
 
 `tyto roost compare` captures the served node under the crawl caps the set's capture records, and reports at most 64
 changes of one body (`compare.maxChanges`), the rest as the class `more`, and lists at most 200 differences of one set
@@ -306,5 +262,6 @@ processor of 2025, which was busy with other work.
   ends its subscriptions.
 
 [roost: bounds.md]: https://github.com/sineferro/roost/blob/main/docs/bounds.md
-[roost: bounds.md#machines]: https://github.com/sineferro/roost/blob/main/docs/bounds.md#machines
-[roost: bounds.md#reading-a-capture-directory]: https://github.com/sineferro/roost/blob/main/docs/bounds.md#reading-a-capture-directory
+[roost: bounds.md#authoring-aids]: https://github.com/sineferro/roost/blob/main/docs/bounds.md#authoring-aids
+[roost: bounds.md#binding-a-capture]: https://github.com/sineferro/roost/blob/main/docs/bounds.md#binding-a-capture
+[roost: bounds.md#importing-a-capture]: https://github.com/sineferro/roost/blob/main/docs/bounds.md#importing-a-capture

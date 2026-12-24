@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/ingest/importer"
 )
 
 // holding is tyto's own roost with the capture of each of the machines' trees taken from a sanitized capture of the roost
@@ -34,7 +34,7 @@ func setOf(tree string) string { return "platforms/" + tree + "/controllers/bmc/
 func TestCheckRoostSanitized(t *testing.T) {
 	t.Run("T-MODEL-242", func(t *testing.T) {
 		t.Run("a roost whose sanitized capture is held is checked in silence", func(t *testing.T) {
-			absent, err := CheckRoost(holding(t, "stage"))
+			absent, err := CheckRoost(t.Context(), holding(t, "stage"))
 			if err != nil || len(absent) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want it taken, nothing absent", absent, err)
 			}
@@ -53,7 +53,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 			return dir
 		}
 		t.Run("a capture the checkout does not hold is listed by its set, and the roost is taken", func(t *testing.T) {
-			absent, err := CheckRoost(absentRoost(t))
+			absent, err := CheckRoost(t.Context(), absentRoost(t))
 			if want := []string{setOf("stage") + " names a capture this checkout does not hold"}; err != nil ||
 				!slices.Equal(absent, want) {
 				t.Errorf("CheckRoost = %v, %v; want %v listed and no error", absent, err, want)
@@ -71,7 +71,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 			}
 		})
 		t.Run("a failure of another set, checked after the absent one, still ends the check", func(t *testing.T) {
-			absent, err := CheckRoost(absentRoost(t, machines.NoBMC("stored")...))
+			absent, err := CheckRoost(t.Context(), absentRoost(t, machines.NoBMC("stored")...))
 			if !refusedAs(err, admission.KindTemplates) || !strings.HasPrefix(err.Error(), "platforms/stored is refused") ||
 				len(absent) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want the stored tree refused", absent, err)
@@ -80,7 +80,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 		t.Run("a failure of the same set beside its absent capture ends the check, naming the set", func(t *testing.T) {
 			dir := absentRoost(t, machines.Replace(setOf("stage"), "captures: [{sanitized: stagecap}]",
 				"captures: [{sanitized: stagecap, defects: [{path: /etc/passwd, breaks: duplicate-name}]}]"))
-			absent, err := CheckRoost(dir)
+			absent, err := CheckRoost(t.Context(), dir)
 			if !refusedAs(err, admission.KindCapture) || errors.Is(err, importer.ErrAbsent) ||
 				!strings.HasPrefix(err.Error(), setOf("stage")+" is refused") || len(absent) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want the declaration at %s refused", absent, err, setOf("stage"))
@@ -108,7 +108,7 @@ func TestCheckRoostUnmodelled(t *testing.T) {
 				if err := machines.Replace(setOf("stage"), "stated:\n"+power, "stated:\n"+c.rows)(dir); err != nil {
 					t.Fatal(err)
 				}
-				_, err := CheckRoost(dir)
+				_, err := CheckRoost(t.Context(), dir)
 				if !refusedAs(err, admission.KindModel) || err.Error() != where+c.want {
 					t.Errorf("CheckRoost = %v, want %q", err, where+c.want)
 				}
@@ -136,7 +136,7 @@ func TestCheckRoostBudget(t *testing.T) {
 	t.Cleanup(func() { checkCaptureBytes = was })
 	t.Run("captures read within the budget together are taken", func(t *testing.T) {
 		checkCaptureBytes = total
-		if absent, err := CheckRoost(dir); err != nil || len(absent) != 0 {
+		if absent, err := CheckRoost(t.Context(), dir); err != nil || len(absent) != 0 {
 			t.Errorf("CheckRoost = %v, %v with exactly the bytes of both", absent, err)
 		}
 	})
@@ -144,7 +144,7 @@ func TestCheckRoostBudget(t *testing.T) {
 		checkCaptureBytes = total - 1
 		const want = "platforms/stage/controllers/bmc/L1.yaml is refused: the capture it names is missing or " +
 			"refused: importer: the input passes a limit"
-		if _, err := CheckRoost(dir); err == nil || err.Error() != want {
+		if _, err := CheckRoost(t.Context(), dir); err == nil || err.Error() != want {
 			t.Errorf("CheckRoost = %v, want %q", err, want)
 		}
 	})

@@ -10,10 +10,10 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/view/ipmi"
 )
@@ -187,7 +187,7 @@ func firmwareKey(hw *platform.Hardware, s fw.Slot) string {
 
 // ipmiVersion is the key of the version of the firmware that the set's IPMI tells of, empty where the controller has none of
 // its own and the set names none.
-func (mo *Model) ipmiVersion(stated *string) (machine.Key, error) {
+func (mo *Model) ipmiVersion(stated *string) (statekey.Key, error) {
 	hw := &mo.pl.Hardware
 	slots, refusal := ownFirmware(hw), &FirmwareError{}
 	if stated != nil {
@@ -200,7 +200,7 @@ func (mo *Model) ipmiVersion(stated *string) (machine.Key, error) {
 	}
 	switch {
 	case len(slots) == 1:
-		return machine.Slot(slots[0].Component, slots[0].Firmware, machine.Active), nil
+		return statekey.Slot(slots[0].Component, slots[0].Firmware, statekey.Active), nil
 	case len(slots) == 0 && stated == nil:
 		return "", nil
 	}

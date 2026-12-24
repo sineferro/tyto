@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
@@ -35,8 +36,8 @@ func TestSharedResource(t *testing.T) {
 	whole.StoredSettings, whole.PostCode = &platform.StoredSettings{Resources: []string{"{system}"}}, nil
 	refused(t, "the system's settings stored whole, over the boot override", src, whole)
 	s := built(t, over(src), caps)
-	got := shownAt(s, sysAt, snapOf(map[machine.Key]string{"host.power": machine.PowerOff,
-		machine.Region("host", machine.BootTarget): "Cd"}))
+	got := shownAt(s, sysAt, snapOf(map[statekey.Key]string{"host.power": statekey.PowerOff,
+		statekey.Region("host", statekey.BootTarget): "Cd"}))
 	if got["/PostCode"] != `"00"` || got["/Boot/BootSourceOverrideTarget"] != `"Cd"` {
 		t.Errorf("the system shows %v, want the post code and the override both", got)
 	}
@@ -157,10 +158,11 @@ func TestMirroredParameters(t *testing.T) {
 		t.Error("a mode bound with no mode pointer named")
 	}
 	act, _ := s.Act(orderAt, []controller.Property{prop("/Order", `["Disk:Two"]`)}, snapOf(nil)).(machine.Stage)
-	if _, reordered := act.Settings[machine.BootEntries]; reordered || act.Settings["Order/Order"] != `["Disk:Two","Net:Card"]` {
+	if _, reordered := act.Settings[statekey.BootEntries]; reordered || act.Settings["Order/Order"] != `["Disk:Two","Net:Card"]` {
 		t.Errorf("acts %+v, want the entries staged and no option reordered with no device rule", act.Settings)
 	}
-	got := shownAt(s, orderAt, snapOf(map[machine.Key]string{machine.Setting("host", "Order/Order"): `["Disk:Two","Net:Card"]`}))
+	got := shownAt(s, orderAt, snapOf(map[statekey.Key]string{statekey.Setting("host",
+		"Order/Order"): `["Disk:Two","Net:Card"]`}))
 	if got["/Shown"] != `["Disk:Two","Net:Card"]` || got["/Order"] != "" {
 		t.Errorf("shown %v, want the entries at the show pointer alone", got)
 	}

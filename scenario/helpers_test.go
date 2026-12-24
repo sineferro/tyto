@@ -176,7 +176,7 @@ func (n *scNode) Operate(_ context.Context, act string, body []byte) (int, strin
 		return 0, "", n.opErr
 	case n.refuse != 0:
 		return n.refuse, n.because, nil
-	case act == scenario.ClockAdvance || act == scenario.WaitAdvance:
+	case act == scenariofile.ActClockAdvance || act == scenario.WaitAdvance:
 		var in struct{ By string }
 		if err := json.Unmarshal(body, &in); err != nil {
 			return http.StatusBadRequest, "", nil

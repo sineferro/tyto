@@ -12,6 +12,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -140,7 +141,7 @@ func (hostFaultBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Sche
 
 // A clear also disarms a failed apply, which its own act arms.
 func (hostClearBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	return faultsOf(s, append(slices.Clone(machine.HostFaults), machine.FaultApplyFails))
+	return faultsOf(s, append(slices.Clone(machine.HostFaults), statekey.FaultApplyFails))
 }
 
 func (linksBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
@@ -269,7 +270,7 @@ func (bl *builder) acts() {
 	act(bl, "freeze", func(b signalBody) machine.Act { return machine.Freeze{Quantity: b.Signal} })
 	act(bl, "offset", func(b offsetBody) machine.Act { return machine.Offset{Quantity: b.Signal, By: b.By} })
 	act(bl, "remove", func(b componentBody) machine.Act {
-		return machine.Fault{Target: b.Component, Name: machine.FaultAbsent}
+		return machine.Fault{Target: b.Component, Name: statekey.FaultAbsent}
 	})
 	act(bl, "misseat", func(b componentBody) machine.Act { return machine.Misseat{Component: b.Component} })
 	act(bl, "link", linkBody.act)

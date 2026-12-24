@@ -1,8 +1,4 @@
 github.com/sineferro/tyto . 71.559
-github.com/sineferro/tyto/admission . 0.843
-github.com/sineferro/tyto/author . 10.869
-github.com/sineferro/tyto/author/authortest . 0.189
-github.com/sineferro/tyto/author/e2e . 32.553
 github.com/sineferro/tyto/compare . 2.206
 github.com/sineferro/tyto/controller . 0.782
 github.com/sineferro/tyto/controller/belief . 0.085
@@ -10,7 +6,6 @@ github.com/sineferro/tyto/controller/capability . 1.162
 github.com/sineferro/tyto/controller/controllertest . 0.006
 github.com/sineferro/tyto/controller/e2e . 1.736
 github.com/sineferro/tyto/controller/ipmitable . 0.003
-github.com/sineferro/tyto/controller/literal . 0.004
 github.com/sineferro/tyto/controller/pins . 0.096
 github.com/sineferro/tyto/controller/update . 0.006
 github.com/sineferro/tyto/emulated . 4.564
@@ -26,12 +21,12 @@ github.com/sineferro/tyto/emulated/probe . 2.706
 github.com/sineferro/tyto/emulated/ssif . 0.007
 github.com/sineferro/tyto/emulated/ubootenv . 0.004
 github.com/sineferro/tyto/ingest/generate . 4.038
-github.com/sineferro/tyto/ingest/importer . 9.924
 github.com/sineferro/tyto/ingest/recorded . 2.471
 github.com/sineferro/tyto/ingest/replica . 0.102
 github.com/sineferro/tyto/internal/arm . 0.002
 github.com/sineferro/tyto/internal/bmcext . 0.002
 github.com/sineferro/tyto/internal/command . 2.834
+github.com/sineferro/tyto/internal/command/e2e . 32.553
 github.com/sineferro/tyto/internal/dev/gatecheck . 0.827
 github.com/sineferro/tyto/internal/dev/gaterun . 1.445
 github.com/sineferro/tyto/internal/dev/layers . 0.315
@@ -46,7 +41,6 @@ github.com/sineferro/tyto/internal/nodeclock . 0.003
 github.com/sineferro/tyto/internal/qemu . 2.054
 github.com/sineferro/tyto/internal/qemu/qemutest . 0.006
 github.com/sineferro/tyto/internal/qemu/qmp . 0.013
-github.com/sineferro/tyto/internal/rfbody . 0.039
 github.com/sineferro/tyto/internal/rmcp . 0.098
 github.com/sineferro/tyto/internal/roostcheck . 4.404
 github.com/sineferro/tyto/internal/testca . 0.005
@@ -735,7 +729,6 @@ github.com/sineferro/tyto/node/nodetest . 0.016
 github.com/sineferro/tyto/operator . 1.133
 github.com/sineferro/tyto/scenario . 3.793
 github.com/sineferro/tyto/serve . 3.343
-github.com/sineferro/tyto/testing/admitted . 0.000
 github.com/sineferro/tyto/testing/clients FuzzGofishWords 0.000
 github.com/sineferro/tyto/testing/clients FuzzStatusOf 0.000
 github.com/sineferro/tyto/testing/clients FuzzToolArgv 0.000

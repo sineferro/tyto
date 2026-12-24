@@ -11,8 +11,9 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -22,7 +23,7 @@ type Chassis struct {
 	Acts     map[ipmitable.ChassisControl]platform.ResetAct
 	// Version is the key of the version of the firmware that the controller runs. Where the machine holds none there, it is the
 	// one that its manager shows.
-	Version machine.Key
+	Version statekey.Key
 	// Restore is the place of the power restore policy, none where nothing says it.
 	Restore Place
 	// Identify is the place that shows the identify state, none for none, with the JSON value of each state there.
@@ -183,17 +184,17 @@ func (s *Sim) textAt(pl Place, view View) string { return s.textsAt([]Place{pl},
 
 // resets is the computer's count of its resets and of the times its power went.
 func (c *chassis) resets(snap machine.Instant) string {
-	v, _ := snap.Value(machine.Region(c.Computer, machine.Resets))
+	v, _ := snap.Value(statekey.Region(c.Computer, statekey.Resets))
 	return "after " + v.Text
 }
 
 func (c *chassis) power(snap machine.Instant) string {
-	v, _ := snap.Value(machine.Region(c.Computer, machine.PowerRegion))
+	v, _ := snap.Value(statekey.Region(c.Computer, statekey.PowerRegion))
 	return v.Text
 }
 
 // isOn says whether a computer in a state of its power is on: one that is being shut down still is.
-func isOn(power string) bool { return power == machine.PowerOn || power == machine.PoweringOff }
+func isOn(power string) bool { return power == statekey.PowerOn || power == statekey.PoweringOff }
 
 // over is ks, the store's values at path, with what Chassis Identify shows there at now and the store does not.
 func (c *chassis) over(path string, ks []StoredValue, now time.Time) []StoredValue {
@@ -295,7 +296,7 @@ func (i IPMITable) Reset() error {
 // that is stated to be.
 func (i IPMITable) Control(control ipmitable.ChassisControl) error {
 	return i.act(i.s.ipmi.chassis.Acts[control], func(power string) error {
-		if power == machine.PowerOff && control == ipmitable.PowerCycle {
+		if power == statekey.PowerOff && control == ipmitable.PowerCycle {
 			return ipmitable.ErrState
 		}
 		return nil
@@ -321,7 +322,7 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 		}
 		// What the controller lost, or puts off, put nothing on.
 		after := s.m.View()
-		on := power == machine.PowerOff && c.power(after) != machine.PowerOff
+		on := power == statekey.PowerOff && c.power(after) != statekey.PowerOff
 		if r, ok := act.(machine.Reset); ok && r.Class == machine.DCCycle {
 			on = c.resets(after) != c.resets(before)
 		}

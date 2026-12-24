@@ -18,8 +18,8 @@ import (
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 const (

@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -37,7 +38,7 @@ func (collections) Head() []wire.Header                     { return nil }
 // controller draw its seeded tags anew.
 func TestMemoryKeepsItsTags(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(0, 0))
-	m := machinetest.New(clk, map[machine.Key]machine.Value{"count": {Text: "3", Validity: machine.Valid}})
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{"count": {Text: "3", Validity: machine.Valid}})
 	s, err := New(collections{}, profile.Errors{}, m, clk, WithTagSeed([]byte("seed")), WithBinding(Binding{
 		At: func(path string) []BoundProperty {
 			if path == "/queried" {
@@ -110,7 +111,7 @@ func TestMemoryKeepsEachSettingToItsResource(t *testing.T) {
 func TestCopyShowsItsSamples(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(0, 0))
 	valid := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
-	m := machinetest.New(clk, map[machine.Key]machine.Value{"q": valid("3")})
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{"q": valid("3")})
 	s := &Sim{clk: clk, m: m, binding: &Binding{
 		At: func(string) []BoundProperty {
 			return []BoundProperty{{Pointer: "/In/Value", Key: "q", Entry: "taken"},

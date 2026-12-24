@@ -14,16 +14,16 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // nic is an interface of the levels machine's system: the members of its body, and where it is under the collection.
 type nic struct{ id, body string }
 
-const nicsAt = nodetest.LevelsSystem + "/EthernetInterfaces"
+const nicsAt = admitted.LevelsSystem + "/EthernetInterfaces"
 
 // cardedRig is the levels machine, its system listing these interfaces in that order, and a host in a virtual machine.
 func cardedRig(t *testing.T, nics ...nic) rig { return paddedRig(t, 0, nics...) }

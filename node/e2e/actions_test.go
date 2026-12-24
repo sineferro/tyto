@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/update"
@@ -55,10 +56,12 @@ const mapped = "      - {path: " + oemReset + ", pointer: /ResetType, value: Mai
 	"      - {path: " + oemSystem + ", pointer: /PowerCycle, value: Now, act: ac-cycle, method: POST}\n"
 
 // machineState is what r's node's machine holds.
-func machineState(t *testing.T, r *replay) map[machine.Key]machine.Value {
+func machineState(t *testing.T, r *replay) map[statekey.Key]machine.Value {
 	t.Helper()
 	var snap struct {
-		Machine struct{ State map[machine.Key]machine.Value }
+		Machine struct {
+			State map[statekey.Key]machine.Value
+		}
 	}
 	if err := json.Unmarshal([]byte(snapshotOf(t, r.n)), &snap); err != nil {
 		t.Fatal(err)

@@ -14,26 +14,27 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 var (
-	gpuTemp   = machine.Quantity("gpu1.temp")
-	gpuMargin = machine.Quantity("gpu1.margin")
-	psuOut    = machine.Quantity("psu1.out")
-	psuRating = machine.Quantity("psu1.rating")
-	psuDraw   = machine.Quantity("psu1.draw")
-	hostCPU   = machine.Quantity("host.cpu")
-	fanRPM    = machine.Quantity("fan1.rpm")
-	psuIn     = machine.Quantity("psu1.in")
-	psuAux    = machine.Quantity("psu1.aux")
-	gpuAbsent = machine.Faulted("gpu1", machine.FaultAbsent)
-	sigKeys   = []machine.Key{gpuTemp, gpuMargin, psuOut, psuRating, psuDraw, hostCPU, fanRPM, psuIn}
+	gpuTemp   = statekey.Quantity("gpu1.temp")
+	gpuMargin = statekey.Quantity("gpu1.margin")
+	psuOut    = statekey.Quantity("psu1.out")
+	psuRating = statekey.Quantity("psu1.rating")
+	psuDraw   = statekey.Quantity("psu1.draw")
+	hostCPU   = statekey.Quantity("host.cpu")
+	fanRPM    = statekey.Quantity("fan1.rpm")
+	psuIn     = statekey.Quantity("psu1.in")
+	psuAux    = statekey.Quantity("psu1.aux")
+	gpuAbsent = statekey.Faulted("gpu1", statekey.FaultAbsent)
+	sigKeys   = []statekey.Key{gpuTemp, gpuMargin, psuOut, psuRating, psuDraw, hostCPU, fanRPM, psuIn}
 
 	tickCause = machine.Command{From: sched, Act: machine.Tick{}}
-	gpuGone   = cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent})
-	gpuBack   = cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent, Clear: true})
+	gpuGone   = cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent})
+	gpuBack   = cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent, Clear: true})
 
 	wholeDegrees = regexp.MustCompile(`^-?[0-9]+$`)
 	centivolts   = regexp.MustCompile(`^-?[0-9]+\.[0-9]{2}$`)
@@ -63,31 +64,31 @@ func sigHardware() *platform.Hardware {
 			"psu1.aux":    {From: "on(node.power, 5, 0)"},
 		},
 		Statechart: map[string]platform.Chart{
-			"host": chart("", []string{machine.PowerRegion, machine.BootProgress},
+			"host": chart("", []string{statekey.PowerRegion, statekey.BootProgress},
 				map[string]string{"ac-loss": p, "ac-restore": p}, nil),
-			"gpu1": chart("host", []string{machine.PowerRegion},
+			"gpu1": chart("host", []string{statekey.PowerRegion},
 				map[string]string{"ac-loss": p, "power-on": p, "power-off": p}, nil),
-			"psu1": chart("", []string{machine.PowerRegion}, map[string]string{"ac-loss": p, "ac-restore": "power-on"}, nil),
+			"psu1": chart("", []string{statekey.PowerRegion}, map[string]string{"ac-loss": p, "ac-restore": "power-on"}, nil),
 		},
 	}
 }
 
 // sigOn is the signal rig with AC on, the host booted and every signal sampled once.
-func sigOn() map[machine.Key]machine.Value {
-	return map[machine.Key]machine.Value{
-		nodePower: valid(machine.Main), hostPower: valid(machine.PowerOn),
-		hostBoot: valid("SystemHardwareInitializationComplete"), pw("gpu1"): valid(machine.PowerOn),
-		pw("psu1"): valid(machine.PowerOn), gpuTemp: valid("40"), gpuMargin: valid("-45"), psuOut: valid("12.00"),
+func sigOn() map[statekey.Key]machine.Value {
+	return map[statekey.Key]machine.Value{
+		nodePower: valid(statekey.Main), hostPower: valid(statekey.PowerOn),
+		hostBoot: valid("SystemHardwareInitializationComplete"), pw("gpu1"): valid(statekey.PowerOn),
+		pw("psu1"): valid(statekey.PowerOn), gpuTemp: valid("40"), gpuMargin: valid("-45"), psuOut: valid("12.00"),
 		psuRating: valid("3000"), psuDraw: valid("240"), hostCPU: valid("50"), fanRPM: valid("9000"), psuIn: valid("300"),
 	}
 }
 
 // sigOff is the signal rig on standby: the host and its GPU off, their sensors unpowered.
-func sigOff() map[machine.Key]machine.Value {
+func sigOff() map[statekey.Key]machine.Value {
 	s := sigOn()
-	s[nodePower], s[hostPower], s[hostBoot], s[pw("gpu1")] = valid(machine.Standby), valid(machine.PowerOff),
-		valid(machine.BootNone), valid(machine.PowerOff)
-	for _, k := range []machine.Key{gpuTemp, gpuMargin, psuDraw, hostCPU} {
+	s[nodePower], s[hostPower], s[hostBoot], s[pw("gpu1")] = valid(statekey.Standby), valid(statekey.PowerOff),
+		valid(statekey.BootNone), valid(statekey.PowerOff)
+	for _, k := range []statekey.Key{gpuTemp, gpuMargin, psuDraw, hostCPU} {
 		s[k] = machine.Value{Text: s[k].Text, Validity: machine.Unpowered}
 	}
 	return s
@@ -109,7 +110,7 @@ func sigRig(t testing.TB, o rigOpts) (*machine.Core, *clock.Driven) {
 // tickAt is the instant of the n-th tick after epoch, which is a whole second.
 func tickAt(n int) time.Time { return epoch.Add(time.Duration(n) * time.Second) }
 
-func wantReading(t testing.TB, s machine.Instant, key machine.Key, re *regexp.Regexp, lo, hi float64) float64 {
+func wantReading(t testing.TB, s machine.Instant, key statekey.Key, re *regexp.Regexp, lo, hi float64) float64 {
 	t.Helper()
 	v, _ := s.Value(key)
 	n, err := strconv.ParseFloat(v.Text, 64)
@@ -172,7 +173,7 @@ func TestSignalGraph(t *testing.T) {
 			hw, state := modelledPlatform(t)
 			clk := clock.NewDriven(epoch)
 			m := build(t, rigOpts{hw: hw, state: state, clk: clk})
-			key := machine.Quantity("accel1.temp0")
+			key := statekey.Quantity("accel1.temp0")
 			var mid, spread float64
 			if n, err := fmt.Sscanf(hw.Signals["accel1.temp0"].From, "noise(%g, %g)", &mid, &spread); n != 2 || spread <= 0 {
 				t.Fatalf("the platform's accelerator temperature is no noise around a level: %v", err)
@@ -189,7 +190,7 @@ func TestSignalGraph(t *testing.T) {
 		t.Run("with the host off its sensors are unpowered and hold, while the standby rail's move on", func(t *testing.T) {
 			m, clk := sigRig(t, rigOpts{})
 			clk.Advance(time.Second)
-			held := []machine.Key{gpuTemp, gpuMargin, psuDraw, hostCPU}
+			held := []statekey.Key{gpuTemp, gpuMargin, psuDraw, hostCPU}
 			before := read(m.View(), held...)
 			mustDo(t, m, hostOff, machine.Applied)
 			outs := map[string]bool{}
@@ -243,7 +244,7 @@ func TestSignalGraph(t *testing.T) {
 			m, clk := sigRig(t, rigOpts{delays: map[string]machine.Delays{"host": {Off: 3 * time.Second}}})
 			clk.Advance(time.Second)
 			mustDo(t, m, hostOff, machine.Applied)
-			if v, _ := m.View().Value(hostPower); v != valid(machine.PoweringOff) {
+			if v, _ := m.View().Value(hostPower); v != valid(statekey.PoweringOff) {
 				t.Fatalf("host %+v after a power-off with a delay, want powering off", v)
 			}
 			clk.Advance(time.Second)
@@ -357,7 +358,7 @@ func TestSignalGraph(t *testing.T) {
 			}
 			lag.set(tickAt(2))
 			lag.fire()
-			if v, _ := m.View().Value(hostPower); v != valid(machine.PowerOff) {
+			if v, _ := m.View().Value(hostPower); v != valid(statekey.PowerOff) {
 				t.Errorf("after an early wake and its due time the host is %+v; want off", v)
 			}
 			if b := allBatches(t, m); !slices.ContainsFunc(b, func(x machine.Batch) bool {
@@ -372,18 +373,6 @@ func TestSignalGraph(t *testing.T) {
 				mustDo(t, m, cmd(from, machine.Tick{}), machine.Invalid)
 			}
 			nothingPublished(t, m, 0, "a refused tick")
-		})
-		t.Run("New refuses a signal the graph cannot evaluate", func(t *testing.T) {
-			for name, from := range map[string]string{"an unknown function": "thermal(gpu1.power, ambient)",
-				"an unknown signal": "sum(gpu9.temp, 1)", "a cycle": "sum(gpu1.margin, 1)",
-				"on of a part the machine lacks":            "on(gpu9.power, 1, 0)",
-				"on of a region that is not a power region": "on(host.boot-progress, 1, 0)"} {
-				t.Run(name, func(t *testing.T) {
-					hw := sigHardware()
-					hw.Signals["gpu1.temp"] = platform.Signal{From: from}
-					tryNew(t, name, machine.Config{SKU: "sig", Hardware: hw, State: sigOn()}, false)
-				})
-			}
 		})
 	})
 	t.Run("T-MODEL-228", func(t *testing.T) {
@@ -401,7 +390,7 @@ func TestSignalGraph(t *testing.T) {
 				}
 				seq := m.View().Seq()
 				mustDo(t, m, gpuGone, machine.Applied)
-				absent := func(k machine.Key) machine.Change {
+				absent := func(k statekey.Key) machine.Change {
 					return machine.Change{Key: k, Value: machine.Value{Text: ticked[k].Text, Validity: machine.Absent}}
 				}
 				wantBatches(t, since(t, m, seq), batch(gpuGone, clk.Now(), set(gpuAbsent, ""), absent(gpuTemp),
@@ -423,7 +412,7 @@ func TestSignalGraph(t *testing.T) {
 				clk.Advance(500 * time.Millisecond)
 				seq = m.View().Seq()
 				mustDo(t, m, gpuBack, machine.Applied)
-				unsampled := func(k machine.Key) machine.Change {
+				unsampled := func(k statekey.Key) machine.Change {
 					return machine.Change{Key: k, Value: machine.Value{Text: ticked[k].Text, Validity: machine.NotSampled}}
 				}
 				wantBatches(t, since(t, m, seq), batch(gpuBack, clk.Now(), machine.Change{Key: gpuAbsent, Gone: true},
@@ -440,7 +429,7 @@ func TestSignalGraph(t *testing.T) {
 			ticked := read(m.View(), gpuTemp, gpuMargin)
 			seq := m.View().Seq()
 			mustDo(t, m, hostOff, machine.Applied)
-			oneBatch(t, m, seq, set(hostPower, machine.PowerOff), set(pw("gpu1"), machine.PowerOff),
+			oneBatch(t, m, seq, set(hostPower, statekey.PowerOff), set(pw("gpu1"), statekey.PowerOff),
 				machine.Change{Key: gpuTemp, Value: machine.Value{Text: ticked[gpuTemp].Text, Validity: machine.Unpowered}},
 				machine.Change{Key: gpuMargin, Value: machine.Value{Text: ticked[gpuMargin].Text,
 					Validity: machine.Unpowered}})
@@ -481,13 +470,13 @@ func TestSignalGraph(t *testing.T) {
 				c    machine.Command
 				want machine.Outcome
 			}{
-				{cmd(bmc, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent}), machine.Unreachable},
+				{cmd(bmc, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent}), machine.Unreachable},
 				{cmd(machine.Source{Kind: machine.Computer, ID: "host"},
-					machine.Fault{Target: "gpu1", Name: machine.FaultAbsent}), machine.Unreachable},
-				{cmd(operator, machine.Fault{Target: "gpu9", Name: machine.FaultAbsent}), machine.Invalid},
-				{cmd(operator, machine.Fault{Target: "host", Name: machine.FaultAbsent}), machine.Invalid},
+					machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent}), machine.Unreachable},
+				{cmd(operator, machine.Fault{Target: "gpu9", Name: statekey.FaultAbsent}), machine.Invalid},
+				{cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultAbsent}), machine.Invalid},
 				{cmd(operator, machine.Fault{Target: "gpu1", Name: "molten"}), machine.Invalid},
-				{cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent, Arg: "x"}), machine.Invalid},
+				{cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent, Arg: "x"}), machine.Invalid},
 			} {
 				mustDo(t, m, c.c, c.want)
 			}
@@ -502,9 +491,9 @@ func TestSignalGraph(t *testing.T) {
 				"/redfish/v1/Systems/H/Processors/G/EnvironmentMetrics#/TemperatureCelsius/Reading"},
 			psuOut.String(): {"/redfish/v1/Chassis/1/Sensors/V#/Reading", "/redfish/v1/Chassis/1/Power#/Voltages/0/ReadingVolts"},
 		}
-		bound := map[string]machine.Key{}
+		bound := map[string]statekey.Key{}
 		for q, ats := range places {
-			key, err := machine.ParseKey(q)
+			key, err := statekey.Parse(q)
 			if err != nil {
 				t.Fatal(err)
 			}

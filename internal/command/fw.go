@@ -217,10 +217,10 @@ func runProbe(ctx context.Context, env config.Env, set map[string]string) (err e
 		}
 		return probeFailed(err)
 	}
-	stdout := &written{w: env.Stdout}
+	stdout := cli.NewOutput(env.Stdout)
 	if r.Leave(stdout, o) != nil {
-		return stdout.or(&exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; " +
+		return stdout.Or(&exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; " +
 			"the report is printed")})
 	}
-	return stdout.or(probeExit(r))
+	return stdout.Or(probeExit(r))
 }

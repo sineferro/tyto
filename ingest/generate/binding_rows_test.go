@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
@@ -69,29 +71,29 @@ func TestStateRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]wantQ{
-		sys + "#/PowerState": {generate.Enum, "On", []string{place(sys, "/PowerState", 0, generate.StateRule)}},
-		sys + "#/Status/State": {generate.Enum, "Enabled",
-			[]string{place(sys, "/Status/State", 0, generate.StateRule)}},
-		sys + "#/SerialNumber": {generate.Enum, "SYS-1",
-			[]string{place(sys, "/SerialNumber", 0, generate.IdentityRule)}},
-		proc1 + "#/Status/State": {generate.Enum, "Enabled", []string{
-			place(proc1, "/Status/State", 0, generate.StateRule), place(procs, "/Members/0", 0, generate.MemberRule),
+		sys + "#/PowerState": {quantity.Enum, "On", []string{place(sys, "/PowerState", 0, quantity.StateRule)}},
+		sys + "#/Status/State": {quantity.Enum, "Enabled",
+			[]string{place(sys, "/Status/State", 0, quantity.StateRule)}},
+		sys + "#/SerialNumber": {quantity.Enum, "SYS-1",
+			[]string{place(sys, "/SerialNumber", 0, quantity.IdentityRule)}},
+		proc1 + "#/Status/State": {quantity.Enum, "Enabled", []string{
+			place(proc1, "/Status/State", 0, quantity.StateRule), place(procs, "/Members/0", 0, quantity.MemberRule),
 			place(timed, "/MetricValues/1/MetricValue", reportAt, byProperty, "not a time")}},
-		proc1 + "#/LinkStatus": {generate.Enum, "LinkUp",
-			[]string{place(proc1, "/LinkStatus", 0, generate.StateRule)}},
-		proc2 + "#/Status/State": {generate.Enum, "Absent", []string{
-			place(proc2, "/Status/State", 0, generate.StateRule), place(procs, "/Members/1", 0, generate.MemberRule)}},
-		gpuChass + "#/SerialNumber": {generate.Enum, "GPU-1", []string{
-			place(gpuChass, "/SerialNumber", 0, generate.IdentityRule),
-			place(proc1, "/SerialNumber", 0, generate.IdentityRule),
+		proc1 + "#/LinkStatus": {quantity.Enum, "LinkUp",
+			[]string{place(proc1, "/LinkStatus", 0, quantity.StateRule)}},
+		proc2 + "#/Status/State": {quantity.Enum, "Absent", []string{
+			place(proc2, "/Status/State", 0, quantity.StateRule), place(procs, "/Members/1", 0, quantity.MemberRule)}},
+		gpuChass + "#/SerialNumber": {quantity.Enum, "GPU-1", []string{
+			place(gpuChass, "/SerialNumber", 0, quantity.IdentityRule),
+			place(proc1, "/SerialNumber", 0, quantity.IdentityRule),
 			place(timed, "/MetricValues/0/MetricValue", reportAt, byProperty, stampA)}},
-		legacy + "#/PowerSupplies/0/SerialNumber": {generate.Enum, "PSU-7777", []string{
-			place(legacy, "/PowerSupplies/0/SerialNumber", 0, generate.IdentityRule),
-			place(psus+"/7", "/SerialNumber", 0, generate.IdentityRule)}},
-		def + "#/Wildcards/0/Values/0": {generate.Enum, "ACC_1",
-			[]string{place(def, "/Wildcards/0/Values/0", 0, generate.WildcardRule)}},
-		def + "#/Wildcards/0/Values/1": {generate.Enum, "ACC_2",
-			[]string{place(def, "/Wildcards/0/Values/1", 0, generate.WildcardRule)}},
+		legacy + "#/PowerSupplies/0/SerialNumber": {quantity.Enum, "PSU-7777", []string{
+			place(legacy, "/PowerSupplies/0/SerialNumber", 0, quantity.IdentityRule),
+			place(psus+"/7", "/SerialNumber", 0, quantity.IdentityRule)}},
+		def + "#/Wildcards/0/Values/0": {quantity.Enum, "ACC_1",
+			[]string{place(def, "/Wildcards/0/Values/0", 0, quantity.WildcardRule)}},
+		def + "#/Wildcards/0/Values/1": {quantity.Enum, "ACC_2",
+			[]string{place(def, "/Wildcards/0/Values/1", 0, quantity.WildcardRule)}},
 	}
 	got := tableOf(b.Table)
 	if !reflect.DeepEqual(got, want) {
@@ -109,7 +111,7 @@ func TestStateRows(t *testing.T) {
 		}
 	}
 	for id, w := range want {
-		if v, ok := b.State[machine.Quantity(id)]; !ok || v != w.value {
+		if v, ok := b.State[statekey.Quantity(id)]; !ok || v != w.value {
 			t.Errorf("state of %s %q (%v), want %q", id, v, ok, w.value)
 		}
 	}
@@ -140,7 +142,7 @@ func TestStatedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantState := map[machine.Key]string{"host.power": "on", "host.setting.QuietBoot": "true",
+	wantState := map[statekey.Key]string{"host.power": "on", "host.setting.QuietBoot": "true",
 		"host.setting.BootMode": "UEFI", "host.setting.Timeout": "5"}
 	for k, v := range wantState {
 		if b.State[k] != v {
@@ -176,8 +178,8 @@ func TestStatedKeys(t *testing.T) {
 	t.Run("a source that names no key is refused", func(t *testing.T) {
 		for _, src := range []string{"c:", "power", "host.Power", ".power", "host.", "c:gpu{n}x{m}", "q:"} {
 			_, err := generate.Generate(resources(stateCapture, nil), []platform.StatedRow{stated(sys+"#/PowerState", src)}, nums)
-			if !errors.Is(err, generate.ErrRow) {
-				t.Errorf("source %q: %v, want %v", src, err, generate.ErrRow)
+			if !errors.Is(err, quantity.ErrRow) {
+				t.Errorf("source %q: %v, want %v", src, err, quantity.ErrRow)
 			}
 		}
 	})
@@ -291,13 +293,13 @@ func TestBind(t *testing.T) {
 	relayCtl := p.Relays["relay"]
 	relayCtl.Bodies.UnreadNull = profile.Value[bool]{V: false}
 	p.Bodies.UnreadNull, p.Relays = profile.Value[bool]{V: true}, map[string]profile.Relay{"relay": relayCtl}
-	var rs []generate.Resource
+	var rs []quantity.Resource
 	for path, body := range capture {
 		c := "bmc"
 		if strings.Contains(path, "RELAY_") {
 			c = "relay"
 		}
-		rs = append(rs, generate.Resource{Path: path, Body: []byte(body), Controller: c})
+		rs = append(rs, quantity.Resource{Path: path, Body: []byte(body), Controller: c})
 	}
 	b, err := generate.Generate(rs, nil, nums)
 	if err != nil {
@@ -363,8 +365,8 @@ func TestSharedKey(t *testing.T) {
 	t.Run("unmarked, one name over two quantities is refused", func(t *testing.T) {
 		_, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(sys+"#/PowerState", "host.power"),
 			stated(chassis+"#/PowerState", "host.power")}, nums)
-		if !errors.Is(err, generate.ErrQuantity) {
-			t.Errorf("%v, want %v", err, generate.ErrQuantity)
+		if !errors.Is(err, quantity.ErrQuantity) {
+			t.Errorf("%v, want %v", err, quantity.ErrQuantity)
 		}
 	})
 	t.Run("marked, a name over places that read apart is refused", func(t *testing.T) {
@@ -372,16 +374,16 @@ func TestSharedKey(t *testing.T) {
 		bodies[chassis] = `{"@odata.type":"#Chassis.v1_28_0.Chassis","PowerState":"Off"}`
 		_, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(sys+"#/PowerState", "host.power"),
 			shared}, nums)
-		if !errors.Is(err, generate.ErrQuantity) {
-			t.Errorf("%v, want %v", err, generate.ErrQuantity)
+		if !errors.Is(err, quantity.ErrQuantity) {
+			t.Errorf("%v, want %v", err, quantity.ErrQuantity)
 		}
 	})
 	t.Run("stated text that names one key twice with two values is refused", func(t *testing.T) {
 		bodies := maps.Clone(stateCapture)
 		bodies[bios] = `{"Attributes":{"A":"x"},"Pending":{"A":"y"}}`
 		_, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(bios+"#/{k}/A", "host.setting.A")}, nums)
-		if !errors.Is(err, generate.ErrQuantity) {
-			t.Errorf("%v, want %v", err, generate.ErrQuantity)
+		if !errors.Is(err, quantity.ErrQuantity) {
+			t.Errorf("%v, want %v", err, quantity.ErrQuantity)
 		}
 	})
 }
@@ -438,7 +440,7 @@ func TestLinksWithClosingSlash(t *testing.T) {
 		got := generated(t, slashed)
 		table := tableOf(got.Table)
 		for id, place := range map[string]string{
-			proc1 + "/#/Status/State": place(procs, "/Members/0", 0, generate.MemberRule),
+			proc1 + "/#/Status/State": place(procs, "/Members/0", 0, quantity.MemberRule),
 			proc1 + "/#/Oem/Width":    place(timed, "/MetricValues/1/MetricValue", reportAt, byProperty, stampA),
 			gpuTemp + "/#/Reading":    place(timed, "/MetricValues/0/MetricValue", reportAt, byProperty, stampA),
 		} {
@@ -446,7 +448,7 @@ func TestLinksWithClosingSlash(t *testing.T) {
 				t.Errorf("%s is shown at %q, want %q among them", id, table[id].places, place)
 			}
 		}
-		source := place(listed, "/TemperatureReadingsCelsius/0/Reading", profile.Listed, generate.SourceRule)
+		source := place(listed, "/TemperatureReadingsCelsius/0/Reading", profile.Listed, quantity.SourceRule)
 		if id := gpuTemp + "/#/Reading"; !slices.Contains(table[id].places, source) {
 			t.Errorf("%s is shown at %q, want its listed reading %q", id, table[id].places, source)
 		}

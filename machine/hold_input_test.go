@@ -11,13 +11,14 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
 var (
-	gpuLoad      = machine.Quantity("gpu1.load")
-	gpuTotal     = machine.Quantity("gpu1.total")
-	gpuLoadInput = machine.Input("gpu1.load")
+	gpuLoad      = statekey.Quantity("gpu1.load")
+	gpuTotal     = statekey.Quantity("gpu1.total")
+	gpuLoadInput = statekey.Input("gpu1.load")
 )
 
 // inputHardware is the signal rig with an input on the GPU, of one decimal, and a signal that reads it.
@@ -33,7 +34,7 @@ func inputRig(t testing.TB) (*machine.Core, *clock.Driven) { return inputRigAt(t
 func inputRigAt(t testing.TB, at time.Time) (*machine.Core, *clock.Driven) {
 	t.Helper()
 	s := sigOn()
-	s[machine.Serial("gpu1")] = valid("SN-1")
+	s[statekey.Serial("gpu1")] = valid("SN-1")
 	clk := clock.NewDriven(at)
 	return build(t, rigOpts{hw: inputHardware(), state: s, clk: clk}), clk
 }
@@ -48,7 +49,7 @@ func TestSetInput(t *testing.T) {
 		func(t *testing.T) {
 			m, clk := inputRig(t)
 			clk.Advance(time.Second)
-			wantTexts(t, m, "with nothing given", map[machine.Key]string{gpuLoad: "250.0", gpuTotal: "300.0"})
+			wantTexts(t, m, "with nothing given", map[statekey.Key]string{gpuLoad: "250.0", gpuTotal: "300.0"})
 			if v, ok := m.View().Value(gpuLoadInput); ok {
 				t.Errorf("an input given nothing holds %+v", v)
 			}
@@ -57,11 +58,11 @@ func TestSetInput(t *testing.T) {
 			wantBatches(t, since(t, m, seq), batch(gives("310.5"), clk.Now(), set(gpuLoadInput, "310.5")))
 			for range 3 {
 				clk.Advance(time.Second)
-				wantTexts(t, m, "at a tick", map[machine.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
+				wantTexts(t, m, "at a tick", map[statekey.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
 			}
 			mustDo(t, m, gives("250"), machine.Applied)
 			clk.Advance(time.Second)
-			wantTexts(t, m, "given its constant", map[machine.Key]string{gpuLoad: "250.0", gpuTotal: "300.0",
+			wantTexts(t, m, "given its constant", map[statekey.Key]string{gpuLoad: "250.0", gpuTotal: "300.0",
 				gpuLoadInput: "250"})
 		})
 	t.Run("a value is written in the finer of its decimals and the constant's, and a reader keeps its own",
@@ -70,7 +71,7 @@ func TestSetInput(t *testing.T) {
 			for text, want := range map[string][2]string{"310.26": {"310.26", "360.3"}, "-7": {"-7.0", "43.0"}} {
 				mustDo(t, m, gives(text), machine.Applied)
 				clk.Advance(time.Second)
-				wantTexts(t, m, "given "+text, map[machine.Key]string{gpuLoad: want[0], gpuTotal: want[1]})
+				wantTexts(t, m, "given "+text, map[statekey.Key]string{gpuLoad: want[0], gpuTotal: want[1]})
 			}
 		})
 	t.Run("the value it has already changes nothing", func(t *testing.T) {
@@ -84,10 +85,10 @@ func TestSetInput(t *testing.T) {
 		m, clk := inputRig(t)
 		applied(t, m, gives("310.5"), loadIs(machine.SetSignal{Quantity: "gpu1.load", Text: "99"}), gives("320.5"))
 		clk.Advance(time.Second)
-		wantTexts(t, m, "held", map[machine.Key]string{gpuLoad: "99", gpuTotal: "149.0"})
+		wantTexts(t, m, "held", map[statekey.Key]string{gpuLoad: "99", gpuTotal: "149.0"})
 		mustDo(t, m, loadIs(machine.SetSignal{Quantity: "gpu1.load"}), machine.Applied)
 		clk.Advance(time.Second)
-		wantTexts(t, m, "released", map[machine.Key]string{gpuLoad: "320.5", gpuTotal: "370.5"})
+		wantTexts(t, m, "released", map[statekey.Key]string{gpuLoad: "320.5", gpuTotal: "370.5"})
 	})
 	t.Run("a freeze keeps the reading of the value it last had", func(t *testing.T) {
 		m, clk := inputRig(t)
@@ -101,7 +102,7 @@ func TestSetInput(t *testing.T) {
 		m, clk := inputRig(t)
 		applied(t, m, gives("310.5"), loadIs(machine.Offset{Quantity: "gpu1.load", By: "-0.25"}))
 		clk.Advance(time.Second)
-		wantTexts(t, m, "offset", map[machine.Key]string{gpuLoad: "310.25", gpuTotal: "360.3"})
+		wantTexts(t, m, "offset", map[statekey.Key]string{gpuLoad: "310.25", gpuTotal: "360.3"})
 	})
 	t.Run("it outlasts what its part goes through, and reads again once the part can be read", func(t *testing.T) {
 		for what, c := range map[string]struct {
@@ -126,7 +127,7 @@ func TestSetInput(t *testing.T) {
 			}
 			applied(t, m, c.back...)
 			clk.Advance(time.Second)
-			wantTexts(t, m, "after "+what, map[machine.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
+			wantTexts(t, m, "after "+what, map[statekey.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
 		}
 	})
 	t.Run("a signal that a value drives past the range a number is written in is not sampled", func(t *testing.T) {
@@ -200,7 +201,7 @@ func TestInputSnapshot(t *testing.T) {
 			"an offset would drive past the range": func(s map[string]any) {
 				offset := maps.Clone(s[gpuLoadInput.String()].(map[string]any))
 				offset["text"] = "999999700"
-				s[machine.Biased("gpu1.load").String()] = offset
+				s[statekey.Biased("gpu1.load").String()] = offset
 			},
 		} {
 			bad := mutate(t, blob, func(v map[string]any) { edit(stateOf(v)) })
@@ -223,7 +224,7 @@ func TestInputStart(t *testing.T) {
 	clk := clock.NewDriven(epoch)
 	m := build(t, rigOpts{hw: inputHardware(), state: s, clk: clk})
 	clk.Advance(time.Second)
-	wantTexts(t, m, "a tick after a start given 310.5", map[machine.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
+	wantTexts(t, m, "a tick after a start given 310.5", map[statekey.Key]string{gpuLoad: "310.5", gpuTotal: "360.5"})
 }
 
 func TestInputDefinition(t *testing.T) {

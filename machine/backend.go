@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -70,9 +71,9 @@ func (a *attachment) forget() { a.restartBy, a.leaving, a.handover = time.Time{}
 // asked nothing, whatever state it is in, and nor is one that has not begun, where the backend has no firmware to ask.
 func (m *Core) press(tx *txn, at time.Time, a Power) {
 	c := a.Computer
-	resp, delay := respond(m.hosts[c], tx.text(Region(c, OSResponse)))
+	resp, delay := respond(m.hosts[c], tx.text(statekey.Region(c, statekey.OSResponse)))
 	noOS := m.firmware(c) == nil && m.booting(tx, c)
-	if tx.text(Region(c, PowerRegion)) != PowerOn || resp == OSIgnores || tx.requested(c) || noOS {
+	if tx.text(statekey.Region(c, statekey.PowerRegion)) != statekey.PowerOn || resp == OSIgnores || tx.requested(c) || noOS {
 		return
 	}
 	if a.Op != Restart {
@@ -137,7 +138,7 @@ func (m *Core) Attach(computer string, b Backend) error {
 		}
 		_, bare := b.(backend.Software)
 		m.computers[computer].att = &attachment{queue: &orderQueue{b: b}, bare: bare}
-		m.computers[computer].ordered = m.head.text(Region(computer, BootEntries)) != ""
+		m.computers[computer].ordered = m.head.text(statekey.Region(computer, statekey.BootEntries)) != ""
 		m.align()
 		err = nil
 	}) {
@@ -198,8 +199,8 @@ func (m *Core) TakeBackends(from *Core) {
 
 // hostPowered says whether a computer's power region says its host runs: it is on, or going off.
 func (m *Core) hostPowered(computer string) bool {
-	power := m.head.text(Region(computer, PowerRegion))
-	return power == PowerOn || power == PoweringOff
+	power := m.head.text(statekey.Region(computer, statekey.PowerRegion))
+	return power == statekey.PowerOn || power == statekey.PoweringOff
 }
 
 // align gives each backend a start where its computer is powered and no start runs, and a kill where it is not and one does.
@@ -212,11 +213,13 @@ func (m *Core) align() {
 			a.running = true
 			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Start, Start: a.last,
 				Boot: m.carry(c, a), Attached: m.tell(c, a)}})
-			if h := m.hosts[c]; a.bare && (len(h.Post) == 0 || m.head.text(Region(c, BootProgress)) == h.Complete) {
+			if h := m.hosts[c]; a.bare && (len(h.Post) == 0 ||
+				m.head.text(statekey.Region(c, statekey.BootProgress)) == h.Complete) {
 				o := backend.Order{Op: backend.Handover, Start: a.last}
 				m.given = append(m.given, hostOrder{computer: c, Order: o})
 			}
-			if hung := m.head.text(Faulted(c, FaultPostHang)); hung != "" && hung == m.head.text(Region(c, BootProgress)) {
+			if hung := m.head.text(statekey.Faulted(c, statekey.FaultPostHang)); hung != "" &&
+				hung == m.head.text(statekey.Region(c, statekey.BootProgress)) {
 				o := backend.Order{Op: backend.Pause, Start: a.last}
 				m.given = append(m.given, hostOrder{computer: c, Order: o})
 			}
@@ -235,15 +238,15 @@ func (m *Core) align() {
 func (m *Core) attachedOf(computer string) backend.Attached {
 	images, ports := map[string]string{}, []string{}
 	for k, v := range m.head.all() {
-		p := k.parts()
-		if p.owner != computer {
+		p := k.Parts()
+		if p.Owner != computer {
 			continue
 		}
-		switch p.class {
-		case MediaKey:
-			images[p.name] = v.Text
-		case CableKey, LinkDownKey: // a port that PortUp has as not up
-			ports = append(ports, p.name)
+		switch p.Class {
+		case statekey.MediaKey:
+			images[p.Name] = v.Text
+		case statekey.CableKey, statekey.LinkDownKey: // a port that PortUp has as not up
+			ports = append(ports, p.Name)
 		}
 	}
 	slices.Sort(ports)
@@ -284,16 +287,18 @@ func (m *Core) reconcile(c string, a *attachment) {
 // bootOf is what a boot of a computer is given, as the machine holds it now, and the request it is given as the region has it.
 // A boot order written since the last boot counts as one more, whatever its text: the guest may have left it unheard.
 func (m *Core) bootOf(c string, a *attachment) (b backend.Boot, request string, ignored bool) {
-	armed := func(name string) bool { _, ok := m.head.Value(Faulted(c, name)); return ok }
-	b = backend.Boot{Entries: m.head.text(Region(c, BootEntries)), Written: a.written, Nothing: armed(FaultNoBoot)}
+	armed := func(name string) bool { _, ok := m.head.Value(statekey.Faulted(c, name)); return ok }
+	b = backend.Boot{Entries: m.head.text(statekey.Region(c, statekey.BootEntries)), Written: a.written,
+		Nothing: armed(statekey.FaultNoBoot)}
 	if m.computers[c].ordered {
 		b.Written++
 	}
-	enabled := m.head.text(Region(c, BootEnabled))
-	if target := m.head.text(Region(c, BootTarget)); target != "" && (enabled == Once || enabled == Continuous) {
-		next := m.head.text(Region(c, BootNext))
+	enabled := m.head.text(statekey.Region(c, statekey.BootEnabled))
+	if target := m.head.text(statekey.Region(c, statekey.BootTarget)); target != "" && (enabled == statekey.Once ||
+		enabled == statekey.Continuous) {
+		next := m.head.text(statekey.Region(c, statekey.BootNext))
 		request = requestText(target, next, enabled)
-		ignored = armed(FaultIgnoreOverride)
+		ignored = armed(statekey.FaultIgnoreOverride)
 		if !ignored {
 			b.Target, b.Next = target, next
 		}

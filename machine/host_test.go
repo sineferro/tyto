@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -29,14 +30,14 @@ var (
 	post = []machine.Step{{State: cpuInit, For: 2 * time.Second}, {State: memInit, For: 3 * time.Second},
 		{State: complete}}
 
-	bootTarget  = machine.Region("host", machine.BootTarget)
-	bootMode    = machine.Region("host", machine.BootMode)
-	bootNext    = machine.Region("host", machine.BootNext)
-	bootEnabled = machine.Region("host", machine.BootEnabled)
-	bootKeys    = []machine.Key{bootTarget, bootMode, bootNext, bootEnabled}
+	bootTarget  = statekey.Region("host", statekey.BootTarget)
+	bootMode    = statekey.Region("host", statekey.BootMode)
+	bootNext    = statekey.Region("host", statekey.BootNext)
+	bootEnabled = statekey.Region("host", statekey.BootEnabled)
+	bootKeys    = []statekey.Key{bootTarget, bootMode, bootNext, bootEnabled}
 
-	quietStaged  = machine.Staged("host", "QuietBoot")
-	quietApplied = machine.Setting("host", "QuietBoot")
+	quietStaged  = statekey.Staged("host", "QuietBoot")
+	quietApplied = statekey.Setting("host", "QuietBoot")
 
 	guest       = machine.Source{Kind: machine.Computer, ID: "host"}
 	shutdown    = cmd(bmc, machine.Power{Computer: "host", Op: machine.Shutdown})
@@ -85,12 +86,12 @@ func TestPost(t *testing.T) {
 			step        time.Duration
 			power, boot string
 		}{
-			{0, machine.PoweringOn, machine.BootNone},
-			{5*time.Second - time.Nanosecond, machine.PoweringOn, machine.BootNone},
-			{time.Nanosecond, machine.PowerOn, cpuInit},
+			{0, statekey.PoweringOn, statekey.BootNone},
+			{5*time.Second - time.Nanosecond, statekey.PoweringOn, statekey.BootNone},
+			{time.Nanosecond, statekey.PowerOn, cpuInit},
 		} {
 			clk.Advance(s.step)
-			want := map[machine.Key]machine.Value{hostPower: valid(s.power), hostBoot: valid(s.boot)}
+			want := map[statekey.Key]machine.Value{hostPower: valid(s.power), hostBoot: valid(s.boot)}
 			if got := read(m.View(), hostPower, hostBoot); !maps.Equal(got, want) {
 				t.Errorf("at %v %+v, want %+v", clk.Now().Sub(epoch), got, want)
 			}
@@ -100,12 +101,12 @@ func TestPost(t *testing.T) {
 			mustDo(t, m, hostOn, machine.Applied)
 			for _, b := range allBatches(t, m) {
 				for _, e := range b.Events {
-					if e.Key == hostPower && e.Value.Text == machine.PoweringOn {
+					if e.Key == hostPower && e.Value.Text == statekey.PoweringOn {
 						t.Errorf("batch %+v shows the power-on in progress", b.Cause)
 					}
 				}
 			}
-			wantValue(t, m, hostPower, machine.PowerOn, "at once")
+			wantValue(t, m, hostPower, statekey.PowerOn, "at once")
 		})
 	})
 	t.Run("T-MODEL-208", func(t *testing.T) {
@@ -114,14 +115,14 @@ func TestPost(t *testing.T) {
 			power, boot string
 			override    bool
 		}{
-			{0, machine.PoweringOn, machine.BootNone, true},
-			{time.Second - time.Nanosecond, machine.PoweringOn, machine.BootNone, true},
-			{time.Second, machine.PowerOn, cpuInit, true},
-			{3*time.Second - time.Nanosecond, machine.PowerOn, cpuInit, true},
-			{3 * time.Second, machine.PowerOn, memInit, true},
-			{6*time.Second - time.Nanosecond, machine.PowerOn, memInit, true},
-			{6 * time.Second, machine.PowerOn, complete, false},
-			{time.Hour, machine.PowerOn, complete, false},
+			{0, statekey.PoweringOn, statekey.BootNone, true},
+			{time.Second - time.Nanosecond, statekey.PoweringOn, statekey.BootNone, true},
+			{time.Second, statekey.PowerOn, cpuInit, true},
+			{3*time.Second - time.Nanosecond, statekey.PowerOn, cpuInit, true},
+			{3 * time.Second, statekey.PowerOn, memInit, true},
+			{6*time.Second - time.Nanosecond, statekey.PowerOn, memInit, true},
+			{6 * time.Second, statekey.PowerOn, complete, false},
+			{time.Hour, statekey.PowerOn, complete, false},
 		}
 		onFor := map[string]machine.Delays{"host": {On: time.Second}}
 		m, clk := driven(t, rigOpts{state: standby(), delays: onFor, hosts: none(machine.OSHonours)})
@@ -189,7 +190,7 @@ func TestPost(t *testing.T) {
 					}
 					clk.Advance(time.Hour)
 					nothingPublished(t, m, seq, "a POST that lost its power")
-					if got[hostBoot] != valid(machine.BootNone) || got[bootTarget] != valid("Pxe") {
+					if got[hostBoot] != valid(statekey.BootNone) || got[bootTarget] != valid("Pxe") {
 						t.Errorf("after %s %+v, want no boot progress and the override kept", name, got)
 					}
 				})
@@ -219,7 +220,7 @@ func TestPost(t *testing.T) {
 		applied(t, m, hostOn, shutdown, hostOff)
 		clk.Advance(time.Minute)
 		v := read(m.View(), hostPower, hostBoot)
-		if v[hostPower] != valid(machine.PoweringOff) || v[hostBoot] != valid(cpuInit) {
+		if v[hostPower] != valid(statekey.PoweringOff) || v[hostBoot] != valid(cpuInit) {
 			t.Errorf("powering off %+v, want POST held where the power-off found it", v)
 		}
 		o.clk = clock.NewDriven(epoch)
@@ -235,7 +236,7 @@ func TestPost(t *testing.T) {
 			clk := clock.NewDriven(epoch)
 			m := build(t, rigOpts{hw: hw, clk: clk, state: standby(), hosts: none(machine.OSHonours)})
 			applied(t, m, bootReq("Pxe", "", false), feedOff, feedOn)
-			if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(machine.PowerOn) ||
+			if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(statekey.PowerOn) ||
 				v[hostBoot] != valid(cpuInit) {
 				t.Fatalf("after AC restore %+v, want on and in POST", v)
 			}
@@ -249,7 +250,7 @@ func TestPost(t *testing.T) {
 			}
 		})
 		t.Run("a machine may not start On part way through POST with no step to take", func(t *testing.T) {
-			for _, boot := range []string{machine.BootNone, memInit, canary} {
+			for _, boot := range []string{statekey.BootNone, memInit, canary} {
 				tryNew(t, "on and at "+boot, machine.Config{SKU: "rig", Hardware: rigHardware(),
 					State: with(powered(), hostBoot, boot), Hosts: none(machine.OSHonours)}, false)
 			}
@@ -273,7 +274,7 @@ func TestPost(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby()})
 		mustDo(t, m, hostOn, machine.Applied)
 		clk.Advance(time.Hour)
-		wantValue(t, m, hostBoot, machine.BootNone, "with no host backend")
+		wantValue(t, m, hostBoot, statekey.BootNone, "with no host backend")
 	})
 }
 
@@ -283,19 +284,19 @@ func TestBootRequest(t *testing.T) {
 	t.Run("T-MODEL-023", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 		mustDo(t, m, bootReq("UefiBootNext", "Boot0003", false), machine.Applied)
-		want := map[machine.Key]machine.Value{bootTarget: valid("UefiBootNext"), bootMode: valid("UEFI"),
-			bootNext: valid("Boot0003"), bootEnabled: valid(machine.Once)}
+		want := map[statekey.Key]machine.Value{bootTarget: valid("UefiBootNext"), bootMode: valid("UEFI"),
+			bootNext: valid("Boot0003"), bootEnabled: valid(statekey.Once)}
 		if got := read(m.View(), bootKeys...); !maps.Equal(got, want) {
 			t.Errorf("the request reads %+v, want %+v", got, want)
 		}
 		booted(t, m, clk)
-		want = map[machine.Key]machine.Value{bootMode: valid("UEFI")}
+		want = map[statekey.Key]machine.Value{bootMode: valid("UEFI")}
 		if got := read(m.View(), bootKeys...); !maps.Equal(got, want) {
 			t.Errorf("after one boot %+v, want only the mode left", got)
 		}
 		mustDo(t, m, bootReq("Pxe", "", true), machine.Applied)
-		want = map[machine.Key]machine.Value{bootTarget: valid("Pxe"), bootMode: valid("UEFI"),
-			bootEnabled: valid(machine.Continuous)}
+		want = map[statekey.Key]machine.Value{bootTarget: valid("Pxe"), bootMode: valid("UEFI"),
+			bootEnabled: valid(statekey.Continuous)}
 		for n := range 2 {
 			booted(t, m, clk)
 			if got := read(m.View(), bootKeys...); !maps.Equal(got, want) {
@@ -349,10 +350,10 @@ func TestOSResponse(t *testing.T) {
 				m, clk := driven(t, rigOpts{hosts: none(c.os)})
 				mustDo(t, m, shutdown, machine.Applied)
 				clk.Advance(c.after - time.Nanosecond)
-				wantValue(t, m, hostPower, machine.PowerOn, "before the OS's time")
+				wantValue(t, m, hostPower, statekey.PowerOn, "before the OS's time")
 				seq := m.View().Seq()
 				clk.Advance(time.Nanosecond)
-				wantValue(t, m, hostPower, machine.PowerOff, "at the OS's time")
+				wantValue(t, m, hostPower, statekey.PowerOff, "at the OS's time")
 				b := since(t, m, seq)
 				if len(b) != 1 || b[0].Cause != guestOff || !b[0].At.Equal(epoch.Add(c.after)) {
 					t.Errorf("batches %+v, want one off at %v by the computer itself", b, c.after)
@@ -365,7 +366,7 @@ func TestOSResponse(t *testing.T) {
 			clk.Advance(time.Hour)
 			nothingPublished(t, m, 0, "an ignored shutdown")
 			mustDo(t, m, hostOff, machine.Applied)
-			wantValue(t, m, hostPower, machine.PowerOff, "after ForceOff")
+			wantValue(t, m, hostPower, statekey.PowerOff, "after ForceOff")
 		})
 	})
 	t.Run("an OS that delays by no time acts at once, within the request", func(t *testing.T) {
@@ -373,14 +374,14 @@ func TestOSResponse(t *testing.T) {
 			Shutdown: shutdownFor}}})
 		mustDo(t, m, shutdown, machine.Applied)
 		b := allBatches(t, m)
-		if len(b) != 1 || b[0].Cause != shutdown || !slices.Contains(changes(b[0]), set(hostPower, machine.PowerOff)) {
+		if len(b) != 1 || b[0].Cause != shutdown || !slices.Contains(changes(b[0]), set(hostPower, statekey.PowerOff)) {
 			t.Errorf("batches %+v, want the shutdown's own, turning the host off", b)
 		}
 	})
 	t.Run("a restart the OS honours is a host reset at its time, and POST runs again", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{hosts: none(machine.OSHonours), delays: map[string]machine.Delays{"host": {
 			Resets: map[machine.ResetClass]time.Duration{machine.DCCycle: time.Hour}}}})
-		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: machine.Pending,
+		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Pending,
 			Version: "2.0"}), machine.Applied)
 		mustDo(t, m, restart, machine.Applied)
 		seq := m.View().Seq()
@@ -390,7 +391,7 @@ func TestOSResponse(t *testing.T) {
 			t.Fatalf("batches %+v, want one host reset by the computer itself", b)
 		}
 		holds(t, b[0], set(bioActive, "2.0"), set(hostBoot, cpuInit))
-		wantValue(t, m, hostPower, machine.PowerOn, "a restart is a host reset")
+		wantValue(t, m, hostPower, statekey.PowerOn, "a restart is a host reset")
 		t.Run("and one it ignores is nothing", func(t *testing.T) {
 			m, clk := driven(t, rigOpts{hosts: none(machine.OSIgnores)})
 			mustDo(t, m, restart, machine.Applied)
@@ -403,7 +404,7 @@ func TestOSResponse(t *testing.T) {
 		applied(t, m, shutdown, hostOff, hostOn)
 		clk.Advance(time.Hour)
 		v := read(m.View(), hostPower, hostBoot)
-		if v[hostPower] != valid(machine.PowerOn) || v[hostBoot] != valid(complete) {
+		if v[hostPower] != valid(statekey.PowerOn) || v[hostBoot] != valid(complete) {
 			t.Errorf("host %+v, want on and booted: the old shutdown must not fire", v)
 		}
 	})
@@ -414,14 +415,14 @@ func TestOSResponse(t *testing.T) {
 		mustDo(t, m, restart, machine.Applied)
 		restoresInto(t, m, rigOpts{hosts: none(machine.OSHonours)}, "a save with the request in hand does not restore")
 		clk.Advance(shutdownFor / 2)
-		wantValue(t, m, hostPower, machine.PowerOff, "at the first request's time")
+		wantValue(t, m, hostPower, statekey.PowerOff, "at the first request's time")
 		m = build(t, rigOpts{clk: clk, hosts: none(machine.OSHonours)})
 		mustDo(t, m, restart, machine.Applied)
 		clk.Advance(shutdownFor / 2)
 		mustDo(t, m, shutdown, machine.Applied)
 		restoresInto(t, m, rigOpts{hosts: none(machine.OSHonours)}, "a save with the request in hand does not restore")
 		clk.Advance(shutdownFor / 2)
-		if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(machine.PowerOn) || v[hostBoot] != valid(cpuInit) {
+		if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(statekey.PowerOn) || v[hostBoot] != valid(cpuInit) {
 			t.Errorf("host %+v, want restarted at the first request's time, not off", v)
 		}
 	})
@@ -434,7 +435,7 @@ func TestOSResponse(t *testing.T) {
 		refusedBy(t, m, shutdown, "transition")
 		refusedBy(t, m, restart, "transition")
 		clk.Advance(time.Second + shutdownFor + time.Minute)
-		wantValue(t, m, hostPower, machine.PowerOn, "the shutdown asked while it was off must not act later")
+		wantValue(t, m, hostPower, statekey.PowerOn, "the shutdown asked while it was off must not act later")
 	})
 	t.Run("a graceful request before boot complete is applied with no effect", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
@@ -443,13 +444,13 @@ func TestOSResponse(t *testing.T) {
 		applied(t, m, shutdown, restart)
 		nothingPublished(t, m, seq, "a graceful request during POST")
 		clk.Advance(time.Hour)
-		if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(machine.PowerOn) ||
+		if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(statekey.PowerOn) ||
 			v[hostBoot] != valid(complete) {
 			t.Errorf("host %+v, want on and booted: the request during POST must not act", v)
 		}
 		mustDo(t, m, shutdown, machine.Applied)
 		clk.Advance(shutdownFor)
-		wantValue(t, m, hostPower, machine.PowerOff, "once booted the OS honours it")
+		wantValue(t, m, hostPower, statekey.PowerOff, "once booted the OS honours it")
 	})
 	t.Run("a computer with no host backend has no OS to ask", func(t *testing.T) {
 		m := build(t, rigOpts{})
@@ -466,10 +467,10 @@ func TestNMI(t *testing.T) {
 		m := build(t, rigOpts{hosts: none(machine.OSHonours)})
 		mustDo(t, m, bootReq("Pxe", "", false), machine.Applied)
 		seq := m.View().Seq()
-		before := read(m.View(), slices.Concat(mapPw(rigParts), bootKeys, []machine.Key{hostBoot})...)
+		before := read(m.View(), slices.Concat(mapPw(rigParts), bootKeys, []statekey.Key{hostBoot})...)
 		mustDo(t, m, nmi, machine.Applied)
 		nothingPublished(t, m, seq, "an NMI")
-		if after := read(m.View(), slices.Concat(mapPw(rigParts), bootKeys, []machine.Key{hostBoot})...); !maps.Equal(after,
+		if after := read(m.View(), slices.Concat(mapPw(rigParts), bootKeys, []statekey.Key{hostBoot})...); !maps.Equal(after,
 			before) {
 			t.Errorf("after an NMI %+v, want %+v", after, before)
 		}
@@ -487,12 +488,12 @@ func TestStage(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby(), delays: map[string]machine.Delays{"host": {On: time.Second}},
 			hosts: none(machine.OSHonours)})
 		applied(t, m, stageQuiet, hostOn)
-		want := map[machine.Key]machine.Value{quietStaged: valid("Disabled")}
+		want := map[statekey.Key]machine.Value{quietStaged: valid("Disabled")}
 		if got := read(m.View(), quietStaged, quietApplied); !maps.Equal(got, want) {
 			t.Errorf("powering on %+v, want %+v", got, want)
 		}
 		clk.Advance(time.Second)
-		want = map[machine.Key]machine.Value{quietApplied: valid("Disabled"), hostBoot: valid(cpuInit)}
+		want = map[statekey.Key]machine.Value{quietApplied: valid("Disabled"), hostBoot: valid(cpuInit)}
 		if got := read(m.View(), quietStaged, quietApplied, hostBoot); !maps.Equal(got, want) {
 			t.Errorf("at POST's first state %+v, want %+v", got, want)
 		}
@@ -518,9 +519,9 @@ func TestStage(t *testing.T) {
 	t.Run("a stage now applies at once, the boot mode in the mailbox, staging nothing; a snapshot restores", func(t *testing.T) {
 		m := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 		mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Now: true, Settings: map[string]string{"QuietBoot": "Disabled",
-			machine.BootMode: "Legacy"}}), machine.Applied)
-		want := map[machine.Key]machine.Value{quietApplied: valid("Disabled"), bootMode: valid("Legacy")}
-		if got := read(m.View(), quietStaged, quietApplied, bootMode, machine.Staged("host", machine.BootMode)); !maps.Equal(
+			statekey.BootMode: "Legacy"}}), machine.Applied)
+		want := map[statekey.Key]machine.Value{quietApplied: valid("Disabled"), bootMode: valid("Legacy")}
+		if got := read(m.View(), quietStaged, quietApplied, bootMode, statekey.Staged("host", statekey.BootMode)); !maps.Equal(
 			got, want) {
 			t.Errorf("staged now %+v, want %+v", got, want)
 		}
@@ -536,7 +537,7 @@ func TestStage(t *testing.T) {
 			hosts: none(machine.OSHonours)})
 		applied(t, m, stageQuiet, hostOn, feedOff, feedOn)
 		clk.Advance(time.Hour)
-		want := map[machine.Key]machine.Value{quietStaged: valid("Disabled")}
+		want := map[statekey.Key]machine.Value{quietStaged: valid("Disabled")}
 		if got := read(m.View(), quietStaged, quietApplied); !maps.Equal(got, want) {
 			t.Errorf("%+v, want %+v", got, want)
 		}
@@ -555,7 +556,7 @@ func TestStage(t *testing.T) {
 	})
 	t.Run("a computer holds no more settings than the limit, staged and applied together", func(t *testing.T) {
 		defer machine.SetSettings(3)()
-		m, clk := driven(t, rigOpts{state: with(standby(), machine.Setting("host", "a"), "1"),
+		m, clk := driven(t, rigOpts{state: with(standby(), statekey.Setting("host", "a"), "1"),
 			hosts: none(machine.OSHonours)})
 		mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{"b": "2", "c": "3"}}),
 			machine.Applied)
@@ -575,7 +576,7 @@ func TestStage(t *testing.T) {
 func TestSettingBytes(t *testing.T) {
 	t.Run("a stage that would pass the byte budget is invalid; a replaced value counts once", func(t *testing.T) {
 		defer machine.SetSettingBytes(10)()
-		m := build(t, rigOpts{state: with(standby(), machine.Setting("host", "a"), "1"), hosts: none(machine.OSHonours)})
+		m := build(t, rigOpts{state: with(standby(), statekey.Setting("host", "a"), "1"), hosts: none(machine.OSHonours)})
 		stage := func(name, v string, want machine.Outcome) {
 			t.Helper()
 			mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{name: v}}), want)
@@ -587,7 +588,7 @@ func TestSettingBytes(t *testing.T) {
 		restoresInto(t, m, rigOpts{state: standby(), hosts: none(machine.OSHonours)},
 			"a computer at its byte budget does not restore")
 		over := mutate(t, saved(t, m), func(v map[string]any) {
-			entry(v, machine.Staged("host", "b"))["text"] = "12345678"
+			entry(v, statekey.Staged("host", "b"))["text"] = "12345678"
 		})
 		if err := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)}).Restore(
 			bytes.NewReader(over)); !errors.Is(err, machine.ErrSnapshot) {
@@ -596,7 +597,7 @@ func TestSettingBytes(t *testing.T) {
 	})
 	t.Run("a setting named as a mailbox item saves and restores", func(t *testing.T) {
 		m := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
-		mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{machine.BootEnabled: "x"}}),
+		mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{statekey.BootEnabled: "x"}}),
 			machine.Applied)
 		restoresInto(t, m, rigOpts{state: standby(), hosts: none(machine.OSHonours)}, "it does not restore")
 	})
@@ -604,7 +605,7 @@ func TestSettingBytes(t *testing.T) {
 
 // Moot requests realise nothing and leave staged settings staged; the real reset does both.
 func TestMootRequests(t *testing.T) {
-	stageBios := cmd(operator, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: machine.Pending, Version: "2.0"})
+	stageBios := cmd(operator, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"})
 	t.Run("T-MODEL-226", func(t *testing.T) {
 		t.Run("host on: On is moot, ForceRestart realises", func(t *testing.T) {
 			m := build(t, rigOpts{hosts: none(machine.OSHonours)})
@@ -612,7 +613,7 @@ func TestMootRequests(t *testing.T) {
 			seq := m.View().Seq()
 			mustDo(t, m, hostOn, machine.Applied)
 			nothingPublished(t, m, seq, "a moot On")
-			want := map[machine.Key]machine.Value{bioActive: valid("1.0"), bioStaged: valid("2.0"),
+			want := map[statekey.Key]machine.Value{bioActive: valid("1.0"), bioStaged: valid("2.0"),
 				quietStaged: valid("Disabled")}
 			if got := read(m.View(), bioActive, bioStaged, quietStaged, quietApplied); !maps.Equal(got, want) {
 				t.Errorf("after a moot On %+v, want %+v", got, want)
@@ -627,7 +628,7 @@ func TestMootRequests(t *testing.T) {
 			seq := m.View().Seq()
 			mustDo(t, m, hostOff, machine.Applied)
 			nothingPublished(t, m, seq, "a moot ForceOff")
-			want := map[machine.Key]machine.Value{bioActive: valid("1.0"), bioStaged: valid("2.0"),
+			want := map[statekey.Key]machine.Value{bioActive: valid("1.0"), bioStaged: valid("2.0"),
 				quietStaged: valid("Disabled")}
 			if got := read(m.View(), bioActive, bioStaged, quietStaged, quietApplied); !maps.Equal(got, want) {
 				t.Errorf("after a moot ForceOff %+v, want %+v", got, want)
@@ -656,8 +657,8 @@ func TestHostConfig(t *testing.T) {
 			Delay: -1}}, false},
 		{"a state with no name", map[string]machine.Host{"host": {Post: []machine.Step{{State: ""}},
 			OS: machine.OSIgnores}}, false},
-		{"a state named as no progress", map[string]machine.Host{"host": {Post: []machine.Step{{State: machine.BootNone}},
-			Complete: machine.BootNone, OS: machine.OSIgnores}}, false},
+		{"a state named as no progress", map[string]machine.Host{"host": {Post: []machine.Step{{State: statekey.BootNone}},
+			Complete: statekey.BootNone, OS: machine.OSIgnores}}, false},
 		{"a state twice", map[string]machine.Host{"host": {Post: []machine.Step{{State: complete, For: 1},
 			{State: complete}}, Complete: complete, OS: machine.OSIgnores}}, false},
 		{"a state held a negative time", map[string]machine.Host{"host": {Post: []machine.Step{{State: cpuInit,
@@ -672,7 +673,7 @@ func TestHostConfig(t *testing.T) {
 		{"a no-boot state", map[string]machine.Host{"host": {Post: post, Complete: complete, NoBoot: noBoot,
 			OS: machine.OSIgnores}}, true},
 		{"a no-boot state named as no progress", map[string]machine.Host{"host": {Post: post, Complete: complete,
-			NoBoot: machine.BootNone, OS: machine.OSIgnores}}, false},
+			NoBoot: statekey.BootNone, OS: machine.OSIgnores}}, false},
 		{"a no-boot state of the POST", map[string]machine.Host{"host": {Post: post, Complete: complete, NoBoot: memInit,
 			OS: machine.OSIgnores}}, false},
 		{"a no-boot state with no POST", map[string]machine.Host{"host": {NoBoot: noBoot, OS: machine.OSIgnores}}, false},
@@ -736,9 +737,9 @@ func TestHostSnapshot(t *testing.T) {
 		m := build(t, rigOpts{clk: clk, state: standby(), hosts: none(machine.OSHonours)})
 		mustRestore(t, m, asked(t))
 		clk.Advance(shutdownFor - 3*time.Second - time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PowerOn, "before the OS's time")
+		wantValue(t, m, hostPower, statekey.PowerOn, "before the OS's time")
 		clk.Advance(time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PowerOff, "at the OS's time")
+		wantValue(t, m, hostPower, statekey.PowerOff, "at the OS's time")
 	})
 	t.Run("the walk carries over", func(t *testing.T) {
 		blob := midPost(t)
@@ -747,7 +748,8 @@ func TestHostSnapshot(t *testing.T) {
 		o.clk = clk
 		m := build(t, o)
 		mustRestore(t, m, blob)
-		want := map[machine.Key]machine.Value{hostBoot: valid(memInit), bootTarget: valid("Pxe"), quietApplied: valid("Disabled")}
+		want := map[statekey.Key]machine.Value{hostBoot: valid(memInit), bootTarget: valid("Pxe"),
+			quietApplied: valid("Disabled")}
 		if got := read(m.View(), hostBoot, bootTarget, quietApplied); !maps.Equal(got, want) {
 			t.Errorf("restored %+v, want %+v", got, want)
 		}
@@ -786,8 +788,8 @@ func TestHostSnapshot(t *testing.T) {
 			"boot progress at the last state":       withText(t, blob, hostBoot, complete),
 			"boot progress at no state of the POST": withText(t, blob, hostBoot, canary),
 			"a POST step of a computer that is off": mutate(t, blob, func(v map[string]any) {
-				entry(v, hostPower)["text"] = machine.PowerOff
-				entry(v, nodePower)["text"] = machine.Standby
+				entry(v, hostPower)["text"] = statekey.PowerOff
+				entry(v, nodePower)["text"] = statekey.Standby
 			}),
 			"a POST step of a part": event("boot-progress", func(d map[string]any) { d["target"] = "gpu1" }),
 			"an unknown event":      event("boot-progress", func(d map[string]any) { d["event"] = canary }),
@@ -811,7 +813,7 @@ func TestHostSnapshot(t *testing.T) {
 				}
 			}),
 			"a setting of no computer": mutate(t, blob, func(v map[string]any) {
-				stateOf(v)[machine.Setting("gpu1", "a").String()] = map[string]any{"text": "1", "validity": "valid"}
+				stateOf(v)[statekey.Setting("gpu1", "a").String()] = map[string]any{"text": "1", "validity": "valid"}
 			}),
 			"a POST step while the computer resets": mutate(t, blob, func(v map[string]any) {
 				v["scheduled"] = append(v["scheduled"].([]any), map[string]any{"target": "host",
@@ -821,7 +823,7 @@ func TestHostSnapshot(t *testing.T) {
 				stateOf(v)["f:host.staged.QuietBoot"] = map[string]any{"text": "1", "validity": "valid"}
 			}),
 			"a setting with no name": mutate(t, blob, func(v map[string]any) {
-				stateOf(v)[machine.Staged("host", "").String()] = map[string]any{"text": "1", "validity": "valid"}
+				stateOf(v)[statekey.Staged("host", "").String()] = map[string]any{"text": "1", "validity": "valid"}
 			}),
 			"a setting not valid": mutate(t, blob, func(v map[string]any) {
 				entry(v, quietApplied)["validity"] = string(machine.Unpowered)
@@ -852,7 +854,7 @@ func TestHostSnapshot(t *testing.T) {
 	t.Run("more settings than a computer holds are refused", func(t *testing.T) {
 		blob := mutate(t, midPost(t), func(v map[string]any) {
 			for i := range 4 {
-				stateOf(v)[machine.Staged("host", fmt.Sprint(i)).String()] = map[string]any{"text": "1", "validity": "valid"}
+				stateOf(v)[statekey.Staged("host", fmt.Sprint(i)).String()] = map[string]any{"text": "1", "validity": "valid"}
 			}
 		})
 		restoreInto(t, blob)
@@ -924,7 +926,7 @@ func TestBootProgressSince(t *testing.T) {
 		}
 		clk.Advance(time.Hour + 250*time.Millisecond)
 		mustDo(t, m, hostOff, machine.Applied)
-		if got := read(m.View(), hostBoot, since); got[hostBoot] != valid(machine.BootNone) ||
+		if got := read(m.View(), hostBoot, since); got[hostBoot] != valid(statekey.BootNone) ||
 			got[since] != stamp(time.Hour+6250*time.Millisecond) {
 			t.Errorf("after the power off %+v, want none since the power went off, to the fraction of a second", got)
 		}
@@ -1019,9 +1021,9 @@ func TestOSSet(t *testing.T) {
 		nothingPublished(t, m, seq, "a shutdown the OS ignores")
 		applied(t, m, osSet(machine.OSDelays, 4*time.Second), shutdown)
 		clk.Advance(4*time.Second - time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PowerOn, "before the set delay")
+		wantValue(t, m, hostPower, statekey.PowerOn, "before the set delay")
 		clk.Advance(time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PowerOff, "at the set delay")
+		wantValue(t, m, hostPower, statekey.PowerOff, "at the set delay")
 	})
 	t.Run("the setting survives a snapshot", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{hosts: none(machine.OSHonours)})
@@ -1056,19 +1058,19 @@ func TestOSSet(t *testing.T) {
 	})
 }
 
-type values map[machine.Key]machine.Value
+type values map[statekey.Key]machine.Value
 
 func (values) Now() time.Time { return time.Time{} }
 func (values) Seq() uint64    { return 0 }
-func (v values) Value(k machine.Key) (machine.Value, bool) {
+func (v values) Value(k statekey.Key) (machine.Value, bool) {
 	x, ok := v[k]
 	return x, ok
 }
 
 func TestBootComplete(t *testing.T) {
 	at := func(power, boot string) values {
-		return values{machine.Region("host", machine.PowerRegion): {Text: power, Validity: machine.Valid},
-			machine.Region("host", machine.BootProgress): {Text: boot, Validity: machine.Valid}}
+		return values{statekey.Region("host", statekey.PowerRegion): {Text: power, Validity: machine.Valid},
+			statekey.Region("host", statekey.BootProgress): {Text: boot, Validity: machine.Valid}}
 	}
 	for _, c := range []struct {
 		name string
@@ -1076,11 +1078,11 @@ func TestBootComplete(t *testing.T) {
 		host string
 		want bool
 	}{
-		{"on at boot complete", at(machine.PowerOn, complete), "host", true},
-		{"on and still booting", at(machine.PowerOn, memInit), "host", false},
-		{"off with the boot progress left at complete", at(machine.PowerOff, complete), "host", false},
+		{"on at boot complete", at(statekey.PowerOn, complete), "host", true},
+		{"on and still booting", at(statekey.PowerOn, memInit), "host", false},
+		{"off with the boot progress left at complete", at(statekey.PowerOff, complete), "host", false},
 		{"a computer the machine holds nothing of", values{}, "host", false},
-		{"another computer", at(machine.PowerOn, complete), "other", false},
+		{"another computer", at(statekey.PowerOn, complete), "other", false},
 	} {
 		if got := machine.BootComplete(c.s, c.host, complete); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
@@ -1092,9 +1094,9 @@ func TestBootComplete(t *testing.T) {
 // unless the host keeps them; a rewrite of the same image, another firmware of the part, another part's change, and a
 // change with nothing staged leave them, and record nothing.
 func TestSettingsAcrossImage(t *testing.T) {
-	emptied := machine.Region("host", machine.SettingsEmptied)
+	emptied := statekey.Region("host", statekey.SettingsEmptied)
 	write := func(part, firmware, version string) machine.Command {
-		return cmd(operator, machine.WriteSlot{Component: part, Firmware: firmware, Slot: machine.Active, Version: version})
+		return cmd(operator, machine.WriteSlot{Component: part, Firmware: firmware, Slot: statekey.Active, Version: version})
 	}
 	settingsHost := func(keep bool) map[string]machine.Host {
 		hosts := none(machine.OSHonours)

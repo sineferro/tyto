@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // The bounds on what an action advertises: the bytes of an ActionInfo read, and the values one list holds.

@@ -5,10 +5,10 @@ package node
 import (
 	"slices"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/nodeclock"

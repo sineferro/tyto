@@ -65,8 +65,9 @@ and a guess is worse than the captured bytes.
 for its tests, `testing/roost/`. What a roost is and why its files are as they are is [roost's to say][roost:
 design-decisions.md]. See [roosts](concepts.md#roosts) and [your first roost][roost: first-roost.md].
 
-**One admission for serve and check.** `tyto serve` and `tyto roost check` run the same start, so a roost that checks is a
-roost that serves, and every refusal a node could make at start is found before a test run. See
+**One admission for serve and check.** `tyto serve`, `tyto roost check` and `tyto roost gaps --propose` run the same
+start, so a roost that checks is a roost that serves, and every refusal a node could make at start is found before a
+test run. See
 [how a start is admitted](reference/roost-check.md#how-a-start-is-admitted).
 
 ## The threat model and bounds
@@ -250,7 +251,8 @@ dependency cannot reach the release by accident.
 
 **tyto's interfaces are the command line, the operator API and the roost format.** Each is versioned on its own.
 A change one cannot absorb takes a new version and a migration path; none is promised forever. The Go packages carry
-none, so they can be reshaped for readers without a deprecation cycle.
+none, so they can be reshaped for readers without a deprecation cycle. What holds of the formats and of the commands that
+come from roost is in [roost's page on compatibility][roost: compatibility.md].
 
 ## Unix only
 
@@ -259,6 +261,7 @@ modes for what holds a secret, process groups to stop a client tool and everythi
 for the operator listener. One family of systems keeps each of those exact, with no second code path to test.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: compatibility.md]: https://github.com/sineferro/roost/blob/main/docs/compatibility.md
 [roost: design-decisions.md]: https://github.com/sineferro/roost/blob/main/docs/design-decisions.md
 [roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md
 [roost: glossary.md]: https://github.com/sineferro/roost/blob/main/docs/reference/glossary.md

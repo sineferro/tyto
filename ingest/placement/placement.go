@@ -16,11 +16,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/ingest/recorded"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // ValueError is a value given for a place that the platform does not have, where Place is nil, or that the place cannot take.

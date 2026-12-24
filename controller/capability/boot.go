@@ -10,8 +10,9 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -84,23 +85,23 @@ type boot struct {
 
 // BootStart is the boot request that the system of src shows armed, which computer's machine starts with; none where it
 // shows none.
-func BootStart(src controller.Recorded, system, computer string) map[machine.Key]string {
+func BootStart(src controller.Recorded, system, computer string) map[statekey.Key]string {
 	var sys systemBody
 	if !body(src, system, &sys) || sys.Boot.Target == "" {
 		return nil
 	}
-	enabled, err := controller.MachineWord(machine.Region(computer, machine.BootEnabled), sys.Boot.Enabled)
-	if err != nil || enabled == machine.Disabled {
+	enabled, err := statekey.MachineWord(statekey.Region(computer, statekey.BootEnabled), sys.Boot.Enabled)
+	if err != nil || enabled == statekey.Disabled {
 		return nil
 	}
-	out := map[machine.Key]string{machine.Region(computer, machine.BootEnabled): enabled,
-		machine.Region(computer, machine.BootTarget): sys.Boot.Target}
+	out := map[statekey.Key]string{statekey.Region(computer, statekey.BootEnabled): enabled,
+		statekey.Region(computer, statekey.BootTarget): sys.Boot.Target}
 	if sys.Boot.Mode != "" {
-		out[machine.Region(computer, machine.BootMode)] = sys.Boot.Mode
+		out[statekey.Region(computer, statekey.BootMode)] = sys.Boot.Mode
 	}
 	var next string
 	if json.Unmarshal(sys.Boot.BootNext, &next) == nil && next != "" {
-		out[machine.Region(computer, machine.BootNext)] = next
+		out[statekey.Region(computer, statekey.BootNext)] = next
 	}
 	return out
 }
@@ -134,7 +135,7 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 		bt.noneAfterOnce = false
 	}
 	for _, e := range bt.enablements {
-		if _, err := controller.MachineWord(bt.enabledKey(), e); err != nil {
+		if _, err := statekey.MachineWord(bt.enabledKey(), e); err != nil {
 			return ErrConfig
 		}
 	}
@@ -227,9 +228,9 @@ func permutation(order, options []string) bool {
 // act is the act a write of the system's boot properties asks for: the order alone, or the request as the machine
 // holds it with the write's values over it, bringing any order with it in the same act.
 func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.Act {
-	enabled := cmp.Or(item(snap, bt.computer, machine.BootEnabled), machine.Disabled)
+	enabled := cmp.Or(item(snap, bt.computer, statekey.BootEnabled), statekey.Disabled)
 	target := bt.target(snap)
-	mode := cmp.Or(item(snap, bt.computer, machine.BootMode), bt.captured[1])
+	mode := cmp.Or(item(snap, bt.computer, statekey.BootMode), bt.captured[1])
 	next := bt.next(snap)
 	var order []string
 	for _, p := range props {
@@ -239,7 +240,7 @@ func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.A
 		case orderAt:
 			_ = json.Unmarshal(p.Value, &order)
 		case enabledAt:
-			enabled, _ = controller.MachineWord(bt.enabledKey(), s)
+			enabled, _ = statekey.MachineWord(bt.enabledKey(), s)
 		case targetAt:
 			target = s
 		case modeAt:
@@ -252,15 +253,15 @@ func (bt *boot) act(props []controller.Property, snap machine.Instant) machine.A
 		return machine.BootOrder{Computer: bt.computer, Entries: order}
 	}
 	return machine.Boot{Computer: bt.computer, Target: cmp.Or(target, bt.captured[0]), Mode: mode, Next: next,
-		Continuous: enabled == machine.Continuous, Disabled: enabled == machine.Disabled, Order: order}
+		Continuous: enabled == statekey.Continuous, Disabled: enabled == statekey.Disabled, Order: order}
 }
 
-func (bt *boot) enabledKey() machine.Key { return machine.Region(bt.computer, machine.BootEnabled) }
+func (bt *boot) enabledKey() statekey.Key { return statekey.Region(bt.computer, statekey.BootEnabled) }
 
 // spent says whether a boot took the last override there was. What a controller that a desync misleads still believes of its
 // target and its next boot is then of none, but an enablement that it believes in stands.
 func (bt *boot) spent(snap machine.Instant) bool {
-	return item(snap, bt.computer, machine.BootEnabled) == "" && item(snap, bt.computer, machine.BootConsumed) != ""
+	return item(snap, bt.computer, statekey.BootEnabled) == "" && item(snap, bt.computer, statekey.BootConsumed) != ""
 }
 
 // target is the override target as the system shows it: none once a boot took the override, unless the system keeps its
@@ -269,14 +270,14 @@ func (bt *boot) target(snap machine.Instant) string {
 	if bt.spent(snap) && bt.noneAfterOnce {
 		return noTarget
 	}
-	return cmp.Or(item(snap, bt.computer, machine.BootTarget), item(snap, bt.computer, machine.BootConsumed))
+	return cmp.Or(item(snap, bt.computer, statekey.BootTarget), item(snap, bt.computer, statekey.BootConsumed))
 }
 
 func (bt *boot) next(snap machine.Instant) string {
 	if bt.spent(snap) {
 		return ""
 	}
-	return item(snap, bt.computer, machine.BootNext)
+	return item(snap, bt.computer, statekey.BootNext)
 }
 
 func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
@@ -288,22 +289,22 @@ func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
 		out = append(out, controller.Property{Pointer: pointer, Value: v})
 	}
 	if bt.override {
-		show(enabledAt, quoted(controller.Rendered(bt.enabledKey(), cmp.Or(item(snap, bt.computer, machine.BootEnabled),
-			machine.Disabled))))
+		show(enabledAt, quoted(statekey.Rendered(bt.enabledKey(), cmp.Or(item(snap, bt.computer, statekey.BootEnabled),
+			statekey.Disabled))))
 		if t := bt.target(snap); t != "" {
 			show(targetAt, quoted(t))
 		}
-		if mode := item(snap, bt.computer, machine.BootMode); mode != "" {
+		if mode := item(snap, bt.computer, statekey.BootMode); mode != "" {
 			show(modeAt, quoted(mode))
 		}
 		if next := bt.next(snap); next != "" {
 			show(nextAt, quoted(next))
-		} else if bt.names && (item(snap, bt.computer, machine.BootEnabled) != "" ||
-			item(snap, bt.computer, machine.BootConsumed) != "") {
+		} else if bt.names && (item(snap, bt.computer, statekey.BootEnabled) != "" ||
+			item(snap, bt.computer, statekey.BootConsumed) != "") {
 			show(nextAt, json.RawMessage("null")) // as the one captured was of the override before the machine's own
 		}
 	}
-	if order := item(snap, bt.computer, machine.BootEntries); order != "" {
+	if order := item(snap, bt.computer, statekey.BootEntries); order != "" {
 		show(orderAt, json.RawMessage(order))
 	}
 	return out
@@ -348,7 +349,7 @@ func (o *pendingOrder) act(props []controller.Property, _ machine.Instant) machi
 		return nil
 	}
 	b, _ := json.Marshal(order)
-	return machine.Stage{Computer: o.computer, Settings: map[string]string{machine.BootEntries: string(b)}}
+	return machine.Stage{Computer: o.computer, Settings: map[string]string{statekey.BootEntries: string(b)}}
 }
 
 // shown is the order that waits, else the one in force where the resource shows any.
@@ -356,9 +357,9 @@ func (o *pendingOrder) shown(at string, snap machine.Instant) []controller.Prope
 	if at != o.path {
 		return nil
 	}
-	order := value(snap, machine.Staged(o.computer, machine.BootEntries))
+	order := value(snap, statekey.Staged(o.computer, statekey.BootEntries))
 	if order == "" && o.holds {
-		order = item(snap, o.computer, machine.BootEntries)
+		order = item(snap, o.computer, statekey.BootEntries)
 	}
 	if order == "" {
 		return nil
@@ -466,7 +467,7 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 	for _, p := range props {
 		switch p.Pointer {
 		case m.modePointer:
-			settings[machine.BootMode], _ = single(p.Value)
+			settings[statekey.BootMode], _ = single(p.Value)
 		case m.pointer:
 			var asked []string
 			_ = json.Unmarshal(p.Value, &asked)
@@ -490,7 +491,7 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 			}
 			if len(order) > 0 {
 				b, _ = json.Marshal(order)
-				settings[machine.BootEntries] = string(b)
+				settings[statekey.BootEntries] = string(b)
 			}
 		}
 	}
@@ -522,7 +523,7 @@ func (m *mirror) optionsNamed(entries []string) []string {
 // orderNow is the boot order the firmware reads now: the machine's, else the captured one.
 func (m *mirror) orderNow(snap machine.Instant) []string {
 	var order []string
-	if json.Unmarshal([]byte(item(snap, m.computer, machine.BootEntries)), &order) == nil && order != nil {
+	if json.Unmarshal([]byte(item(snap, m.computer, statekey.BootEntries)), &order) == nil && order != nil {
 		return order
 	}
 	return m.order
@@ -548,7 +549,7 @@ func (m *mirror) optionOf(entry string) string {
 // held is the entries the firmware holds now.
 func (m *mirror) held(snap machine.Instant) []string {
 	var order []string
-	if t := text(snap, machine.Setting(m.computer, m.setting)); t != "" && json.Unmarshal([]byte(t), &order) == nil {
+	if t := text(snap, statekey.Setting(m.computer, m.setting)); t != "" && json.Unmarshal([]byte(t), &order) == nil {
 		return order
 	}
 	return m.entries
@@ -559,7 +560,7 @@ func (m *mirror) held(snap machine.Instant) []string {
 func (m *mirror) shownOrder(snap machine.Instant) []string {
 	fixed := slices.Clone(m.held(snap))
 	var order []string
-	if json.Unmarshal([]byte(item(snap, m.computer, machine.BootEntries)), &order) != nil {
+	if json.Unmarshal([]byte(item(snap, m.computer, statekey.BootEntries)), &order) != nil {
 		return fixed
 	}
 	var at []int
@@ -583,7 +584,7 @@ func (m *mirror) shown(path string, snap machine.Instant) []controller.Property 
 		return nil
 	}
 	var out []controller.Property
-	if mode := item(snap, m.computer, machine.BootMode); mode != "" && m.showMode != "" {
+	if mode := item(snap, m.computer, statekey.BootMode); mode != "" && m.showMode != "" {
 		out = append(out, controller.Property{Pointer: m.showMode, Value: quoted(mode)})
 	}
 	if order := m.shownOrder(snap); !slices.Equal(order, m.entries) {

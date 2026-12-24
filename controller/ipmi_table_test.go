@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
@@ -22,8 +23,8 @@ import (
 // machine's is told by, or what else a Set asked of a boot, which the next one takes the place of.
 func TestStaleTableHolds(t *testing.T) {
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	since := machine.Region("host", machine.BootProgressSince)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
+	since := statekey.Region("host", statekey.BootProgressSince)
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
 	src := tree{accountService: {Status: 200, Body: []byte(`{"AccountLockoutThreshold":3,"AccountLockoutDuration":30}`)}}
 	s, err := New(src, testErrs, m, clk, WithWrites(Writes{Forms: writeForms()}), WithBootTime("bmc", 0),
 		WithSessions(Sessions{Seed: []byte("stale"), Profile: logRules}),

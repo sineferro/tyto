@@ -32,7 +32,6 @@ func TestIPMIReadingsRefused(t *testing.T) {
 	}{
 		{temp, `"q:chassis.rate0"}`, "/ipmi/sdr/0/reading/source", errFixed},
 		{temp, `"q:card1.temp9"}`, "/ipmi/sdr/0/reading/source", errNoSource},
-		{card, `"c:card9", states: {present: 1}}`, "/ipmi/sdr/2/reading/source", errNoPart},
 		{card, `"c:card1", states: {gone: 1}}`, "/ipmi/sdr/2/reading/states", errNoWord},
 		{power, `card9.power, states: {"on": 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},
 		{power, `host.link-set, states: {"4": 1}}`, "/ipmi/sdr/3/reading/source", errNoSource},

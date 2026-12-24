@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
@@ -74,8 +75,8 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewDriven(epoch)
 	ok := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
-	a, b := machine.Quantity("near.q"), machine.Quantity("far.q")
-	mach := machinetest.New(clk, map[machine.Key]machine.Value{a: ok("0"), b: ok("0")})
+	a, b := statekey.Quantity("near.q"), statekey.Quantity("far.q")
+	mach := machinetest.New(clk, map[statekey.Key]machine.Value{a: ok("0"), b: ok("0")})
 	reports := func(id, of string) *controller.Reports {
 		rep, err := controller.NewReports(mach, clk, []controller.Entry{{ID: id, Of: of, Every: time.Second, Captured: epoch}})
 		if err != nil {

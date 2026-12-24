@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // FuzzAccountCreate sends any body as an Administrator's create. Whatever is created holds a name a login can

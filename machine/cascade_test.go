@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -23,7 +24,7 @@ var (
 )
 
 func stageImage(component, version string) machine.Command {
-	return cmd(operator, machine.WriteSlot{Component: component, Firmware: "fw", Slot: machine.Pending, Version: version})
+	return cmd(operator, machine.WriteSlot{Component: component, Firmware: "fw", Slot: statekey.Pending, Version: version})
 }
 
 func reset(from machine.Source, class machine.ResetClass) machine.Command {
@@ -45,8 +46,8 @@ func holds(t testing.TB, b machine.Batch, want ...machine.Change) {
 	}
 }
 
-func mapPw(parts []string) []machine.Key {
-	out := make([]machine.Key, len(parts))
+func mapPw(parts []string) []statekey.Key {
+	out := make([]statekey.Key, len(parts))
 	for i, p := range parts {
 		out[i] = pw(p)
 	}
@@ -55,21 +56,21 @@ func mapPw(parts []string) []machine.Key {
 
 // rigClass names which whole state of the rig s holds: "powered", "standby" or "dark"; "" is anything else.
 func rigClass(s machine.Instant) string {
-	v := read(s, append([]machine.Key{nodePower}, mapPw(rigParts)...)...)
+	v := read(s, append([]statekey.Key{nodePower}, mapPw(rigParts)...)...)
 	on := func(parts ...string) bool {
 		for _, p := range rigParts {
-			if (v[pw(p)] == valid(machine.PowerOn)) != slices.Contains(parts, p) {
+			if (v[pw(p)] == valid(statekey.PowerOn)) != slices.Contains(parts, p) {
 				return false
 			}
 		}
 		return true
 	}
 	switch {
-	case v[nodePower] == valid(machine.Main) && on(rigParts...):
+	case v[nodePower] == valid(statekey.Main) && on(rigParts...):
 		return "powered"
-	case v[nodePower] == valid(machine.Standby) && on("fan1", "sbcard", "psu1"):
+	case v[nodePower] == valid(statekey.Standby) && on("fan1", "sbcard", "psu1"):
 		return "standby"
-	case v[nodePower] == valid(machine.ACOff) && on():
+	case v[nodePower] == valid(statekey.ACOff) && on():
 		return "dark"
 	}
 	return ""
@@ -82,18 +83,18 @@ func TestACLoss(t *testing.T) {
 			m := build(t, rigOpts{})
 			mustDo(t, m, feedOff, machine.Applied)
 			wantBatches(t, allBatches(t, m), batch(feedOff, epoch,
-				set(nodePower, machine.ACOff),
-				set(pw("fan1"), machine.PowerOff),
-				set(hostPower, machine.PowerOff),
-				set(hostBoot, machine.BootNone),
+				set(nodePower, statekey.ACOff),
+				set(pw("fan1"), statekey.PowerOff),
+				set(hostPower, statekey.PowerOff),
+				set(hostBoot, statekey.BootNone),
 				set(hostSince, stampAt(epoch)), set(hostResets, "1"),
-				set(pw("gpu1"), machine.PowerOff),
-				set(pw("nic1"), machine.PowerOff),
-				set(pw("nicport"), machine.PowerOff),
-				set(pw("pex1"), machine.PowerOff),
-				set(pw("pexport"), machine.PowerOff),
-				set(pw("sbcard"), machine.PowerOff),
-				set(pw("psu1"), machine.PowerOff)))
+				set(pw("gpu1"), statekey.PowerOff),
+				set(pw("nic1"), statekey.PowerOff),
+				set(pw("nicport"), statekey.PowerOff),
+				set(pw("pex1"), statekey.PowerOff),
+				set(pw("pexport"), statekey.PowerOff),
+				set(pw("sbcard"), statekey.PowerOff),
+				set(pw("psu1"), statekey.PowerOff)))
 		})
 		t.Run("a feed already off changes nothing and publishes nothing", func(t *testing.T) {
 			m := build(t, rigOpts{state: dark()})
@@ -109,7 +110,7 @@ func TestACLoss(t *testing.T) {
 		t.Run("AC loss ends a power transition in progress, which never completes", func(t *testing.T) {
 			m, clk := driven(t, rigOpts{state: standby(), delays: map[string]machine.Delays{"host": {On: 2 * time.Second}}})
 			mustDo(t, m, hostOn, machine.Applied)
-			if v := read(m.View(), hostPower); v[hostPower] != valid(machine.PoweringOn) {
+			if v := read(m.View(), hostPower); v[hostPower] != valid(statekey.PoweringOn) {
 				t.Fatalf("host %+v, want powering on", v)
 			}
 			mustDo(t, m, feedOff, machine.Applied)
@@ -185,60 +186,61 @@ func TestParentEvents(t *testing.T) {
 	t.Run("the last computer off takes the node to standby once its power-off ends", func(t *testing.T) {
 		m, clk := driven(t, rigOpts{delays: map[string]machine.Delays{"host": {Off: time.Second}}})
 		mustDo(t, m, hostOff, machine.Applied)
-		wantBatches(t, allBatches(t, m), batch(hostOff, epoch, set(hostPower, machine.PoweringOff)))
+		wantBatches(t, allBatches(t, m), batch(hostOff, epoch, set(hostPower, statekey.PoweringOff)))
 		seq := m.View().Seq()
 		clk.Advance(time.Second)
 		wantBatches(t, since(t, m, seq), batch(hostOffEnds, epoch.Add(time.Second),
-			set(hostPower, machine.PowerOff),
-			set(hostBoot, machine.BootNone),
+			set(hostPower, statekey.PowerOff),
+			set(hostBoot, statekey.BootNone),
 			set(hostSince, stampAt(epoch.Add(time.Second))), set(hostResets, "1"),
-			set(pw("gpu1"), machine.PowerOff),
-			set(pw("nic1"), machine.PowerOff),
-			set(pw("nicport"), machine.PowerOff),
-			set(pw("pex1"), machine.PowerOff),
-			set(pw("pexport"), machine.PowerOff),
-			set(nodePower, machine.Standby)))
+			set(pw("gpu1"), statekey.PowerOff),
+			set(pw("nic1"), statekey.PowerOff),
+			set(pw("nicport"), statekey.PowerOff),
+			set(pw("pex1"), statekey.PowerOff),
+			set(pw("pexport"), statekey.PowerOff),
+			set(nodePower, statekey.Standby)))
 		v := read(m.View(), pw("sbcard"), pw("fan1"), pw("psu1"))
-		if len(v) != 3 || v[pw("sbcard")] != valid(machine.PowerOn) ||
-			v[pw("fan1")] != valid(machine.PowerOn) || v[pw("psu1")] != valid(machine.PowerOn) {
+		if len(v) != 3 || v[pw("sbcard")] != valid(statekey.PowerOn) ||
+			v[pw("fan1")] != valid(statekey.PowerOn) || v[pw("psu1")] != valid(statekey.PowerOn) {
 			t.Errorf("standby parts %+v, want all still on: the card ignores the host's power-off", v)
 		}
 	})
 	t.Run("the node stays on main while any computer is on or changing", func(t *testing.T) {
 		clk := clock.NewDriven(epoch)
 		state := twinOff()
-		state[nodePower], state[hostPower], state[armPower] = valid(machine.Main), valid(machine.PowerOn), valid(machine.PowerOn)
+		state[nodePower], state[hostPower], state[armPower] = valid(statekey.Main), valid(statekey.PowerOn),
+			valid(statekey.PowerOn)
 		m := build(t, rigOpts{clk: clk, hw: twinHardware(), state: state,
 			delays: map[string]machine.Delays{"host": {Off: time.Second}}})
 		mustDo(t, m, armOff, machine.Applied)
-		wantBatches(t, allBatches(t, m), batch(armOff, epoch, set(armPower, machine.PowerOff),
-			set(machine.Region("arm", machine.Resets), "1")))
+		wantBatches(t, allBatches(t, m), batch(armOff, epoch, set(armPower, statekey.PowerOff),
+			set(statekey.Region("arm", statekey.Resets), "1")))
 		seq := m.View().Seq()
 		mustDo(t, m, hostOff, machine.Applied)
-		wantBatches(t, since(t, m, seq), batch(hostOff, epoch, set(hostPower, machine.PoweringOff)))
+		wantBatches(t, since(t, m, seq), batch(hostOff, epoch, set(hostPower, statekey.PoweringOff)))
 		seq = m.View().Seq()
 		clk.Advance(time.Second)
 		wantBatches(t, since(t, m, seq), batch(cmd(sched, machine.Power{Computer: "host", Op: machine.Off}),
-			epoch.Add(time.Second), set(hostPower, machine.PowerOff), set(hostResets, "1"), set(nodePower, machine.Standby)))
+			epoch.Add(time.Second), set(hostPower, statekey.PowerOff), set(hostResets, "1"), set(nodePower, statekey.Standby)))
 		seq = m.View().Seq()
 		mustDo(t, m, armOn, machine.Applied)
 		wantBatches(t, since(t, m, seq), batch(armOn, epoch.Add(time.Second),
-			set(nodePower, machine.Main), set(armPower, machine.PowerOn)))
+			set(nodePower, statekey.Main), set(armPower, statekey.PowerOn)))
 	})
 	t.Run("an event goes down a deep chain in order in one batch, and stops below a part that ignores it", func(t *testing.T) {
 		const stop = 7
 		hw, state, chain := deep(12, stop)
 		m := build(t, rigOpts{hw: hw, state: state})
 		mustDo(t, m, hostOff, machine.Applied)
-		want := []machine.Change{set(hostPower, machine.PowerOff), set(hostResets, "1")}
+		want := []machine.Change{set(hostPower, statekey.PowerOff), set(hostResets, "1")}
 		for _, c := range chain[:stop] {
-			want = append(want, set(pw(c), machine.PowerOff))
+			want = append(want, set(pw(c), statekey.PowerOff))
 		}
-		want = append(want, set(nodePower, machine.Standby))
+		want = append(want, set(nodePower, statekey.Standby))
 		wantBatches(t, allBatches(t, m), batch(hostOff, epoch, want...))
 		v := read(m.View(), mapPw(chain)...)
 		for _, c := range chain[stop:] {
-			if v[pw(c)] != valid(machine.PowerOn) {
+			if v[pw(c)] != valid(statekey.PowerOn) {
 				t.Errorf("%s %+v: the event went past the part that ignores it", c, v[pw(c)])
 			}
 		}
@@ -247,13 +249,13 @@ func TestParentEvents(t *testing.T) {
 		for _, c := range []struct {
 			fan  string
 			want string
-		}{{machine.PowerOn, machine.PowerOn}, {machine.PowerOff, machine.PowerOff}} {
+		}{{statekey.PowerOn, statekey.PowerOn}, {statekey.PowerOff, statekey.PowerOff}} {
 			hw, state := guarded()
 			state[pw("fan1")] = valid(c.fan)
 			m := build(t, rigOpts{hw: hw, state: state})
 			mustDo(t, m, hostOn, machine.Applied)
 			v := read(m.View(), hostPower, pw("riser"), pw("card"))
-			if v[hostPower] != valid(machine.PowerOn) || v[pw("riser")] != valid(c.want) || v[pw("card")] != valid(c.want) {
+			if v[hostPower] != valid(statekey.PowerOn) || v[pw("riser")] != valid(c.want) || v[pw("card")] != valid(c.want) {
 				t.Errorf("with the fan %s: %+v, want the riser and its card %s", c.fan, v, c.want)
 			}
 		}
@@ -262,16 +264,16 @@ func TestParentEvents(t *testing.T) {
 
 // deep is a host with a chain of n parts, each the parent of the next; the part at stop ignores power-off,
 // and those below it would propagate it.
-func deep(n, stop int) (*platform.Hardware, map[machine.Key]machine.Value, []string) {
+func deep(n, stop int) (*platform.Hardware, map[statekey.Key]machine.Value, []string) {
 	hw := &platform.Hardware{
 		SKU:        "deep",
 		Computers:  map[string]platform.Computer{"host": {}},
 		Components: map[string]platform.Component{},
 		Power:      platform.Power{Sources: map[string]platform.PowerSource{"feed-a": {External: true}}},
 		Wiring:     map[string]platform.Wiring{"bmc": {Power: "host"}},
-		Statechart: map[string]platform.Chart{"host": chart("", []string{machine.PowerRegion}, nil, nil)},
+		Statechart: map[string]platform.Chart{"host": chart("", []string{statekey.PowerRegion}, nil, nil)},
 	}
-	state := map[machine.Key]machine.Value{nodePower: valid(machine.Main), hostPower: valid(machine.PowerOn)}
+	state := map[statekey.Key]machine.Value{nodePower: valid(statekey.Main), hostPower: valid(statekey.PowerOn)}
 	var chain []string
 	parent := "host"
 	for i := range n {
@@ -281,8 +283,8 @@ func deep(n, stop int) (*platform.Hardware, map[machine.Key]machine.Value, []str
 			events = nil
 		}
 		hw.Components[id] = platform.Component{Kind: "riser"}
-		hw.Statechart[id] = chart(parent, []string{machine.PowerRegion}, events, nil)
-		state[pw(id)] = valid(machine.PowerOn)
+		hw.Statechart[id] = chart(parent, []string{statekey.PowerRegion}, events, nil)
+		state[pw(id)] = valid(statekey.PowerOn)
 		chain = append(chain, id)
 		parent = id
 	}
@@ -291,9 +293,9 @@ func deep(n, stop int) (*platform.Hardware, map[machine.Key]machine.Value, []str
 
 // guarded is a host with a riser that powers on with it only while a fan on the standby rail is not off, and a
 // card on the riser.
-func guarded() (*platform.Hardware, map[machine.Key]machine.Value) {
+func guarded() (*platform.Hardware, map[statekey.Key]machine.Value) {
 	const p = "propagate"
-	power := []string{machine.PowerRegion}
+	power := []string{statekey.PowerRegion}
 	hw := &platform.Hardware{
 		SKU:        "guarded",
 		Computers:  map[string]platform.Computer{"host": {}},
@@ -308,8 +310,8 @@ func guarded() (*platform.Hardware, map[machine.Key]machine.Value) {
 			"card": chart("riser", power, map[string]string{"power-on": p}, nil),
 		},
 	}
-	state := map[machine.Key]machine.Value{nodePower: valid(machine.Standby), hostPower: valid(machine.PowerOff),
-		pw("riser"): valid(machine.PowerOff), pw("card"): valid(machine.PowerOff)}
+	state := map[statekey.Key]machine.Value{nodePower: valid(statekey.Standby), hostPower: valid(statekey.PowerOff),
+		pw("riser"): valid(statekey.PowerOff), pw("card"): valid(statekey.PowerOff)}
 	return hw, state
 }
 
@@ -317,11 +319,11 @@ func guarded() (*platform.Hardware, map[machine.Key]machine.Value) {
 // host's power go down and come back with it; the card on the standby rail does not.
 func TestResets(t *testing.T) {
 	followers := []string{"gpu1", "nic1", "nicport", "pex1", "pexport"}
-	outage := []machine.Change{set(hostPower, machine.PowerOff), set(hostBoot, machine.BootNone),
+	outage := []machine.Change{set(hostPower, statekey.PowerOff), set(hostBoot, statekey.BootNone),
 		set(hostSince, stampAt(epoch)), set(hostResets, "2")} // its power goes, and then it is reset
-	back := []machine.Change{set(hostPower, machine.PowerOn)}
+	back := []machine.Change{set(hostPower, statekey.PowerOn)}
 	for _, p := range followers {
-		outage, back = append(outage, set(pw(p), machine.PowerOff)), append(back, set(pw(p), machine.PowerOn))
+		outage, back = append(outage, set(pw(p), statekey.PowerOff)), append(back, set(pw(p), statekey.PowerOn))
 	}
 	delays := map[string]machine.Delays{"host": {Resets: map[machine.ResetClass]time.Duration{
 		machine.HostReset: time.Second, machine.DCCycle: 2 * time.Second, machine.ACCycle: 3 * time.Second}}}
@@ -333,7 +335,7 @@ func TestResets(t *testing.T) {
 		start, end []machine.Change
 	}{
 		{"a host reset sends boot progress back and keeps power", bmc, machine.HostReset, time.Second,
-			[]machine.Change{set(hostBoot, machine.BootNone), set(hostSince, stampAt(epoch)), set(hostResets, "1")}, nil},
+			[]machine.Change{set(hostBoot, statekey.BootNone), set(hostSince, stampAt(epoch)), set(hostResets, "1")}, nil},
 		{"a DC cycle drops the host's power, and the parts that follow it, until it ends", bmc, machine.DCCycle,
 			2 * time.Second, outage, back},
 		{"an AC cycle drops the host's power, and the parts that follow it, until it ends", operator, machine.ACCycle,
@@ -344,7 +346,7 @@ func TestResets(t *testing.T) {
 			r := reset(c.from, c.class)
 			mustDo(t, m, r, machine.Applied)
 			wantBatches(t, allBatches(t, m), batch(r, epoch, c.start...))
-			wantValue(t, m, nodePower, machine.Main, "during the reset")
+			wantValue(t, m, nodePower, statekey.Main, "during the reset")
 			seq := m.View().Seq()
 			clk.Advance(c.took - time.Nanosecond)
 			if b := since(t, m, seq); len(b) != 0 {
@@ -356,8 +358,8 @@ func TestResets(t *testing.T) {
 				want = append(want, batch(resetEnds(c.class), epoch.Add(c.took), c.end...))
 			}
 			wantBatches(t, since(t, m, seq), want...)
-			if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(machine.PowerOn) ||
-				v[hostBoot] != valid(machine.BootNone) {
+			if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(statekey.PowerOn) ||
+				v[hostBoot] != valid(statekey.BootNone) {
 				t.Errorf("after the reset %+v, want the host on at the start of its boot", v)
 			}
 		})
@@ -378,20 +380,20 @@ func TestGuardsAndStaging(t *testing.T) {
 		t.Run("a guard holds while the host is off and releases when it is on", func(t *testing.T) {
 			m, clk := driven(t, rigOpts{state: dark(), delays: map[string]machine.Delays{"host": {On: 2 * time.Second}}})
 			mustDo(t, m, feedOn, machine.Applied)
-			wantBatches(t, allBatches(t, m), batch(feedOn, epoch, set(nodePower, machine.Standby),
-				set(pw("fan1"), machine.PowerOn), set(pw("sbcard"), machine.PowerOn), set(pw("psu1"), machine.PowerOn)))
+			wantBatches(t, allBatches(t, m), batch(feedOn, epoch, set(nodePower, statekey.Standby),
+				set(pw("fan1"), statekey.PowerOn), set(pw("sbcard"), statekey.PowerOn), set(pw("psu1"), statekey.PowerOn)))
 			mustDo(t, m, hostOn, machine.Applied)
 			wantBatches(t, since(t, m, 4), batch(hostOn, epoch,
-				set(nodePower, machine.Main), set(hostPower, machine.PoweringOn)))
+				set(nodePower, statekey.Main), set(hostPower, statekey.PoweringOn)))
 			seq := m.View().Seq()
 			clk.Advance(2 * time.Second)
-			oneBatch(t, m, seq, set(hostPower, machine.PowerOn), set(pw("gpu1"), machine.PowerOn),
-				set(pw("nic1"), machine.PowerOn), set(pw("nicport"), machine.PowerOn), set(pw("pex1"), machine.PowerOn))
+			oneBatch(t, m, seq, set(hostPower, statekey.PowerOn), set(pw("gpu1"), statekey.PowerOn),
+				set(pw("nic1"), statekey.PowerOn), set(pw("nicport"), statekey.PowerOn), set(pw("pex1"), statekey.PowerOn))
 		})
 		t.Run("a power-on whose guard is false is refused, naming the guard, with nothing changed", func(t *testing.T) {
-			for name, state := range map[string]map[machine.Key]machine.Value{"no AC": dark(), "the PSU off": standby()} {
+			for name, state := range map[string]map[statekey.Key]machine.Value{"no AC": dark(), "the PSU off": standby()} {
 				if name == "the PSU off" {
-					state[pw("psu1")] = valid(machine.PowerOff)
+					state[pw("psu1")] = valid(statekey.PowerOff)
 				}
 				m := build(t, rigOpts{state: state})
 				mustDo(t, m, stageImage("gpu1", "x"), machine.Applied)
@@ -446,14 +448,14 @@ func TestMootResets(t *testing.T) {
 		applied(t, m, stageImage("gpu1", "2.0"), reset(operator, machine.ACCycle))
 		clk.Advance(3 * time.Second)
 		v := read(m.View(), gpuActive, gpuStaged, hostPower)
-		if v[gpuActive] != valid("2.0") || len(v) != 2 || v[hostPower] != valid(machine.PowerOff) {
+		if v[gpuActive] != valid("2.0") || len(v) != 2 || v[hostPower] != valid(statekey.PowerOff) {
 			t.Errorf("after an AC cycle of an off host %+v, want the image realised and the host off", v)
 		}
 	})
 	t.Run("a command's batch holds one event per key it changed, and none for a key it put back", func(t *testing.T) {
 		m := build(t, rigOpts{})
 		mustDo(t, m, reset(bmc, machine.DCCycle), machine.Applied)
-		wantBatches(t, allBatches(t, m), batch(reset(bmc, machine.DCCycle), epoch, set(hostBoot, machine.BootNone),
+		wantBatches(t, allBatches(t, m), batch(reset(bmc, machine.DCCycle), epoch, set(hostBoot, statekey.BootNone),
 			set(hostSince, stampAt(epoch)), set(hostResets, "2")))
 	})
 }
@@ -467,7 +469,7 @@ func TestResetTransform(t *testing.T) {
 	for _, c := range []struct {
 		class machine.ResetClass
 		want  string
-	}{{machine.HostReset, machine.PowerOn}, {machine.DCCycle, machine.PowerOff}} {
+	}{{machine.HostReset, statekey.PowerOn}, {machine.DCCycle, statekey.PowerOff}} {
 		m := build(t, rigOpts{hw: hw})
 		mustDo(t, m, reset(bmc, c.class), machine.Applied)
 		if v := read(m.View(), pw("sbcard")); v[pw("sbcard")] != valid(c.want) {

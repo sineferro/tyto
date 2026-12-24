@@ -15,6 +15,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
@@ -194,7 +195,7 @@ func (s *Sim) slotAt(path string) (update.Slot, bool) {
 		return update.Slot{}, false
 	}
 	for _, b := range s.binding.At(path) {
-		if b.Key.Class() == machine.SlotKey {
+		if b.Key.Class() == statekey.SlotKey {
 			return update.Slot{Component: b.Key.Owner(), Firmware: b.Key.Name()}, true
 		}
 	}

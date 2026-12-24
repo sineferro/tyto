@@ -5,19 +5,20 @@ package update
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
 // How far an image has come, by what the machine holds of it once a batch is taken.
 func TestFlightJudge(t *testing.T) {
 	const (
-		applying = machine.Key("gpu1.firmware.applying")
-		pending  = machine.Key("gpu1.firmware.pending")
-		active   = machine.Key("gpu1.firmware.active")
-		fallback = machine.Key("f:gpu1.fallback")
-		dark     = machine.Key("f:gpu1.dark")
+		applying = statekey.Key("gpu1.firmware.applying")
+		pending  = statekey.Key("gpu1.firmware.pending")
+		active   = statekey.Key("gpu1.firmware.active")
+		fallback = statekey.Key("f:gpu1.fallback")
+		dark     = statekey.Key("f:gpu1.dark")
 	)
-	type held map[machine.Key]string
+	type held map[statekey.Key]string
 	for _, c := range []struct {
 		name     string
 		was      int
@@ -41,7 +42,7 @@ func TestFlightJudge(t *testing.T) {
 		{"active already, whatever comes after", slotActive, "", held{active: "v3"}, slotActive, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := &flight{seen: map[machine.Key]machine.Value{},
+			f := &flight{seen: map[statekey.Key]machine.Value{},
 				slots: []slotRun{{component: "gpu1", firmware: "firmware", version: "v2", state: c.was}},
 				cfg:   &Config{Rule: func(string, string) FlashRule { return FlashRule{Recovery: c.recovery} }}}
 			for k, v := range c.holds {

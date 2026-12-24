@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // FuzzPatched holds that each property a PATCH body is read to set is named by a pointer that finds, in the body,

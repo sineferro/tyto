@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -38,14 +39,14 @@ func TestHostState(t *testing.T) {
 		cfg.Host = hostCfg(t).Host
 		n, state := stated(t, cfg)
 		is, more := state()
-		serial, held := n.Machine().View().Value(machine.Serial("card1"))
+		serial, held := n.Machine().View().Value(statekey.Serial("card1"))
 		if !held || is["q:card1.serial"] != serial.Text || is["host.power"] != "on" || is["q:card1.temp0"] == "" {
 			t.Fatalf("the guest is told %v", is)
 		}
 		if _, faulty := is["f:card1.absent"]; faulty {
 			t.Error("a part that is there is told as absent")
 		}
-		n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
+		n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: statekey.FaultAbsent}})
 		changes(t, more)
 		is, _ = state()
 		if _, faulty := is["f:card1.absent"]; !faulty || is["q:card1.serial"] != serial.Text {
@@ -78,17 +79,17 @@ func TestHostState(t *testing.T) {
 
 // What a guest is told of is the machine as it stands, and nothing that may be a password or an address, or a test's own doing.
 func TestGuestReads(t *testing.T) {
-	told := []machine.Key{machine.Quantity("card1.temp0"), machine.Serial("card1"), machine.UnitPower,
-		machine.Region("host", machine.PowerRegion), machine.Region("card1", machine.HealthRegion),
-		machine.Region("card1", machine.LinkWidth), machine.Slot("bios", "fw", machine.Active),
-		machine.Faulted("card1", machine.FaultAbsent), machine.Faulted("card1", machine.FaultMisseat),
-		machine.Faulted("card1", machine.FaultDark), machine.Faulted("card1", machine.FaultFallback)}
-	kept := []machine.Key{machine.Quantity("/redfish/v1/Systems/1/Bios#/Attributes/AdminPassword"),
-		machine.Setting("host", "AdminPassword"), machine.Staged("host", "AdminPassword"), machine.Attached("host", "cd1"),
-		machine.Unplugged("host", "1"), machine.Input("shelf.output"), machine.Region("host", machine.BootTarget),
-		machine.Region("host", machine.ApplyFailed), machine.Region("host", machine.BootProgress),
-		machine.Region("card1", machine.LinkSet), machine.Slot("bios", "fw", machine.Pending), machine.Held("card1.temp0"),
-		machine.Biased("card1.temp0"), machine.Faulted("host", machine.FaultPostHang)}
+	told := []statekey.Key{statekey.Quantity("card1.temp0"), statekey.Serial("card1"), statekey.UnitPower,
+		statekey.Region("host", statekey.PowerRegion), statekey.Region("card1", statekey.HealthRegion),
+		statekey.Region("card1", statekey.LinkWidth), statekey.Slot("bios", "fw", statekey.Active),
+		statekey.Faulted("card1", statekey.FaultAbsent), statekey.Faulted("card1", statekey.FaultMisseat),
+		statekey.Faulted("card1", statekey.FaultDark), statekey.Faulted("card1", statekey.FaultFallback)}
+	kept := []statekey.Key{statekey.Quantity("/redfish/v1/Systems/1/Bios#/Attributes/AdminPassword"),
+		statekey.Setting("host", "AdminPassword"), statekey.Staged("host", "AdminPassword"), statekey.Attached("host", "cd1"),
+		statekey.Unplugged("host", "1"), statekey.Input("shelf.output"), statekey.Region("host", statekey.BootTarget),
+		statekey.Region("host", statekey.ApplyFailed), statekey.Region("host", statekey.BootProgress),
+		statekey.Region("card1", statekey.LinkSet), statekey.Slot("bios", "fw", statekey.Pending), statekey.Held("card1.temp0"),
+		statekey.Biased("card1.temp0"), statekey.Faulted("host", statekey.FaultPostHang)}
 	for i, k := range slices.Concat(told, kept) {
 		if k.Class() == 0 {
 			t.Errorf("%s is no key", k)

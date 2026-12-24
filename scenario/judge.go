@@ -17,7 +17,7 @@ import (
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // What a comparison of JSON holds: values, and bytes of pointers and text, as redfish.Walk bounds them; and the

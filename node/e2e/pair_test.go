@@ -8,11 +8,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
 )
 
 // Every resource of the machine answers 200 as the controller that owns it, whichever relay or the BMC that is.

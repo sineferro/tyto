@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // DeviceError is a FRU inventory device of the BMC's that is stated to have what the machine or the capture does not: the set by
@@ -49,9 +49,6 @@ func (mo *Model) ipmiDevices(own controller.Recorded) ([]controller.Device, []pr
 	}
 	var out []controller.Device
 	for n, d := range devices {
-		if _, ok := mo.pl.Hardware.Components[d.Part]; d.Part != "" && !ok {
-			return nil, nil, refused(n, "part", errNoPart)
-		}
 		c := controller.Device{ID: d.ID, Part: d.Part, Image: d.Image, Sources: map[string]controller.TextSource{}}
 		for _, b := range d.Bound {
 			if c.Sources[b.Source], err = mo.textSource(b.Source, own); err != nil {
@@ -73,7 +70,7 @@ func (mo *Model) textSource(source string, own controller.Recorded) (s controlle
 			return s, err
 		}
 	} else {
-		s.Key, _ = generate.Source(source).Key()
+		s.Key, _ = quantity.Source(source).Key()
 		if !mo.Machine.MayHold(s.Key) {
 			return s, errNoSource
 		}

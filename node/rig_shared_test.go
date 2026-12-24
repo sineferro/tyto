@@ -4,6 +4,7 @@ package node
 
 import (
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -24,8 +25,8 @@ const (
 	farID               = nodetest.FarID
 	farPath             = nodetest.FarPath
 	heldState           = nodetest.HeldState
-	levelsHost          = nodetest.LevelsSystem
-	levelsImage         = nodetest.LevelsImage
+	levelsHost          = admitted.LevelsSystem
+	levelsImage         = admitted.LevelsImage
 	levelsL1            = nodetest.LevelsL1
 	levelsL2            = nodetest.LevelsL2
 	levelsReset         = nodetest.LevelsReset
@@ -47,10 +48,10 @@ var (
 	crawled         = nodetest.Crawled
 	epoch           = nodetest.Epoch
 	replayAccount   = nodetest.ReplayAccount
-	dumped          = nodetest.Dumped
+	dumped          = admitted.Dumped
 	getWith         = nodetest.GetWith
 	loginAt         = nodetest.LoginAt
-	rootDump        = nodetest.RootDump
+	rootDump        = admitted.RootDump
 	sent            = nodetest.Sent
 	bootOf          = nodetest.BootOf
 	capturedDefects = nodetest.CapturedDefects

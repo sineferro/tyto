@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 

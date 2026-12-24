@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/admitted"
 )
 
 // recoloured is table with each value whose source is from taken as from to instead.

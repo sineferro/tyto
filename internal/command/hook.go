@@ -17,4 +17,6 @@ func probeRun(ctx context.Context, cfg probe.Config) (*probe.Report, error) {
 }
 
 // checkRoost is the check roost check runs.
-func checkRoost(dir string) ([]string, error) { return roostcheck.CheckRoost(dir) }
+func checkRoost(ctx context.Context, dir string) ([]string, error) {
+	return roostcheck.CheckRoost(ctx, dir)
+}

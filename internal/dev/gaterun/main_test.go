@@ -17,9 +17,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
@@ -629,7 +629,7 @@ func TestRepoEmulation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, emu, err := emulationOf(t.TempDir(), served, filepath.Join(root, "testing", "emulation"))
+	composed, emu, err := emulationOf(t.Context(), t.TempDir(), served, filepath.Join(root, "testing", "emulation"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +721,7 @@ func TestEmulationCopy(t *testing.T) {
 		}
 	}
 	_, _, setup := func() (a, b, c string) { _, a, b, c = emulatedArgs(t, settings, nil); return }()
-	composed, emu, err := emulationOf(parent, served, setup)
+	composed, emu, err := emulationOf(t.Context(), parent, served, setup)
 	if err != nil {
 		t.Fatal(err)
 	}

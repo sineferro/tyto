@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -64,8 +65,8 @@ func (m *Core) awaitBIOS(tx *txn, at time.Time, computer string) bool {
 	if m.computers[computer].bios == nil {
 		return false
 	}
-	if _, hasBoot := tx.get(Region(computer, BootProgress)); hasBoot {
-		m.progress(tx, computer, BootNone, at)
+	if _, hasBoot := tx.get(statekey.Region(computer, statekey.BootProgress)); hasBoot {
+		m.progress(tx, computer, statekey.BootNone, at)
 	}
 	tx.sched = append(tx.sched, pending{Due: at.Add(BIOSWait), Target: computer, Event: evAsk})
 	tx.asking = append(tx.asking, computer)

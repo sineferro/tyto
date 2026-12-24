@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -28,8 +29,8 @@ func orderOf(start, written uint64, entries string) machine.Command {
 }
 
 var (
-	ignoring = cmd(operator, machine.Fault{Target: "host", Name: machine.FaultIgnoreOverride})
-	barren   = cmd(operator, machine.Fault{Target: "host", Name: machine.FaultNoBoot})
+	ignoring = cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultIgnoreOverride})
+	barren   = cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultNoBoot})
 	unset    = cmd(bmc, machine.Boot{Computer: "host", Disabled: true})
 	again    = hostCycle(bmc, machine.HostReset)
 )
@@ -50,7 +51,7 @@ func TestBootOfOrders(t *testing.T) {
 	})
 	t.Run("a setting staged for the boot is in it, and an order is counted as it is written", func(t *testing.T) {
 		m, _, b := backed(t, nil)
-		staged := cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{machine.BootEntries: ab}})
+		staged := cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{statekey.BootEntries: ab}})
 		applied(t, m, staged, hostOn, again, order("Boot0002", "Boot0001"), again, nmi)
 		wantOrders(t, b, bootOf(1, 0, backend.Boot{Entries: ab, Written: 1}),
 			bootOf(1, 1, backend.Boot{Entries: ab, Written: 1}), bootOf(1, 2, backend.Boot{Entries: ba, Written: 2}),
@@ -59,7 +60,8 @@ func TestBootOfOrders(t *testing.T) {
 	t.Run("a boot armed to find nothing, or to ignore its request, is told so", func(t *testing.T) {
 		m, _, b := backed(t, nil)
 		applied(t, m, bootReq("Pxe", "", false), barren, hostOn, hostOff)
-		applied(t, m, cmd(operator, machine.Fault{Target: "host", Name: machine.FaultNoBoot, Clear: true}), ignoring, hostOn, nmi)
+		applied(t, m, cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultNoBoot, Clear: true}), ignoring, hostOn,
+			nmi)
 		wantOrders(t, b, bootOf(1, 0, backend.Boot{Target: "Pxe", Nothing: true}), anOrder(backend.Kill, 1),
 			anOrder(backend.Start, 2), anOrder(backend.NMI, 2))
 	})
@@ -176,7 +178,7 @@ func TestBootOfOrders(t *testing.T) {
 
 // A boot consumes the request that it was given, and no other.
 func TestRequestOfBackend(t *testing.T) {
-	target := machine.Region("host", machine.BootTarget)
+	target := statekey.Region("host", statekey.BootTarget)
 	t.Run("one written after the boot began waits for the next", func(t *testing.T) {
 		for name, c := range map[string]machine.Command{"another target": bootReq("Hdd", "", false),
 			"another enablement": bootReq("Pxe", "", true), "another entry": bootReq("Pxe", "Boot0001", false)} {
@@ -210,7 +212,7 @@ func TestRequestOfBackend(t *testing.T) {
 		} {
 			m, _, _ := backed(t, nil)
 			applied(t, m, c.before...)
-			was := read(m.View(), bootConsumed, machine.Region("host", machine.BootIgnored))
+			was := read(m.View(), bootConsumed, statekey.Region("host", statekey.BootIgnored))
 			handover := func(resets uint64) machine.Command {
 				return cmd(guest, machine.GuestBoot{Computer: "host", Start: 1, Resets: resets, Found: true})
 			}
@@ -218,14 +220,14 @@ func TestRequestOfBackend(t *testing.T) {
 			if read(m.View(), target)[target].Text == "" {
 				t.Errorf("%s: it is gone", name)
 			}
-			if got := read(m.View(), bootConsumed, machine.Region("host", machine.BootIgnored)); !maps.Equal(got, was) {
+			if got := read(m.View(), bootConsumed, statekey.Region("host", statekey.BootIgnored)); !maps.Equal(got, was) {
 				t.Errorf("%s: the boot recorded %+v, after %+v", name, got, was)
 			}
 			applied(t, m, cmd(guest, machine.GuestReset{Computer: "host", Start: 1, Resets: c.resets}), handover(c.resets+1))
 			if read(m.View(), target)[target].Text != "" {
 				t.Errorf("%s: the boot after did not consume it", name)
 			}
-			if _, ok := m.View().Value(machine.Region("host", machine.BootIgnored)); ok {
+			if _, ok := m.View().Value(statekey.Region("host", statekey.BootIgnored)); ok {
 				t.Errorf("%s: the boot that was given it ignored it", name)
 			}
 		}
@@ -268,7 +270,7 @@ func TestRequestOfBackend(t *testing.T) {
 		}
 	})
 	t.Run("ignored is as the boot was given it", func(t *testing.T) {
-		ignored := machine.Region("host", machine.BootIgnored)
+		ignored := statekey.Region("host", statekey.BootIgnored)
 		m, _, _ := backed(t, nil)
 		applied(t, m, bootReq("Pxe", "", true), hostOn, ignoring, found)
 		if _, ok := m.View().Value(ignored); ok {
@@ -277,7 +279,7 @@ func TestRequestOfBackend(t *testing.T) {
 		applied(t, m, again, onceReset(found))
 		wantValue(t, m, ignored, "Pxe", "the boot that ignored it")
 		applied(t, m, again)
-		if v := read(m.View(), machine.Faulted("host", machine.FaultIgnoreOverride)); len(v) != 0 {
+		if v := read(m.View(), statekey.Faulted("host", statekey.FaultIgnoreOverride)); len(v) != 0 {
 			t.Error("the fault outlives the boot that it was of")
 		}
 	})
@@ -345,7 +347,7 @@ func TestGuestOrder(t *testing.T) {
 	t.Run("the last write wins over an order of the guest's that was not heard yet, whatever its text", func(t *testing.T) {
 		const cb = `["Boot0003","Boot0002"]`
 		ab2, ba2 := order("Boot0001", "Boot0002"), order("Boot0002", "Boot0001")
-		staged := cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{machine.BootEntries: ab}})
+		staged := cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{statekey.BootEntries: ab}})
 		for name, write := range map[string]func(t *testing.T, m *machine.Core){
 			"the same order":      func(t *testing.T, m *machine.Core) { applied(t, m, ab2) },
 			"another and it back": func(t *testing.T, m *machine.Core) { applied(t, m, ba2, ab2) },

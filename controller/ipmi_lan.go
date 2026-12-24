@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 

@@ -8,15 +8,15 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/local"
 )
 
@@ -236,7 +236,7 @@ func RootRig(t *testing.T, admin string) Rig {
 	t.Helper()
 	table := local.TestRoost(t)
 	return Rig{RedfishAddr: testkit.Loopback(), AdminAddr: admin, AdminToken: AdminSecret,
-		Capture: ImportedAs(t, RootDump(t), "plain", table), Profiles: table}
+		Capture: ImportedAs(t, admitted.RootDump(t), "plain", table), Profiles: table}
 }
 
 // SupervisedRig is a node numbered index that serves sessions under NodeRules.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -68,7 +69,7 @@ func TestResetOfAnUnwiredController(t *testing.T) {
 	}{
 		{"an unknown controller", machine.Result{Outcome: machine.Invalid}, true},
 		{"another refusal", machine.Result{Outcome: machine.Refused, Constraint: "transition"}, true},
-		{"a node with no power", machine.Result{Outcome: machine.Refused, Constraint: machine.ACOff}, false},
+		{"a node with no power", machine.Result{Outcome: machine.Refused, Constraint: statekey.ACOff}, false},
 		{"a machine that has stopped", machine.Result{Outcome: machine.Invalid, Constraint: machine.Stopped}, false},
 		{"applied", machine.Result{Outcome: machine.Applied}, false},
 	} {

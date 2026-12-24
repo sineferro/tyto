@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -23,11 +24,11 @@ func TestVersionNumber(t *testing.T) {
 	}
 }
 
-type fakeView map[machine.Key]machine.Value
+type fakeView map[statekey.Key]machine.Value
 
 func (fakeView) Now() time.Time { return time.Time{} }
 func (fakeView) Seq() uint64    { return 0 }
-func (v fakeView) Value(k machine.Key) (machine.Value, bool) {
+func (v fakeView) Value(k statekey.Key) (machine.Value, bool) {
 	x, ok := v[k]
 	return x, ok
 }
@@ -41,18 +42,19 @@ func TestRegisterOf(t *testing.T) {
 		view fakeView
 		want byte
 	}{
-		{"a version is the active slot's", version, fakeView{machine.Slot("bmc", "image", machine.Active): valid("1.7.3")}, 7},
-		{"a version of another slot is not", version, fakeView{machine.Slot("bmc", "image", machine.Pending): valid("1.7.3")}, 0},
-		{"a version that cannot be read is 0", version, fakeView{machine.Slot("bmc", "image", machine.Active): {
+		{"a version is the active slot's", version, fakeView{statekey.Slot("bmc", "image", statekey.Active): valid("1.7.3")}, 7},
+		{"a version of another slot is not", version, fakeView{statekey.Slot("bmc", "image", statekey.Pending): valid("1.7.3")},
+			0},
+		{"a version that cannot be read is 0", version, fakeView{statekey.Slot("bmc", "image", statekey.Active): {
 			Text: "1.7.3", Validity: machine.Unpowered}}, 0},
 		{"presence of a dark part is 0", platform.RecipeRegister{Reads: platform.ReadsPresence, Of: "card1"},
-			fakeView{machine.Faulted("card1", machine.FaultDark): valid("")}, 0},
+			fakeView{statekey.Faulted("card1", statekey.FaultDark): valid("")}, 0},
 		{"presence of a part nothing is said of is 1", platform.RecipeRegister{Reads: platform.ReadsPresence, Of: "card1"},
 			fakeView{}, 1},
 		{"power of a part that is turning off is 1", platform.RecipeRegister{Reads: platform.ReadsPower, Of: "host"},
-			fakeView{machine.Region("host", machine.PowerRegion): valid(machine.PoweringOff)}, 1},
+			fakeView{statekey.Region("host", statekey.PowerRegion): valid(statekey.PoweringOff)}, 1},
 		{"power of a part that is off is 0", platform.RecipeRegister{Reads: platform.ReadsPower, Of: "host"},
-			fakeView{machine.Region("host", machine.PowerRegion): valid("off")}, 0},
+			fakeView{statekey.Region("host", statekey.PowerRegion): valid("off")}, 0},
 	} {
 		if got := registerOf(c.reg, c.view); got != c.want {
 			t.Errorf("%s: read %d, want %d", c.name, got, c.want)

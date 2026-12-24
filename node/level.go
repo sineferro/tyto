@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/node/blueprint"

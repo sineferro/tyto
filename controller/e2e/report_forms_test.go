@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -42,14 +43,14 @@ var entryValues = map[string]machine.Value{"e0": valid("40.250"), "e1": valid("P
 // entrySim answers the report of entryKinds with each entry bound in the forms bodies gives a report, read from
 // values, the report's, or where it holds none from inMachine, the machine's by key.
 func entrySim(t *testing.T, bodies profile.Bodies, body string, values map[string]machine.Value,
-	inMachine map[machine.Key]machine.Value, opts ...controller.Option) *controller.Sim {
+	inMachine map[statekey.Key]machine.Value, opts ...controller.Option) *controller.Sim {
 	t.Helper()
 	kinds := []controller.Kind{controller.Number, controller.Text, controller.Bool, controller.Bool, controller.Number}
 	var rows []controller.BoundProperty
 	for i, k := range kinds {
 		at := "/MetricValues/" + string(rune('0'+i))
 		rows = append(rows, controller.BoundProperty{Pointer: at + "/MetricValue",
-			Key:  machine.Quantity("q" + string(rune('0'+i))),
+			Key:  statekey.Quantity("q" + string(rune('0'+i))),
 			Kind: k, Number: bodies.Numbers[profile.Report].V, Entry: "e" + string(rune('0'+i)), Stamp: at + "/Timestamp",
 			Forms: bodies.Report.V})
 	}
@@ -171,7 +172,7 @@ func TestRenderEntryForms(t *testing.T) {
 			value string
 			mark  string
 		}{{valid("40.25"), `"40.25"`, "false"}, {machine.Value{Text: "40.25", Validity: machine.Absent}, `"nan"`, "true"}} {
-			inMachine := map[machine.Key]machine.Value{machine.Quantity("q0"): c.v}
+			inMachine := map[statekey.Key]machine.Value{statekey.Quantity("q0"): c.v}
 			got := string(get(entrySim(t, stating, entryKinds(), values, inMachine), report).Body)
 			if want := `"MetricId":"M0","MetricValue":` + c.value + `,"Timestamp":"2026-01-01T00:00:00Z",` +
 				`"Oem":{"Synthetic":{"MetricValueStale":` + c.mark + `}}`; !strings.Contains(got, want) {

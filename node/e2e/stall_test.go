@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -62,9 +62,9 @@ func taskRead(t *testing.T, r *replay, loc string) (state string, percent int, e
 
 // The slots of the BIOS, which the good image sets, as the machine holds them.
 var (
-	biosApplying = machine.Slot("bios", "fw", machine.Applying)
-	biosPending  = machine.Slot("bios", "fw", machine.Pending)
-	biosActive   = machine.Slot("bios", "fw", machine.Active)
+	biosApplying = statekey.Slot("bios", "fw", statekey.Applying)
+	biosPending  = statekey.Slot("bios", "fw", statekey.Pending)
+	biosActive   = statekey.Slot("bios", "fw", statekey.Active)
 )
 
 // stallPhases are the phases a stall may hold an update in, the percent its Task shows there, the time the update

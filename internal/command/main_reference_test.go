@@ -32,14 +32,14 @@ type documented struct {
 	flags []config.Flag
 }
 
-var documentedCommands = documentedIn(program.Name, tools())
+var documentedCommands = documentedIn(Program.Name, tools())
 
 // documentedIn is each command of tools, under the command at parent, in the order of their paths.
 func documentedIn(parent string, tools []cli.Tool) (out []documented) {
 	for _, t := range tools {
 		name, _, _ := strings.Cut(t.Use, " ")
 		path := parent + " " + name
-		out = append(append(out, documented{path, t.Exits, program.Flags(t.Flags)}), documentedIn(path, t.Sub)...)
+		out = append(append(out, documented{path, t.Exits, Program.Flags(t.Flags)}), documentedIn(path, t.Sub)...)
 	}
 	slices.SortFunc(out, func(a, b documented) int { return strings.Compare(a.path, b.path) })
 	return out
@@ -142,7 +142,7 @@ func exitReference(root *cobra.Command, docs []documented) string {
 			if r.Kind >= 0 {
 				code = strconv.Itoa(int(r.Kind))
 			}
-			fmt.Fprintf(&b, "| %s | %s |\n", code, cell(program.Words(r.Words)))
+			fmt.Fprintf(&b, "| %s | %s |\n", code, cell(Program.Words(r.Words)))
 		}
 	}
 	return b.String()
@@ -152,7 +152,10 @@ const configIntro = `Each setting of a command, and where it may be given. A val
 then the environment, then the ` + "`--config`" + ` file, then the default. The file is one YAML mapping of setting names
 to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
 A fixed setting is no setting: its default always stands. A ` + "`TYTO_`" + ` variable whose name no command
-reads is refused, naming it, except those that begin ` + "`TYTO_TEST_`" + `, which belong to the tests.`
+reads is refused, naming it, except those that begin ` + "`TYTO_TEST_`" + `, which belong to the tests. The program
+roost has the commands of ` + "`capture`, `record` and `roost`" + ` too, but for ` + "`roost check`" + ` and
+` + "`roost compare`" + `, and reads ` + "`ROOST_`" + ` variables: where one is set, and nothing gives tyto the same
+setting, those commands say so on standard error and go on without it.`
 
 // sources are where a command whose table is flags reads f from.
 func sources(f config.Flag, flags []config.Flag) string {

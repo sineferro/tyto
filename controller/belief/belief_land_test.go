@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -227,7 +228,7 @@ func TestDesyncLandingRefused(t *testing.T) {
 		rep.Refused[0].Outcome != string(machine.Invalid) || !rep.Refused[0].At.Equal(epoch.Add(time.Second)) {
 		t.Errorf("report %+v, want the landing refused and recorded at the cycle", rep)
 	}
-	if v, ok := w.b.View().Value(machine.Attached("host", "late")); !ok || v.Text != "x" || len(rep.Differs) != 1 {
+	if v, ok := w.b.View().Value(statekey.Attached("host", "late")); !ok || v.Text != "x" || len(rep.Differs) != 1 {
 		t.Errorf("the controller shows %q, %v: a refused landing leaves what the controller was asked", v.Text, ok)
 	}
 }
@@ -289,9 +290,9 @@ func TestDesyncReports(t *testing.T) {
 // watcher is another controller's hook that looks on as it is told of each command the machine took.
 type watcher struct{ look func() }
 
-func (watcher) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
+func (watcher) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
 
-func (w watcher) Took(machine.Command, time.Time, []machine.Key, machine.Instant, func(machine.Command) machine.Result) {
+func (w watcher) Took(machine.Command, time.Time, []statekey.Key, machine.Instant, func(machine.Command) machine.Result) {
 	w.look()
 }
 

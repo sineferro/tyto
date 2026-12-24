@@ -11,8 +11,8 @@ import (
 
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -42,9 +42,9 @@ func (mo *Model) unvalidated(held *operator.Unvalidated) *operator.Unvalidated {
 	if held != nil {
 		return held
 	}
-	key := machine.Region(mo.Computer, machine.PowerRegion)
+	key := statekey.Region(mo.Computer, statekey.PowerRegion)
 	on, _ := mo.Machine.View().Value(key)
-	if mo.pl.Covered() && controller.Rendered(key, on.Text) == mo.hostPower {
+	if mo.pl.Covered() && statekey.Rendered(key, on.Text) == mo.hostPower {
 		return nil
 	}
 	var levels []string
@@ -71,7 +71,7 @@ func (mo *Model) divergences() []operator.Divergence {
 	var out []operator.Divergence
 	view := mo.Machine.View()
 	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
-		if part, ok := view.Value(machine.Region(c, machine.SettingsEmptied)); ok {
+		if part, ok := view.Value(statekey.Region(c, statekey.SettingsEmptied)); ok {
 			out = append(out, operator.Divergence{Kind: operator.SettingsEmptied, Where: c, What: part.Text})
 		}
 	}

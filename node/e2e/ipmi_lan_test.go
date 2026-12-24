@@ -13,11 +13,11 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )

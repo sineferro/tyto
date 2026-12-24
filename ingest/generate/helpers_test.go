@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/ingest/importer"
 )
 
 // The cases that run on each machine of a roost take what the machine file declares as their oracle and the capture its

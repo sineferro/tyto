@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"

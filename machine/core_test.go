@@ -16,6 +16,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 )
@@ -34,7 +35,7 @@ func TestNew(t *testing.T) {
 		delete(state, hostBoot)
 		m := build(t, rigOpts{state: state})
 		v := read(m.View(), pw("nic1"), hostBoot)
-		if v[pw("nic1")] != valid(machine.PowerOff) || v[hostBoot] != valid(machine.BootNone) {
+		if v[pw("nic1")] != valid(statekey.PowerOff) || v[hostBoot] != valid(statekey.BootNone) {
 			t.Errorf("defaulted regions %+v, want the nic off and boot progress at its start", v)
 		}
 	})
@@ -49,22 +50,22 @@ func TestNew(t *testing.T) {
 				}
 			}
 		}
-		gpus(machine.PowerOn)
+		gpus(statekey.PowerOn)
 		mustDo(t, m, hostOff, machine.Applied)
-		gpus(machine.PowerOff)
+		gpus(statekey.PowerOff)
 		mustDo(t, m, feedOff, machine.Applied)
-		gpus(machine.PowerOff)
-		if v := read(m.View(), nodePower); v[nodePower] != valid(machine.ACOff) {
+		gpus(statekey.PowerOff)
+		if v := read(m.View(), nodePower); v[nodePower] != valid(statekey.ACOff) {
 			t.Fatalf("node %+v after AC loss", v)
 		}
 		mustDo(t, m, feedOn, machine.Applied)
-		gpus(machine.PowerOff)
-		if v := read(m.View(), nodePower, hostPower); v[nodePower] != valid(machine.Standby) ||
-			v[hostPower] != valid(machine.PowerOff) {
+		gpus(statekey.PowerOff)
+		if v := read(m.View(), nodePower, hostPower); v[nodePower] != valid(statekey.Standby) ||
+			v[hostPower] != valid(statekey.PowerOff) {
 			t.Fatalf("after AC restore %+v, want the node on standby and the host off", v)
 		}
 		mustDo(t, m, hostOn, machine.Applied)
-		gpus(machine.PowerOn)
+		gpus(statekey.PowerOn)
 	})
 	t.Run("the synthetic host powers on only while its PSU is on", func(t *testing.T) {
 		m := modelledMachine(t)
@@ -84,7 +85,7 @@ func TestNew(t *testing.T) {
 	}
 	guard := func(g string) machine.Config {
 		return edit(chartEdit(func(s map[string]platform.Chart) {
-			s["nic1"] = chart("host", []string{machine.PowerRegion}, nil, map[string]string{"power-on": g})
+			s["nic1"] = chart("host", []string{statekey.PowerRegion}, nil, map[string]string{"power-on": g})
 		}))
 	}
 	for name, c := range map[string]machine.Config{
@@ -93,12 +94,12 @@ func TestNew(t *testing.T) {
 		"no history":                    edit(func(c *machine.Config) { c.History = 0 }),
 		"the node missing":              edit(func(c *machine.Config) { delete(c.State, nodePower) }),
 		"a power state that is not one": edit(func(c *machine.Config) { c.State[pw("nic1")] = valid("Sideways") }),
-		"a transitional power state":    edit(func(c *machine.Config) { c.State[hostPower] = valid(machine.PoweringOn) }),
+		"a transitional power state":    edit(func(c *machine.Config) { c.State[hostPower] = valid(statekey.PoweringOn) }),
 		"a key the machine does not hold": edit(func(c *machine.Config) {
-			c.State[machine.Region("host", "uptime")] = valid("1")
+			c.State[statekey.Region("host", "uptime")] = valid("1")
 		}),
 		"a slot of a firmware the part lacks": edit(func(c *machine.Config) {
-			c.State[machine.Slot("gpu1", "oprom", machine.Active)] = valid("1")
+			c.State[statekey.Slot("gpu1", "oprom", statekey.Active)] = valid("1")
 		}),
 		"a region the machine does not run": edit(chartEdit(func(s map[string]platform.Chart) {
 			c := s["gpu1"]
@@ -106,19 +107,19 @@ func TestNew(t *testing.T) {
 			s["gpu1"] = c
 		})),
 		"a guard it cannot read": edit(chartEdit(func(s map[string]platform.Chart) {
-			s["nic1"] = chart("host", []string{machine.PowerRegion}, nil, map[string]string{"power-on": "host is on"})
+			s["nic1"] = chart("host", []string{statekey.PowerRegion}, nil, map[string]string{"power-on": "host is on"})
 		})),
 		"a guard with one equals sign":    guard("mirror(host.power) = on"),
 		"a guard with no value":           guard("mirror(host.power) == "),
 		"a guard mirroring nothing":       guard("mirror() == on"),
 		"a guard with more than one test": guard("mirror(host.power) == on && mirror(psu1.power) == on"),
 		"a guard of no transition": edit(chartEdit(func(s map[string]platform.Chart) {
-			s["nic1"] = chart("host", []string{machine.PowerRegion}, nil,
+			s["nic1"] = chart("host", []string{statekey.PowerRegion}, nil,
 				map[string]string{"sideways": "mirror(host.power) == on"})
 		})),
 		"an inequality on a key the machine does not hold": guard("mirror(host.uptime) != on"),
 		"a guard on a key the machine does not hold": edit(chartEdit(func(s map[string]platform.Chart) {
-			s["nic1"] = chart("host", []string{machine.PowerRegion}, nil,
+			s["nic1"] = chart("host", []string{statekey.PowerRegion}, nil,
 				map[string]string{"power-on": "mirror(host.uptime) == on"})
 		})),
 		"delays for no computer": edit(func(c *machine.Config) {
@@ -144,7 +145,7 @@ func modelledMachine(t *testing.T) *machine.Core {
 // modelledPlatform is the hardware of the test roost's synthetic platform, a processor, an accelerator, two supplies
 // and a fan, and the state it settles in with its feed restored and the host on. It is read as it stands: the machine's
 // tests do not depend on the simulator.
-func modelledPlatform(t *testing.T) (*platform.Hardware, map[machine.Key]machine.Value) {
+func modelledPlatform(t *testing.T) (*platform.Hardware, map[statekey.Key]machine.Value) {
 	t.Helper()
 	root, err := os.OpenRoot(filepath.Join("..", "testing", "roost", "platforms", "relay"))
 	if err != nil {
@@ -216,7 +217,7 @@ func TestMayHold(t *testing.T) {
 	host.SettingsPart, host.SettingsFirmware, host.Failures = "bios", "fw", []string{"A.1"}
 	whole := of(host)
 	host.KeepSettings = true
-	for k, want := range map[machine.Key][2]bool{
+	for k, want := range map[statekey.Key][2]bool{
 		"host.boot-enabled": {true, true}, "gpu1.boot-enabled": {}, "card9.boot-enabled": {},
 		"host.staged.Mode": {true, true}, "host.setting.Mode": {true, true}, "gpu1.setting.Mode": {},
 		"host.media.1": {true, true}, "gpu1.media.1": {},
@@ -241,12 +242,12 @@ func TestMayHold(t *testing.T) {
 // The keys are those a platform's initial state is written with.
 func TestKeys(t *testing.T) {
 	for _, c := range []struct{ got, want string }{
-		{machine.Region("host", machine.PowerRegion).String(), "host.power"},
-		{machine.Region(machine.Unit, machine.PowerRegion).String(), "node.power"},
-		{machine.Region("host", machine.BootProgress).String(), "host.boot-progress"},
-		{machine.Slot("gpu1", "fw", machine.Active).String(), "gpu1.fw.active"},
-		{machine.Slot("bridge3", "fw", machine.Pending).String(), "bridge3.fw.pending"},
-		{machine.Quantity("gpu1.temp0").String(), "q:gpu1.temp0"},
+		{statekey.Region("host", statekey.PowerRegion).String(), "host.power"},
+		{statekey.Region(statekey.Unit, statekey.PowerRegion).String(), "node.power"},
+		{statekey.Region("host", statekey.BootProgress).String(), "host.boot-progress"},
+		{statekey.Slot("gpu1", "fw", statekey.Active).String(), "gpu1.fw.active"},
+		{statekey.Slot("bridge3", "fw", statekey.Pending).String(), "bridge3.fw.pending"},
+		{statekey.Quantity("gpu1.temp0").String(), "q:gpu1.temp0"},
 	} {
 		if c.got != c.want {
 			t.Errorf("key %q, want %q", c.got, c.want)
@@ -293,8 +294,8 @@ func TestConfigCopied(t *testing.T) {
 	delays["host"].Resets[machine.DCCycle] = 0
 	delays["host"] = machine.Delays{}
 	mustDo(t, m, reset(bmc, machine.DCCycle), machine.Applied)
-	wantValue(t, m, hostPower, machine.PowerOff, "down for the DC cycle the machine was given")
+	wantValue(t, m, hostPower, statekey.PowerOff, "down for the DC cycle the machine was given")
 	clk.Advance(time.Second)
 	mustDo(t, m, hostOff, machine.Applied)
-	wantValue(t, m, hostPower, machine.PoweringOff, "for the delay the machine was given")
+	wantValue(t, m, hostPower, statekey.PoweringOff, "for the delay the machine was given")
 }

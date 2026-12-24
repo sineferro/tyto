@@ -225,11 +225,11 @@ func TestReleaseHasNoHook(t *testing.T) {
 	}
 	// One variable of each package that holds hooks: the hooks build holds every one, so that a name gone stale is seen.
 	for _, name := range []string{
-		"roost/internal/dirlock.onGranted", "tyto/internal/dirlock.onGranted", "roost/capture.killing",
+		"roost/capture.killing",
 		"roost/internal/trace.granting", "roost/internal/record.flushing", "roost/sanitize.stepping",
 		"roost/program/version.overridden",
-		"tyto/author.stepping", "tyto/compare.passing",
-		"tyto/ingest/generate.bound", "tyto/node.crashing", "tyto/node/board.relaying", "tyto/view/https.heldHook",
+		"roost/characterize.stepping", "tyto/compare.passing",
+		"roost/characterize/quantity.bound", "tyto/node.crashing", "tyto/node/board.relaying", "tyto/view/https.heldHook",
 	} {
 		if variable(released, name) {
 			t.Errorf("the release binary holds the variable %s", name)
@@ -239,11 +239,13 @@ func TestReleaseHasNoHook(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"roost/format/machinefile.parse", "tyto/author.decodeBody", "tyto/author.maxRoostEntries",
-		"tyto/ingest/generate.maxPlaces",
-		"tyto/ingest/generate.maxTries", "tyto/ingest/generate.maxTotal", "tyto/ingest/generate.maxTotalBytes",
-		"tyto/ingest/generate.literalIndex", "tyto/ingest/importer.defaults", "tyto/ingest/importer.maxRootLinks",
-		"tyto/ingest/importer.maxRootBytes", "tyto/ingest/importer.toolBounds", "tyto/ingest/replica.draw",
+		"roost/format/machinefile.parse", "roost/characterize.decodeBody", "roost/characterize.maxRoostEntries",
+		"roost/characterize/quantity.maxPlaces", "roost/characterize/quantity.maxTries",
+		"roost/characterize/quantity.maxTotal", "roost/characterize/quantity.maxTotalBytes",
+		"roost/characterize/quantity.literalIndex", "roost/characterize/importer.defaults",
+		"roost/characterize/importer.maxRootLinks", "roost/characterize/importer.maxRootBytes",
+		"roost/characterize/importer.toolBounds",
+		"tyto/ingest/replica.draw",
 		"tyto/emulated/probe.open", "tyto/emulated/probe.stopRun", "tyto/emulated/probe.askOver",
 		"tyto/internal/command.probeRun", "tyto/internal/command.checkRoost",
 	} {
@@ -252,8 +254,8 @@ func TestReleaseHasNoHook(t *testing.T) {
 		}
 	}
 	// The constant is in neither build.
-	if !variable(hooked, "tyto/author.decodeBody") {
-		t.Error("the hooks build lacks the variable author.decodeBody, so the probe sees nothing")
+	if !variable(hooked, "roost/characterize.decodeBody") {
+		t.Error("the hooks build lacks the variable characterize.decodeBody, so the probe sees nothing")
 	}
 }
 

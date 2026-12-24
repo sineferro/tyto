@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // writerLoop is how work reaches the writer goroutine and how it is stopped.
@@ -33,7 +34,7 @@ type published struct {
 	bytes    int    // of the keys and texts in hist
 	dropped  uint64 // the last sequence number dropped from hist
 	clocks   ClockHistory
-	changed  map[Key]uint64 // the sequence number of each quantity's last event
+	changed  map[statekey.Key]uint64 // the sequence number of each quantity's last event
 	more     chan struct{}
 	rest     bool          // whether the machine, as last shown, has come to rest
 	restMore chan struct{} // closed at the next change shown or of rest, which may come with nothing shown
@@ -86,7 +87,7 @@ func (m *Core) DoSeen(c Command, computer, seen string) Result {
 	m.submit(func() {
 		now := m.now()
 		m.drain(now)
-		if m.head.text(Region(computer, PowerRegion)) != seen {
+		if m.head.text(statekey.Region(computer, statekey.PowerRegion)) != seen {
 			r = refused(Moved)
 			return
 		}
@@ -118,12 +119,12 @@ type Hook interface {
 	// Take says whether the machine commits c, a command of the controller's that it would take: changes are what it
 	// would change and targets every key it would set, changed or not. False answers c as applied and commits nothing.
 	// Take and Took may read targets until they return, and no later.
-	Take(c Command, changes []Change, targets []Key, at time.Time) bool
+	Take(c Command, changes []Change, targets []statekey.Key, at time.Time) bool
 	// Took is told of each command and transition the machine took at at, a command that changed nothing included,
 	// every key it set, and the machine as it left it. A tick straight after another sets only the signals that nothing
 	// but time changes. apply applies a command at once, as from its source and at the same instant, before any other; no
 	// reader sees the machine between c and what apply lands.
-	Took(c Command, at time.Time, targets []Key, truth Instant, apply func(Command) Result)
+	Took(c Command, at time.Time, targets []statekey.Key, truth Instant, apply func(Command) Result)
 	// Shown is told once readers see the machine as the writer's step left it, so that what the hook shows of what it
 	// changed in the step is never seen apart from the machine.
 	Shown()
@@ -165,7 +166,7 @@ func (m *Core) ClockAt(computer string, at time.Time) time.Duration {
 }
 
 // LastChange follows Machine.
-func (m *Core) LastChange(quantity Key) uint64 {
+func (m *Core) LastChange(quantity statekey.Key) uint64 {
 	m.pub.mu.Lock()
 	defer m.pub.mu.Unlock()
 	return m.pub.changed[quantity]

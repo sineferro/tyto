@@ -5,9 +5,10 @@ description: Use when taking a machine from captures of its BMC, or from its BMC
 
 # Characterise a machine
 
-`docs/guides/characterize.md` walks the whole loop once on a stand-in unit; `docs/guides/author.md` says what scaffold
-and gaps write and what each gap class means; every key is in roost's
-`docs/reference/roost.md` (https://github.com/sineferro/roost/blob/main/docs/reference/roost.md). Placeholders: `<roost>`,
+`docs/guides/characterize.md` walks the whole loop once on a stand-in unit. roost has the rest:
+`docs/guides/author.md` (https://github.com/sineferro/roost/blob/main/docs/guides/author.md) says what scaffold and gaps write
+and what each gap class means, and `docs/reference/roost.md`
+(https://github.com/sineferro/roost/blob/main/docs/reference/roost.md) has every key. Placeholders: `<roost>`,
 `<capture>` (a name under `<roost>/captures/sanitized/`), `<tree>`, `<machine>`, `<label>`.
 
 Code proposes; you drive the loop and make the judgement calls. Run every command but `tyto capture` with the `TYTO_`

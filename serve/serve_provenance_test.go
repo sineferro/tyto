@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -32,7 +33,7 @@ func TestServeProvenance(t *testing.T) {
 		}
 		named := func(t *testing.T, family string, args ...string) (gotDigest, gotRevision *string) {
 			t.Helper()
-			_, admin, _ := launched(t, "", append([]string{"--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"),
+			_, admin, _ := launched(t, "", append([]string{"--replay", admitted.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"),
 				"--family", family, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}, args...)...)
 			var status struct {
 				Digest   *string `json:"roostDigest"`
@@ -84,7 +85,7 @@ func TestServeProvenance(t *testing.T) {
 			}
 			const want = "tyto serve: --roost is refused: machines is not laid out as a roost: " +
 				"an entry that is no file, directory or link\n"
-			code, _, stderr := ranServe(t, "", "--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--family", "dmtf",
+			code, _, stderr := ranServe(t, "", "--replay", admitted.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--family", "dmtf",
 				"--roost", odd, "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
 			if code != 4 || stderr != want {
 				t.Errorf("exit %d, stderr %q; want 4 and %q", code, stderr, want)
@@ -100,7 +101,7 @@ func TestServeProvenance(t *testing.T) {
 				{[]string{"--roost", dir, "--roost-revision", "HUNTER2 two"},
 					"tyto serve: --roost-revision is at most 128 bytes of printable ASCII, with no space\n"},
 			} {
-				code, _, stderr := ranServe(t, "", append([]string{"--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"),
+				code, _, stderr := ranServe(t, "", append([]string{"--replay", admitted.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"),
 					"--family", "dmtf", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0"}, c.args...)...)
 				if code != 2 || stderr != c.want {
 					t.Errorf("%q: exit %d, stderr %q; want 2 and %q", c.args, code, stderr, c.want)
@@ -239,7 +240,7 @@ func TestServeCaptures(t *testing.T) {
 		t.Run("a node of a machine's file, or of a capture directory, names none", func(t *testing.T) {
 			_, admin, _ := launched(t, "", "--roost", local.TestRoostDir(), "--platform", "levels", "--bundle", "b1",
 				"--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
-			_, replayed, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--roost", dir,
+			_, replayed, _ := launched(t, "", "--replay", admitted.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--roost", dir,
 				"--family", "levels", "--addr", "127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
 			for name, at := range map[string]string{"machine": admin, "directory": replayed} {
 				if got := served(t, at); got != nil {

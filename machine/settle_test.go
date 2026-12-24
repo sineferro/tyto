@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
 func settleCfg() machine.Config {
 	return machine.Config{SKU: "rig", Hardware: rigHardware(), History: 1 << 12,
-		State: map[machine.Key]machine.Value{gpuActive: valid("1.0"), bioActive: valid("1.0")},
+		State: map[statekey.Key]machine.Value{gpuActive: valid("1.0"), bioActive: valid("1.0")},
 		Hosts: none(machine.OSHonours), Delays: map[string]machine.Delays{"host": {On: 2 * time.Second, Off: 2 * time.Second}}}
 }
 
@@ -24,8 +25,8 @@ var (
 )
 
 // regionsOf is the regions of want, as the settle holds them.
-func regionsOf(want map[machine.Key]machine.Value, got map[machine.Key]machine.Value) map[machine.Key]machine.Value {
-	out := map[machine.Key]machine.Value{}
+func regionsOf(want map[statekey.Key]machine.Value, got map[statekey.Key]machine.Value) map[statekey.Key]machine.Value {
+	out := map[statekey.Key]machine.Value{}
 	for k := range want {
 		out[k] = got[k]
 	}
@@ -102,8 +103,8 @@ func TestStart(t *testing.T) {
 			for _, c := range []struct {
 				name  string
 				power string
-				want  map[machine.Key]machine.Value
-			}{{"on", machine.PowerOn, powered()}, {"off", machine.PowerOff, standby()}} {
+				want  map[statekey.Key]machine.Value
+			}{{"on", statekey.PowerOn, powered()}, {"off", statekey.PowerOff, standby()}} {
 				cfg := settleCfg()
 				cfg.State[hostPower] = valid(c.power)
 				got, _, err := machine.Start(cfg, "host")
@@ -118,25 +119,25 @@ func TestStart(t *testing.T) {
 			func(t *testing.T) {
 				// A BMC leaves the last boot's progress in place when the host goes off.
 				cfg := settleCfg()
-				cfg.State[hostPower] = valid(machine.PowerOff)
+				cfg.State[hostPower] = valid(statekey.PowerOff)
 				cfg.State[hostBoot] = valid("OSRunning")
 				got, _, err := machine.Start(cfg, "host")
-				if err != nil || got[hostPower].Text != machine.PowerOff || got[hostBoot].Text != "OSRunning" {
+				if err != nil || got[hostPower].Text != statekey.PowerOff || got[hostBoot].Text != "OSRunning" {
 					t.Errorf("Start = %v, %v; want the host off and its progress as captured", got, err)
 				}
 			})
 		t.Run("a host captured off keeps only its boot progress: a part captured off that settles on is refused",
 			func(t *testing.T) {
 				cfg := settleCfg()
-				cfg.State[hostPower] = valid(machine.PowerOff)
-				cfg.State[machine.Region("fan1", machine.PowerRegion)] = valid(machine.PowerOff)
+				cfg.State[hostPower] = valid(statekey.PowerOff)
+				cfg.State[statekey.Region("fan1", statekey.PowerRegion)] = valid(statekey.PowerOff)
 				if _, _, err := machine.Start(cfg, "host"); !errors.Is(err, machine.ErrMidBoot) {
 					t.Errorf("Start = %v, want the fan captured off refused", err)
 				}
 			})
 		t.Run("a region captured at another value than the machine settles at is refused", func(t *testing.T) {
 			cfg := settleCfg()
-			cfg.State[hostPower] = valid(machine.PowerOn)
+			cfg.State[hostPower] = valid(statekey.PowerOn)
 			cfg.State[hostBoot] = valid("MemoryInitializationStarted")
 			if _, _, err := machine.Start(cfg, "host"); !errors.Is(err, machine.ErrMidBoot) {
 				t.Errorf("Start = %v, want the captured POST state refused", err)
@@ -153,7 +154,7 @@ func TestStart(t *testing.T) {
 	t.Run("unset regions", func(t *testing.T) {
 		t.Run("the regions it lists are those neither the settle moved nor the state bound", func(t *testing.T) {
 			cfg := settleCfg()
-			cfg.State[hostPower] = valid(machine.PowerOff)
+			cfg.State[hostPower] = valid(statekey.PowerOff)
 			_, unset, err := machine.Start(cfg, "host")
 			if err != nil || slices.Contains(unset, hostPower) || slices.Contains(unset, nodePower) ||
 				!slices.Contains(unset, hostBoot) || !slices.Contains(unset, pw("gpu1")) {

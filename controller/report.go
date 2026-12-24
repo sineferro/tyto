@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
@@ -41,8 +42,8 @@ type Reports struct {
 
 	mu      sync.Mutex
 	entries map[string]*entry
-	follows map[machine.Key]bool          // the keys of the entries' quantities, and the node's power region
-	sources map[machine.Key]machine.Value // each of them, as of seq
+	follows map[statekey.Key]bool          // the keys of the entries' quantities, and the node's power region
+	sources map[statekey.Key]machine.Value // each of them, as of seq
 	seq     uint64
 	seen    time.Time // when the batches were last followed
 	from    time.Time // no refresh at or before it is taken: the start, the last restart, restore or return of AC
@@ -67,8 +68,8 @@ type entry struct {
 // an id or quantity holding '@', an id given twice, a quantity that names an entry or that m lacks, and an interval
 // that is not a whole number of seconds.
 func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, error) {
-	r := &Reports{m: m, clk: clk, entries: map[string]*entry{}, follows: map[machine.Key]bool{},
-		sources: map[machine.Key]machine.Value{}}
+	r := &Reports{m: m, clk: clk, entries: map[string]*entry{}, follows: map[statekey.Key]bool{},
+		sources: map[statekey.Key]machine.Value{}}
 	for _, e := range entries {
 		_, twice := r.entries[e.ID]
 		if e.ID == "" || twice || strings.Contains(e.ID, "@") || strings.Contains(e.Of, "@") ||
@@ -80,7 +81,7 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 	snap := m.View()
 	for _, e := range r.entries {
 		_, named := r.entries[e.Of]
-		v, held := snap.Value(machine.Quantity(e.Of))
+		v, held := snap.Value(statekey.Quantity(e.Of))
 		if named || !held {
 			return nil, ErrEntry
 		}
@@ -89,9 +90,9 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 		if e.Held.Validity != "" && !e.Captured.After(clk.Now()) {
 			e.val, e.at, e.shown = e.Held, e.Captured, e.Captured
 		}
-		r.follows[machine.Quantity(e.Of)] = true
+		r.follows[statekey.Quantity(e.Of)] = true
 	}
-	r.follows[machine.UnitPower] = true
+	r.follows[statekey.UnitPower] = true
 	r.resync(snap)
 	r.from = clk.Now()
 	return r, nil
@@ -187,8 +188,8 @@ func (r *Reports) follow() {
 
 // dark says whether the machine had no AC as of seq: the controller was unpowered and takes no refresh.
 func (r *Reports) dark() bool {
-	v, ok := r.sources[machine.UnitPower]
-	return ok && v.Text == machine.ACOff
+	v, ok := r.sources[statekey.UnitPower]
+	return ok && v.Text == statekey.ACOff
 }
 
 // lit makes AC coming back at at, where the machine was dark before, a start: no refresh due while it was gone is ever
@@ -215,7 +216,7 @@ func (r *Reports) take(e *entry, until time.Time) {
 		return
 	}
 	at := lastRefresh(until, e.Every, e.phase)
-	v, held := r.sources[machine.Quantity(e.Of)]
+	v, held := r.sources[statekey.Quantity(e.Of)]
 	if held && at.After(r.from) && !at.Before(r.paused) && (at.After(e.at) || e.at.After(r.clk.Now())) {
 		e.val, e.at, e.shown = v, at, r.clock.tell(at)
 	}

@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
@@ -306,7 +307,7 @@ func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool)
 		return staged{}, errors.Join(errSnapshot, err)
 	}
 	for _, e := range mo.b.Entries() {
-		if !img.Holds(machine.Quantity(e.Of)) {
+		if !img.Holds(statekey.Quantity(e.Of)) {
 			return staged{}, errSnapshot
 		}
 	}

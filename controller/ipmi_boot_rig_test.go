@@ -18,13 +18,14 @@ import (
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -134,11 +135,11 @@ func bootMachine(t *testing.T, clk clock.Clock) *machine.Core {
 		Hardware: &platform.Hardware{SKU: "neutral", Computers: map[string]platform.Computer{"host": {}},
 			Power:  platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
 			Wiring: map[string]platform.Wiring{"bmc": {Power: "host"}},
-			Statechart: map[string]platform.Chart{"host": {Regions: []string{machine.PowerRegion, machine.BootProgress},
+			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
 				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}}}},
-		State: map[machine.Key]machine.Value{machine.UnitPower: valid(machine.Main),
-			machine.Region("host", machine.PowerRegion):  valid(machine.PowerOn),
-			machine.Region("host", machine.BootProgress): valid("Booted")},
+		State: map[statekey.Key]machine.Value{statekey.UnitPower: valid(statekey.Main),
+			statekey.Region("host", statekey.PowerRegion):  valid(statekey.PowerOn),
+			statekey.Region("host", statekey.BootProgress): valid("Booted")},
 		Hosts: map[string]machine.Host{"host": {Complete: "Booted", OS: machine.OSHonours,
 			Post: []machine.Step{{State: "Memory", For: bootPost}, {State: "Booted"}}}}})
 	testkit.Must(t, err)
@@ -373,7 +374,7 @@ func (b *booter) wantNext(what, want string) {
 // wantTaken checks the target that the last boot took, empty for none.
 func (b *booter) wantTaken(want string) {
 	b.t.Helper()
-	if v, _ := b.m.View().Value(machine.Region("host", machine.BootConsumed)); v.Text != want {
+	if v, _ := b.m.View().Value(statekey.Region("host", statekey.BootConsumed)); v.Text != want {
 		b.t.Errorf("the boot took %q, want %q", v.Text, want)
 	}
 }

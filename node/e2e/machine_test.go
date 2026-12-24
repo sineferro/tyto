@@ -17,15 +17,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
@@ -668,7 +669,7 @@ func TestRelayModelServes(t *testing.T) {
 					m.Declared(t, path, "/Version"))
 			}
 		}
-		slot := machine.Slot(accel, pl.Hardware.Components[accel].Firmware[0], machine.Active)
+		slot := statekey.Slot(accel, pl.Hardware.Components[accel].Firmware[0], statekey.Active)
 		if v := machineAt(t, r.n, slot); v.Text != accelImage {
 			t.Errorf("the machine runs %s at %+v, want the bundle's %s", accel, v, accelImage)
 		}

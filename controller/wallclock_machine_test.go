@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
@@ -25,8 +26,8 @@ type rtcRig struct {
 	clk   *clock.Driven
 	m     *machinetest.Machine
 	s     *Sim
-	since machine.Key
-	rtc   machine.Key
+	since statekey.Key
+	rtc   statekey.Key
 
 	reports *Reports // of one entry, due every 100 s
 }
@@ -39,10 +40,10 @@ var rtcLog = EventLog{"log", "/log", "/log/Entries", platform.LogModel{Capacity:
 func newRTCRig(t *testing.T) *rtcRig {
 	t.Helper()
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	r := &rtcRig{t: t, clk: clk, since: machine.Region("host", machine.BootProgressSince),
-		rtc: machine.Region("host", machine.ClockOffset)}
-	r.m = machinetest.New(clk, map[machine.Key]machine.Value{r.since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid},
-		machine.Quantity("heat"): {Text: "1", Validity: machine.Valid}})
+	r := &rtcRig{t: t, clk: clk, since: statekey.Region("host", statekey.BootProgressSince),
+		rtc: statekey.Region("host", statekey.ClockOffset)}
+	r.m = machinetest.New(clk, map[statekey.Key]machine.Value{r.since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid},
+		statekey.Quantity("heat"): {Text: "1", Validity: machine.Valid}})
 	var err error
 	r.reports, err = NewReports(r.m, clk, []Entry{{ID: "/r", Of: "heat", Every: 100 * time.Second, Captured: time.Unix(1900, 0)}})
 	testkit.Must(t, err)
@@ -68,7 +69,7 @@ func newRTCRig(t *testing.T) *rtcRig {
 }
 
 // publishes has the machine say that key is text.
-func (r *rtcRig) publishes(key machine.Key, text string) {
+func (r *rtcRig) publishes(key statekey.Key, text string) {
 	r.m.Publish(machine.Command{}, machine.Change{Key: key, Value: machine.Value{Text: text, Validity: machine.Valid}})
 }
 
@@ -233,7 +234,7 @@ func TestClockMachine(t *testing.T) {
 // machine has dropped: nothing here reads the clock between a set of the RTC and what is checked.
 func TestClockUnread(t *testing.T) {
 	t.Parallel()
-	const fan = machine.Key("fan.power")
+	const fan = statekey.Key("fan.power")
 	t.Run("the machine's dates", func(t *testing.T) {
 		r := newRTCRig(t)
 		r.holds("3600")

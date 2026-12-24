@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
@@ -450,7 +451,7 @@ func TestReportEntryInvalid(t *testing.T) {
 		read := func() (string, string) { return readOn(tm.r) }
 		valid, _ := read()
 		if res := tm.r.n.Machine().Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-			Act: machine.Fault{Target: "chassis", Name: machine.FaultAbsent}}); res.Outcome != machine.Applied {
+			Act: machine.Fault{Target: "chassis", Name: statekey.FaultAbsent}}); res.Outcome != machine.Applied {
 			t.Fatal(res)
 		}
 		if v, mark := read(); v != valid || mark != "false" {

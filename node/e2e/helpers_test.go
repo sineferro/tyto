@@ -17,18 +17,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -478,10 +479,12 @@ func launchedNodes(t *testing.T, cfg rig, r node.Replicas) (redfish, admin []str
 }
 
 // machineAt is the value the node's machine holds at key, read from the snapshot the operator takes.
-func machineAt(t *testing.T, n served, key machine.Key) machine.Value {
+func machineAt(t *testing.T, n served, key statekey.Key) machine.Value {
 	t.Helper()
 	var snap struct {
-		Machine struct{ State map[machine.Key]machine.Value }
+		Machine struct {
+			State map[statekey.Key]machine.Value
+		}
 	}
 	if err := json.Unmarshal([]byte(snapshotOf(t, n)), &snap); err != nil {
 		t.Fatal(err)

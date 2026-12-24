@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/update"
@@ -48,17 +49,19 @@ func slot(component, firmware, slot, version string) machine.WriteSlot {
 }
 
 func TestFirmwareUpdateSteps(t *testing.T) {
-	held := func(image, bios string, pending ...machine.Key) machine.Instant {
-		v := map[machine.Key]string{machine.Slot("bmc", "image", machine.Active): image,
-			machine.Slot("bios", "fw", machine.Active): bios}
+	held := func(image, bios string, pending ...statekey.Key) machine.Instant {
+		v := map[statekey.Key]string{statekey.Slot("bmc", "image", statekey.Active): image,
+			statekey.Slot("bios", "fw", statekey.Active): bios}
 		for _, k := range pending {
 			v[k] = "3"
 		}
 		return snapOf(v)
 	}
-	biosAt := func(v string) []machine.WriteSlot { return []machine.WriteSlot{slot("bios", "fw", machine.Pending, v)} }
+	biosAt := func(v string) []machine.WriteSlot {
+		return []machine.WriteSlot{slot("bios", "fw", statekey.Pending, v)}
+	}
 	imageAt := func(v string) []machine.WriteSlot {
-		return []machine.WriteSlot{slot("bmc", "image", machine.Pending, v)}
+		return []machine.WriteSlot{slot("bmc", "image", statekey.Pending, v)}
 	}
 	t.Run("T-MODEL-452", func(t *testing.T) {
 		u := stepped(t, "b1")
@@ -90,22 +93,22 @@ func TestFirmwareUpdateSteps(t *testing.T) {
 	})
 	t.Run("T-MODEL-453", func(t *testing.T) {
 		u := stepped(t, "b1")
-		staged := machine.Slot("bmc", "image", machine.Pending)
+		staged := statekey.Slot("bmc", "image", statekey.Pending)
 		if !u.Follows(held("1", "a"), biosAt("a")) {
 			t.Fatal("an image that leaves the node's own bundle is refused with nothing staged")
 		}
 		if u.Follows(held("1", "a", staged), biosAt("a")) {
 			t.Error("an image that completes a bundle that does not follow, with a pending slot staged, is allowed")
 		}
-		if u.Follows(held("1", "a", machine.Slot("bmc", "image", machine.Applying)), biosAt("a")) {
+		if u.Follows(held("1", "a", statekey.Slot("bmc", "image", statekey.Applying)), biosAt("a")) {
 			t.Error("an image that completes a bundle that does not follow, with an image being applied, is allowed")
 		}
 		if !u.Follows(held("1", "a", staged), imageAt("1")) {
 			t.Error("an image that sets the staged slot back is refused: its own version wins over the pending one")
 		}
-		dark := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[machine.Key]machine.Value{
-			machine.Slot("bmc", "image", machine.Active): {Text: "1", Validity: machine.Valid},
-			machine.Slot("bios", "fw", machine.Active):   {Text: "a", Validity: machine.Valid},
+		dark := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+			statekey.Slot("bmc", "image", statekey.Active): {Text: "1", Validity: machine.Valid},
+			statekey.Slot("bios", "fw", statekey.Active):   {Text: "a", Validity: machine.Valid},
 			staged: {Text: "3", Validity: machine.Unpowered}}).View()
 		if !u.Follows(dark, biosAt("a")) {
 			t.Error("a pending slot that cannot be read is counted as staged")

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	rf "github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 func FuzzRestore(f *testing.F) {

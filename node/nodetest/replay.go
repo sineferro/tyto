@@ -14,15 +14,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -136,10 +137,10 @@ func ServedLiteral(t *testing.T, r Replayed, path, pointer string) string {
 // ImageOf is the version the levels machine's image resource shows.
 func ImageOf(t *testing.T, r Replayed) string {
 	t.Helper()
-	got := r.replay().Fetch(t, "GET", LevelsImage)
+	got := r.replay().Fetch(t, "GET", admitted.LevelsImage)
 	var body struct{ Version string }
 	if got.Status != 200 || json.Unmarshal(got.Body, &body) != nil {
-		t.Fatalf("GET %s = %d %q, want the image", LevelsImage, got.Status, got.Body)
+		t.Fatalf("GET %s = %d %q, want the image", admitted.LevelsImage, got.Status, got.Body)
 	}
 	return body.Version
 }

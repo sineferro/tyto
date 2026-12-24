@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/clocktest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -41,7 +42,7 @@ func (h *hosted) act(path, body string) {
 // resets is the count of resets the machine holds for the host.
 func (h *hosted) resets() int {
 	h.t.Helper()
-	text := h.valueOf(machine.Region(hostComputer, machine.Resets))
+	text := h.valueOf(statekey.Region(hostComputer, statekey.Resets))
 	if text == "" {
 		return 0
 	}
@@ -59,7 +60,7 @@ func (h *hosted) booted() {
 	h.settles("on")
 	h.console.wait("ready")
 	h.pid()
-	h.await("a boot that completes", reads(machine.BootProgress, complete))
+	h.await("a boot that completes", reads(statekey.BootProgress, complete))
 }
 
 // use is the test whose subtest runs next: the failures it finds are the subtest's.
@@ -71,13 +72,13 @@ func (h *hosted) use(t *testing.T) {
 func (h *hosted) settles(want string) {
 	h.t.Helper()
 	between := func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, machine.PowerRegion))
+		got, _ := v.Value(statekey.Region(hostComputer, statekey.PowerRegion))
 		return got.Text == want || got.Text != "on" && got.Text != "off"
 	}
 	for {
 		h.await("power "+want+" or on its way", between)
 		v := h.n.Machine().View()
-		if reads(machine.PowerRegion, want)(v) {
+		if reads(statekey.PowerRegion, want)(v) {
 			return
 		}
 		if h.real {
@@ -210,7 +211,7 @@ func (h *hosted) gracefulRestart(t *testing.T) {
 	h.reset("GracefulRestart")
 	h.console.wait("button")
 	h.await("the host going down", func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, machine.PowerRegion))
+		got, _ := v.Value(statekey.Region(hostComputer, statekey.PowerRegion))
 		return got.Text != "on"
 	})
 	h.booted()
@@ -235,7 +236,7 @@ func (h *hosted) selfPower(t *testing.T) {
 	h.console.wait("ready")
 	h.await("the reset counted", func(machine.Instant) bool { return h.resets() == resets+1 })
 	h.powered("On")
-	h.await("the boot done", reads(machine.BootProgress, complete))
+	h.await("the boot done", reads(statekey.BootProgress, complete))
 	if got := h.resets(); got != resets+1 {
 		t.Errorf("the guest's reboot moved the count from %d to %d", resets, got)
 	}

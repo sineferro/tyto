@@ -12,10 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform/literal"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/controller/literal"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -23,7 +24,7 @@ import (
 // machine value it shows, the form its surface writes a number in, and whether it shows the value's floor.
 type BoundProperty struct {
 	Pointer string
-	Key     machine.Key
+	Key     statekey.Key
 	Number  profile.Number
 	Floor   bool // the value is floored to an integer before it is written
 	Kind    Kind
@@ -61,7 +62,7 @@ type Binding struct {
 	ETag   func(path string) profile.ETag
 	Report func(id string) (machine.Value, time.Time, bool)
 	// Apart is the value each quantity of a place held apart was captured with.
-	Apart map[machine.Key]string
+	Apart map[statekey.Key]string
 }
 
 // maxScalars bounds the scalars of a body the controller writes into.
@@ -469,8 +470,8 @@ func (s *Sim) gone(b BoundProperty, snap machine.Instant) bool {
 }
 
 func goneIn(part string, snap machine.Instant) bool {
-	for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
-		if _, gone := snap.Value(machine.Faulted(part, fault)); gone {
+	for _, fault := range []string{statekey.FaultAbsent, statekey.FaultDark} {
+		if _, gone := snap.Value(statekey.Faulted(part, fault)); gone {
 			return true
 		}
 	}
@@ -509,7 +510,7 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 		if lit[0] != '"' {
 			return nil, false
 		}
-		q, err := jsontext.AppendQuote(nil, Rendered(b.Key, v.Text))
+		q, err := jsontext.AppendQuote(nil, statekey.Rendered(b.Key, v.Text))
 		return q, err == nil
 	}
 	text := v.Text

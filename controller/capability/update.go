@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
@@ -65,7 +66,7 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 			LockReset: slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes"),
 			TaskAtApply: p.Task.Completes == platform.CompletesApplied}
 		u.Rule = func(component, firmware string) update.FlashRule {
-			r := fw.Rule(hw, component, firmware)
+			r, _ := hw.FirmwareRule(component, firmware)
 			return update.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery}
 		}
 	}
@@ -101,10 +102,10 @@ func Held(hw *platform.Hardware, snap machine.Instant, writes []machine.WriteSlo
 	for id, c := range hw.Components {
 		for _, f := range c.Firmware {
 			s := fw.Slot{Component: id, Firmware: f}
-			for _, slot := range []string{machine.Active, machine.Pending, machine.Applying} {
-				if v, ok := snap.Value(machine.Slot(id, f, slot)); ok && v.Validity == machine.Valid {
+			for _, slot := range []string{statekey.Active, statekey.Pending, statekey.Applying} {
+				if v, ok := snap.Value(statekey.Slot(id, f, slot)); ok && v.Validity == machine.Valid {
 					after[s] = v.Text
-					if slot == machine.Active {
+					if slot == statekey.Active {
 						active[s] = v.Text
 					}
 				}

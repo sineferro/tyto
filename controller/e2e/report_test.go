@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
 var (
-	temp, out, rating = machine.Quantity("gpu1.temp"), machine.Quantity("psu1.out"), machine.Quantity("psu1.rating")
+	temp, out, rating = statekey.Quantity("gpu1.temp"), statekey.Quantity("psu1.out"), statekey.Quantity("psu1.rating")
 	ticked            = machine.Command{From: machine.Source{Kind: machine.Scheduler}, Act: machine.Tick{}}
 	powerCut          = machine.Command{From: machine.Source{Kind: machine.Operator},
 		Act: machine.Power{Computer: "host", Op: machine.Button}}
@@ -44,7 +45,7 @@ func entries(t testing.TB) []controller.Entry {
 var (
 	refreshAt = map[string][]int{"rpt.temp": {1, 6, 11, 16}, "rpt.out": {4, 9, 14}, "rpt.rating": {2, 7, 12, 17}}
 	before    = map[string]int{"rpt.temp": -4, "rpt.out": -1, "rpt.rating": -3}
-	sourceOf  = map[string]machine.Key{"rpt.temp": temp, "rpt.out": out, "rpt.rating": rating}
+	sourceOf  = map[string]statekey.Key{"rpt.temp": temp, "rpt.out": out, "rpt.rating": rating}
 )
 
 func tickAt(n int) time.Time { return epoch.Add(time.Duration(n) * time.Second) }
@@ -56,20 +57,20 @@ func ok(text string) machine.Value { return machine.Value{Text: text, Validity: 
 type feed struct {
 	m    *machinetest.Machine
 	clk  *clock.Driven
-	now  map[machine.Key]machine.Value
-	seen map[int]map[machine.Key]machine.Value // the sources as of each tick
-	hold bool                                  // the temperature stops moving
+	now  map[statekey.Key]machine.Value
+	seen map[int]map[statekey.Key]machine.Value // the sources as of each tick
+	hold bool                                   // the temperature stops moving
 }
 
 func newFeed() *feed {
 	clk := clock.NewDriven(epoch)
-	now := map[machine.Key]machine.Value{temp: ok("40"), out: ok("12.00"), rating: ok("3000")}
+	now := map[statekey.Key]machine.Value{temp: ok("40"), out: ok("12.00"), rating: ok("3000")}
 	m := machinetest.New(clk, now)
 	m.Script(func(machine.Command, machine.Instant) (machine.Result, []machine.Change) {
 		return machine.Result{Outcome: machine.Applied}, nil
 	})
 	return &feed{m: m, clk: clk, now: maps.Clone(now),
-		seen: map[int]map[machine.Key]machine.Value{0: maps.Clone(now)}}
+		seen: map[int]map[statekey.Key]machine.Value{0: maps.Clone(now)}}
 }
 
 // tick advances to tick n and publishes what it changed.
@@ -83,7 +84,7 @@ func (f *feed) tick(n int) {
 		next[out] = ok(fmt.Sprintf("12.%02d", n))
 	}
 	var ch []machine.Change
-	for _, k := range []machine.Key{temp, out} {
+	for _, k := range []statekey.Key{temp, out} {
 		if next[k] != f.now[k] {
 			ch = append(ch, machine.Change{Key: k, Value: next[k]})
 		}
@@ -272,8 +273,8 @@ func TestReports(t *testing.T) {
 		})
 		t.Run("NewReports refuses an entry the controller cannot refresh", func(t *testing.T) {
 			f := newFeed()
-			f.m.Publish(powerCut, machine.Change{Key: machine.Quantity("rpt.dup"), Value: ok("1")},
-				machine.Change{Key: machine.Quantity("gpu1.temp@"), Value: ok("1")})
+			f.m.Publish(powerCut, machine.Change{Key: statekey.Quantity("rpt.dup"), Value: ok("1")},
+				machine.Change{Key: statekey.Quantity("gpu1.temp@"), Value: ok("1")})
 			good := entries(t)[0]
 			for name, mod := range map[string]func(e *controller.Entry){
 				"no interval":                      func(e *controller.Entry) { e.Every = 0 },

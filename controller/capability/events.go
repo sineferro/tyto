@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 )
 
 // The most an event service may say a failed push is tried again, and waited for between tries.
@@ -42,7 +42,7 @@ func buildEvents(s *Set, b *building, caps platform.Capabilities) error {
 		}
 		for _, e := range m.Entries {
 			for _, t := range e.On {
-				if _, err := machine.ParseKey(t.Key); t.Key != "" && err != nil {
+				if _, err := statekey.Parse(t.Key); t.Key != "" && err != nil {
 					return ErrConfig
 				}
 			}

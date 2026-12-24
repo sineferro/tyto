@@ -34,7 +34,7 @@ why it is built that way. Then pick what you want to do:
 3. **Run tests**, a roost's scenarios and gates and tyto's own: [run tests](docs/guides/run-scenarios.md).
 4. **Characterize hardware**, by capturing, sanitizing and verifying a BMC into a roost: [the loop, start to
    finish](docs/guides/characterize.md) walks every step once on a simulated unit. [Capture a BMC][roost: capture.md],
-   in roost's guides, and [start a platform tree from a capture](docs/guides/author.md) take each in depth. Read
+   and [start a platform tree from a capture][roost: author.md], in roost's guides, take each in depth. Read
    [roost's security page][roost: security.md] before you capture a real one.
 5. **Test a tool against `tyto serve`**: [test a tool](docs/guides/test-a-tool.md), which uses
    [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md). For a tool that talks IPMI, read
@@ -81,6 +81,7 @@ license (`testing/testdata/dmtf/LICENSE.md`). So does the DMTF data built into t
 
 Redfish is a trademark of DMTF. tyto is not affiliated with or endorsed by DMTF.
 
+[roost: author.md]: https://github.com/sineferro/roost/blob/main/docs/guides/author.md
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
 [roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md

@@ -59,8 +59,6 @@ mutant 'a node opens no virtual machine for its host' node/hook.go \
 's/v, err := vm.Open\(s, c\)/v, err := vm.Open(s, c); err = errors.Join(err, errors.New("x"))/'
 mutant 'a node opens its host with no configuration of its own' node/hook.go \
   's/func hostConfig\(c vm.Config, _ int\) vm.Config \{ return c \}/func hostConfig(vm.Config, int) vm.Config { return vm.Config{} }/'
-mutant 'a scaffold binds one signal fewer' author/hook.go \
-  's/\{ return maxSignals \}/{ return maxSignals - 1 }/'
 mutant 'the monitor stream of a host is wrapped' machine/vm/hook.go \
   's/\{ return p\.Monitor \}/{ return struct{ net.Conn }{p.Monitor} }/'
 mutant 'a host panics on its console text' machine/vm/hook.go \

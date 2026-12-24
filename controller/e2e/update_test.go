@@ -19,6 +19,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
@@ -51,7 +52,7 @@ func slotsOf(sets map[string]string) []machine.WriteSlot {
 	for _, k := range []string{"board.firmware", "gpu.firmware"} {
 		if v, ok := sets[k]; ok {
 			kind, _, _ := strings.Cut(k, ".")
-			out = append(out, machine.WriteSlot{Component: kind + "1", Firmware: "firmware", Slot: machine.Pending, Version: v})
+			out = append(out, machine.WriteSlot{Component: kind + "1", Firmware: "firmware", Slot: statekey.Pending, Version: v})
 		}
 	}
 	return out
@@ -197,7 +198,7 @@ func TestFirmwarePush(t *testing.T) {
 				t.Errorf("%s: the Task is of type %s, want %s", f.name, typ, taskTyp)
 			}
 			w.wantCommands("a push the catalogue names", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
-				Slot: machine.Pending, Version: "v2"})
+				Slot: statekey.Pending, Version: "v2"})
 			wantRun(t, f.name, l, update.Run{Target: "push", State: "completed", Phase: "done", SHA256: hexOf(imgGood),
 				Task: loc, Sets: map[string]string{"gpu1.firmware": "v2"}})
 			if got, _ := valueAt(t, w.read(loc), "/TaskState"); got != `"Completed"` {
@@ -211,8 +212,8 @@ func TestFirmwarePush(t *testing.T) {
 			w := updateRig(t, families[0], updated())
 			taskOf(t, w.push(pushURI, imgTwo))
 			w.wantCommands("a push setting two kinds",
-				machine.WriteSlot{Component: "board1", Firmware: "firmware", Slot: machine.Pending, Version: "b7"},
-				machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: machine.Pending, Version: "v3"})
+				machine.WriteSlot{Component: "board1", Firmware: "firmware", Slot: statekey.Pending, Version: "b7"},
+				machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending, Version: "v3"})
 		})
 		t.Run("the run records the slots written, not every key the image names", func(t *testing.T) {
 			cfg := updated()
@@ -334,7 +335,7 @@ func TestFirmwarePush(t *testing.T) {
 			t.Fatal(err)
 		}
 		taskOf(t, w.push(pushURI, imgGood))
-		w.wantCommands("an expected image", machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: machine.Pending,
+		w.wantCommands("an expected image", machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending,
 			Version: "v9"})
 		cfg.Ledger.ClearExpect(id)
 		if _, err := cfg.Ledger.Expect(update.Expectation{SHA256: hexOf(imgGood), Refuse: "bad-image"}); err != nil {
@@ -345,7 +346,7 @@ func TestFirmwarePush(t *testing.T) {
 		cfg.Ledger.ClearExpects()
 		taskOf(t, w.push(pushURI, imgGood))
 		if got := w.m.Commands()[len(w.m.Commands())-1].Act; got != (machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
-			Slot: machine.Pending, Version: "v2"}) {
+			Slot: statekey.Pending, Version: "v2"}) {
 			t.Errorf("after the expectations are cleared the catalogue sets %+v, want v2", got)
 		}
 	})
@@ -399,7 +400,7 @@ func TestFirmwareMultipart(t *testing.T) {
 				a := w.push(multiURI, body, ct)
 				loc, state, _, _ := taskOf(t, a)
 				w.wantCommands("a multipart push", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
-					Slot: machine.Pending, Version: "v2"})
+					Slot: statekey.Pending, Version: "v2"})
 				wantRun(t, f.name, l, update.Run{Target: "multipart", State: "completed", Phase: "done",
 					SHA256: hexOf(imgGood), Sets: map[string]string{"gpu1.firmware": "v2"}, Task: loc})
 				if state != "Completed" {

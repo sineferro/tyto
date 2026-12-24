@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
@@ -107,7 +108,7 @@ func TestEmulatedParts(t *testing.T) {
 		partsSettle(t, "a card that is there, and a host that is on", func() bool { return reads() == "\x01\x01" })
 		hostOff(t, e)
 		partsSettle(t, "a host that is off", func() bool { return reads() == "\x01\x00" })
-		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
+		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: statekey.FaultAbsent}})
 		partsSettle(t, "a card that is gone", func() bool { return reads() == "\x00\x00" })
 	})
 	t.Run("the EEPROM keeps what the firmware wrote across a batch that leaves the FRU device as it was", func(t *testing.T) {
@@ -277,8 +278,8 @@ func word(d i2c.Device, cmd byte) (uint16, bool) {
 // darkCard is a view of the machine in which the card is dark.
 type darkCard struct{ machine.Instant }
 
-func (v darkCard) Value(k machine.Key) (machine.Value, bool) {
-	if k == machine.Faulted("card1", machine.FaultDark) {
+func (v darkCard) Value(k statekey.Key) (machine.Value, bool) {
+	if k == statekey.Faulted("card1", statekey.FaultDark) {
 		return machine.Value{Validity: machine.Valid}, true
 	}
 	return v.Instant.Value(k)
@@ -314,13 +315,13 @@ func TestEmulatedPowerParts(t *testing.T) {
 		if _, ok := word(part, 0x88); ok {
 			t.Error("a reading of a part with no power was answered")
 		}
-		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
+		e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: statekey.FaultAbsent}})
 		partsSettle(t, "a part that refuses its address once its card is gone", func() bool {
 			_, ok := word(part, 0x79)
 			return !ok
 		})
 		e.n.Machine().Do(machine.Command{From: byOperator(),
-			Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent, Clear: true}})
+			Act: machine.Fault{Target: "card1", Name: statekey.FaultAbsent, Clear: true}})
 		partsSettle(t, "the part back with its card", func() bool { _, ok := word(part, 0x79); return ok })
 		if board.PowerOf(platform.RecipeI2C{Of: "card1"}, darkCard{e.n.Machine().View()}).Present {
 			t.Error("the part of a dark card is there")

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -193,12 +194,12 @@ func TestOffset(t *testing.T) {
 	})
 	t.Run("a replace ends the holds, freezes and offsets of the part's signals only", func(t *testing.T) {
 		s := sigOn()
-		s[machine.Serial("gpu1")] = valid("SN-1")
+		s[statekey.Serial("gpu1")] = valid("SN-1")
 		m, clk := sigRig(t, rigOpts{state: s})
 		applied(t, m, offset("50"), cmd(operator, machine.Freeze{Quantity: "gpu1.margin"}),
 			cmd(operator, machine.Offset{Quantity: "psu1.rating", By: "1"}),
 			cmd(operator, machine.Replace{Component: "gpu1", Serial: "SN-2"}))
-		for _, k := range []machine.Key{gpuBias, machine.Held("gpu1.margin")} {
+		for _, k := range []statekey.Key{gpuBias, statekey.Held("gpu1.margin")} {
 			if _, ok := m.View().Value(k); ok {
 				t.Errorf("%s stands after a replace of its part", k)
 			}
@@ -234,7 +235,7 @@ func TestOffset(t *testing.T) {
 // text, is no state the machine could have saved.
 func TestFixedSignal(t *testing.T) {
 	const lit = "1.5e-254"
-	rate := machine.Quantity("psu1.rate")
+	rate := statekey.Quantity("psu1.rate")
 	rig := func(from string) (*machine.Core, *clock.Driven) {
 		hw, state := sigHardware(), sigOn()
 		hw.Signals["psu1.rate"] = platform.Signal{From: from}

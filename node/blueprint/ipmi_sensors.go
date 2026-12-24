@@ -8,14 +8,14 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/signal"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/signal"
 )
 
 // ReadingError is a record of the BMC's whose sensors are stated to read what the machine can never have: the set by its id, the
@@ -34,7 +34,6 @@ func (e *ReadingError) Error() string {
 func (e *ReadingError) Unwrap() error { return e.Err }
 
 var (
-	errNoPart   = errors.New("a part that the hardware does not have")
 	errNoSource = errors.New("nothing that the machine can hold")
 	errNoWord   = errors.New("a text that the source never has")
 	errFixed    = errors.New("a signal fixed in exponent form, which no number of IPMI holds")
@@ -85,12 +84,9 @@ func (mo *Model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 		return s, "", nil
 	}
 	s.Words = r.Reading.States
-	source := generate.Source(r.Reading.Source)
+	source := quantity.Source(r.Reading.Source)
 	var known []string
 	if part, ok := source.Part(); ok {
-		if _, ok := mo.pl.Hardware.Components[part]; !ok {
-			return s, "source", errNoPart
-		}
 		s.Part, known = part, []string{controller.PartPresent, controller.PartAbsent}
 	} else {
 		k, _ := source.Key()
@@ -100,7 +96,7 @@ func (mo *Model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 		if mo.fixed(k) {
 			return s, "source", errFixed
 		}
-		s.Key, known = k, machine.StateWords(k)
+		s.Key, known = k, statekey.States(k)
 	}
 	for _, word := range slices.Sorted(maps.Keys(s.Words)) {
 		if known != nil && !slices.Contains(known, word) {
@@ -111,8 +107,8 @@ func (mo *Model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 }
 
 // fixed says whether k is the quantity of a signal fixed in exponent form.
-func (mo *Model) fixed(k machine.Key) bool {
-	if k.Class() != machine.QuantityKey {
+func (mo *Model) fixed(k statekey.Key) bool {
+	if k.Class() != statekey.QuantityKey {
 		return false
 	}
 	_, ok := signal.Fixed(mo.pl.Hardware.Signals[k.Name()].From)

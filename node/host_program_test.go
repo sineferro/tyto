@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/software"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -52,11 +52,11 @@ func powerSettles(t *testing.T, r *replay, want string) {
 	m := r.n.modelNow().m
 	for {
 		_, more, _ := m.Events(m.View().Seq())
-		got, _ := m.View().Value(machine.Region(theComputer, machine.PowerRegion))
+		got, _ := m.View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 		if got.Text == want {
 			return
 		}
-		if got.Text != machine.PowerOn && got.Text != machine.PowerOff {
+		if got.Text != statekey.PowerOn && got.Text != statekey.PowerOff {
 			r.clk.Advance(time.Hour)
 			continue
 		}
@@ -100,10 +100,10 @@ func TestHostProgram(t *testing.T) {
 		r := modelServed(t, softwareRig(t, stays))
 		wantWritten(t, r, up)
 		adminWant(t, r.n, 204, "POST", act+"button", hostBody)
-		powerSettles(t, r, machine.PowerOff)
+		powerSettles(t, r, statekey.PowerOff)
 		wantWritten(t, r, up+"bye\n")
 		adminWant(t, r.n, 204, "POST", act+"button", hostBody)
-		powerSettles(t, r, machine.PowerOn)
+		powerSettles(t, r, statekey.PowerOn)
 		r.clk.Advance(time.Hour)
 		wantWritten(t, r, up+"bye\n"+up)
 		if f := r.n.Validity().Failures; len(f) != 0 {
@@ -118,7 +118,7 @@ func TestHostProgram(t *testing.T) {
 		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != theComputer {
 			t.Fatalf("the failures are %+v, want the host's crash", f)
 		}
-		powerSettles(t, r, machine.PowerOn)
+		powerSettles(t, r, statekey.PowerOn)
 		adminWant(t, r.n, 204, "POST", act+"reset-button", hostBody)
 		r.clk.Advance(time.Hour)
 		wantWritten(t, r, "up\nup\n")
@@ -130,7 +130,7 @@ func TestHostProgram(t *testing.T) {
 		adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1s"}`)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 		adminWant(t, r.n, 204, "POST", act+"button", hostBody)
-		powerSettles(t, r, machine.PowerOff)
+		powerSettles(t, r, statekey.PowerOff)
 		wantWritten(t, r, up+"bye\n")
 		adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
 	})

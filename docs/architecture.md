@@ -67,9 +67,9 @@ that hold them.
   all-or-nothing: every part is checked before any changes, so a refused restore leaves the node as it was.
 - **Capture, record, sanitize.** The tools that turn a real unit into data. They are roost's; tyto's command line has
   them too.
-- **Roost tooling.** Checking a roost's starts, authoring a roost, and comparing what they serve with their captures.
-  Scaffold writes a platform tree's repetitive files from a sanitized capture, gaps lists what a capture shows that the
-  roost does not say, and compare serves each set and holds what it serves to the capture it names. A check makes
+- **Roost tooling.** Checking a roost's starts, and comparing what they serve with their captures. What writes a roost from a
+  capture, scaffold and gaps, is roost's: tyto gives it the function that starts a node, so that a proposal is held to a
+  start. Compare serves each set and holds what it serves to the capture it names. A check makes
   roost's check of the data, and then starts each platform tree at each bundle on its exposing set's primary capture,
   then each bundle and switches a scenario starts a machine on, as serve starts a node, so it refuses what a node's
   start would. It also holds each scenario's operator steps to the operator API; see [the roost

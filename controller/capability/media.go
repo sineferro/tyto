@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
@@ -94,7 +95,7 @@ func (m *media) shown(path string, snap machine.Instant) []controller.Property {
 		return nil
 	}
 	var out []controller.Property
-	image := text(snap, machine.Attached(m.computer, id))
+	image := text(snap, statekey.Attached(m.computer, id))
 	attached := image != ""
 	if attached {
 		out = append(out, controller.Property{Pointer: imageAt, Value: quoted(image)})

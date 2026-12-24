@@ -17,9 +17,10 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
 )
@@ -341,7 +342,7 @@ func TestInvalidSignals(t *testing.T) {
 			t.Helper()
 			view := tl.r.n.Machine().View()
 			for p, rp := range places {
-				v, _ := view.Value(machine.Quantity(rp.signal))
+				v, _ := view.Value(statekey.Quantity(rp.signal))
 				form := fam.Bodies.Invalid[rp.surface].V
 				body := tl.r.Fetch(t, "GET", p.path)
 				// A sensor its form drops while its own reading cannot be read is not found.
@@ -454,7 +455,7 @@ func listedIn(t *testing.T, tl *tally, when string, places map[spot]readingPlace
 		if rp.surface != profile.SensorReading {
 			continue
 		}
-		v, _ := view.Value(machine.Quantity(rp.signal))
+		v, _ := view.Value(statekey.Quantity(rp.signal))
 		dropped := v.Validity != machine.Valid && fam.Bodies.Invalid[rp.surface].V.Resource == profile.Dropped
 		if want[path.Dir(p.path)] == nil {
 			want[path.Dir(p.path)] = map[string]bool{}

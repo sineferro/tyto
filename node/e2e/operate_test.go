@@ -9,10 +9,9 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/scenario"
 )
 
 // A snapshot holds the accounts, so a restore brings back a changed password and leaves no other standing.
@@ -53,8 +52,7 @@ func TestOperatorActs(t *testing.T) {
 	t.Parallel()
 	m := machines.Named(t, "levels")
 	t.Run("T-MODEL-249", func(t *testing.T) {
-		t.Run("every act documents exactly one success, and the engine's own act is among them", func(t *testing.T) {
-			var found bool
+		t.Run("every act documents exactly one success", func(t *testing.T) {
 			for _, a := range operator.Acts() {
 				var wins []int
 				for _, c := range a.Statuses {
@@ -65,10 +63,6 @@ func TestOperatorActs(t *testing.T) {
 				if len(wins) != 1 || wins[0] != a.Success {
 					t.Errorf("%s documents %v with a success of %d, want exactly one 2xx", a.Name, a.Statuses, a.Success)
 				}
-				found = found || a.Name == scenario.ClockAdvance
-			}
-			if !found {
-				t.Errorf("%s is no act of the operator API", scenario.ClockAdvance)
 			}
 		})
 		t.Run("a node serves each act at the method and path its table gives", func(t *testing.T) {
@@ -148,13 +142,13 @@ func TestControllerResetActivatesFirmware(t *testing.T) {
 		if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`); code != 204 {
 			t.Fatalf("reset of the BMC = %d %s", code, body)
 		}
-		if v := machineAt(t, r.n, machine.Slot(bmc, image, machine.Active)); v.Text != "7.7" {
+		if v := machineAt(t, r.n, statekey.Slot(bmc, image, statekey.Active)); v.Text != "7.7" {
 			t.Errorf("the BMC's image holds %+v after its reset, want the written version active", v)
 		}
-		if v := machineAt(t, r.n, machine.Slot(bmc, image, machine.Pending)); v.Text != "" {
+		if v := machineAt(t, r.n, statekey.Slot(bmc, image, statekey.Pending)); v.Text != "" {
 			t.Errorf("the BMC's pending slot holds %+v after its reset, want it empty", v)
 		}
-		if v := machineAt(t, r.n, machine.Slot(accel, accelImage, machine.Pending)); v.Text != "8.8" {
+		if v := machineAt(t, r.n, statekey.Slot(accel, accelImage, statekey.Pending)); v.Text != "8.8" {
 			t.Errorf("the accelerator's pending image holds %+v, want it kept: its reset is an AC cycle", v)
 		}
 	})

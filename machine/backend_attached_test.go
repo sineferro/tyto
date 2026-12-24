@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -165,7 +166,7 @@ func TestBackendAttachedWaits(t *testing.T) {
 			applied(t, m, pull("host", "p", true), pull("host", "p", false))
 		}
 		applied(t, m, pull("host", "p", true))
-		wantValue(t, m, machine.Unplugged("host", "p"), "", "with the backend held in an order")
+		wantValue(t, m, statekey.Unplugged("host", "p"), "", "with the backend held in an order")
 		release()
 		wantOrders(t, b, carrying(start, 1, "", ""), carrying(media, 1, holdsA, ""), carrying(cable, 1, holdsA, `["p"]`))
 	})

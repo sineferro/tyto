@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // Write is a write's body: each value it sets, in the order the body gives them.

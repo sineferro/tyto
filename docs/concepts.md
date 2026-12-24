@@ -95,9 +95,10 @@ with that project's packages. Its commands are in tyto too, as `tyto capture`, `
 `tyto roost pci`.
 
 `tyto roost check` checks a roost whole: the data, as `roost check` does, and then each start and each operator step, which
-only a simulator can. [The roost check](reference/roost-check.md) lists what it refuses. `tyto roost scaffold`, `gaps` and
-`compare` are tyto's own: they [start a platform tree from a capture](guides/author.md), list what a roost does not yet say,
-and [hold what is served to what was captured](guides/compare.md).
+only a simulator can. [The roost check](reference/roost-check.md) lists what it refuses. `tyto roost scaffold` and `gaps` are
+roost's too: they [start a platform tree from a capture][roost: author.md] and list what a roost does not yet say. tyto's `gaps
+--propose` also starts a node on each capture it puts into a tree. `tyto roost compare` is tyto's own: it [holds what is served
+to what was captured](guides/compare.md).
 
 ## Capabilities
 
@@ -142,5 +143,6 @@ family's defaults for, a part of the machine's start state nothing in the captur
 Each entry names the controller it describes, the BMC for what belongs to the whole node. A result obtained on a run
 with such entries means less than it appears to, and the listing says so.
 
+[roost: author.md]: https://github.com/sineferro/roost/blob/main/docs/guides/author.md
 [roost: concepts.md#roosts]: https://github.com/sineferro/roost/blob/main/docs/concepts.md#roosts
 [roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md

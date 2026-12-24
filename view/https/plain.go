@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // ServeStream answers the plain HTTP requests that arrive on conn in turn as do does, until one cannot be framed, gets no

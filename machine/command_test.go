@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -138,8 +139,8 @@ func orderHardware() *platform.Hardware {
 		FirmwareRules: map[string]platform.FirmwareRule{"gpu.fw": {RealisedBy: "ac-cycle", Interrupted: platform.Dark}},
 		Signals:       map[string]platform.Signal{"gpu1.temp": {From: "40.0"}, "gpu1.load": {From: "10.0", Input: true}},
 		Statechart: map[string]platform.Chart{
-			"host": chart("", []string{machine.PowerRegion, machine.BootProgress}, map[string]string{"ac-loss": p}, guards),
-			"arm":  chart("", []string{machine.PowerRegion}, map[string]string{"ac-loss": p}, nil),
+			"host": chart("", []string{statekey.PowerRegion, statekey.BootProgress}, map[string]string{"ac-loss": p}, guards),
+			"arm":  chart("", []string{statekey.PowerRegion}, map[string]string{"ac-loss": p}, nil),
 		},
 	}
 }
@@ -149,8 +150,8 @@ func newOrderRig(t *testing.T) *orderRig {
 	m, clk := driven(t, rigOpts{hw: orderHardware(), delays: slow,
 		hosts: map[string]machine.Host{"host": {Post: post, Complete: complete, NoBoot: noBoot, OS: machine.OSHonours,
 			Failures: []string{"Failed.1"}}},
-		state: map[machine.Key]machine.Value{nodePower: valid(machine.Standby), hostPower: valid(machine.PowerOff),
-			armPower: valid(machine.PowerOff), hostBoot: valid(machine.BootNone), gpuActive: valid("1.0"),
+		state: map[statekey.Key]machine.Value{nodePower: valid(statekey.Standby), hostPower: valid(statekey.PowerOff),
+			armPower: valid(statekey.PowerOff), hostBoot: valid(statekey.BootNone), gpuActive: valid("1.0"),
 			gpuSerialKey: valid("S1"), "q:gpu1.temp": valid("40.0"), "q:gpu1.load": valid("10.0")}})
 	return &orderRig{m, clk}
 }
@@ -177,9 +178,9 @@ func guestRuns(t *testing.T, r *orderRig) {
 
 func orderRows() []orderRow {
 	op := func(a machine.Act) machine.Command { return cmd(operator, a) }
-	badGuard := op(machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: machine.Active, Version: "2.0"})
-	noFan := op(machine.Fault{Target: "fan1", Name: machine.FaultAbsent})
-	gpuOut := op(machine.Fault{Target: "gpu1", Name: machine.FaultAbsent})
+	badGuard := op(machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: statekey.Active, Version: "2.0"})
+	noFan := op(machine.Fault{Target: "fan1", Name: statekey.FaultAbsent})
+	gpuOut := op(machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent})
 	fill := func(name string, c machine.Command) flaw { return after(name, isInvalid, c) }
 
 	// What the machine has against a power-on or a reset, in its order.
@@ -251,7 +252,7 @@ func orderRows() []orderRow {
 		malformed("of nothing", func(a *machine.Stage) { a.Settings = nil }),
 		malformed("of no name", func(a *machine.Stage) { a.Settings = map[string]string{"": "x"} }),
 		malformed("too long", func(a *machine.Stage) { a.Settings = map[string]string{"B": long} }),
-		malformed("of no boot mode", func(a *machine.Stage) { a.Settings = map[string]string{machine.BootMode: ""} })}
+		malformed("of no boot mode", func(a *machine.Stage) { a.Settings = map[string]string{statekey.BootMode: ""} })}
 	rows = append(rows,
 		byController("a boot request", boot, nil, bootShape),
 		orderRow{name: "an answer to no hold", from: bmc, act: answer, want: machine.Refused, flaws: join(bootShape, itsOwn)},
@@ -296,10 +297,10 @@ func orderRows() []orderRow {
 		malformed("of no version", func(a *machine.WriteSlot) { a.Version = "" }),
 		malformed("of a version too long", func(a *machine.WriteSlot) { a.Version = long }),
 		malformed("of no slot", func(a *machine.WriteSlot) { a.Slot = "none" })}
-	slot := machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: machine.Pending, Version: "2.0"}
+	slot := machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"}
 	rows = append(rows,
 		byController("a slot", slot, nil, slotShape,
-			bent("the active one", by("active-slot"), func(a *machine.WriteSlot) { a.Slot = machine.Active })),
+			bent("the active one", by("active-slot"), func(a *machine.WriteSlot) { a.Slot = statekey.Active })),
 		orderRow{name: "a slot by the operator", from: operator, act: slot, flaws: join(slotShape, people)},
 		byController("a flash", toFlash, nil, []flaw{
 			malformed("of nothing", func(a *machine.Flash) { a.Images = nil }),
@@ -311,8 +312,8 @@ func orderRows() []orderRow {
 			malformed("of too much time", image(func(im *machine.FlashImage) { im.For = platform.MaxApply + 1 })),
 			malformed("of one firmware twice", func(a *machine.Flash) { a.Images = append(a.Images[:1:1], a.Images[0]) }),
 			said("from the operator", operator, isInvalid)},
-			flaw{name: "of a dark part", want: by(machine.FaultDark), prep: func(_ *testing.T, r *orderRig) {
-				cut := read(r.View(), nodePower)[nodePower] == valid(machine.ACOff)
+			flaw{name: "of a dark part", want: by(statekey.FaultDark), prep: func(_ *testing.T, r *orderRig) {
+				cut := read(r.View(), nodePower)[nodePower] == valid(statekey.ACOff)
 				r.Do(writing)
 				r.Do(cutAC())
 				r.Do(restoreAC())
@@ -320,7 +321,7 @@ func orderRows() []orderRow {
 					r.Do(cutAC())
 				}
 			}},
-			after("of a part that is written", by(machine.Applying), writing)),
+			after("of a part that is written", by(statekey.Applying), writing)),
 		orderRow{name: "what a flash holds", from: bmc, act: machine.Found{Component: "gpu1", Firmware: "fw", Version: "2.0",
 			Valid: true}, flaws: join([]flaw{
 			malformed("of no part", func(a *machine.Found) { a.Component = "none" }),
@@ -332,15 +333,15 @@ func orderRows() []orderRow {
 	target := malformed("of nothing there is", func(a *machine.Fault) { a.Target = "none" })
 	arg := malformed("of an argument it does not take", func(a *machine.Fault) { a.Arg = "none" })
 	faultShape := []flaw{target, arg, malformed("of no name", func(a *machine.Fault) { a.Name = "none" })}
-	gone := func(name string) flaw { return after(name, by(machine.FaultAbsent), gpuOut) }
+	gone := func(name string) flaw { return after(name, by(statekey.FaultAbsent), gpuOut) }
 	rows = append(rows, join(
 		byOperator("a feed", machine.Feed{Feed: "feed-a", On: true}, nil,
 			[]flaw{malformed("of no source", func(a *machine.Feed) { a.Feed = "none" })}),
-		byOperator("a hung POST", machine.Fault{Target: "host", Name: machine.FaultPostHang, Arg: cpuInit}, nil, faultShape),
-		byOperator("a failed apply", machine.Fault{Target: "host", Name: machine.FaultApplyFails, Arg: "Failed.1"}, nil,
+		byOperator("a hung POST", machine.Fault{Target: "host", Name: statekey.FaultPostHang, Arg: cpuInit}, nil, faultShape),
+		byOperator("a failed apply", machine.Fault{Target: "host", Name: statekey.FaultApplyFails, Arg: "Failed.1"}, nil,
 			faultShape),
-		byOperator("nothing to boot", machine.Fault{Target: "host", Name: machine.FaultNoBoot}, nil, faultShape),
-		byOperator("a part pulled", machine.Fault{Target: "gpu1", Name: machine.FaultAbsent}, nil, faultShape),
+		byOperator("nothing to boot", machine.Fault{Target: "host", Name: statekey.FaultNoBoot}, nil, faultShape),
+		byOperator("a part pulled", machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent}, nil, faultShape),
 		byOperator("a reseat", machine.Reseat{Component: "gpu1"}, nil,
 			[]flaw{malformed("of no part", func(a *machine.Reseat) { a.Component = "none" })}),
 		byOperator("a replacement", machine.Replace{Component: "gpu1", Serial: "S2"}, nil, []flaw{
@@ -376,7 +377,7 @@ func orderRows() []orderRow {
 		byOperator("a misseat", machine.Misseat{Component: "gpu1"}, nil, []flaw{
 			malformed("of a part with no link", func(a *machine.Misseat) { a.Component = "psu1" })},
 			gone("of a part that is out")),
-		byOperator("a condition", machine.Condition{Component: "gpu1", Health: machine.HealthWarning}, nil, []flaw{
+		byOperator("a condition", machine.Condition{Component: "gpu1", Health: statekey.HealthWarning}, nil, []flaw{
 			malformed("of no part", func(a *machine.Condition) { a.Component = "none" }),
 			malformed("of no health", func(a *machine.Condition) { a.Health = "none" })}),
 		byOperator("an OS", machine.OS{Computer: "host", Response: machine.OSDelays, Delay: time.Second}, nil, []flaw{

@@ -14,13 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -58,15 +60,15 @@ type crossView struct {
 	t       *testing.T
 	m       *machines.M
 	r       *replay
-	groups  map[generate.Source][]generate.Row // the places that show each quantity, the reports' entries aside
-	entries []generate.Row
-	start   map[generate.Source]string
-	moved   map[generate.Source]bool
-	seen    map[int64]map[generate.Source]string // each quantity as its places showed it first at each instant
+	groups  map[quantity.Source][]quantity.Row // the places that show each quantity, the reports' entries aside
+	entries []quantity.Row
+	start   map[quantity.Source]string
+	moved   map[quantity.Source]bool
+	seen    map[int64]map[quantity.Source]string // each quantity as its places showed it first at each instant
 	class   string                               // the class of the act last taken
 	targets []string                             // the signals or parts the act last taken was on
-	last    map[generate.Source]string           // each quantity as the last look saw it
-	before  map[generate.Source]string           // each quantity just before the act last taken
+	last    map[quantity.Source]string           // each quantity as the last look saw it
+	before  map[quantity.Source]string           // each quantity just before the act last taken
 	touched map[string]int                       // looks at a quantity two places show that its act moved, by class
 	apart   int                                  // copies seen holding their captured text while the quantity stood
 	early   int                                  // entries seen holding their captured value against their quantity's
@@ -75,8 +77,8 @@ type crossView struct {
 func newCrossView(t *testing.T, m *machines.M) *crossView {
 	t.Helper()
 	r := firstModelled(t, m)
-	cv := &crossView{t: t, m: m, r: r, groups: map[generate.Source][]generate.Row{}, moved: map[generate.Source]bool{},
-		seen: map[int64]map[generate.Source]string{}, class: atRest, touched: map[string]int{}}
+	cv := &crossView{t: t, m: m, r: r, groups: map[quantity.Source][]quantity.Row{}, moved: map[quantity.Source]bool{},
+		seen: map[int64]map[quantity.Source]string{}, class: atRest, touched: map[string]int{}}
 	for _, row := range r.n.Rows() {
 		if row.Surface == profile.Report && row.At != "" {
 			cv.entries = append(cv.entries, row)
@@ -89,10 +91,10 @@ func newCrossView(t *testing.T, m *machines.M) *crossView {
 }
 
 // presence says whether the places of src show a part's presence: a member listed while it is present.
-func presence(rows []generate.Row) bool {
-	return slices.ContainsFunc(rows, func(r generate.Row) bool {
+func presence(rows []quantity.Row) bool {
+	return slices.ContainsFunc(rows, func(r quantity.Row) bool {
 		_, part := r.Source.Part()
-		return part || r.Rule == generate.MemberRule
+		return part || r.Rule == quantity.MemberRule
 	})
 }
 
@@ -144,7 +146,7 @@ func canonical(lit string, presence bool, invalid string) string {
 // quantity show one value, a copy captured apart showing its captured text until its quantity first moves, and each
 // report entry shows its quantity as the places showed it at the entry's Timestamp, or as captured until it first
 // refreshes. It gives each quantity as its places show it.
-func (cv *crossView) look(when string) map[generate.Source]string {
+func (cv *crossView) look(when string) map[quantity.Source]string {
 	t := cv.t
 	t.Helper()
 	now := cv.now().UnixNano()
@@ -155,7 +157,7 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 		}
 		return bodies[path]
 	}
-	shown := map[generate.Source]string{}
+	shown := map[quantity.Source]string{}
 	for _, src := range slices.Sorted(maps.Keys(cv.groups)) {
 		rows := cv.groups[src]
 		pres := presence(rows)
@@ -165,13 +167,13 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 			v, held := snap.Value(k)
 			readable = held && v.Validity == machine.Valid
 		} else if part, ok := src.Part(); ok {
-			_, gone := snap.Value(machine.Faulted(part, machine.FaultAbsent))
-			_, dark := snap.Value(machine.Faulted(part, machine.FaultDark))
+			_, gone := snap.Value(statekey.Faulted(part, statekey.FaultAbsent))
+			_, dark := snap.Value(statekey.Faulted(part, statekey.FaultDark))
 			gone = gone || dark
 			out = map[bool]string{true: "absent", false: "present"}[gone]
 		}
 		values := map[string][]string{}
-		literal := func(row generate.Row) string {
+		literal := func(row quantity.Row) string {
 			if got := body(row.Path); got.Status == 200 {
 				if at, err := rfbody.Locate(got.Body, row.Pointer); err == nil {
 					return string(got.Body[at.Start:at.End])
@@ -180,12 +182,12 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 			return ""
 		}
 		// asCaptured holds a place that writes no invalid form of its own to its captured text.
-		asCaptured := func(row generate.Row, why string) {
+		asCaptured := func(row quantity.Row, why string) {
 			if lit, want := literal(row), cv.captured(row.Path, row.Pointer); lit != want {
 				t.Errorf("%s (%s): %s shows %s %s, want %s as captured", when, cv.class, row.Place(), lit, why, want)
 			}
 		}
-		var copies []generate.Row
+		var copies []quantity.Row
 		for _, row := range rows {
 			switch {
 			case row.Apart:
@@ -194,7 +196,7 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 				asCaptured(row, "unread, its surface writing no invalid form")
 			default:
 				member := ""
-				if row.Rule == generate.MemberRule {
+				if row.Rule == quantity.MemberRule {
 					testkit.Must(t, json.Unmarshal([]byte(cv.captured(row.Path, row.Pointer+"/@odata.id")), &member))
 				}
 				v := shownAt(body(row.Path), row.Pointer, pres, member, "")
@@ -279,7 +281,7 @@ func (cv *crossView) look(when string) map[generate.Source]string {
 }
 
 // writesInvalid says whether row's surface writes a reading that cannot be read in a form of its own.
-func (cv *crossView) writesInvalid(row generate.Row) bool {
+func (cv *crossView) writesInvalid(row quantity.Row) bool {
 	bodies := generate.Bodies(family(cv.t, cv.m), row.Controller)
 	_, stated := bodies.Invalid[row.Surface]
 	return stated || bodies.UnreadNull.V
@@ -298,8 +300,8 @@ func (cv *crossView) captured(path, pointer string) string {
 
 // targeted says whether src is a quantity of the act last taken: the signal it names, or the presence or a quantity
 // of a part it names.
-func (cv *crossView) targeted(src generate.Source) bool {
-	name := strings.TrimPrefix(strings.TrimPrefix(string(src), "c:"), machine.Quantity("").String())
+func (cv *crossView) targeted(src quantity.Source) bool {
+	name := strings.TrimPrefix(strings.TrimPrefix(string(src), "c:"), statekey.Quantity("").String())
 	return slices.ContainsFunc(cv.targets, func(on string) bool { return name == on || strings.HasPrefix(name, on+".") })
 }
 
@@ -315,7 +317,7 @@ func (cv *crossView) act(class string, targets []string, path, body string) {
 	cv.ticks(2, path+" "+body)
 	// The entries of the quantities acted on refresh under the act, which a report's interval may hold off.
 	for range 120 {
-		if !slices.ContainsFunc(cv.entries, func(row generate.Row) bool {
+		if !slices.ContainsFunc(cv.entries, func(row quantity.Row) bool {
 			return cv.targeted(row.Source) && cv.stampOf(row).Before(since)
 		}) {
 			cv.class, cv.targets = atRest, nil
@@ -335,7 +337,7 @@ func (cv *crossView) now() time.Time {
 }
 
 // stampOf is the Timestamp the entry at row's place is served with.
-func (cv *crossView) stampOf(row generate.Row) time.Time {
+func (cv *crossView) stampOf(row quantity.Row) time.Time {
 	cv.t.Helper()
 	var text string
 	lit := servedLiteral(cv.t, cv.r, row.Path, row.Pointer[:strings.LastIndexByte(row.Pointer, '/')]+"/Timestamp")
@@ -390,8 +392,8 @@ func (cv *crossView) walk(hw platform.Hardware) {
 	}
 	for _, p := range parts {
 		on, part := []string{p}, `{"component":"`+p+`"}`
-		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+machine.HealthCritical+`"}`)
-		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+machine.HealthOK+`"}`)
+		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+statekey.HealthCritical+`"}`)
+		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+statekey.HealthOK+`"}`)
 		cv.act(absent, on, "remove", part)
 		if _, linked := hw.Links[p]; linked { // a part that is out has no link to set and no seat to sit badly in
 			adminWant(cv.t, cv.r.n, 409, "POST", "/admin/v1/machine/misseat", part, "absent")
@@ -405,7 +407,7 @@ func (cv *crossView) walk(hw platform.Hardware) {
 	}
 	// Every entry refreshes at least once, so none stands on its captured value alone.
 	for range 120 {
-		if !slices.ContainsFunc(cv.entries, func(row generate.Row) bool {
+		if !slices.ContainsFunc(cv.entries, func(row quantity.Row) bool {
 			return cv.stampOf(row).Format(time.RFC3339Nano) == row.At
 		}) {
 			return

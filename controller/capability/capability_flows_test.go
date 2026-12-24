@@ -15,18 +15,19 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine"
 )
 
 var (
-	boxTarget   = machine.Region("host", machine.BootTarget)
-	boxEnabled  = machine.Region("host", machine.BootEnabled)
-	boxMode     = machine.Region("host", machine.BootMode)
-	boxNext     = machine.Region("host", machine.BootNext)
-	boxOrder    = machine.Region("host", machine.BootEntries)
-	boxConsumed = machine.Region("host", machine.BootConsumed)
-	boxUsedNext = machine.Region("host", machine.BootConsumedNext)
+	boxTarget   = statekey.Region("host", statekey.BootTarget)
+	boxEnabled  = statekey.Region("host", statekey.BootEnabled)
+	boxMode     = statekey.Region("host", statekey.BootMode)
+	boxNext     = statekey.Region("host", statekey.BootNext)
+	boxOrder    = statekey.Region("host", statekey.BootEntries)
+	boxConsumed = statekey.Region("host", statekey.BootConsumed)
+	boxUsedNext = statekey.Region("host", statekey.BootConsumedNext)
 )
 
 const allowableTargets = "/Boot/BootSourceOverrideTarget@Redfish.AllowableValues"
@@ -553,7 +554,7 @@ func TestVirtualMedia(t *testing.T) {
 					}
 				}
 				keeps, protocol := b.caps.VirtualMedia.EjectKeepsImage, b.caps.VirtualMedia.Protocols[0]
-				image, attach := imageOf(protocol), machine.Attached("host", path.Base(one))
+				image, attach := imageOf(protocol), statekey.Attached("host", path.Base(one))
 				b.wantDone("InsertMedia", b.write("POST", one+"/Actions/VirtualMedia.InsertMedia", insert(image, protocol)))
 				b.wantAt("after the insert", one, "/Inserted", `true`, "/Image", quoted(image), "/TransferProtocolType",
 					quoted(protocol))
@@ -638,7 +639,7 @@ func TestVirtualMedia(t *testing.T) {
 					"Format": b.errs.Format, "Malformed": b.errs.Malformed}[c.form])
 			}
 			b.wantAt("after the refusals", one, "/Inserted", `false`)
-			if got := b.mailbox(machine.Attached("host", path.Base(one))); got != "" {
+			if got := b.mailbox(statekey.Attached("host", path.Base(one))); got != "" {
 				t.Errorf("a refused insert attached %q", got)
 			}
 			b.wantRefused("an eject with a parameter", b.write("POST", one+"/Actions/VirtualMedia.EjectMedia",
@@ -865,11 +866,11 @@ func TestStagedBios(t *testing.T) {
 			walk(t, bmcOf(t, m))
 			hung := bmcOf(t, m)
 			if r := hung.m.Do(machine.Command{From: operator, Act: machine.Fault{Target: "host",
-				Name: machine.FaultPostHang, Arg: cpuInit}}); r.Outcome != machine.Applied {
+				Name: statekey.FaultPostHang, Arg: cpuInit}}); r.Outcome != machine.Applied {
 				t.Fatalf("post-hang: %+v", r)
 			}
 			walk(t, hung)
-			if got := hung.mailbox(machine.Region("host", machine.BootProgress)); got != cpuInit {
+			if got := hung.mailbox(statekey.Region("host", statekey.BootProgress)); got != cpuInit {
 				t.Errorf("under post-hang boot progress is %q, want %s", got, cpuInit)
 			}
 		})

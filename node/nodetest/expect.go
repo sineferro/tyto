@@ -13,14 +13,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // CapturedHead is a captured answer's header list as Head lists it: each as name and value, Date left out.

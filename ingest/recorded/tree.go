@@ -8,13 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
 )
 
 // Tree is a capture as a node's controllers answer from it, each record owned by one controller.
@@ -84,7 +83,7 @@ func (t *Tree) read() {
 	t.heads = map[answerer.ID][]wire.Header{}
 	for c, path := range t.headed {
 		r, _ := t.store.Resource(path)
-		t.heads[c] = generate.General(generate.Headers(r.Headers))
+		t.heads[c] = importer.General(importer.Headers(r.Headers))
 	}
 	for _, p := range t.store.Probes() {
 		if p.Answer == nil {
@@ -195,7 +194,7 @@ func (s *source) Query(path, query string) (controller.Resource, bool) {
 func (s *source) resource(r importer.Resource) controller.Resource { return s.t.resource(r) }
 
 func (t *Tree) resource(r importer.Resource) controller.Resource {
-	return controller.Resource{Status: r.Status, Header: generate.Headers(r.Headers), Body: r.Body, Coding: r.Coding,
+	return controller.Resource{Status: r.Status, Header: importer.Headers(r.Headers), Body: r.Body, Coding: r.Coding,
 		Defect: r.Defect != ""}
 }
 
@@ -203,11 +202,11 @@ func (t *Tree) resource(r importer.Resource) controller.Resource {
 // without the headers that describe that one resource. A page that names its own path stands for no other.
 func (s *source) Example(f profile.Form) (controller.Resource, bool) {
 	for _, r := range s.t.examples {
-		if r.Status != 404 || r.Form != generate.FormClass(f) || s.t.Owner(r.Path) != s.c ||
+		if r.Status != 404 || r.Form != importer.FormClass(f) || s.t.Owner(r.Path) != s.c ||
 			f == profile.Page && bytes.Contains(r.Body, []byte(r.Path)) {
 			continue
 		}
-		return controller.Resource{Status: r.Status, Header: generate.General(generate.Headers(r.Headers)), Body: r.Body,
+		return controller.Resource{Status: r.Status, Header: importer.General(importer.Headers(r.Headers)), Body: r.Body,
 			Coding: r.Coding}, true
 	}
 	return controller.Resource{}, false

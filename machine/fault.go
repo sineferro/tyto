@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // Reseat pulls a component and puts it back, with every part it carries that did not go out on its own. Under a board
@@ -30,7 +31,7 @@ type Replace struct{ Component, Serial string }
 
 func (a Replace) form(m *Core, _ Source) (scope, bool) {
 	// A part whose serial nothing binds would be replaced to no effect anyone could see.
-	_, bound := m.head.Value(Serial(a.Component))
+	_, bound := m.head.Value(statekey.Serial(a.Component))
 	return scope{}, m.isPart(a.Component) && bound && a.Serial != "" && savable(a.Serial)
 }
 
@@ -39,16 +40,17 @@ func (a Replace) form(m *Core, _ Source) (scope, bool) {
 func (a Replace) do(m *Core, tx *txn, _ Source) Result {
 	m.discard(tx, a.Component)
 	m.reseat(tx, a.Component)
-	tx.put(Serial(a.Component), a.Serial)
-	tx.clear(Faulted(a.Component, FaultMisseat))
-	for _, k := range []Key{Region(a.Component, HealthRegion), Region(a.Component, KeptHealth)} {
+	tx.put(statekey.Serial(a.Component), a.Serial)
+	tx.clear(statekey.Faulted(a.Component, statekey.FaultMisseat))
+	for _, k := range []statekey.Key{statekey.Region(a.Component, statekey.HealthRegion),
+		statekey.Region(a.Component, statekey.KeptHealth)} {
 		if _, ok := tx.get(k); ok {
-			tx.put(k, HealthOK)
+			tx.put(k, statekey.HealthOK)
 		}
 	}
 	for _, id := range m.sig.order {
 		if strings.HasPrefix(id, a.Component+".") {
-			for _, k := range []Key{Held(id), Biased(id)} {
+			for _, k := range []statekey.Key{statekey.Held(id), statekey.Biased(id)} {
 				tx.clear(k)
 			}
 		}
@@ -66,57 +68,32 @@ type Fault struct {
 
 func (a Fault) form(m *Core, _ Source) (scope, bool) {
 	switch h, hosted := m.hosts[a.Target]; {
-	case a.Name == FaultPostHang:
+	case a.Name == statekey.FaultPostHang:
 		return scope{}, hosted && len(h.Post) > 0 && (a.Clear || a.Arg != h.Complete &&
 			slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == a.Arg }))
-	case a.Name == FaultApplyFails:
+	case a.Name == statekey.FaultApplyFails:
 		return scope{}, hosted && len(h.Failures) > 0 && (a.Clear && a.Arg == "" ||
 			!a.Clear && slices.Contains(h.Failures, a.Arg))
 	case slices.Contains(HostFaults, a.Name):
-		return scope{}, hosted && len(h.Post) > 0 && a.Arg == "" && (a.Name != FaultNoBoot || h.NoBoot != "")
+		return scope{}, hosted && len(h.Post) > 0 && a.Arg == "" && (a.Name != statekey.FaultNoBoot || h.NoBoot != "")
 	}
-	return scope{}, a.Name == FaultAbsent && a.Arg == "" && m.isPart(a.Target)
+	return scope{}, a.Name == statekey.FaultAbsent && a.Arg == "" && m.isPart(a.Target)
 }
 
 func (a Fault) do(m *Core, tx *txn, _ Source) Result {
 	switch a.Name {
-	case FaultPostHang:
+	case statekey.FaultPostHang:
 		m.hang(tx, tx.at, a)
-	case FaultAbsent:
+	case statekey.FaultAbsent:
 		m.pull(tx, a.Target, a.Clear)
 	default:
-		tx.set(Faulted(a.Target, a.Name), cell{v: Value{Text: a.Arg, Validity: Valid}, gone: a.Clear})
+		tx.set(statekey.Faulted(a.Target, a.Name), cell{v: Value{Text: a.Arg, Validity: Valid}, gone: a.Clear})
 	}
 	return Result{}
 }
 
-const (
-	FaultAbsent   = "absent"
-	FaultPostHang = "post-hang"
-	FaultMisseat  = "misseat"
-	faultHold     = "hold"
-	faultOffset   = "offset"
-	// FaultDark is a part a flash left dead until it is replaced, and FaultFallback a part whose last flash was
-	// interrupted and left it on its other image until a flash completes or it is replaced. Neither is set by a Fault.
-	FaultDark     = "dark"
-	FaultFallback = "fallback"
-)
-
-// The faults a host takes besides a hung POST, each until it is cleared: its POST leaves the settings staged for it
-// unapplied, the next boot that consumes a boot request boots the default device instead (a fault spent by that boot),
-// or its POST finds nothing to boot and ends at the host's no-boot state.
-const (
-	FaultUnconsumed     = "settings-unconsumed"
-	FaultIgnoreOverride = "override-ignored-once"
-	FaultNoBoot         = "no-bootable-device"
-)
-
-// FaultApplyFails is a host's next POST that has settings staged failing to apply them, a fault spent by that POST. Its
-// Arg is the id of the message the failure shows, one of those its host states; a clear names none.
-const FaultApplyFails = "settings-apply-fails"
-
 // HostFaults are the faults a host takes, a hung POST first.
-var HostFaults = []string{FaultPostHang, FaultUnconsumed, FaultIgnoreOverride, FaultNoBoot}
+var HostFaults = []string{statekey.FaultPostHang, statekey.FaultUnconsumed, statekey.FaultIgnoreOverride, statekey.FaultNoBoot}
 
 // Link sets the width, in lanes, a component's link trains at, as a layer driving its bus would; 0 is a link down. It
 // holds until a reseat trains the link at its width again. What the link shows is the width set, capped by the faults
@@ -132,7 +109,7 @@ func (a Link) form(m *Core, _ Source) (scope, bool) {
 }
 
 func (a Link) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Region(a.Component, LinkSet), strconv.Itoa(a.Width))
+	tx.put(statekey.Region(a.Component, statekey.LinkSet), strconv.Itoa(a.Width))
 	return Result{}
 }
 
@@ -145,20 +122,20 @@ type Links struct {
 
 func (a Links) form(m *Core, from Source) (scope, bool) {
 	var all scope
-	sets := map[Key]bool{}
+	sets := map[statekey.Key]bool{}
 	for _, l := range a.Links {
 		s, ok := l.form(m, from)
 		if !ok {
 			return scope{}, false
 		}
-		sets[Region(l.Component, LinkSet)] = true
+		sets[statekey.Region(l.Component, statekey.LinkSet)] = true
 		all.seats = append(all.seats, s.seats...)
 	}
 	for _, p := range a.Ports {
 		if _, ok := p.form(m, from); !ok {
 			return scope{}, false
 		}
-		sets[LinkDown(p.Computer, p.Port)] = true
+		sets[statekey.LinkDown(p.Computer, p.Port)] = true
 	}
 	n := len(a.Links) + len(a.Ports)
 	return all, n > 0 && len(sets) == n
@@ -193,7 +170,7 @@ func (a Misseat) form(m *Core, _ Source) (scope, bool) {
 }
 
 func (a Misseat) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Faulted(a.Component, FaultMisseat), "")
+	tx.put(statekey.Faulted(a.Component, statekey.FaultMisseat), "")
 	return Result{}
 }
 
@@ -202,30 +179,23 @@ func (a Misseat) do(m *Core, tx *txn, _ Source) Result {
 type Condition struct{ Component, Health string }
 
 func (a Condition) form(m *Core, _ Source) (scope, bool) {
-	return scope{}, m.isPart(a.Component) && slices.Contains(Healths, a.Health)
+	return scope{}, m.isPart(a.Component) && slices.Contains(statekey.Healths, a.Health)
 }
 
 // do gives a part the health a condition gives it, which the health kept takes where it is worse; one ended
 // leaves the health kept as it was.
 func (a Condition) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Region(a.Component, HealthRegion), a.Health)
-	kept := Region(a.Component, KeptHealth)
-	was := HealthOK
+	tx.put(statekey.Region(a.Component, statekey.HealthRegion), a.Health)
+	kept := statekey.Region(a.Component, statekey.KeptHealth)
+	was := statekey.HealthOK
 	if v, ok := tx.get(kept); ok {
 		was = v.Text
 	}
-	if slices.Index(Healths, a.Health) > slices.Index(Healths, was) {
+	if slices.Index(statekey.Healths, a.Health) > slices.Index(statekey.Healths, was) {
 		tx.put(kept, a.Health)
 	}
 	return Result{}
 }
-
-// The health words of a part.
-const (
-	HealthOK       = "ok"
-	HealthWarning  = "warning"
-	HealthCritical = "critical"
-)
 
 // reseat pulls a part and puts it back, and with it every part it carries that did not go out on its own: each is on
 // the bus again, or, under a part that is out, back on it and out with it. Each has been without power, which
@@ -237,7 +207,7 @@ func (m *Core) reseat(tx *txn, part string) {
 	for _, p := range seated {
 		m.undergo(tx, p, "reseat")
 		if l, ok := m.pl.links[p]; ok {
-			tx.put(Region(p, LinkSet), strconv.Itoa(l.width))
+			tx.put(statekey.Region(p, statekey.LinkSet), strconv.Itoa(l.width))
 		}
 	}
 	m.interrupt(tx, seated)
@@ -253,10 +223,10 @@ func (m *Core) reseat(tx *txn, part string) {
 		return
 	}
 	for _, p := range seated {
-		tx.clear(Faulted(p, FaultMisseat))
+		tx.clear(statekey.Faulted(p, statekey.FaultMisseat))
 	}
 	if outcome == platform.ReseatMisseats && m.misseats(part) {
-		tx.put(Faulted(part, FaultMisseat), "")
+		tx.put(statekey.Faulted(part, statekey.FaultMisseat), "")
 	}
 }
 
@@ -264,7 +234,7 @@ func (m *Core) reseat(tx *txn, part string) {
 // of each; or puts it back.
 func (m *Core) pull(tx *txn, part string, back bool) {
 	if back {
-		_, out := tx.get(Faulted(part, FaultAbsent))
+		_, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent))
 		if seated, in := m.putBack(tx, part); out && in {
 			// They were without power while they were out, as they are through a reseat.
 			m.realise(tx, seated, string(ACCycle))
@@ -273,12 +243,12 @@ func (m *Core) pull(tx *txn, part string, back bool) {
 		return
 	}
 	for _, p := range m.seated(nil, part) {
-		if _, out := tx.get(Faulted(p, FaultAbsent)); !out || p == part {
+		if _, out := tx.get(statekey.Faulted(p, statekey.FaultAbsent)); !out || p == part {
 			by := part
 			if p == part {
 				by = ""
 			}
-			tx.put(Faulted(p, FaultAbsent), by)
+			tx.put(statekey.Faulted(p, statekey.FaultAbsent), by)
 			m.interrupt(tx, []string{p})
 		}
 	}
@@ -292,9 +262,9 @@ func (m *Core) putBack(tx *txn, part string) ([]string, bool) {
 	by := m.outAbove(tx, part)
 	mark := func(p string) {
 		if by == "" {
-			tx.clear(Faulted(p, FaultAbsent))
+			tx.clear(statekey.Faulted(p, statekey.FaultAbsent))
 		} else {
-			tx.put(Faulted(p, FaultAbsent), by)
+			tx.put(statekey.Faulted(p, statekey.FaultAbsent), by)
 		}
 	}
 	mark(part)
@@ -303,7 +273,7 @@ func (m *Core) putBack(tx *txn, part string) ([]string, bool) {
 		if !slices.Contains(back, m.hw.Components[p].Board) {
 			continue
 		}
-		if v, out := tx.get(Faulted(p, FaultAbsent)); out && v.Text == "" {
+		if v, out := tx.get(statekey.Faulted(p, statekey.FaultAbsent)); out && v.Text == "" {
 			continue
 		}
 		mark(p)
@@ -325,7 +295,7 @@ func (m *Core) carriedBy(part, board string) bool {
 // outAbove is the nearest part carrying part, at any depth, that is out; "" when none is.
 func (m *Core) outAbove(tx *txn, part string) string {
 	for b := m.hw.Components[part].Board; b != ""; b = m.hw.Components[b].Board {
-		if _, out := tx.get(Faulted(b, FaultAbsent)); out {
+		if _, out := tx.get(statekey.Faulted(b, statekey.FaultAbsent)); out {
 			return b
 		}
 	}
@@ -342,12 +312,12 @@ func (m *Core) misseats(part string) bool {
 // one, else its host's, any computer's.
 func (m *Core) powered(tx *txn, part string) bool {
 	for p := part; p != ""; p = m.hw.Components[p].Board {
-		if v, ok := tx.get(Region(p, PowerRegion)); ok {
-			return v.Text == PowerOn
+		if v, ok := tx.get(statekey.Region(p, statekey.PowerRegion)); ok {
+			return v.Text == statekey.PowerOn
 		}
 	}
 	for c := range m.hw.Computers {
-		if tx.text(Region(c, PowerRegion)) == PowerOn {
+		if tx.text(statekey.Region(c, statekey.PowerRegion)) == statekey.PowerOn {
 			return true
 		}
 	}
@@ -366,15 +336,15 @@ func (m *Core) seated(out []string, part string) []string {
 // shown is the width a part's link shows, as get reads the state: the width it is set to train at, capped by the
 // faults standing on it: none while it or a part carrying it is out, and its width seated badly while it or a part
 // carrying it sits badly.
-func (m *Core) shown(get func(Key) (Value, bool), part string) string {
+func (m *Core) shown(get func(statekey.Key) (Value, bool), part string) string {
 	l := m.pl.links[part]
-	v, _ := get(Region(part, LinkSet))
+	v, _ := get(statekey.Region(part, statekey.LinkSet))
 	w, _ := strconv.Atoi(v.Text)
 	for p := part; p != ""; p = m.hw.Components[p].Board {
-		if _, out := get(Faulted(p, FaultAbsent)); out {
+		if _, out := get(statekey.Faulted(p, statekey.FaultAbsent)); out {
 			return "0"
 		}
-		if _, bad := get(Faulted(p, FaultMisseat)); bad {
+		if _, bad := get(statekey.Faulted(p, statekey.FaultMisseat)); bad {
 			w = min(w, l.misseated)
 		}
 	}
@@ -387,7 +357,7 @@ func (m *Core) relink(tx *txn) {
 		if _, ok := m.pl.links[id]; !ok {
 			continue
 		}
-		k := Region(id, LinkWidth)
+		k := statekey.Region(id, statekey.LinkWidth)
 		if w := m.shown(tx.get, id); tx.text(k) != w {
 			tx.put(k, w)
 		}
@@ -408,13 +378,13 @@ func (m *Core) heal(tx *txn, part string, evs []string) {
 		parts = []string{part}
 	}
 	for _, p := range parts {
-		h, k := Region(p, HealthRegion), Region(p, KeptHealth)
-		if v, ok := tx.get(h); ok && ends && v.Text != HealthOK {
-			tx.put(h, HealthOK)
+		h, k := statekey.Region(p, statekey.HealthRegion), statekey.Region(p, statekey.KeptHealth)
+		if v, ok := tx.get(h); ok && ends && v.Text != statekey.HealthOK {
+			tx.put(h, statekey.HealthOK)
 		}
 		now := tx.text(h)
 		if now == "" {
-			now = HealthOK
+			now = statekey.HealthOK
 		}
 		if v, ok := tx.get(k); ok && keeps && v.Text != now {
 			tx.put(k, now)

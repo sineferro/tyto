@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
@@ -276,7 +277,7 @@ func TestRestoredReports(t *testing.T) {
 		if at := readAll(t, r)["rpt.temp"].at; !at.Equal(tickAt(6)) {
 			t.Fatalf("the entry is dated %v, want the refresh at %v", at, tickAt(6))
 		}
-		g.m.Publish(ticked, machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+		g.m.Publish(ticked, machine.Change{Key: statekey.UnitPower, Value: ok(statekey.ACOff)})
 		if got := readAll(t, r)["rpt.temp"].at; !got.Equal(tickAt(6)) {
 			t.Errorf("after a batch of the same instant the entry is dated %v, want %v", got, tickAt(6))
 		}

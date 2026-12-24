@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
@@ -52,10 +54,10 @@ func inventoryParts() *platform.Hardware {
 }
 
 // inventoryResources are the entries and the processors they relate to; owner answers GPU1's entry.
-func inventoryResources(owner string) []generate.Resource {
+func inventoryResources(owner string) []quantity.Resource {
 	proc := func(n int) string { return fmt.Sprintf(`{"Id":"GPU_%d","Status":{"State":"Enabled"}}`, n) }
 	at := func(id string) string { return inventory + "/" + id }
-	rs := []generate.Resource{
+	rs := []quantity.Resource{
 		{Path: cpus + "GPU_1", Body: []byte(proc(1)), Controller: relayID},
 		{Path: cpus + "GPU_2", Body: []byte(proc(2)), Controller: relayID},
 		{Path: at("GPU1"), Body: []byte(entryBody("GPU1", "9.1", cpus+"GPU_1")), Controller: owner},
@@ -89,14 +91,14 @@ var gpuParts = []platform.StatedRow{stated(cpus+"GPU_{n}#/Status/State", "c:gpu{
 func firmwareRows(b generate.Binding) map[string]string {
 	out := map[string]string{}
 	for _, r := range b.Rows {
-		if strings.HasSuffix(string(r.Source), "."+machine.Active) {
+		if strings.HasSuffix(string(r.Source), "."+statekey.Active) {
 			out[r.Place()] = string(r.Source)
 		}
 	}
 	return out
 }
 
-func bound(t *testing.T, rs []generate.Resource, stated []platform.StatedRow, hw *platform.Hardware) (generate.Binding, error) {
+func bound(t *testing.T, rs []quantity.Resource, stated []platform.StatedRow, hw *platform.Hardware) (generate.Binding, error) {
 	t.Helper()
 	b, err := generate.Generate(rs, stated, nums)
 	if err != nil {
@@ -118,14 +120,14 @@ func TestFirmwareRows(t *testing.T) {
 				"empty or non-string version, a member or id given twice, a related object or number, or a resource "+
 				"that is not an entry", got, want)
 		}
-		if !slices.IsSortedFunc(b.Rows, func(x, y generate.Row) int { return strings.Compare(x.Place(), y.Place()) }) {
+		if !slices.IsSortedFunc(b.Rows, func(x, y quantity.Row) int { return strings.Compare(x.Place(), y.Place()) }) {
 			t.Error("rows out of place order")
 		}
-		i := slices.IndexFunc(b.Rows, func(r generate.Row) bool { return r.Source == "gpu1.fw.active" })
+		i := slices.IndexFunc(b.Rows, func(r quantity.Row) bool { return r.Source == "gpu1.fw.active" })
 		if i < 0 {
 			t.FailNow()
 		}
-		if r := b.Rows[i]; r.Rule != generate.FirmwareRule || r.Controller != relayID || r.Kind != generate.Enum {
+		if r := b.Rows[i]; r.Rule != quantity.FirmwareRule || r.Controller != relayID || r.Kind != quantity.Enum {
 			t.Errorf("row %+v, want the firmware rule, the relayed controller's, a string", r)
 		}
 		if b.State["gpu1.fw.active"] != "9.1" {
@@ -138,7 +140,7 @@ func TestFirmwareRows(t *testing.T) {
 	})
 	t.Run("an entry relating to a collection, or to a resource tied to two parts, binds nothing", func(t *testing.T) {
 		coll := strings.TrimSuffix(cpus, "/")
-		rs := []generate.Resource{inventoryResources(relayID)[0], inventoryResources(relayID)[1],
+		rs := []quantity.Resource{inventoryResources(relayID)[0], inventoryResources(relayID)[1],
 			{Path: coll, Body: []byte(`{"Members":[{"@odata.id":"` + cpus + `GPU_1"}],"Members@odata.count":1}`),
 				Controller: relayID},
 			{Path: inventory + "/C", Body: []byte(entryBody("C", "9.1", coll)), Controller: relayID}}
@@ -154,7 +156,7 @@ func TestFirmwareRows(t *testing.T) {
 	})
 	t.Run("an entry that relates to a resource with a closing slash its path lacks binds it", func(t *testing.T) {
 		rs := slices.Clone(inventoryResources(relayID)[:2])
-		rs = append(rs, generate.Resource{Path: inventory + "/GPU1",
+		rs = append(rs, quantity.Resource{Path: inventory + "/GPU1",
 			Body: []byte(entryBody("GPU1", "9.1", cpus+"GPU_1/")), Controller: relayID})
 		b, err := bound(t, rs, gpuParts, inventoryParts())
 		if err != nil || firmwareRows(b)[inventory+"/GPU1#/Version"] != "gpu1.fw.active" {
@@ -162,7 +164,7 @@ func TestFirmwareRows(t *testing.T) {
 		}
 	})
 	t.Run("entries that relate to one part bind none of them", func(t *testing.T) {
-		rs := append(inventoryResources(relayID), generate.Resource{Path: inventory + "/DUP",
+		rs := append(inventoryResources(relayID), quantity.Resource{Path: inventory + "/DUP",
 			Body: []byte(entryBody("DUP", "9.1", cpus+"GPU_1")), Controller: relayID})
 		b, err := bound(t, rs, gpuParts, inventoryParts())
 		if err != nil || len(firmwareRows(b)) != 0 {
@@ -181,8 +183,8 @@ func TestFirmwareRows(t *testing.T) {
 		hw := inventoryParts()
 		hw.Components["gpu0"] = platform.Component{Kind: "gpu", Firmware: []string{"fw"}}
 		hw.Wiring[relayID] = platform.Wiring{Flash: []string{"gpu*"}}
-		rs := append(inventoryResources(relayID), generate.Resource{Path: cpus + "GPU_0",
-			Body: []byte(`{"Status":{"State":"Enabled"}}`), Controller: relayID}, generate.Resource{Path: inventory + "/A0",
+		rs := append(inventoryResources(relayID), quantity.Resource{Path: cpus + "GPU_0",
+			Body: []byte(`{"Status":{"State":"Enabled"}}`), Controller: relayID}, quantity.Resource{Path: inventory + "/A0",
 			Body: []byte(entryBody("A0", "9.0", cpus+"GPU_0")), Controller: relayID})
 		b, err := bound(t, rs, rows, hw)
 		if err != nil {
@@ -194,13 +196,13 @@ func TestFirmwareRows(t *testing.T) {
 			t.Errorf("firmware rows %v, want %v", got, want)
 		}
 		for _, r := range b.Rows {
-			if r.Path == inventory+"/GPU1" && r.Rule != generate.StatedRule {
+			if r.Path == inventory+"/GPU1" && r.Rule != quantity.StatedRule {
 				t.Errorf("a generated row %+v stands beside the stated one", r)
 			}
 		}
 		var over []string
 		for _, r := range b.Overridden {
-			if r.Rule == generate.FirmwareRule {
+			if r.Rule == quantity.FirmwareRule {
 				over = append(over, r.Place())
 			}
 		}
@@ -213,7 +215,7 @@ func TestFirmwareRows(t *testing.T) {
 	})
 	t.Run("a slot a stated row gives another captured value is refused", func(t *testing.T) {
 		rows := append(slices.Clone(gpuParts), stated(inventory+"/BARE#/Id", "gpu1.fw.active"))
-		if _, err := bound(t, inventoryResources(relayID), rows, inventoryParts()); !errors.Is(err, generate.ErrQuantity) {
+		if _, err := bound(t, inventoryResources(relayID), rows, inventoryParts()); !errors.Is(err, quantity.ErrQuantity) {
 			t.Errorf("Firmware = %v, want ErrQuantity", err)
 		}
 		rows = append(slices.Clone(gpuParts), stated(inventory+"/NONE#/Version", "gpu1.fw.active"))
@@ -236,7 +238,7 @@ func TestFirmwareRows(t *testing.T) {
 			return []platform.StatedRow{stated(inventory+"/TWO#/Version", source)}
 		}
 		for name, c := range map[string]struct {
-			rs   []generate.Resource
+			rs   []quantity.Resource
 			rows []platform.StatedRow
 		}{
 			"generated": {inventoryResources("bmc"), gpuParts},
@@ -244,13 +246,13 @@ func TestFirmwareRows(t *testing.T) {
 			"pending":   {inventoryResources(relayID), twoVersion("bios.fw.pending")},
 			"unflashed": {inventoryResources(relayID), twoVersion("nic1.fw.active")},
 			"no part":   {inventoryResources(relayID), twoVersion("ghost.fw.active")},
-			"no controller": {append(inventoryResources(relayID)[:2], generate.Resource{Path: inventory + "/GPU1",
+			"no controller": {append(inventoryResources(relayID)[:2], quantity.Resource{Path: inventory + "/GPU1",
 				Body: []byte(entryBody("GPU1", "9.1", cpus+"GPU_1"))}), gpuParts},
 		} {
 			hw := inventoryParts()
 			hw.Components["nic1"] = platform.Component{Kind: "nic", Firmware: []string{"fw"}}
 			_, err := bound(t, c.rs, c.rows, hw)
-			if !errors.Is(err, generate.ErrReported) {
+			if !errors.Is(err, quantity.ErrReported) {
 				t.Errorf("%s: Firmware = %v, want ErrReported", name, err)
 				continue
 			}
@@ -327,14 +329,14 @@ func TestInventory(t *testing.T) {
 					t.Errorf("%s is bound to no slot", path)
 					continue
 				}
-				part, kind, _ := strings.Cut(strings.TrimSuffix(key, "."+machine.Active), ".")
+				part, kind, _ := strings.Cut(strings.TrimSuffix(key, "."+statekey.Active), ".")
 				slotOf := fw.Slot{Component: part, Firmware: kind}
 				ctl := sp.owner(path)
 				if !slices.Contains(fw.Reported(&sp.pl.Hardware, string(ctl)), slotOf) {
 					t.Errorf("%s is answered by %s, which does not flash %s", path, ctl, part)
 				}
 				byOwner[ctl]++
-				slotKey, _ := machine.ParseKey(key)
+				slotKey, _ := statekey.Parse(key)
 				v, _ := r.m.View().Value(slotKey)
 				if got := version(t, r, path); got != v.Text || v.Text == "" {
 					t.Errorf("%s Version %q, want the active image %q", path, got, v.Text)
@@ -362,7 +364,7 @@ func TestInventoryVersions(t *testing.T) {
 		r := compose(t, machineRecipe(t, m), false, 0)
 		path := m.Inventory()
 		key := firmwareRows(r.b)[path+"#/Version"]
-		part, kind, _ := strings.Cut(strings.TrimSuffix(key, "."+machine.Active), ".")
+		part, kind, _ := strings.Cut(strings.TrimSuffix(key, "."+statekey.Active), ".")
 		if key == "" {
 			t.Fatalf("no slot is bound to %s", path)
 		}
@@ -382,7 +384,7 @@ func TestInventoryVersions(t *testing.T) {
 			t.Run("the operator's slot write", func(t *testing.T) {
 				r, path, part, kind := slot(t, m)
 				was := r.crawl(t)
-				r.do(t, machine.WriteSlot{Component: part, Firmware: kind, Slot: machine.Active, Version: "SYNTH-2.5"})
+				r.do(t, machine.WriteSlot{Component: part, Firmware: kind, Slot: statekey.Active, Version: "SYNTH-2.5"})
 				is := r.crawl(t)
 				want := map[string][]string{path: {"/Version"}}
 				if got := changes(was, is); !maps.EqualFunc(got, want, slices.Equal) {
@@ -407,10 +409,10 @@ func TestInventoryVersions(t *testing.T) {
 				if !found {
 					continue
 				}
-				part, kind, _ := strings.Cut(strings.TrimSuffix(rows[place], "."+machine.Active), ".")
+				part, kind, _ := strings.Cut(strings.TrimSuffix(rows[place], "."+statekey.Active), ".")
 				r := compose(t, machineRecipe(t, m), false, 0)
 				was := version(t, r, entry)
-				r.do(t, machine.WriteSlot{Component: part, Firmware: kind, Slot: machine.Pending, Version: "SYNTH-2.6"})
+				r.do(t, machine.WriteSlot{Component: part, Firmware: kind, Slot: statekey.Pending, Version: "SYNTH-2.6"})
 				if got := version(t, r, entry); got != was {
 					t.Errorf("%s at %q while its image is pending, want %q", entry, got, was)
 				}
@@ -445,7 +447,7 @@ func TestInventoryVersions(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 			r, path, part, kind := slot(t, m)
 			const odd = "1.0 \"rc\\2\"\té"
-			r.do(t, machine.WriteSlot{Component: part, Firmware: kind, Slot: machine.Active, Version: odd})
+			r.do(t, machine.WriteSlot{Component: part, Firmware: kind, Slot: statekey.Active, Version: odd})
 			if got := version(t, r, path); got != odd {
 				t.Errorf("%s at %q, want %q", path, got, odd)
 			}
@@ -463,7 +465,7 @@ func FuzzFirmware(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		rs := []generate.Resource{inventoryResources(relayID)[0], {Path: inventory + "/X", Body: body, Controller: relayID}}
+		rs := []quantity.Resource{inventoryResources(relayID)[0], {Path: inventory + "/X", Body: body, Controller: relayID}}
 		b, err := generate.Generate(rs, gpuParts, nums)
 		if err != nil {
 			return
@@ -495,7 +497,7 @@ func TestInitial(t *testing.T) {
 	t.Run("the captured versions, under the bundle's", func(t *testing.T) {
 		b := gen(t)
 		_, got, err := b.Initial(inventoryParts(), map[string]string{"bios.fw": "3.0"})
-		want := map[machine.Key]string{"bios.fw.active": "3.0", "gpu1.fw.active": "9.1"}
+		want := map[statekey.Key]string{"bios.fw.active": "3.0", "gpu1.fw.active": "9.1"}
 		if err != nil || !maps.Equal(got, want) {
 			t.Errorf("Initial = %v, %v; want %v", got, err, want)
 		}
@@ -507,14 +509,14 @@ func TestInitial(t *testing.T) {
 		again, twice, err2 := next.Initial(inventoryParts(), nil)
 		if err != nil || err2 != nil || !maps.Equal(once, twice) || !slices.Equal(rows, again.Rows) ||
 			!slices.Equal(over, again.Overridden) ||
-			len(slices.DeleteFunc(over, func(r generate.Row) bool { return r.Rule != generate.FirmwareRule })) != 1 {
+			len(slices.DeleteFunc(over, func(r quantity.Row) bool { return r.Rule != quantity.FirmwareRule })) != 1 {
 			t.Errorf("a second Initial changed the binding: %v, %v; %d rows then %d", err, err2, len(rows), len(again.Rows))
 		}
 	})
 	t.Run("a refusal leaves the binding as it was", func(t *testing.T) {
 		b := gen(t, stated(inventory+"/TWO#/Version", "bios.fw.active"))
 		rows, over, state := slices.Clone(b.Rows), slices.Clone(b.Overridden), maps.Clone(b.State)
-		if _, _, err := b.Initial(inventoryParts(), nil); !errors.Is(err, generate.ErrReported) {
+		if _, _, err := b.Initial(inventoryParts(), nil); !errors.Is(err, quantity.ErrReported) {
 			t.Fatalf("Initial = %v, want ErrReported", err)
 		}
 		if !slices.Equal(rows, b.Rows) || !slices.Equal(over, b.Overridden) || !maps.Equal(state, b.State) {

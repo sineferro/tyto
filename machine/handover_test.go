@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -15,7 +16,7 @@ import (
 var (
 	found        = handed(1)
 	nowhere      = cmd(guest, machine.GuestBoot{Computer: "host", Start: 1})
-	bootConsumed = machine.Region("host", machine.BootConsumed)
+	bootConsumed = statekey.Region("host", statekey.BootConsumed)
 )
 
 // progressOf is the states the host's boot progress took, in the batches after seq.
@@ -86,7 +87,7 @@ func TestBootProgressOfBackend(t *testing.T) {
 		attachTo(t, m, "host", machinetest.NewBackend())
 		applied(t, m, hostOn)
 		clk.Advance(time.Hour)
-		wantBoot(t, m, machine.BootNone, "with a POST of boot complete alone")
+		wantBoot(t, m, statekey.BootNone, "with a POST of boot complete alone")
 		applied(t, m, found)
 		wantBoot(t, m, complete, "at the handover")
 	})
@@ -236,7 +237,7 @@ func TestBootProgressAfterReset(t *testing.T) {
 		applied(t, m, hostOn)
 		clk.Advance(time.Hour)
 		applied(t, m, found, hostCycle(bmc, machine.HostReset))
-		wantBoot(t, m, machine.BootNone, "while the reset holds the host")
+		wantBoot(t, m, statekey.BootNone, "while the reset holds the host")
 		clk.Advance(2 * time.Second)
 		wantBoot(t, m, cpuInit, "when it ends")
 		applied(t, m, onceReset(found))
@@ -259,7 +260,7 @@ func TestBootProgressAfterReset(t *testing.T) {
 
 // A computer armed to find nothing to boot shows the no-boot state, whatever its firmware says.
 func TestNoBootableDeviceOfBackend(t *testing.T) {
-	armed := cmd(operator, machine.Fault{Target: "host", Name: machine.FaultNoBoot})
+	armed := cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultNoBoot})
 	t.Run("the walk ends at the state, as the timers' does, and a handover after it is not taken", func(t *testing.T) {
 		m, clk, _ := backed(t, nil)
 		applied(t, m, armed, bootReq("Pxe", "", false), hostOn)

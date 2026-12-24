@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
@@ -52,10 +53,10 @@ func surfacesEnd(t *testing.T) {
 	}
 
 	// What moves by itself as time goes by is left out.
-	machineState := func() map[machine.Key]machine.Value {
+	machineState := func() map[statekey.Key]machine.Value {
 		out := hostState(r)
-		maps.DeleteFunc(out, func(k machine.Key, _ machine.Value) bool {
-			return k == machine.Quantity("chassis.energy0") || k == machine.Quantity("chassis.inlet0")
+		maps.DeleteFunc(out, func(k statekey.Key, _ machine.Value) bool {
+			return k == statekey.Quantity("chassis.energy0") || k == statekey.Quantity("chassis.inlet0")
 		})
 		return out
 	}

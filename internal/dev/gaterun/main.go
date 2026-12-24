@@ -162,7 +162,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return fail(2, "-emulate runs only on tyto's test roost, testing/roost")
 		}
 		var composed string
-		if composed, emu, err = emulationOf(os.TempDir(), served, *setup); err != nil {
+		if composed, emu, err = emulationOf(ctx, os.TempDir(), served, *setup); err != nil {
 			return fail(2, err)
 		}
 		defer func() { _ = os.RemoveAll(composed) }()

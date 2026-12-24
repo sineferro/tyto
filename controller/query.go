@@ -20,9 +20,9 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/internal/nodeclock"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // Reader is what a controller reads of the whole capture, beyond the answers it owns, to answer a query.

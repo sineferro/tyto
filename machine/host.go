@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -26,7 +27,7 @@ func (a OS) form(m *Core, _ Source) (scope, bool) {
 }
 
 func (a OS) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(Region(a.Computer, OSResponse), osText(a.Response, a.Delay))
+	tx.put(statekey.Region(a.Computer, statekey.OSResponse), osText(a.Response, a.Delay))
 	return Result{}
 }
 
@@ -60,11 +61,11 @@ func (m *Core) post(tx *txn, at time.Time, computer string) {
 		m.handover(tx, computer)
 		return
 	}
-	_, unconsumed := tx.get(Faulted(computer, FaultUnconsumed))
-	if staged := tx.keys(StagedKey, computer); !unconsumed && len(staged) > 0 {
-		if armed, failing := tx.get(Faulted(computer, FaultApplyFails)); failing {
-			tx.drop(Faulted(computer, FaultApplyFails))
-			tx.put(Region(computer, ApplyFailed), armed.Text)
+	_, unconsumed := tx.get(statekey.Faulted(computer, statekey.FaultUnconsumed))
+	if staged := tx.keys(statekey.StagedKey, computer); !unconsumed && len(staged) > 0 {
+		if armed, failing := tx.get(statekey.Faulted(computer, statekey.FaultApplyFails)); failing {
+			tx.drop(statekey.Faulted(computer, statekey.FaultApplyFails))
+			tx.put(statekey.Region(computer, statekey.ApplyFailed), armed.Text)
 			for _, k := range staged {
 				if m.hosts[computer].FailureEmpties {
 					tx.drop(k)
@@ -76,7 +77,7 @@ func (m *Core) post(tx *txn, at time.Time, computer string) {
 				applySetting(tx, computer, k.Name(), v.Text)
 				tx.drop(k)
 			}
-			tx.clear(Region(computer, ApplyFailed))
+			tx.clear(statekey.Region(computer, statekey.ApplyFailed))
 		}
 	}
 	m.enter(tx, at, computer, 0)
@@ -94,7 +95,7 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 	post := m.hosts[computer].Post
 	for ; ; i++ {
 		last := i == len(post)-1
-		if _, none := tx.get(Faulted(computer, FaultNoBoot)); none && last {
+		if _, none := tx.get(statekey.Faulted(computer, statekey.FaultNoBoot)); none && last {
 			m.progress(tx, computer, m.hosts[computer].NoBoot, at)
 			return
 		}
@@ -108,7 +109,7 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 			m.handover(tx, computer)
 			return
 		}
-		if tx.text(Faulted(computer, FaultPostHang)) == post[i].State {
+		if tx.text(statekey.Faulted(computer, statekey.FaultPostHang)) == post[i].State {
 			m.pause(tx, computer)
 			return
 		}
@@ -123,30 +124,31 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 // target names, and a one-time request is gone. A host that ignores the request records it ignored, which spends the
 // fault. A boot that a backend's firmware runs takes only the request it was given, once, and ignores it as it was given.
 func (m *Core) consume(tx *txn, computer string) {
-	target := tx.text(Region(computer, BootTarget))
-	if target == "" || tx.text(Region(computer, BootEnabled)) == Disabled {
+	target := tx.text(statekey.Region(computer, statekey.BootTarget))
+	if target == "" || tx.text(statekey.Region(computer, statekey.BootEnabled)) == statekey.Disabled {
 		return
 	}
-	_, ignore := tx.get(Faulted(computer, FaultIgnoreOverride))
+	_, ignore := tx.get(statekey.Faulted(computer, statekey.FaultIgnoreOverride))
 	if a := m.firmware(computer); a != nil {
-		if requestText(target, tx.text(Region(computer, BootNext)), tx.text(Region(computer, BootEnabled))) != a.request ||
+		if requestText(target, tx.text(statekey.Region(computer, statekey.BootNext)),
+			tx.text(statekey.Region(computer, statekey.BootEnabled))) != a.request ||
 			tx.spent(computer) {
 			return
 		}
 		ignore = a.ignored
 		tx.give(computer, noteSpent)
 	}
-	tx.put(Region(computer, BootConsumed), target)
+	tx.put(statekey.Region(computer, statekey.BootConsumed), target)
 	if ignore {
-		tx.put(Region(computer, BootIgnored), target)
-		tx.drop(Faulted(computer, FaultIgnoreOverride))
+		tx.put(statekey.Region(computer, statekey.BootIgnored), target)
+		tx.drop(statekey.Faulted(computer, statekey.FaultIgnoreOverride))
 	} else {
-		tx.clear(Region(computer, BootIgnored))
+		tx.clear(statekey.Region(computer, statekey.BootIgnored))
 	}
-	tx.putOrDrop(Region(computer, BootConsumedNext), tx.text(Region(computer, BootNext)))
-	if tx.text(Region(computer, BootEnabled)) == Once {
-		for _, item := range []string{BootTarget, BootNext, BootEnabled} {
-			tx.drop(Region(computer, item))
+	tx.putOrDrop(statekey.Region(computer, statekey.BootConsumedNext), tx.text(statekey.Region(computer, statekey.BootNext)))
+	if tx.text(statekey.Region(computer, statekey.BootEnabled)) == statekey.Once {
+		for _, item := range []string{statekey.BootTarget, statekey.BootNext, statekey.BootEnabled} {
+			tx.drop(statekey.Region(computer, item))
 		}
 	}
 }
@@ -166,9 +168,9 @@ func requestText(target, next, enabled string) string {
 // stops its guest as well, and clearing it, or moving it to where it does not hold the guest, lets the guest go. That ends the
 // boot that its firmware handed over in the meantime, unless the hang moved to a state that the walk has yet to reach.
 func (m *Core) hang(tx *txn, now time.Time, a Fault) {
-	key := Faulted(a.Target, FaultPostHang)
+	key := statekey.Faulted(a.Target, statekey.FaultPostHang)
 	h := m.hosts[a.Target]
-	at := tx.text(Region(a.Target, BootProgress))
+	at := tx.text(statekey.Region(a.Target, statekey.BootProgress))
 	i := slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })
 	stood := tx.text(key) == at
 	if a.Clear {
@@ -176,7 +178,8 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 	} else {
 		tx.put(key, a.Arg)
 	}
-	walks := at != h.Complete && tx.text(Region(a.Target, PowerRegion)) == PowerOn && !tx.busy(a.Target)
+	walks := at != h.Complete && tx.text(statekey.Region(a.Target, statekey.PowerRegion)) == statekey.PowerOn &&
+		!tx.busy(a.Target)
 	if att := m.firmware(a.Target); att != nil {
 		kept := att.handover != ""
 		free := a.Clear || kept && !m.hangs(tx, a.Target) || !kept && stood && a.Arg != at
@@ -207,7 +210,7 @@ func (m *Core) hang(tx *txn, now time.Time, a Fault) {
 
 // step takes a computer's POST from its present state to the next at at, and says which state it reached.
 func (m *Core) step(tx *txn, at time.Time, computer string) string {
-	key := Region(computer, BootProgress)
+	key := statekey.Region(computer, statekey.BootProgress)
 	now := tx.text(key)
 	m.enter(tx, at, computer, slices.IndexFunc(m.hosts[computer].Post, func(s Step) bool { return s.State == now })+1)
 	return tx.text(key)
@@ -222,8 +225,9 @@ func (m *Core) requestOS(tx *txn, now time.Time, a Power) {
 		return
 	}
 	h := m.hosts[a.Computer]
-	h.OS, h.Delay = respond(h, tx.text(Region(a.Computer, OSResponse)))
-	if tx.text(Region(a.Computer, PowerRegion)) != PowerOn || h.OS == OSIgnores || tx.requested(a.Computer) ||
+	h.OS, h.Delay = respond(h, tx.text(statekey.Region(a.Computer, statekey.OSResponse)))
+	if tx.text(statekey.Region(a.Computer, statekey.PowerRegion)) != statekey.PowerOn || h.OS == OSIgnores ||
+		tx.requested(a.Computer) ||
 		m.booting(tx, a.Computer) {
 		return
 	}
@@ -249,7 +253,7 @@ func (tx *txn) requested(computer string) bool {
 // booting says whether a computer's POST has not reached boot complete, or its host waits for its BIOS, so that no OS is up.
 func (m *Core) booting(tx *txn, computer string) bool {
 	h := m.hosts[computer]
-	return tx.waiting(computer) || len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
+	return tx.waiting(computer) || len(h.Post) > 0 && tx.text(statekey.Region(computer, statekey.BootProgress)) != h.Complete
 }
 
 // osText is a response as the machine holds it: its name, and a delaying one's time after it.
@@ -307,12 +311,12 @@ func (m *Core) answer(tx *txn, at time.Time, computer, ev string) {
 // progress moves a computer's boot progress to state at at, stamping when it changed; a state it holds already
 // keeps its stamp.
 func (m *Core) progress(tx *txn, computer, state string, at time.Time) {
-	key := Region(computer, BootProgress)
+	key := statekey.Region(computer, statekey.BootProgress)
 	if v, ok := tx.get(key); ok && v.Text == state {
 		return
 	}
 	tx.put(key, state)
-	tx.put(Region(computer, BootProgressSince), m.stamp(tx, at))
+	tx.put(statekey.Region(computer, statekey.BootProgressSince), m.stamp(tx, at))
 }
 
 // countText says whether v is how a computer's resets are counted.

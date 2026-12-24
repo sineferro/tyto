@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine"
 )
@@ -174,7 +175,7 @@ func TestHostFaults(t *testing.T) {
 					t.Errorf("a hang at %q = %d, want 400", state, code)
 				}
 			}
-			if v, held := r.n.Machine().View().Value(machine.Faulted("host", machine.FaultPostHang)); held {
+			if v, held := r.n.Machine().View().Value(statekey.Faulted("host", statekey.FaultPostHang)); held {
 				t.Errorf("refused hangs left the machine hung at %q", v.Text)
 			}
 		})
@@ -182,7 +183,7 @@ func TestHostFaults(t *testing.T) {
 	t.Run("T-FAULT-010", func(t *testing.T) {
 		r, m := hostServed(t, "boot")
 		ignored := func() string {
-			v, _ := r.n.Machine().View().Value(machine.Region("host", bootIgnored))
+			v, _ := r.n.Machine().View().Value(statekey.Region("host", bootIgnored))
 			return v.Text
 		}
 		armHost(t, r, "override-ignored-once", "")
@@ -204,7 +205,7 @@ func TestHostFaults(t *testing.T) {
 		if got := ignored(); got != "" {
 			t.Errorf("the next boot records %q ignored, want none: the fault was spent", got)
 		}
-		if v, _ := r.n.Machine().View().Value(machine.Region("host", machine.BootConsumed)); v.Text != "Hdd" {
+		if v, _ := r.n.Machine().View().Value(statekey.Region("host", statekey.BootConsumed)); v.Text != "Hdd" {
 			t.Errorf("the next boot consumed %q, want the override it honoured, Hdd", v.Text)
 		}
 	})

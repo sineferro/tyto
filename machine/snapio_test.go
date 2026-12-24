@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -36,7 +37,7 @@ func restoreRig(t testing.TB) (*machine.Core, *clock.Driven, []byte) {
 	return m, clk, saved(t, m)
 }
 
-func rigKeys(t testing.TB, m machine.Machine) []machine.Key {
+func rigKeys(t testing.TB, m machine.Machine) []statekey.Key {
 	return append(keysOf(powered(), allBatches(t, m)), gpuStaged)
 }
 
@@ -60,14 +61,14 @@ func mutate(t testing.TB, blob []byte, f func(map[string]any)) []byte {
 }
 
 // withText is blob with the text of key's entry set to text.
-func withText(t testing.TB, blob []byte, key machine.Key, text string) []byte {
+func withText(t testing.TB, blob []byte, key statekey.Key, text string) []byte {
 	t.Helper()
 	return mutate(t, blob, func(v map[string]any) { entry(v, key)["text"] = text })
 }
 
 func stateOf(v map[string]any) map[string]any { return v["state"].(map[string]any) }
 
-func entry(v map[string]any, key machine.Key) map[string]any {
+func entry(v map[string]any, key statekey.Key) map[string]any {
 	return stateOf(v)[key.String()].(map[string]any)
 }
 
@@ -233,7 +234,7 @@ func TestFormat(t *testing.T) {
 		t.Run("format 2 restores", func(t *testing.T) {
 			mustRestore(t, m, blob)
 			if v := read(m.View(), gpuStaged, hostPower); v[gpuStaged] != valid("2.0") ||
-				v[hostPower] != valid(machine.PoweringOff) {
+				v[hostPower] != valid(statekey.PoweringOff) {
 				t.Errorf("restored %+v, want the snapshot's state", v)
 			}
 		})
@@ -603,7 +604,7 @@ func TestReaderTransitions(t *testing.T) {
 		calm := saved(t, build(t, rigOpts{state: standby(), clk: clock.NewDriven(epoch.Add(time.Second))}))
 		part := func(target string) []byte {
 			return mutate(t, calm, func(v map[string]any) {
-				entry(v, nodePower)["text"] = machine.Main
+				entry(v, nodePower)["text"] = statekey.Main
 				v["scheduled"] = []any{map[string]any{"due": epoch.Add(2 * time.Second).Format(time.RFC3339Nano),
 					"target": target, "event": string(machine.DCCycle)}}
 			})
@@ -658,7 +659,7 @@ func TestReaderLimits(t *testing.T) {
 		tryRestore(t, quantities(6), machine.ErrTooLarge)
 		state := powered()
 		for i := range 6 {
-			state[machine.Quantity(fmt.Sprint(i))] = valid("1")
+			state[statekey.Quantity(fmt.Sprint(i))] = valid("1")
 		}
 		tryNew(t, "more quantities than a node holds", machine.Config{SKU: "rig", Hardware: rigHardware(),
 			State: state}, false)
@@ -773,7 +774,7 @@ func TestSnapshots(t *testing.T) {
 		calm := build(t, rigOpts{clk: clock.NewDriven(epoch.Add(time.Second))})
 		seq := m.View().Seq()
 		mustRestore(t, m, saved(t, calm))
-		oneBatch(t, m, seq, machine.Change{Key: gpuStaged, Gone: true}, set(hostPower, machine.PowerOn))
+		oneBatch(t, m, seq, machine.Change{Key: gpuStaged, Gone: true}, set(hostPower, statekey.PowerOn))
 	})
 	t.Run("restoring the state the machine holds publishes nothing", func(t *testing.T) {
 		m, _, blob := restoreRig(t)
@@ -802,7 +803,7 @@ func TestSnapshots(t *testing.T) {
 	})
 	t.Run("a value that is not valid restores as it was", func(t *testing.T) {
 		m, _, blob := restoreRig(t)
-		q := machine.Quantity("gpu1.temp0")
+		q := statekey.Quantity("gpu1.temp0")
 		withQ := mutate(t, blob, func(v map[string]any) {
 			stateOf(v)[q.String()] = map[string]any{"text": "", "validity": string(machine.Unpowered)}
 		})

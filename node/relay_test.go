@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
@@ -91,17 +92,17 @@ func TestRelayOpens(t *testing.T) {
 	t.Parallel()
 	const done = "Complete"
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	off := machinetest.New(clk, map[machine.Key]machine.Value{
-		machine.Region("host", machine.PowerRegion): {Text: machine.PowerOff, Validity: machine.Valid}})
+	off := machinetest.New(clk, map[statekey.Key]machine.Value{
+		statekey.Region("host", statekey.PowerRegion): {Text: statekey.PowerOff, Validity: machine.Valid}})
 	if !(&relay{}).Open(off.View()) {
 		t.Error("a relay that waits on no host is shut while the host is off")
 	}
 	if (&relay{host: "host", ready: done}).Open(off.View()) {
 		t.Error("a relay that waits on the host is open while the host is off")
 	}
-	on := machinetest.New(clk, map[machine.Key]machine.Value{
-		machine.Region("host", machine.PowerRegion):  {Text: machine.PowerOn, Validity: machine.Valid},
-		machine.Region("host", machine.BootProgress): {Text: done, Validity: machine.Valid}})
+	on := machinetest.New(clk, map[statekey.Key]machine.Value{
+		statekey.Region("host", statekey.PowerRegion):  {Text: statekey.PowerOn, Validity: machine.Valid},
+		statekey.Region("host", statekey.BootProgress): {Text: done, Validity: machine.Valid}})
 	if !(&relay{host: "host", ready: done}).Open(on.View()) {
 		t.Error("a relay that waits on the host is shut at its boot complete")
 	}

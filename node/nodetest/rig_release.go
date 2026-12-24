@@ -7,7 +7,7 @@ package nodetest
 import (
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
 )
 
 // assembled skips a test that changed the families it is served on: only the hooks can start a node on them.

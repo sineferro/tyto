@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
@@ -45,7 +46,7 @@ var (
 	armed   = refusalOf(422, profile.Redfish, "OperationNotAllowed")
 )
 
-var gpuV2 = machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: machine.Pending, Version: "v2"}
+var gpuV2 = machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending, Version: "v2"}
 
 func TestFirmwareSteps(t *testing.T) {
 	t.Run("T-MODEL-449", func(t *testing.T) {

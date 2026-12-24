@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -167,7 +168,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 		r := s.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: own})
 		// An unwired controller is a fault of the platform, not of a client. A node with no power is no fault, nor is one
 		// whose end overtook the reset.
-		if r.Outcome != machine.Applied && r.Constraint != machine.ACOff && r.Constraint != machine.Stopped {
+		if r.Outcome != machine.Applied && r.Constraint != statekey.ACOff && r.Constraint != machine.Stopped {
 			panic("controller: the machine did not take the controller's own reset")
 		}
 	}
@@ -327,13 +328,13 @@ func (s *Sim) Down() bool {
 // bricked says whether a part holding the controller's own image is dark in snap.
 func (s *Sim) bricked(snap machine.Instant) bool {
 	return slices.ContainsFunc(s.own, func(part string) bool {
-		_, dark := snap.Value(machine.Faulted(part, machine.FaultDark))
+		_, dark := snap.Value(statekey.Faulted(part, statekey.FaultDark))
 		return dark
 	})
 }
 
 // unpowered says whether a controller reading snap has no power: its machine has lost AC.
 func unpowered(snap machine.Instant) bool {
-	v, ok := snap.Value(machine.UnitPower)
-	return ok && v.Text == machine.ACOff
+	v, ok := snap.Value(statekey.UnitPower)
+	return ok && v.Text == statekey.ACOff
 }

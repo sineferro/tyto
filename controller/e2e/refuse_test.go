@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
@@ -55,7 +56,7 @@ func TestArmedRefusal(t *testing.T) {
 				t.Errorf("%s: the update after the count ran out answered %d, want 202", f.name, b.Status)
 			}
 			w.wantCommands("the update after the count ran out", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
-				Slot: machine.Pending, Version: "v2"})
+				Slot: statekey.Pending, Version: "v2"})
 		})
 		t.Run("an update the catalogue would refuse by its own form meets the armed one first", func(t *testing.T) {
 			cfg := refusalOnly()

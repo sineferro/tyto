@@ -3,146 +3,93 @@
 package machine
 
 import (
+	"errors"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/fw"
 )
 
 type plan struct {
-	kids    map[string][]string         // a part's children by id; the node's are under ""
-	guards  map[string]map[string]guard // a part's guards, by the event they gate
-	known   map[Key]struct{}            // every region and slot key
-	slots   map[Key]string              // every slot key, to the class that realises its firmware
-	flashes map[string][]string         // by controller, the parts with firmware its wiring flashes, sorted
-	owner   map[Key]string              // the part each power region belongs to
-	regions []Key                       // every region key, sorted, then the node's
-	start   map[Key]Value               // each region's default
-	boots   map[Key]struct{}
-	parts   []string            // every component, sorted
-	under   map[string][]string // by computer, the components with no chart that its controllers flash, sorted
-	rules   []rule              // the power constraints, by id
-	holding map[Key]string      // the key of each signal's hold, whose text is the value it is held at, to its signal
-	offsets map[Key]string      // the key of each signal's offset to its signal
-	links   map[string]link     // each part with a link, by id
-	carries map[string][]string // the parts each part carries, sorted
+	kids    map[string][]string                  // a part's children by id; the node's are under ""
+	guards  map[string]map[string]platform.Guard // a part's guards, by the event they gate
+	known   map[statekey.Key]struct{}            // every region and slot key
+	slots   map[statekey.Key]string              // every slot key, to the class that realises its firmware
+	flashes map[string][]string                  // by controller, the parts with firmware its wiring flashes, sorted
+	owner   map[statekey.Key]string              // the part each power region belongs to
+	regions []statekey.Key                       // every region key, sorted, then the node's
+	start   map[statekey.Key]Value               // each region's default
+	boots   map[statekey.Key]struct{}
+	parts   []string                // every component, sorted
+	under   map[string][]string     // by computer, the components with no chart that its controllers flash, sorted
+	rules   []rule                  // the power constraints, by id
+	holding map[statekey.Key]string // the key of each signal's hold, whose text is the value it is held at, to its signal
+	offsets map[statekey.Key]string // the key of each signal's offset to its signal
+	links   map[string]link         // each part with a link, by id
+	carries map[string][]string     // the parts each part carries, sorted
 }
 
 // link is what a part's link trains at: its width seated well, and seated badly.
 type link struct{ width, misseated int }
 
-// rule is a power constraint read: while the part when names is present, or always when it names none, a
-// request ev needs at least least healthy parts of kind.
+// rule is a power constraint: the request ev needs what it asks.
 type rule struct {
-	id, when, kind, ev string
-	least              int
+	id, ev string
+	platform.Requirement
 }
 
-type guard struct {
-	key   Key
-	text  string
-	equal bool
-}
-
-var (
-	guardForm = regexp.MustCompile(`^mirror\(([^()\s]+)\) (==|!=) ([A-Za-z0-9_.-]+)$`)
-	hasForm   = regexp.MustCompile(`^has\(([^()\s]+)\)$`)
-	countForm = regexp.MustCompile(`^count\(([^()\s,]+), healthy\) >= ([0-9]+)$`)
-)
-
-// build derives the plan from the hardware, and says whether the machine can run it.
-func (m *Core) build() bool {
+// build derives the plan from the hardware and what its expressions say, and says whether the machine can run the configuration.
+func (m *Core) build(rules *platform.Rules) bool {
 	hw := m.hw
-	ext := 0
-	for _, s := range hw.Power.Sources {
-		if s.External {
-			ext++
-		}
-	}
-	if ext > 1 {
-		return false
-	}
-	pl := plan{kids: map[string][]string{}, guards: map[string]map[string]guard{}, known: map[Key]struct{}{UnitPower: {}},
-		owner: map[Key]string{UnitPower: Unit}, start: map[Key]Value{}, boots: map[Key]struct{}{},
-		slots: map[Key]string{}, flashes: map[string][]string{}, holding: map[Key]string{}, offsets: map[Key]string{},
-		links: map[string]link{}, carries: map[string][]string{}}
+	pl := plan{kids: map[string][]string{}, guards: rules.Guards, known: map[statekey.Key]struct{}{statekey.UnitPower: {}},
+		owner: map[statekey.Key]string{statekey.UnitPower: statekey.Unit}, start: map[statekey.Key]Value{},
+		boots: map[statekey.Key]struct{}{},
+		slots: map[statekey.Key]string{}, flashes: map[string][]string{}, holding: map[statekey.Key]string{},
+		offsets: map[statekey.Key]string{},
+		links:   map[string]link{}, carries: map[string][]string{}}
 	for id, ch := range hw.Statechart {
-		_, comp := hw.Computers[id]
-		_, part := hw.Components[id]
-		if !comp && !part || id == Unit || comp && ch.Parent != "" {
-			return false
-		}
-		if _, ok := hw.Statechart[ch.Parent]; ch.Parent != "" && (!ok || ch.Parent == id) {
-			return false
-		}
 		pl.kids[ch.Parent] = append(pl.kids[ch.Parent], id)
-		for i, r := range ch.Regions {
-			if !slices.Contains(chartRegions, r) || slices.Contains(ch.Regions[:i], r) {
-				return false
-			}
-			k := Region(id, r)
+		for _, r := range ch.Regions {
+			k := statekey.Region(id, r)
 			switch r {
-			case PowerRegion:
-				pl.owner[k], pl.start[k] = id, Value{Text: PowerOff, Validity: Valid}
-			case BootProgress:
-				pl.boots[k], pl.start[k] = struct{}{}, Value{Text: BootNone, Validity: Valid}
-				pl.known[Region(id, BootProgressSince)] = struct{}{}
+			case statekey.PowerRegion:
+				pl.owner[k], pl.start[k] = id, Value{Text: statekey.PowerOff, Validity: Valid}
+			case statekey.BootProgress:
+				pl.boots[k], pl.start[k] = struct{}{}, Value{Text: statekey.BootNone, Validity: Valid}
+				pl.known[statekey.Region(id, statekey.BootProgressSince)] = struct{}{}
 			default:
 				continue
 			}
 			pl.known[k] = struct{}{}
 		}
 	}
-	for id := range hw.Computers {
-		if _, both := hw.Components[id]; both {
-			return false
-		}
-		if ch, ok := hw.Statechart[id]; !ok || !slices.Contains(ch.Regions, PowerRegion) {
-			return false
-		}
-	}
-	for id := range hw.Statechart {
-		for p, n := hw.Statechart[id].Parent, 0; p != ""; p, n = hw.Statechart[p].Parent, n+1 {
-			if n > len(hw.Statechart) {
-				return false
-			}
-		}
-	}
 	for id, c := range hw.Components {
-		for _, k := range []Key{Faulted(id, FaultAbsent), Faulted(id, FaultDark), Faulted(id, FaultFallback),
-			Faulted(id, FaultMisseat), Region(id, HealthRegion), Region(id, KeptHealth)} {
+		for _, k := range []statekey.Key{statekey.Faulted(id, statekey.FaultAbsent), statekey.Faulted(id, statekey.FaultDark),
+			statekey.Faulted(id, statekey.FaultFallback), statekey.Faulted(id, statekey.FaultMisseat),
+			statekey.Region(id, statekey.HealthRegion),
+			statekey.Region(id, statekey.KeptHealth)} {
 			pl.known[k] = struct{}{}
 		}
 		if c.Board != "" {
 			pl.carries[c.Board] = append(pl.carries[c.Board], id)
-		}
-		for b, n := c.Board, 0; b != ""; b, n = hw.Components[b].Board, n+1 {
-			if b == id || n > len(hw.Components) {
-				return false
-			}
 		}
 		if l, ok := hw.Links[id]; ok {
 			bad := l.Width / 2
 			if l.Misseated != nil {
 				bad = *l.Misseated
 			}
-			if l.Width < 1 || bad < 0 || bad >= l.Width {
-				return false
-			}
 			pl.links[id] = link{width: l.Width, misseated: bad}
-			pl.known[Region(id, LinkSet)], pl.known[Region(id, LinkWidth)] = struct{}{}, struct{}{}
+			pl.known[statekey.Region(id, statekey.LinkSet)] = struct{}{}
+			pl.known[statekey.Region(id, statekey.LinkWidth)] = struct{}{}
 		}
 		for _, f := range c.Firmware {
 			class := fw.Class(hw, id, f)
-			if class == "" || slices.Contains(classWords, f) {
-				return false
-			}
-			for _, s := range []Key{Slot(id, f, Active), Slot(id, f, Pending), Slot(id, f, Applying)} {
+			for _, s := range []statekey.Key{statekey.Slot(id, f, statekey.Active), statekey.Slot(id, f, statekey.Pending),
+				statekey.Slot(id, f, statekey.Applying)} {
 				pl.known[s], pl.slots[s] = struct{}{}, class
 			}
 		}
@@ -154,19 +101,21 @@ func (m *Core) build() bool {
 		pl.flashes[ctl] = slices.Compact(pl.flashes[ctl])
 	}
 	for id := range hw.Computers {
-		pl.known[Region(id, Resets)], pl.known[Region(id, ClockOffset)] = struct{}{}, struct{}{}
-		for _, item := range []string{BootTarget, BootMode, BootNext, BootEnabled, BootEntries, BootConsumed,
-			BootConsumedNext, BootIgnored, SettingsEmptied, ApplyFailed} {
-			pl.known[Region(id, item)] = struct{}{}
+		pl.known[statekey.Region(id, statekey.Resets)] = struct{}{}
+		pl.known[statekey.Region(id, statekey.ClockOffset)] = struct{}{}
+		for _, item := range []string{statekey.BootTarget, statekey.BootMode, statekey.BootNext, statekey.BootEnabled,
+			statekey.BootEntries, statekey.BootConsumed,
+			statekey.BootConsumedNext, statekey.BootIgnored, statekey.SettingsEmptied, statekey.ApplyFailed} {
+			pl.known[statekey.Region(id, item)] = struct{}{}
 		}
 	}
 	for id, h := range m.hosts {
-		for _, f := range append(slices.Clone(HostFaults), FaultApplyFails) {
-			if len(h.Post) > 0 && (f != FaultNoBoot || h.NoBoot != "") {
-				pl.known[Faulted(id, f)] = struct{}{}
+		for _, f := range append(slices.Clone(HostFaults), statekey.FaultApplyFails) {
+			if len(h.Post) > 0 && (f != statekey.FaultNoBoot || h.NoBoot != "") {
+				pl.known[statekey.Faulted(id, f)] = struct{}{}
 			}
 		}
-		pl.known[Region(id, OSResponse)] = struct{}{}
+		pl.known[statekey.Region(id, statekey.OSResponse)] = struct{}{}
 	}
 	pl.parts = slices.Sorted(maps.Keys(hw.Components))
 	pl.under = map[string][]string{}
@@ -183,24 +132,8 @@ func (m *Core) build() bool {
 	for _, k := range pl.carries {
 		slices.Sort(k)
 	}
-	for id, ch := range hw.Statechart {
-		for ev, text := range ch.Guards {
-			g, ok := guardForm.FindStringSubmatch(text), slices.Contains(eventWords, ev)
-			if g == nil || !ok {
-				return false
-			}
-			k, err := ParseKey(g[1])
-			if err != nil || !pl.has(k, k.parts().class) || !vocabulary(k, k.parts(), g[3]) {
-				return false
-			}
-			if pl.guards[id] == nil {
-				pl.guards[id] = map[string]guard{}
-			}
-			pl.guards[id][ev] = guard{key: k, text: g[3], equal: g[2] == "=="}
-		}
-	}
 	pl.regions = slices.Sorted(maps.Keys(pl.start))
-	pl.regions = append(pl.regions, UnitPower)
+	pl.regions = append(pl.regions, statekey.UnitPower)
 	for id, d := range m.delays {
 		if _, ok := hw.Computers[id]; !ok || d.On < 0 || d.Off < 0 {
 			return false
@@ -211,14 +144,9 @@ func (m *Core) build() bool {
 			}
 		}
 	}
-	for id, c := range hw.Power.Constraints {
-		r, ok := readRule(hw, id, c)
-		if !ok {
-			return false
-		}
-		pl.rules = append(pl.rules, r)
+	for _, id := range slices.Sorted(maps.Keys(rules.Constraints)) {
+		pl.rules = append(pl.rules, rule{id, hw.Power.Constraints[id].For, rules.Constraints[id]})
 	}
-	slices.SortFunc(pl.rules, func(a, b rule) int { return strings.Compare(a.id, b.id) })
 	for id, h := range m.hosts {
 		if !m.runs(id, h) {
 			return false
@@ -228,33 +156,11 @@ func (m *Core) build() bool {
 	return true
 }
 
-func readRule(hw *platform.Hardware, id string, c platform.Constraint) (rule, bool) {
-	var when string
-	if c.When != "" {
-		g := hasForm.FindStringSubmatch(c.When)
-		if g == nil {
-			return rule{}, false
-		}
-		if _, ok := hw.Components[g[1]]; !ok {
-			return rule{}, false
-		}
-		when = g[1]
-	}
-	g := countForm.FindStringSubmatch(c.Require)
-	if g == nil || !slices.ContainsFunc(slices.Collect(maps.Values(hw.Components)), func(p platform.Component) bool {
-		return p.Kind == g[1]
-	}) {
-		return rule{}, false
-	}
-	least, err := strconv.Atoi(g[2])
-	return rule{id: id, when: when, kind: g[1], ev: c.For, least: least}, err == nil
-}
-
 func (m *Core) runs(id string, h Host) bool {
 	ch, ok := m.hw.Statechart[id]
 	if _, computer := m.hw.Computers[id]; !computer || !ok ||
 		!slices.Contains([]Response{OSHonours, OSIgnores, OSDelays}, h.OS) || h.Shutdown < 0 || h.Delay < 0 ||
-		len(h.Post) > 0 && !slices.Contains(ch.Regions, BootProgress) ||
+		len(h.Post) > 0 && !slices.Contains(ch.Regions, statekey.BootProgress) ||
 		(h.SettingsPart != "" || h.SettingsFirmware != "") &&
 			!slices.Contains(m.hw.Components[h.SettingsPart].Firmware, h.SettingsFirmware) ||
 		len(h.Failures) > 0 && len(h.Post) == 0 || slices.ContainsFunc(h.Failures, func(id string) bool {
@@ -265,12 +171,12 @@ func (m *Core) runs(id string, h Host) bool {
 	if len(h.Post) == 0 && h.Complete != "" || len(h.Post) > 0 && h.Complete != h.Post[len(h.Post)-1].State {
 		return false
 	}
-	if h.NoBoot != "" && (len(h.Post) == 0 || h.NoBoot == BootNone || !savable(h.NoBoot) ||
+	if h.NoBoot != "" && (len(h.Post) == 0 || h.NoBoot == statekey.BootNone || !savable(h.NoBoot) ||
 		slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == h.NoBoot })) {
 		return false
 	}
 	for i, s := range h.Post {
-		if s.State == "" || s.State == BootNone || !savable(s.State) || s.For < 0 ||
+		if s.State == "" || s.State == statekey.BootNone || !savable(s.State) || s.For < 0 ||
 			slices.ContainsFunc(h.Post[:i], func(o Step) bool { return o.State == s.State }) {
 			return false
 		}
@@ -280,43 +186,38 @@ func (m *Core) runs(id string, h Host) bool {
 
 var resets = []ResetClass{HostReset, DCCycle, ACCycle}
 
-// flasher is the computer a part with no chart sits under: the one the controllers that flash it are wired to,
-// or "" for the node when they name none or more than one.
+// flasher is the computer a part with no chart sits under: the one the controller that flashes it is wired to, or "" for the
+// node where there is none.
 func flasher(hw *platform.Hardware, part string) string {
-	var at string
 	for _, w := range hw.Wiring {
-		if w.Power == "" || !slices.ContainsFunc(w.Flash, func(p string) bool { ok, _ := path.Match(p, part); return ok }) {
-			continue
+		if slices.ContainsFunc(w.Flash, func(p string) bool { ok, _ := path.Match(p, part); return ok }) {
+			return w.Power
 		}
-		if at != "" && at != w.Power {
-			return ""
-		}
-		at = w.Power
 	}
-	return at
+	return ""
 }
 
 // has says whether vals can hold k, whose class is class, as a region, slot or quantity.
-func (p *plan) has(k Key, class KeyClass) bool {
+func (p *plan) has(k statekey.Key, class statekey.KeyClass) bool {
 	_, ok := p.known[k]
-	return ok || class == QuantityKey
+	return ok || class == statekey.QuantityKey
 }
 
 // MayHold says whether a state of the hardware can have a value at k, whatever the machine has there now: a quantity is one of a
 // signal, or one that it started with.
-func (m *Core) MayHold(k Key) bool {
-	p := k.parts()
-	h := m.hosts[p.owner]
-	switch p.class {
-	case StagedKey, SettingKey, MediaKey, CableKey, LinkDownKey:
-		_, computer := m.hw.Computers[p.owner]
+func (m *Core) MayHold(k statekey.Key) bool {
+	p := k.Parts()
+	h := m.hosts[p.Owner]
+	switch p.Class {
+	case statekey.StagedKey, statekey.SettingKey, statekey.MediaKey, statekey.CableKey, statekey.LinkDownKey:
+		_, computer := m.hw.Computers[p.Owner]
 		return computer
-	case SlotKey:
-		if p.slot == Pending && m.pl.slots[k] == fw.None {
+	case statekey.SlotKey:
+		if p.Slot == statekey.Pending && m.pl.slots[k] == fw.None {
 			return false
 		}
-	case RegionKey:
-		if p.name == SettingsEmptied && (h.SettingsPart == "" || h.KeepSettings) || p.name == ApplyFailed &&
+	case statekey.RegionKey:
+		if p.Name == statekey.SettingsEmptied && (h.SettingsPart == "" || h.KeepSettings) || p.Name == statekey.ApplyFailed &&
 			len(h.Failures) == 0 {
 			return false
 		}
@@ -325,65 +226,46 @@ func (m *Core) MayHold(k Key) bool {
 	return held
 }
 
-// StateWords are the states a key may hold, nil where it holds any text.
-func StateWords(k Key) []string { return stateWords(k, k.parts()) }
-
-func stateWords(k Key, p parts) []string {
-	switch {
-	case k == UnitPower:
-		return UnitStates
-	case p.class != RegionKey:
-		return nil
-	case p.name == PowerRegion:
-		return PowerStates
-	case p.name == BootEnabled:
-		return Enablements
-	case p.name == HealthRegion || p.name == KeptHealth:
-		return Healths
-	}
-	return nil
-}
-
 // vocabulary says whether word is one the key's states allow.
-func vocabulary(k Key, p parts, word string) bool {
-	w := stateWords(k, p)
+func vocabulary(k statekey.Key, word string) bool {
+	w := statekey.States(k)
 	return w == nil || slices.Contains(w, word)
 }
 
 // unreadable says whether the key of p is an active image that was found not valid, the one state that is not a signal's
 // and may be other than valid.
-func unreadable(p parts, v Validity) bool {
-	return v == Failed && p.class == SlotKey && p.slot == Active
+func unreadable(p statekey.Parts, v Validity) bool {
+	return v == Failed && p.Class == statekey.SlotKey && p.Slot == statekey.Active
 }
 
 // mailboxText says whether text is one the mailbox can hold at k: a computer's boot order a list of entries, none
 // empty, its hang a state of its POST short of boot complete, a failed apply armed or shown one its host states, the
 // settings emptied by the part that holds them, and its other faults no text.
-func (m *Core) mailboxText(k Key, p parts, text string) bool {
+func (m *Core) mailboxText(k statekey.Key, p statekey.Parts, text string) bool {
 	for c, h := range m.hosts {
-		if k == Faulted(c, FaultPostHang) {
+		if k == statekey.Faulted(c, statekey.FaultPostHang) {
 			return text != h.Complete && slices.ContainsFunc(h.Post, func(s Step) bool { return s.State == text })
 		}
-		if k == Faulted(c, FaultApplyFails) || k == Region(c, ApplyFailed) {
+		if k == statekey.Faulted(c, statekey.FaultApplyFails) || k == statekey.Region(c, statekey.ApplyFailed) {
 			return slices.Contains(h.Failures, text)
 		}
-		if k == Region(c, SettingsEmptied) {
+		if k == statekey.Region(c, statekey.SettingsEmptied) {
 			return h.SettingsPart != "" && text == h.SettingsPart
 		}
-		if p.owner == c && p.class == FaultKey && slices.Contains(HostFaults, p.name) {
+		if p.Owner == c && p.Class == statekey.FaultKey && slices.Contains(HostFaults, p.Name) {
 			return text == ""
 		}
 	}
-	if _, computer := m.hw.Computers[p.owner]; !computer {
+	if _, computer := m.hw.Computers[p.Owner]; !computer {
 		return true
 	}
 	switch {
-	case p.class == RegionKey && (p.name == ApplyFailed || p.name == SettingsEmptied):
+	case p.Class == statekey.RegionKey && (p.Name == statekey.ApplyFailed || p.Name == statekey.SettingsEmptied):
 		return false
-	case p.class == RegionKey && p.name == BootEntries:
-		return stagedText(BootEntries, text)
-	case p.class == StagedKey:
-		return stagedText(p.name, text)
+	case p.Class == statekey.RegionKey && p.Name == statekey.BootEntries:
+		return stagedText(statekey.BootEntries, text)
+	case p.Class == statekey.StagedKey:
+		return stagedText(p.Name, text)
 	}
 	return true
 }
@@ -391,70 +273,71 @@ func (m *Core) mailboxText(k Key, p parts, text string) bool {
 // check says whether vals is a state the machine can hold. ends names, per computer, the request or reset a
 // pending transition ends; nil allows none. Every region must be present, and only a quantity may be other than
 // valid. Without AC every power region is off and nothing is pending; on standby every computer is off and idle.
-func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
+func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string) bool {
 	names, size, attached := map[string]map[string]struct{}{}, map[string]int{}, map[string]int{}
 	pulled, down := map[string]int{}, map[string]int{}
 	for k, v := range vals {
-		p := k.parts()
-		_, computer := m.hw.Computers[p.owner]
-		isSetting := computer && (p.class == StagedKey || p.class == SettingKey)
-		isMedia, isCable := computer && p.class == MediaKey, computer && p.class == CableKey
-		isDown := computer && p.class == LinkDownKey
-		if !m.pl.has(k, p.class) && !isSetting && !isMedia && !isCable && !isDown || !slices.Contains(Validities, v.Validity) ||
-			v.Validity != Valid && p.class != QuantityKey && !unreadable(p, v.Validity) || !m.mailboxText(k, p, v.Text) {
+		p := k.Parts()
+		_, computer := m.hw.Computers[p.Owner]
+		isSetting := computer && (p.Class == statekey.StagedKey || p.Class == statekey.SettingKey)
+		isMedia, isCable := computer && p.Class == statekey.MediaKey, computer && p.Class == statekey.CableKey
+		isDown := computer && p.Class == statekey.LinkDownKey
+		if !m.pl.has(k, p.Class) && !isSetting && !isMedia && !isCable && !isDown || !slices.Contains(Validities, v.Validity) ||
+			v.Validity != Valid && p.Class != statekey.QuantityKey && !unreadable(p, v.Validity) || !m.mailboxText(k, p, v.Text) {
 			return false
 		}
 		if isMedia {
-			if attached[p.owner]++; v.Text == "" || attached[p.owner] > maxMedia {
+			if attached[p.Owner]++; v.Text == "" || attached[p.Owner] > maxMedia {
 				return false
 			}
 		}
 		if isCable {
-			if pulled[p.owner]++; v.Text != "" || pulled[p.owner] > maxCables {
+			if pulled[p.Owner]++; v.Text != "" || pulled[p.Owner] > maxCables {
 				return false
 			}
 		}
 		if isDown {
-			if down[p.owner]++; v.Text != "" || down[p.owner] > maxLinksDown {
+			if down[p.Owner]++; v.Text != "" || down[p.Owner] > maxLinksDown {
 				return false
 			}
 		}
 		if isSetting {
-			c := p.owner
+			c := p.Owner
 			if names[c] == nil {
 				names[c] = map[string]struct{}{}
 			}
-			names[c][p.name] = struct{}{}
-			if size[c] += len(p.name) + len(v.Text); len(names[c]) > maxSettings || size[c] > maxSettingBytes {
+			names[c][p.Name] = struct{}{}
+			if size[c] += len(p.Name) + len(v.Text); len(names[c]) > maxSettings || size[c] > maxSettingBytes {
 				return false
 			}
 		}
-		if l, link := m.pl.links[p.owner]; link && p.class == RegionKey && p.name == LinkSet &&
+		if l, link := m.pl.links[p.Owner]; link && p.Class == statekey.RegionKey && p.Name == statekey.LinkSet &&
 			!widthText(v.Text, l.width) {
 			return false
 		}
-		region := p.class == RegionKey
-		if region && slices.Contains([]string{BootEnabled, HealthRegion, KeptHealth}, p.name) && !vocabulary(k, p, v.Text) ||
-			region && p.name == OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
-			region && (p.name == Resets || p.name == Supplies) && !countText(v.Text) {
+		region := p.Class == statekey.RegionKey
+		if region && slices.Contains([]string{statekey.BootEnabled, statekey.HealthRegion, statekey.KeptHealth}, p.Name) &&
+			!vocabulary(k, v.Text) ||
+			region && p.Name == statekey.OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
+			region && (p.Name == statekey.Resets || p.Name == statekey.Supplies) && !countText(v.Text) {
 			return false
 		}
-		if _, ok := clockText(v.Text); region && p.name == ClockOffset && !ok {
+		if _, ok := clockText(v.Text); region && p.Name == statekey.ClockOffset && !ok {
 			return false
 		}
-		if class, slot := m.pl.slots[k]; slot && (v.Text == "" || class == fw.None && p.slot == Pending) {
+		if class, slot := m.pl.slots[k]; slot && (v.Text == "" || class == fw.None && p.Slot == statekey.Pending) {
 			return false
 		}
 		if id, hold := m.pl.holding[k]; hold && !m.sig.graph.Takes(id, v.Text) {
 			return false
 		}
-		if id, offset := m.pl.offsets[k]; offset && !m.sig.graph.Shifts(id, v.Text, vals[Input(id)].Text) {
+		if id, offset := m.pl.offsets[k]; offset && !m.sig.graph.Shifts(id, v.Text, vals[statekey.Input(id)].Text) {
 			return false
 		}
-		if p.class == InputKey && !m.sig.graph.Takes(p.name, v.Text) {
+		if p.Class == statekey.InputKey && !m.sig.graph.Takes(p.Name, v.Text) {
 			return false
 		}
-		if p.class == FaultKey && p.name == FaultAbsent && v.Text != "" && !m.carriedBy(p.owner, v.Text) {
+		if p.Class == statekey.FaultKey && p.Name == statekey.FaultAbsent && v.Text != "" && !m.carriedBy(p.Owner, v.Text) {
 			return false
 		}
 		if owner, isPower := m.pl.owner[k]; isPower && !m.powerText(owner, v.Text, ends[owner]) {
@@ -467,35 +350,35 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		}
 	}
 	for id := range m.pl.links {
-		get := func(k Key) (Value, bool) { v, ok := vals[k]; return v, ok }
-		if v, ok := vals[Region(id, LinkWidth)]; !ok || v.Text != m.shown(get, id) {
+		get := func(k statekey.Key) (Value, bool) { v, ok := vals[k]; return v, ok }
+		if v, ok := vals[statekey.Region(id, statekey.LinkWidth)]; !ok || v.Text != m.shown(get, id) {
 			return false
 		}
 	}
-	switch vals[UnitPower].Text {
-	case ACOff:
+	switch vals[statekey.UnitPower].Text {
+	case statekey.ACOff:
 		for k, owner := range m.pl.owner {
-			if owner != Unit && vals[k].Text != PowerOff || len(ends) > 0 {
+			if owner != statekey.Unit && vals[k].Text != statekey.PowerOff || len(ends) > 0 {
 				return false
 			}
 		}
-	case Standby:
+	case statekey.Standby:
 		for c := range m.hw.Computers {
-			if _, busy := ends[c]; busy || vals[Region(c, PowerRegion)].Text != PowerOff {
+			if _, busy := ends[c]; busy || vals[statekey.Region(c, statekey.PowerRegion)].Text != statekey.PowerOff {
 				return false
 			}
 		}
 	}
 	for c, ev := range ends {
-		p := vals[Region(c, PowerRegion)].Text
-		want := PowerOff
+		p := vals[statekey.Region(c, statekey.PowerRegion)].Text
+		want := statekey.PowerOff
 		switch ev {
 		case "power-on":
-			want = PoweringOn
+			want = statekey.PoweringOn
 		case "power-off":
-			want = PoweringOff
+			want = statekey.PoweringOff
 		case string(HostReset):
-			want = PowerOn
+			want = statekey.PowerOn
 		}
 		if p != want {
 			return false
@@ -507,35 +390,40 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 // flashing says whether the parts holding an applying slot are exactly those flashes names, which are the parts whose
 // apply the schedule ends, and that none of them holds the image pending as well, is dark, or is without AC; and whether
 // the marks a flash leaves read as a flash leaves them.
-func (m *Core) flashing(vals map[Key]Value, flashes map[string]bool) bool {
+func (m *Core) flashing(vals map[statekey.Key]Value, flashes map[string]bool) bool {
 	for id, c := range m.hw.Components {
-		dark, isDark := vals[Faulted(id, FaultDark)]
-		if mark, ok := vals[Faulted(id, FaultFallback)]; isDark && dark.Text != "" || ok && mark.Text != FaultFallback {
+		dark, isDark := vals[statekey.Faulted(id, statekey.FaultDark)]
+		if mark, ok := vals[statekey.Faulted(id, statekey.FaultFallback)]; isDark && dark.Text != "" ||
+			ok && mark.Text != statekey.FaultFallback {
 			return false
 		}
 		applying := false
 		for _, f := range c.Firmware {
-			if _, on := vals[Slot(id, f, Applying)]; !on {
+			if _, on := vals[statekey.Slot(id, f, statekey.Applying)]; !on {
 				continue
 			}
 			applying = true
-			if _, also := vals[Slot(id, f, Pending)]; also || isDark {
+			if _, also := vals[statekey.Slot(id, f, statekey.Pending)]; also || isDark {
 				return false
 			}
 		}
-		if applying && vals[UnitPower].Text == ACOff || applying != flashes[id] {
+		if applying && vals[statekey.UnitPower].Text == statekey.ACOff || applying != flashes[id] {
 			return false
 		}
 	}
 	return true
 }
 
+// ErrUnreplaceable is a part a flash may leave dark whose serial nothing binds: no replace could bring it back.
+var ErrUnreplaceable = errors.New("a part a flash may leave dark whose serial nothing binds")
+
 // replaceable says whether each part a flash may leave dark has a serial held, which a replace needs to bring it back.
-func (m *Core) replaceable(vals map[Key]Value) bool {
+func (m *Core) replaceable(vals map[statekey.Key]Value) bool {
 	for id, c := range m.hw.Components {
-		_, bound := vals[Serial(id)]
+		_, bound := vals[statekey.Serial(id)]
 		if !bound && slices.ContainsFunc(c.Firmware, func(f string) bool {
-			return fw.Rule(m.hw, id, f).Outcome() == platform.Dark
+			r, _ := m.hw.FirmwareRule(id, f)
+			return r.Interrupted == platform.Dark
 		}) {
 			return false
 		}
@@ -546,13 +434,13 @@ func (m *Core) replaceable(vals map[Key]Value) bool {
 // powerText says whether text is a state of owner's power region, given the transition pending for it.
 func (m *Core) powerText(owner, text, end string) bool {
 	switch {
-	case owner == Unit:
-		return text == ACOff || text == Standby || text == Main
-	case text == PowerOff || text == PowerOn:
+	case owner == statekey.Unit:
+		return text == statekey.ACOff || text == statekey.Standby || text == statekey.Main
+	case text == statekey.PowerOff || text == statekey.PowerOn:
 		return true
-	case text == PoweringOn:
+	case text == statekey.PoweringOn:
 		return end == "power-on"
-	case text == PoweringOff:
+	case text == statekey.PoweringOff:
 		return end == "power-off"
 	}
 	return false
@@ -563,7 +451,7 @@ func (m *Core) powerText(owner, text, end string) bool {
 // computer is short of boot complete, at a state of its POST; at most one graceful request, to a booted OS,
 // which acts on it whatever it was set to answer since; and at most one hold for a BIOS, of a host not yet started,
 // which has no other.
-func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pending) bool {
+func (m *Core) steady(vals map[statekey.Key]Value, ends map[string]string, sched []pending) bool {
 	seen := map[pending]bool{}
 	waits := map[string]bool{}
 	for _, p := range sched {
@@ -574,15 +462,16 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 	for _, p := range sched {
 		h, hosted := m.hosts[p.Target]
 		_, busy := ends[p.Target]
-		if !hosted || busy || vals[Region(p.Target, PowerRegion)].Text != PowerOn || waits[p.Target] && p.Event != evAsk {
+		if !hosted || busy || vals[statekey.Region(p.Target, statekey.PowerRegion)].Text != statekey.PowerOn ||
+			waits[p.Target] && p.Event != evAsk {
 			return false
 		}
-		boot, hasBoot := vals[Region(p.Target, BootProgress)]
+		boot, hasBoot := vals[statekey.Region(p.Target, statekey.BootProgress)]
 		class := pending{Target: p.Target, Event: evShutdown}
 		switch p.Event {
 		case evAsk:
 			class.Event = evAsk
-			if hasBoot && boot.Text != BootNone {
+			if hasBoot && boot.Text != statekey.BootNone {
 				return false
 			}
 		case evProgress:
@@ -602,9 +491,10 @@ func (m *Core) steady(vals map[Key]Value, ends map[string]string, sched []pendin
 	}
 	for id, h := range m.hosts {
 		_, busy := ends[id]
-		boot := vals[Region(id, BootProgress)].Text
-		hung, isHung := vals[Faulted(id, FaultPostHang)]
-		walking := len(h.Post) > 0 && !busy && !waits[id] && vals[Region(id, PowerRegion)].Text == PowerOn &&
+		boot := vals[statekey.Region(id, statekey.BootProgress)].Text
+		hung, isHung := vals[statekey.Faulted(id, statekey.FaultPostHang)]
+		walking := len(h.Post) > 0 && !busy && !waits[id] &&
+			vals[statekey.Region(id, statekey.PowerRegion)].Text == statekey.PowerOn &&
 			boot != h.Complete &&
 			(!isHung || hung.Text != boot) && (h.NoBoot == "" || boot != h.NoBoot)
 		if walking != seen[pending{Target: id, Event: evProgress}] {

@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // The most one expand may inline: bodies looked up, and bytes answered. Past either it is refused, as is any answer

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
@@ -84,7 +85,7 @@ func userCode(d i2c.Device) string { return command(d, 4, 0xc0, 0, 0, 0) }
 
 func portAnswers(d i2c.Device) bool { return d.Start(false) }
 
-var cardDesign = machine.Slot("card1", "cfg", machine.Active)
+var cardDesign = statekey.Slot("card1", "cfg", statekey.Active)
 
 // design is the machine's fact of the card's CPLD: its version, and "!" where it failed.
 func design(e *emuNode) string {
@@ -124,8 +125,8 @@ func cycles(t *testing.T, e *emuNode) []struct {
 		{"the feed lost and restored", func() { acCycle(t, e) }},
 		{"an AC cycle by reset", act(machine.Reset{Target: "host", Class: machine.ACCycle})},
 		{"a reseat", act(machine.Reseat{Component: "card1"})},
-		{"being pulled and put back", act(machine.Fault{Target: "card1", Name: machine.FaultAbsent},
-			machine.Fault{Target: "card1", Name: machine.FaultAbsent, Clear: true})},
+		{"being pulled and put back", act(machine.Fault{Target: "card1", Name: statekey.FaultAbsent},
+			machine.Fault{Target: "card1", Name: statekey.FaultAbsent, Clear: true})},
 	}
 }
 
@@ -186,13 +187,13 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 		for _, step := range []struct {
 			op   machine.PowerOp
 			want string
-		}{{machine.Off, machine.PowerOff}, {machine.On, machine.PowerOn}, {machine.Off, machine.PowerOff}} {
+		}{{machine.Off, statekey.PowerOff}, {machine.On, statekey.PowerOn}, {machine.Off, statekey.PowerOff}} {
 			if r := e.n.act(machine.Power{Computer: "host", Op: step.op}); r.Outcome != machine.Applied {
 				t.Fatalf("Power %s = %+v", step.op, r)
 			}
 			e.clk.Advance(time.Minute)
 			partsSettle(t, "the host "+step.want, func() bool {
-				v, _ := e.n.Machine().View().Value(machine.Region("host", machine.PowerRegion))
+				v, _ := e.n.Machine().View().Value(statekey.Region("host", statekey.PowerRegion))
 				return v.Text == step.want
 			})
 		}
@@ -205,7 +206,7 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 		command(port, 0, 0x79, 0, 0)
 		partsSettle(t, "the design in force after a refresh", func() bool { return design(e) == "0000000c" })
 		t.Run("a version written into the slot reaches the part", func(t *testing.T) {
-			fedAfter(t, e, machine.WriteSlot{Component: "card1", Firmware: "cfg", Slot: machine.Active, Version: "0d"})
+			fedAfter(t, e, machine.WriteSlot{Component: "card1", Firmware: "cfg", Slot: statekey.Active, Version: "0d"})
 			partsSettle(t, "the new version in the part", func() bool { return userCode(port) == "0000000d" })
 			acCycle(t, e)
 			if got := design(e); got != "0d" {
@@ -226,9 +227,9 @@ func TestEmulatedCPLDConfig(t *testing.T) {
 			}
 		})
 		t.Run("a card that is gone has no port", func(t *testing.T) {
-			fedAfter(t, e, machine.Fault{Target: "card1", Name: machine.FaultAbsent})
+			fedAfter(t, e, machine.Fault{Target: "card1", Name: statekey.FaultAbsent})
 			partsSettle(t, "a port that is gone", func() bool { return !portAnswers(port) })
-			fedAfter(t, e, machine.Fault{Target: "card1", Name: machine.FaultAbsent, Clear: true})
+			fedAfter(t, e, machine.Fault{Target: "card1", Name: statekey.FaultAbsent, Clear: true})
 			partsSettle(t, "a port that is back", func() bool { return portAnswers(port) })
 		})
 	})

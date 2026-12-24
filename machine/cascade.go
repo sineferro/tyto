@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -28,7 +30,7 @@ func (m *Core) deliver(tx *txn, part, ev string) {
 	if !ok {
 		return
 	}
-	if act != propagateWord {
+	if act != platform.Propagate {
 		ev = act
 	}
 	if !m.allows(tx, part, ev) {
@@ -45,7 +47,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			m.undergo(tx, p, "power-off") // the part's main power is gone
 		}
 	}
-	pk, bk := Region(part, PowerRegion), Region(part, BootProgress)
+	pk, bk := statekey.Region(part, statekey.PowerRegion), statekey.Region(part, statekey.BootProgress)
 	_, hasPower := tx.get(pk)
 	_, hasBoot := tx.get(bk)
 	switch ev {
@@ -59,12 +61,12 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	switch ev {
 	case "ac-loss", "power-off", "standby":
 		if hasPower {
-			tx.put(pk, PowerOff)
+			tx.put(pk, statekey.PowerOff)
 		}
 		fallthrough
 	case "host-reset", "dc-cycle", "ac-cycle":
 		if hasBoot {
-			m.progress(tx, part, BootNone, tx.at)
+			m.progress(tx, part, statekey.BootNone, tx.at)
 		}
 		if ev == "host-reset" { // a reset is no loss of power: the host still waits for its BIOS
 			tx.quiet(part, evAsk)
@@ -72,13 +74,13 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			tx.quiet(part)
 		}
 		if _, computer := m.hw.Computers[part]; computer {
-			n, _ := strconv.ParseUint(tx.text(Region(part, Resets)), 10, 64)
-			tx.put(Region(part, Resets), strconv.FormatUint(n+1, 10))
+			n, _ := strconv.ParseUint(tx.text(statekey.Region(part, statekey.Resets)), 10, 64)
+			tx.put(statekey.Region(part, statekey.Resets), strconv.FormatUint(n+1, 10))
 			tx.unread = append(tx.unread, part)
 		}
 	case "power-on":
 		if hasPower {
-			tx.put(pk, PowerOn)
+			tx.put(pk, statekey.PowerOn)
 			if _, computer := m.hw.Computers[part]; computer {
 				m.starts(tx, tx.at, part, backend.Start)
 			}

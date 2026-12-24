@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // view is the machine as of one batch; it is never changed once published.
@@ -18,7 +20,7 @@ import (
 // shared the same way. A commit copies only the chunks it changes, and the map only when it changes a key there.
 type view struct {
 	seq   uint64
-	vals  map[Key]Value // every key outside the slots
+	vals  map[statekey.Key]Value // every key outside the slots
 	slots []*chunk
 	lay   *layout
 }
@@ -30,13 +32,13 @@ type chunk [chunkSize]cell
 
 // layout is the slots of one machine, fixed once its signal graph is compiled.
 type layout struct {
-	ix   map[Key]int
-	keys []Key // by slot
+	ix   map[statekey.Key]int
+	keys []statekey.Key // by slot
 }
 
 // view is vals as the view of seq; it keeps no reference to vals.
-func (l *layout) view(seq uint64, vals map[Key]Value) *view {
-	v := &view{seq: seq, vals: make(map[Key]Value, len(vals)), lay: l}
+func (l *layout) view(seq uint64, vals map[statekey.Key]Value) *view {
+	v := &view{seq: seq, vals: make(map[statekey.Key]Value, len(vals)), lay: l}
 	for i := 0; i < len(l.keys); i += chunkSize {
 		c := new(chunk)
 		for j := range c {
@@ -56,7 +58,7 @@ func (l *layout) view(seq uint64, vals map[Key]Value) *view {
 
 func (v *view) Seq() uint64 { return v.seq }
 
-func (v *view) Value(key Key) (Value, bool) {
+func (v *view) Value(key statekey.Key) (Value, bool) {
 	if i, ok := v.lay.ix[key]; ok {
 		return v.slot(i)
 	}
@@ -64,7 +66,7 @@ func (v *view) Value(key Key) (Value, bool) {
 	return val, ok
 }
 
-func (v *view) text(key Key) string {
+func (v *view) text(key statekey.Key) string {
 	val, _ := v.Value(key)
 	return val.Text
 }
@@ -75,8 +77,8 @@ func (v *view) slot(i int) (Value, bool) {
 }
 
 // all is every key the view holds and its value.
-func (v *view) all() iter.Seq2[Key, Value] {
-	return func(yield func(Key, Value) bool) {
+func (v *view) all() iter.Seq2[statekey.Key, Value] {
+	return func(yield func(statekey.Key, Value) bool) {
 		for k, val := range v.vals {
 			if !yield(k, val) {
 				return
@@ -107,7 +109,7 @@ func (v *view) next(seq uint64, changes []Change, at []int) *view {
 			continue
 		}
 		if !ownVals {
-			n.vals, ownVals = make(map[Key]Value, len(v.vals)+1), true
+			n.vals, ownVals = make(map[statekey.Key]Value, len(v.vals)+1), true
 			maps.Copy(n.vals, v.vals)
 		}
 		if c.Gone {

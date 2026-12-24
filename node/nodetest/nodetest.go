@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
@@ -34,14 +34,6 @@ var Crawled = time.Date(2025, 12, 1, 8, 0, 0, 0, time.UTC)
 
 // ReplayAccount is the account the replay tests read as.
 var ReplayAccount = controller.Account{UserName: "replay-reader", Password: "replay-pw-0123", RoleID: "Administrator"}
-
-// Dumped writes recs as the capture directory of a crawl that fetched them, and returns its path.
-func Dumped(t *testing.T, recs []answerer.Record) string {
-	t.Helper()
-	out := filepath.Join(t.TempDir(), "capture")
-	testkit.Must(t, fixtures.Crawl(out, recs, Crawled, "", ""))
-	return out
-}
 
 // Serving serves n until the stop it returns is called or the test ends, and fails the test unless Serve then returns nil.
 func Serving(t *testing.T, n interface{ Serve(context.Context) error }) (stop func()) {
@@ -158,44 +150,6 @@ const AdminSecret = "admin-test-token"
 // Epoch is the instant a driven node clock starts at.
 var Epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
-// RootBody is the one resource RootDump holds: the service root, with a float the bytes must keep.
-const RootBody = "{\"@odata.id\":\"/redfish/v1\",\n \"Id\":\"RootService\",\"N\":1.0}"
-
-// RootDump writes a capture directory holding the service root alone, and returns its path.
-func RootDump(t *testing.T) string {
-	t.Helper()
-	return Dumped(t, []answerer.Record{{Path: "/redfish/v1", Status: 200, Headers: []answerer.Header{
-		{Name: "OData-Version", Value: "4.0"}, {Name: "content-type", Value: "application/json"},
-		{Name: "Content-Length", Value: strconv.Itoa(len(RootBody))}}, Body: []byte(RootBody)}})
-}
-
-// The resources of the artificial unit LevelsDump writes, which the test roost's levels family keys.
-const (
-	LevelsSystem  = "/redfish/v1/Systems/Self"
-	LevelsChassis = "/redfish/v1/Chassis/Self"
-	LevelsImage   = "/redfish/v1/UpdateService/FirmwareInventory/Active"
-)
-
-// LevelsDump writes a capture directory of the artificial unit whose active image is named image, and returns its path. The
-// test roost's levels family reads its key from it and tells its answers by the marks they carry.
-func LevelsDump(t *testing.T, image string) string {
-	t.Helper()
-	body := func(path, text string) answerer.Record {
-		return answerer.Record{Path: path, Status: 200, Body: []byte(text), Headers: []answerer.Header{
-			{Name: "ETag", Value: `"0123456789abcdef"`}, {Name: "Content-Type", Value: "application/json; charset=UTF-8"},
-			{Name: "Content-Length", Value: strconv.Itoa(len(text))}}}
-	}
-	return Dumped(t, []answerer.Record{
-		body("/redfish/v1", `{"@odata.id":"/redfish/v1"}`),
-		body(LevelsSystem, `{"@odata.id":"`+LevelsSystem+`","Model":"SYN-MODEL"}`),
-		body("/redfish/v1/Chassis", `{"@odata.id":"/redfish/v1/Chassis","@odata.type":"#ChassisCollection.ChassisCollection",`+
-			`"Members":[{"@odata.id":"`+LevelsChassis+`"}]}`),
-		body(LevelsChassis, `{"@odata.id":"`+LevelsChassis+`","Model":"SYN-BOARD"}`),
-		body("/redfish/v1/Managers", `{"@odata.id":"/redfish/v1/Managers","@odata.type":"#ManagerCollection.ManagerCollection",`+
-			`"Members":[{"@odata.id":"/redfish/v1/Managers/Self"}]}`),
-		body(LevelsImage, `{"@odata.id":"`+LevelsImage+`","Version":"`+image+`"}`)})
-}
-
 // SessionsAt is the path of the session collection.
 const SessionsAt = "/redfish/v1/SessionService/Sessions"
 
@@ -226,7 +180,7 @@ func DumpedAnswers(t *testing.T, a Answers) string {
 		r.Headers = append(r.Headers, answerer.Header{Name: "Content-Length", Value: strconv.Itoa(len(r.Body))})
 		recs = append(recs, r)
 	}
-	return Dumped(t, recs)
+	return admitted.Dumped(t, recs)
 }
 
 // LoginJSON is the body of a session create for a.

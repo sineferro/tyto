@@ -19,12 +19,12 @@ const wantUsage = "usage: tyto capture [flags], tyto capture sanitize|verify|tag
 const captureMalformed = "tyto capture: a flag or an argument is unknown or malformed: see tyto capture --help"
 
 func TestRun(t *testing.T) {
-	t.Run("--version prints the version alone, exit 0", func(t *testing.T) {
+	versions := version.String() + "\nroost " + version.Roost() + "\nformat tyto/v1\n"
+	t.Run("--version prints the build's version, its roost module's and the format's, exit 0", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		if code := Main([]string{"--version"}, &stdout, &stderr); code != 0 || stdout.String() != version.String()+"\n" ||
+		if code := Main([]string{"--version"}, &stdout, &stderr); code != 0 || stdout.String() != versions ||
 			stderr.Len() != 0 {
-			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q alone", code, stdout.String(), stderr.String(),
-				version.String()+"\n")
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q alone", code, stdout.String(), stderr.String(), versions)
 		}
 	})
 	t.Run("-h, --help, help and no arguments print help naming what is built, exit 0", func(t *testing.T) {
@@ -73,11 +73,11 @@ func TestRun(t *testing.T) {
 			}
 		}
 	})
-	t.Run("--version then a bare -- prints the version, exit 0", func(t *testing.T) {
+	t.Run("--version then a bare -- prints the versions, exit 0", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		if code := Main([]string{"--version", "--"}, &stdout, &stderr); code != 0 || stdout.String() != version.String()+"\n" ||
+		if code := Main([]string{"--version", "--"}, &stdout, &stderr); code != 0 || stdout.String() != versions ||
 			stderr.Len() != 0 {
-			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the version alone", code, stdout.String(), stderr.String())
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the versions alone", code, stdout.String(), stderr.String())
 		}
 	})
 	t.Run("help completes the verbs, and the subcommands of a verb", func(t *testing.T) {
@@ -151,10 +151,10 @@ func TestRun(t *testing.T) {
 			"help for the removed sanitize": {[]string{"help", "sanitize"}, wantUsage},
 			"record with a bad flag":        {[]string{"record", "--bogus"}, "tyto record"},
 			"record with an argument":       {[]string{"record", "bogus"}, "tyto record"},
-			"capture with a bad flag":       {[]string{"capture", "--bogus"}, captureMalformed},
+			"capture with a bad flag":       {[]string{"capture", "--bogus"}, "tyto capture: unknown flag --bogus: "},
 			"capture with an argument":      {[]string{"capture", "bogus"}, captureMalformed},
-			"capture after --version":       {[]string{"--version", "capture"}, captureMalformed},
-			"serve with a bad flag":         {[]string{"serve", "--bogus"}, "tyto serve: a flag or an argument is unknown"},
+			"capture after --version":       {[]string{"--version", "capture"}, "tyto capture: unknown flag --version: "},
+			"serve with a bad flag":         {[]string{"serve", "--bogus"}, "tyto serve: unknown flag --bogus: "},
 			"roost with an argument":        {[]string{"roost", "bogus"}, "tyto roost: a flag or an argument is unknown"},
 			"fw with an argument":           {[]string{"fw", "bogus"}, "tyto fw: a flag or an argument is unknown"},
 			"fw with two arguments":         {[]string{"fw", "a", "b"}, "tyto fw: a flag or an argument is unknown"},

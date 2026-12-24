@@ -24,6 +24,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -520,7 +521,7 @@ func (h *hosted) reset(resetType string) {
 }
 
 // valueOf is what the machine holds at key.
-func (h *hosted) valueOf(key machine.Key) string {
+func (h *hosted) valueOf(key statekey.Key) string {
 	v, _ := h.n.Machine().View().Value(key)
 	return v.Text
 }
@@ -550,7 +551,7 @@ func (h *hosted) await(what string, pred func(machine.Instant) bool) {
 // reads is a predicate: the region of the computer reads text.
 func reads(region, text string) func(machine.Instant) bool {
 	return func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, region))
+		got, _ := v.Value(statekey.Region(hostComputer, region))
 		return got.Text == text
 	}
 }

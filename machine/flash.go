@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/fw"
 )
 
@@ -19,8 +20,8 @@ import (
 type WriteSlot struct{ Component, Firmware, Slot, Version string }
 
 func (a WriteSlot) form(m *Core, _ Source) (scope, bool) {
-	return scope{flash: []string{a.Component}, active: a.Slot == Active}, m.holds(a.Component, a.Firmware) &&
-		a.Version != "" && savable(a.Version) && (a.Slot == Active || a.Slot == Pending)
+	return scope{flash: []string{a.Component}, active: a.Slot == statekey.Active}, m.holds(a.Component, a.Firmware) &&
+		a.Version != "" && savable(a.Version) && (a.Slot == statekey.Active || a.Slot == statekey.Pending)
 }
 
 func (a WriteSlot) do(m *Core, tx *txn, from Source) Result {
@@ -28,13 +29,13 @@ func (a WriteSlot) do(m *Core, tx *txn, from Source) Result {
 		if r := writable(tx, a.Component, a.Firmware); r.Outcome != "" {
 			return r
 		}
-	} else if a.Slot == Pending {
+	} else if a.Slot == statekey.Pending {
 		m.drop(tx, a.Component, a.Firmware)
 	}
-	if a.Slot == Active || m.pl.slots[Slot(a.Component, a.Firmware, a.Slot)] == fw.None {
+	if a.Slot == statekey.Active || m.pl.slots[statekey.Slot(a.Component, a.Firmware, a.Slot)] == fw.None {
 		m.activate(tx, a.Component, a.Firmware, a.Version)
 	} else {
-		tx.put(Slot(a.Component, a.Firmware, a.Slot), a.Version)
+		tx.put(statekey.Slot(a.Component, a.Firmware, a.Slot), a.Version)
 	}
 	return Result{}
 }
@@ -60,14 +61,15 @@ func (a Flash) form(m *Core, from Source) (scope, bool) {
 	return s, len(a.Images) > 0 && from.Kind != Operator
 }
 
-// do starts writing the images of a, all of them or none: it refuses them where a part is not writable. An image drops the pending one of its slot, which it overwrites.
+// do starts writing the images of a, all of them or none: it refuses them where a part is not writable. An image drops
+// the pending one of its slot, which it overwrites.
 func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 	for _, im := range a.Images {
-		k := Slot(im.Component, im.Firmware, Applying)
+		k := statekey.Slot(im.Component, im.Firmware, statekey.Applying)
 		if r := writable(tx, im.Component, im.Firmware); r.Outcome != "" {
 			return r
 		}
-		tx.clear(Slot(im.Component, im.Firmware, Pending))
+		tx.clear(statekey.Slot(im.Component, im.Firmware, statekey.Pending))
 		if im.For <= 0 {
 			m.land(tx, im.Component, im.Firmware, im.Version)
 			continue
@@ -87,13 +89,13 @@ func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 
 // writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware.
 func writable(tx *txn, part, firmware string) Result {
-	for _, fault := range []string{FaultAbsent, FaultDark} {
-		if _, stands := tx.get(Faulted(part, fault)); stands {
+	for _, fault := range []string{statekey.FaultAbsent, statekey.FaultDark} {
+		if _, stands := tx.get(statekey.Faulted(part, fault)); stands {
 			return refused(fault)
 		}
 	}
-	if _, held := tx.get(Slot(part, firmware, Applying)); held {
-		return refused(Applying)
+	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held {
+		return refused(statekey.Applying)
 	}
 	return Result{}
 }
@@ -108,7 +110,7 @@ type FlashImage struct {
 // else a controller's restart does is the controller's.
 func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	controller := a.Target
-	if tx.text(UnitPower) == ACOff {
+	if tx.text(statekey.UnitPower) == statekey.ACOff {
 		return refused("ac-off")
 	}
 	m.booted(tx, controller)
@@ -125,11 +127,11 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 // realise makes active the pending images that ev realises in those of parts that are there.
 func (m *Core) realise(tx *txn, parts []string, ev string) {
 	for _, part := range parts {
-		if _, out := tx.get(Faulted(part, FaultAbsent)); out {
+		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out {
 			continue
 		}
 		for _, f := range m.hw.Components[part].Firmware {
-			k := Slot(part, f, Pending)
+			k := statekey.Slot(part, f, statekey.Pending)
 			if pend, ok := tx.get(k); ok && fw.Realises(m.pl.slots[k], ev) {
 				m.activate(tx, part, f, pend.Text)
 				tx.set(k, cell{gone: true})
@@ -141,7 +143,7 @@ func (m *Core) realise(tx *txn, parts []string, ev string) {
 // activate makes version the image active in a part's firmware. A version the slot did not hold empties the settings
 // staged for each host whose settings the firmware holds and does not keep, and records that it did.
 func (m *Core) activate(tx *txn, part, firmware, version string) {
-	k := Slot(part, firmware, Active)
+	k := statekey.Slot(part, firmware, statekey.Active)
 	if was, ok := tx.get(k); !ok || was.Text != version {
 		m.emptySettings(tx, part, firmware)
 	}
@@ -153,32 +155,32 @@ func (m *Core) activate(tx *txn, part, firmware, version string) {
 func (m *Core) emptySettings(tx *txn, part, firmware string) {
 	for _, c := range slices.Sorted(maps.Keys(m.hosts)) {
 		h := m.hosts[c]
-		staged := tx.keys(StagedKey, c)
+		staged := tx.keys(statekey.StagedKey, c)
 		if h.SettingsPart != part || h.SettingsFirmware != firmware || h.KeepSettings || len(staged) == 0 {
 			continue
 		}
 		for _, s := range staged {
 			tx.drop(s)
 		}
-		tx.put(Region(c, SettingsEmptied), part)
+		tx.put(statekey.Region(c, statekey.SettingsEmptied), part)
 	}
 }
 
 // land puts a written image where it waits for its reset, or where it is active when no reset need realise it, and
 // a completed write ends the mark an interrupted one left.
 func (m *Core) land(tx *txn, part, firmware, version string) {
-	if m.pl.slots[Slot(part, firmware, Pending)] == fw.None {
+	if m.pl.slots[statekey.Slot(part, firmware, statekey.Pending)] == fw.None {
 		m.activate(tx, part, firmware, version)
 	} else {
-		tx.put(Slot(part, firmware, Pending), version)
+		tx.put(statekey.Slot(part, firmware, statekey.Pending), version)
 	}
-	tx.clear(Faulted(part, FaultFallback))
+	tx.clear(statekey.Faulted(part, statekey.FaultFallback))
 }
 
 // flashed ends the apply of a part: each image it holds in an applying slot lands.
 func (m *Core) flashed(tx *txn, part string) {
 	for _, f := range m.hw.Components[part].Firmware {
-		k := Slot(part, f, Applying)
+		k := statekey.Slot(part, f, statekey.Applying)
 		if v, ok := tx.get(k); ok {
 			tx.drop(k)
 			m.land(tx, part, f, v.Text)
@@ -193,13 +195,13 @@ func (m *Core) interrupt(tx *txn, parts []string) {
 	for _, part := range parts {
 		var ended, dark, fellBack bool
 		for _, f := range m.hw.Components[part].Firmware {
-			k := Slot(part, f, Applying)
+			k := statekey.Slot(part, f, statekey.Applying)
 			if _, ok := tx.get(k); !ok {
 				continue
 			}
 			ended = true
 			tx.drop(k)
-			switch r := fw.Rule(m.hw, part, f); r.Outcome() {
+			switch r, _ := m.hw.FirmwareRule(part, f); r.Interrupted {
 			case platform.Recovery:
 				m.activate(tx, part, f, r.Recovery)
 			case platform.Dark:
@@ -212,12 +214,12 @@ func (m *Core) interrupt(tx *txn, parts []string) {
 		case !ended:
 			continue
 		case dark:
-			tx.set(Faulted(part, FaultDark), cell{v: Value{Validity: Valid}})
-			tx.clear(Faulted(part, FaultFallback))
+			tx.set(statekey.Faulted(part, statekey.FaultDark), cell{v: Value{Validity: Valid}})
+			tx.clear(statekey.Faulted(part, statekey.FaultFallback))
 		case fellBack:
-			tx.put(Faulted(part, FaultFallback), FaultFallback)
+			tx.put(statekey.Faulted(part, statekey.FaultFallback), statekey.FaultFallback)
 		default:
-			tx.clear(Faulted(part, FaultFallback))
+			tx.clear(statekey.Faulted(part, statekey.FaultFallback))
 		}
 		tx.cancel(part, evApplyDone)
 	}
@@ -225,9 +227,9 @@ func (m *Core) interrupt(tx *txn, parts []string) {
 
 // drop ends the apply of one firmware of a part with no outcome, and with it the part's where it applies no other.
 func (m *Core) drop(tx *txn, part, firmware string) {
-	tx.clear(Slot(part, firmware, Applying))
+	tx.clear(statekey.Slot(part, firmware, statekey.Applying))
 	if !slices.ContainsFunc(m.hw.Components[part].Firmware, func(f string) bool {
-		_, held := tx.get(Slot(part, f, Applying))
+		_, held := tx.get(statekey.Slot(part, f, statekey.Applying))
 		return held
 	}) {
 		tx.cancel(part, evApplyDone)
@@ -237,11 +239,11 @@ func (m *Core) drop(tx *txn, part, firmware string) {
 // discard drops the images a part had pending or was applying, and what an outcome left: it is a new part.
 func (m *Core) discard(tx *txn, part string) {
 	for _, f := range m.hw.Components[part].Firmware {
-		tx.clear(Slot(part, f, Pending))
+		tx.clear(statekey.Slot(part, f, statekey.Pending))
 		m.drop(tx, part, f)
 	}
-	tx.clear(Faulted(part, FaultDark))
-	tx.clear(Faulted(part, FaultFallback))
+	tx.clear(statekey.Faulted(part, statekey.FaultDark))
+	tx.clear(statekey.Faulted(part, statekey.FaultFallback))
 }
 
 // evApplyDone is the transition that ends a part's firmware apply.

@@ -12,10 +12,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/scenario"
 )

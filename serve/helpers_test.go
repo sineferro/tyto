@@ -2,7 +2,10 @@
 
 package serve
 
-import "github.com/sineferro/tyto/node/nodetest"
+import (
+	"github.com/sineferro/roost/testing/admitted"
+	"github.com/sineferro/tyto/node/nodetest"
+)
 
 // The shared helpers, under the names the tests use.
 const (
@@ -24,5 +27,5 @@ var (
 	getWith     = nodetest.GetWith
 	leaves      = nodetest.Leaves
 	loginAt     = nodetest.LoginAt
-	rootDump    = nodetest.RootDump
+	rootDump    = admitted.RootDump
 )

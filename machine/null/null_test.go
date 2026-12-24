@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
 )
@@ -41,7 +42,7 @@ func TestNothingToWrite(t *testing.T) {
 	if s.Seq() != 0 {
 		t.Errorf("Seq = %d after refused commands, want 0", s.Seq())
 	}
-	if v, ok := s.Value(machine.Region("host", machine.PowerRegion)); ok {
+	if v, ok := s.Value(statekey.Region("host", statekey.PowerRegion)); ok {
 		t.Errorf("host power = %+v, want no value", v)
 	}
 	if batches, more, ok := m.Events(0); len(batches) != 0 || more != nil || !ok {

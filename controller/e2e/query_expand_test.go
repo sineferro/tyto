@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // inlining is body with the reference to path replaced by with.

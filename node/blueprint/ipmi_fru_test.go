@@ -22,7 +22,6 @@ func TestIPMIDevicesRefused(t *testing.T) {
 		at          string
 		want        error
 	}{
-		{"part: card1", "part: card9", "1/part", errNoPart},
 		{serial, of("serialNumber", "q:card9.serial"), "1/board/serialNumber", errNoSource},
 		{serial, of("serialNumber", "nothing"), "1/board/serialNumber", errNoSource},
 		{"custom: [{source: host.power}]", "custom: [{source: host.power}, {source: host.link-set}]", "0/product/custom/1",

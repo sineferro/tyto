@@ -13,9 +13,9 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -250,7 +250,7 @@ func powerBelieved(t *testing.T) {
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", believedOff(t, r.n))
 	s = l.In(replayAccount)
 	both("believed off", "Off", 0)
-	if v := machineAt(t, r.n, machine.Region("host", machine.PowerRegion)); v.Text != machine.PowerOn {
+	if v := machineAt(t, r.n, statekey.Region("host", statekey.PowerRegion)); v.Text != statekey.PowerOn {
 		t.Errorf("the machine is %s, want it on", v.Text)
 	}
 	if got := nodetest.AdminRead(t, r.n, "/admin/v1/status"); !strings.Contains(got,

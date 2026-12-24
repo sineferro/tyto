@@ -8,17 +8,18 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
 )
 
 // fixed is an instant of fixed values.
-type fixed map[machine.Key]machine.Value
+type fixed map[statekey.Key]machine.Value
 
 func (fixed) Now() time.Time { return time.Time{} }
 func (fixed) Seq() uint64    { return 7 }
-func (h fixed) Value(k machine.Key) (machine.Value, bool) {
+func (h fixed) Value(k statekey.Key) (machine.Value, bool) {
 	v, ok := h[k]
 	return v, ok
 }
@@ -46,16 +47,16 @@ func TestTruthOfACopy(t *testing.T) {
 
 func TestStaleReport(t *testing.T) {
 	since := epoch.Add(time.Minute)
-	key := func(n int) machine.Key { return machine.Region("c"+strconv.Itoa(n), machine.PowerRegion) }
+	key := func(n int) statekey.Key { return statekey.Region("c"+strconv.Itoa(n), statekey.PowerRegion) }
 	t.Run("a controller with no belief lists what the copy shows otherwise, each by stale", func(t *testing.T) {
 		copy := fixed{hostPower: valid("on"), hostOrder: valid("x"), key(1): valid("1")}
 		truth := fixed{hostPower: valid("off"), hostOrder: valid("x"), key(2): valid("2")}
-		got := belief.StaleReport("bmc", copy, truth, []machine.Key{hostPower, hostOrder, key(1), key(2), key(3)}, since)
+		got := belief.StaleReport("bmc", copy, truth, []statekey.Key{hostPower, hostOrder, key(1), key(2), key(3)}, since)
 		if got.Controller != "bmc" || len(got.Differs) != 3 || got.Unlisted != 0 {
 			t.Fatalf("report %+v, want three rows", got)
 		}
 		for i, want := range []struct {
-			key           machine.Key
+			key           statekey.Key
 			truth, belief *string
 		}{{key(1), nil, text("1")}, {key(2), text("2"), nil}, {hostPower, text("off"), text("on")}} {
 			d := got.Differs[i]
@@ -70,7 +71,7 @@ func TestStaleReport(t *testing.T) {
 	})
 	t.Run("rows past the most listed are counted, and a copy that is the truth lists none", func(t *testing.T) {
 		copy, truth := fixed{}, fixed{}
-		var keys []machine.Key
+		var keys []statekey.Key
 		for i := range 300 {
 			keys = append(keys, key(i))
 			truth[key(i)] = valid("1")
@@ -92,7 +93,7 @@ func TestStaleReport(t *testing.T) {
 			t.Fatalf("report %+v, want the one belief", own)
 		}
 		held := w.b.View()
-		keys := []machine.Key{hostOrder}
+		keys := []statekey.Key{hostOrder}
 		rep := w.b.Stale(held, keys, since)
 		if len(rep.Differs) != 1 || rep.Differs[0].Cause.By == belief.ByStale || rep.Differs[0].Cause.ID != id ||
 			len(rep.Armed) != 1 {
@@ -107,7 +108,7 @@ func TestStaleReport(t *testing.T) {
 		}
 		w.operate(machine.Power{Computer: "host", Op: machine.Off})
 		w.clk.Advance(time.Minute)
-		gone := w.b.Stale(held, []machine.Key{hostPower}, since)
+		gone := w.b.Stale(held, []statekey.Key{hostPower}, since)
 		var power *belief.Differ
 		for i := range gone.Differs {
 			if gone.Differs[i].Key == hostPower.String() {

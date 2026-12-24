@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -65,7 +66,7 @@ func TestServeRoost(t *testing.T) {
 		roostDir := local.TestRoostDir()
 		{
 			const image = "IMG-ALPHA-STD-L1.bin"
-			_, admin, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, image), "--roost", roostDir, "--family",
+			_, admin, _ := launched(t, "", "--replay", admitted.LevelsDump(t, image), "--roost", roostDir, "--family",
 				"levels", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 			if got := nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["unvalidated"]; string(got) != "[]" {
 				t.Errorf("%s: unvalidated %s, want none: its line, channel and level are a row of the family's", image, got)
@@ -79,19 +80,19 @@ func TestServeRoost(t *testing.T) {
 			}
 		}
 		{
-			_, admin, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--family",
+			_, admin, _ := launched(t, "", "--replay", admitted.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--family",
 				profile.DMTF, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 			want := `{"controller":"bmc","name":"served on family","value":"` + profile.DMTF + `","from":"embedded"}`
 			if got := nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["source"]; !strings.Contains(string(got), want) {
 				t.Errorf("source %s, want the row naming tyto's own family", got)
 			}
 		}
-		_, other, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--roost", roostDir,
+		_, other, _ := launched(t, "", "--replay", admitted.LevelsDump(t, "IMG-ALPHA-STD-L1.bin"), "--roost", roostDir,
 			"--family", profile.DMTF, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 		if got := nodetest.StatusBlock(t, nodetest.TCPAdmin(other))["unknown"]; string(got) != "6" {
 			t.Errorf("a family with no marks: %s answers name no controller, want all six", got)
 		}
-		_, admin, _ := launched(t, "", "--replay", nodetest.LevelsDump(t, "IMG-GAMMA-STD-L1.bin"), "--roost", roostDir,
+		_, admin, _ := launched(t, "", "--replay", admitted.LevelsDump(t, "IMG-GAMMA-STD-L1.bin"), "--roost", roostDir,
 			"--family", "levels", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
 		got := nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["unvalidated"]
 		if !strings.Contains(string(got), "levels GAMMA STD L1") {
@@ -106,7 +107,7 @@ func TestServeRoost(t *testing.T) {
 			t.Errorf("exit %d, stderr %q; want 2 and --family named", code, stderr)
 		}
 	})
-	t.Run("a roost not there is a usage error; one refused is refused input, in fixed words", func(t *testing.T) {
+	t.Run("a roost not there is a usage error; one refused is refused input", func(t *testing.T) {
 		t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 		unmarked := t.TempDir()
 		for _, c := range []struct {
@@ -117,11 +118,12 @@ func TestServeRoost(t *testing.T) {
 			{filepath.Join(t.TempDir(), "HUNTER2"), 2, "--roost names no directory"},
 			{unmarked, 4, "--roost is refused: roost.yaml is missing"},
 			{roostOf(t, map[string]string{"plain.yaml": "apiVersion: tyto/v1\nkind: HUNTER2\n"}), 4,
-				"--roost is refused: profile: family plain.yaml is of another kind"},
+				"--roost is refused: profile: family plain.yaml is of another kind: line 2: /kind: not Family, which is " +
+					"read here"},
 			{roostOf(t, map[string]string{"plain.yaml": "apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\n" +
 				"defaults: {sessions: {cap: null}}\n"}), 4,
-				"--roost is refused: profile: family plain.yaml is not a valid family: a session cap or timeout that is " +
-					"not over zero"},
+				"--roost is refused: profile: family plain.yaml is not a valid family: line 4: " +
+					"/defaults/sessions/cap/value: a session cap or timeout that is not over zero"},
 			{fifoRoost(t), 4, "--roost is refused: profile: family plain.yaml is not a regular file"},
 			{roostOf(t, map[string]string{"dmtf.yaml": forbidding}), 4,
 				"--roost is refused: profile: family dmtf.yaml has the name of another family"},

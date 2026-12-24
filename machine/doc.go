@@ -87,7 +87,7 @@
 //   - guest.go, handover.go, clock.go: what a computer's guest tells
 //   - host.go, bios.go, backend.go, console.go: what runs a host, what its start waits for, and its console
 //
-// The state is made and checked in plan.go, by the keys and words of key.go and words.go; written by the one goroutine of
-// writer.go, a transaction of txn.go at a time, and read in view.go; sampled by tick.go and counter.go, brought to rest by
-// settle.go, and saved and restored by snapio.go.
+// The state is made and checked in plan.go, by the keys and words of roost's platform/statekey and the rules of the hardware;
+// written by the one goroutine of writer.go, a transaction of txn.go at a time, and read in view.go; sampled by tick.go and
+// counter.go, brought to rest by settle.go, and saved and restored by snapio.go.
 package machine

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
@@ -249,20 +250,20 @@ func TestHostLost(t *testing.T) {
 			m := r.n.Machine()
 			for {
 				_, more, _ := m.Events(m.View().Seq())
-				got, _ := m.View().Value(machine.Region(theComputer, machine.PowerRegion))
+				got, _ := m.View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 				if got.Text == want {
 					return
 				}
-				if got.Text != machine.PowerOn && got.Text != machine.PowerOff {
+				if got.Text != statekey.PowerOn && got.Text != statekey.PowerOff {
 					hostSettled(t, r)
 					continue
 				}
 				nodetest.Within(t, more)
 			}
 		}
-		power(machine.PowerOn)
+		power(statekey.PowerOn)
 		host.Die()
-		power(machine.PowerOff)
+		power(statekey.PowerOff)
 		// The machine shows the computer off before the node lists the loss; the node does both under its operator's lock.
 		r.n.opmu.Lock()
 		r.n.opmu.Unlock() //nolint:staticcheck // the lock is taken only to wait for the word that holds it to finish
@@ -274,7 +275,7 @@ func TestHostLost(t *testing.T) {
 		if got := r.n.Machine().Do(on); got.Outcome != machine.Applied {
 			t.Fatalf("the power-on = %+v", got)
 		}
-		power(machine.PowerOn)
+		power(statekey.PowerOn)
 		next := p.Next()
 		if next.PID == host.PID || !next.Alive() {
 			t.Errorf("the power-on ran process %d, alive %v, after the lost %d", next.PID, next.Alive(), host.PID)

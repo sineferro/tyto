@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
@@ -105,8 +106,8 @@ func powerHost(e *emuNode) {
 
 func requestAt(e *emuNode) (target, enabled, progress string) {
 	v := e.n.Machine().View()
-	get := func(item string) string { x, _ := v.Value(machine.Region("host", item)); return x.Text }
-	return get(machine.BootTarget), get(machine.BootEnabled), get(machine.BootProgress)
+	get := func(item string) string { x, _ := v.Value(statekey.Region("host", item)); return x.Text }
+	return get(statekey.BootTarget), get(statekey.BootEnabled), get(statekey.BootProgress)
 }
 
 func TestBIOSAsk(t *testing.T) {
@@ -120,9 +121,9 @@ func TestBIOSAsk(t *testing.T) {
 			<-fw.asked
 			machineReaches(t, e, "a host that starts", func(v machine.Instant) bool {
 				_, _, p := requestAt(e)
-				return p != machine.BootNone
+				return p != statekey.BootNone
 			})
-			if target, enabled, _ := requestAt(e); target != "Pxe" || enabled != machine.Once {
+			if target, enabled, _ := requestAt(e); target != "Pxe" || enabled != statekey.Once {
 				t.Errorf("the request is %s, %s", target, enabled)
 			}
 			wantSet := [][]byte{{5, 0x20, 0, 0, 0, 0}}
@@ -163,7 +164,7 @@ func TestBIOSAsk(t *testing.T) {
 		close(late)
 		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
 		if target, _, _ := requestAt(e); target != "Pxe" {
 			t.Fatalf("the request is %q", target)
@@ -242,7 +243,7 @@ func TestBIOSAsk(t *testing.T) {
 			e.clk.Advance(machine.BIOSWait)
 			machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 				_, _, p := requestAt(e)
-				return p != machine.BootNone
+				return p != statekey.BootNone
 			})
 			if target, _, _ := requestAt(e); target != "" {
 				t.Errorf("the request is %q", target)
@@ -257,9 +258,9 @@ func TestBIOSAsk(t *testing.T) {
 		<-fw.asked
 		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
-		if target, enabled, _ := requestAt(e); target != "Hdd" || enabled != machine.Continuous {
+		if target, enabled, _ := requestAt(e); target != "Hdd" || enabled != statekey.Continuous {
 			t.Errorf("the request is %s, %s", target, enabled)
 		}
 		if got := fw.sent(board.CmdSetBootOptions); len(got) != 0 {
@@ -275,7 +276,7 @@ func TestBIOSAsk(t *testing.T) {
 		<-fw.asked
 		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
 		if target, enabled, _ := requestAt(e); target != "" || enabled != "" {
 			t.Errorf("the request of the start before stands: %s, %s", target, enabled)
@@ -296,7 +297,7 @@ func TestBIOSAsk(t *testing.T) {
 		e.clk.Advance(machine.BIOSWait)
 		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
 		close(late)
 		awaitLog(t, e.n.cfg.Log.(*guardedBuffer), "did not tell the host's BIOS")
@@ -322,13 +323,13 @@ func TestBIOSAsk(t *testing.T) {
 				Continuous: true}})
 			powerHost(e)
 			<-fw.asked
-			if _, _, p := requestAt(e); p != machine.BootNone {
+			if _, _, p := requestAt(e); p != statekey.BootNone {
 				t.Fatalf("the host started before the answer or the bound: %s", p)
 			}
 			e.clk.Advance(machine.BIOSWait)
 			machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 				_, _, p := requestAt(e)
-				return p != machine.BootNone
+				return p != statekey.BootNone
 			})
 			if target, enabled, _ := requestAt(e); target != "" || enabled != "" {
 				t.Errorf("a request of an earlier start stands after the bound: %s, %s", target, enabled)
@@ -394,17 +395,17 @@ func TestBIOSAcrossLevelMove(t *testing.T) {
 	powerHost(e)
 	<-fw.asked
 	selfMove(t, e.n, "b2")
-	if _, _, p := requestAt(e); p != machine.BootNone {
+	if _, _, p := requestAt(e); p != statekey.BootNone {
 		t.Fatalf("the host started at the move: %s", p)
 	}
 	close(late)
 	machineReaches(t, e, "a host that starts with the answer", func(machine.Instant) bool {
 		target, _, p := requestAt(e)
-		return p != machine.BootNone && target == "Pxe"
+		return p != statekey.BootNone && target == "Pxe"
 	})
 	e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
 	e.clk.Advance(clockStep)
-	machineReaches(t, e, "a host that is off", powerIs(machine.PowerOff))
+	machineReaches(t, e, "a host that is off", powerIs(statekey.PowerOff))
 	powerHost(e)
 	select {
 	case <-fw.asked:

@@ -7,67 +7,46 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/signal"
 )
 
 var tickCause = Command{From: Source{Kind: Scheduler}, Act: Tick{}}
 
-// signals compiles the hardware's signal graph into vals, the initial state, and says whether the machine can
-// run it: every region an on term names must be a power region, and every input a plain number. A signal vals lacks
-// starts not sampled.
-func (m *Core) signals(vals map[Key]Value) bool {
-	defs := make(map[string]string, len(m.hw.Signals))
-	for id, s := range m.hw.Signals {
-		defs[id] = s.From
-	}
-	g, err := signal.Compile(defs)
-	if err != nil {
-		return false
-	}
-	for _, r := range g.Regions() {
-		if k, err := ParseKey(r); err != nil || m.pl.owner[k] == "" {
-			return false
-		}
-	}
+// signals plans the hardware's signal graph into vals, the initial state. A signal vals lacks starts not sampled.
+func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 	m.sig.graph, m.sig.order, m.sig.moving = g, g.Order(), g.Moving()
 	n := len(m.sig.order)
 	m.samples = samples{by: g.Sampler(), of: signal.Sampling{Live: make([]bool, n), Last: make([]string, n), On: m.lit}}
 	m.sig.ix, m.sig.plans, m.sig.every = make(map[string]int, n), make([]sigPlan, n), make([]int, n)
-	m.sig.lay = &layout{ix: make(map[Key]int, 3*n), keys: make([]Key, 3*n)}
+	m.sig.lay = &layout{ix: make(map[statekey.Key]int, 3*n), keys: make([]statekey.Key, 3*n)}
 	partIx := map[string]int{}
 	for i, id := range m.sig.order {
 		m.sig.ix[id], m.sig.every[i] = i, i
-		hold := Held(id)
-		if hold.Class() == 0 {
-			return false
-		}
-		m.pl.known[hold], m.pl.known[Biased(id)] = struct{}{}, struct{}{}
-		m.pl.holding[hold], m.pl.offsets[Biased(id)] = id, id
-		m.sig.lay.keys[i], m.sig.lay.keys[n+i], m.sig.lay.keys[2*n+i] = Quantity(id), hold, Biased(id)
-		m.sig.lay.ix[Quantity(id)], m.sig.lay.ix[hold], m.sig.lay.ix[Biased(id)] = i, n+i, 2*n+i
-		if _, ok := vals[Quantity(id)]; !ok {
-			vals[Quantity(id)] = Value{Validity: NotSampled}
+		hold := statekey.Held(id)
+		m.pl.known[hold], m.pl.known[statekey.Biased(id)] = struct{}{}, struct{}{}
+		m.pl.holding[hold], m.pl.offsets[statekey.Biased(id)] = id, id
+		m.sig.lay.keys[i], m.sig.lay.keys[n+i], m.sig.lay.keys[2*n+i] = statekey.Quantity(id), hold, statekey.Biased(id)
+		m.sig.lay.ix[statekey.Quantity(id)], m.sig.lay.ix[hold], m.sig.lay.ix[statekey.Biased(id)] = i, n+i, 2*n+i
+		if _, ok := vals[statekey.Quantity(id)]; !ok {
+			vals[statekey.Quantity(id)] = Value{Validity: NotSampled}
 		}
 		if s := m.hw.Signals[id]; s.Input {
-			if _, fixed := signal.Fixed(s.From); fixed || !g.Takes(id, s.From) {
-				return false
-			}
-			m.sig.plans[i].given = Input(id)
-			m.pl.known[Input(id)] = struct{}{}
+			m.sig.plans[i].given = statekey.Input(id)
+			m.pl.known[statekey.Input(id)] = struct{}{}
 		}
 		part, _, _ := strings.Cut(id, ".")
 		p, ok := partIx[part]
 		if !ok {
 			p = len(m.sig.parts)
 			partIx[part] = p
-			region := Region(part, PowerRegion)
+			region := statekey.Region(part, statekey.PowerRegion)
 			_, owned := m.pl.owner[region]
-			m.sig.parts = append(m.sig.parts, partPlan{absent: Faulted(part, FaultAbsent), region: region, owned: owned})
+			m.sig.parts = append(m.sig.parts, partPlan{absent: statekey.Faulted(part, statekey.FaultAbsent), region: region,
+				owned: owned})
 		}
 		m.sig.plans[i].part = p
-		for _, in := range g.Inputs(id) {
-			m.sig.plans[i].inputs = append(m.sig.plans[i].inputs, m.sig.ix[in])
-		}
+		m.sig.plans[i].inputs = g.Inputs(i)
 	}
 	tx := &txn{base: m.sig.lay.view(0, vals)}
 	m.revalidate(tx)
@@ -75,7 +54,6 @@ func (m *Core) signals(vals map[Key]Value) bool {
 		vals[k], _ = tx.get(k)
 	}
 	m.sched.next = m.clk.Now().Truncate(time.Second).Add(time.Second)
-	return true
 }
 
 // signals is the signal graph as the machine compiled it, which nothing changes once it is built.
@@ -104,12 +82,12 @@ type samples struct {
 type sigPlan struct {
 	part   int
 	inputs []int
-	given  Key
+	given  statekey.Key
 }
 
 // partPlan is the keys that say whether a part's signals may be sampled.
 type partPlan struct {
-	absent, region Key
+	absent, region statekey.Key
 	owned          bool // whether the part has a power region of its own
 }
 
@@ -124,8 +102,8 @@ func (m *Core) armTick() {
 
 // lit says whether region, one a signal names, is on.
 func (m *Core) lit(region string) bool {
-	t := m.head.text(Key(region)) // signals has parsed every region a signal names
-	return t == PowerOn || t == Main
+	t := m.head.text(statekey.Key(region)) // signals has parsed every region a signal names
+	return t == statekey.PowerOn || t == statekey.Main
 }
 
 // tick samples every signal that may be sampled at the tick at, as one batch; commit takes the validity of
@@ -222,7 +200,7 @@ func (m *Core) own(tx *txn, part int) Validity {
 	if _, ok := tx.get(p.absent); ok {
 		return Absent
 	}
-	if p.owned && tx.text(p.region) != PowerOn || !p.owned && tx.text(UnitPower) == ACOff {
+	if p.owned && tx.text(p.region) != statekey.PowerOn || !p.owned && tx.text(statekey.UnitPower) == statekey.ACOff {
 		return Unpowered
 	}
 	return Valid

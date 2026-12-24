@@ -16,22 +16,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 )
 
 // q is the key of the quantity whose authoritative place is place.
-func q(place string) string { return machine.Quantity(place).String() }
+func q(place string) string { return statekey.Quantity(place).String() }
 
 // counterOf is the first bound counter of the machine from a relayed controller, as its place and the key of its
 // quantity; a machine with none fails the test.
 func counterOf(t *testing.T, r *rig) (path, pointer, source string) {
 	t.Helper()
 	for _, row := range r.b.Rows {
-		if row.Kind == generate.Counter && row.Surface == 0 && r.owner(row.Path) == relayIn(r.p) {
+		if row.Kind == quantity.Counter && row.Surface == 0 && r.owner(row.Path) == relayIn(r.p) {
 			return row.Path, row.Pointer, string(row.Source)
 		}
 	}

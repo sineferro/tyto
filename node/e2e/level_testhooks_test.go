@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -35,7 +36,7 @@ func TestLevelAfterInterruptedFlash(t *testing.T) {
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button", `{"computer":"host"}`)
 	adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1h"}`)
-	if _, marked := m.View().Value(machine.Faulted("bios", machine.FaultFallback)); !marked {
+	if _, marked := m.View().Value(statekey.Faulted("bios", statekey.FaultFallback)); !marked {
 		t.Error("a power-off of the computer that powers the part left its apply running")
 	}
 	snap := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")

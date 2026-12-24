@@ -12,6 +12,8 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine/signal"
 )
 
 // Errors New and Restore return. Each error wraps one of these and never quotes what it read.
@@ -27,7 +29,7 @@ var (
 // The limits on what Restore reads: bytes in all, state entries and scheduled transitions together, and bytes
 // in one key or text. A node holds no more quantities than maxQuantities, so no more entries than its regions,
 // slots and computers and those.
-var maxSnapshot, maxEntries, maxText, maxQuantities = MaxSnapshot, 1 << 20, 4 << 10, 1 << 14
+var maxSnapshot, maxEntries, maxText, maxQuantities = MaxSnapshot, 1 << 20, statekey.MaxText, 1 << 14
 
 // MaxSnapshot is the most bytes a machine's snapshot may hold.
 const MaxSnapshot = 64 << 20
@@ -56,7 +58,7 @@ var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 type Config struct {
 	SKU      string
 	Hardware *platform.Hardware
-	State    map[Key]Value
+	State    map[statekey.Key]Value
 	Clock    clock.Clock
 	Seed     uint64
 	Delays   map[string]Delays
@@ -94,9 +96,9 @@ type Host struct {
 
 // BootComplete says whether computer is on at its boot complete state in s: the state a join waiting on it opens at.
 func BootComplete(s Instant, computer, complete string) bool {
-	power, _ := s.Value(Region(computer, PowerRegion))
-	boot, _ := s.Value(Region(computer, BootProgress))
-	return power.Text == PowerOn && boot.Text == complete
+	power, _ := s.Value(statekey.Region(computer, statekey.PowerRegion))
+	boot, _ := s.Value(statekey.Region(computer, statekey.BootProgress))
+	return power.Text == statekey.PowerOn && boot.Text == complete
 }
 
 // Step is one state of a POST sequence and how long it is held.
@@ -195,8 +197,9 @@ func newCore(cfg Config) (*Core, error) {
 	if cfg.Hardware == nil || cfg.Clock == nil || cfg.History <= 0 {
 		return nil, ErrConfig
 	}
-	if err := checkWords(cfg.Hardware); err != nil {
-		return nil, err
+	rules, err := cfg.Hardware.Rules()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	delays := make(map[string]Delays, len(cfg.Delays))
 	for id, d := range cfg.Delays {
@@ -211,9 +214,9 @@ func newCore(cfg Config) (*Core, error) {
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
 		seed:      cfg.Seed,
 		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},
-		pub:       published{changed: map[Key]uint64{}, more: make(chan struct{}), restMore: make(chan struct{})},
+		pub:       published{changed: map[statekey.Key]uint64{}, more: make(chan struct{}), restMore: make(chan struct{})},
 		computers: map[string]*computer{}}
-	if !m.build() || !savable(cfg.SKU) {
+	if !m.build(rules) || !savable(cfg.SKU) {
 		return nil, ErrConfig
 	}
 	for id := range m.hw.Computers {
@@ -223,7 +226,7 @@ func newCore(cfg Config) (*Core, error) {
 		if _, known := m.hw.Components[id]; !known {
 			return nil, ErrConfig
 		}
-		m.pl.known[Region(id, Supplies)] = struct{}{}
+		m.pl.known[statekey.Region(id, statekey.Supplies)] = struct{}{}
 	}
 	for k := range m.pl.known {
 		if !savable(string(k)) {
@@ -232,16 +235,16 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	vals := maps.Clone(cfg.State)
 	if vals == nil {
-		vals = map[Key]Value{}
+		vals = map[statekey.Key]Value{}
 	}
 	for _, k := range m.pl.regions {
-		if _, ok := vals[k]; !ok && k != UnitPower {
+		if _, ok := vals[k]; !ok && k != statekey.UnitPower {
 			vals[k] = m.pl.start[k]
 		}
 	}
 	// A start that gives a link no set width takes the width it shows as set, as a capture shows it, or else its width.
 	for id, l := range m.pl.links {
-		set, shown := Region(id, LinkSet), Region(id, LinkWidth)
+		set, shown := statekey.Region(id, statekey.LinkSet), statekey.Region(id, statekey.LinkWidth)
 		if _, ok := vals[set]; !ok {
 			vals[set] = Value{Text: strconv.Itoa(l.width), Validity: Valid}
 			if v, ok := vals[shown]; ok {
@@ -249,26 +252,23 @@ func newCore(cfg Config) (*Core, error) {
 			}
 		}
 		if _, ok := vals[shown]; !ok {
-			vals[shown] = Value{Text: m.shown(func(k Key) (Value, bool) { v, ok := vals[k]; return v, ok }, id),
+			vals[shown] = Value{Text: m.shown(func(k statekey.Key) (Value, bool) { v, ok := vals[k]; return v, ok }, id),
 				Validity: Valid}
 		}
 	}
-	if !m.signals(vals) {
-		return nil, ErrConfig
-	}
-	if err := m.counters(); err != nil {
-		return nil, err
-	}
+	m.signals(signal.Of(rules.Signals), vals)
+	m.counters()
 	if err := m.clearings(vals); err != nil {
 		return nil, err
 	}
 	quantities := 0
 	for k, v := range vals {
-		p := k.parts()
-		if p.class == 0 || !savable(v.Text) || p.class == FaultKey && (p.name == FaultDark || p.name == FaultFallback) {
+		p := k.Parts()
+		if p.Class == 0 || !savable(string(k)) || !savable(v.Text) ||
+			p.Class == statekey.FaultKey && (p.Name == statekey.FaultDark || p.Name == statekey.FaultFallback) {
 			return nil, ErrConfig
 		}
-		if p.class == QuantityKey {
+		if p.Class == statekey.QuantityKey {
 			quantities++
 			m.pl.known[k] = struct{}{}
 		}

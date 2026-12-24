@@ -12,10 +12,10 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -23,7 +23,7 @@ import (
 // its identity planted so that a replica has its own, and a host in a virtual machine.
 func storedRig(t *testing.T, groups ...[]machines.Drive) rig {
 	t.Helper()
-	changes := append(machines.Storage(levelsFile, nodetest.LevelsSystem, groups...),
+	changes := append(machines.Storage(levelsFile, admitted.LevelsSystem, groups...),
 		machines.Replace(levelsFile, "      Model: LEVELS-SYSTEM\n", "      Model: LEVELS-SYSTEM\n"+
 			"      Manufacturer: Synthetic Maker\n      SKU: SKU-7\n"+
 			"      Links: {Chassis: [{\"@odata.id\": /redfish/v1/Chassis/Self}, {\"@odata.id\": /redfish/v1/Chassis/Other}]}\n"),
@@ -65,7 +65,7 @@ func TestHostIdentity(t *testing.T) {
 			r := modelServed(t, cfg)
 			got := fs.opened()[0].cfg.Identity
 			var sys struct{ Manufacturer, Model, SerialNumber, UUID, SKU string }
-			testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nodetest.LevelsSystem).Body, &sys))
+			testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", admitted.LevelsSystem).Body, &sys))
 			want := vm.Identity{Manufacturer: sys.Manufacturer, Product: sys.Model, Serial: sys.SerialNumber, UUID: sys.UUID,
 				SKU: sys.SKU, ChassisManufacturer: "Synthetic Frames", ChassisSerial: "CHS-77", ChassisAsset: "tag 9"}
 			if got != want || got.Manufacturer != "Synthetic Maker" || got.Serial != plantedSystemSerial ||
@@ -82,7 +82,7 @@ func TestHostIdentity(t *testing.T) {
 			}
 			for i, r := range nodes {
 				var sys struct{ SerialNumber, UUID string }
-				testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nodetest.LevelsSystem).Body, &sys))
+				testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", admitted.LevelsSystem).Body, &sys))
 				if id := got[i].cfg.Identity; id.Serial != sys.SerialNumber || id.UUID != sys.UUID {
 					t.Errorf("replica %d serves %+v and its VM was given %q and %q", i+1, sys, id.Serial, id.UUID)
 				}
@@ -113,7 +113,7 @@ func TestHostIdentity(t *testing.T) {
 			}
 		})
 		t.Run("a drive that two storage resources list is one disk, where it is listed first", func(t *testing.T) {
-			shared := machines.Drive{At: nodetest.LevelsSystem + "/Storage/1/Drives/1"}
+			shared := machines.Drive{At: admitted.LevelsSystem + "/Storage/1/Drives/1"}
 			cfg := openedWith(t, storedRig(t, serials("A-1", "A-2"), []machines.Drive{shared, {Serial: "B-1"}}))
 			if want := []string{"A-1", "A-2", "B-1"}; !slices.Equal(cfg.Disks, want) {
 				t.Errorf("disks %q, want %q", cfg.Disks, want)
@@ -173,7 +173,7 @@ type bootOption struct{ ref, members string }
 // a host in a virtual machine.
 func optedRig(t *testing.T, order string, options ...bootOption) rig {
 	t.Helper()
-	const at = nodetest.LevelsSystem + "/BootOptions"
+	const at = admitted.LevelsSystem + "/BootOptions"
 	var links []string
 	var bodies strings.Builder
 	for _, o := range options {

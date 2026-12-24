@@ -5,6 +5,7 @@ package board
 import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/machine"
@@ -27,15 +28,15 @@ type devicePart struct {
 func (d devicePart) State() endpoint.State {
 	mo := d.node.Machine()
 	view := mo.View()
-	held := func(k machine.Key) (string, bool) {
+	held := func(k statekey.Key) (string, bool) {
 		v, ok := view.Value(k)
 		return v.Text, ok && v.Validity == machine.Valid
 	}
 	s := endpoint.State{Methods: activationMethods[fw.Class(&mo.Platform.Hardware, d.x.Of, d.x.Firmware)]}
-	s.Active, _ = held(machine.Slot(d.x.Of, d.x.Firmware, machine.Active))
-	s.Pending, _ = held(machine.Slot(d.x.Of, d.x.Firmware, machine.Pending))
-	_, s.Applying = view.Value(machine.Slot(d.x.Of, d.x.Firmware, machine.Applying))
-	_, s.FellBack = view.Value(machine.Faulted(d.x.Of, machine.FaultFallback))
+	s.Active, _ = held(statekey.Slot(d.x.Of, d.x.Firmware, statekey.Active))
+	s.Pending, _ = held(statekey.Slot(d.x.Of, d.x.Firmware, statekey.Pending))
+	_, s.Applying = view.Value(statekey.Slot(d.x.Of, d.x.Firmware, statekey.Applying))
+	_, s.FellBack = view.Value(statekey.Faulted(d.x.Of, statekey.FaultFallback))
 	s.Gone = absentOrDark(view, d.x.Of)
 	return s
 }
@@ -57,7 +58,7 @@ func (d devicePart) Flash(version string, wanted func() bool) (taken bool) {
 			return
 		}
 		mo := d.node.Machine()
-		rule := fw.Rule(&mo.Platform.Hardware, d.x.Of, d.x.Firmware)
+		rule, _ := mo.Platform.Hardware.FirmwareRule(d.x.Of, d.x.Firmware)
 		taken = mo.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: string(d.id)},
 			Act: machine.Flash{Images: []machine.FlashImage{{Component: d.x.Of, Firmware: d.x.Firmware, Version: version,
 				For: rule.ApplyFor}}}}).Outcome == machine.Applied

@@ -61,26 +61,6 @@ func TestClass(t *testing.T) {
 	}
 }
 
-func TestRule(t *testing.T) {
-	hw := parts()
-	hw.FirmwareRules["bridge/x3.fw"] = platform.FirmwareRule{RealisedBy: fw.DCCycle, Interrupted: platform.Dark}
-	hw.FirmwareRules["bridge.fw"] = platform.FirmwareRule{RealisedBy: fw.ACCycle, ApplyFor: 7}
-	for _, c := range []struct {
-		component, firmware string
-		want                platform.FirmwareRule
-	}{
-		{"bridge3", "fw", hw.FirmwareRules["bridge/x3.fw"]},
-		{"bridge4", "fw", hw.FirmwareRules["bridge.fw"]},
-		{"bridge1", "fw", hw.FirmwareRules["bridge.fw"]},
-		{"cpu1", "fw", platform.FirmwareRule{}},
-		{"nic1", "fw", platform.FirmwareRule{}},
-	} {
-		if got := fw.Rule(hw, c.component, c.firmware); got != c.want {
-			t.Errorf("Rule(%s, %s) = %+v, want %+v", c.component, c.firmware, got, c.want)
-		}
-	}
-}
-
 func TestOwn(t *testing.T) {
 	hw := parts()
 	for controller, want := range map[string][]string{"bmc": {"bmc"}, "satellite": nil, "idle": nil, "nowhere": nil} {

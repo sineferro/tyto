@@ -2,7 +2,11 @@
 
 package machine
 
-import "time"
+import (
+	"time"
+
+	"github.com/sineferro/roost/platform/statekey"
+)
 
 // Instant is the machine as of one event sequence number; a protocol request reads exactly one.
 type Instant interface {
@@ -11,7 +15,7 @@ type Instant interface {
 	// Seq is the sequence number of the last event the view includes, 0 before the first.
 	Seq() uint64
 	// Value reads one key of machine state; false when the machine holds nothing under it.
-	Value(key Key) (Value, bool)
+	Value(key statekey.Key) (Value, bool)
 }
 
 // Machine is one node's machine. Do applies one command whole before it returns; it never blocks on the
@@ -31,7 +35,7 @@ type Machine interface {
 	Do(c Command) Result
 	Events(after uint64) (batches []Batch, more <-chan struct{}, ok bool)
 	ClockAt(computer string, at time.Time) time.Duration
-	LastChange(quantity Key) uint64
+	LastChange(quantity statekey.Key) uint64
 }
 
 // Value is one piece of machine state: a region's state, a firmware slot's version or a signal's reading.
@@ -57,7 +61,7 @@ var Validities = []Validity{Valid, Unpowered, Absent, Failed, NotSampled}
 
 // Change is one key's new value, or its removal when Gone.
 type Change struct {
-	Key   Key
+	Key   statekey.Key
 	Value Value
 	Gone  bool
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
@@ -31,7 +32,7 @@ func TestEmulatedDevicePart(t *testing.T) {
 		t.Run("the running node gives the device its part, which is silent once gone", func(t *testing.T) {
 			e, _, d, _ := deviceNode(t)
 			partsSettle(t, "a device that answers its address", func() bool { return d.Start(false) })
-			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: machine.FaultAbsent}})
+			e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Fault{Target: "card1", Name: statekey.FaultAbsent}})
 			partsSettle(t, "a device that is gone with its part", func() bool { return !d.Start(false) })
 		})
 		t.Run("a flash that meets a level move lands on the machine the node runs after it", func(t *testing.T) {

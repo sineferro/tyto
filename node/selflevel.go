@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/node/blueprint"
@@ -42,7 +43,7 @@ func (n *Node) selfLevelling(ctx context.Context) {
 		for _, b := range batches {
 			for _, e := range b.Events {
 				seq = max(seq, e.Seq)
-				changed = changed || e.Key.Class() == machine.SlotKey && e.Key.Slot() == machine.Active
+				changed = changed || e.Key.Class() == statekey.SlotKey && e.Key.Slot() == statekey.Active
 			}
 		}
 		if changed {
@@ -77,7 +78,7 @@ func (mo *model) actives() map[fw.Slot]string {
 	view := mo.m.View()
 	for id, c := range mo.pl.Hardware.Components {
 		for _, f := range c.Firmware {
-			if v, ok := view.Value(machine.Slot(id, f, machine.Active)); ok && v.Validity == machine.Valid {
+			if v, ok := view.Value(statekey.Slot(id, f, statekey.Active)); ok && v.Validity == machine.Valid {
 				out[fw.Slot{Component: id, Firmware: f}] = v.Text
 			}
 		}
@@ -90,7 +91,7 @@ func (mo *model) actives() map[fw.Slot]string {
 func (mo *model) stated() error {
 	for s, v := range fw.Versions(&mo.pl.Hardware, mo.pl.Bundle.Components) {
 		r := mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-			Act: machine.WriteSlot{Component: s.Component, Firmware: s.Firmware, Slot: machine.Active, Version: v}})
+			Act: machine.WriteSlot{Component: s.Component, Firmware: s.Firmware, Slot: statekey.Active, Version: v}})
 		if r.Outcome != machine.Applied {
 			return errStated
 		}

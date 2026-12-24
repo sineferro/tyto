@@ -17,11 +17,12 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/controllertest"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -245,7 +246,7 @@ func writeRigWith(t *testing.T, f family, errs profile.Errors, tree captured, op
 	t.Helper()
 	clk := clock.NewDriven(epoch)
 	w := &wrig{f: f, outcome: machine.Applied, binder: &recBinder{}}
-	w.m = machinetest.New(clk, map[machine.Key]machine.Value{"host.power": ok("On"), "host2.power": ok("On")})
+	w.m = machinetest.New(clk, map[statekey.Key]machine.Value{"host.power": ok("On"), "host2.power": ok("On")})
 	w.m.Script(w.script)
 	w.spy = relaySpy{Controller: controllertest.New(func(context.Context, controllertest.Seen) controller.Answer {
 		return controller.Answer{Status: 200, Body: []byte("relayed")}
@@ -319,16 +320,16 @@ func (w *wrig) script(c machine.Command, _ machine.Instant) (machine.Result, []m
 	switch a := c.Act.(type) {
 	case machine.Power:
 		return machine.Result{Outcome: machine.Applied},
-			[]machine.Change{{Key: machine.Region(a.Computer, machine.PowerRegion), Value: ok(string(a.Op))}}
+			[]machine.Change{{Key: statekey.Region(a.Computer, statekey.PowerRegion), Value: ok(string(a.Op))}}
 	case machine.Reset:
 		return machine.Result{Outcome: machine.Applied},
-			[]machine.Change{{Key: machine.Region(a.Target, machine.PowerRegion), Value: ok(string(a.Class))}}
+			[]machine.Change{{Key: statekey.Region(a.Target, statekey.PowerRegion), Value: ok(string(a.Class))}}
 	case machine.Boot:
 		return machine.Result{Outcome: machine.Applied},
-			[]machine.Change{{Key: machine.Region(a.Computer, machine.BootTarget), Value: ok(a.Target)}}
+			[]machine.Change{{Key: statekey.Region(a.Computer, statekey.BootTarget), Value: ok(a.Target)}}
 	case machine.WriteSlot:
 		return machine.Result{Outcome: machine.Applied},
-			[]machine.Change{{Key: machine.Slot(a.Component, a.Firmware, a.Slot), Value: ok(a.Version)}}
+			[]machine.Change{{Key: statekey.Slot(a.Component, a.Firmware, a.Slot), Value: ok(a.Version)}}
 	}
 	return machine.Result{Outcome: machine.Invalid}, nil
 }

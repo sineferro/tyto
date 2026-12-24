@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -20,11 +21,11 @@ func firmwareOf(kind string) *platform.Hardware {
 }
 
 // stateOfKind is the rig's powered state with the GPU's firmware of the kind given.
-func stateOfKind(kind string) map[machine.Key]machine.Value {
+func stateOfKind(kind string) map[statekey.Key]machine.Value {
 	state := powered()
-	delete(state, machine.Slot("gpu1", "fw", machine.Active))
-	delete(state, machine.Slot("gpu1", "fw", machine.Pending))
-	state[machine.Slot("gpu1", kind, machine.Active)] = valid("1")
+	delete(state, statekey.Slot("gpu1", "fw", statekey.Active))
+	delete(state, statekey.Slot("gpu1", "fw", statekey.Pending))
+	state[statekey.Slot("gpu1", kind, statekey.Active)] = valid("1")
 	return state
 }
 
@@ -36,7 +37,7 @@ func TestKeyCollisions(t *testing.T) {
 		}
 	})
 	t.Run("a firmware kind that is a word of the key grammar is refused", func(t *testing.T) {
-		for _, kind := range machine.Classes {
+		for _, kind := range statekey.ClassWords {
 			cfg := machine.Config{SKU: "rig", Hardware: firmwareOf(kind), State: stateOfKind(kind)}
 			tryNew(t, "firmware kind "+kind, cfg, false)
 		}

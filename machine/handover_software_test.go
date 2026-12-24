@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -61,7 +62,7 @@ func TestSoftwareHandover(t *testing.T) {
 	})
 	t.Run("a boot that finds nothing hands over to nothing", func(t *testing.T) {
 		m, clk, b := softwareBacked(t)
-		applied(t, m, cmd(operator, machine.Fault{Target: "host", Name: machine.FaultNoBoot}), hostOn)
+		applied(t, m, cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultNoBoot}), hostOn)
 		clk.Advance(time.Hour)
 		wantBoot(t, m, noBoot, "with nothing to boot")
 		applied(t, m, hostOff)

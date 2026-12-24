@@ -13,16 +13,16 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
-
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 )
 
 const imageL1 = "IMG-ALPHA-STD-L1.bin"
@@ -48,7 +48,7 @@ func activate(t *testing.T, r *replay, version string) {
 
 // activeOf is the version the node's machine holds in the active slot of firmware of component.
 func activeOf(n *node.Node, component, firmware string) string {
-	v, _ := n.Machine().View().Value(machine.Slot(component, firmware, machine.Active))
+	v, _ := n.Machine().View().Value(statekey.Slot(component, firmware, statekey.Active))
 	return v.Text
 }
 

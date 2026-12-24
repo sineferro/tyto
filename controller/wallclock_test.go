@@ -14,9 +14,10 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/null"
@@ -178,8 +179,8 @@ func TestRunningRelayed(t *testing.T) {
 	src.tree["/log"] = Resource{Status: 200, Body: []byte(`{"DateTime":"` + captured + `"}`)}
 	src.tree["/far"], src.tree["/all"] = src.tree["/log"], Resource{Status: 200, Body: []byte(`{"Members":[]}`)}
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	since := machine.Region("host", machine.BootProgressSince)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
+	since := statekey.Region("host", statekey.BootProgressSince)
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
 	made := func(log EventLog, opts ...Option) *Sim {
 		s, err := New(src, testErrs, m, clk, append(opts, WithBootTime("bmc", 0),
 			WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{log}}))...)
@@ -490,13 +491,13 @@ func (controllerShut) NotReady() []byte          { return nil }
 func TestDatingsRefused(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	since := machine.Region("host", machine.BootProgressSince)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
+	since := statekey.Region("host", statekey.BootProgressSince)
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
 	w := Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host", "/b": "host"}}
 	s, err := New(logCapture(nil), testErrs, m, clk, WithWrites(w), WithBootTime("bmc", 0))
 	testkit.Must(t, err)
 	one := Dating{Key: since, At: time.Unix(600, 0), Shown: time.Unix(7, 0)}
-	other := Dating{Key: machine.Region("other", machine.BootProgressSince), At: one.At, Shown: one.Shown}
+	other := Dating{Key: statekey.Region("other", statekey.BootProgressSince), At: one.At, Shown: one.Shown}
 	for what, c := range map[string]struct {
 		ds   []Dating
 		want error
@@ -504,7 +505,7 @@ func TestDatingsRefused(t *testing.T) {
 		"one":                   {[]Dating{one}, nil},
 		"one key twice":         {[]Dating{one, one}, ErrDurable},
 		"a key of no system's":  {[]Dating{other}, ErrDurable},
-		"a key of another kind": {[]Dating{{Key: machine.Region("host", machine.PowerRegion)}}, ErrDurable},
+		"a key of another kind": {[]Dating{{Key: statekey.Region("host", statekey.PowerRegion)}}, ErrDurable},
 	} {
 		if _, err := s.Prepare(Durable{Dated: c.ds}); err != c.want { //nolint:errorlint // as it is
 			t.Errorf("%s: %v, want %v", what, err, c.want)
@@ -522,7 +523,7 @@ func TestDatingsRefused(t *testing.T) {
 	}
 	const text = "1970-01-01T00:10:01Z"
 	s.clock.now.Store(&reading{ahead: time.Hour})
-	if got := s.shownText("/a", machine.Region("host", machine.BootTarget), nil, text, Live(m.View())); got != text {
+	if got := s.shownText("/a", statekey.Region("host", statekey.BootTarget), nil, text, Live(m.View())); got != text {
 		t.Errorf("another key's text shows as %s", got)
 	}
 }
@@ -531,8 +532,8 @@ func TestDatingsRefused(t *testing.T) {
 func TestClockRestoredUnderNTP(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	since := machine.Region("host", machine.BootProgressSince)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
+	since := statekey.Region("host", statekey.BootProgressSince)
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
 	src := logCapture(nil)
 	src["/ntp"] = Resource{Status: 200, Body: []byte(`{"On":true}`)}
 	s, err := New(src, testErrs, m, clk, WithBootTime("bmc", 0),
@@ -553,8 +554,8 @@ func TestClockRestoredUnderNTP(t *testing.T) {
 func TestClockKept(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	first, second := machine.Region("host", machine.BootProgressSince), machine.Region("peer", machine.BootProgressSince)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{first: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid},
+	first, second := statekey.Region("host", statekey.BootProgressSince), statekey.Region("peer", statekey.BootProgressSince)
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{first: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid},
 		second: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid}})
 	made := func() *Sim {
 		s, err := New(logCapture(nil), testErrs, m, clk, WithBootTime("bmc", 0),
@@ -594,7 +595,7 @@ func TestClockKept(t *testing.T) {
 // hiding is a machine that holds key from its controller while hidden is set, as a desync does.
 type hiding struct {
 	machine.Machine
-	key    machine.Key
+	key    statekey.Key
 	hidden bool
 }
 
@@ -607,10 +608,10 @@ func (h *hiding) View() machine.Instant {
 
 type lacking struct {
 	machine.Instant
-	key machine.Key
+	key statekey.Key
 }
 
-func (w lacking) Value(k machine.Key) (machine.Value, bool) {
+func (w lacking) Value(k statekey.Key) (machine.Value, bool) {
 	if k == w.key {
 		return machine.Value{}, false
 	}
@@ -622,11 +623,11 @@ func (w lacking) Value(k machine.Key) (machine.Value, bool) {
 func TestClockLearnsLate(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	since := machine.Region("host", machine.BootProgressSince)
+	since := statekey.Region("host", statekey.BootProgressSince)
 	src := logCapture(nil)
 	src["/a"] = Resource{Status: 200, Body: []byte(`{"Since":"then"}`)}
 	for hidden, want := range map[bool]string{false: "1970-01-01T00:10:00Z", true: "1970-01-01T01:10:00Z"} {
-		m := &hiding{machinetest.New(clk, map[machine.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z",
+		m := &hiding{machinetest.New(clk, map[statekey.Key]machine.Value{since: {Text: "1970-01-01T00:10:00Z",
 			Validity: machine.Valid}}), since, hidden}
 		s, err := New(src, testErrs, m, clk, WithBootTime("bmc", 0),
 			WithBinding(Binding{At: func(string) []BoundProperty {

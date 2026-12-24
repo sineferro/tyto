@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 )
 

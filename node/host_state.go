@@ -6,28 +6,29 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
 var (
 	// guestFaults are the faults of a part, and not those that a test puts on a signal or on the host itself.
-	guestFaults  = []string{machine.FaultAbsent, machine.FaultMisseat, machine.FaultDark, machine.FaultFallback}
-	guestRegions = []string{machine.PowerRegion, machine.HealthRegion, machine.LinkWidth}
+	guestFaults  = []string{statekey.FaultAbsent, statekey.FaultMisseat, statekey.FaultDark, statekey.FaultFallback}
+	guestRegions = []string{statekey.PowerRegion, statekey.HealthRegion, statekey.LinkWidth}
 )
 
 // guestReads says whether a guest is told of k. It is a list of what is told, as the rest holds what a guest has no business
 // with: settings, which may be passwords, the addresses of images, and what clients asked of the machine. A quantity that is
 // named by a place in a body, and by no part of the machine, may be any of these.
-func guestReads(k machine.Key) bool {
+func guestReads(k statekey.Key) bool {
 	switch k.Class() {
-	case machine.QuantityKey:
+	case statekey.QuantityKey:
 		return !strings.HasPrefix(k.Name(), "/")
-	case machine.FaultKey:
+	case statekey.FaultKey:
 		return slices.Contains(guestFaults, k.Name())
-	case machine.RegionKey:
+	case statekey.RegionKey:
 		return slices.Contains(guestRegions, k.Name())
-	case machine.SlotKey:
-		return k.Slot() == machine.Active
+	case statekey.SlotKey:
+		return k.Slot() == statekey.Active
 	}
 	return false
 }

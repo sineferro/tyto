@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/machine"
 )
 
 // CommandError is an OEM command of the BMC's family that names what the machine or the capture does not have.
@@ -32,6 +32,7 @@ func (mo *Model) oemRefused(err *controller.OEMError) error {
 
 var (
 	errNoAct    = errors.New("no act that a reset does")
+	errNoPart   = errors.New("a part that the hardware does not have")
 	errFewWords = errors.New("words that leave out a state of the source")
 )
 
@@ -79,7 +80,7 @@ func (mo *Model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		f.Place = placeOf(&a.Source)
 		return f, "", nil
 	}
-	source := generate.Source(a.Source)
+	source := quantity.Source(a.Source)
 	var known []string
 	if part, ok := source.Part(); ok {
 		if _, ok := mo.pl.Hardware.Components[part]; !ok {
@@ -94,7 +95,7 @@ func (mo *Model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		if f.Form.Integer != nil && mo.fixed(f.Key) {
 			return f, "source", errFixed
 		}
-		known = machine.StateWords(f.Key)
+		known = statekey.States(f.Key)
 	}
 	for _, word := range slices.Sorted(maps.Keys(f.Form.Words)) {
 		if known != nil && !slices.Contains(known, word) {

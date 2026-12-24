@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
@@ -313,7 +314,7 @@ func partsSettle(t *testing.T, what string, want func() bool) {
 
 func powerIs(state string) func(machine.Instant) bool {
 	return func(v machine.Instant) bool {
-		x, _ := v.Value(machine.Region("host", machine.PowerRegion))
+		x, _ := v.Value(statekey.Region("host", statekey.PowerRegion))
 		return x.Text == state
 	}
 }

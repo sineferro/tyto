@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -16,7 +17,7 @@ import (
 type asked struct {
 	c       machine.Command
 	changes []machine.Change
-	targets []machine.Key
+	targets []statekey.Key
 	at      time.Time
 }
 
@@ -24,7 +25,7 @@ type asked struct {
 type told struct {
 	c       machine.Command
 	at      time.Time
-	targets []machine.Key
+	targets []statekey.Key
 	order   string // the boot order of the machine as the hook was told
 }
 
@@ -38,14 +39,14 @@ type recorder struct {
 	results []machine.Result
 }
 
-func (r *recorder) Take(c machine.Command, changes []machine.Change, targets []machine.Key, at time.Time) bool {
+func (r *recorder) Take(c machine.Command, changes []machine.Change, targets []statekey.Key, at time.Time) bool {
 	r.asked = append(r.asked, asked{c, changes, slices.Clone(targets), at})
 	return r.decline == nil || !r.decline(c)
 }
 
-func (r *recorder) Took(c machine.Command, at time.Time, targets []machine.Key, truth machine.Instant,
+func (r *recorder) Took(c machine.Command, at time.Time, targets []statekey.Key, truth machine.Instant,
 	apply func(machine.Command) machine.Result) {
-	v, _ := truth.Value(machine.Region("host", machine.BootEntries))
+	v, _ := truth.Value(statekey.Region("host", statekey.BootEntries))
 	r.told = append(r.told, told{c, at, slices.Clone(targets), v.Text})
 	if r.matches != nil && r.matches(c) {
 		then := r.then
@@ -62,7 +63,7 @@ func TestHook(t *testing.T) {
 	order := func(e ...string) machine.Command {
 		return cmd(bmc, machine.BootOrder{Computer: "host", Entries: e})
 	}
-	entries := machine.Region("host", machine.BootEntries)
+	entries := statekey.Region("host", statekey.BootEntries)
 	t.Run("T-MODEL-385", func(t *testing.T) {
 		t.Run("a command the hook declines is answered applied and commits nothing", func(t *testing.T) {
 			m, h := build(t, rigOpts{}), &recorder{decline: func(machine.Command) bool { return true }}
@@ -83,9 +84,9 @@ func TestHook(t *testing.T) {
 			m, h := build(t, rigOpts{}), &recorder{}
 			m.Hook("bmc", h)
 			for _, c := range []machine.Command{order("b", "a"),
-				cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{machine.BootMode: "UEFI"}}),
+				cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{statekey.BootMode: "UEFI"}}),
 				cmd(bmc, machine.Power{Computer: "host", Op: machine.Off}),
-				cmd(bmc, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: machine.Pending, Version: "2"})} {
+				cmd(bmc, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Pending, Version: "2"})} {
 				seq := m.View().Seq()
 				mustDo(t, m, c, machine.Applied)
 				var committed []machine.Change
@@ -196,9 +197,9 @@ type watcher struct {
 	shown func()
 }
 
-func (watcher) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
+func (watcher) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
 
-func (w watcher) Took(c machine.Command, _ time.Time, _ []machine.Key, truth machine.Instant,
+func (w watcher) Took(c machine.Command, _ time.Time, _ []statekey.Key, truth machine.Instant,
 	_ func(machine.Command) machine.Result) {
 	if w.took != nil {
 		w.took(c, truth)
@@ -214,7 +215,7 @@ func (w watcher) Shown() {
 // What a reader beside the machine's writer sees: a commit and all that lands at it together, never one without the
 // other, and no more held back from it than one commit and its landings.
 func TestHookStep(t *testing.T) {
-	entries := machine.Region("host", machine.BootEntries)
+	entries := statekey.Region("host", statekey.BootEntries)
 	t.Run("a reader sees no batch of a commit until what lands at it has landed", func(t *testing.T) {
 		cycle := cmd(operator, machine.Reset{Target: "host", Class: machine.DCCycle})
 		h := &recorder{matches: func(c machine.Command) bool { return reflect.DeepEqual(c, cycle) },

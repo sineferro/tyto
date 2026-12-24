@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
@@ -45,36 +46,36 @@ func physicalActs(t *testing.T, m *machines.M) {
 	bs = operatedBatches(t, n, "hold", holding(signal, "37.75"))
 	causedBy("hold", bs, machine.SetSignal{Quantity: signal, Text: "37.75"})
 	if res := n.Machine().Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-		Act: machine.Fault{Target: accel, Name: machine.FaultAbsent}}); res.Outcome != machine.Applied {
+		Act: machine.Fault{Target: accel, Name: statekey.FaultAbsent}}); res.Outcome != machine.Applied {
 		t.Fatal(res)
 	}
 	bs = operatedBatches(t, n, "reseat", fmt.Sprintf(`{"component":%q}`, accel))
 	causedBy("reseat", bs, machine.Reseat{Component: accel})
-	if _, ok := n.Machine().View().Value(machine.Faulted(accel, machine.FaultAbsent)); ok {
+	if _, ok := n.Machine().View().Value(statekey.Faulted(accel, statekey.FaultAbsent)); ok {
 		t.Error("the reseated accelerator is still off the bus")
 	}
 	bs = operatedBatches(t, n, "firmware", fmt.Sprintf(`{"component":%q,"firmware":%q,"slot":"pending","version":%q}`, accel,
 		image, version))
-	causedBy("firmware", bs, machine.WriteSlot{Component: accel, Firmware: image, Slot: machine.Pending, Version: version})
-	if v := machineAt(t, n, machine.Slot(accel, image, machine.Pending)); v.Text != version {
+	causedBy("firmware", bs, machine.WriteSlot{Component: accel, Firmware: image, Slot: statekey.Pending, Version: version})
+	if v := machineAt(t, n, statekey.Slot(accel, image, statekey.Pending)); v.Text != version {
 		t.Errorf("the written slot holds %+v", v)
 	}
 	bmc := componentOf(t, pl, "bmc")
 	bs = operatedBatches(t, n, "firmware", fmt.Sprintf(`{"component":%q,"firmware":%q,"slot":"pending","version":%q}`, bmc,
 		pl.Hardware.Components[bmc].Firmware[0], "7.7"))
 	causedBy("firmware", bs, machine.WriteSlot{Component: bmc, Firmware: pl.Hardware.Components[bmc].Firmware[0],
-		Slot: machine.Pending, Version: "7.7"})
+		Slot: statekey.Pending, Version: "7.7"})
 	computer := fmt.Sprintf(`{"computer":%q}`, host)
 	bs = operatedBatches(t, n, "button-hold", computer)
 	causedBy("button-hold", bs, machine.Power{Computer: host, Op: machine.ButtonHold})
 	r.clk.Advance(powerOf(t, m))
-	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOff {
+	if v := machineAt(t, n, statekey.Region(host, statekey.PowerRegion)); v.Text != statekey.PowerOff {
 		t.Errorf("the host is %+v after the hold, want off", v)
 	}
 	bs = operatedBatches(t, n, "button", computer)
 	causedBy("button", bs, machine.Power{Computer: host, Op: machine.Button})
 	r.clk.Advance(powerOf(t, m))
-	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOn {
+	if v := machineAt(t, n, statekey.Region(host, statekey.PowerRegion)); v.Text != statekey.PowerOn {
 		t.Errorf("the host is %+v after the button, want on", v)
 	}
 	operatedBatches(t, n, "button-hold", computer)
@@ -82,12 +83,12 @@ func physicalActs(t *testing.T, m *machines.M) {
 	bs = operatedBatches(t, n, "ac-cycle", computer)
 	causedBy("ac-cycle", bs, machine.Reset{Target: host, Class: machine.ACCycle})
 	r.clk.Advance(bootOf(t, m, answerer.BMC) + powerOf(t, m))
-	if v := machineAt(t, n, machine.Slot(accel, image, machine.Active)); v.Text != version {
+	if v := machineAt(t, n, statekey.Slot(accel, image, statekey.Active)); v.Text != version {
 		t.Errorf("after the AC cycle the accelerator runs %+v, want the image written", v)
 	}
 	bs = operatedBatches(t, n, "ac-loss", fmt.Sprintf(`{"feed":%q}`, feed))
 	causedBy("ac-loss", bs, machine.Feed{Feed: feed})
-	if v := machineAt(t, n, machine.Region(machine.Unit, machine.PowerRegion)); v.Text != machine.ACOff {
+	if v := machineAt(t, n, statekey.Region(statekey.Unit, statekey.PowerRegion)); v.Text != statekey.ACOff {
 		t.Errorf("the node is %+v after the AC loss", v)
 	}
 	if bs := operatedBatches(t, n, "button", computer); len(bs) != 0 {
@@ -95,7 +96,7 @@ func physicalActs(t *testing.T, m *machines.M) {
 	}
 	bs = operatedBatches(t, n, "ac-restore", fmt.Sprintf(`{"feed":%q}`, feed))
 	causedBy("ac-restore", bs, machine.Feed{Feed: feed, On: true})
-	if v := machineAt(t, n, machine.Region(machine.Unit, machine.PowerRegion)); v.Text != machine.Standby {
+	if v := machineAt(t, n, statekey.Region(statekey.Unit, statekey.PowerRegion)); v.Text != statekey.Standby {
 		t.Errorf("the node is %+v after the AC restore, want standby", v)
 	}
 }
@@ -367,7 +368,7 @@ func TestModelRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			state := top["machine"].(map[string]any)["state"].(map[string]any)
-			gone := machine.Quantity(counter)
+			gone := statekey.Quantity(counter)
 			if _, ok := state[gone.String()]; !ok {
 				t.Fatalf("the machine holds no %s, the count a report entry shows", gone)
 			}
@@ -426,8 +427,8 @@ func TestModelRestore(t *testing.T) {
 				})
 			}
 			nodetest.Joined(t, &wg)
-			held := machineAt(t, r.n, machine.Held(signal)).Text
-			if v := machineAt(t, r.n, machine.Quantity(signal)).Text; v != held || held != "31" && held != "45" {
+			held := machineAt(t, r.n, statekey.Held(signal)).Text
+			if v := machineAt(t, r.n, statekey.Quantity(signal)).Text; v != held || held != "31" && held != "45" {
 				t.Errorf("after restores at once the signal reads %s held at %s, want one snapshot's whole", v, held)
 			}
 		})

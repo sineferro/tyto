@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 )
@@ -29,7 +30,7 @@ func slotHardware() *platform.Hardware {
 		FirmwareRules: map[string]platform.FirmwareRule{},
 		Wiring: map[string]platform.Wiring{"bmc": {Power: "host", Flash: []string{"bios", "cpld1", "gpu1", "bmc0", "fru1"}},
 			"satellite": {Flash: []string{"satellite0"}}},
-		Statechart: map[string]platform.Chart{"host": chart("", []string{machine.PowerRegion},
+		Statechart: map[string]platform.Chart{"host": chart("", []string{statekey.PowerRegion},
 			map[string]string{"ac-loss": "propagate"}, nil)},
 	}
 	for part, class := range slotParts {
@@ -43,17 +44,17 @@ func slotHardware() *platform.Hardware {
 	return hw
 }
 
-func slotState() map[machine.Key]machine.Value {
-	s := map[machine.Key]machine.Value{nodePower: valid(machine.Main), hostPower: valid(machine.PowerOn)}
+func slotState() map[statekey.Key]machine.Value {
+	s := map[statekey.Key]machine.Value{nodePower: valid(statekey.Main), hostPower: valid(statekey.PowerOn)}
 	for part := range slotParts {
 		s[active(part)] = valid("1")
 	}
 	return s
 }
 
-func active(part string) machine.Key { return machine.Slot(part, "fw", machine.Active) }
+func active(part string) statekey.Key { return statekey.Slot(part, "fw", statekey.Active) }
 
-func staged(part string) machine.Key { return machine.Slot(part, "fw", machine.Pending) }
+func staged(part string) statekey.Key { return statekey.Slot(part, "fw", statekey.Pending) }
 
 func ownReset(from machine.Source, controller string) machine.Command {
 	return cmd(from, machine.Reset{Target: controller, Class: machine.ControllerReset})
@@ -62,7 +63,7 @@ func ownReset(from machine.Source, controller string) machine.Command {
 // wantSlot requires part's image to be active at act, and pending at pend or not pending when pend is empty.
 func wantSlot(t testing.TB, s machine.Instant, part, act, pend string) {
 	t.Helper()
-	want := map[machine.Key]machine.Value{active(part): valid(act)}
+	want := map[statekey.Key]machine.Value{active(part): valid(act)}
 	if pend != "" {
 		want[staged(part)] = valid(pend)
 	}
@@ -88,7 +89,7 @@ func TestSlotClasses(t *testing.T) {
 				[]machine.Command{reset(operator, machine.ACCycle)}},
 		} {
 			m := build(t, rigOpts{hw: slotHardware(), state: slotState()})
-			write := cmd(bmc, machine.WriteSlot{Component: c.part, Firmware: "fw", Slot: machine.Pending, Version: "2"})
+			write := cmd(bmc, machine.WriteSlot{Component: c.part, Firmware: "fw", Slot: statekey.Pending, Version: "2"})
 			mustDo(t, m, write, machine.Applied)
 			for _, w := range c.weaker {
 				mustDo(t, m, w, machine.Applied)
@@ -156,7 +157,7 @@ func TestOwnReset(t *testing.T) {
 		m := build(t, rigOpts{hw: slotHardware(), state: slotState()})
 		mustDo(t, m, cmd(operator, machine.Feed{Feed: "feed-a"}), machine.Applied)
 		seq := m.View().Seq()
-		write := machine.WriteSlot{Component: "fru1", Firmware: "fw", Slot: machine.Pending, Version: "2"}
+		write := machine.WriteSlot{Component: "fru1", Firmware: "fw", Slot: statekey.Pending, Version: "2"}
 		refusedBy(t, m, cmd(bmc, write), "ac-off")
 		refusedBy(t, m, cmd(bmc, machine.Boot{Computer: "host", Target: "Pxe"}), "ac-off")
 		nothingPublished(t, m, seq, "a controller's commands with no AC")
@@ -164,7 +165,7 @@ func TestOwnReset(t *testing.T) {
 	})
 	t.Run("on standby with the host off a controller reset realises its image", func(t *testing.T) {
 		s := slotState()
-		s[nodePower], s[hostPower] = valid(machine.Standby), valid(machine.PowerOff)
+		s[nodePower], s[hostPower] = valid(statekey.Standby), valid(statekey.PowerOff)
 		m := build(t, rigOpts{hw: slotHardware(), state: s})
 		stage(m, "bmc0")
 		mustDo(t, m, ownReset(bmc, "bmc"), machine.Applied)
@@ -180,14 +181,14 @@ func TestOwnReset(t *testing.T) {
 func TestImmediateFirmware(t *testing.T) {
 	t.Run("an image no reset need realise goes active as it is written; another waits", func(t *testing.T) {
 		m := build(t, rigOpts{hw: slotHardware(), state: slotState()})
-		w := cmd(bmc, machine.WriteSlot{Component: "fru1", Firmware: "fw", Slot: machine.Pending, Version: "2"})
+		w := cmd(bmc, machine.WriteSlot{Component: "fru1", Firmware: "fw", Slot: statekey.Pending, Version: "2"})
 		mustDo(t, m, w, machine.Applied)
 		wantBatches(t, allBatches(t, m), batch(w, epoch, set(active("fru1"), "2")))
 		mustDo(t, m, stageImage("bios", "2"), machine.Applied)
 		wantSlot(t, m.View(), "bios", "1", "2")
 	})
 	t.Run("New refuses an immediate image pending, and a slot with no version", func(t *testing.T) {
-		for name, s := range map[string]map[machine.Key]machine.Value{
+		for name, s := range map[string]map[statekey.Key]machine.Value{
 			"pending immediate": with(slotState(), staged("fru1"), "2"),
 			"empty active":      with(slotState(), active("bios"), ""),
 			"empty pending":     with(slotState(), staged("bios"), ""),
@@ -211,7 +212,7 @@ func TestSlotSnapshots(t *testing.T) {
 		blob := saved(t, src)
 		m := build(t, rigOpts{hw: slotHardware(), state: slotState()})
 		mustRestore(t, m, blob)
-		keys := []machine.Key{}
+		keys := []statekey.Key{}
 		for p := range slotParts {
 			keys = append(keys, active(p), staged(p))
 		}
@@ -245,19 +246,6 @@ func TestSlotSnapshots(t *testing.T) {
 }
 
 func TestSlotRules(t *testing.T) {
-	t.Run("New refuses firmware no rule realises, a class rule reaching no classless part", func(t *testing.T) {
-		for name, edit := range map[string]func(*platform.Hardware){
-			"no rule": func(hw *platform.Hardware) { delete(hw.FirmwareRules, "cpld.fw") },
-			"only a class rule": func(hw *platform.Hardware) {
-				delete(hw.FirmwareRules, "cpld.fw")
-				hw.FirmwareRules["cpld/.fw"] = platform.FirmwareRule{RealisedBy: fw.DCCycle}
-			},
-		} {
-			hw := slotHardware()
-			edit(hw)
-			tryNew(t, name, machine.Config{SKU: "slots", Hardware: hw, State: slotState()}, false)
-		}
-	})
 	t.Run("a class rule realises the part of that class", func(t *testing.T) {
 		hw := slotHardware()
 		hw.Components["cpld1"] = platform.Component{Kind: "cpld", Class: "c2", Firmware: []string{"fw"}}

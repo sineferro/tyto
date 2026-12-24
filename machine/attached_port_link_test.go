@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -123,7 +124,7 @@ func TestPortLink(t *testing.T) {
 		wantUp(t, m, "restored to a snapshot with no word of links", true)
 		mustRestore(t, m, down)
 		wantUp(t, m, "restored to one with the link down", false)
-		if got := read(m.View(), portA); !maps.Equal(got, map[machine.Key]machine.Value{}) {
+		if got := read(m.View(), portA); !maps.Equal(got, map[statekey.Key]machine.Value{}) {
 			t.Errorf("the restore pulled the cable: %+v", got)
 		}
 	})
@@ -131,16 +132,16 @@ func TestPortLink(t *testing.T) {
 		m := build(t, rigOpts{})
 		applied(t, m, portLink(port, true))
 		blob := saved(t, m)
-		add := func(k machine.Key) []byte {
+		add := func(k statekey.Key) []byte {
 			return mutate(t, blob, func(v map[string]any) {
 				stateOf(v)[k.String()] = map[string]any{"text": "", "validity": "valid"}
 			})
 		}
-		tryRestore(t, add(machine.LinkDown("gpu1", port)), machine.ErrSnapshot)
-		tryRestore(t, withText(t, blob, machine.LinkDown("host", port), "x"), machine.ErrSnapshot)
+		tryRestore(t, add(statekey.LinkDown("gpu1", port)), machine.ErrSnapshot)
+		tryRestore(t, withText(t, blob, statekey.LinkDown("host", port), "x"), machine.ErrSnapshot)
 		defer machine.SetLinksDown(1)()
 		tryRestore(t, blob)
-		tryRestore(t, add(machine.LinkDown("host", "eth1")), machine.ErrSnapshot)
+		tryRestore(t, add(statekey.LinkDown("host", "eth1")), machine.ErrSnapshot)
 	})
 	t.Run("the computer's backend is told of the ports that are not up, each once and only as that changes", func(t *testing.T) {
 		m, _, b := backed(t, nil)

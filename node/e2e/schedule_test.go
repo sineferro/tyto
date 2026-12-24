@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -389,5 +389,5 @@ func TestScheduleACRestore(t *testing.T) {
 // acOff says whether the node's machine has lost AC, which takes the power of its controllers.
 func acOff(t *testing.T, n served) bool {
 	t.Helper()
-	return machineAt(t, n, machine.UnitPower).Text == machine.ACOff
+	return machineAt(t, n, statekey.UnitPower).Text == statekey.ACOff
 }

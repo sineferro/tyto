@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	surf "github.com/sineferro/tyto/view/life"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
 )
@@ -154,7 +154,7 @@ func hostPower(t *testing.T, r *replay) string {
 	t.Helper()
 	m := machines.Named(t, "levels")
 	computer := m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Wiring[string(answerer.BMC)].Power
-	v, _ := r.n.Machine().View().Value(machine.Region(computer, machine.PowerRegion))
+	v, _ := r.n.Machine().View().Value(statekey.Region(computer, statekey.PowerRegion))
 	return v.Text
 }
 

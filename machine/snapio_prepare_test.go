@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -33,9 +34,9 @@ func TestPrepareInstall(t *testing.T) {
 		if after := saved(t, m); !bytes.Equal(after, before) || m.View().Seq() != seq {
 			t.Error("Prepare changed the machine")
 		}
-		if !img.Holds(gpuStaged) || img.Holds(machine.Quantity("no.such")) {
+		if !img.Holds(gpuStaged) || img.Holds(statekey.Quantity("no.such")) {
 			t.Errorf("the image holds the staged image %v and a quantity no snapshot names %v, want true and false",
-				img.Holds(gpuStaged), img.Holds(machine.Quantity("no.such")))
+				img.Holds(gpuStaged), img.Holds(statekey.Quantity("no.such")))
 		}
 		without := mutate(t, blob, func(v map[string]any) { delete(stateOf(v), gpuStaged.String()) })
 		bare, err := m.Prepare(bytes.NewReader(without))
@@ -76,7 +77,7 @@ func TestPrepareInstall(t *testing.T) {
 	})
 	t.Run("an installed image has each signal's validity taken again", func(t *testing.T) {
 		m := build(t, rigOpts{hw: sigHardware(), state: sigOn()})
-		stale := mutate(t, saved(t, m), func(v map[string]any) { entry(v, pw("gpu1"))["text"] = machine.PowerOff })
+		stale := mutate(t, saved(t, m), func(v map[string]any) { entry(v, pw("gpu1"))["text"] = statekey.PowerOff })
 		img, err := m.Prepare(bytes.NewReader(stale))
 		if err != nil {
 			t.Fatal(err)
@@ -148,7 +149,7 @@ func TestOwnSavePrepares(t *testing.T) {
 		applied(t, m, shutdown, cmd(operator, machine.OS{Computer: "host", Response: machine.OSIgnores}))
 		prepares(t, m)
 		clk.Advance(shutdownFor)
-		wantValue(t, m, hostPower, machine.PowerOff, "at the time of the request in hand")
+		wantValue(t, m, hostPower, statekey.PowerOff, "at the time of the request in hand")
 	})
 	t.Run("a hold from a start that kept its last boot's progress", func(t *testing.T) {
 		state := standby()
@@ -163,7 +164,7 @@ func TestOwnSavePrepares(t *testing.T) {
 		applied(t, m, hostOn, shutdown)
 		prepares(t, m)
 		clk.Advance(shutdownFor)
-		wantValue(t, m, hostPower, machine.PowerOn, "after the time a request would take")
+		wantValue(t, m, hostPower, statekey.PowerOn, "after the time a request would take")
 	})
 	t.Run("a host reset that takes time ends a hold, and the POST after it holds anew", func(t *testing.T) {
 		took := map[machine.ResetClass]time.Duration{machine.HostReset: time.Second}
@@ -179,7 +180,7 @@ func TestOwnSavePrepares(t *testing.T) {
 		if again == first {
 			t.Fatalf("the POST after the reset has the ask %d of the one before", first)
 		}
-		wantValue(t, m, hostBoot, machine.BootNone, "in the hold after the reset")
+		wantValue(t, m, hostBoot, statekey.BootNone, "in the hold after the reset")
 		prepares(t, m)
 		applied(t, m, answer(again, machine.Boot{Target: "Pxe", Mode: "UEFI"}))
 		wantValue(t, m, hostBoot, cpuInit, "after the answer")

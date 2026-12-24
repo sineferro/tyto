@@ -51,8 +51,8 @@ sanitized or declares defects, for a refusal of that capture or of what it decla
 followed by a finer one. The platform cannot model a capture for a stated row, named as `row <n> of
 controllers/<controller>/<level>.yaml` by its index in the set's `stated`, and how it is refused, such as `matches no
 captured place`; for the stated rows of the bundle over a bound together, naming which: `the stated rows are more than
-the bound`, `are tried at more paths and pointers than the bound` or `bind more places than the bound`; for a word of the
-hardware the machine does not take; or, where nothing finer is known, for the step of the model that refused it, such
+the bound`, `are tried at more paths and pointers than the bound` or `bind more places than the bound`; for hardware
+that cannot run at this start, as an event in `keptClearedOn` that never reaches a part the capture gives a health; or, where nothing finer is known, for the step of the model that refused it, such
 as `the machine does not start at the state the capture shows`.
 
 A sanitized capture the checkout does not hold is no refusal: the check lists the set that names it on standard output,

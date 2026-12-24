@@ -11,9 +11,10 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -239,7 +240,7 @@ func (st *staged) check(p controller.Property) controller.Verdict {
 }
 
 // value is the setting at key as a body can show it: JSON, or "" for none.
-func value(snap machine.Instant, key machine.Key) string {
+func value(snap machine.Instant, key statekey.Key) string {
 	if v := text(snap, key); json.Valid([]byte(v)) {
 		return v
 	}
@@ -253,11 +254,11 @@ func (st *staged) shown(path string, snap machine.Instant) []controller.Property
 	switch path {
 	case st.live:
 		for _, a := range st.attrs {
-			if v := value(snap, machine.Setting(st.computer, a)); v != "" {
+			if v := value(snap, statekey.Setting(st.computer, a)); v != "" {
 				out = append(out, controller.Property{Pointer: st.pointer(a), Value: json.RawMessage(st.readBack(a, v))})
 			}
 		}
-		if id := text(snap, machine.Region(st.computer, machine.ApplyFailed)); id != "" {
+		if id := text(snap, statekey.Region(st.computer, statekey.ApplyFailed)); id != "" {
 			msg, _ := json.Marshal([]struct {
 				ID       string `json:"MessageId"`
 				Severity string `json:"MessageSeverity"`
@@ -271,9 +272,9 @@ func (st *staged) shown(path string, snap machine.Instant) []controller.Property
 	}
 	attrs := []byte("{")
 	for _, a := range st.attrs {
-		v := value(snap, machine.Staged(st.computer, a))
+		v := value(snap, statekey.Staged(st.computer, a))
 		if v == "" && st.full {
-			v = cmp.Or(value(snap, machine.Setting(st.computer, a)), string(st.captured[a]))
+			v = cmp.Or(value(snap, statekey.Setting(st.computer, a)), string(st.captured[a]))
 		}
 		if v != "" {
 			if len(attrs) > 1 {

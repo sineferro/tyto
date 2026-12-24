@@ -3,14 +3,16 @@
 package roostcheck
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
@@ -27,7 +29,8 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // a set it serves. The roost is opened once, and its sanitized captures are read one at a time, all of them within one
 // budget of bytes. A start whose sanitized capture the checkout does not hold is not refused: its set's file is listed in
 // the report, and the rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
-func CheckRoost(dir string) (report []string, err error) {
+// Between two starts it ends with the error of ctx, where that has ended.
+func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 	var absent, remarks []string
 	r, err := roostdir.Open(dir)
 	if err != nil {
@@ -40,6 +43,9 @@ func CheckRoost(dir string) (report []string, err error) {
 		return nil, err
 	}
 	for _, s := range append(ch.Starts(), ch.Entries()...) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		req := admission.For(s)
 		req.Room = &room
 		res, err := admission.Resolve(r, req)
@@ -66,8 +72,8 @@ func CheckRoost(dir string) (report []string, err error) {
 	}
 	acts := operator.Acts()
 	if err := ch.EachAct(func(a scenariofile.StepAct) error {
-		if !takenAct(acts, a) {
-			ref := admission.Refuse(admission.KindScenario, nil)
+		if err := takenAct(acts, a); err != nil {
+			ref := admission.Refuse(admission.KindScenario, err)
 			ref.Where = fmt.Sprintf("%s step %d", a.File, a.Step)
 			if a.Scheduled {
 				ref.Where = fmt.Sprintf("%s schedule %d", a.File, a.Step)
@@ -84,18 +90,47 @@ func CheckRoost(dir string) (report []string, err error) {
 	return append(append(report, ch.Notices()...), remarks...), nil
 }
 
-// takenAct says whether the operator API has the act of the step, takes its body (or, where a value is only known at a
-// run, the names of its members) and documents the status the step expects of it. A body past its bound is taken by none.
-func takenAct(acts []operator.Act, a scenariofile.StepAct) bool {
-	i := slices.IndexFunc(acts, func(x operator.Act) bool { return x.Name == a.Act })
-	if i < 0 || a.Past {
-		return false
+// Why the operator API does not take a step or an entry of a schedule. A body past its bound is one no release takes.
+var (
+	errNoAct    = errors.New("it has no such act; a later release may")
+	errBody     = errors.New("the act refuses the body; a later release may take it")
+	errStatus   = errors.New("the act never answers the status expected; a later release may")
+	errSchedule = errors.New("the schedule refuses the act, the wait or the body; a later release may take it")
+	errPast     = errors.New("the body is past the bound of one")
+)
+
+// takenAct is nil where the operator API has the act of the step, takes its body (or, where a value is only known at a
+// run, the names of its members) and documents the status the step expects of it.
+func takenAct(acts []operator.Act, a scenariofile.StepAct) error {
+	find := func(name string) int {
+		return slices.IndexFunc(acts, func(x operator.Act) bool { return x.Name == name })
+	}
+	refused := errBody
+	if a.Scheduled {
+		refused = errSchedule
+		var entry struct{ Act string }
+		if json.Unmarshal(a.Body, &entry) == nil && find(entry.Act) < 0 {
+			return errNoAct
+		}
+	}
+	i := find(a.Act)
+	switch {
+	case i < 0:
+		return errNoAct
+	case a.Past:
+		return errPast
 	}
 	check := func() error { return operator.CheckNames(a.Act, a.Names) }
 	if a.Settled {
 		check = func() error { return operator.Check(a.Act, a.Body) }
 	}
-	return check() == nil && (a.Status == 0 || slices.Contains(acts[i].Statuses, a.Status))
+	switch {
+	case check() != nil:
+		return refused
+	case a.Status != 0 && !slices.Contains(acts[i].Statuses, a.Status):
+		return errStatus
+	}
+	return nil
 }
 
 // ErrInternal is a node's start that failed for no refusal of the machine: the tool's own failure, which ends the
@@ -115,5 +150,5 @@ func refusedStartOf(s roostdir.Launch, err error) error {
 	case s.Sanitized != "":
 		where = "platforms/" + s.Tree + "/bundles/" + s.Bundle + ".yaml with the capture " + s.Sanitized
 	}
-	return &refusedStart{ref: ref, text: describe(ref, where)}
+	return &refusedStart{ref: ref, text: ref.Describe(where, modelled)}
 }

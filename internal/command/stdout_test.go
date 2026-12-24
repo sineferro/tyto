@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/authortest"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/author/authortest"
 )
 
 // fullDisk is a standard output that takes no byte.
@@ -47,8 +47,9 @@ func TestCutOutput(t *testing.T) {
 		t.Run(c.name+" printing "+c.printed, func(t *testing.T) {
 			var errs bytes.Buffer
 			code := Main(c.args, fullDisk{}, &errs)
-			if code != int(exit.Internal) || !strings.HasSuffix(errs.String(), "tyto "+c.name+": internal error\n") {
-				t.Errorf("with standard output full: exit %d, stderr %q; want %d and an internal error", code, errs.String(),
+			want := "tyto " + c.name + ": internal error: no space left on device\n"
+			if code != int(exit.Internal) || !strings.HasSuffix(errs.String(), want) {
+				t.Errorf("with standard output full: exit %d, stderr %q; want %d and the system's reason", code, errs.String(),
 					exit.Internal)
 			}
 		})
@@ -58,8 +59,8 @@ func TestCutOutput(t *testing.T) {
 func TestCutVersion(t *testing.T) {
 	var errs bytes.Buffer
 	if code := Main([]string{"--version"}, fullDisk{}, &errs); code != int(exit.Internal) ||
-		errs.String() != "tyto: internal error\n" {
-		t.Errorf("--version with standard output full: exit %d, stderr %q; want %d and an internal error alone", code,
+		errs.String() != "tyto: internal error: no space left on device\n" {
+		t.Errorf("--version with standard output full: exit %d, stderr %q; want %d and the system's reason alone", code,
 			errs.String(), exit.Internal)
 	}
 }

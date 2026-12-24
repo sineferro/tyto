@@ -16,6 +16,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -47,7 +48,7 @@ func (f OEMField) Text(text string) string {
 	if f.Form.Words != nil {
 		return text
 	}
-	return Rendered(f.Key, text)
+	return statekey.Rendered(f.Key, text)
 }
 
 // OEMError is an OEM command that the controller cannot have: its place among them, and the key of it that is at fault.

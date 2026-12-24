@@ -8,21 +8,11 @@ import (
 	"strconv"
 )
 
-// The closed words of the snapshot and of a statechart's regions, for the golden.
+// The closed words of the snapshot and of a key, for the golden.
 var (
 	SnapshotMembers = tops
 	SnapshotFormat  = strconv.Itoa(snapshotFormat)
-	ChartRegions    = chartRegions
-	Events          = eventWords
-	Requests        = requestWords
-	ResetClasses    = resetClassWords
-	Regions         = regionWords
-	Items           = itemWords
-	Faults          = faultWords
-	Classes         = classWords
 )
-
-const Propagate = propagateWord
 
 // SetLimits sets the snapshot limits until the function it returns restores them.
 func SetLimits(bytes, entries, text int) func() {

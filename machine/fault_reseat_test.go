@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -14,7 +15,7 @@ func TestReseat(t *testing.T) {
 	t.Run("a reseat puts back a part that was off the bus and realises what its loss of power realises", func(t *testing.T) {
 		m := build(t, rigOpts{})
 		mustDo(t, m, gpu1Gone, machine.Applied)
-		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: machine.Pending,
+		mustDo(t, m, cmd(operator, machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: statekey.Pending,
 			Version: "2.0"}), machine.Applied)
 		seq := m.View().Seq()
 		mustDo(t, m, reseat, machine.Applied)

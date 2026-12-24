@@ -6,8 +6,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 )
 

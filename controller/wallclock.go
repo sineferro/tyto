@@ -13,9 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -48,7 +49,7 @@ type reading struct {
 
 // Dating is a date that a machine key holds, by the reference, and what the controller's clock was as it was stamped.
 type Dating struct {
-	Key       machine.Key
+	Key       statekey.Key
 	At, Shown time.Time
 }
 
@@ -111,14 +112,14 @@ func (r reading) tell(at time.Time) time.Time {
 
 // date is a date that a machine key holds: an instant on the reference, and the offset of the machine clock then.
 type date struct {
-	key     machine.Key
+	key     statekey.Key
 	at      time.Time
 	machine time.Duration
 }
 
 // dateOf is the date that text, the machine's at key, is, and false for none.
-func (c *wallClock) dateOf(key machine.Key, text string) (date, bool) {
-	if key.Class() != machine.RegionKey || key.Name() != machine.BootProgressSince {
+func (c *wallClock) dateOf(key statekey.Key, text string) (date, bool) {
+	if key.Class() != statekey.RegionKey || key.Name() != statekey.BootProgressSince {
 		return date{}, false
 	}
 	at, ahead, ok := machine.StampOf(text, c.computer())
@@ -126,7 +127,7 @@ func (c *wallClock) dateOf(key machine.Key, text string) (date, bool) {
 }
 
 // dates are the dates that view holds at keys.
-func (c *wallClock) dates(view machine.Instant, keys []machine.Key) []date {
+func (c *wallClock) dates(view machine.Instant, keys []statekey.Key) []date {
 	var out []date
 	for _, k := range keys {
 		v, _ := view.Value(k)
@@ -159,7 +160,7 @@ func (r reading) datings(ds []date, next reading) []Dating {
 
 // turn has the clock be ahead of the machine clock by so much from now on, or the reference where ref is set. Each date that
 // view, the machine now, holds at keys stays as it is told now.
-func (c *wallClock) turn(ahead time.Duration, ref bool, view machine.Instant, keys []machine.Key) {
+func (c *wallClock) turn(ahead time.Duration, ref bool, view machine.Instant, keys []statekey.Key) {
 	next := reading{ahead: ahead, ref: ref, machine: c.offset(view), set: view.Now(), seq: view.Seq()}
 	next.dated = c.held().datings(c.dates(view, keys), next)
 	c.now.Store(&next)
@@ -168,7 +169,7 @@ func (c *wallClock) turn(ahead time.Duration, ref bool, view machine.Instant, ke
 // kept is how far ahead the clock is of the machine clock, with each date that view holds at keys, none for a clock that
 // tells them all as the machine clock has them. One that NTP has is kept as it would go on were NTP off, since what takes it
 // may have none.
-func (c *wallClock) kept(view machine.Instant, keys []machine.Key) (time.Duration, []Dating) {
+func (c *wallClock) kept(view machine.Instant, keys []statekey.Key) (time.Duration, []Dating) {
 	r := c.held()
 	ds := c.dates(view, keys)
 	if r.ref {
@@ -257,11 +258,11 @@ func (s *Sim) ntpClock(store []StoredValue, snap machine.Instant) {
 }
 
 // datedKeys are the keys of the machine that hold a date which the controller shows.
-func (s *Sim) datedKeys() []machine.Key {
-	var out []machine.Key
+func (s *Sim) datedKeys() []statekey.Key {
+	var out []statekey.Key
 	if s.writeRules != nil {
 		for _, computer := range slices.Compact(slices.Sorted(maps.Values(s.writeRules.Systems))) {
-			out = append(out, machine.Region(computer, machine.BootProgressSince))
+			out = append(out, statekey.Region(computer, statekey.BootProgressSince))
 		}
 	}
 	return out
@@ -292,7 +293,7 @@ func (s *Sim) owner(path string) *Sim {
 
 // shownText is v, the text at key as of view, as the resource at path shows it: a date by the reference as the clock of the
 // controller that the resource is of had it, in the form of the captured date lit, in UTC to the second where lit is none.
-func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, view View) string {
+func (s *Sim) shownText(path string, key statekey.Key, lit []byte, v string, view View) string {
 	o := s.owner(path)
 	d, ok := o.clock.dateOf(key, v)
 	if !ok {
@@ -307,7 +308,7 @@ func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, view
 
 // ownText is v, the text at key as of view, as what the controller tells of itself has it, which no capture gives a form: a
 // date by its clock, and v as it is where that is the date the machine holds.
-func (s *Sim) ownText(key machine.Key, v string, view View) string {
+func (s *Sim) ownText(key statekey.Key, v string, view View) string {
 	d, ok := s.clock.dateOf(key, v)
 	if !ok {
 		return v

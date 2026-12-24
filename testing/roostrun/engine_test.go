@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -92,7 +92,7 @@ func TestEngineOperate(t *testing.T) {
 	e := servedOn(t, worldAt(t, copied(t)), "levels", "b1")
 	ctx := t.Context()
 	t.Run("an act is made through the operator API, and the status it answers is given", func(t *testing.T) {
-		if code, _, err := e.Operate(ctx, scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil || code != 200 {
+		if code, _, err := e.Operate(ctx, scenariofile.ActClockAdvance, []byte(`{"by":"90s"}`)); err != nil || code != 200 {
 			t.Fatalf("Operate = %d, %v", code, err)
 		}
 		if got := now(t, e); !got.Equal(epoch.Add(90 * time.Second)) {
@@ -296,7 +296,7 @@ func TestEngineLevel(t *testing.T) {
 	w := worldAt(t, dir)
 	t.Run("the node is moved to the other bundle, at the same clock and the same address", func(t *testing.T) {
 		e := servedOn(t, w, "levels", "b1")
-		if _, _, err := e.Operate(t.Context(), scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil {
+		if _, _, err := e.Operate(t.Context(), scenariofile.ActClockAdvance, []byte(`{"by":"90s"}`)); err != nil {
 			t.Fatal(err)
 		}
 		was, addr := e.cur, e.cur.n.RedfishAddr().String()

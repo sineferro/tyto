@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
@@ -30,9 +31,9 @@ func (h *history) View() machine.Instant { return seqAt(h.at) }
 
 type seqAt uint64
 
-func (s seqAt) Now() time.Time                          { return time.Time{} }
-func (s seqAt) Seq() uint64                             { return uint64(s) }
-func (s seqAt) Value(machine.Key) (machine.Value, bool) { return machine.Value{}, false }
+func (s seqAt) Now() time.Time                           { return time.Time{} }
+func (s seqAt) Seq() uint64                              { return uint64(s) }
+func (s seqAt) Value(statekey.Key) (machine.Value, bool) { return machine.Value{}, false }
 
 // A log takes each machine event once, from those after the last it took; where the machine has dropped some of those,
 // it takes none of what is left and goes on from the machine's present.

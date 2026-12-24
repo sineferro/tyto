@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/literal"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/controller/literal"
-	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
@@ -59,16 +60,16 @@ func samplingOf(res *admission.Resolved, clk clock.Clock) (*sampling, error) {
 		return nil, err
 	}
 	s := &sampling{signals: stilled(signals, g, start), apart: map[string]map[string]bool{}}
-	floored := map[machine.Key]bool{}
+	floored := map[statekey.Key]bool{}
 	for _, r := range mo.Binding.Rows {
 		k, _ := r.Source.Key()
-		if r.Apart || r.Surface == profile.Report && k.Class() == machine.QuantityKey && !shows(r.Held, textOf(start, k)) {
+		if r.Apart || r.Surface == profile.Report && k.Class() == statekey.QuantityKey && !shows(r.Held, textOf(start, k)) {
 			if s.apart[r.Path] == nil {
 				s.apart[r.Path] = map[string]bool{}
 			}
 			s.apart[r.Path][r.Pointer] = true
 		}
-		if r.Transform == generate.Floor {
+		if r.Transform == quantity.Floor {
 			floored[k] = true
 		}
 	}
@@ -106,7 +107,7 @@ func (s *sampling) live(l Live) Live {
 func stilled(signals map[string]platform.Signal, g *signal.Graph, start machine.Instant) map[string]platform.Signal {
 	out, order := maps.Clone(signals), g.Order()
 	for _, i := range g.Moving() {
-		from := defined(textOf(start, machine.Quantity(order[i])))
+		from := defined(textOf(start, statekey.Quantity(order[i])))
 		if _, counter := g.Zero(order[i]); counter {
 			from = "counter(0)"
 		}
@@ -121,7 +122,7 @@ func stilled(signals map[string]platform.Signal, g *signal.Graph, start machine.
 // outside are the ids, sorted, of those of signals, compiled as g, that draw, or read one that draws, from a range that
 // cannot give what start holds, as the decimals of that show it; floored are the quantities a place shows floored. A
 // count, and a signal that reads one, has no range: one capture does not show how far it had counted.
-func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.Instant, floored map[machine.Key]bool) (
+func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.Instant, floored map[statekey.Key]bool) (
 	[]string, error) {
 	order := g.Order()
 	var ends [2]map[string]string
@@ -135,8 +136,8 @@ func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.
 			return nil, err
 		}
 		t := signal.Sampling{On: func(region string) bool {
-			on := textOf(start, machine.Key(region))
-			return on == machine.PowerOn || on == machine.Main
+			on := textOf(start, statekey.Key(region))
+			return on == statekey.PowerOn || on == statekey.Main
 		}}
 		for _, id := range end.Order() {
 			_, counter := g.Zero(id)
@@ -149,7 +150,7 @@ func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.
 	}
 	var out []string
 	for _, i := range g.Moving() {
-		k := machine.Quantity(order[i])
+		k := statekey.Quantity(order[i])
 		if !reaches(ends[0][order[i]], ends[1][order[i]], textOf(start, k), floored[k]) {
 			out = append(out, order[i])
 		}
@@ -216,7 +217,7 @@ func defined(text string) string {
 }
 
 // textOf is what at holds valid at k, "" for nothing.
-func textOf(at machine.Instant, k machine.Key) string {
+func textOf(at machine.Instant, k statekey.Key) string {
 	if v, ok := at.Value(k); ok && v.Validity == machine.Valid {
 		return v.Text
 	}

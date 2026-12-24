@@ -528,7 +528,8 @@ func TestDesyncPassesThrough(t *testing.T) {
 		t.Errorf("belief %q, %v; want the truth", v.Text, ok)
 	}
 	serial := machine.Serial("bios")
-	w.core.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Replace{Component: "bios", Serial: "SN-2"}})
+	w.core.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
+		Act: machine.Replace{Component: "bios", Serial: "SN-2"}})
 	if got := w.b.LastChange(serial); got == 0 || got != w.core.LastChange(serial) {
 		t.Errorf("the serial last changed at %d, want the machine's %d", got, w.core.LastChange(serial))
 	}

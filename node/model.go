@@ -8,10 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/ingest/generate"
@@ -60,7 +61,7 @@ func (mo *model) making() *blueprint.Model {
 func (mo *model) dark(id answerer.ID) bool {
 	view := mo.m.View()
 	return slices.ContainsFunc(fw.Own(&mo.pl.Hardware, string(id)), func(part string) bool {
-		_, dark := view.Value(machine.Faulted(part, machine.FaultDark))
+		_, dark := view.Value(statekey.Faulted(part, statekey.FaultDark))
 		return dark
 	})
 }

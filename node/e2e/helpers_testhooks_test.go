@@ -16,6 +16,7 @@ import (
 	surf "github.com/sineferro/tyto/view/life"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
@@ -102,7 +103,7 @@ func watched(t *testing.T, at string, units ...string) (watch, nodetest.Stops, f
 func written(t *testing.T, n *node.Node, version string) {
 	t.Helper()
 	res := n.Machine().Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-		Act: machine.WriteSlot{Component: "bmc", Firmware: "image", Slot: machine.Active, Version: version}})
+		Act: machine.WriteSlot{Component: "bmc", Firmware: "image", Slot: statekey.Active, Version: version}})
 	if res.Outcome != machine.Applied {
 		t.Fatalf("the write of %s was %+v, want applied", version, res)
 	}

@@ -25,20 +25,8 @@ type Slot struct{ Component, Firmware string }
 // Class is the reset class that realises a pending image of a component's firmware: the rule for the
 // component's kind and class, else for its kind; "" when the hardware has neither.
 func Class(hw *platform.Hardware, component, firmware string) string {
-	return Rule(hw, component, firmware).RealisedBy
-}
-
-// Rule is the rule of a component's firmware: the one for the component's kind and class, else for its kind; the zero
-// rule when the hardware has neither.
-func Rule(hw *platform.Hardware, component, firmware string) platform.FirmwareRule {
-	c, ok := hw.Components[component]
-	if !ok {
-		return platform.FirmwareRule{}
-	}
-	if r, ok := hw.FirmwareRules[c.Kind+"/"+c.Class+"."+firmware]; ok && c.Class != "" {
-		return r
-	}
-	return hw.FirmwareRules[c.Kind+"."+firmware]
+	r, _ := hw.FirmwareRule(component, firmware)
+	return r.RealisedBy
 }
 
 // Own is the parts a controller flashes that hold its own image: those with firmware that only its own reset realises.

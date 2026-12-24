@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/machine"
@@ -216,7 +217,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		}
 		return fw
 	}
-	slot := machine.Slot("bios", "fw", machine.Active)
+	slot := statekey.Slot("bios", "fw", statekey.Active)
 	is := func(want machine.Value) func(machine.Instant) bool {
 		return func(v machine.Instant) bool { got, _ := v.Value(slot); return got == want }
 	}
@@ -243,7 +244,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		t.Helper()
 		f.reset(t, "On")
 		f.shows(t, "what the host read at its power on", is(want))
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 	}
 	t.Run("T-EMUC-100", func(t *testing.T) {
 		t.Run("T-EMUC-101", func(t *testing.T) {

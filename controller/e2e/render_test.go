@@ -17,9 +17,10 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -33,7 +34,7 @@ type scene struct {
 func valid(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
 
 // staged is a scene over bodies, each served under a captured tag, with binding's places at each path.
-func staged(t *testing.T, bodies map[string]string, at map[string][]controller.BoundProperty, vals map[machine.Key]machine.Value,
+func staged(t *testing.T, bodies map[string]string, at map[string][]controller.BoundProperty, vals map[statekey.Key]machine.Value,
 	opts ...controller.Option) scene {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
@@ -129,7 +130,7 @@ func TestRenderValues(t *testing.T) {
 			Null: true}, "", `"R":null`},
 	}
 	for _, c := range cases {
-		vals := map[machine.Key]machine.Value{"k": valid(c.value), "u": {Text: "8", Validity: machine.Unpowered}}
+		vals := map[statekey.Key]machine.Value{"k": valid(c.value), "u": {Text: "8", Validity: machine.Unpowered}}
 		got := staged(t, map[string]string{one: body}, map[string][]controller.BoundProperty{one: {c.bound}}, vals).body(t, one)
 		member := c.want[:strings.IndexByte(c.want, ':')+1]
 		i := strings.Index(body, member)
@@ -158,8 +159,8 @@ func TestRenderValues(t *testing.T) {
 			{"a part's absence over a number", controller.BoundProperty{Pointer: "/Q", Part: "gpu1", Kind: controller.Text}, ""},
 			{"a place whose resource names another", controller.BoundProperty{Pointer: "/Q", Key: "other"}, ""},
 		} {
-			vals := map[machine.Key]machine.Value{"k": valid(c.value), "u": {Text: "8", Validity: machine.Unpowered},
-				machine.Faulted("gpu1", machine.FaultAbsent): valid(""), "other": valid("9")}
+			vals := map[statekey.Key]machine.Value{"k": valid(c.value), "u": {Text: "8", Validity: machine.Unpowered},
+				statekey.Faulted("gpu1", statekey.FaultAbsent): valid(""), "other": valid("9")}
 			at := map[string][]controller.BoundProperty{one: {c.bound}}
 			if c.bound.Key == "other" {
 				// The resource's own @odata.id names no path of the binding's but its own.
@@ -191,16 +192,16 @@ const (
 
 // A collection lists a member while what it names is present; an absent one is left out and the count follows.
 func TestRenderMembers(t *testing.T) {
-	absent := func(part string) map[machine.Key]machine.Value {
-		return map[machine.Key]machine.Value{machine.Faulted(part, machine.FaultAbsent): valid(""), "s": valid("Absent")}
+	absent := func(part string) map[statekey.Key]machine.Value {
+		return map[statekey.Key]machine.Value{statekey.Faulted(part, statekey.FaultAbsent): valid(""), "s": valid("Absent")}
 	}
-	member := func(i int, part string, key machine.Key) controller.BoundProperty {
+	member := func(i int, part string, key statekey.Key) controller.BoundProperty {
 		return controller.BoundProperty{Pointer: "/Members/" + string(rune('0'+i)), Key: key, Part: part, Kind: controller.Member}
 	}
 	for _, c := range []struct {
 		name  string
 		bound controller.BoundProperty
-		vals  map[machine.Key]machine.Value
+		vals  map[statekey.Key]machine.Value
 		want  string
 	}{
 		{"the middle one absent", member(1, "gpu2", ""), absent("gpu2"),
@@ -220,7 +221,7 @@ func TestRenderMembers(t *testing.T) {
 	t.Run("a member present is listed, its own state Absent or not", func(t *testing.T) {
 		for _, b := range []controller.BoundProperty{member(1, "gpu2", ""), member(1, "", "s")} {
 			got := staged(t, map[string]string{gpus: gpusBody}, map[string][]controller.BoundProperty{gpus: {b}},
-				map[machine.Key]machine.Value{machine.Faulted("gpu1", machine.FaultAbsent): valid(""), "s": valid("Absent")})
+				map[statekey.Key]machine.Value{statekey.Faulted("gpu1", statekey.FaultAbsent): valid(""), "s": valid("Absent")})
 			if a := get(got.sim, gpus); string(a.Body) != gpusBody || tagOf(a.Header) != capturedTag {
 				t.Errorf("%+v: %s, want the capture", b, a.Body)
 			}
@@ -243,16 +244,16 @@ func TestRenderMembers(t *testing.T) {
 // A part a flash left dark is gone as an absent one is; one it left on its other image is still there, and shows it.
 func TestRenderOutcomes(t *testing.T) {
 	const gpu = `{"Id":"GPU_3","Status":{"State":"Enabled","Health":"OK"}}`
-	dark := map[machine.Key]machine.Value{machine.Faulted("gpu3", machine.FaultDark): valid("")}
-	marked := map[machine.Key]machine.Value{machine.Faulted("gpu3", machine.FaultFallback): valid("fallback")}
+	dark := map[statekey.Key]machine.Value{statekey.Faulted("gpu3", statekey.FaultDark): valid("")}
+	marked := map[statekey.Key]machine.Value{statekey.Faulted("gpu3", statekey.FaultFallback): valid("fallback")}
 	state := controller.BoundProperty{Pointer: "/Status/State", Part: "gpu3", Kind: controller.Text}
 	member := controller.BoundProperty{Pointer: "/Members/2", Part: "gpu3", Kind: controller.Member}
-	health := controller.BoundProperty{Pointer: "/Status/Health", Key: machine.Faulted("gpu3", machine.FaultFallback),
+	health := controller.BoundProperty{Pointer: "/Status/Health", Key: statekey.Faulted("gpu3", statekey.FaultFallback),
 		Kind: controller.Text}
 	t.Run("a part marked as on its other image shows the mark", func(t *testing.T) {
 		for _, c := range []struct {
 			name string
-			vals map[machine.Key]machine.Value
+			vals map[statekey.Key]machine.Value
 			want string
 		}{
 			{"a part on its other image shows what its row says", marked,
@@ -307,7 +308,7 @@ func TestRenderEntries(t *testing.T) {
 	}
 	src := held{answers: map[string]controller.Resource{report: {Status: 200, Body: []byte(reportBody)}}, head: own}
 	clk := clock.NewDriven(epoch)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{"q:a": valid("1"), "q:b": valid("2")})
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{"q:a": valid("1"), "q:b": valid("2")})
 	bind := func(r func(string) (machine.Value, time.Time, bool)) *controller.Sim {
 		s, err := controller.New(src, wrapped, m, clk, controller.WithBinding(controller.Binding{Report: r,
 			At: func(path string) []controller.BoundProperty {
@@ -410,11 +411,11 @@ func TestRenderQueried(t *testing.T) {
 		path, q, _ := strings.Cut(raw, "?")
 		return c.sim.Do(context.Background(), &controller.Request{Method: "GET", Path: path, RawQuery: q, Header: header})
 	}
-	held := staged(t, bodies, at, map[machine.Key]machine.Value{"q:1": valid("31"), "q:2": valid("40")}, reads(r))
+	held := staged(t, bodies, at, map[statekey.Key]machine.Value{"q:1": valid("31"), "q:2": valid("40")}, reads(r))
 	if a := query(held, sensors+"?$expand=."); string(a.Body) != expanded {
 		t.Errorf("as captured: %s", a.Body)
 	}
-	moved := staged(t, bodies, at, map[machine.Key]machine.Value{"q:1": valid("35"), "q:2": valid("40")}, reads(r))
+	moved := staged(t, bodies, at, map[statekey.Key]machine.Value{"q:1": valid("35"), "q:2": valid("40")}, reads(r))
 	want := strings.ReplaceAll(strings.Replace(expanded, `"/s/1#/x","Reading":31`, `"/s/1#/x","Reading":3x`, 1),
 		`"Reading":31`, `"Reading":35`)
 	want = strings.Replace(want, "3x", "31", 1)
@@ -426,7 +427,7 @@ func TestRenderQueried(t *testing.T) {
 		body := `{"Members":[{"@odata.id":"/o","Inner":{"@odata.id":"/i","Reading":1}}]}`
 		c := staged(t, map[string]string{nested: body}, map[string][]controller.BoundProperty{
 			"/o": {{Pointer: "/Inner/Reading", Key: "q:outer"}}, "/i": {{Pointer: "/Reading", Key: "q:inner"}}},
-			map[machine.Key]machine.Value{"q:outer": valid("2"), "q:inner": valid("3")})
+			map[statekey.Key]machine.Value{"q:outer": valid("2"), "q:inner": valid("3")})
 		if got := c.body(t, nested); got != strings.Replace(body, `"Reading":1`, `"Reading":2`, 1) {
 			t.Errorf("%s, want the outer object's place written", got)
 		}
@@ -546,7 +547,7 @@ func TestRenderEntryPinned(t *testing.T) {
 		"/MetricValues/0/Oem/x"} {
 		src := held{answers: map[string]controller.Resource{report: {Status: 200, Body: []byte(reportBody)}}, head: own}
 		clk := clock.NewDriven(epoch)
-		m := machinetest.New(clk, map[machine.Key]machine.Value{"q:a": valid("1")})
+		m := machinetest.New(clk, map[statekey.Key]machine.Value{"q:a": valid("1")})
 		s, err := controller.New(src, wrapped, m, clk, controller.WithPins(pinnedAt{report, reportBody, []string{pin}}, false),
 			controller.WithBinding(controller.Binding{Report: read,
 				At: func(path string) []controller.BoundProperty {
@@ -582,7 +583,7 @@ func TestRenderWork(t *testing.T) {
 	}
 	var asked atomic.Int64
 	clk := clock.NewDriven(epoch)
-	m := machinetest.New(clk, map[machine.Key]machine.Value{"q": valid("1")})
+	m := machinetest.New(clk, map[statekey.Key]machine.Value{"q": valid("1")})
 	s, err := controller.New(held{answers: map[string]controller.Resource{one: {Status: 200, Body: []byte(body)}},
 		head: own}, wrapped, m, clk, controller.WithBinding(controller.Binding{At: func(path string) []controller.BoundProperty {
 		asked.Add(1)
@@ -615,10 +616,10 @@ func TestRenderNestedMembers(t *testing.T) {
 		coll:  {{Pointer: "/Members/0", Part: "a", Kind: controller.Member}},
 		"/c2": {{Pointer: "/Members/0", Part: "b", Kind: controller.Member}},
 	}
-	gone := func(parts ...string) map[machine.Key]machine.Value {
-		out := map[machine.Key]machine.Value{}
+	gone := func(parts ...string) map[statekey.Key]machine.Value {
+		out := map[statekey.Key]machine.Value{}
 		for _, p := range parts {
-			out[machine.Faulted(p, machine.FaultAbsent)] = valid("")
+			out[statekey.Faulted(p, statekey.FaultAbsent)] = valid("")
 		}
 		return out
 	}
@@ -631,7 +632,7 @@ func TestRenderNestedMembers(t *testing.T) {
 	t.Run("a part whose absence is cleared is listed again", func(t *testing.T) {
 		c := staged(t, map[string]string{coll: body}, at, gone("a"))
 		c.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}},
-			machine.Change{Key: machine.Faulted("a", machine.FaultAbsent), Gone: true})
+			machine.Change{Key: statekey.Faulted("a", statekey.FaultAbsent), Gone: true})
 		if got := c.body(t, coll); got != body {
 			t.Errorf("%s, want every member listed", got)
 		}

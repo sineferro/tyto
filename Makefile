@@ -18,12 +18,11 @@ TIMES       := internal/dev/shard/times.txt
 SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIMES)
 # The packages race leaves out though their test binaries start goroutines, because the concurrency they exercise does not
 # matter. Packages whose test binaries start none are left out unlisted, but every e2e package is listed here or in
-# RACEALSO, or race does not start. ingest/importer, ingest/recorded and ingest/generate start none of their own, and
-# their tests run one at a time (generate's one goroutine only stands in for a failing test). author starts none and shares
-# nothing; internal/command races the interrupt that ends a scaffold. scenario starts none either;
-# testing/roostrun races whole scenarios run at once. author/e2e: its nodes only answer a test beside them, and node,
-# node/e2e, serve and compare race them.
-RACESKIP     = ./ingest/importer ./ingest/recorded ./ingest/generate ./author ./scenario ./author/e2e
+# RACEALSO, or race does not start. ingest/recorded and ingest/generate start none of their own, and
+# their tests run one at a time (generate's one goroutine only stands in for a failing test). scenario starts none either;
+# testing/roostrun races whole scenarios run at once. internal/command/e2e: its nodes only answer a test beside
+# them, and node, node/e2e, serve and compare race them.
+RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
 # module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/nodeclock:
 # its clock is safe to read while driven. internal/fetch: a stall seen by the clock while a body is read. internal/qemu: a

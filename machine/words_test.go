@@ -5,28 +5,28 @@ package machine_test
 import (
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 )
 
 // words says whether v is one of the words the machine holds at k, or any word where it holds no closed list.
-func words(k machine.Key, v string) bool {
+func words(k statekey.Key, v string) bool {
 	switch {
-	case k == machine.UnitPower:
-		return slices.Contains(machine.UnitStates, v)
-	case k.Class() != machine.RegionKey:
+	case k == statekey.UnitPower:
+		return slices.Contains(statekey.UnitStates, v)
+	case k.Class() != statekey.RegionKey:
 		return true
-	case k.Name() == machine.PowerRegion:
-		return slices.Contains(machine.PowerStates, v)
-	case k.Name() == machine.BootEnabled:
-		return slices.Contains(machine.Enablements, v)
-	case k.Name() == machine.BootProgress:
+	case k.Name() == statekey.PowerRegion:
+		return slices.Contains(statekey.PowerStates, v)
+	case k.Name() == statekey.BootEnabled:
+		return slices.Contains(statekey.Enablements, v)
+	case k.Name() == statekey.BootProgress:
 		return v != "None"
 	}
 	return true
@@ -50,7 +50,7 @@ func TestMachineWords(t *testing.T) {
 				if !words(e.Key, e.Value.Text) {
 					t.Errorf("batch %+v: %s = %q, not a word the machine has", b.Cause, e.Key, e.Value.Text)
 				}
-				if e.Key.Class() == machine.RegionKey && e.Key.Owner() == "host" {
+				if e.Key.Class() == statekey.RegionKey && e.Key.Owner() == "host" {
 					seen[e.Key.Name()+"="+e.Value.Text] = true
 				}
 			}
@@ -63,22 +63,22 @@ func TestMachineWords(t *testing.T) {
 		}
 	})
 	t.Run("a Redfish form of a machine word is no state of a machine", func(t *testing.T) {
-		for name, edit := range map[string]func(map[machine.Key]machine.Value){
-			"a computer's power On":         func(s map[machine.Key]machine.Value) { s[hostPower] = valid("On") },
-			"a component's power Off":       func(s map[machine.Key]machine.Value) { s[pw("psu1")] = valid("Off") },
-			"a computer's power PoweringOn": func(s map[machine.Key]machine.Value) { s[hostPower] = valid("PoweringOn") },
-			"an enablement Once":            func(s map[machine.Key]machine.Value) { s[bootEnabled] = valid("Once") },
-			"an enablement of no word":      func(s map[machine.Key]machine.Value) { s[bootEnabled] = valid("sometimes") },
-			"a key that parses to nothing":  func(s map[machine.Key]machine.Value) { s["bogus"] = valid("1") },
-			"a key of a bad owner":          func(s map[machine.Key]machine.Value) { s["Host.Power"] = valid("on") },
+		for name, edit := range map[string]func(map[statekey.Key]machine.Value){
+			"a computer's power On":         func(s map[statekey.Key]machine.Value) { s[hostPower] = valid("On") },
+			"a component's power Off":       func(s map[statekey.Key]machine.Value) { s[pw("psu1")] = valid("Off") },
+			"a computer's power PoweringOn": func(s map[statekey.Key]machine.Value) { s[hostPower] = valid("PoweringOn") },
+			"an enablement Once":            func(s map[statekey.Key]machine.Value) { s[bootEnabled] = valid("Once") },
+			"an enablement of no word":      func(s map[statekey.Key]machine.Value) { s[bootEnabled] = valid("sometimes") },
+			"a key that parses to nothing":  func(s map[statekey.Key]machine.Value) { s["bogus"] = valid("1") },
+			"a key of a bad owner":          func(s map[statekey.Key]machine.Value) { s["Host.Power"] = valid("on") },
 		} {
 			state := powered()
-			state[bootEnabled] = valid(machine.Continuous)
+			state[bootEnabled] = valid(statekey.Continuous)
 			edit(state)
 			tryNew(t, name, machine.Config{SKU: "rig", Hardware: rigHardware(), State: state}, false)
 		}
 		state := powered()
-		state[bootEnabled] = valid(machine.Continuous)
+		state[bootEnabled] = valid(statekey.Continuous)
 		tryNew(t, "the machine's own words", machine.Config{SKU: "rig", Hardware: rigHardware(), State: state}, true)
 	})
 }
@@ -103,17 +103,49 @@ func TestGuardWords(t *testing.T) {
 			tryNew(t, text, cfg(text), true)
 		}
 	})
-	t.Run("a guard that names a Redfish form, or a word outside the vocabulary, is refused", func(t *testing.T) {
-		for _, text := range []string{"mirror(psu1.power) == On", "mirror(psu1.power) != Off", "mirror(psu1.power) == up",
-			"mirror(node.power) == On", "mirror(node.power) == standing", "mirror(host.boot-enabled) == Once",
-			"mirror(host.Power) == on", "mirror(psu1) == on"} {
-			tryNew(t, text, cfg(text), false)
+}
+
+// Every key that a hardware file's guard may read is one the machine of the file may hold.
+func TestGuardKeys(t *testing.T) {
+	hw := rigHardware()
+	hw.Links = map[string]platform.Link{"pex1": {Width: 4}}
+	hw.Hosts = map[string]platform.Host{"host": {NoBoot: "Stuck"}}
+	hosts := map[string]machine.Host{"host": {OS: machine.OSHonours, Post: []machine.Step{{State: "Booted"}}, Complete: "Booted",
+		NoBoot: "Stuck", SettingsPart: "bios", SettingsFirmware: "fw", Failures: []string{"Base.1.0.InternalError"}}}
+	m, _ := driven(t, rigOpts{hw: hw, state: with(powered(), hostBoot, "Booted"), hosts: hosts})
+	taken := 0
+	guarded := func(k statekey.Key) {
+		word := "x"
+		if states := statekey.States(k); states != nil {
+			word = states[0]
 		}
-	})
+		c := hw.Statechart["host"]
+		c.Guards = map[string]string{"power-on": "mirror(" + k.String() + ") == " + word}
+		hw.Statechart["host"] = c
+		if _, err := hw.Rules(); err != nil {
+			return
+		}
+		if taken++; !m.MayHold(k) {
+			t.Errorf("a guard may read %s, which the machine never holds", k)
+		}
+	}
+	for _, owner := range []string{statekey.Unit, "host", "gpu1", "pex1", "fan1", "gone"} {
+		for _, word := range slices.Concat(statekey.RegionWords, statekey.ItemWords) {
+			guarded(statekey.Region(owner, word))
+		}
+		for _, fault := range statekey.FaultWords {
+			guarded(statekey.Faulted(owner, fault))
+		}
+		for _, slot := range append(slices.Clone(statekey.Slots), statekey.Applying) {
+			guarded(statekey.Slot(owner, "fw", slot))
+		}
+	}
+	if taken < 40 {
+		t.Errorf("only %d keys may be read, so this proves little", taken)
+	}
 }
 
 func TestHardwareWords(t *testing.T) {
-	const canary = "zq9canary"
 	with := func(edit func(*platform.Hardware)) machine.Config {
 		hw := rigHardware()
 		edit(hw)
@@ -132,7 +164,7 @@ func TestHardwareWords(t *testing.T) {
 			if class == fw.ControllerReset {
 				// A controller's own image is on standby power, which no host event takes.
 				c := hw.Statechart["bios"]
-				c.ParentEvents = map[string]string{"ac-loss": machine.Propagate}
+				c.ParentEvents = map[string]string{"ac-loss": platform.Propagate}
 				hw.Statechart["bios"] = c
 			}
 		}
@@ -143,55 +175,21 @@ func TestHardwareWords(t *testing.T) {
 		}
 	}
 	t.Run("every word the machine lists is taken", func(t *testing.T) {
-		for _, ev := range machine.Events {
-			tryNew(t, ev, with(setEvents(map[string]string{ev: machine.Propagate})), true)
+		for _, ev := range platform.Events {
+			tryNew(t, ev, with(setEvents(map[string]string{ev: platform.Propagate})), true)
 			tryNew(t, ev, with(setEvents(map[string]string{"ac-loss": ev})), true)
 		}
-		for _, c := range machine.ResetClasses {
+		for _, c := range platform.ResetClasses {
 			tryNew(t, c, with(setClass(c)), true)
 		}
-		for _, r := range machine.Requests {
+		for _, r := range platform.Requests {
 			tryNew(t, r, with(setRequest(r)), true)
 		}
 	})
-	t.Run("a word of no list is refused with its own sentinel, quoting none of it", func(t *testing.T) {
-		for name, c := range map[string]struct {
-			cfg  machine.Config
-			want error
-		}{
-			"an unknown parent event":  {with(setEvents(map[string]string{canary: machine.Propagate})), machine.ErrEvent},
-			"an unknown event action":  {with(setEvents(map[string]string{"ac-loss": canary})), machine.ErrEvent},
-			"an unknown reset class":   {with(setClass(canary)), machine.ErrResetClass},
-			"a reset class of no case": {with(setClass("Host-Reset")), machine.ErrResetClass},
-			"an unknown request":       {with(setRequest(canary)), machine.ErrRequest},
-			"the old word for a controller's reset, as an event": {
-				with(setEvents(map[string]string{"bmc-reset": machine.Propagate})), machine.ErrEvent},
-			"the old word for a controller's reset, as a class": {with(setClass("bmc-reset")), machine.ErrResetClass},
-			"an event no computer asks":                         {with(setRequest("perst")), machine.ErrRequest},
-		} {
-			m, err := machine.New(c.cfg)
-			if m != nil {
-				m.Stop()
-			}
-			if !errors.Is(err, c.want) || !errors.Is(err, machine.ErrConfig) || strings.Contains(err.Error(), canary) {
-				t.Errorf("%s: %v, want %v wrapping ErrConfig, quoting nothing", name, err, c.want)
-			}
+	t.Run("a hardware file that roost refuses is refused, and said to be in its words", func(t *testing.T) {
+		m, err := machine.New(with(setRequest("perst")))
+		if m != nil || !errors.Is(err, machine.ErrConfig) || !errors.Is(err, platform.ErrMalformed) {
+			t.Errorf("New = %v, %v; want it refused with the platform's own refusal", m, err)
 		}
 	})
-}
-
-func TestChartEvents(t *testing.T) {
-	for name, events := range map[string]map[string]string{
-		"an event no parent sends":   {"sideways": "propagate"},
-		"an action that is no event": {"power-off": "sideways"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			hw := rigHardware()
-			hw.Statechart["nic1"] = chart("host", []string{machine.PowerRegion}, events, nil)
-			tryNew(t, name, machine.Config{SKU: "rig", Hardware: hw, State: powered()}, false)
-		})
-	}
-	hw := rigHardware()
-	hw.Statechart["nic1"] = chart("host", []string{machine.PowerRegion}, map[string]string{"dc-cycle": "power-off"}, nil)
-	build(t, rigOpts{hw: hw})
 }

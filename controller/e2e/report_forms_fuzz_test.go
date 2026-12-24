@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -80,7 +81,7 @@ func FuzzEntryForms(f *testing.F) {
 		stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		src := held{answers: map[string]controller.Resource{report: {Status: 200, Body: []byte(body)}}, head: own}
 		clk := clock.NewDriven(epoch)
-		s, err := controller.New(src, wrapped, machinetest.New(clk, map[machine.Key]machine.Value{}), clk,
+		s, err := controller.New(src, wrapped, machinetest.New(clk, map[statekey.Key]machine.Value{}), clk,
 			controller.WithBinding(controller.Binding{
 				Report: func(string) (machine.Value, time.Time, bool) { return v, stamp, true },
 				At: func(path string) []controller.BoundProperty {

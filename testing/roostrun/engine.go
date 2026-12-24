@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/scenario"
@@ -131,7 +131,7 @@ func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *eng
 		// broke a request another had just made on one.
 		admin: &http.Client{Transport: &http.Transport{}, Timeout: time.Minute, CheckRedirect: unfollowed}}
 	e.advance = func(ctx context.Context, body []byte, _ bool) (int, string, error) {
-		return e.operator(ctx, scenario.ClockAdvance, body)
+		return e.operator(ctx, scenariofile.ActClockAdvance, body)
 	}
 	return e
 }
@@ -263,7 +263,7 @@ func (e *engine) send(ctx context.Context, method, path string, body []byte, lim
 // Operate makes the act of the operator API that a scenario names, by its method and path, and gives the status it answered,
 // and the reason where it was refused with one.
 func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, string, error) {
-	if act == scenario.ClockAdvance || act == scenario.WaitAdvance {
+	if act == scenariofile.ActClockAdvance || act == scenario.WaitAdvance {
 		return e.advance(ctx, body, act == scenario.WaitAdvance)
 	}
 	return e.operator(ctx, act, body)
@@ -331,7 +331,7 @@ func (e *engine) Level(ctx context.Context, bundle string) error {
 	if err != nil {
 		return errLevel
 	}
-	if code, _, err := e.Operate(ctx, "level", body); err != nil || code != http.StatusNoContent {
+	if code, _, err := e.Operate(ctx, scenariofile.ActLevel, body); err != nil || code != http.StatusNoContent {
 		return errLevel
 	}
 	return nil

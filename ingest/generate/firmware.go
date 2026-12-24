@@ -9,9 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/machine/fw"
 )
 
@@ -34,7 +35,7 @@ const (
 
 // entries are the firmware entries of rs that give one non-empty version and relate to exactly one resource,
 // named by one text id.
-func entries(rs []Resource) []entry {
+func entries(rs []quantity.Resource) []entry {
 	var out []entry
 	for _, r := range rs {
 		if !mayHold(r.Body, "#SoftwareInventory.") {
@@ -61,7 +62,7 @@ func entries(rs []Resource) []entry {
 // part's active image. A row stated at that place stands instead; a stated row elsewhere that gives the slot
 // another captured value is refused. A row binding a slot, stated or not, is refused unless the controller that
 // answers its place is the one whose wiring flashes the slot: each controller reports only the slots it flashes.
-func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Binding, map[machine.Key]string, error) {
+func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Binding, map[statekey.Key]string, error) {
 	for _, r := range b.Rows {
 		if part, ok := r.Source.Part(); ok {
 			if _, computer := hw.Computers[part]; computer {
@@ -79,15 +80,15 @@ func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Bindi
 }
 
 // initial is the state a machine of hw starts at under the versions bundle gives.
-func (b Binding) initial(hw *platform.Hardware, bundle map[string]string) map[machine.Key]string {
-	slots := map[machine.Key]bool{}
+func (b Binding) initial(hw *platform.Hardware, bundle map[string]string) map[statekey.Key]string {
+	slots := map[statekey.Key]bool{}
 	for id, c := range hw.Components {
 		for _, f := range c.Firmware {
-			slots[machine.Slot(id, f, machine.Active)], slots[machine.Slot(id, f, machine.Pending)] = true, true
+			slots[statekey.Slot(id, f, statekey.Active)], slots[statekey.Slot(id, f, statekey.Pending)] = true, true
 		}
 	}
-	out := map[machine.Key]string{}
-	put := func(k machine.Key, v string) {
+	out := map[statekey.Key]string{}
+	put := func(k statekey.Key, v string) {
 		if v != "" || !slots[k] {
 			out[k] = v
 		}
@@ -96,15 +97,15 @@ func (b Binding) initial(hw *platform.Hardware, bundle map[string]string) map[ma
 		put(k, v)
 	}
 	for s, v := range fw.Versions(hw, bundle) {
-		put(machine.Slot(s.Component, s.Firmware, machine.Active), v)
+		put(statekey.Slot(s.Component, s.Firmware, statekey.Active), v)
 	}
 	return out
 }
 
 func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
-	parts, rules := map[string]string{}, map[string]Placement{}
+	parts, rules := map[string]string{}, map[string]quantity.Placement{}
 	for _, r := range b.Rows {
-		if part, ok := r.Source.Part(); ok && r.Rule == StatedRule {
+		if part, ok := r.Source.Part(); ok && r.Rule == quantity.StatedRule {
 			if was, seen := parts[r.Path]; seen && was != part {
 				part = ""
 			}
@@ -114,19 +115,19 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 	}
 	relating := map[string]int{} // by part, the entries relating to it
 	for _, e := range es {
-		relating[parts[linked(parts, e.related)]]++
+		relating[parts[quantity.Linked(parts, e.related)]]++
 	}
 	for _, e := range es {
-		part := parts[linked(parts, e.related)]
+		part := parts[quantity.Linked(parts, e.related)]
 		kinds := hw.Components[part].Firmware
 		if len(kinds) != 1 || relating[part] != 1 {
 			continue
 		}
-		key := machine.Slot(part, kinds[0], machine.Active)
-		r := Row{Path: e.path, Pointer: versionAt, Controller: e.controller, Rule: FirmwareRule, Source: sourceOf(key),
-			Form: AsCaptured, Kind: Enum}
+		key := statekey.Slot(part, kinds[0], statekey.Active)
+		r := quantity.Row{Path: e.path, Pointer: versionAt, Controller: e.controller, Rule: quantity.FirmwareRule,
+			Source: quantity.SourceOf(key), Form: quantity.AsCaptured, Kind: quantity.Enum}
 		switch rule, taken := rules[r.Place()]; {
-		case rule == StatedRule:
+		case rule == quantity.StatedRule:
 			if !slices.Contains(b.Overridden, r) {
 				b.Overridden = append(b.Overridden, r)
 			}
@@ -140,19 +141,19 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 		b.Rows = append(b.Rows, r)
 	}
 	b.sort()
-	flasher := map[machine.Key]string{}
+	flasher := map[statekey.Key]string{}
 	for ctl := range hw.Wiring {
 		for _, s := range fw.Reported(hw, ctl) {
-			for _, slot := range machine.Slots {
-				flasher[machine.Slot(s.Component, s.Firmware, slot)] = ctl
+			for _, slot := range statekey.Slots {
+				flasher[statekey.Slot(s.Component, s.Firmware, slot)] = ctl
 			}
 		}
 	}
 	for _, r := range b.Rows {
 		k, _ := r.Source.Key()
 		_, computer := hw.Computers[k.Owner()]
-		if ctl, ok := flasher[k]; k.Class() == machine.SlotKey && !computer && (!ok || ctl != r.Controller) {
-			return fmt.Errorf("generate: a row %w", ErrReported)
+		if ctl, ok := flasher[k]; k.Class() == statekey.SlotKey && !computer && (!ok || ctl != r.Controller) {
+			return fmt.Errorf("generate: a row %w", quantity.ErrReported)
 		}
 	}
 	return nil

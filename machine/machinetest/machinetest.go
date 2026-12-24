@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -25,20 +26,20 @@ type Machine struct {
 	clk      clock.Clock
 	mu       sync.Mutex
 	script   Script
-	state    map[machine.Key]machine.Value // replaced, never changed, so a view may share it
+	state    map[statekey.Key]machine.Value // replaced, never changed, so a view may share it
 	seq      uint64
 	batches  []machine.Batch
 	commands []machine.Command
 	clocks   machine.ClockHistory
-	changed  map[machine.Key]uint64 // the sequence number of each key's last event
+	changed  map[statekey.Key]uint64 // the sequence number of each key's last event
 	more     chan struct{}
 	forgot   uint64 // the last sequence number dropped from batches
 	stopped  bool
 }
 
 // New returns a machine on clk holding state.
-func New(clk clock.Clock, state map[machine.Key]machine.Value) *Machine {
-	m := &Machine{clk: clk, state: map[machine.Key]machine.Value{}, changed: map[machine.Key]uint64{},
+func New(clk clock.Clock, state map[statekey.Key]machine.Value) *Machine {
+	m := &Machine{clk: clk, state: map[statekey.Key]machine.Value{}, changed: map[statekey.Key]uint64{},
 		more: make(chan struct{})}
 	maps.Copy(m.state, state)
 	return m
@@ -189,7 +190,7 @@ func (m *Machine) ClockAt(computer string, at time.Time) time.Duration {
 }
 
 // LastChange outlives Forget, and tells of any key.
-func (m *Machine) LastChange(key machine.Key) uint64 {
+func (m *Machine) LastChange(key statekey.Key) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.changed[key]
@@ -198,13 +199,13 @@ func (m *Machine) LastChange(key machine.Key) uint64 {
 type view struct {
 	now   time.Time
 	seq   uint64
-	state map[machine.Key]machine.Value
+	state map[statekey.Key]machine.Value
 }
 
 func (s view) Now() time.Time { return s.now }
 func (s view) Seq() uint64    { return s.seq }
 
-func (s view) Value(key machine.Key) (machine.Value, bool) {
+func (s view) Value(key statekey.Key) (machine.Value, bool) {
 	v, ok := s.state[key]
 	return v, ok
 }

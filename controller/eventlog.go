@@ -20,9 +20,10 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -219,8 +220,8 @@ func (b *logbook) sync() <-chan struct{} {
 			if ev.Seq <= b.seq {
 				continue
 			}
-			if ev.Key == machine.UnitPower {
-				b.unpowered = !ev.Gone && ev.Value.Text == machine.ACOff
+			if ev.Key == statekey.UnitPower {
+				b.unpowered = !ev.Gone && ev.Value.Text == statekey.ACOff
 			}
 			if rtc, set := machine.ClockOffsetIn(ev, b.clock.computer()); set {
 				b.rtc = rtc

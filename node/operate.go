@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/internal/nodeclock"
@@ -43,7 +44,7 @@ func (n *Node) computerPower() []operator.ComputerPower {
 	in := mo.m.View()
 	var rows []operator.ComputerPower
 	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
-		v, _ := in.Value(machine.Region(c, machine.PowerRegion))
+		v, _ := in.Value(statekey.Region(c, statekey.PowerRegion))
 		rows = append(rows, operator.ComputerPower{Computer: c, Power: v.Text})
 	}
 	return rows
@@ -167,8 +168,8 @@ func (mo *model) cutsAC(a machine.Act) bool {
 }
 
 func (mo *model) acOff() bool {
-	v, _ := mo.m.View().Value(machine.UnitPower)
-	return v.Text == machine.ACOff
+	v, _ := mo.m.View().Value(statekey.UnitPower)
+	return v.Text == statekey.ACOff
 }
 
 // Running is the places of the resources the node serves that show a controller's clock.
@@ -239,7 +240,7 @@ func (n *Node) applyFails(id, message string) error {
 	case id != string(answerer.BMC) || n.model.computer == "":
 		return errCall
 	}
-	r := n.actHeld(machine.Fault{Target: n.model.computer, Name: machine.FaultApplyFails, Arg: message})
+	r := n.actHeld(machine.Fault{Target: n.model.computer, Name: statekey.FaultApplyFails, Arg: message})
 	if r.Outcome == machine.Invalid {
 		return errUnstated
 	}

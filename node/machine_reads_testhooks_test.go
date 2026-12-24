@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
@@ -76,7 +77,7 @@ func TestMachineReads(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
 		was, _ := machineHolds(t, n)
 		for range 1<<11 + 1 {
-			for _, health := range []string{machine.HealthCritical, machine.HealthOK} {
+			for _, health := range []string{statekey.HealthCritical, statekey.HealthOK} {
 				n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Condition{Component: "bmc", Health: health}})
 			}
 		}

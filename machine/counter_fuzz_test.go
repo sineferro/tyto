@@ -3,7 +3,6 @@
 package machine_test
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -20,8 +20,7 @@ import (
 var tableRows = regexp.MustCompile(`(?m)^counters:\n(  .*\n)*`)
 
 // FuzzCounterTable holds the platform's counter checks to the machine: whatever the table's rows say, a platform that
-// loads builds a machine, refused only for a reset on an event its part never goes through, which the machine alone
-// can tell.
+// loads builds a machine.
 func FuzzCounterTable(f *testing.F) {
 	dir := filepath.Join("..", "testing", "roost", "platforms", "counted")
 	files := fstest.MapFS{}
@@ -61,13 +60,13 @@ func FuzzCounterTable(f *testing.F) {
 		if err != nil {
 			return
 		}
-		dark := map[machine.Key]machine.Value{machine.UnitPower: {Text: machine.ACOff, Validity: machine.Valid}}
+		dark := map[statekey.Key]machine.Value{statekey.UnitPower: {Text: statekey.ACOff, Validity: machine.Valid}}
 		m, err := machine.New(machine.Config{SKU: p.Hardware.SKU, Hardware: &p.Hardware, State: dark,
 			Clock: clock.NewDriven(epoch), History: 8})
 		if m != nil {
 			m.Stop()
 		}
-		if err != nil && !errors.Is(err, machine.ErrNeverReset) {
+		if err != nil {
 			t.Fatalf("the loaded table builds no machine: %v", err)
 		}
 	})

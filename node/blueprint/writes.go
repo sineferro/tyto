@@ -7,10 +7,10 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
-	"github.com/sineferro/tyto/ingest/generate"
 )
 
 var errShownTwice = errors.New("node: the binding writes a resource the staged settings show")
@@ -37,7 +37,7 @@ func (c *Composition) writes(own controller.Recorded) (controller.Option, error)
 	// The staged settings show the live values from the machine; a row there would show them again in the binding's
 	// own encoding.
 	live := set.Live()
-	if live != "" && slices.ContainsFunc(mo.Binding.Rows, func(r generate.Row) bool { return r.Path == live }) {
+	if live != "" && slices.ContainsFunc(mo.Binding.Rows, func(r quantity.Row) bool { return r.Path == live }) {
 		return nil, modelRefused(stepShown, errShownTwice)
 	}
 	c.sourced = append(c.sourced, set.Sourced()...)

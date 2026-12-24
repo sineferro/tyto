@@ -18,10 +18,10 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -88,7 +88,7 @@ func relayedPanicRun(t *testing.T, m *machines.M) {
 	if len(faultList(t, r.n)) != 0 {
 		t.Errorf("protocol faults %+v after the panic, want none", faultList(t, r.n))
 	}
-	if _, ok := r.n.Machine().View().Value(machine.Faulted(relayed, machine.FaultAbsent)); ok {
+	if _, ok := r.n.Machine().View().Value(statekey.Faulted(relayed, statekey.FaultAbsent)); ok {
 		t.Error("the machine holds the relayed controller as absent after the panic")
 	}
 

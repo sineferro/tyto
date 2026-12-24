@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -16,7 +17,7 @@ import (
 func TestEveryStateRestores(t *testing.T) {
 	opts := func() rigOpts {
 		st := standby()
-		st[machine.Serial("gpu1")] = valid("S1")
+		st[statekey.Serial("gpu1")] = valid("S1")
 		return rigOpts{state: st, hosts: none(machine.OSDelays), delays: map[string]machine.Delays{"host": {
 			On: 2 * time.Second, Off: 3 * time.Second, Resets: map[machine.ResetClass]time.Duration{
 				machine.HostReset: 2 * time.Second, machine.DCCycle: 4 * time.Second}}}}
@@ -62,20 +63,20 @@ func anyAct(r *rand.Rand) machine.Command {
 	case 4:
 		return flash(bmc, flashed, version, time.Duration(r.IntN(3))*5*time.Second)
 	case 5:
-		return cmd(from, machine.WriteSlot{Component: flashed, Firmware: "fw", Slot: pick(r, machine.Active, machine.Pending),
+		return cmd(from, machine.WriteSlot{Component: flashed, Firmware: "fw", Slot: pick(r, statekey.Active, statekey.Pending),
 			Version: version})
 	case 6:
 		return ownReset(bmc, "bmc")
 	case 7:
-		return fault(part, machine.FaultAbsent, "")
+		return fault(part, statekey.FaultAbsent, "")
 	case 8:
 		return cmd(operator, machine.Reseat{Component: part})
 	case 9:
 		return cmd(operator, machine.Replace{Component: "gpu1", Serial: "S" + version})
 	case 10:
-		return fault("host", machine.FaultPostHang, pick(r, cpuInit, memInit))
+		return fault("host", statekey.FaultPostHang, pick(r, cpuInit, memInit))
 	case 11:
-		return fault("host", pick(r, machine.FaultNoBoot, machine.FaultUnconsumed), "")
+		return fault("host", pick(r, statekey.FaultNoBoot, statekey.FaultUnconsumed), "")
 	case 12:
 		return cmd(from, machine.Stage{Computer: "host", Settings: map[string]string{"QuietBoot": version}, Now: either()})
 	}

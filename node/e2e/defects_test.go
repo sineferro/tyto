@@ -14,21 +14,20 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/compare"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/local"
 )
 
@@ -721,7 +720,7 @@ func TestDefects(t *testing.T) {
 // roost holds.
 func levelsDump(t *testing.T, table profile.Table, image string) *importer.Store {
 	t.Helper()
-	s, _, err := importer.Import(nodetest.LevelsDump(t, image), importer.Options{Family: "levels", Families: table})
+	s, _, err := importer.Import(admitted.LevelsDump(t, image), importer.Options{Family: "levels", Families: table})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,10 +757,10 @@ func TestProfileSelection(t *testing.T) {
 			if form := servedForm(got); got.Status != 404 || form != c.memberForm {
 				t.Errorf("%s: GET %s = %d in form %q, want 404 in %q", c.name, member, got.Status, form, c.memberForm)
 			}
-			if got := r.Fetch(t, "GET", nodetest.LevelsSystem+"/TytoAbsent"); servedForm(got) != c.absent {
+			if got := r.Fetch(t, "GET", admitted.LevelsSystem+"/TytoAbsent"); servedForm(got) != c.absent {
 				t.Errorf("%s: an unknown path is answered in form %q, want %q", c.name, servedForm(got), c.absent)
 			}
-			if code, _ := errorObject(t, r.Fetch(t, "PATCH", nodetest.LevelsSystem, "{}").Body); code != c.code {
+			if code, _ := errorObject(t, r.Fetch(t, "PATCH", admitted.LevelsSystem, "{}").Body); code != c.code {
 				t.Errorf("%s: a refused write has code %q, want %q", c.name, code, c.code)
 			}
 			var rows []struct{ Controller, Key, Why string }

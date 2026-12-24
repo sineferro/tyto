@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // The signals a computer's power gates are listed, and signals that cannot be compiled are an error, never an empty
 // list.
 func TestHostOffSignals(t *testing.T) {
-	power := machine.Region("host", machine.PowerRegion)
+	power := statekey.Region("host", statekey.PowerRegion)
 	good := map[string]platform.Signal{"cpu1.temp0": {From: "on(" + power.String() + ", 40, 0)"}, "fan1": {From: "1"}}
 	if got, err := hostOff(good, "host"); err != nil || !slices.Equal(got, []string{"cpu1.temp0"}) {
 		t.Errorf("hostOff = %v, %v; want the gated signal", got, err)

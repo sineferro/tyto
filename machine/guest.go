@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -70,7 +71,8 @@ func (a GuestReset) do(m *Core, tx *txn, from Source) Result {
 	} else {
 		tx.give(computer, noteReboot)
 	}
-	if _, armed := tx.get(Faulted(computer, FaultPostHang)); armed { // a pause given to the last boot may stop the new one
+	// A pause given to the last boot may stop the new one.
+	if _, armed := tx.get(statekey.Faulted(computer, statekey.FaultPostHang)); armed {
 		tx.give(computer, backend.Resume)
 	}
 	m.resetting(tx, Reset{Target: computer, Class: HostReset})
@@ -90,7 +92,7 @@ type GuestOrder struct {
 }
 
 func (a GuestOrder) form(m *Core, _ Source) (scope, bool) {
-	return scope{guest: a.Guest, anyStart: true}, m.isComputer(a.Computer) && stagedText(BootEntries, a.Entries)
+	return scope{guest: a.Guest, anyStart: true}, m.isComputer(a.Computer) && stagedText(statekey.BootEntries, a.Entries)
 }
 
 // do is a guest's firmware telling the order it has, which is the machine's order unless one was written since the
@@ -101,7 +103,7 @@ func (a GuestOrder) do(m *Core, tx *txn, _ Source) Result {
 		return refused("order-written")
 	}
 	es, _ := backend.ParseEntries(a.Entries) // form has read it already
-	tx.put(Region(c, BootEntries), backend.EntriesText(es))
+	tx.put(statekey.Region(c, statekey.BootEntries), backend.EntriesText(es))
 	tx.cause = Command{From: Source{Kind: Computer, ID: c}, Act: BootOrder{Computer: c, Entries: es}}
 	return Result{}
 }

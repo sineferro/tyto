@@ -6,7 +6,10 @@ Each setting of a command, and where it may be given. A value is taken from the 
 then the environment, then the `--config` file, then the default. The file is one YAML mapping of setting names
 to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
 A fixed setting is no setting: its default always stands. A `TYTO_` variable whose name no command
-reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests.
+reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests. The program
+roost has the commands of `capture`, `record` and `roost` too, but for `roost check` and
+`roost compare`, and reads `ROOST_` variables: where one is set, and nothing gives tyto the same
+setting, those commands say so on standard error and go on without it.
 
 ## `tyto capture`
 
@@ -56,7 +59,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `raw` | flag |  | write the raw capture only, and sanitize nothing |
 | `insecure` | flag |  | take the target's certificate unverified when nothing pins it |
 | `config` | flag |  | YAML file of flag values |
-| `resume` | flag |  | a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it |
+| `resume` | flag |  | a capture directory to go on with; --target is required with it, and only --max-requests, --max-runtime, --tls-fingerprint, --insecure, --roost, --key, --rules, --out, --raw and --config may be given beside them |
 
 ## `tyto capture sanitize`
 

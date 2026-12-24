@@ -107,7 +107,7 @@ func TestIPMIUsersDiffer(t *testing.T) {
 		machines.Replace("families/levels.yaml", last, last+"      ipmi: {users: {value: split, from: manual}}\n"))
 	const want = "platforms/levels is refused: the tree's bundles that serve IPMI differ in the ipmi.users of their family: " +
 		"b1 joined, b2 split, b3 split"
-	if _, err := roostcheck.CheckRoost(dir); err == nil || err.Error() != want {
+	if _, err := roostcheck.CheckRoost(t.Context(), dir); err == nil || err.Error() != want {
 		t.Errorf("CheckRoost = %v, want %q", err, want)
 	}
 	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)

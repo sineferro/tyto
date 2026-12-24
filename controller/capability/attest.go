@@ -20,11 +20,11 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/fw"
 )
 
 // Attesting is what the attestation capability of a node's controllers runs over: the node's test CA, nil to serve
@@ -34,7 +34,7 @@ type Attesting struct {
 	CA    *testca.CA
 	Node  int
 	Armed *Armed
-	Start map[machine.Key]string
+	Start map[statekey.Key]string
 }
 
 // Armed is the attestation symptoms an operator armed on a node's parts. A symptom stands on the part it was armed on
@@ -237,7 +237,8 @@ func (b *building) measured(hw *platform.Hardware, p platform.AttestedPart) (*me
 		cert:   in.SPDM.IdentityAuthentication.ResponderAuthentication.ComponentCertificate.ID,
 		action: in.Actions["#ComponentIntegrity.SPDMGetSignedMeasurements"].Target}
 	for _, f := range c.Firmware {
-		m.recovery = append(m.recovery, cmp.Or(fw.Rule(hw, p.Part, f).Recovery, "recovery"))
+		r, _ := hw.FirmwareRule(p.Part, f)
+		m.recovery = append(m.recovery, cmp.Or(r.Recovery, "recovery"))
 	}
 	if err := m.measurements(in.SPDM.MeasurementSet); err != nil {
 		return nil, &shapeError{err}
@@ -317,7 +318,7 @@ func captured(text, alg string) (measurement, bool) {
 }
 
 // heldText is the text snap holds at key, valid or not.
-func heldText(snap machine.Instant, key machine.Key) string {
+func heldText(snap machine.Instant, key statekey.Key) string {
 	v, _ := snap.Value(key)
 	return v.Text
 }
@@ -331,10 +332,10 @@ type reading struct {
 }
 
 func (a *attest) read(m *measured, snap machine.Instant) reading {
-	r := reading{serial: heldText(snap, machine.Serial(m.id))}
-	r.asCaptured = r.serial == a.at.Start[machine.Serial(m.id)]
+	r := reading{serial: heldText(snap, statekey.Serial(m.id))}
+	r.asCaptured = r.serial == a.at.Start[statekey.Serial(m.id)]
 	for _, f := range m.firmware {
-		k := machine.Slot(m.id, f, machine.Active)
+		k := statekey.Slot(m.id, f, statekey.Active)
 		v := heldText(snap, k)
 		r.versions = append(r.versions, v)
 		r.asCaptured = r.asCaptured && v == a.at.Start[k]

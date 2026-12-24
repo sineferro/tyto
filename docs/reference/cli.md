@@ -29,7 +29,7 @@ Available Commands:
 
 Flags:
   -h, --help[=true|false]      help for tyto
-      --version[=true|false]   print the version of this build
+      --version[=true|false]   print the version of this build, then the format it reads
 
 Use "tyto [command] --help" for more information about a command.
 ```
@@ -96,7 +96,7 @@ Flags:
       --out string               the output directory: the sanitized capture, or with --raw the raw one; default: in the roost
       --pass2 string             what the second pass fetches again: default, all or none (default "default")
       --raw[=true|false]         write the raw capture only, and sanitize nothing
-      --resume string            a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it
+      --resume string            a capture directory to go on with; --target is required with it, and only --max-requests, --max-runtime, --tls-fingerprint, --insecure, --roost, --key, --rules, --out, --raw and --config may be given beside them
       --roost string             the roost the run is for; read on each run, never recorded in the capture
       --rules string             names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied; those the --family file names come first
       --state string             the named states the capture shows, comma-separated: at most 8 ids of lower-case words joined by hyphens
@@ -171,7 +171,7 @@ The states replace any the capture records, the unit any unit and the family any
 capture holds. The unit is an opaque label: it follows the same rules as a unit a roost's controller set lists. The family
 is the one the tools read the capture as: one that records none, or the wrong one, is given it this way before they do.
 With no roost to look in, tag holds the family to the form of a family's name alone: a tool that reads the capture
-refuses one that neither its roost nor tyto has. Only capture.json changes. A
+refuses one that is neither in its roost nor built in. Only capture.json changes. A
 sanitized capture is tagged in place: capture verify reads the report beside it for its rules alone, so a late tag
 changes nothing it holds the capture to, and it scans the states, the unit and the family as it scans every member. A
 roost that lists the capture holds its tags to what it records.
@@ -197,12 +197,14 @@ Flags:
 ```text
 Run the residual scan alone over a sanitized capture directory, directory of IPMI dumps or one of
 in-band output, as capture sanitize scans what it writes. Nothing is written. A directory of in-band output that holds any
-other file is refused.
+other file is refused, and one that still holds its UNSANITIZED marker exits 1, as the run that wrote it had findings.
 
 With the report beside the output, <output name>.sanitize-report.json, the rule files it lists are applied, and --rules,
 if given, must name the same files in the same order. The run exits 2, naming the first file that differs, when a name
-or a file's digest is not the one the report lists. Without the report it says so, and holds no file to a digest.
-TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.
+or a file's digest is not the one the report lists. Without the report it says so, holds no file to a digest,
+and says that it cannot vouch for the output and what it checked: the exit code is the scan's alone. A MAC address in the form of
+a pseudonym is a finding when the report does not list it among those the run wrote; with no list verify says that it cannot
+tell. TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.
 
 Exit codes:
   0   clean
@@ -505,7 +507,9 @@ Scan a trace and every sidecar with the sanitizer's residual scan.
 Findings are listed on standard error by file and place, never by value, and so is each request other than a GET,
 a HEAD, a session's create or its logout that was answered 2xx in a trace declared read-only. On the sanitizer's
 stamped output of a trace, a clean scan removes the marker; the directory must hold only what the trace names, as
-its stamp hashed it.
+its stamp hashed it. Of a trace with no stamp verify says that it cannot vouch for it and what it checked, and the marker
+stays; the exit code is the scan's. A MAC address in the form of a pseudonym is then a finding, unless the report beside the
+trace, <trace directory>.sanitize-report.json, lists it among those the run wrote.
 
 Exit codes:
   0   clean
@@ -752,15 +756,15 @@ version's level; where none does, or the names differ in a word that may be a un
 version explains, it is judged. An untagged capture is proposed into the set it fits, one of a controller its tree gives
 the capture's family, keyed by the image the capture shows, or by none where the family reads none, in a tree whose
 captures each show its system and chassis model, with the conditions it shows on that tree, its unit among them, and the
-bodies it breaks declared, where the tree takes the entry, holds every relayed controller the capture shows, and roost
-check would model the capture listed; a set that lists a machine and no capture, and that gaps lists as unlinked, takes
+bodies it breaks declared, where the tree takes the entry, holds every relayed controller the capture shows, and
+tyto roost check would model the capture listed; a set that lists a machine and no capture, and that gaps lists as unlinked, takes
 it as its primary, ahead of the machine, where the capture is keyed by an image and each machine the set lists shows its
 system and chassis model, and the set's unlinked judgement says why where it does not. A capture keyed by an image,
 whose model one tree's captures and machines each show, at a level of its BMC that tree holds no set of, is proposed
 into it as a further level set: the set, keyed by the image, listing the capture and binding its host's power and image,
 the level added to the topology, and a new bundle at it, each relay at the level the capture shows, its components
 judged for you to state, as a firmware's version is the capture's own text, where the tree holds a set of each, takes
-the entry, and roost check would model the capture on the bundle; the three go together or not at all, and it is never
+the entry, and tyto roost check would model the capture on the bundle; the three go together or not at all, and it is never
 proposed into a tree, or a set, of another model. A capture proposed into a set has its measures bound there at once, a
 row sharing the signal a set of another level of the controller binds the place to, where one does by a row of that
 place alone; and a measure at a place that another bundle selecting the set it would go in binds in a set of its own is
@@ -911,7 +915,9 @@ answered, and where it relays a controller the profile of its image does not. A 
 unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never
 written into: if it, or any file to write, is there, nothing is written.
 A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
-roost check exits 0 on what is written.
+Where standard output cannot be written, what was written stays, and each file is named on standard error as
+"wrote <file>".
+tyto roost check exits 0 on what is written.
 
 Exit codes:
   0   done

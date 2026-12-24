@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/machine"
 )
 
 // The firmware inventory members a target may name: the gpu's and the board's, whose versions the controller shows, and
@@ -28,8 +28,8 @@ const (
 
 // flashedInventory binds the version of each member the controller flashes to its part's active slot.
 func flashedInventory() controller.Option {
-	slots := map[string]machine.Key{invGPU: machine.Slot("gpu1", "firmware", machine.Active),
-		invBoard: machine.Slot("board1", "firmware", machine.Active)}
+	slots := map[string]statekey.Key{invGPU: statekey.Slot("gpu1", "firmware", statekey.Active),
+		invBoard: statekey.Slot("board1", "firmware", statekey.Active)}
 	return controller.WithBinding(controller.Binding{At: func(path string) []controller.BoundProperty {
 		if k, ok := slots[path]; ok {
 			return []controller.BoundProperty{{Pointer: "/Version", Key: k, Kind: controller.Text}}

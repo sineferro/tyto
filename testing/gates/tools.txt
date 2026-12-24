@@ -1,4 +1,4 @@
 # Gate cases for the tools.
 # One suite per line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; the packages are the module's, and the suite's cases run in
 # them and in no others. Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-ROOSTKIT ./author ./author/e2e ./compare ./internal/command ./internal/dev/gatecheck ./internal/dev/gaterun ./internal/roostcheck ./serve: T-ROOST-001..029, T-ROOST-031..065, T-ROOST-068..071, T-ROOST-073..119, T-ROOST-121..145
+ROOSTKIT ./compare ./internal/command ./internal/command/e2e ./internal/dev/gatecheck ./internal/dev/gaterun ./internal/roostcheck ./serve: T-ROOST-001..005, T-ROOST-008, T-ROOST-012, T-ROOST-015..018, T-ROOST-028..029, T-ROOST-031..040, T-ROOST-042, T-ROOST-044..058, T-ROOST-062, T-ROOST-068..071, T-ROOST-073..087, T-ROOST-090..092, T-ROOST-094..098, T-ROOST-100..103, T-ROOST-105..109, T-ROOST-113..114, T-ROOST-116..118, T-ROOST-122, T-ROOST-125, T-ROOST-127, T-ROOST-133..134, T-ROOST-137, T-ROOST-139..140, T-ROOST-143

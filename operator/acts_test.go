@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
@@ -88,7 +89,7 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/replace", `{"serial":"SN-1","component":"gpu3"}`,
 			machine.Replace{Component: "gpu3", Serial: "SN-1"}},
 		{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending","version":"2.0"}`,
-			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: machine.Pending, Version: "2.0"}},
+			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"}},
 		{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":"36.25"}`,
 			machine.SetSignal{Quantity: "gpu1.temp0", Text: "36.25"}},
 		{"/admin/v1/machine/input", `{"signal":"psu1.load0","value":"3100.5"}`,
@@ -97,7 +98,7 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/freeze", `{"signal":"gpu1.temp0"}`, machine.Freeze{Quantity: "gpu1.temp0"}},
 		{"/admin/v1/machine/offset", `{"signal":"gpu1.temp0","by":"-4.5"}`,
 			machine.Offset{Quantity: "gpu1.temp0", By: "-4.5"}},
-		{"/admin/v1/machine/remove", `{"component":"gpu3"}`, machine.Fault{Target: "gpu3", Name: machine.FaultAbsent}},
+		{"/admin/v1/machine/remove", `{"component":"gpu3"}`, machine.Fault{Target: "gpu3", Name: statekey.FaultAbsent}},
 		{"/admin/v1/machine/misseat", `{"component":"riser"}`, machine.Misseat{Component: "riser"}},
 		{"/admin/v1/machine/link", `{"component":"gpu3","width":0}`, machine.Link{Component: "gpu3"}},
 		{"/admin/v1/machine/link", `{"component":"gpu3","width":8}`, machine.Link{Component: "gpu3", Width: 8}},
@@ -113,15 +114,15 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":false}`,
 			machine.Cable{Computer: "host", Port: "eth0"}},
 		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"critical"}`,
-			machine.Condition{Component: "gpu3", Health: machine.HealthCritical}},
+			machine.Condition{Component: "gpu3", Health: statekey.HealthCritical}},
 		{"/admin/v1/machine/condition", `{"component":"gpu3","health":"ok"}`,
-			machine.Condition{Component: "gpu3", Health: machine.HealthOK}},
+			machine.Condition{Component: "gpu3", Health: statekey.HealthOK}},
 		{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"post-hang","state":"MemoryInit"}`,
-			machine.Fault{Target: "host", Name: machine.FaultPostHang, Arg: "MemoryInit"}},
+			machine.Fault{Target: "host", Name: statekey.FaultPostHang, Arg: "MemoryInit"}},
 		{"/admin/v1/machine/host-fault", `{"computer":"host","fault":"no-bootable-device"}`,
-			machine.Fault{Target: "host", Name: machine.FaultNoBoot}},
+			machine.Fault{Target: "host", Name: statekey.FaultNoBoot}},
 		{"/admin/v1/machine/host-clear", `{"computer":"host","fault":"override-ignored-once"}`,
-			machine.Fault{Target: "host", Name: machine.FaultIgnoreOverride, Clear: true}},
+			machine.Fault{Target: "host", Name: statekey.FaultIgnoreOverride, Clear: true}},
 		{"/admin/v1/machine/console-write", `{"computer":"host","text":"login: \u001b[0m\r\n"}`,
 			machine.ConsoleWrite{Computer: "host", Text: "login: \x1b[0m\r\n"}},
 	}

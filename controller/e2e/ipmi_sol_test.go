@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -70,7 +71,7 @@ func TestIPMISerial(t *testing.T) {
 		w := solRig(t)
 		w.setSOL(marked)
 		w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Power{Computer: "host"}},
-			machine.Change{Key: machine.Region("host", machine.Resets), Value: ok("1")})
+			machine.Change{Key: statekey.Region("host", statekey.Resets), Value: ok("1")})
 		w.wantSOL("after it", solB)
 	})
 	t.Run("a factory default", func(t *testing.T) {

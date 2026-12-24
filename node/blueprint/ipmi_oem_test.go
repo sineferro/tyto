@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -29,6 +30,23 @@ func capturedAccount() []machines.Change {
 				"    body: {Name: Account, UserName: made, Password: \"****\", RoleId: Operator, Enabled: true}\n"))
 }
 
+// A check of the roost refuses an act there is not, and so does a start, which makes none.
+func TestIPMIOEMActRefused(t *testing.T) {
+	t.Parallel()
+	mo, err := modelOf(startOf(t, "counted"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mo.Machine.Stop()
+	var p profile.IPMI
+	p.OEM.V = []profile.OEMCommand{{Act: "controller-reset"}}
+	const want = "families/counted.yaml: /ipmi/oem/value/0/act: no act that a reset does"
+	var bad *CommandError
+	if _, err := mo.ipmiOEM(p); !errors.As(err, &bad) || bad.Error() != want {
+		t.Errorf("%v, want %q", err, want)
+	}
+}
+
 // What the machine can never have, or the capture does not, is refused.
 func TestIPMIOEMRefused(t *testing.T) {
 	t.Parallel()
@@ -41,7 +59,6 @@ func TestIPMIOEMRefused(t *testing.T) {
 		name, row, key string
 		want           error
 	}{
-		{"an act there is not", "act: controller-reset", "act", errNoAct},
 		{"a key that is none", shows("card1", "integer: 1"), source, errNoSource},
 		{"a key that the machine never holds", shows("q:card9.temp0", "integer: 1"), source, errNoSource},
 		{"a number of a signal fixed in exponent form", shows("q:chassis.rate0", "integer: 1"), source, errFixed},

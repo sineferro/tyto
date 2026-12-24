@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/format/scenariofile"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // reply is an answer to judge: a Redfish answer, or a run of the client, which alone has an exit.

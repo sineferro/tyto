@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -36,7 +37,7 @@ type flight struct {
 	phase     string
 	timer     clock.Timer
 	cfg       *Config
-	seen      map[machine.Key]machine.Value // the keys it follows, as of the last batch it took
+	seen      map[statekey.Key]machine.Value // the keys it follows, as of the last batch it took
 	seq       uint64
 	// refusal, where given, is the Task end of an update the roost refuses, which runs as one taken until it ends so, by
 	// the rule by; applyFor is how long it shows the apply it never begins, where it is refused in the activate.
@@ -287,7 +288,7 @@ func (r *Runner) flash(f *flight) {
 
 // follow has f mirror the keys of its images as view holds them, and take its later batches from there.
 func (f *flight) follow(view machine.Instant) {
-	f.seen, f.seq = map[machine.Key]machine.Value{}, view.Seq()
+	f.seen, f.seq = map[statekey.Key]machine.Value{}, view.Seq()
 	for _, k := range f.keys() {
 		if v, ok := view.Value(k); ok {
 			f.seen[k] = v
@@ -297,12 +298,12 @@ func (f *flight) follow(view machine.Instant) {
 }
 
 // keys are the machine keys whose changes say how the images of f fare.
-func (f *flight) keys() []machine.Key {
-	var out []machine.Key
+func (f *flight) keys() []statekey.Key {
+	var out []statekey.Key
 	for _, sl := range f.slots {
-		out = append(out, machine.Slot(sl.component, sl.firmware, machine.Applying),
-			machine.Slot(sl.component, sl.firmware, machine.Pending), machine.Slot(sl.component, sl.firmware, machine.Active),
-			machine.Faulted(sl.component, machine.FaultDark), machine.Faulted(sl.component, machine.FaultFallback))
+		out = append(out, statekey.Slot(sl.component, sl.firmware, statekey.Applying),
+			statekey.Slot(sl.component, sl.firmware, statekey.Pending), statekey.Slot(sl.component, sl.firmware, statekey.Active),
+			statekey.Faulted(sl.component, statekey.FaultDark), statekey.Faulted(sl.component, statekey.FaultFallback))
 	}
 	return out
 }
@@ -326,25 +327,25 @@ func (f *flight) take(b machine.Batch) {
 
 // judge moves each image on as what f mirrors says.
 func (f *flight) judge() {
-	holds := func(k machine.Key, version string) bool {
+	holds := func(k statekey.Key, version string) bool {
 		v, ok := f.seen[k]
 		return ok && (version == "" || v.Text == version)
 	}
 	for i := range f.slots {
 		sl := &f.slots[i]
-		pending := holds(machine.Slot(sl.component, sl.firmware, machine.Pending), sl.version)
-		active := holds(machine.Slot(sl.component, sl.firmware, machine.Active), sl.version)
+		pending := holds(statekey.Slot(sl.component, sl.firmware, statekey.Pending), sl.version)
+		active := holds(statekey.Slot(sl.component, sl.firmware, statekey.Active), sl.version)
 		switch sl.state {
 		case slotApplying:
 			recovery := f.cfg.Rule(sl.component, sl.firmware).Recovery
 			switch {
-			case holds(machine.Slot(sl.component, sl.firmware, machine.Applying), sl.version):
-			case holds(machine.Faulted(sl.component, machine.FaultDark), ""):
+			case holds(statekey.Slot(sl.component, sl.firmware, statekey.Applying), sl.version):
+			case holds(statekey.Faulted(sl.component, statekey.FaultDark), ""):
 				sl.state, sl.result = slotEnded, "dark"
-			case holds(machine.Faulted(sl.component, machine.FaultFallback), ""):
+			case holds(statekey.Faulted(sl.component, statekey.FaultFallback), ""):
 				sl.state, sl.result = slotEnded, "fallback"
 			case recovery != "" && recovery != sl.version &&
-				holds(machine.Slot(sl.component, sl.firmware, machine.Active), recovery):
+				holds(statekey.Slot(sl.component, sl.firmware, statekey.Active), recovery):
 				sl.state, sl.result = slotEnded, "recovery"
 			case pending:
 				sl.state = slotWaiting

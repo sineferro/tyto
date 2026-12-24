@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
 )
@@ -18,9 +19,9 @@ func TestNetworkLinks(t *testing.T) {
 		return built(t, over(capture()), platform.Capabilities{NetworkLinks: &platform.NetworkLinks{Collection: collection}})
 	}
 	cables := func(ports ...string) machine.Instant {
-		out := map[machine.Key]string{}
+		out := map[statekey.Key]string{}
 		for _, p := range ports {
-			out[machine.Unplugged("host", p)] = ""
+			out[statekey.Unplugged("host", p)] = ""
 		}
 		return snapOf(out)
 	}
@@ -31,7 +32,7 @@ func TestNetworkLinks(t *testing.T) {
 				t.Errorf("a pulled cable shows %v, want the link down alone", got)
 			}
 			down := func(id string) machine.Instant {
-				return snapOf(map[machine.Key]string{machine.LinkDown("host", id): ""})
+				return snapOf(map[statekey.Key]string{statekey.LinkDown("host", id): ""})
 			}
 			if got := shownAt(s, portAt, down("Eth0")); len(got) != 1 || got["/LinkStatus"] != `"LinkDown"` {
 				t.Errorf("a link that is down with its cable in shows %v, want the link down alone", got)
@@ -56,7 +57,7 @@ func TestNetworkLinks(t *testing.T) {
 		}
 	})
 	t.Run("a cable of another computer's port shows nothing", func(t *testing.T) {
-		other := snapOf(map[machine.Key]string{machine.Unplugged("arm", "Eth0"): ""})
+		other := snapOf(map[statekey.Key]string{statekey.Unplugged("arm", "Eth0"): ""})
 		if got := shownAt(linked(""), portAt, other); len(got) != 0 {
 			t.Errorf("shows %v, want what was captured", got)
 		}

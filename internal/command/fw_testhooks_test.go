@@ -150,8 +150,8 @@ func probesPlayed(t *testing.T, base []string) {
 		fakeProbe(t, func(probe.Config) *probe.Report { return answered })
 		var errs bytes.Buffer
 		code := Run(context.Background(), append([]string(nil), base...), nil, strings.NewReader(""), fullDisk{}, &errs)
-		if code != 5 || !strings.HasSuffix(errs.String(), "tyto fw probe: internal error\n") {
-			t.Errorf("exit %d, stderr %q; want 5 and an internal error", code, errs.String())
+		if code != 5 || !strings.HasSuffix(errs.String(), "tyto fw probe: internal error: no space left on device\n") {
+			t.Errorf("exit %d, stderr %q; want 5 and the system's reason", code, errs.String())
 		}
 	})
 	t.Run("an interrupted run exits 1 with its word", func(t *testing.T) {

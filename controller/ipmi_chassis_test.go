@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
@@ -23,8 +24,8 @@ func TestChassisWithoutWrites(t *testing.T) {
 		"/redfish/v1/Gone": {Status: 404, Body: lit}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
 	with := func(valid machine.Validity, at Place) (*Sim, error) {
-		m := machinetest.New(clk, map[machine.Key]machine.Value{version: {Text: "1.2", Validity: valid},
-			machine.Region("host", machine.PowerRegion): {Text: machine.PowerOn, Validity: machine.Valid}})
+		m := machinetest.New(clk, map[statekey.Key]machine.Value{version: {Text: "1.2", Validity: valid},
+			statekey.Region("host", statekey.PowerRegion): {Text: statekey.PowerOn, Validity: machine.Valid}})
 		return New(src, testErrs, m, clk, WithSessions(Sessions{Seed: []byte("chassis"), Profile: logRules}),
 			WithIPMI(IPMISettings{Chassis: Chassis{Computer: "host", Version: version, Identify: at, Lit: "true", Off: "false"}}))
 	}

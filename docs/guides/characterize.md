@@ -93,7 +93,7 @@ platforms/unit1/topology.yaml
 Scaffold writes the repetitive files from the capture, as new files only: the topology, with the relayed controller
 behind the BMC; the hardware; a bundle; a controller set for each controller; and, with `--machine`, the machine, the
 plain data scenarios run on. What the capture cannot give, such as the host's timings and the signals behind its
-readings, is written as a stand-in, and a served node lists each as provisional. [author.md](author.md) says what each
+readings, is written as a stand-in, and a served node lists each as provisional. [author.md][roost: author.md] says what each
 file holds.
 
 ## 6. List what the roost does not yet say
@@ -115,7 +115,7 @@ $ echo $?
 failure. Each line here is a place a file could say more: the capture shows errors and refusals whose form the family
 leaves to its baseline, so they are gaps until you state them, and two counters the capture shows have no signal a
 scaffold can hold a reading in, so no row of the set binds them. The set scaffold wrote lists the capture, and the
-machine beside it, so `gaps` holds the set's bindings to the capture. [author.md](author.md) lists the classes. Closing
+machine beside it, so `gaps` holds the set's bindings to the capture. [author.md][roost: author.md] lists the classes. Closing
 gaps and replacing stand-ins with what you know of the machine is the hand-written part of the loop.
 
 ## 7. Check the roost
@@ -204,5 +204,6 @@ Each pass through the loop leaves the roost saying more: state a gap in the fami
 take another capture in another state, then check, run the scenarios and compare again. When you are done with this
 walk-through, remove `~/lab`, `~/lab-accounts`, `~/lab-fast.yaml` and `~/lab-gates.txt`.
 
+[roost: author.md]: https://github.com/sineferro/roost/blob/main/docs/guides/author.md
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
 [roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md

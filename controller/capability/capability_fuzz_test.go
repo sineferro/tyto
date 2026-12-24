@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
@@ -54,7 +55,7 @@ func FuzzCheck(f *testing.F) {
 			t.Fatalf("a passed write to %s staged nothing", at[0])
 		}
 		for name, v := range stage.Settings {
-			if name == machine.BootMode {
+			if name == statekey.BootMode {
 				if v == "" {
 					t.Fatalf("%s %s = %s staged an empty boot mode", at[0], at[1], value)
 				}
@@ -103,4 +104,4 @@ func FuzzAction(f *testing.F) {
 // emptySnap is a machine holding nothing.
 type emptySnap struct{ machine.Instant }
 
-func (emptySnap) Value(machine.Key) (machine.Value, bool) { return machine.Value{}, false }
+func (emptySnap) Value(statekey.Key) (machine.Value, bool) { return machine.Value{}, false }

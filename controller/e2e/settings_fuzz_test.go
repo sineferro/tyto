@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // FuzzSettingsPatch sends any body as an Administrator's PATCH of the account service or the session service. A

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
@@ -65,7 +66,7 @@ func load(part *i2c.CPLDConfig, v machine.Value) (usable bool) {
 
 // supplies is the count of the times the component of got its power back.
 func supplies(view machine.Instant, of string) string {
-	v, _ := view.Value(machine.Region(of, machine.Supplies))
+	v, _ := view.Value(statekey.Region(of, statekey.Supplies))
 	return v.Text
 }
 
@@ -81,7 +82,7 @@ func (e *Controller) tell(mo Machine) {
 			continue
 		}
 		fact := mo.View()
-		v, held := fact.Value(machine.Slot(x.Of, x.Firmware, machine.Active))
+		v, held := fact.Value(statekey.Slot(x.Of, x.Firmware, statekey.Active))
 		usercode, valid := part.Running()
 		if sameDesign(v, held, usercode, valid) {
 			continue
@@ -96,7 +97,7 @@ func (e *Controller) tell(mo Machine) {
 			continue
 		}
 		// The batch of this word is no other's write, though the part may have configured itself again before it is met.
-		e.given[i].design = fmt.Sprint(mo.View().Value(machine.Slot(x.Of, x.Firmware, machine.Active)))
+		e.given[i].design = fmt.Sprint(mo.View().Value(statekey.Slot(x.Of, x.Firmware, statekey.Active)))
 	}
 }
 
@@ -123,7 +124,7 @@ func usercodeOf(version string) (uint32, bool) {
 // starts or another writes the slot.
 func (e *Controller) pushDesign(part *i2c.CPLDConfig, x platform.RecipeI2C, view machine.Instant, was *image) {
 	part.SetPresent(!absentOrDark(view, x.Of))
-	v, held := view.Value(machine.Slot(x.Of, x.Firmware, machine.Active))
+	v, held := view.Value(statekey.Slot(x.Of, x.Firmware, statekey.Active))
 	fact := fmt.Sprint(v, held)
 	if fact == was.design {
 		return
@@ -157,7 +158,7 @@ func (e *Controller) silent(of string, view machine.Instant) bool {
 		if x.Kind != platform.PartCPLDConfig || x.Of != of {
 			return false
 		}
-		v, ok := view.Value(machine.Slot(x.Of, x.Firmware, machine.Active))
+		v, ok := view.Value(statekey.Slot(x.Of, x.Firmware, statekey.Active))
 		return ok && v.Validity == machine.Failed
 	})
 }
@@ -181,7 +182,7 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 	for i, x := range e.c.Parts() {
 		switch part := x.Device.(type) {
 		case *i2c.Sensor:
-			v, ok := view.Value(machine.Quantity(x.Signal))
+			v, ok := view.Value(statekey.Quantity(x.Signal))
 			c, err := strconv.ParseFloat(v.Text, 64)
 			part.Set(c, ok && v.Validity == machine.Valid && err == nil)
 		case *i2c.EEPROM:
@@ -218,7 +219,7 @@ func powerOf(x platform.RecipeI2C, view machine.Instant) i2c.PMBusState {
 		On:      registerOf(platform.RecipeRegister{Reads: platform.ReadsPower, Of: x.Of}, view) == 1,
 	}
 	for r, key := range powerReadings {
-		v, ok := view.Value(machine.Quantity(x.Signals[key]))
+		v, ok := view.Value(statekey.Quantity(x.Signals[key]))
 		n, err := strconv.ParseFloat(v.Text, 64)
 		s.Value[r], s.Valid[r] = n, ok && v.Validity == machine.Valid && err == nil
 	}
@@ -250,8 +251,8 @@ func (e *Controller) pushFRU(ctx context.Context, mo Machine, part *i2c.EEPROM, 
 
 // absentOrDark says whether the machine holds the component as out, or without its light.
 func absentOrDark(view machine.Instant, component string) bool {
-	_, absent := view.Value(machine.Faulted(component, machine.FaultAbsent))
-	_, dark := view.Value(machine.Faulted(component, machine.FaultDark))
+	_, absent := view.Value(statekey.Faulted(component, statekey.FaultAbsent))
+	_, dark := view.Value(statekey.Faulted(component, statekey.FaultDark))
 	return absent || dark
 }
 
@@ -265,13 +266,13 @@ func registerOf(g platform.RecipeRegister, view machine.Instant) byte {
 		}
 		return 1
 	case platform.ReadsPower:
-		if v, ok := view.Value(machine.Region(g.Of, machine.PowerRegion)); ok && v.Validity == machine.Valid &&
-			(v.Text == machine.PowerOn || v.Text == machine.PoweringOff) {
+		if v, ok := view.Value(statekey.Region(g.Of, statekey.PowerRegion)); ok && v.Validity == machine.Valid &&
+			(v.Text == statekey.PowerOn || v.Text == statekey.PoweringOff) {
 			return 1
 		}
 		return 0
 	}
-	v, ok := view.Value(machine.Slot(g.Of, g.Firmware, machine.Active))
+	v, ok := view.Value(statekey.Slot(g.Of, g.Firmware, statekey.Active))
 	if !ok || v.Validity != machine.Valid {
 		return 0
 	}

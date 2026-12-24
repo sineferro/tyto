@@ -23,10 +23,10 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/testca"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/spdmtest"
@@ -238,7 +238,7 @@ func TestSymptomsDropped(t *testing.T) {
 	if certificateString(t, r, cert) == "" {
 		t.Error("restored, the part's certificate is still missing, want the symptom dropped")
 	}
-	serial, _ := r.n.Machine().View().Value(machine.Serial(part.Part))
+	serial, _ := r.n.Machine().View().Value(statekey.Serial(part.Part))
 	arming(t, r, "arm", part.Part, platform.SymptomMissingCertificate)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace",
 		`{"component":"`+part.Part+`","serial":"`+serial.Text+`"}`)

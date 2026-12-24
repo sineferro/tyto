@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -48,7 +49,7 @@ func TestSamplingAgain(t *testing.T) {
 	m.Hook("bmc", h)
 	sampled := func(id string) bool {
 		clk.Advance(time.Second)
-		return slices.Contains(h.told[len(h.told)-1].targets, machine.Quantity(id))
+		return slices.Contains(h.told[len(h.told)-1].targets, statekey.Quantity(id))
 	}
 	for _, id := range []string{"psu1.rating", "gpu1.temp"} {
 		if !sampled(id) {
@@ -78,12 +79,12 @@ func TestSamplingAnew(t *testing.T) {
 		anew, clkAnew := driven(t, rigOpts{hw: hw, state: sigOn(), seed: seed, delays: delays})
 		type shown struct {
 			at   machine.Instant
-			held map[machine.Key]machine.Value
+			held map[statekey.Key]machine.Value
 		}
 		var instants []shown
 		keys := slices.Collect(maps.Keys(holding(t, kept)))
 		for _, id := range ids {
-			keys = append(keys, machine.Quantity(id), machine.Held(id), machine.Biased(id), machine.Input(id))
+			keys = append(keys, statekey.Quantity(id), statekey.Held(id), statekey.Biased(id), statekey.Input(id))
 		}
 		applied, earlier := 0, saved(t, kept)
 		for step := range 150 {
@@ -93,7 +94,7 @@ func TestSamplingAnew(t *testing.T) {
 				machine.SetSignal{Quantity: id, Text: text}, machine.SetSignal{Quantity: id}, machine.Freeze{Quantity: id},
 				machine.Offset{Quantity: id, By: text}, machine.Offset{Quantity: id, By: "0.0"},
 				machine.SetInput{Quantity: "gpu1.given", Text: text},
-				machine.Fault{Target: part, Name: machine.FaultAbsent, Clear: r.IntN(3) > 0},
+				machine.Fault{Target: part, Name: statekey.FaultAbsent, Clear: r.IntN(3) > 0},
 				machine.Power{Computer: "host", Op: []machine.PowerOp{machine.On, machine.Off}[r.IntN(2)]},
 				machine.SetSignal{Quantity: id},
 			}[r.IntN(9)]

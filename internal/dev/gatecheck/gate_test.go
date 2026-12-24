@@ -125,10 +125,10 @@ func TestParseGates(t *testing.T) {
 	})
 	t.Run("the repository's gates file parses", func(t *testing.T) {
 		got := repoGates(t, "tools.txt")
-		// 001..029, 031..065, 068..071, 073..119 and 121..145.
-		if r := got["ROOSTKIT"]; len(got) != 1 || len(r) != 140 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
-			r[139] != "T-ROOST-145" {
-			t.Errorf("suites %v, want ROOSTKIT alone, 140 cases from T-ROOST-001 to T-ROOST-145 without T-ROOST-030", got)
+		// Those that roost's own gates hold are not here.
+		if r := got["ROOSTKIT"]; len(got) != 1 || len(r) != 90 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
+			slices.Contains(r, "T-ROOST-145") || r[89] != "T-ROOST-143" {
+			t.Errorf("suites %v, want ROOSTKIT alone, 90 cases from T-ROOST-001 to T-ROOST-143 without T-ROOST-030", got)
 		}
 	})
 	t.Run("the repository's replay gates file parses", func(t *testing.T) {
@@ -141,8 +141,8 @@ func TestParseGates(t *testing.T) {
 			"T-REPLAY-084", "T-REPLAY-085", "T-REPLAY-086", "T-REPLAY-087", "T-REPLAY-088", "T-REPLAY-106", "T-REPLAY-107",
 			"T-REPLAY-121", "T-REPLAY-200", "T-REPLAY-202", "T-REPLAY-203", "T-REPLAY-204", "T-REPLAY-207", "T-REPLAY-212",
 			"T-REPLAY-213", "T-REPLAY-214", "T-REPLAY-215", "T-REPLAY-217", "T-REPLAY-218", "T-REPLAY-219"}
-		if len(got) != 3 || !slices.Equal(got["REPLAY"], want) {
-			t.Errorf("suites %v, want REPLAY holding %v, IMPORT and FAULTS", got, want)
+		if len(got) != 2 || !slices.Equal(got["REPLAY"], want) {
+			t.Errorf("suites %v, want REPLAY holding %v, and FAULTS", got, want)
 		}
 		faults := []string{"T-REPLAY-104", "T-REPLAY-105", "T-REPLAY-150", "T-REPLAY-151",
 			"T-REPLAY-152", "T-REPLAY-201", "T-REPLAY-209", "T-REPLAY-210", "T-REPLAY-211", "T-REPLAY-220", "T-REPLAY-221",
@@ -154,11 +154,6 @@ func TestParseGates(t *testing.T) {
 			"T-REPLAY-209": {"relay-status-fault"}, "T-REPLAY-210": {"relay-report-pins"}}
 		if c := repoSuites(t, "replay.txt")["FAULTS"].Cases; !reflect.DeepEqual(c, carried) {
 			t.Errorf("FAULTS case lines %v, want %v", c, carried)
-		}
-		// T-CAP-082, 001..011, 208, 216 and 223.
-		if s := got["IMPORT"]; len(s) != 15 || s[0] != "T-CAP-082" || s[11] != "T-REPLAY-011" || s[13] != "T-REPLAY-216" ||
-			s[14] != "T-REPLAY-223" {
-			t.Errorf("IMPORT = %v, want 15 cases from T-CAP-082 to T-REPLAY-223", s)
 		}
 	})
 	t.Run("the repository's model gates files parse", func(t *testing.T) {
@@ -178,7 +173,7 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 258 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 251 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") ||
@@ -187,14 +182,14 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-365") || !slices.Contains(m, "T-MODEL-370") ||
 			!slices.Contains(m, "T-MODEL-423") || !slices.Contains(m, "T-MODEL-426") || !slices.Contains(m, "T-MODEL-427") ||
 			!slices.Contains(m, "T-MODEL-434") || !slices.Contains(m, "T-MODEL-418") ||
-			!slices.Contains(m, "T-MODEL-416") || !slices.Contains(m, "T-MODEL-413") ||
+			slices.Contains(m, "T-MODEL-416") || !slices.Contains(m, "T-MODEL-413") ||
 			!slices.Contains(m, "T-MODEL-393") || !slices.Contains(m, "T-MODEL-403") ||
 			!slices.Contains(m, "T-MODEL-435") || !slices.Contains(m, "T-MODEL-436") ||
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
 			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") ||
 			!slices.Contains(m, "T-MODEL-465") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 258 cases from T-MODEL-001 to "+
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 251 cases from T-MODEL-001 to "+
 				"T-MODEL-465 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003", "T-SETTING-004"}) {

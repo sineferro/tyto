@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // Command is one write to machine state, from one source.
@@ -180,8 +181,8 @@ func (m *Core) gate(c Command) Result {
 	case Operator:
 		// A part off the bus has no link to set and no seat to sit badly in.
 		for _, part := range s.seats {
-			if _, out := m.head.Value(Faulted(part, FaultAbsent)); out {
-				return refused(FaultAbsent)
+			if _, out := m.head.Value(statekey.Faulted(part, statekey.FaultAbsent)); out {
+				return refused(statekey.FaultAbsent)
 			}
 		}
 		return Result{}
@@ -199,9 +200,9 @@ func (m *Core) wired(controller string, s scope) Result {
 	switch {
 	case !wired:
 		return Result{Outcome: Unreachable}
-	case m.head.text(UnitPower) == ACOff:
+	case m.head.text(statekey.UnitPower) == statekey.ACOff:
 		// A controller with no AC is dark: nothing it was asked before the loss may land after it.
-		return refused(ACOff)
+		return refused(statekey.ACOff)
 	case s.own != "" && s.own == controller || s.computer != "" && s.computer == w.Power:
 		return Result{}
 	case s.flash == nil || slices.ContainsFunc(s.flash, func(part string) bool { return !flashes(w, part) }):

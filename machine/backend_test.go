@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -188,7 +189,7 @@ func TestBackendOrders(t *testing.T) {
 			clk.Advance(time.Hour)
 			applied(t, m, shutdown)
 			clk.Advance(time.Hour)
-			wantValue(t, m, hostPower, machine.PowerOn, "an hour after a press no guest answered")
+			wantValue(t, m, hostPower, statekey.PowerOn, "an hour after a press no guest answered")
 		})
 		t.Run("a loss of AC is a kill whatever the computer's chart makes of it", func(t *testing.T) {
 			untold, guarded := rigHardware(), rigHardware()
@@ -276,7 +277,7 @@ func TestBackendStalls(t *testing.T) {
 		clk.Advance(2 * time.Second)
 		wantValue(t, m, hostBoot, memInit, "after a POST step's time")
 		applied(t, m, nmi, shutdown, hostOff)
-		wantValue(t, m, hostPower, machine.PowerOff, "after a power-off its backend has not seen")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after a power-off its backend has not seen")
 		m.Stop()
 	})
 	t.Run("orders given before a stop still reach it", func(t *testing.T) {
@@ -337,7 +338,7 @@ func TestBackendStalls(t *testing.T) {
 		clk.Advance(time.Hour)
 		applied(t, m, shutdown)
 		wantOrders(t, b.Backend, anOrder(backend.Start, 1), anOrder(backend.Press, 1), anOrder(backend.Kill, 1))
-		wantValue(t, m, hostPower, machine.PowerOff, "once the guest answered the press")
+		wantValue(t, m, hostPower, statekey.PowerOff, "once the guest answered the press")
 	})
 }
 
@@ -360,9 +361,9 @@ type landing struct {
 	b *machinetest.Backend
 }
 
-func (*landing) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
+func (*landing) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
 
-func (h *landing) Took(c machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
+func (h *landing) Took(c machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	apply func(machine.Command) machine.Result) {
 	if c != hostOn {
 		return
@@ -390,9 +391,9 @@ func TestBackendEvents(t *testing.T) {
 			mustDo(t, m, c, machine.Refused)
 		}
 		nothingPublished(t, m, seq, "events of other starts")
-		wantValue(t, m, hostPower, machine.PowerOn, "after events of other starts")
+		wantValue(t, m, hostPower, statekey.PowerOn, "after events of other starts")
 		applied(t, m, turnedOff(2))
-		wantValue(t, m, hostPower, machine.PowerOff, "after an off of this start")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after an off of this start")
 		wantOrders(t, b, anOrder(backend.Start, 1), anOrder(backend.Kill, 1), anOrder(backend.Start, 2), anOrder(backend.Kill, 2))
 	})
 	t.Run("T-HOST-004", func(t *testing.T) {
@@ -413,7 +414,7 @@ func TestBackendEvents(t *testing.T) {
 		mustDo(t, m, cmd(guest, machine.Power{Computer: "host", Op: machine.Off}), machine.Unreachable)
 		nothingPublished(t, m, seq, "what others than its backend say of the host")
 		applied(t, m, turnedOff(1))
-		wantValue(t, m, hostPower, machine.PowerOff, "after its own backend's word")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after its own backend's word")
 		t.Run("nor is one taken for a computer the timers run", func(t *testing.T) {
 			m := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 			applied(t, m, hostOn)
@@ -422,7 +423,7 @@ func TestBackendEvents(t *testing.T) {
 					t.Errorf("%+v = %+v, want it refused", c, got)
 				}
 			}
-			wantValue(t, m, hostPower, machine.PowerOn, "with no backend to turn it off")
+			wantValue(t, m, hostPower, statekey.PowerOn, "with no backend to turn it off")
 		})
 	})
 	t.Run("an answered request reads as the timers' does, batch for batch", func(t *testing.T) {
@@ -483,7 +484,7 @@ func TestBackendEvents(t *testing.T) {
 				applied(t, m, hostOn)
 				mustDo(t, m, hostOff, machine.Refused)
 				applied(t, m, turnedOff(1))
-				wantValue(t, m, hostPower, machine.PowerOff, "after the guest turned off")
+				wantValue(t, m, hostPower, statekey.PowerOff, "after the guest turned off")
 				wantOrders(t, b, anOrder(backend.Start, 1), anOrder(backend.Kill, 1))
 			})
 		}
@@ -493,11 +494,11 @@ func TestBackendEvents(t *testing.T) {
 		applied(t, m, hostOn)
 		clk.Advance(time.Hour)
 		applied(t, m, turnedOff(1))
-		wantValue(t, m, hostPower, machine.PoweringOff, "as the guest turns off")
+		wantValue(t, m, hostPower, statekey.PoweringOff, "as the guest turns off")
 		clk.Advance(3*time.Second - time.Nanosecond)
 		applied(t, m, nmi)
 		clk.Advance(time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PowerOff, "at the end of the platform's time")
+		wantValue(t, m, hostPower, statekey.PowerOff, "at the end of the platform's time")
 		wantOrders(t, b, anOrder(backend.Start, 1), anOrder(backend.NMI, 1), anOrder(backend.Kill, 1))
 	})
 	t.Run("a guest's reset or off under a reset of the machine's is the machine's", func(t *testing.T) {
@@ -543,9 +544,9 @@ func TestWordsFromBeforeReset(t *testing.T) {
 		lost := cmd(guest, machine.GuestOff{Computer: "host", Start: 1, Lost: true})
 		refusedBy(t, m, turnedOff(1), "stale-start")
 		refusedBy(t, m, lost, "stale-start")
-		wantValue(t, m, hostPower, machine.PowerOn, "after the off of the boot before the reset")
+		wantValue(t, m, hostPower, statekey.PowerOn, "after the off of the boot before the reset")
 		applied(t, m, onceReset(turnedOff(1)))
-		wantValue(t, m, hostPower, machine.PowerOff, "after an off of the boot that runs")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after an off of the boot that runs")
 	})
 	t.Run("each reset counts, and a new start counts from none", func(t *testing.T) {
 		m, _, b := backed(t, nil)
@@ -619,7 +620,7 @@ func TestPowerButton(t *testing.T) {
 				for _, op := range []machine.PowerOp{machine.Button, machine.ButtonHold} {
 					r := mk(t, machine.OSHonours)
 					applied(t, r.m, hostOp(operator, op))
-					wantValue(t, r.m, hostPower, machine.PowerOn, string(op)+" of a computer that is off")
+					wantValue(t, r.m, hostPower, statekey.PowerOn, string(op)+" of a computer that is off")
 					if r.b != nil {
 						applied(t, r.m, nmi)
 						wantOrders(t, r.b, anOrder(backend.Start, 1), anOrder(backend.NMI, 1))
@@ -636,13 +637,13 @@ func TestPowerButton(t *testing.T) {
 				t.Run(name+" a computer that runs, its OS "+string(os)+": the button asks it", func(t *testing.T) {
 					r := run(t)
 					applied(t, r.m, hostOp(operator, machine.Button))
-					wantValue(t, r.m, hostPower, machine.PowerOn, "just after the press")
+					wantValue(t, r.m, hostPower, statekey.PowerOn, "just after the press")
 					switch {
 					case os == machine.OSHonours && r.b == nil:
 						r.clk.Advance(shutdownFor - time.Nanosecond)
-						wantValue(t, r.m, hostPower, machine.PowerOn, "before the OS's time")
+						wantValue(t, r.m, hostPower, statekey.PowerOn, "before the OS's time")
 						r.clk.Advance(time.Nanosecond)
-						wantValue(t, r.m, hostPower, machine.PowerOff, "at the OS's time")
+						wantValue(t, r.m, hostPower, statekey.PowerOff, "at the OS's time")
 					case os == machine.OSHonours:
 						applied(t, r.m, nmi)
 						wantOrders(t, r.b, anOrder(backend.Start, 1), anOrder(backend.Press, 1), anOrder(backend.NMI, 1))
@@ -652,13 +653,13 @@ func TestPowerButton(t *testing.T) {
 					}
 					if os == machine.OSIgnores || r.b != nil {
 						r.clk.Advance(time.Hour)
-						wantValue(t, r.m, hostPower, machine.PowerOn, "an hour after a press the OS did not answer")
+						wantValue(t, r.m, hostPower, statekey.PowerOn, "an hour after a press the OS did not answer")
 					}
 				})
 				t.Run(name+" a computer that runs, its OS "+string(os)+": the hold turns it off at once", func(t *testing.T) {
 					r := run(t)
 					applied(t, r.m, hostOp(operator, machine.ButtonHold))
-					wantValue(t, r.m, hostPower, machine.PowerOff, "just after the hold")
+					wantValue(t, r.m, hostPower, statekey.PowerOff, "just after the hold")
 					if r.b != nil {
 						applied(t, r.m, hostOn)
 						wantOrders(t, r.b, anOrder(backend.Start, 1), anOrder(backend.Kill, 1), anOrder(backend.Start, 2))
@@ -672,7 +673,7 @@ func TestPowerButton(t *testing.T) {
 			clk.Advance(time.Hour)
 			applied(t, m, hostOp(bmc, machine.Button))
 			clk.Advance(time.Hour)
-			wantValue(t, m, hostPower, machine.PowerOn, "after a press no guest answered")
+			wantValue(t, m, hostPower, statekey.PowerOn, "after a press no guest answered")
 			applied(t, m, hostCycle(bmc, machine.HostReset))
 			refusedBy(t, m, hostOp(bmc, machine.Button), "transition")
 			seq := m.View().Seq()
@@ -687,7 +688,7 @@ func TestPowerButton(t *testing.T) {
 			for _, op := range []machine.PowerOp{machine.Button, machine.ButtonHold} {
 				m := build(t, rigOpts{})
 				applied(t, m, hostOp(operator, op))
-				wantValue(t, m, hostPower, machine.PowerOff, string(op)+" of a computer with no OS to ask")
+				wantValue(t, m, hostPower, statekey.PowerOff, string(op)+" of a computer with no OS to ask")
 			}
 		})
 	})
@@ -715,7 +716,7 @@ func TestBackendOS(t *testing.T) {
 			clk.Advance(time.Hour)
 			applied(t, m, nmi)
 			wantOrders(t, b, anOrder(start, 1), anOrder(nmiOp, 1))
-			wantValue(t, m, hostPower, machine.PowerOn, "an hour after the request")
+			wantValue(t, m, hostPower, statekey.PowerOn, "an hour after the request")
 		})
 		t.Run("an OS that ignores it is given none before it has booted either", func(t *testing.T) {
 			m, _, b := backedBy(t, machine.OSIgnores, nil)
@@ -756,7 +757,7 @@ func TestBackendOS(t *testing.T) {
 		wantOrders(t, b, anOrder(start, 1), anOrder(press, 1), anOrder(nmiOp, 1), anOrder(nmiOp, 1))
 		applied(t, m, turnedOff(1))
 		clk.Advance(time.Hour)
-		wantValue(t, m, hostPower, machine.PowerOff, "a restart asked while a shutdown waited is no restart")
+		wantValue(t, m, hostPower, statekey.PowerOff, "a restart asked while a shutdown waited is no restart")
 	})
 	for name, c := range map[string]machine.Command{"a host reset": hostCycle(bmc, machine.HostReset), "a kill": hostOff} {
 		t.Run("a request that waits is gone with "+name+": no press follows", func(t *testing.T) {
@@ -798,16 +799,16 @@ func TestBackendRestart(t *testing.T) {
 	t.Run("the computer powers on again once the guest's power-off has ended, with the platform's delays", func(t *testing.T) {
 		m, clk, b := up(t, slow)
 		applied(t, m, restart, turnedOff(1))
-		wantValue(t, m, hostPower, machine.PoweringOff, "as the guest turns off")
+		wantValue(t, m, hostPower, statekey.PoweringOff, "as the guest turns off")
 		clk.Advance(3*time.Second - time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PoweringOff, "just before the power-off ends")
+		wantValue(t, m, hostPower, statekey.PoweringOff, "just before the power-off ends")
 		clk.Advance(time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PoweringOn, "as the power-off ends")
+		wantValue(t, m, hostPower, statekey.PoweringOn, "as the power-off ends")
 		clk.Advance(5*time.Second - time.Nanosecond)
-		wantValue(t, m, hostPower, machine.PoweringOn, "just before the power-on ends")
+		wantValue(t, m, hostPower, statekey.PoweringOn, "just before the power-on ends")
 		clk.Advance(time.Nanosecond)
 		applied(t, m, nmi)
-		wantValue(t, m, hostPower, machine.PowerOn, "when the power-on ends")
+		wantValue(t, m, hostPower, statekey.PowerOn, "when the power-on ends")
 		wantOrders(t, b, anOrder(start, 1), anOrder(press, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(nmiOp, 2))
 	})
 	t.Run("with no delay it is one step, the start one more", func(t *testing.T) {
@@ -832,13 +833,13 @@ func TestBackendRestart(t *testing.T) {
 		applied(t, m, restart)
 		clk.Advance(5 * time.Minute)
 		applied(t, m, turnedOff(1), nmi)
-		wantValue(t, m, hostPower, machine.PowerOn, "a guest off as the ask lapses")
+		wantValue(t, m, hostPower, statekey.PowerOn, "a guest off as the ask lapses")
 		wantOrders(t, b, anOrder(start, 1), anOrder(press, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(nmiOp, 2))
 		m, clk, _ = up(t, nil)
 		applied(t, m, restart)
 		clk.Advance(5*time.Minute + time.Nanosecond)
 		applied(t, m, turnedOff(1))
-		wantValue(t, m, hostPower, machine.PowerOff, "a guest off after the ask lapsed")
+		wantValue(t, m, hostPower, statekey.PowerOff, "a guest off after the ask lapsed")
 	})
 	// Each of these ends the ask: the guest that turns off of the start after it stays off.
 	for name, c := range map[string]struct {
@@ -857,7 +858,7 @@ func TestBackendRestart(t *testing.T) {
 			applied(t, m, restart)
 			applied(t, m, c.acts...)
 			applied(t, m, c.off)
-			wantValue(t, m, hostPower, machine.PowerOff, "the guest's off after "+name)
+			wantValue(t, m, hostPower, statekey.PowerOff, "the guest's off after "+name)
 		})
 	}
 	t.Run("not after a kill that is not of the guest's power-off", func(t *testing.T) {
@@ -868,14 +869,14 @@ func TestBackendRestart(t *testing.T) {
 		clk.Advance(5 * time.Second)
 		applied(t, m, hostOff)
 		clk.Advance(time.Hour)
-		wantValue(t, m, hostPower, machine.PowerOff, "after a forced off of a later start")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after a forced off of a later start")
 		wantOrders(t, b, anOrder(start, 1), anOrder(press, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(kill, 2))
 	})
 	t.Run("not after the operator's AC cycle takes the power under the guest's power-off", func(t *testing.T) {
 		m, clk, b := up(t, slow)
 		applied(t, m, restart, turnedOff(1), hostCycle(operator, machine.ACCycle))
 		clk.Advance(time.Hour)
-		wantValue(t, m, hostPower, machine.PowerOff, "after the cycle")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after the cycle")
 		applied(t, m, hostOn)
 		clk.Advance(5 * time.Second)
 		applied(t, m, nmi)
@@ -884,9 +885,9 @@ func TestBackendRestart(t *testing.T) {
 	t.Run("a lost host turns off as a guest's off does, and is not restarted", func(t *testing.T) {
 		m, clk, b := up(t, slow)
 		applied(t, m, restart, cmd(guest, machine.GuestOff{Computer: "host", Start: 1, Lost: true}))
-		wantValue(t, m, hostPower, machine.PoweringOff, "as the host is lost")
+		wantValue(t, m, hostPower, statekey.PoweringOff, "as the host is lost")
 		clk.Advance(time.Hour)
-		wantValue(t, m, hostPower, machine.PowerOff, "after the host was lost")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after the host was lost")
 		applied(t, m, hostOn)
 		clk.Advance(5 * time.Second)
 		applied(t, m, nmi)
@@ -899,18 +900,18 @@ func TestBackendRestart(t *testing.T) {
 		m, _ := driven(t, rigOpts{hw: hw, state: standby(), hosts: none(machine.OSHonours)})
 		b := machinetest.NewBackend()
 		attachTo(t, m, "host", b)
-		applied(t, m, hostOn, restart, cmd(operator, machine.Condition{Component: "psu1", Health: machine.HealthCritical}),
+		applied(t, m, hostOn, restart, cmd(operator, machine.Condition{Component: "psu1", Health: statekey.HealthCritical}),
 			turnedOff(1))
-		wantValue(t, m, hostPower, machine.PowerOff, "once the guest is off and the PSU is not healthy")
-		wantValue(t, m, nodePower, machine.Standby, "the node, with the power-on refused")
-		applied(t, m, cmd(operator, machine.Condition{Component: "psu1", Health: machine.HealthOK}), hostOn, nmi)
+		wantValue(t, m, hostPower, statekey.PowerOff, "once the guest is off and the PSU is not healthy")
+		wantValue(t, m, nodePower, statekey.Standby, "the node, with the power-on refused")
+		applied(t, m, cmd(operator, machine.Condition{Component: "psu1", Health: statekey.HealthOK}), hostOn, nmi)
 		wantOrders(t, b, anOrder(start, 1), anOrder(press, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(nmiOp, 2))
 	})
 	t.Run("a hook that declines the request arms nothing", func(t *testing.T) {
 		m, _, b := up(t, nil)
 		m.Hook("bmc", &recorder{decline: func(c machine.Command) bool { return c == restart }})
 		applied(t, m, restart, turnedOff(1))
-		wantValue(t, m, hostPower, machine.PowerOff, "the guest's off after a restart the hook declined")
+		wantValue(t, m, hostPower, statekey.PowerOff, "the guest's off after a restart the hook declined")
 		applied(t, m, hostOn, nmi)
 		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(nmiOp, 2))
 	})
@@ -1017,7 +1018,7 @@ func TestTakeBackends(t *testing.T) {
 		applied(t, from, nmi)
 		mustDo(t, from, turnedOff(1), machine.Unreachable)
 		applied(t, m, turnedOff(1), hostOn, nmi)
-		wantValue(t, m, hostPower, machine.PowerOn, "after the guest's off and a power-on")
+		wantValue(t, m, hostPower, statekey.PowerOn, "after the guest's off and a power-on")
 		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(nmiOp, 2))
 	})
 	t.Run("the backends of a machine already stopped are taken all the same", func(t *testing.T) {
@@ -1135,7 +1136,7 @@ func TestTakeBackends(t *testing.T) {
 			clk.Advance(5 * time.Second)
 			applied(t, m, hostOff)
 			clk.Advance(time.Hour)
-			wantValue(t, m, hostPower, machine.PowerOff, "after a forced off of the start that followed")
+			wantValue(t, m, hostPower, statekey.PowerOff, "after a forced off of the start that followed")
 			wantOrders(t, b, anOrder(start, 1), anOrder(press, 1), anOrder(kill, 1), anOrder(start, 2), anOrder(kill, 2))
 		})
 		t.Run("the old start runs and the new machine's computer is about to power on", func(t *testing.T) {
@@ -1286,7 +1287,7 @@ func TestRest(t *testing.T) {
 		atRest(t, m)
 		nothingPublished(t, m, seq, "a minute at rest")
 		m.Resume()
-		wantValue(t, m, hostPower, machine.PowerOff, "after the rest")
+		wantValue(t, m, hostPower, statekey.PowerOff, "after the rest")
 		batches, _, _ := m.Events(seq)
 		if len(batches) == 0 || !batches[0].At.Equal(due) {
 			t.Errorf("the rest ended with %+v, want the power-off at %v", batches, due)
@@ -1304,9 +1305,9 @@ func TestRest(t *testing.T) {
 		clk.Advance(4 * time.Second)
 		applied(t, m, hostOn)
 		m.Resume()
-		wantValue(t, m, hostPower, machine.PoweringOn, "4 s into a power-on of 5 s")
+		wantValue(t, m, hostPower, statekey.PoweringOn, "4 s into a power-on of 5 s")
 		clk.Advance(time.Second)
-		wantValue(t, m, hostPower, machine.PowerOn, "at its end")
+		wantValue(t, m, hostPower, statekey.PowerOn, "at its end")
 	})
 	t.Run("no tick is sampled at rest, and each is after it", func(t *testing.T) {
 		m, clk := sigRig(t, rigOpts{})

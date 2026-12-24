@@ -3,13 +3,13 @@
 package machine_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/sineferro/roost/clock"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -49,12 +49,12 @@ func TestCounterTable(t *testing.T) {
 }
 
 // errorsAt is the rig with the GPU's error count at text.
-func errorsAt(state map[machine.Key]machine.Value, text string) map[machine.Key]machine.Value {
+func errorsAt(state map[statekey.Key]machine.Value, text string) map[statekey.Key]machine.Value {
 	state[gpuErrors] = valid(text)
 	return state
 }
 
-var gpuErrors = machine.Quantity("gpu1.errors")
+var gpuErrors = statekey.Quantity("gpu1.errors")
 
 func TestCounterResets(t *testing.T) {
 	on := func(id string, resetOn ...string) *platform.Hardware {
@@ -68,7 +68,7 @@ func TestCounterResets(t *testing.T) {
 		name    string
 		id      string
 		resetOn string
-		state   map[machine.Key]machine.Value
+		state   map[statekey.Key]machine.Value
 		act     machine.Command
 		want    string
 	}{
@@ -97,16 +97,16 @@ func TestCounterResets(t *testing.T) {
 			cmd(operator, machine.Reset{Target: "host", Class: machine.HostReset}), "5"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.state[machine.Quantity(c.id)] = valid("5")
+			c.state[statekey.Quantity(c.id)] = valid("5")
 			m := build(t, rigOpts{hw: on(c.id, c.resetOn), state: c.state})
 			applied(t, m, c.act)
-			if got := read(m.View(), machine.Quantity(c.id))[machine.Quantity(c.id)].Text; got != c.want {
+			if got := read(m.View(), statekey.Quantity(c.id))[statekey.Quantity(c.id)].Text; got != c.want {
 				t.Errorf("reset on %s, the count reads %q, want %q", c.resetOn, got, c.want)
 			}
 		})
 	}
 	t.Run("an event a chart turns the node's into", func(t *testing.T) {
-		psu := machine.Quantity("psu1.uptime")
+		psu := statekey.Quantity("psu1.uptime")
 		state := dark()
 		state[psu] = valid("5")
 		m := build(t, rigOpts{hw: on("psu1.uptime", "power-on"), state: state})
@@ -116,7 +116,7 @@ func TestCounterResets(t *testing.T) {
 		}
 	})
 	t.Run("a standby its chart turns a power-off into takes its power", func(t *testing.T) {
-		nic := machine.Quantity("nic1.errors")
+		nic := statekey.Quantity("nic1.errors")
 		hw := on("nic1.errors", "power-off")
 		chart := hw.Statechart["nic1"]
 		chart.ParentEvents = map[string]string{"ac-loss": "propagate", "power-on": "propagate", "power-off": "standby"}
@@ -142,18 +142,6 @@ func TestCounterResets(t *testing.T) {
 			if got := read(m.View(), gpuErrors)[gpuErrors].Text; got != "9" {
 				t.Errorf("after %+v, the held count reads %q, want 9", act.Act, got)
 			}
-		}
-	})
-	t.Run("a reset on an event its part never goes through is refused", func(t *testing.T) {
-		for _, ev := range []string{"host-reset", "standby", "ac-loss "} {
-			_, err := machine.New(machine.Config{SKU: "rig", Hardware: rig(ev), State: powered(), Clock: clock.NewDriven(epoch),
-				History: 8})
-			if !errors.Is(err, machine.ErrConfig) || ev != "ac-loss " && !errors.Is(err, machine.ErrNeverReset) {
-				t.Errorf("reset on %q: New = %v; want ErrNeverReset", ev, err)
-			}
-		}
-		for _, ev := range []string{"perst", "power-on", "reseat", "ac-restore"} {
-			tryNew(t, ev, machine.Config{SKU: "rig", Hardware: rig(ev), State: powered()}, true)
 		}
 	})
 }

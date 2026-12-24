@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/generate"
 )
@@ -21,13 +22,13 @@ func TestBindInvalidForms(t *testing.T) {
 	p.Bodies.Invalid = map[profile.Surface]profile.Value[profile.Invalid]{profile.SensorReading: {V: stated},
 		profile.Report: {V: stated}}
 	p.Relays = map[string]profile.Relay{"relay": relayCtl}
-	var rs []generate.Resource
+	var rs []quantity.Resource
 	for path, body := range capture {
 		c := "bmc"
 		if strings.Contains(path, "RELAY_") {
 			c = "relay"
 		}
-		rs = append(rs, generate.Resource{Path: path, Body: []byte(body), Controller: c})
+		rs = append(rs, quantity.Resource{Path: path, Body: []byte(body), Controller: c})
 	}
 	b, err := generate.Generate(rs, nil, nums)
 	if err != nil {

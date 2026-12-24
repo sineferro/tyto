@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
@@ -126,7 +126,7 @@ func TestIPMIOEMActs(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
 	count := func() string {
-		v := machineAt(t, r.n, machine.Region("host", machine.Resets))
+		v := machineAt(t, r.n, statekey.Region("host", statekey.Resets))
 		return v.Text
 	}
 	acts := func(what string, s *ipmiclient.Session, code uint8, resets bool) {

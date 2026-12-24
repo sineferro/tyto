@@ -8,17 +8,18 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
 // unreadable answers readingsPath, captured as body, with bs bound, every key of values unpowered but those in valid.
-func unreadable(t *testing.T, body string, values map[machine.Key]string, valid []machine.Key, pins controller.Pins,
+func unreadable(t *testing.T, body string, values map[statekey.Key]string, valid []statekey.Key, pins controller.Pins,
 	bs ...controller.BoundProperty) string {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
-	state := map[machine.Key]machine.Value{}
+	state := map[statekey.Key]machine.Value{}
 	for k, v := range values {
 		state[k] = machine.Value{Text: v, Validity: machine.Unpowered}
 	}
@@ -46,7 +47,7 @@ func unreadable(t *testing.T, body string, values map[machine.Key]string, valid 
 // of a reading the machine can read.
 func TestInvalidForm(t *testing.T) {
 	const sensor = `{"Reading":31,"Status":{"State":"Enabled","Health":"OK"},"Name":"T"}`
-	vals := map[machine.Key]string{"r": "35", "a": "1", "b": "2", "c": "3"}
+	vals := map[statekey.Key]string{"r": "35", "a": "1", "b": "2", "c": "3"}
 	bound := func(f profile.Invalid) controller.BoundProperty {
 		return controller.BoundProperty{Pointer: "/Reading", Key: "r", Number: profile.AsCaptured, Invalid: f}
 	}
@@ -70,7 +71,7 @@ func TestInvalidForm(t *testing.T) {
 				t.Errorf("unpowered: %s, want %s", got, c.want)
 			}
 			want := `{"Reading":35,"Status":{"State":"Enabled","Health":"OK"},"Name":"T"}`
-			if got := unreadable(t, sensor, vals, []machine.Key{"r"}, nil, bound(c.form)); got != want {
+			if got := unreadable(t, sensor, vals, []statekey.Key{"r"}, nil, bound(c.form)); got != want {
 				t.Errorf("readable: %s, want %s", got, want)
 			}
 		})
@@ -104,7 +105,7 @@ func TestInvalidForm(t *testing.T) {
 			{"spaced", "{ \"A\" : 1 ,\n \"B\" : 2 }", "{ \"B\" : 2 }"},
 		} {
 			p := map[string]string{"first": "/A", "between": "/B", "last": "/C", "alone": "/A", "spaced": "/A"}[c.name]
-			b := controller.BoundProperty{Pointer: p, Key: machine.Key(map[string]string{"/A": "a", "/B": "b", "/C": "c"}[p]),
+			b := controller.BoundProperty{Pointer: p, Key: statekey.Key(map[string]string{"/A": "a", "/B": "b", "/C": "c"}[p]),
 				Invalid: left}
 			if got := unreadable(t, c.body, vals, nil, nil, b); got != c.want {
 				t.Errorf("%s: %s, want %s", c.name, got, c.want)
@@ -139,23 +140,23 @@ func TestInvalidForm(t *testing.T) {
 	t.Run("the form's status is written over a state the machine gives the same place", func(t *testing.T) {
 		b := bound(profile.Invalid{Reading: profile.Null, State: "Absent"})
 		state := controller.BoundProperty{Pointer: "/Status/State", Key: "s", Kind: controller.Text}
-		values := map[machine.Key]string{"r": "35", "s": "Standby"}
+		values := map[statekey.Key]string{"r": "35", "s": "Standby"}
 		want := `{"Reading":null,"Status":{"State":"Absent","Health":"OK"},"Name":"T"}`
-		if got := unreadable(t, sensor, values, []machine.Key{"s"}, nil, b, state); got != want {
+		if got := unreadable(t, sensor, values, []statekey.Key{"s"}, nil, b, state); got != want {
 			t.Errorf("%s, want %s", got, want)
 		}
 		want = `{"Reading":35,"Status":{"State":"Standby","Health":"OK"},"Name":"T"}`
-		if got := unreadable(t, sensor, values, []machine.Key{"r", "s"}, nil, b, state); got != want {
+		if got := unreadable(t, sensor, values, []statekey.Key{"r", "s"}, nil, b, state); got != want {
 			t.Errorf("readable: %s, want %s", got, want)
 		}
 	})
 	t.Run("an absent part's state is Absent, whatever the form's", func(t *testing.T) {
 		b := bound(profile.Invalid{Reading: profile.Null, State: "UnavailableOffline"})
 		state := controller.BoundProperty{Pointer: "/Status/State", Part: "gpu3", Kind: controller.Text}
-		gone := machine.Faulted("gpu3", machine.FaultAbsent)
-		values := map[machine.Key]string{"r": "35", gone: ""}
+		gone := statekey.Faulted("gpu3", statekey.FaultAbsent)
+		values := map[statekey.Key]string{"r": "35", gone: ""}
 		want := `{"Reading":null,"Status":{"State":"Absent","Health":"OK"},"Name":"T"}`
-		if got := unreadable(t, sensor, values, []machine.Key{gone}, nil, b, state); got != want {
+		if got := unreadable(t, sensor, values, []statekey.Key{gone}, nil, b, state); got != want {
 			t.Errorf("%s, want %s", got, want)
 		}
 	})
@@ -190,8 +191,8 @@ func TestInvalidDropped(t *testing.T) {
 			b:       {{Pointer: "/Reading", Key: "rb", Invalid: f}},
 			thermal: {{Pointer: "/Temperatures/1/ReadingCelsius", Key: "rb", Invalid: f}}}
 	}
-	vals := func(rb machine.Validity) map[machine.Key]machine.Value {
-		return map[machine.Key]machine.Value{"ra": valid("31"), "rb": {Text: "32", Validity: rb}}
+	vals := func(rb machine.Validity) map[statekey.Key]machine.Value {
+		return map[statekey.Key]machine.Value{"ra": valid("31"), "rb": {Text: "32", Validity: rb}}
 	}
 	for _, c := range []struct {
 		name           string
@@ -235,7 +236,7 @@ func TestInvalidDropped(t *testing.T) {
 		})
 	}
 	t.Run("a count read as captured, past what a counter counts, is readable, listed and found", func(t *testing.T) {
-		wide := map[machine.Key]machine.Value{"ra": valid("31"), "rb": valid("18446744073709551615")}
+		wide := map[statekey.Key]machine.Value{"ra": valid("31"), "rb": valid("18446744073709551615")}
 		got := staged(t, bodies, at(profile.Dropped), wide)
 		if l := got.body(t, sensors); l != listing {
 			t.Errorf("the collection: %s, want %s", l, listing)

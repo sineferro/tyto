@@ -5,13 +5,13 @@ package serve
 import (
 	"errors"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/machinefile"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/yamlread"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/node"
 )
 

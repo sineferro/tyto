@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -22,7 +23,7 @@ func TestWrittenScalars(t *testing.T) {
 			`{"A":46,"B":"45.500000"}`},
 	} {
 		t.Run(c.what, func(t *testing.T) {
-			m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[machine.Key]machine.Value{
+			m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
 				"q": {Text: c.v, Validity: machine.Valid}})
 			at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 			var bs []BoundProperty
@@ -44,7 +45,7 @@ func TestWrittenScalars(t *testing.T) {
 func TestDefectUnbound(t *testing.T) {
 	t.Parallel()
 	const twice = `{"A":44,"B":1,"B":2}`
-	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[machine.Key]machine.Value{
+	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
 		"q": {Text: "45.5", Validity: machine.Valid}})
 	s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return []BoundProperty{{Pointer: "/A", Key: "q"}} }}}
 	for body, want := range map[string]string{twice: twice, `{"A":44,"B":1}`: `{"A":46,"B":1}`} {

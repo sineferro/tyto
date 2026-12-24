@@ -14,17 +14,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/ingest/replica"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/admitted"
 )
 
 // startOf is the start at its first bundle of the machine of the test roost that name names, with changes made to its files.
@@ -82,18 +83,19 @@ func TestShownKeys(t *testing.T) {
 	t.Parallel()
 	t.Run("each controller compares the keys its own bodies show, and the absent and dark faults of each part shown",
 		func(t *testing.T) {
-			power, temp := machine.Region("host", machine.PowerRegion), machine.Quantity("temp")
-			bp := &Blueprint{derived: generate.Derived{Binding: generate.Binding{Rows: []generate.Row{
-				{Controller: "bmc", Source: generate.Source(power.String())},
+			power, temp := statekey.Region("host", statekey.PowerRegion), statekey.Quantity("temp")
+			bp := &Blueprint{derived: generate.Derived{Binding: generate.Binding{Rows: []quantity.Row{
+				{Controller: "bmc", Source: quantity.Source(power.String())},
 				{Controller: "bmc", Source: "c:fan1"},
-				{Controller: "sat", Source: generate.Source(temp.String())},
+				{Controller: "sat", Source: quantity.Source(temp.String())},
 			}}}}
-			want := []machine.Key{machine.Faulted("fan1", machine.FaultAbsent), machine.Faulted("fan1", machine.FaultDark), power}
-			slices.SortFunc(want, cmp.Compare[machine.Key])
+			want := []statekey.Key{statekey.Faulted("fan1", statekey.FaultAbsent),
+				statekey.Faulted("fan1", statekey.FaultDark), power}
+			slices.SortFunc(want, cmp.Compare[statekey.Key])
 			if got := bp.ShownKeys("bmc"); !slices.Equal(got, want) {
 				t.Errorf("the BMC compares %v, want %v", got, want)
 			}
-			if got := bp.ShownKeys("sat"); !slices.Equal(got, []machine.Key{temp}) {
+			if got := bp.ShownKeys("sat"); !slices.Equal(got, []statekey.Key{temp}) {
 				t.Errorf("the relay compares %v, want only %v", got, temp)
 			}
 			if got := bp.ShownKeys("none"); len(got) != 0 {
@@ -160,7 +162,7 @@ func TestInputsLeaveOutDefects(t *testing.T) {
 			machines.Replace("platforms/relay/controllers/bmc/L1.yaml",
 				"  - {at: \""+inlet+"#/Reading\", source: \"q:chassis.inlet0\"}\n", ""))...)
 		return slices.ContainsFunc(inputsOf(res, recorded.New(res.Store())).Resources,
-			func(r generate.Resource) bool { return r.Path == inlet })
+			func(r quantity.Resource) bool { return r.Path == inlet })
 	}
 	if !reads("Id") {
 		t.Error("the model does not derive from a strict body")

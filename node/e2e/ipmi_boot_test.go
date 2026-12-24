@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
@@ -208,9 +208,7 @@ func TestIPMIBoot(t *testing.T) {
 	})
 }
 
-// What becomes of the valid bit that a countdown is to clear, in each case that the countdown meets.
-// The machine's acts and the controller's reset end flags that expire, and acts that cut no AC leave them. Parameter 3 keeps
-// the flags from their countdown.
+// The machine's acts and the controller's reset end flags that expire, and acts that cut no AC leave them.
 func TestIPMIBootCountdown(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -242,10 +240,6 @@ func TestIPMIBootCountdown(t *testing.T) {
 	}
 }
 
-// Flags that never expire outlive a loss of AC and a reset of the controller too, and parameter 3 has no say in it.
-// Flags set over and over have one countdown between them.
-// Flags that parameter 3 keeps are IPMI's still: its clearing has them expire, and a reset of the controller, which takes the
-// parameter, or a loss of AC ends them.
 // A host whose POST takes no time has booted by the end of an AC cycle, which took the flags before it.
 func TestIPMIBootLostFirst(t *testing.T) {
 	t.Parallel()
@@ -266,17 +260,8 @@ func TestIPMIBootLostFirst(t *testing.T) {
 	}
 }
 
-// Of what else the flags ask for, a CMOS clear and a verbosity read back as written while the flags stand, and go with them. The
-// rest reads as zeros.
-// The controller's own end of the flags is no write that an armed desync counts or loses.
-// A Chassis Control that starts no boot has the countdown begin again, which then ends.
-// What a reset of the controller, of the system and a restore leave of the parameters that the controller alone holds.
-// A countdown goes on over a snapshot with what it had left of it, and so does the store that only a surface shows.
-// A restore to a state from before the flags leaves nothing that counts down to the end of the override there.
-// What a snapshot holds of the boot options that the controller could not have written is refused, and changes nothing. A
-// factory default empties the store that the controller holds.
-// A snapshot holds the flags with their countdown and their store, and one of a form that no controller writes, or that this
-// one could not have written, is refused and changes nothing.
+// A snapshot holds the flags with their countdown, what the countdown had left, and their store. One that this controller could
+// not have written is refused and changes nothing.
 func TestIPMIBootStoreKept(t *testing.T) {
 	t.Parallel()
 	r := booting(t, splitForRedfish, expiring)
@@ -331,12 +316,6 @@ func TestIPMIBootOptionsKept(t *testing.T) {
 	}
 }
 
-// A store that only the controller holds has all of the override but the boot order, which is one for both, and nothing that
-// a boot took of the other.
-// A boot that takes a one-time override leaves the target None and no next boot, over either surface and whichever set it,
-// unless the capture lists no None, which the system then never shows: the target stays. Any other override keeps its target.
-// What a desync has the controller believe of an override goes as a boot takes the one that stands, but for an enablement that
-// it believes in.
 // levelsBooting are two levels of one platform whose systems have an override, each with what its set says of IPMI.
 func levelsBooting(t *testing.T, first, second string, more ...machines.Change) rig {
 	t.Helper()

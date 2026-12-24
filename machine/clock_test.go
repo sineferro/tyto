@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
-var hostClock = machine.Region("host", machine.ClockOffset)
+var hostClock = statekey.Region("host", statekey.ClockOffset)
 
 func setClock(start uint64, by time.Duration) machine.Command {
 	return cmd(guest, machine.GuestClock{Computer: "host", Start: start, Offset: by})
@@ -245,10 +246,10 @@ func TestClockAt(t *testing.T) {
 // twiceSet is a hook that sets the RTC again in the step of the set it is told of.
 type twiceSet struct{ first, then machine.Command }
 
-func (*twiceSet) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
-func (*twiceSet) Shown()                                                                {}
+func (*twiceSet) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
+func (*twiceSet) Shown()                                                                 {}
 
-func (h *twiceSet) Took(c machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
+func (h *twiceSet) Took(c machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	apply func(machine.Command) machine.Result) {
 	if c == h.first {
 		apply(h.then)

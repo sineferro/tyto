@@ -12,8 +12,8 @@ import (
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/registry"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // messages are the Base registry's messages, those a controller answers with among them; their wording is the registry's.

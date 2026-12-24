@@ -30,11 +30,11 @@ func Run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 	return cli.Run(ctx, newRoot(environ), args, stdin, stdout, stderr)
 }
 
-// program is tyto, to the commands that name it.
-var program = config.Program{Name: "tyto", Env: "TYTO_"}
+// Program is tyto, to the commands that name it.
+var Program = config.Program{Name: "tyto", Env: "TYTO_", Roost: "tyto roost"}
 
 // newRoot is tyto's command tree, run with the environment environ lists.
-func newRoot(environ []string) *cobra.Command { return cli.New(program, usage, tools(), environ) }
+func newRoot(environ []string) *cobra.Command { return cli.New(Program, usage, tools(), environ) }
 
 // tools are tyto's commands, which the references are drawn from too.
 func tools() []cli.Tool {

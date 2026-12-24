@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // FuzzOmitted holds leaving members out to JSON: whichever scalars of a body are picked, what is left is the body with

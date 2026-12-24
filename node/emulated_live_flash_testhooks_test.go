@@ -19,9 +19,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/machine"
 )
 
 // ahead is how far from the wall clock the live node's controller is set, so that a date the firmware shows is one tyto gave.
@@ -221,7 +221,7 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		f.follows(t, "the update", "Off")
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 	})
 	t.Run("T-EMUC-042", func(t *testing.T) {
 		f := boot(t)

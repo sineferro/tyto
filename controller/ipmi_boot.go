@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -148,10 +149,10 @@ type overBoot struct {
 	aside    AsideBoot
 }
 
-func (o overBoot) Value(k machine.Key) (machine.Value, bool) {
-	for item, text := range map[string]string{machine.BootEnabled: o.aside.Enabled, machine.BootTarget: o.aside.Target,
-		machine.BootMode: o.aside.Mode, machine.BootNext: o.aside.Next, machine.BootConsumed: ""} {
-		if k == machine.Region(o.computer, item) {
+func (o overBoot) Value(k statekey.Key) (machine.Value, bool) {
+	for item, text := range map[string]string{statekey.BootEnabled: o.aside.Enabled, statekey.BootTarget: o.aside.Target,
+		statekey.BootMode: o.aside.Mode, statekey.BootNext: o.aside.Next, statekey.BootConsumed: ""} {
+		if k == statekey.Region(o.computer, item) {
 			return machine.Value{Text: text, Validity: machine.Valid}, text != ""
 		}
 	}
@@ -183,10 +184,10 @@ func (s *Sim) flagWords(view View) AsideBoot {
 // wordsIn are the words of the override in a store, none of which are there once a boot took it.
 func (s *Sim) wordsIn(store machine.Instant) AsideBoot {
 	text := func(item string) string {
-		v, _ := store.Value(machine.Region(s.ipmi.chassis.Computer, item))
+		v, _ := store.Value(statekey.Region(s.ipmi.chassis.Computer, item))
 		return v.Text
 	}
-	return AsideBoot{text(machine.BootEnabled), text(machine.BootTarget), text(machine.BootMode), text(machine.BootNext)}
+	return AsideBoot{text(statekey.BootEnabled), text(statekey.BootTarget), text(statekey.BootMode), text(statekey.BootNext)}
 }
 
 // asked holds more as what a write of b to the override of the flags asks for too.
@@ -242,12 +243,12 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 }
 
 func asideOfBoot(b machine.Boot) *AsideBoot {
-	enabled := machine.Once
+	enabled := statekey.Once
 	switch {
 	case b.Disabled:
-		enabled = machine.Disabled
+		enabled = statekey.Disabled
 	case b.Continuous:
-		enabled = machine.Continuous
+		enabled = statekey.Continuous
 	}
 	return &AsideBoot{Enabled: enabled, Target: b.Target, Mode: b.Mode, Next: b.Next}
 }
@@ -366,7 +367,7 @@ func (s *Sim) setFlags(f ipmitable.BootFlags, snap machine.Instant) error {
 	b := &s.ipmi.boot
 	b.stop()
 	if f.Valid && !s.ipmi.chassis.Boot.Lasting {
-		b.count = &BootCount{Off: s.ipmi.chassis.power(snap) == machine.PowerOff, Resets: s.ipmi.chassis.resets(snap)}
+		b.count = &BootCount{Off: s.ipmi.chassis.power(snap) == statekey.PowerOff, Resets: s.ipmi.chassis.resets(snap)}
 		if b.held.Clearing&ipmitable.KeepsUncontrolled == 0 {
 			s.countFor(bootWait)
 		}
@@ -481,7 +482,7 @@ func (s *Sim) invalidate(count *BootCount) {
 		return
 	}
 	snap := s.m.View()
-	if s.ipmi.chassis.power(snap) != machine.PowerOff && (count.Off || count.Resets != s.ipmi.chassis.resets(snap)) {
+	if s.ipmi.chassis.power(snap) != statekey.PowerOff && (count.Off || count.Resets != s.ipmi.chassis.resets(snap)) {
 		s.wmu.Lock()
 		defer s.wmu.Unlock()
 		s.ipmi.boot.halt()
@@ -512,11 +513,11 @@ func (s *Sim) disarm() {
 	for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
 		if s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
 			computer, snap := s.writeRules.Systems[system], s.m.View()
-			if _, stands := snap.Value(machine.Region(computer, machine.BootEnabled)); stands {
-				mode, _ := snap.Value(machine.Region(computer, machine.BootMode))
+			if _, stands := snap.Value(statekey.Region(computer, statekey.BootEnabled)); stands {
+				mode, _ := snap.Value(statekey.Region(computer, statekey.BootMode))
 				target := overrideNone
 				if s.writeRules.BootTargetStays {
-					held, _ := snap.Value(machine.Region(computer, machine.BootTarget))
+					held, _ := snap.Value(statekey.Region(computer, statekey.BootTarget))
 					target = held.Text
 				}
 				s.actOn(machine.Boot{Computer: computer, Target: target, Mode: mode.Text, Disabled: true, Lapses: true})
@@ -606,7 +607,7 @@ func (s *Sim) takesAside(k *BootKept) bool {
 	if k.Aside == nil {
 		return !k.OfIPMI
 	}
-	enabled := Rendered(machine.Region(s.ipmi.chassis.Computer, machine.BootEnabled), k.Aside.Enabled)
+	enabled := statekey.Rendered(statekey.Region(s.ipmi.chassis.Computer, statekey.BootEnabled), k.Aside.Enabled)
 	if !s.ipmi.chassis.Boot.Split || s.ipmi.chassis.Boot.Redfish != k.OfIPMI || enabled == k.Aside.Enabled {
 		return false
 	}

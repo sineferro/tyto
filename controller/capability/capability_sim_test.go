@@ -11,8 +11,9 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -57,14 +58,14 @@ func simOn(t *testing.T, src neutral, caps platform.Capabilities) *sim {
 			Power:         platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
 			Wiring:        map[string]platform.Wiring{"ctl": {Power: "host", Flash: []string{"bios"}}},
 			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset"}},
-			Statechart: map[string]platform.Chart{"host": {Regions: []string{machine.PowerRegion, machine.BootProgress},
+			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
 				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p}},
 				"bios": {Parent: "host", Regions: []string{"firmware-activation"},
 					ParentEvents: map[string]string{"host-reset": p, "dc-cycle": p}}}},
-		State: map[machine.Key]machine.Value{machine.Region(machine.Unit, machine.PowerRegion): valid(machine.Standby),
-			machine.Region("host", machine.PowerRegion):  valid(machine.PowerOff),
-			machine.Region("host", machine.BootProgress): valid(machine.BootNone),
-			machine.Slot("bios", "fw", machine.Active):   valid("1.0")},
+		State: map[statekey.Key]machine.Value{statekey.Region(statekey.Unit, statekey.PowerRegion): valid(statekey.Standby),
+			statekey.Region("host", statekey.PowerRegion):  valid(statekey.PowerOff),
+			statekey.Region("host", statekey.BootProgress): valid(statekey.BootNone),
+			statekey.Slot("bios", "fw", statekey.Active):   valid("1.0")},
 		Hosts: map[string]machine.Host{"host": {Complete: "Booted", OS: machine.OSHonours, Post: []machine.Step{
 			{State: "Init", For: time.Second}, {State: "Memory", For: time.Second}, {State: "Booted"}}}}})
 	if err != nil {
@@ -159,7 +160,7 @@ func TestResetEndToEnd(t *testing.T) {
 	caps.Reset = nil
 	off := simOf(t, caps)
 	off.wantStatus("Reset On with no reset capability", off.send("POST", resetAt, `{"ResetType":"On"}`), forms.Unsupported)
-	if v, _ := off.m.View().Value(machine.Region("host", machine.PowerRegion)); v.Text != machine.PowerOff {
+	if v, _ := off.m.View().Value(statekey.Region("host", statekey.PowerRegion)); v.Text != statekey.PowerOff {
 		t.Errorf("a refused reset moved the host's power to %q", v.Text)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -31,7 +32,7 @@ func (c *channel) sync(life uint64) {
 	snap := c.m.View()
 	resets := make([]string, len(c.computers))
 	for i, computer := range c.computers {
-		v, _ := snap.Value(machine.Region(computer, machine.Resets))
+		v, _ := snap.Value(statekey.Region(computer, statekey.Resets))
 		resets[i] = v.Text
 	}
 	if life != c.life || !slices.Equal(c.resets, resets) {

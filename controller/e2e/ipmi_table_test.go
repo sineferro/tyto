@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
@@ -837,30 +838,30 @@ func TestIPMIChannel(t *testing.T) {
 	}
 	moved := func(w *wrig, part, region, text string) {
 		w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Power{Computer: part}},
-			machine.Change{Key: machine.Region(part, region), Value: ok(text)})
+			machine.Change{Key: statekey.Region(part, region), Value: ok(text)})
 	}
 	t.Run("a reset of a system, or its power going", func(t *testing.T) {
 		w := set(t)
 		for i, system := range []string{"host", "host2", "host"} {
 			testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 			wants(t, "before one of "+system, w, now, later)
-			moved(w, system, machine.Resets, strconv.Itoa(i+1))
+			moved(w, system, statekey.Resets, strconv.Itoa(i+1))
 			w.m.Forget(w.m.View().Seq())
 			wants(t, "after one of "+system, w, later, later)
 		}
 	})
 	t.Run("what is no reset of a system", func(t *testing.T) {
 		w := set(t)
-		moved(w, "switch", machine.Resets, "1")
-		moved(w, "host", machine.PowerRegion, machine.PowerOn)
-		moved(w, "host", machine.BootProgress, machine.BootNone)
-		moved(w, "host", machine.BootProgressSince, "2026-01-01T00:00:00Z")
+		moved(w, "switch", statekey.Resets, "1")
+		moved(w, "host", statekey.PowerRegion, statekey.PowerOn)
+		moved(w, "host", statekey.BootProgress, statekey.BootNone)
+		moved(w, "host", statekey.BootProgressSince, "2026-01-01T00:00:00Z")
 		w.m.Forget(w.m.View().Seq())
 		wants(t, "after it", w, now, later)
 	})
 	t.Run("one before it was set", func(t *testing.T) {
 		w := ipmiRig(t)
-		moved(w, "host", machine.Resets, "1")
+		moved(w, "host", statekey.Resets, "1")
 		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 		wants(t, "set after it", w, now, channelA)
 	})

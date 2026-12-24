@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/view/https"
@@ -114,13 +114,13 @@ func TestStickyHealth(t *testing.T) {
 				condition := func(word string) {
 					adminWant(t, r.n, 204, "POST", "/admin/v1/machine/condition", `{"component":"accel1","health":"`+word+`"}`)
 				}
-				condition(machine.HealthCritical)
+				condition(statekey.HealthCritical)
 				for _, role := range []string{"accelerator", "accelchassis"} {
 					if got := health(role); got != `"Critical"` {
 						t.Errorf("with a critical condition set, %s shows the health %s, want Critical", role, got)
 					}
 				}
-				condition(machine.HealthOK)
+				condition(statekey.HealthOK)
 				if got := health("accelerator"); got != `"OK"` {
 					t.Errorf("the condition ended, the processor shows the health %s, want OK", got)
 				}

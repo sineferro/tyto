@@ -21,19 +21,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/admitted"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -381,7 +382,7 @@ func bootStart(t *testing.T, dir string, at time.Time) (*Node, error) {
 	return n, err
 }
 
-func startRegion(t *testing.T, n *Node, key machine.Key) string {
+func startRegion(t *testing.T, n *Node, key statekey.Key) string {
 	t.Helper()
 	v, ok := n.model.m.View().Value(key)
 	if !ok {
@@ -393,7 +394,7 @@ func startRegion(t *testing.T, n *Node, key machine.Key) string {
 // startedAs is the host's power and boot progress, and the node's power, as the node starts.
 func startedAs(t *testing.T, n *Node) string {
 	t.Helper()
-	return startRegion(t, n, hostPow) + " " + startRegion(t, n, hostBoot) + " " + startRegion(t, n, machine.UnitPower)
+	return startRegion(t, n, hostPow) + " " + startRegion(t, n, hostBoot) + " " + startRegion(t, n, statekey.UnitPower)
 }
 
 func startRowsOf(n *Node, name string) []operator.Sourced {
@@ -401,8 +402,8 @@ func startRowsOf(n *Node, name string) []operator.Sourced {
 }
 
 const (
-	hostBoot = machine.Key("host.boot-progress")
-	hostPow  = machine.Key("host.power")
+	hostBoot = statekey.Key("host.boot-progress")
+	hostPow  = statekey.Key("host.power")
 )
 
 func TestSettledStart(t *testing.T) {

@@ -5,11 +5,6 @@
 words boot progress before the first POST step: none
 words boot request enablements: continuous disabled once
 words computer and component power states: off on powering-off powering-on
-words hardware constraint requests: ac-cycle dc-cycle host-reset power-off power-on
-words hardware firmwareRules realisedBy: ac-cycle controller-reset dc-cycle host-reset none
-words hardware parent actions: ac-cycle ac-loss ac-restore controller-reset dc-cycle host-reset perst power-off power-on propagate reseat standby
-words hardware parent events and guard events: ac-cycle ac-loss ac-restore controller-reset dc-cycle host-reset perst power-off power-on reseat standby
-words hardware statechart regions: boot-progress firmware-activation power
 words key classes that follow a computer: cable link-down media setting staged
 words key faults: absent dark fallback hold misseat no-bootable-device offset override-ignored-once post-hang settings-apply-fails settings-unconsumed
 words key firmware slots: active pending

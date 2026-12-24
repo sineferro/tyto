@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
@@ -43,26 +44,26 @@ import (
 // "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, "clearCMOS" and "verbosity"
 // where they ask for that, and the rest where a Set of another boot option left it so. "clockAhead", in nanoseconds, is
 // written only where the controller's clock was set or NTP keeps it from an RTC that is off the node's, as is "dated", and
-// "shown" of a report's entry only where that clock had its date otherwise than the node's. Of a log "added", "erased" and "overflow" are written only where it is the system event
-// log of IPMI and they say something, and "record", in hex, only for an entry that a client of IPMI gave. So the state
-// of a controller that holds none of them reads as it always has.
+// "shown" of a report's entry only where that clock had its date otherwise than the node's. Of a log "added", "erased" and
+// "overflow" are written only where it is the system event log of IPMI and they say something, and "record", in hex, only
+// for an entry that a client of IPMI gave. So the state of a controller that holds none of them reads as it always has.
 type durableForm struct {
-	Store       []keptForm    `json:"store"`
-	Reports     []heldForm    `json:"reports"`
-	Lockdown    bool          `json:"lockdown"`
-	Accounts    []accountForm `json:"accounts"`
-	NextAccount int           `json:"nextAccount"`
-	Moved       []machine.Key `json:"moved,omitempty"`
-	Logs        []logForm     `json:"logs,omitempty"`
-	Served      string        `json:"served,omitempty"`
-	IPMIUsers   *usersForm    `json:"ipmiUsers,omitempty"`
-	IPMIChannel *channelForm  `json:"ipmiChannel,omitempty"`
-	IPMISOL     *solForm      `json:"ipmiSOL,omitempty"`
-	IPMISuites  *suitesForm   `json:"ipmiSuites,omitempty"`
-	IPMIBoot    *bootForm     `json:"ipmiBoot,omitempty"`
-	IPMISensors []sensorForm  `json:"ipmiSensors,omitempty"`
-	ClockAhead  int64         `json:"clockAhead,omitzero"`
-	Dated       []datingForm  `json:"dated,omitempty"`
+	Store       []keptForm     `json:"store"`
+	Reports     []heldForm     `json:"reports"`
+	Lockdown    bool           `json:"lockdown"`
+	Accounts    []accountForm  `json:"accounts"`
+	NextAccount int            `json:"nextAccount"`
+	Moved       []statekey.Key `json:"moved,omitempty"`
+	Logs        []logForm      `json:"logs,omitempty"`
+	Served      string         `json:"served,omitempty"`
+	IPMIUsers   *usersForm     `json:"ipmiUsers,omitempty"`
+	IPMIChannel *channelForm   `json:"ipmiChannel,omitempty"`
+	IPMISOL     *solForm       `json:"ipmiSOL,omitempty"`
+	IPMISuites  *suitesForm    `json:"ipmiSuites,omitempty"`
+	IPMIBoot    *bootForm      `json:"ipmiBoot,omitempty"`
+	IPMISensors []sensorForm   `json:"ipmiSensors,omitempty"`
+	ClockAhead  int64          `json:"clockAhead,omitzero"`
+	Dated       []datingForm   `json:"dated,omitempty"`
 }
 
 type usersForm struct {
@@ -156,9 +157,9 @@ type heldForm struct {
 }
 
 type datingForm struct {
-	Key   machine.Key `json:"key"`
-	At    time.Time   `json:"at"`
-	Shown time.Time   `json:"shown"`
+	Key   statekey.Key `json:"key"`
+	At    time.Time    `json:"at"`
+	Shown time.Time    `json:"shown"`
 }
 
 type accountForm struct {
@@ -312,7 +313,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 		"moved": func() error {
 			return w.Elements(maxMoved, func() error {
 				k, err := w.Text(maxField)
-				d.Moved = append(d.Moved, machine.Key(k))
+				d.Moved = append(d.Moved, statekey.Key(k))
 				return err
 			})
 		},

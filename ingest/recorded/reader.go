@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/rfbody"
 )
 
 // messageID is the MessageId of the first extended-info entry of a Redfish error body, or empty where it has none.

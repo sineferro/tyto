@@ -128,6 +128,9 @@ exit and what it fetched:
 - {client: {name: redfishtool, auth: basic, args: [Systems, -I, "{id}", reset, ForceOff], expect: {exit: 0}}}
 ```
 
+With no `expect`, the client must exit 0. An `expect` that names no `exit` says nothing of the exit, so name one unless
+either will do.
+
 The harness fetches and pins each client on first use. `redfishtool` needs `python3`, and fetching needs the network; a
 roost's scenarios fail when a client cannot be fetched.
 
@@ -349,9 +352,9 @@ tyto roost check: scenarios/t.yaml names a role no family has
 tyto roost check: scenarios/t.yaml names a machine the roost does not have
 tyto roost check: scenarios/t.yaml names a bundle a machine that would run it lacks
 tyto roost check: scenarios/t.yaml step 0 is refused: names an act the operator API does not have, a body it refuses,
-  or a status it does not answer
+  or a status it does not answer; a later release may take it
 tyto roost check: scenarios/t.yaml schedule 0 is refused: names an act the operator API does not have, a body it
-  refuses, or a status it does not answer
+  refuses, or a status it does not answer; a later release may take it
 ```
 
 Each of these came from one mistake in a copy of the test roost: a `needs` of `bogus`, a `{bogus}`, an unsaved

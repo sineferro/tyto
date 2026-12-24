@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // Target is what a pin forces: a value of the resource a controller answers at a path, named by a JSON pointer or,

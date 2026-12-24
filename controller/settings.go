@@ -15,7 +15,7 @@ import (
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // timeoutAt is where a write sets the session idle timeout.

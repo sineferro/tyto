@@ -17,6 +17,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
@@ -466,10 +467,10 @@ func ResetManager(src controller.Recorded, managers []string) string {
 
 // item is the machine's text at the region item of computer, "" for none valid.
 func item(snap machine.Instant, computer, name string) string {
-	return text(snap, machine.Region(computer, name))
+	return text(snap, statekey.Region(computer, name))
 }
 
-func text(snap machine.Instant, key machine.Key) string {
+func text(snap machine.Instant, key statekey.Key) string {
 	v, ok := snap.Value(key)
 	if !ok || v.Validity != machine.Valid {
 		return ""

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -101,7 +101,7 @@ func TestHostHangReplay(t *testing.T) {
 			m := n.Machine()
 			for {
 				_, more, _ := m.Events(m.View().Seq())
-				if got, _ := m.View().Value(machine.Region(theComputer, region)); got.Text == text {
+				if got, _ := m.View().Value(statekey.Region(theComputer, region)); got.Text == text {
 					return
 				}
 				nodetest.Within(t, more)
@@ -114,20 +114,20 @@ func TestHostHangReplay(t *testing.T) {
 		if got := r.Fetch(t, "POST", reset, `{"ResetType":"On"}`); got.Status/100 != 2 {
 			t.Fatalf("Reset On = %d %s", got.Status, got.Body)
 		}
-		for got, _ := n.Machine().View().Value(machine.Region(theComputer, machine.PowerRegion)); got.Text != "on"; {
+		for got, _ := n.Machine().View().Value(statekey.Region(theComputer, statekey.PowerRegion)); got.Text != "on"; {
 			r.clk.Advance(time.Second)
-			got, _ = n.Machine().View().Value(machine.Region(theComputer, machine.PowerRegion))
+			got, _ = n.Machine().View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 		}
 		host := p.Next()
 		// The machine arms the timer of its POST's next step after it shows the computer on.
 		testkit.Must(t, r.clk.BlockUntil(idle+1, 5*time.Second))
 		r.clk.Advance(time.Second)
 		given.reached(t, "stop", 1)
-		reads(machine.BootProgress, "MemoryInitializationStarted")
+		reads(statekey.BootProgress, "MemoryInitializationStarted")
 		adminWant(t, n, 204, "POST", "/admin/v1/machine/host-clear", `{"computer":"host","fault":"post-hang"}`)
 		given.reached(t, "cont", 2)
 		until("BdsDxe: starting")
-		reads(machine.BootProgress, "OSRunning")
+		reads(statekey.BootProgress, "OSRunning")
 		testkit.Must(t, n.Host().Type("nmi\n"))
 		until("nmi 0")
 		if host.Mismatch() != "" {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -195,15 +196,15 @@ func wantPower(t *testing.T, n *Node, wait func()) {
 			t.Errorf("the machine's host.power is %q beside a power read of %q", held["host.power"], power)
 		}
 	}
-	read(machine.PowerOn)
+	read(statekey.PowerOn)
 	operated(t, n, "button-hold", hostBody)
-	read(machine.PoweringOff)
+	read(statekey.PoweringOff)
 	wait()
-	read(machine.PowerOff)
+	read(statekey.PowerOff)
 	operated(t, n, "button-hold", hostBody)
-	read(machine.PoweringOn)
+	read(statekey.PoweringOn)
 	wait()
-	read(machine.PowerOn)
+	read(statekey.PowerOn)
 }
 
 func TestEmulatedPower(t *testing.T) {

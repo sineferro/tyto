@@ -1,6 +1,0 @@
-go test fuzz v1
-string("0 -0")
-string("0")
-string("fw-0-AAA-0.0.img")
-string("0 ")
-string("")

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
@@ -113,7 +114,7 @@ func (b *bootReplay) until(what string) string {
 func (b *bootReplay) booted(what, node string) {
 	b.t.Helper()
 	b.started(what, node)
-	b.reads(machine.BootProgress, "SystemHardwareInitializationComplete")
+	b.reads(statekey.BootProgress, "SystemHardwareInitializationComplete")
 	testkit.Must(b.t, b.host.v.Type("boots\n"))
 	b.until("guest boots")
 	if m := b.proc.Mismatch(); m != "" {
@@ -135,7 +136,7 @@ func (b *bootReplay) reads(region, want string) {
 	m := b.r.n.Machine()
 	for {
 		_, more, _ := m.Events(m.View().Seq()) // before the look, or a change between the two is never waited for
-		if v, _ := m.View().Value(machine.Region(theComputer, region)); v.Text == want {
+		if v, _ := m.View().Value(statekey.Region(theComputer, region)); v.Text == want {
 			return
 		}
 		nodetest.Within(b.t, more)
@@ -210,7 +211,7 @@ func TestHostBootReplay(t *testing.T) {
 	})
 	t.Run("T-HOST-047", func(t *testing.T) {
 		b.t = t
-		b.do(machine.Source{Kind: machine.Operator}, machine.Fault{Target: theComputer, Name: machine.FaultIgnoreOverride})
+		b.do(machine.Source{Kind: machine.Operator}, machine.Fault{Target: theComputer, Name: statekey.FaultIgnoreOverride})
 		pxe(false)
 		was, err := os.ReadFile(b.vars)
 		testkit.Must(t, err)
@@ -220,7 +221,7 @@ func TestHostBootReplay(t *testing.T) {
 		}
 		b.proc.GoOn()
 		b.booted("with the request ignored", "NVMe(")
-		b.reads(machine.BootIgnored, "Pxe")
+		b.reads(statekey.BootIgnored, "Pxe")
 		pxe(false)
 		b.plays(4)
 		b.reset()
@@ -229,7 +230,7 @@ func TestHostBootReplay(t *testing.T) {
 			t.Error("the store does not ask for the request")
 		}
 		b.booted("with the request after it", "MAC(")
-		b.reads(machine.BootIgnored, "")
+		b.reads(statekey.BootIgnored, "")
 	})
 	t.Run("T-HOST-051", func(t *testing.T) {
 		b.t = t

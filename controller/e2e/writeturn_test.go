@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
@@ -97,7 +98,7 @@ func (m *stalling) Do(c machine.Command) machine.Result {
 
 func TestStalledCommand(t *testing.T) {
 	clk := clock.NewDriven(epoch)
-	inner := machinetest.New(clk, map[machine.Key]machine.Value{"host.power": ok("On")})
+	inner := machinetest.New(clk, map[statekey.Key]machine.Value{"host.power": ok("On")})
 	inner.Script(func(machine.Command, machine.Instant) (machine.Result, []machine.Change) {
 		return machine.Result{Outcome: machine.Applied}, nil
 	})
@@ -152,7 +153,7 @@ func TestWriteWaitsOutAReset(t *testing.T) {
 	}{{"reset", func(s *controller.Sim) { s.Reset() }}, {"factory default", func(s *controller.Sim) { s.FactoryDefault() }}} {
 		t.Run(call.what, func(t *testing.T) {
 			clk := clock.NewDriven(epoch)
-			inner := machinetest.New(clk, map[machine.Key]machine.Value{"host.power": ok("On")})
+			inner := machinetest.New(clk, map[statekey.Key]machine.Value{"host.power": ok("On")})
 			inner.Script(func(machine.Command, machine.Instant) (machine.Result, []machine.Change) {
 				return machine.Result{Outcome: machine.Applied}, nil
 			})

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/machine"
 )
 
 // Memory is what a controller holds of its own, apart from the machine, that its reads show, as it stood when it was taken:
@@ -21,7 +21,7 @@ type Memory struct {
 	subs     []*subscription
 	captured [][]byte // the subscriptions captured that it still held
 	tasks    []update.Task
-	moved    []machine.Key // the quantities held apart that had moved, sorted
+	moved    []statekey.Key // the quantities held apart that had moved, sorted
 	tagKey   []byte
 	clock    reading   // the controller's clock as it was set
 	at       time.Time // and what it showed

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"

@@ -7,9 +7,9 @@ package nodetest
 import (
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/testing/admitted"
+	"github.com/sineferro/roost/testing/admitted"
 )
 
 // assembled is the start of a rig whose families a test has edited, from the parts it holds.

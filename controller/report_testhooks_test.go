@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -19,11 +20,11 @@ func TestReportsReadLooksAtOneEntry(t *testing.T) {
 	const n = 50
 	at := time.Unix(100, 0)
 	clk := clock.NewDriven(at)
-	state := map[machine.Key]machine.Value{}
+	state := map[statekey.Key]machine.Value{}
 	var entries []Entry
 	for i := range n {
 		q := fmt.Sprintf("part%d.temp", i)
-		state[machine.Quantity(q)] = machine.Value{Text: "1", Validity: machine.Valid}
+		state[statekey.Quantity(q)] = machine.Value{Text: "1", Validity: machine.Valid}
 		entries = append(entries, Entry{ID: fmt.Sprint(i), Of: q, Every: time.Second, Captured: at})
 	}
 	r, err := NewReports(machinetest.New(clk, state), clk, entries)

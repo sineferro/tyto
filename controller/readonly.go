@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/internal/rfbody"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // The read-only flags of the DMTF schema versions the modelled families write, vendored from the pinned DSP8010

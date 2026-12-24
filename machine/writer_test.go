@@ -16,6 +16,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -55,15 +56,15 @@ func BenchmarkAdvanceLong(b *testing.B) {
 }
 
 // holding is every key a machine holds, read through a snapshot.
-func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
+func holding(t testing.TB, m *machine.Core) map[statekey.Key]machine.Value {
 	t.Helper()
 	var s struct {
-		State map[machine.Key]struct{ Text, Validity string } `json:"state"`
+		State map[statekey.Key]struct{ Text, Validity string } `json:"state"`
 	}
 	if err := json.Unmarshal(saved(t, m), &s); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	out := make(map[machine.Key]machine.Value, len(s.State))
+	out := make(map[statekey.Key]machine.Value, len(s.State))
 	for k, v := range s.State {
 		out[k] = machine.Value{Text: v.Text, Validity: machine.Validity(v.Validity)}
 	}
@@ -71,7 +72,7 @@ func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
 }
 
 // fold applies the events of bs to state.
-func fold(state map[machine.Key]machine.Value, bs ...machine.Batch) {
+func fold(state map[statekey.Key]machine.Value, bs ...machine.Batch) {
 	for _, b := range bs {
 		for _, e := range b.Events {
 			if e.Gone {
@@ -143,7 +144,7 @@ func FuzzSteps(f *testing.F) {
 		oracle := holding(t, m)
 		type taken struct {
 			view machine.Instant
-			vals map[machine.Key]machine.Value
+			vals map[statekey.Key]machine.Value
 		}
 		var views []taken
 		var after uint64
@@ -188,9 +189,9 @@ func TestReadersSeeWholeSteps(t *testing.T) {
 	hw := manyHardware(100, noised)
 	m := build(t, rigOpts{clk: clk, hw: hw, state: sigOn()})
 	start := holding(t, m)
-	keys := make([]machine.Key, 0, len(hw.Signals))
+	keys := make([]statekey.Key, 0, len(hw.Signals))
 	for id := range hw.Signals {
-		keys = append(keys, machine.Quantity(id))
+		keys = append(keys, statekey.Quantity(id))
 	}
 	type seen struct {
 		seq  uint64
@@ -261,7 +262,7 @@ func TestReadersSeeWholeSteps(t *testing.T) {
 	if len(torn) > 0 {
 		t.Fatal(torn[0])
 	}
-	at := map[uint64]map[machine.Key]machine.Value{0: start}
+	at := map[uint64]map[statekey.Key]machine.Value{0: start}
 	state := maps.Clone(start)
 	for _, b := range allBatches(t, m) {
 		fold(state, b)
@@ -296,11 +297,11 @@ type decliner struct {
 	depth int
 }
 
-func (h *decliner) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool {
+func (h *decliner) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
 	return h.r.IntN(4) != 0
 }
 
-func (h *decliner) Took(_ machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
+func (h *decliner) Took(_ machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	apply func(machine.Command) machine.Result) {
 	if h.depth > 0 || h.r.IntN(3) != 0 {
 		return
@@ -468,7 +469,7 @@ func TestLastChange(t *testing.T) {
 		clk.Advance(time.Minute)
 		return m
 	}
-	want := map[machine.Key]uint64{}
+	want := map[statekey.Key]uint64{}
 	for _, b := range allBatches(t, run(1<<16)) {
 		for _, e := range b.Events {
 			want[e.Key] = e.Seq
@@ -480,7 +481,7 @@ func TestLastChange(t *testing.T) {
 		t.Fatalf("the last changes %v are not both of a history dropped and of one kept", want)
 	}
 	for k := range holding(t, m) {
-		if got := m.LastChange(k); k.Class() == machine.QuantityKey && got != want[k] {
+		if got := m.LastChange(k); k.Class() == statekey.QuantityKey && got != want[k] {
 			t.Errorf("the last change of %s is %d, want %d", k, got, want[k])
 		}
 	}

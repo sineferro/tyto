@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/testing/stepclock"
 )
@@ -59,9 +60,9 @@ func TestQueue(t *testing.T) {
 				if !reflect.DeepEqual(b[0].Cause, hostOnEnds) || !b[0].At.Equal(at) {
 					t.Errorf("first batch %+v at %v, want the due power-on at %v", b[0].Cause, b[0].At, at)
 				}
-				holds(t, b[0], set(hostPower, machine.PowerOn))
+				holds(t, b[0], set(hostPower, statekey.PowerOn))
 				wantBatches(t, b[1:], batch(stageImage("gpu1", "a"), at, set(gpuStaged, "a")),
-					batch(hostOff, at, set(hostPower, machine.PoweringOff)))
+					batch(hostOff, at, set(hostPower, statekey.PoweringOff)))
 				seq = m.View().Seq()
 				lag.fire()
 				nothingPublished(t, m, seq, "the late timer")
@@ -75,7 +76,7 @@ func TestQueue(t *testing.T) {
 			lag.set(epoch.Add(3*time.Second - time.Nanosecond))
 			mustDo(t, m, stageImage("gpu1", "a"), machine.Applied)
 			wantBatches(t, since(t, m, seq), batch(stageImage("gpu1", "a"), lag.Now(), set(gpuStaged, "a")))
-			wantValue(t, m, hostPower, machine.PoweringOn, "a nanosecond early")
+			wantValue(t, m, hostPower, statekey.PoweringOn, "a nanosecond early")
 		})
 		t.Run("transitions due in one step apply by due time, ties by id, whatever order they were asked in",
 			func(t *testing.T) {
@@ -217,7 +218,7 @@ func concurrentWriters(t *testing.T) {
 }
 
 // whole reports how a view fails to be the stream replayed to a batch boundary, or "" when it is that.
-func whole(m machine.Machine, initial map[machine.Key]machine.Value) string {
+func whole(m machine.Machine, initial map[statekey.Key]machine.Value) string {
 	s := m.View()
 	b, _, ok := m.Events(0)
 	if !ok {
@@ -349,13 +350,13 @@ func TestVirtualClock(t *testing.T) {
 			seq = m.View().Seq()
 		}
 		step(4 * time.Second)
-		if v := read(m.View(), hostPower, armPower); v[hostPower] != valid(machine.PoweringOn) ||
-			v[armPower] != valid(machine.PoweringOn) {
+		if v := read(m.View(), hostPower, armPower); v[hostPower] != valid(statekey.PoweringOn) ||
+			v[armPower] != valid(statekey.PoweringOn) {
 			t.Errorf("after 4s %+v, want both powering on", v)
 		}
 		step(time.Second, hostOnEnds)
-		if v := read(m.View(), hostPower, armPower); v[hostPower] != valid(machine.PowerOn) ||
-			v[armPower] != valid(machine.PoweringOn) {
+		if v := read(m.View(), hostPower, armPower); v[hostPower] != valid(statekey.PowerOn) ||
+			v[armPower] != valid(statekey.PoweringOn) {
 			t.Errorf("after 5s %+v, want the host on and the arm still powering on", v)
 		}
 		step(time.Second, armOnEnds)
@@ -380,7 +381,7 @@ func TestWallClock(t *testing.T) {
 			}
 			waitMore(t, more)
 		}
-		wantValue(t, m, hostPower, machine.PowerOn, "after the transition's delay")
+		wantValue(t, m, hostPower, statekey.PowerOn, "after the transition's delay")
 	})
 }
 
@@ -710,7 +711,7 @@ func TestTiedTransitionsApplyInTheAdvance(t *testing.T) {
 	applied(t, m, hostOn, armOn)
 	clk.Advance(2 * time.Second)
 	got := read(m.View(), hostPower, armPower)
-	want := map[machine.Key]machine.Value{hostPower: valid(machine.PowerOn), armPower: valid(machine.PowerOn)}
+	want := map[statekey.Key]machine.Value{hostPower: valid(statekey.PowerOn), armPower: valid(statekey.PowerOn)}
 	if !maps.Equal(got, want) {
 		t.Errorf("as the advance to 2s returns %+v, want both on", got)
 	}

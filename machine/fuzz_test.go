@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -153,13 +154,13 @@ func FuzzRestoreHost(f *testing.F) {
 	booted := build(f, rigOpts{hosts: none(machine.OSHonours)})
 	mustDo(f, booted, shutdown, machine.Applied)
 	f.Add(saved(f, booted))
-	for _, faults := range [][]string{{machine.FaultUnconsumed, machine.FaultIgnoreOverride, machine.FaultNoBoot},
-		{machine.FaultIgnoreOverride}, {machine.FaultApplyFails}} {
+	for _, faults := range [][]string{{statekey.FaultUnconsumed, statekey.FaultIgnoreOverride, statekey.FaultNoBoot},
+		{statekey.FaultIgnoreOverride}, {statekey.FaultApplyFails}} {
 		at := clock.NewDriven(epoch)
 		faulted := build(f, rigOpts{state: standby(), hosts: failingHost(true), clk: at})
 		for _, fault := range faults {
 			arg := ""
-			if fault == machine.FaultApplyFails {
+			if fault == statekey.FaultApplyFails {
 				arg = "A.1.Failed"
 			}
 			mustDo(f, faulted, cmd(operator, machine.Fault{Target: "host", Name: fault, Arg: arg}), machine.Applied)
@@ -216,7 +217,7 @@ func FuzzRestoreTicking(f *testing.F) {
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuBias)["text"] = "999999999.999999" }))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuBias)["text"] = "1e3" }))
 	f.Add(mutate(f, blob, func(v map[string]any) {
-		entry(v, machine.Held("psu1.out"))["text"] = "999999999.999999"
+		entry(v, statekey.Held("psu1.out"))["text"] = "999999999.999999"
 	}))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuLoadInput)["text"] = "999999999.999999" }))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuLoadInput)["text"] = "1e3" }))

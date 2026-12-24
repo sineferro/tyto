@@ -21,19 +21,16 @@ Simulator:
 - `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
 - `controller/update`: what a controller does with a firmware image: reading, judging and running an update of it.
-- `controller/literal`: writes a machine's numbers over the JSON literals that a capture shows in their place.
 - `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
-- `admission`: resolves what a start names, and refuses what cannot be served.
-- `author`, `compare`: the aids that write a roost from a capture, and the comparison of what is served with one.
-
+- `compare`: the comparison of what is served with a capture.
 Commands:
 
-- `internal/command`: the `tyto` command tree.
+- `internal/command`: the `tyto` command tree. `internal/command/e2e` holds the tests of roost's authoring aids that need a
+  node, run as this command runs them.
 - `internal/roostcheck`: holds a roost's starts to the start a node makes of each.
 
 Internal codecs:
 
-- `internal/rfbody`: what the simulator's side does with Redfish bodies: values located, `$expand`, queries and writes.
 - `internal/rmcp`, `internal/bmcext`: the datagrams of IPMI over LAN, and an emulated controller's in-band channel.
 - `internal/dirlock`: the lock on a directory. roost has the same package, internal to it.
 
@@ -43,10 +40,10 @@ Test support:
 - `internal/dev`: the gate, scenario and generator programs, and the import rules in `internal/dev/layers`.
 
 From [roost](https://github.com/sineferro/roost), a module of its own, tyto takes what reads and makes the data: the
-layout of a roost and its platform trees, the capture, record and sanitize tools and their commands, the capture format,
-the YAML reader, HTTP/1.1 byte for byte, Redfish bodies, the numbers of IPMI, the clock, and test support such as
-synthetic captures and the scripted BMC. [Its own page][roost: development.md] lists them. A change to one of them is
-made and tested there.
+layout of a roost and its platform trees, the capture, record and sanitize tools and their commands, the aids that write
+a roost from a capture with the importer, admission and binding a node uses too, the capture format, the YAML reader,
+HTTP/1.1 byte for byte, Redfish bodies, the numbers of IPMI, the clock, and test support such as synthetic captures and
+the scripted BMC. [Its own page][roost: development.md] lists them. A change to one of them is made and tested there.
 
 ## Two repositories
 

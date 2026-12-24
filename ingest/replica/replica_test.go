@@ -15,10 +15,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/local"

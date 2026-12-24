@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -156,13 +156,13 @@ func TestIPMIBootDark(t *testing.T) {
 	l.setsFlags("PXE once", l.Operates(), onceUEFI, toPXE)
 	enabled := func(what, want string) {
 		t.Helper()
-		if v := machineAt(t, r.n, machine.Region("host", machine.BootEnabled)); v.Text != want {
+		if v := machineAt(t, r.n, statekey.Region("host", statekey.BootEnabled)); v.Text != want {
 			t.Errorf("%s: the override is %q, want %q", what, v.Text, want)
 		}
 	}
 	bmcBricked(t, r)
 	advancedBy(t, r.n, "2m")
-	enabled("dark", machine.Once)
+	enabled("dark", statekey.Once)
 	operated(t, r.n, "replace", `{"component":"bmc","serial":"SN-0002"}`)
-	enabled("replaced", machine.Disabled)
+	enabled("replaced", statekey.Disabled)
 }

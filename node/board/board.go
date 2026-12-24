@@ -12,6 +12,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/endpoint"
@@ -34,8 +35,8 @@ type Machine struct {
 
 // acOff says whether the machine has lost AC, which takes the power of its controllers.
 func (mo Machine) acOff() bool {
-	v, _ := mo.View().Value(machine.UnitPower)
-	return v.Text == machine.ACOff
+	v, _ := mo.View().Value(statekey.UnitPower)
+	return v.Text == statekey.ACOff
 }
 
 // Node is what a controller takes of the node it is in. Each func may be called from any goroutine. None but Acting takes the
@@ -315,6 +316,6 @@ func (e *Controller) heard(w emulated.Word) {
 
 // activeVersion is the version active in a firmware of a part of the machine.
 func (e *Controller) activeVersion(component, firmware string) string {
-	v, _ := e.node.Machine().View().Value(machine.Slot(component, firmware, machine.Active))
+	v, _ := e.node.Machine().View().Value(statekey.Slot(component, firmware, statekey.Active))
 	return v.Text
 }

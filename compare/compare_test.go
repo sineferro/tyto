@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
@@ -35,7 +37,6 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/ingest/importer"
 )
 
 func TestLimitsFor(t *testing.T) {
@@ -242,6 +243,10 @@ func TestRunInterrupted(t *testing.T) {
 	}
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
 		t.Errorf("the run left %v behind (%v)", left, err)
+	}
+	// Ended before, it ends in the check of the roost, and never comes to the set that the roost lacks.
+	if code := exit.Code(Run(ctx, dir, []string{"no/such/set"}, io.Discard, clock.Real())); code != int(ExitInterrupted) {
+		t.Errorf("a run that had ended exits %d, want %d", code, ExitInterrupted)
 	}
 }
 

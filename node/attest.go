@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -21,7 +21,7 @@ func (a attests) Arm(part, symptom string) error {
 	if err := a.known(part, symptom); err != nil {
 		return err
 	}
-	serial, _ := a.n.model.m.View().Value(machine.Serial(part))
+	serial, _ := a.n.model.m.View().Value(statekey.Serial(part))
 	a.n.att.Armed.Arm(part, symptom, serial.Text)
 	return nil
 }

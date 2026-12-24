@@ -15,15 +15,16 @@ package blueprint
 
 import (
 	"bytes"
-	"cmp"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/placement"
@@ -49,26 +50,13 @@ type Blueprint struct {
 	hostPower string
 	taken     time.Time
 	keysOnce  sync.Once
-	keys      map[answerer.ID][]machine.Key // by the controller whose bodies show them
+	keys      map[answerer.ID][]statekey.Key // by the controller whose bodies show them
 }
 
 // inputsOf is what a start r, its capture as t serves it, gives to derive a machine from.
 func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
-	var rs []generate.Resource
-	for r := range t.Store().Lent() {
-		if r.Defect != "" {
-			continue
-		}
-		rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
-	}
-	var dark []string
-	for _, x := range r.Relays() {
-		if !x.Answered {
-			dark = append(dark, x.ID)
-		}
-	}
-	return generate.Inputs{Resources: rs, Platform: r.Platform(), Aliases: r.Table().Rules[r.Store().Family()].Aliases,
-		Dark: dark}
+	return generate.Inputs{Resources: quantity.Of(t.Store().Lent()), Platform: r.Platform(),
+		Aliases: r.Table().Rules[r.Store().Family()].Aliases, Dark: r.Dark()}
 }
 
 // Of derives the blueprint of the start r, whose capture t is as it was captured. classes are where the BMC lands a write to
@@ -85,10 +73,10 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 		return nil, modelRefused(stepDerive, err)
 	}
 	identify := pl.Sets[string(answerer.BMC)].IPMI
-	d.Binding.Rows = slices.DeleteFunc(d.Binding.Rows, func(r generate.Row) bool { return identifies(identify, t, r) })
+	d.Binding.Rows = slices.DeleteFunc(d.Binding.Rows, func(r quantity.Row) bool { return identifies(identify, t, r) })
 	partial := slices.ContainsFunc(r.Relays(), func(x admission.Relay) bool { return !x.Answered })
 	if err := placement.Prove(pl.Placement, t, partial, func(path, pointer string) bool {
-		return slices.ContainsFunc(d.Binding.Rows, func(r generate.Row) bool {
+		return slices.ContainsFunc(d.Binding.Rows, func(r quantity.Row) bool {
 			return t.Kept(r.Path) == path && r.Pointer == pointer
 		})
 	}); err != nil {
@@ -99,23 +87,23 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 		taken:   r.Taken(),
 		writing: d.Binding.Bind(r.Profile().Profile, func(path string) string { return string(t.Owner(path)) })}
 	bp.Host, bp.Hosted = d.Hosts[computer]
-	if key := machine.Region(computer, machine.PowerRegion); computer != "" {
-		bp.hostPower = controller.Rendered(key, d.Values[key].Text)
+	if key := statekey.Region(computer, statekey.PowerRegion); computer != "" {
+		bp.hostPower = statekey.Rendered(key, d.Values[key].Text)
 	}
 	return bp, nil
 }
 
 // ownOf are the resources of the start r whose bodies t serves under an identity of its own.
-func ownOf(r *admission.Resolved, t *recorded.Tree) []generate.Resource {
+func ownOf(r *admission.Resolved, t *recorded.Tree) []quantity.Resource {
 	if t.Store() == recorded.Store(r.Store()) {
 		return nil
 	}
 	captured := slices.Collect(r.Store().Lent())
-	var own []generate.Resource
+	var own []quantity.Resource
 	i := 0
 	for x := range t.Store().Lent() { // the capture's, in its order
 		if !bytes.Equal(x.Body, captured[i].Body) {
-			own = append(own, generate.Resource{Path: x.Path, Body: x.Body, Controller: string(x.Controller)})
+			own = append(own, quantity.Resource{Path: x.Path, Body: x.Body, Controller: string(x.Controller)})
 		}
 		i++
 	}
@@ -124,8 +112,8 @@ func ownOf(r *admission.Resolved, t *recorded.Tree) []generate.Resource {
 
 // identifies says whether r is the state that the capture alone gives an indicator at the place where set, the BMC's, has IPMI
 // show the identify state, which takes that row's place.
-func identifies(set *platform.IPMI, t *recorded.Tree, r generate.Row) bool {
-	if set == nil || set.Identify == nil || r.Rule != generate.StateRule || r.Pointer != "/IndicatorLED" {
+func identifies(set *platform.IPMI, t *recorded.Tree, r quantity.Row) bool {
+	if set == nil || set.Identify == nil || r.Rule != quantity.StateRule || r.Pointer != "/IndicatorLED" {
 		return false
 	}
 	at := placeOf(&set.Identify.At)
@@ -134,23 +122,23 @@ func identifies(set *platform.IPMI, t *recorded.Tree, r generate.Row) bool {
 
 // ShownKeys are the machine keys the bodies of controller id show, which the rows of a stale surface compare for it: each
 // row's key, and the absent and dark faults of each part a row shows the presence of.
-func (bp *Blueprint) ShownKeys(id answerer.ID) []machine.Key {
+func (bp *Blueprint) ShownKeys(id answerer.ID) []statekey.Key {
 	bp.keysOnce.Do(func() {
-		sets := map[answerer.ID]map[machine.Key]bool{}
+		sets := map[answerer.ID]map[statekey.Key]bool{}
 		for _, r := range bp.derived.Binding.Rows {
 			c := answerer.ID(r.Controller)
 			set := sets[c]
 			if set == nil {
-				set = map[machine.Key]bool{}
+				set = map[statekey.Key]bool{}
 				sets[c] = set
 			}
 			if part, ok := r.Source.Part(); ok {
-				set[machine.Faulted(part, machine.FaultAbsent)], set[machine.Faulted(part, machine.FaultDark)] = true, true
+				set[statekey.Faulted(part, statekey.FaultAbsent)], set[statekey.Faulted(part, statekey.FaultDark)] = true, true
 			} else if k, ok := r.Source.Key(); ok {
 				set[k] = true
 			}
 		}
-		bp.keys = map[answerer.ID][]machine.Key{}
+		bp.keys = map[answerer.ID][]statekey.Key{}
 		for c, set := range sets {
 			bp.keys[c] = slices.Sorted(maps.Keys(set))
 		}

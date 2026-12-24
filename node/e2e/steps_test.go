@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller/update"
 )
 

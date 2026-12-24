@@ -8,8 +8,9 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -51,9 +52,9 @@ func buildPost(s *Set, b *building, caps platform.Capabilities) error {
 // code is the code shown for the host as snap holds it: off until it is on, an initialisation code at each POST
 // state in turn, and the captured booted code from boot complete on.
 func (p *post) code(snap machine.Instant) string {
-	state := item(snap, p.computer, machine.BootProgress)
+	state := item(snap, p.computer, statekey.BootProgress)
 	switch {
-	case item(snap, p.computer, machine.PowerRegion) != machine.PowerOn:
+	case item(snap, p.computer, statekey.PowerRegion) != statekey.PowerOn:
 		return p.off
 	case state == p.complete:
 		return p.booted

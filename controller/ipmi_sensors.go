@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -23,7 +24,7 @@ type Sensor struct {
 	Full *records.Full
 	// Key is of the number or the word of the machine that is read, and Part the part whose presence is, as PartPresent or
 	// PartAbsent. Where both are empty the sensor always reads Raw and States.
-	Key    machine.Key
+	Key    statekey.Key
 	Part   string
 	Words  map[string]uint16 // the states asserted by each word
 	Raw    uint8
@@ -66,7 +67,7 @@ func newSensors(m machine.Machine, stated []Sensor) (*sensors, error) {
 	h := &sensors{m: m, list: make([]sensor, len(stated)), at: m.View().Now()}
 	for i, s := range stated {
 		h.list[i].Sensor = s
-		if s.Key.Class() != machine.QuantityKey {
+		if s.Key.Class() != statekey.QuantityKey {
 			continue
 		}
 		v, err := s.Full.Inverse()
@@ -149,10 +150,12 @@ func (s *sensor) convert(text string) bool {
 }
 
 // Take follows machine.Hook: a sensor stands in the way of nothing.
-func (h *sensors) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
+func (h *sensors) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
+	return true
+}
 
 // Took follows machine.Hook.
-func (h *sensors) Took(_ machine.Command, at time.Time, _ []machine.Key, _ machine.Instant,
+func (h *sensors) Took(_ machine.Command, at time.Time, _ []statekey.Key, _ machine.Instant,
 	_ func(machine.Command) machine.Result) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

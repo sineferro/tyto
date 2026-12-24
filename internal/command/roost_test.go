@@ -13,10 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/internal/roostcheck"
 )
 
@@ -40,7 +41,7 @@ func TestRoost(t *testing.T) {
 			t.Errorf("roost check in the roost: exit %d, stderr %q; want 0", code, stderr)
 		}
 	})
-	t.Run("a roost refused exits 4, naming why in fixed words", func(t *testing.T) {
+	t.Run("a roost refused exits 4, naming why", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "r")
 		if code, _, _ := ran("roost", "init", dir); code != 0 {
 			t.Fatal("roost init failed")
@@ -48,7 +49,8 @@ func TestRoost(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "families", "plain.yaml"), []byte("HUNTER2: x\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		const want = "tyto roost check: profile: family plain.yaml has an unknown version\n"
+		const want = "tyto roost check: profile: family plain.yaml has an unknown version: /apiVersion: left out, " +
+			"where tyto/v1 is read\n"
 		if code, stdout, stderr := ran("roost", "check", dir); code != 4 || stdout != "" || stderr != want {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)
 		}
@@ -132,17 +134,18 @@ func TestRoostCheckScenarios(t *testing.T) {
 	})
 	for _, c := range []struct{ name, body, want string }{
 		{"a scenario with a field tyto does not know", head + step + "HUNTER2: x\n",
-			"tyto roost check: scenarios/s1.yaml has an unknown field\n"},
+			"tyto roost check: scenarios/s1.yaml has an unknown field: line 5: /HUNTER2: the keys here are apiVersion, " +
+				"checks, kind, machines, needs, require, roles, schedule, start, steps, with\n"},
 		{"a scenario with an act that is no operation id", head + "  - operator: {act: HUNTER2, body: {}}\n",
 			"tyto roost check: scenarios/s1.yaml is not a valid scenario: " +
-				"/steps/0/operator/act: an act that is not an operation id\n"},
+				"line 4: /steps/0/operator/act: an act that is not an operation id\n"},
 		{"a scenario no machine runs, with an act the operator API lacks",
 			head + "  - operator: {act: no-such-act, body: {a: HUNTER2}}\n",
 			"tyto roost check: scenarios/s1.yaml step 0 is refused: names an act the operator API does not have, " +
-				"a body it refuses, or a status it does not answer\n"},
+				"a body it refuses, or a status it does not answer; a later release may take it\n"},
 		{"a scenario with a placeholder outside the set", head + "  - bundle: {bundle: \"{HUNTER2}\"}\n",
-			"tyto roost check: scenarios/s1.yaml is not a valid scenario: /steps/0/bundle/bundle: a placeholder " +
-				"that is no parameter and no role of the scenario\n"},
+			"tyto roost check: scenarios/s1.yaml is not a valid scenario: line 4: /steps/0/bundle/bundle: a " +
+				"placeholder that is no parameter and no role of the scenario\n"},
 		{"a scenario naming a role no family has", "apiVersion: tyto/v1\nkind: Scenario\nroles: [HUNTER2]\nsteps:\n" + step,
 			"tyto roost check: scenarios/s1.yaml names a role no family has\n"},
 	} {
@@ -189,10 +192,12 @@ func TestRoostCheckTools(t *testing.T) {
 		want  string
 	}{
 		{"a tool with a field tyto does not know", map[string]string{"tools/t.yaml": tool + "HUNTER2: x\n"},
-			"tyto roost check: tools/t.yaml has an unknown field\n"},
+			"tyto roost check: tools/t.yaml has an unknown field: line 10: /HUNTER2: the keys here are apiVersion, " +
+				"build, kind, output, prebuilt, run\n"},
 		{"a tool with a placeholder outside the set",
 			map[string]string{"tools/t.yaml": strings.Replace(tool, "{args}", "{HUNTER2}", 1)},
-			"tyto roost check: tools/t.yaml is not a valid tool: /run/argv/1: a placeholder that has no value here\n"},
+			"tyto roost check: tools/t.yaml is not a valid tool: line 7: /run/argv/1: a placeholder that has no " +
+				"value here\n"},
 		{"a scenario that names a tool the roost lacks", map[string]string{"scenarios/s.yaml": scenario},
 			"tyto roost check: scenarios/s.yaml names a tool the roost does not have\n"},
 		{"a source directory no tool names", map[string]string{"tools/t.yaml": tool, "tools/HUNTER2/x": "x"},
@@ -246,15 +251,18 @@ func TestRoostCheckModels(t *testing.T) {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)
 		}
 	})
-	t.Run("a hardware word the machine does not take is refused, saying which kind, quoting none of it", func(t *testing.T) {
+	t.Run("a hardware word the machine does not take is refused, naming its place and what is taken there", func(t *testing.T) {
 		const hw, canary = "platforms/relay/hardware.yaml", "zq9canary"
-		const refused = "tyto roost check: machines/relay.yaml is refused: the platform cannot model the capture: "
+		const refused = "tyto roost check: platforms/relay: platform: hardware.yaml is not valid platform data: "
 		for why, c := range map[string]struct{ old, new string }{
-			"a parent event or action no statechart takes": {"standby: propagate, host-reset: propagate,",
+			"line 44: /statechart/host/parentEvents/zq9canary: none of " + strings.Join(platform.Events, ", "): {
+				"standby: propagate, host-reset: propagate,",
 				"standby: propagate, " + canary + ": propagate,"},
-			"a firmware rule realised by no reset class": {"bios.fw: {realisedBy: host-reset}",
+			"line 36: /firmwareRules/bios.fw/realisedBy: none of " + strings.Join(platform.ResetClasses, ", "): {
+				"bios.fw: {realisedBy: host-reset}",
 				"bios.fw: {realisedBy: " + canary + "}"},
-			"a power constraint for no request a computer makes": {"for: power-on}", "for: " + canary + "}"},
+			"line 23: /power/constraints/psu-min/for: none of " + strings.Join(platform.Requests, ", "): {"for: power-on}",
+				"for: " + canary + "}"},
 		} {
 			code, stdout, stderr := ran(machines.Crafted(t, machines.Replace(hw, c.old, c.new)))
 			if code != 4 || stdout != "" || stderr != refused+why+"\n" {
@@ -272,7 +280,8 @@ func TestRoostCheckModels(t *testing.T) {
 		}
 	})
 	t.Run("a family whose listener cap is negative is refused as a profile, exit 4", func(t *testing.T) {
-		const want = "tyto roost check: profile: family plain.yaml is not a valid family: /defaults/listener/conns/value: " +
+		const want = "tyto roost check: profile: family plain.yaml is not a valid family: line 8: " +
+			"/defaults/listener/conns/value: " +
 			"a number that is neither decimal digits nor 0x and hexadecimal digits\n"
 		dir := machines.Crafted(t, machines.Replace("families/plain.yaml", "defaults:\n  writes:\n",
 			"defaults:\n  listener: {conns: {value: -1, from: manual}}\n  writes:\n"))
@@ -464,7 +473,8 @@ func TestRoostCompare(t *testing.T) {
 		dir := machines.Crafted(t, machines.Replace("scenarios/client-ac-scheduled.yaml",
 			"operator: {act: clock-advance, body: {by: 2m}}", "operator: {act: clock-rewind, body: {by: 2m}}"))
 		const want = "tyto roost compare: scenarios/client-ac-scheduled.yaml step 2 is refused: names an act the operator " +
-			"API does not have, a body it refuses, or a status it does not answer\n"
+			"API does not have, a body it refuses, or a status it does not answer; " +
+			"a later release may take it\n"
 		if code, stdout, stderr := compared(t, dir, "--set", "stage/bmc/L1"); code != 4 || stdout != "" || stderr != want {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4, nothing served and %q", code, stdout, stderr, want)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
@@ -209,7 +210,7 @@ func TestLANOmitted(t *testing.T) {
 	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"Address":"192.0.2.1"}`)}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	unread := map[machine.Key]machine.Value{"address": {Text: "192.0.2.1", Validity: machine.Unpowered}}
+	unread := map[statekey.Key]machine.Value{"address": {Text: "192.0.2.1", Validity: machine.Unpowered}}
 	acts := 0
 	s, err := New(src, testErrs, machinetest.New(clk, unread), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Behaviour: counting{judging(Passed), &acts},
@@ -239,7 +240,7 @@ func TestLANDropped(t *testing.T) {
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
 	for validity, want := range map[machine.Validity]error{machine.Valid: nil, machine.Unpowered: ipmitable.ErrGone} {
 		power := machine.Value{Text: "On", Validity: validity}
-		s, err := New(src, testErrs, machinetest.New(clk, map[machine.Key]machine.Value{"power": power}), clk,
+		s, err := New(src, testErrs, machinetest.New(clk, map[statekey.Key]machine.Value{"power": power}), clk,
 			WithBootTime("bmc", 0),
 			WithWrites(Writes{Forms: writeForms(),
 				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteStored}}}),

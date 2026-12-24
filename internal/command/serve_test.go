@@ -27,15 +27,18 @@ func TestServe(t *testing.T) {
 			t.Errorf("serve -h: exit %d, stdout %q, stderr %q; want 0 and the help", code, help, stderr.String())
 		}
 	})
-	t.Run("a flag the parser refuses is named in fixed words, exit 2", func(t *testing.T) {
-		const value = "HUNTER2"
-		for _, args := range [][]string{{"serve", "--" + value}, {"serve", "-" + value}, {"serve", "--admin-token", value},
-			{"serve", "--replay"}} {
+	t.Run("a flag the parser refuses is told without a value, exit 2", func(t *testing.T) {
+		const value, malformed = "HUNTER2", "a flag or an argument is unknown or malformed"
+		for _, c := range []struct {
+			args []string
+			why  string
+		}{{[]string{"serve", "--" + value}, malformed}, {[]string{"serve", "-" + value}, malformed},
+			{[]string{"serve", "--admin-token", value}, "unknown flag --admin-token"},
+			{[]string{"serve", "--replay"}, malformed}} {
 			var stdout, stderr bytes.Buffer
-			if code := Main(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 ||
-				stderr.String() != "tyto serve: a flag or an argument is unknown or malformed: see tyto serve --help\n" {
-				t.Errorf("%q: exit %d, stdout %q, stderr %q; want 2 and the fixed words", args, code, stdout.String(),
-					stderr.String())
+			want := "tyto serve: " + c.why + ": see tyto serve --help\n"
+			if code := Main(c.args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || stderr.String() != want {
+				t.Errorf("%q: exit %d, stdout %q, stderr %q; want 2 and %q", c.args, code, stdout.String(), stderr.String(), want)
 			}
 		}
 	})

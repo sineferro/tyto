@@ -11,8 +11,9 @@ pressing the power button, staging firmware, adding a protocol fault, pinning a 
 **Case id.** The id of a gate case, `T-<SUITE>-<number>`. It names a subtest, or a case line that names the scenarios
 carrying it, in a gates file under `testing/gates/`. A new case takes the next free number in its suite.
 
-**Gap.** Something a sanitized capture shows that the roost does not yet say, such as an answer form the family does
-not state or a measure no stated row binds. `tyto roost gaps` lists them by class and place, never by value.
+**Gap.** Something a sanitized capture shows that the roost does not yet say, such as an answer form the family does not
+state or a measure no stated row binds. `tyto roost gaps`, which is `roost gaps` with a node to try a proposal on, lists
+them by class and place, never by value.
 
 **Gate.** A run of the cases a gates file lists, Go tests and scenarios alike, judged by exit code:
 `make gate GATES=<file>`, or `make gate ROOST=<dir> GATES=<file>` for the case lines on another roost.

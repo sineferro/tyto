@@ -9,9 +9,9 @@ import (
 
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/machine"
 )
 
 // A countdown goes on over a snapshot with what it had left of it, and so does the store that only a surface shows.
@@ -104,7 +104,7 @@ func TestBootKeepsNothing(t *testing.T) {
 func TestBootStateRefused(t *testing.T) {
 	now := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	aside := func(change func(a *controller.AsideBoot)) *controller.BootKept {
-		a := &controller.AsideBoot{Enabled: machine.Once, Target: "Pxe", Mode: "UEFI"}
+		a := &controller.AsideBoot{Enabled: statekey.Once, Target: "Pxe", Mode: "UEFI"}
 		change(a)
 		return &controller.BootKept{Aside: a, OfIPMI: true}
 	}

@@ -5,6 +5,7 @@ package controller
 import (
 	"slices"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -22,7 +23,7 @@ type Device struct {
 // TextSource is a place in the controller's tree or, where that is zero, a key of the machine.
 type TextSource struct {
 	Place Place
-	Key   machine.Key
+	Key   statekey.Key
 }
 
 // Device is the contents of a FRU inventory device with what the controller has its sources hold, as a controller that reads the
@@ -50,7 +51,7 @@ func (i IPMITable) Device(id uint8) []byte {
 			return texts[from.Place]
 		}
 		if v, ok := view.Machine.Value(from.Key); ok && v.Validity == machine.Valid {
-			return Rendered(from.Key, s.ownText(from.Key, v.Text, view))
+			return statekey.Rendered(from.Key, s.ownText(from.Key, v.Text, view))
 		}
 		return "" // where Redfish shows what was captured at the place, which a key alone does not tell
 	})
