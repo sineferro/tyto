@@ -227,7 +227,7 @@ type scanOptions struct {
 	// decided them. The output's reading decides as verify's does, and where the input decided otherwise the
 	// input's notice is given too.
 	opaque, pages map[string]bool
-	// creds are the rules a trace's answers are read by for credentials alone: what they rule is no finding of a
+	// creds are the rules a trace's bodies are read by for credentials alone: what they rule is no finding of a
 	// credential, though none of them exempts anything else.
 	creds *rules.Set
 }
@@ -257,21 +257,12 @@ type scanner struct {
 	deny   *matcher
 	prints map[string]bool
 	// live are the shapes the output holds outside its registries and schemas, by shapeKey.
-	live   map[string]bool
-	oem    map[string]bool // the tree's OEM namespace names
-	raw    []rawFinding
-	seen   map[rawKey]bool
-	review []reviewEntry
-	// registries, byID, byURL, locations and attrFiles are what the first pass read of the attribute registries,
-	// registry files and Bios bodies, by which a Bios attribute's enumerated value is told from a credential;
-	// attrLeft is what more the first pass may keep, in bytes, and attrOver says it has passed its bound.
-	registries []attrRegistry
-	byID       map[string][]int
-	byURL      map[string][]int
-	locations  map[string][]string
-	attrFiles  map[string]string
-	attrLeft   int
-	attrOver   bool
+	live       map[string]bool
+	oem        map[string]bool // the tree's OEM namespace names
+	raw        []rawFinding
+	seen       map[rawKey]bool
+	review     []reviewEntry
+	*attrIndex // of the capture, or of the trace
 }
 
 // visible is a member name as a displayed pointer shows it: only a name the shipped vocabulary lists whole, actions
@@ -650,12 +641,13 @@ type jsonScan struct {
 	file     string
 	prefix   []string
 	set      *rules.Set // the rules of a body, whose kept and review properties are exempt, or nil
-	cred     *rules.Set // the rules that say which credentials are ruled, a body's set or a trace answer's, or nil
+	cred     *rules.Set // the rules that say which credentials are ruled, a body's set or a trace body's, or nil
 	body     bool       // a body, not a line of a file of fixed fields
 	verbatim bool
 	registry bool
+	request  bool // a request's body
 	raw      bool // a verbatim document's, whatever its rule set
-	bios     bool // a Bios body, whose attributes' values its registry may list
+	bios     bool // a capture's Bios body, whose attributes' values its registry may list
 }
 
 func (j *jsonScan) run(data []byte) error {
@@ -681,9 +673,9 @@ func (j *jsonScan) run(data []byte) error {
 	if walk == nil {
 		walk = j.cred
 	}
-	var pw map[int]bool
+	var beside map[int]told
 	if j.cred != nil {
-		pw = passwordValues(data)
+		beside = j.s.told(data, j.raw, j.request)
 	}
 	_, err := walk.Scan(data, false, hit, func(js rules.Leaf) error {
 		w := where{j.file, js.Names, js.Index}
@@ -693,11 +685,9 @@ func (j *jsonScan) run(data []byte) error {
 		}
 		if js.Number {
 			raw := string(data[js.Start:js.End])
-			if j.cred != nil && !j.raw && !js.Ruled {
-				if name, ok := j.s.credential(js.Names, js.Index); ok && secretNumber(name, raw) {
-					if err := j.s.addCred(w, name, len(raw), credNote(true, len(raw), false)); err != nil {
-						return err
-					}
+			if j.cred != nil && !js.Ruled {
+				if err := j.numberAt(w, js, raw, beside[js.Start], 0); err != nil {
+					return err
 				}
 			}
 			// The shapes are a string's; a number is read for the denylist's words alone.
@@ -724,7 +714,11 @@ func (j *jsonScan) run(data []byte) error {
 			last = js.Names[len(js.Names)-1]
 		}
 		if j.cred != nil && !js.Ruled && v != "" {
-			if err := j.credentialAt(w, js, v, pw[js.Start]); err != nil {
+			found, err := j.credentialAt(w, js, v, beside[js.Start], 0)
+			if err == nil && !found && !j.raw {
+				err = j.embedded(w, js, v, 0, func(n int) int { return n })
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -789,26 +783,80 @@ func digits(s string) bool {
 	return s != ""
 }
 
-// credentialAt records a credential finding of string v: one a registry gives as a password's value, or, outside a
-// verbatim document, whose own words a member's name is not, one a credential's name holds that is no redaction.
-func (j *jsonScan) credentialAt(w where, js rules.Leaf, v string, password bool) error {
+// credentialAt records a credential finding of string v at an offset in the string at w, and says whether it is one: one
+// a registry gives as a password's value, or, outside a verbatim document, whose own words a member's name is not, one
+// that is no redaction and that a credential's name holds, or an attribute of a Bios body that a registry types Password,
+// or that is paired with a credential's name. beside is what the members beside v tell of it.
+func (j *jsonScan) credentialAt(w where, js rules.Leaf, v string, beside told, at int) (bool, error) {
 	name, ok := j.s.credential(js.Names, js.Index)
+	note := ""
 	switch {
-	case password:
-		return j.s.addCred(w, js.Names[len(js.Names)-1], len(v), credNote(false, len(v), true))
-	case ok && !j.raw && secretLike(v) && !credential.Marked(v):
-		note := credNote(false, len(v), false)
+	case beside == toldPassword:
+		name, note = js.Names[len(js.Names)-1], credNote(false, len(v), true)
+	case j.raw || credential.Marked(v):
+		return false, nil
+	case ok && secretLike(v):
+		note = credNote(false, len(v), false)
 		// A value the registry lists is a setting's word, not a credential; a reviewer is told why any other stood.
 		if j.bios && len(js.Names) == 2 && js.Names[0] == "Attributes" && !js.Index[1] {
 			why := j.s.unlisted(j.file, js.Names[1], v)
 			if why == "" {
-				return nil
+				return false, nil
 			}
 			note += "; " + why
 		}
-		return j.s.addCred(w, name, len(v), note)
+	case (beside == toldTyped || beside == toldUnder) && holdsWritten(v, 1):
+		note = typedNote(false, len(v))
+	case beside == toldPair && secretLike(v):
+		note = pairNote(len(v))
+	default:
+		return false, nil
+	}
+	return true, j.s.addCred(w, name, at, len(v), note)
+}
+
+// numberAt is credentialAt for a number, as written; one of a password's attribute is a credential unless it is zero.
+func (j *jsonScan) numberAt(w where, js rules.Leaf, raw string, beside told, at int) error {
+	name, ok := j.s.credential(js.Names, js.Index)
+	switch {
+	case j.raw:
+	case ok && secretNumber(name, raw):
+		return j.s.addCred(w, name, at, len(raw), credNote(true, len(raw), false))
+	case (beside == toldTyped || beside == toldUnder) && strings.ContainsAny(raw, "123456789"):
+		return j.s.addCred(w, name, at, len(raw), typedNote(true, len(raw)))
 	}
 	return nil
+}
+
+// embedded records the credentials in the JSON document that v, the string outer in the string at w, holds, as deep as
+// the sweep reads one: each value judged by its path in the document below outer's. at gives the offset in w's string of
+// one in v.
+func (j *jsonScan) embedded(w where, outer rules.Leaf, v string, depth int, at func(int) int) error {
+	if depth >= maxEmbedded {
+		return nil
+	}
+	doc, ok := embeddedJSON(v)
+	if !ok {
+		return nil
+	}
+	beside := j.s.told(doc, false, false)
+	_, err := j.cred.Scan(doc, false, nil, func(js rules.Leaf) error {
+		if js.Name || js.Ruled {
+			return nil
+		}
+		raw, start := doc[js.Start:js.End], js.Start
+		js.Names, js.Index = slices.Concat(outer.Names, js.Names), slices.Concat(outer.Index, js.Index)
+		if js.Number {
+			return j.numberAt(w, js, string(raw), beside[start], at(start))
+		}
+		in := rules.Unquote(raw)
+		found, err := j.credentialAt(w, js, in, beside[start], at(start+1))
+		if err != nil || found {
+			return err
+		}
+		return j.embedded(w, js, in, depth+1, func(n int) int { return at(start + rawAt(raw, n)) })
+	})
+	return err
 }
 
 // unread is why a string that starts as JSON is not read as the sweep reads it: not JSON, or holding JSON

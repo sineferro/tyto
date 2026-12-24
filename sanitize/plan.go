@@ -46,6 +46,8 @@ type plan struct {
 	vendor func(string) bool
 	// versions are the dotted tokens of the tree's version values, which the scan and collection take for no address.
 	versions map[string]bool
+	// common are the collector's, each redacted where a member named as a credential holds it alone.
+	common map[string]bool
 }
 
 // versionQuad says whether v, a string standing at a member named member, holds a version's dotted quad outside a

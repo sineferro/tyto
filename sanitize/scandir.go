@@ -54,10 +54,14 @@ func scanDir(d *capdir.Dir, set *rules.Set, deny []string, waivers []Waiver, opt
 		data := ob.plain
 		json := validJSON(data)
 		var leaves []func(rules.Leaf) error
+		typ, _ := rules.TypeOf(data)
 		if json && !ob.opaque {
-			typ, _ := rules.TypeOf(data)
 			leaves = append(leaves, s.guards.leaf(typ, data), oemLeaf(s.oem, data))
-			s.attributes(typ, r.Body.File, r.URL, data)
+		}
+		if !ob.opaque {
+			if err := s.learn(typ, r.Body.File, r.URL, data); err != nil {
+				return nil, err
+			}
 		}
 		if s.opts.live == nil && !verbatimURL(r.URL) {
 			if json && !ob.opaque {
@@ -152,10 +156,11 @@ func scanDir(d *capdir.Dir, set *rules.Set, deny []string, waivers []Waiver, opt
 // scanBody scans one body of an output, decoded as read, in a capture directory or a trace alike: resp says it is an
 // answer, to a request for url with status and headers. One left coded is noticed and not read. One that is not JSON
 // is swept as text, or as its bytes, and noticed unless it is a small error page. A JSON one is read for embedded
-// JSON; a registry served outside the registries, or a body naming its JSON Schema outside the schemas, is noticed.
+// JSON; a registry served as one that is not JSON to its end, one served outside the registries, or a body naming its
+// JSON Schema outside the schemas, is noticed.
 // set is the rules of a capture's body, whose keep and review rules exempt what they name, and whose schemas and
 // registries, served where they are, are read as verbatim documents; a trace's body, read with none, has nothing
-// exempt, but its answer is read for credentials by the scanner's creds as a capture's body is by set.
+// exempt, but it is read for credentials by the scanner's creds as a capture's body is by set.
 func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob opened, set *rules.Set, resp bool) error {
 	if unread, err := s.coded(file, ob, s.opts.opaque[file]); err != nil || unread {
 		return err
@@ -171,6 +176,12 @@ func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob
 				note = "the body is not text: swept as its bytes"
 			}
 			if err := s.notice(file, "not-json", note); err != nil {
+				return err
+			}
+		}
+		if verb && registryPath(url) && len(data) > 0 && status < 400 {
+			if err := s.notice(file, "registry", "the registry could not be read to its end: an attribute it types "+
+				"Password may be unknown"); err != nil {
 				return err
 			}
 		}
@@ -194,13 +205,13 @@ func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob
 	}
 	// A verbatim JSON document is written as read, a trace's too, so a shape in a pseudonym's form there is an original.
 	raw := resp && verbatimBody(url, data)
-	j := &jsonScan{s: s, file: file, body: true, verbatim: verbatim, registry: verb, raw: raw}
+	j := &jsonScan{s: s, file: file, body: true, verbatim: verbatim, registry: verb, raw: raw, request: !resp}
 	switch {
 	case set != nil:
 		j.set = set.For(url, s.oem)
 		j.cred = j.set
 		_, j.bios = s.attrFiles[file]
-	case resp && s.opts.creds != nil:
+	case s.opts.creds != nil:
 		j.cred = s.opts.creds.For(url, s.oem)
 	}
 	return j.run(data)
@@ -276,8 +287,7 @@ func newScanner(opts scanOptions, deny []string) (*scanner, error) {
 	}
 	s := &scanner{opts: opts, vocab: vocab, props: props, prints: map[string]bool{}, live: map[string]bool{},
 		oem: map[string]bool{}, seen: map[rawKey]bool{}, guards: newGuards(), budget: newBudget(),
-		byID: map[string][]int{}, byURL: map[string][]int{}, locations: map[string][]string{}, attrFiles: map[string]string{},
-		attrLeft: maxAttrBytes}
+		attrIndex: newAttrIndex()}
 	if len(deny) > 0 {
 		words := make([]string, len(deny))
 		for i, w := range deny {

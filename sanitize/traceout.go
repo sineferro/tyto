@@ -204,7 +204,8 @@ func sweepSide(p *plan, w *written, c *collector, t *traceIn, k int, l *trace.Li
 		}
 		// An answer served where registries and schemas are is one, whose prose is swept as prose.
 		registry := sd.resp && verbatimURL(string(l.RawPath))
-		if out, _, err = p.sweepJSON(w, p.set, name, data, false, registry, c.placed[t.idx[sd.file]]); err != nil {
+		if out, _, err = p.sweepJSON(w, p.set, name, data, false, registry, c.placed[t.idx[sd.file]],
+			c.passwords[t.idx[sd.file]]); err != nil {
 			return nil, err
 		}
 	case !sd.resp && credService(string(l.RawPath), string(l.Path)):
@@ -363,9 +364,13 @@ func writeTraceLine(p *plan, w *written, c *collector, t *traceIn, tw *trace.Wri
 			continue
 		}
 		b := **bp
+		var echo *matcher // an answer's part may echo its request's secrets, as its headers may
+		if s == 1 {
+			echo = own
+		}
 		parts := make([]trace.Part, len(b.Parts))
 		for i, pt := range b.Parts {
-			pt.Headers = sweepFields(p, w, t, c, tf, pt.Headers, nil)
+			pt.Headers = sweepFields(p, w, t, c, tf, pt.Headers, echo)
 			pt.SHA256 = zeroSum
 			parts[i] = pt
 		}

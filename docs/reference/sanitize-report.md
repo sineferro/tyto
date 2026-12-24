@@ -117,46 +117,75 @@ follow. The stage that fills a member is in parentheses. Every member is always 
   an ordinal: `<match>#2`. In `metrics.prom` it is the line, from 1, as `/3`.
 - `findings[].offset`: where the match starts in the value, in bytes; in `metrics.prom`, in the line.
 - `findings[].matcher`: what found it. For a scan finding, a shape (such as `mac`, `ipv4`, `ipv6`, `uuid`, `hex`,
-  `base64` or `email`), `denylist`, or `credential`. A `credential` finding is a value in a capture's body or a
-  trace's answer that no rule classes, under a member name, past array indexes, that is no annotation or action
-  and does not end in `Status`, `Policy`, `Mode`, `State`, `Type`, `Required`, `Enabled`, `Support` or `Layout`;
-  where that member, or a member it is under, reads as a credential's: case aside, it holds `password`, `passwd`,
-  `pwd`, `passphrase`, `secret`, `token`, `community`, `credential`, `authorization` or `psk`, ends in `key` or
-  `keys` with any digits after, or is `pass`, and it does not end as above. A property name the DMTF schemas give,
-  spelled as they spell it and not under `Attributes` or `Oem`, is base's to rule and reads as none; an enum value
-  of the schemas is no property name. The value is a string of four letters or digits or more that is no
-  redaction, or a whole number of four digits or more whose member name does not end in `Length`, `Count`, `Days`,
-  `Seconds`, `Minutes`, `Timeout` or `Port`. Any rule, a keep or a review rule too, classes it. A string at
-  `/Attributes/<name>` of a capture's `Bios` body is none when the attribute registry the body names gives that
-  attribute `Type` `Enumeration` and lists the string, spelled exactly, as a `ValueName`: the registry of that `Id`
-  the capture holds, else those the registry files' `Location`s give for the name. Copies list only what all of them
-  list, in any order; a location where the capture holds no registry, or registries past the scan's bound, list none.
-  Such a finding's context ends with why no registry exempted it: `no attribute registry found`, `registry lacks the
-  attribute`, `registry types it <type>` (`Enumeration`, `String`, `Integer`, `Boolean`, `Password`, or `other` for
-  any other), `value not listed`, `registry bound passed`, or `registry copies disagree` when the copies give different
-  reasons. It never names the attribute, the value or the registry. A trace's answers get no such exemption. In a
-  schema or
-  registry document only a password's value is one: an attribute's `CurrentValue` or `DefaultValue` string where
-  its `Type` is `Password`. Its offset is 0 and its context gives the value's length alone. A trace's answers are
-  read by the run's rules, and by base's alone in `tyto record verify`. A rule in the roost settles it, or a waiver
-  that gives, beside its place, the member's `name` as the output spells it and the value's `length`: a value
-  under another name, or of another length, that comes to stand at the place is not waived. For a kept finding,
-  `kept-<class>`. For a notice, a word such as `encoded`, `not-json`, `registry`, `schema`, `embedded` or `field`.
+  `base64` or `email`), `denylist`, or `credential`. Two shapes are credentials whatever they stand under: `crypt`, a
+  password hash as crypt(5) writes one (its method `1`, `2`, `2a`, `2b`, `2x`, `2y`, `5`, `6`, `7`, `y` or `gy`
+  between dollar signs, one or two fields, and a digest of 22 characters or more), and `jwt`, a JSON web token of
+  three parts. A long part of either may be a `base64` finding too. A `credential` finding is a value in a capture's
+  body or a trace's that no rule classes, under a member name, past array indexes, that is no annotation or
+  action and does not end in `Status`, `Policy`, `Mode`, `State`, `Type`, `Required`, `Enabled`, `Support` or
+  `Layout`; where that member, or a member it is under, reads as a credential's: case aside, it holds `password`,
+  `passwd`, `pwd`, `passphrase`, `secret`, `token`, `community`, `credential`, `authorization` or `psk`, ends in
+  `key`, `keys`, `cookie` or `cookies` with any digits after, or is `pass`, or its last word is `pass`, `pw` or
+  `passcode`, with any digits after (`SmtpPass`, `bind_pw`; not `Compass`, `Bypass` nor `ByPass`), and it does not end
+  as above. Where no capital or other character parts that word from the one before it, as in `bindpw` or `ADMINPW`,
+  it counts only after one of `account`, `admin`, `administrator`, `auth`, `bind`, `bios`, `bmc`, `ftp`, `guest`,
+  `http`, `https`, `ipmi`, `kvm`, `ldap`, `login`, `mail`, `operator`, `priv`, `proxy`, `radius`, `root`, `service`,
+  `smtp`, `snmp`, `sql`, `ssh`, `supervisor`, `user`, `vnc`, `web` or `wifi`. A property name the DMTF schemas give,
+  spelled as they spell it and not under `Attributes` or `Oem`, is base's to rule and reads as none; an enum value of
+  the schemas is no property name. The value is a string of four letters or digits or more that is no redaction, or a
+  whole number of four digits or more whose member name does not end in `Length`, `Count`, `Days`, `Seconds`,
+  `Minutes`, `Timeout` or `Port`. Any rule, a keep or a review rule too, classes it. A string at `/Attributes/<name>`
+  of a capture's `Bios` body is none when the attribute registry the body names gives that attribute `Type`
+  `Enumeration` and lists the string, spelled exactly, as a `ValueName`: the registry of that `Id` the capture holds,
+  else those the registry files' `Location`s give for the name. Copies list only what all of them list, in any order;
+  a location where the capture holds no registry, or registries past the scan's bound, list none. Such a finding's
+  context ends with why no registry exempted it: `no attribute registry found`, `registry lacks the attribute`,
+  `registry types it <type>` (`Enumeration`, `String`, `Integer`, `Boolean`, `Password`, or `other` for any other),
+  `value not listed`, `registry bound passed`, or `registry copies disagree` when the copies give different reasons.
+  It never names the attribute, the value or the registry. A trace's bodies get no such exemption. A string there
+  whose attribute the registry the body names gives `Type` `Password` is a credential whatever its name, as is one that
+  registry does not give, or whose registry the capture, or the trace, does not hold, where any other gives it so:
+  sanitize redacts it, and `tyto capture verify` or `tyto record verify`
+  finds one left standing. The same value
+  elsewhere is swept as a secret where it looks one: eight characters or more, two or more of lower case, upper case,
+  digits and signs among them, and neither a word of the vocabulary nor plain words (`Administrator`, `Not Installed`).
+  Any other, such as `Auto` or `0000`, is redacted elsewhere only where it is the whole string of a member whose name
+  reads as a credential's. A number there but zero,
+  and any string or number inside an array or an object there, is not redacted and is a finding. All this holds at
+  `Attributes/<name>` of a `Bios` wherever it stands in a body, and of any object whose `AttributeRegistry` names a
+  registry held; and a registry is known by its attributes, whatever its type. A registry
+  cut short tells what it gives before the cut. With no such registry held, a name
+  that says nothing tells nothing, and the value stays with no finding. A value in JSON that a string holds, two
+  documents deep, is judged by its path in the document below the string's own, unless the string itself is found or a
+  rule classes it. A string `Value` in an object whose `Name`, `Key` or `AttributeName`, these four with their first
+  letter small or not, is a string that reads as a credential's name is one too, but for digits alone beside a name
+  that measures or counts. No other text is read for a name and its value: a credential in free text
+  (`snmp_password=...`, a log's message), in a command's arguments, or in a list beside its name, as in `MessageArgs`,
+  is no finding unless its own shape is one or the run collected the same value elsewhere. In a schema or registry
+  document only a password's value is one: an attribute's `CurrentValue` or `DefaultValue` string where its `Type` is
+  `Password`. Its offset is 0, or where the value starts in the string that holds its document, and its context gives
+  the value's length alone. A trace's bodies are read by the run's rules, and by base's alone in `tyto record
+  verify`. A rule in the roost settles it, or a waiver that gives, beside its place, the member's `name` as the output
+  spells it and the value's `length`: a value under another name, or of another length, that comes to stand at the
+  place is not waived. For a kept finding, `kept-<class>`. For a notice, a word such as `encoded`, `not-json`,
+  `registry`, `schema`, `embedded` or `field`. `registry` is a registry served outside the registries, or one served
+  there that is not JSON to its end, so what it types past where it stops is unknown.
 - `findings[].kind`: `scan`, something still found; `kept`, an original the output must hold where it stands, such as
   in a member name or a pointer; `notice`, a whole file or value the run left as it was. A collected original glued
   inside a longer token, a letter or digit right before or after it (a serial inside a longer name, a MAC's bare
   digits inside a host label, a password written against other text), is left as it stands and is a `kept` finding,
   matcher `kept-<class>`, at the string and the offset where it starts, the class as the sweep collected it
-  (`kept-serial`, `kept-mac`, `kept-secret` and so on). An identifier is reported where it is unlikely to stand there
-  by chance: one a credential could echo, or one of twelve hex digits or more. A secret is reported unless it is an
-  ordinary word, or shorter than 6 characters and of letters alone or of digits alone (`root`, `12`); `public`,
-  `123456` and `pa55` are reported. At each offset the longest is reported, and none inside another that is. An
-  address that a further hex digit continues is none. The same masking hides a glued original in `drops`,
-  `droppedETags` and `counts.types`. An original glued in a TLS subject or issuer is reported at `capture.json`
-  `/tls/subject` or `/tls/issuer`. Of one original, the first 64 places (`maxKeptOf`) are each a finding. The 65th is
-  one finding that counts the rest, its context `and more places of the same original, counted in this finding`; the
-  places after it are not listed. A waiver names a kept finding as any other: its `file`, `pointer`, `offset` and
-  `matcher` (`kept-<class>`), and a waiver of the counted finding waives every place it counts.
+  (`kept-serial`, `kept-mac`, `kept-secret` and so on). One inside a longer JSON number is reported by the same rule.
+  An identifier is reported where it is unlikely to stand there by chance: one a credential could echo, or one of
+  twelve hex digits or more. A secret is reported unless it is an ordinary word, or shorter than 6 characters and of
+  letters alone or of digits alone (`root`, `12`); `public`, `123456` and `pa55` are reported. At each offset the
+  longest is reported, and none inside another that is. An address that a further hex digit continues is none. The
+  same masking hides a glued original in `drops`, `droppedETags` and `counts.types`. An original glued in a TLS
+  subject or issuer is reported at `capture.json` `/tls/subject` or `/tls/issuer`. Of one original, the first 64
+  places (`maxKeptOf`) are each a finding. The 65th is one finding that counts the rest, its context `and more places
+  of the same original, counted in this finding`; the places after it are not listed. A waiver names a kept finding
+  as any other: its `file`, `pointer`, `offset` and `matcher` (`kept-<class>`), and a waiver of the counted finding
+  waives every place it counts.
 - `findings[].sha256`: the SHA-256 of the place (file, pointer, offset, matcher and kind, joined by NUL bytes). It
   names the finding. It is never a hash of the value.
 - `findings[].context`: up to 32 bytes (`window`) on each side of the match. The match, and every identifier shape,

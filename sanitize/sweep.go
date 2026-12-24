@@ -623,6 +623,15 @@ func (s *sweeper) glued(t string) []hit {
 	return out
 }
 
+// gluedIn is what glued finds in t, a number as written, each a place of its own.
+func (s *sweeper) gluedIn(t string) []leftover {
+	var out []leftover
+	for _, h := range s.glued(t) {
+		out = append(out, leftover{t[h.at:h.end], s.pats[h.pat].class, h.at, s.pats[h.pat].by})
+	}
+	return out
+}
+
 // reported says whether a glued match h of t is reported: a secret unless it is a word, which stands inside other
 // words by chance, or short and of letters alone or digits alone, as common as one; of every other class only one
 // distinct, and no address a further hex digit continues.

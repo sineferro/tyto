@@ -5,6 +5,7 @@ package sanitize
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -531,6 +532,33 @@ func partValue(text string, kind int) string {
 func strong(v string, vocab *rules.Vocabulary) bool {
 	return utf8.RuneCountInString(v) >= 8 && strings.ContainsAny(v, "0123456789") &&
 		strings.ContainsFunc(v, unicode.IsLetter) && !number.MatchString(v) && !vocab.HasFold(v)
+}
+
+// looksSecret says whether a value could be taken for a secret wherever it stands: eight characters or more, two or more
+// of lower case, upper case, digits and signs among them, and neither a word of the vocabulary nor plain words.
+func looksSecret(v string, vocab *rules.Vocabulary) bool {
+	var lower, upper, digit, sign int
+	for _, r := range v {
+		switch {
+		case unicode.IsDigit(r):
+			digit = 1
+		case unicode.IsUpper(r):
+			upper = 1
+		case unicode.IsLetter(r):
+			lower = 1
+		default:
+			sign = 1
+		}
+	}
+	return utf8.RuneCountInString(v) >= 8 && lower+upper+digit+sign >= 2 && !vocab.HasFold(v) &&
+		slices.ContainsFunc(strings.Fields(v), func(w string) bool { return !plainWord(w) })
+}
+
+// plainWord says whether w is of letters alone, none but the first a capital unless all are.
+func plainWord(w string) bool {
+	_, first := utf8.DecodeRuneInString(w)
+	return !strings.ContainsFunc(w, func(r rune) bool { return !unicode.IsLetter(r) }) &&
+		(w[first:] == strings.ToLower(w[first:]) || w == strings.ToUpper(w))
 }
 
 // minDigits is the fewest digits a credential value of digits alone holds to be swept wherever it appears.

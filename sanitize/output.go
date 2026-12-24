@@ -333,18 +333,19 @@ func resource(url string) string { return strings.TrimSuffix(pathOf(url), "/") }
 // sweepJSON is a JSON body with every string value and number swept. The body's member names and the type
 // annotations, which name the schema, are never rewritten; each original in one, or in a path segment that names
 // a member, or left after the sweep, is noted. A number swept to what is no number stays, and is noted; so does
-// every number of a verbatim document, which is never rewritten. A word is replaced where a rule classed it alone,
-// and a string that holds JSON, two documents deep, is swept value by value and name by name.
+// every number of a verbatim document, which is never rewritten. An original inside a longer number is noted
+// as one glued in a string is. A word is replaced where a rule classed it alone, and a string that holds JSON, two
+// documents deep, is swept value by value and name by name.
 // sweepJSON sweeps a body; placed are the originals collected at its classed strings, by offset, each of which the
-// sweep must replace there, or it is kept. registry says the body is a registry or schema served where they are, whose
-// prose is swept as prose.
+// sweep must replace there, or it is kept; passwords are the offsets of strings redacted whole. registry
+// says the body is a registry or schema served where they are, whose prose is swept as prose.
 func (p *plan) sweepJSON(w *written, set *rules.Set, file string, body []byte, verbatim, registry bool,
-	placed map[int][]identity.Original) ([]byte, int, error) {
-	return p.sweepDoc(w, set, file, body, verbatim, registry, 0, nil, nil, placed)
+	placed map[int][]identity.Original, passwords map[int]bool) ([]byte, int, error) {
+	return p.sweepDoc(w, set, file, body, verbatim, registry, 0, nil, nil, placed, passwords)
 }
 
 func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, verbatim, registry bool, depth int,
-	outer []string, outerIndex []bool, placed map[int][]identity.Original) ([]byte, int, error) {
+	outer []string, outerIndex []bool, placed map[int][]identity.Original, passwords map[int]bool) ([]byte, int, error) {
 	// A hit comes before the string it is at, so the last one read is the only one a string can have.
 	var hit func(rules.Hit)
 	var read *rules.Set // the rules, when a hit is wanted
@@ -363,6 +364,7 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 		}
 	}
 	return rewriteStrings(body, read, hit, func(v string, path []string, index []bool, at int, num bool) string {
+		common := !num && !verbatim && p.common[strings.ToLower(v)] && credMember(memberOf(path, index))
 		if depth > 0 {
 			path, index = outer, outerIndex
 		}
@@ -380,6 +382,10 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 		if n := len(path); n > 0 && path[n-1] == "Model" && !num && p.vendor != nil && p.vendor(strings.ToLower(v)) {
 			return v
 		}
+		if passwords[at] || common {
+			w.redacted++
+			return redaction(len(v))
+		}
 		if at == classedAt && !num {
 			w.words = append(w.words, placeRef{file, slices.Clone(path), slices.Clone(index)})
 			return classedTo
@@ -393,7 +399,7 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 				// What the document keeps is noted where it stands in the string, by the string's own sweep where the
 				// document spells it as it is.
 				in := &written{}
-				if out, _, err := p.sweepDoc(in, set, file, inner, false, false, depth+1, path, index, nil); err == nil {
+				if out, _, err := p.sweepDoc(in, set, file, inner, false, false, depth+1, path, index, nil, nil); err == nil {
 					r := p.sw.sweep(string(out), false)
 					w.redacted += in.redacted + r.redacted
 					w.words = append(w.words, in.words...)
@@ -411,9 +417,11 @@ func (p *plan) sweepDoc(w *written, set *rules.Set, file string, body []byte, ve
 			}
 		}
 		if num && !p.numbers[v] {
-			if p.tokens[v] {
-				w.note(file, path, index, []leftover{{v, string(identity.Serial), 0, nil}})
+			left := []leftover{{v, string(identity.Serial), 0, nil}}
+			if !p.tokens[v] {
+				left = p.sw.gluedIn(v)
 			}
+			w.note(file, path, index, left)
 			return v
 		}
 		var r swept
@@ -703,7 +711,8 @@ func (p *plan) sweptBody(res *written, c *collector, i int, r capdir.Request, da
 		b = emptyMembers(b)
 	}
 	set := c.set.For(r.URL, c.oem)
-	nb, changed, err := p.sweepJSON(res, set, r.Body.File, b, c.verbatim[i], c.verbatim[i] && verbatimURL(r.URL), c.placed[i])
+	nb, changed, err := p.sweepJSON(res, set, r.Body.File, b, c.verbatim[i], c.verbatim[i] && verbatimURL(r.URL), c.placed[i],
+		c.passwords[i])
 	if err != nil {
 		return nil, ob, err
 	}

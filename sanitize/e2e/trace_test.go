@@ -1278,6 +1278,12 @@ func TestTraceOwnHeaders(t *testing.T) {
 	other := get("/redfish/v1/Other", 200, jsonType, `{}`)
 	other.line.Trailers = fields("X-Tail", "pw calvinx")
 	other.line.Interim = []trace.Interim{{Status: 103, Headers: fields("X-Early", "pw calvinx")}}
+	parts := func() *trace.Body {
+		return &trace.Body{Len: 9, SHA256: zeroHash, Type: "multipart/mixed; boundary=b", Reason: trace.ReasonSize,
+			Parts: []trace.Part{{Headers: fields("X-Part", "pw calvinx"), Len: 1, SHA256: zeroHash, Reason: trace.ReasonSize}}}
+	}
+	own.line.RespBody, other.line.RespBody = parts(), parts()
+	own.resp, other.resp = nil, nil
 	_, _, tr := handled(t, []handLine{own, other})
 	want := "pw " + redaction(7)
 	a, b := string(tr.Lines[0].Trailers[0].Value), string(tr.Lines[0].Interim[0].Headers[0].Value)
@@ -1287,6 +1293,10 @@ func TestTraceOwnHeaders(t *testing.T) {
 	a, b = string(tr.Lines[1].Trailers[0].Value), string(tr.Lines[1].Interim[0].Headers[0].Value)
 	if a != "pw calvinx" || b != "pw calvinx" {
 		t.Errorf("another answer's trailer %q and interim header %q, want the prose kept", a, b)
+	}
+	a, b = string(tr.Lines[0].RespBody.Parts[0].Headers[0].Value), string(tr.Lines[1].RespBody.Parts[0].Headers[0].Value)
+	if a != want || b != "pw calvinx" {
+		t.Errorf("an answer part's header %q of its own and %q of another, want %q and the prose kept", a, b, want)
 	}
 }
 
@@ -1366,6 +1376,88 @@ func TestTraceCredentialNames(t *testing.T) {
 	doc := jsonOf(t, answerAt(t, out, 2))
 	if e, _ := doc["E"].(string); !userForm.MatchString(strings.TrimPrefix(e, "by ")) {
 		t.Errorf("E is %q, want the user name swept", e)
+	}
+}
+
+// A request's credentials are named as an answer's are, in a JSON body, a form, a part and a header, and swept from the
+// answers that echo them; a setting's name that holds a credential's word is none.
+func TestTraceRequestNames(t *testing.T) {
+	const form, multi = "application/x-www-form-urlencoded", "multipart/form-data; boundary=b"
+	part := func(typ, name, body string) string {
+		return "--b\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\nContent-Type: " + typ + "\r\n\r\n" + body +
+			"\r\n--b--\r\n"
+	}
+	const stays = `"AuthorizationMode": "RvLocalOnly7", "CookieDomain": "RvLocalOnly7", "Bypass": "RvLocalOnly7"`
+	for _, name := range []string{"BindPw", "SmtpPass", "AdminPasscode", "RvCredential", "AuthorizationText", "WpaPsk",
+		"SessionCookie", "Password"} {
+		const value = "rvPlanted80Qz"
+		header := get("/redfish/v1", 200, jsonType, `{}`, "X-"+name, value, "X-Bypass", "RvLocalOnly7")
+		for what, l := range map[string]handLine{
+			"a member": sent("PATCH", "/redfish/v1/Thing", jsonType, `{"Rv": {"`+name+`": ["`+value+`"], `+stays+`}}`, 200,
+				jsonType, `{}`),
+			"a body cut short": sent("PATCH", "/redfish/v1/Thing", jsonType, `{`+stays+`, "`+name+`": "`+value+`", "Rv`, 200,
+				jsonType, `{}`),
+			"a form field": sent("POST", "/redfish/v1/Thing", form, name+"="+value+"&Bypass=RvLocalOnly7", 200, jsonType, `{}`),
+			"a part": sent("POST", "/redfish/v1/Thing", multi, part(jsonType, "Rv", `{"`+name+`": "`+value+`", `+stays+`}`),
+				200, jsonType, `{}`),
+			"a part's field": sent("POST", "/redfish/v1/Thing", multi, part(textType, name, value), 200, jsonType, `{}`),
+			"a header":       header,
+		} {
+			_, out, _ := handled(t, []handLine{l, get("/redfish/v1/Echo", 200, jsonType,
+				`{"E": "by `+value+`", "S": "RvLocalOnly7"}`)})
+			nowhere(t, out, []string{value})
+			if doc := jsonOf(t, answerAt(t, out, 2)); doc["E"] != "by "+redaction(len(value)) || doc["S"] != "RvLocalOnly7" {
+				t.Errorf("%s, %s: the echoes are %v", what, name, doc)
+			}
+		}
+	}
+	// A value too weak to sweep is still redacted in its header.
+	_, _, tr := handled(t, []handLine{get("/redfish/v1", 200, jsonType, `{}`, "X-BindPw", "ab1", "X-BindPwMode", "ab2")})
+	if hs := tr.Lines[0].ReqHeaderList; string(hs[0].Value) != redaction(3) || string(hs[1].Value) != "ab2" {
+		t.Errorf("the headers became %q", hs)
+	}
+	// A request's own words still count, and a header of an answer is read as one of a request is.
+	_, out, tr := handled(t, []handLine{withHeaders(sent("PATCH", "/redfish/v1/Thing", jsonType,
+		`{"PasswordPolicy": "rvPlanted82", "KeyId": "rvPlanted83"}`, 200, jsonType, `{}`), "X-Bind-Pw", "ab1",
+		"X-Bypass", "ab2")})
+	want := `{"PasswordPolicy": "<redacted:11>", "KeyId": "<redacted:11>"}`
+	if got := string(readFile(t, filepath.Join(out, "bodies/1.req"))); got != want {
+		t.Errorf("the request became %s, want %s", got, want)
+	}
+	if hs := tr.Lines[0].RespHeaderList; string(hs[1].Value) != redaction(3) || string(hs[2].Value) != "ab2" {
+		t.Errorf("the answer's headers became %q", hs)
+	}
+}
+
+// What a request's body pairs with a credential's name is redacted as what it names is; one held deeper, under such a name
+// or in JSON a string holds, is a finding as in an answer.
+func TestTraceRequestJudged(t *testing.T) {
+	const value = "rvPlanted84Qz"
+	_, short, _ := handled(t, []handLine{sent("PATCH", "/redfish/v1/Thing", jsonType, `{"Name":"BindPw","Value":"ab1"}`, 200,
+		jsonType, `{"E":"ab1"}`)})
+	if got := string(answerAt(t, short, 1)); got != `{"E":"<redacted:3>"}` {
+		t.Errorf("a short value paired in a request is echoed as %s", got)
+	}
+	for what, c := range map[string]struct {
+		body, want string
+		found      int
+	}{
+		"a pair": {`{"Rv":[{"Name":"AdminPassword","Value":"` + value + `"},{"Name":"Boot","Value":"RvStays84"}]}`,
+			`{"Rv":[{"Name":"AdminPassword","Value":"<redacted:13>"},{"Name":"Boot","Value":"RvStays84"}]}`, 0},
+		"a value under a name":    {`{"BindCredentials":{"Value":"` + value + `"}}`, "", 1},
+		"JSON held in a string":   {`{"Conf":"{\"BindPw\":\"` + value + `\",\"Mode\":\"RvStays84\"}"}`, "", 1},
+		"a pair in such a string": {`{"Conf":"[{\"Name\":\"BindPw\",\"Value\":\"` + value + `\"}]"}`, "", 1},
+	} {
+		_, out, _ := handled(t, []handLine{sent("PATCH", "/redfish/v1/Thing", jsonType, c.body, 200, jsonType, `{}`)})
+		if c.want == "" {
+			c.want = c.body
+		}
+		if got := string(readFile(t, filepath.Join(out, "bodies/1.req"))); got != c.want {
+			t.Errorf("%s: the request became %s, want %s", what, got, c.want)
+		}
+		if at := credentialsAt(reportAt(t, out)); len(at) != c.found {
+			t.Errorf("%s: credential findings at %v, want %d", what, at, c.found)
+		}
 	}
 }
 
@@ -2699,5 +2791,23 @@ func TestTraceMarkedShapes(t *testing.T) {
 		"--report", filepath.Join(parent, "report.json"))
 	if got := string(readFile(t, filepath.Join(parent, partMetrics))); !strings.Contains(got, mac) || r.code != 1 {
 		t.Errorf("exited %d, the metrics became %q; want the MAC kept and a finding", r.code, got)
+	}
+}
+
+// The CORS answer of whether a browser may send credentials holds none, so its word stays wherever else it stands.
+func TestTraceCORSCredentials(t *testing.T) {
+	const body = `{"Enabled":"true","Note":"is true here"}`
+	r, out, tr := handled(t, []handLine{get("/redfish/v1/Systems/1", 200, jsonType, body,
+		"Access-Control-Allow-Credentials", "true", "X-Flag", "true")})
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if got := string(answerAt(t, out, 1)); got != body {
+		t.Errorf("the body became %s", got)
+	}
+	for _, f := range tr.Lines[0].RespHeaderList {
+		if strings.HasPrefix(string(f.Value), "<redacted") {
+			t.Errorf("%s became %s", f.Name, f.Value)
+		}
 	}
 }

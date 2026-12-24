@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/rules"
 )
 
@@ -18,9 +19,15 @@ import (
 const credMatcher = "credential"
 
 var (
-	// credWords are the words a member name holds that make it read as a credential's.
-	credWords = []string{"password", "passwd", "pwd", "passphrase", "secret", "token", "community", "credential",
-		"authorization", "psk"}
+	// secretEnds are the words that make a name that ends in one, digits after it aside, read as a credential's: elsewhere
+	// in a name they tell of a keyboard or a cookie's setting.
+	secretEnds = []string{"key", "keys", "cookie", "cookies"}
+	// secretLastWords are read only as a name's last word, since words such as compass end in them.
+	secretLastWords = []string{"pass", "pw", "passcode"}
+	// secretOwners are the words after which one of secretLastWords is a word of its own in any case: bindpw is, bypass is not.
+	secretOwners = []string{"account", "admin", "administrator", "auth", "bind", "bios", "bmc", "ftp", "guest", "http", "https",
+		"ipmi", "kvm", "ldap", "login", "mail", "operator", "priv", "proxy", "radius", "root", "service", "smtp", "snmp", "sql",
+		"ssh", "supervisor", "user", "vnc", "web", "wifi"}
 	// flagEnds end the names of members that say what kind of value they hold: a flag, a state, a setting.
 	flagEnds = []string{"status", "policy", "mode", "state", "type", "required", "enabled", "support", "layout"}
 	// measureEnds end the names of numbers that measure or count, which no number of a credential's is.
@@ -31,18 +38,46 @@ func endsAny(n string, ends []string) bool {
 	return slices.ContainsFunc(ends, func(e string) bool { return strings.HasSuffix(n, e) })
 }
 
-// credMember says whether a member name, case aside, reads as a credential's: it holds a credential word, ends in key
-// or keys with any digits after, or is pass; and it does not end as the name of a flag, a state or a setting does.
-// A key is read only as an ending, since names such as a keyboard's or a key's type hold it elsewhere.
+// labels says whether a member's name says that it describes the credential it stands under: a licence's name, or a date,
+// which Update is not. Name alone says nothing: a community string is its Name.
+func labels(name string) bool {
+	low := strings.ToLower(name)
+	return strings.HasSuffix(low, "licensename") || low == "date" || strings.HasSuffix(low, "_date") ||
+		strings.HasSuffix(name, "Date")
+}
+
+// credMember says whether a member name, case aside, reads as a credential's: it holds a credential word, ends in one of
+// secretEnds or in one of secretLastWords, with any digits after, or is pass; and it does not end as the name of a flag,
+// a state or a setting does.
 func credMember(name string) bool {
 	n := strings.ToLower(name)
 	if endsAny(n, flagEnds) {
 		return false
 	}
-	bare := strings.TrimRight(n, "0123456789")
-	return n == "pass" || strings.HasSuffix(bare, "key") || strings.HasSuffix(bare, "keys") ||
-		slices.ContainsFunc(credWords, func(w string) bool { return strings.Contains(n, w) })
+	const digits = "0123456789"
+	return endsAny(strings.TrimRight(n, digits), secretEnds) || endsInWord(strings.TrimRight(name, digits)) ||
+		credential.Named(credential.Member, name)
 }
+
+// endsInWord says whether a name's last word is one of secretLastWords: it starts the name, or follows what is no letter
+// or one of secretOwners, or starts with a capital where the word before it ends. ByPass is bypass.
+func endsInWord(name string) bool {
+	return slices.ContainsFunc(secretLastWords, func(w string) bool {
+		i := len(name) - len(w)
+		if i < 0 || !strings.EqualFold(name[i:], w) {
+			return false
+		}
+		if i == 0 || !isLetter(name[i-1]) || endsAny(strings.ToLower(name[:i]), secretOwners) {
+			return true
+		}
+		starts := isUpper(name[i]) && (!isUpper(name[i-1]) || !isUpper(name[i+1]))
+		return starts && !strings.HasSuffix(strings.ToLower(name), "bypass")
+	})
+}
+
+func isUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
+
+func isLetter(c byte) bool { return isUpper(c) || c >= 'a' && c <= 'z' }
 
 // named says whether a path segment is a member's own name: no annotation, which describes its member, and no
 // action, which is named for what it does.
@@ -65,7 +100,7 @@ func (s *scanner) standard(path []string, index []bool, i int) bool {
 // credential is the member name a value at path is held under, past array indexes, and whether the value is a
 // credential's: that member is named and does not end as a flag's name does, and it or a named member it is under
 // reads as a credential's by credMember and is no standard property name, which base rules by what its schema says it
-// holds.
+// holds. A member that labels what it is under is judged by its own name alone.
 func (s *scanner) credential(path []string, index []bool) (string, bool) {
 	n := len(path) - 1
 	for n >= 0 && index[n] {
@@ -74,7 +109,8 @@ func (s *scanner) credential(path []string, index []bool) (string, bool) {
 	if n < 0 || !named(path[n]) || endsAny(strings.ToLower(path[n]), flagEnds) {
 		return "", false
 	}
-	for i := n; i >= 0; i-- {
+	label := labels(path[n])
+	for i := n; i >= 0 && (i == n || !label); i-- {
 		if !index[i] && named(path[i]) && credMember(path[i]) && !s.standard(path, index, i) {
 			return path[n], true
 		}
@@ -84,11 +120,13 @@ func (s *scanner) credential(path []string, index []bool) (string, bool) {
 
 // secretLike says whether a string could be a credential: four letters or digits at least, as an identifier's floor
 // is, so a switch's word or a key's label such as On or F12 is none.
-func secretLike(v string) bool {
-	n := 0
+func secretLike(v string) bool { return holdsWritten(v, 4) }
+
+// holdsWritten says whether a string holds n letters or digits at least; a mask holds none.
+func holdsWritten(v string, n int) bool {
 	for _, r := range v {
 		if r >= utf8.RuneSelf || unicode.IsLetter(r) || unicode.IsDigit(r) {
-			if n++; n >= 4 {
+			if n--; n == 0 {
 				return true
 			}
 		}
@@ -103,40 +141,253 @@ func secretNumber(name, raw string) bool {
 	return len(digits) >= 4 && strings.Trim(digits, "0123456789") == "" && !endsAny(strings.ToLower(name), measureEnds)
 }
 
-// passwordValues are the offsets in a body of the strings a registry gives as an attribute's current or default
-// value, where the attribute's Type is Password: values no member name says are a credential's.
-func passwordValues(data []byte) map[int]bool {
-	if !bytes.Contains(data, []byte(`"Password"`)) {
-		return nil
+// told is what a member beside a value tells of it, where the value's own member says nothing.
+type told uint8
+
+const (
+	toldPassword told = iota + 1 // an attribute's Type of Password, of its value in a registry
+	toldPair                     // a credential's name, of the Value it is paired with
+	toldTyped                    // a registry's Type of Password, of the attribute it is the value of
+	toldUnder                    // the same, of the attribute whose value, an array or an object, holds it
+)
+
+// object is an open object of a document, or an array, by the segment it stands under, with what its members so far tell.
+type object struct {
+	seg             string
+	secret, counted bool // its Name reads as a credential's, or as that of what measures or counts one
+	password        bool // its Type is Password
+	values, digits  []int
+	given           []int // its CurrentValue and DefaultValue
+	bios            bool  // its type is a Bios's
+	registry        string
+	attrs           []attrValue // what its Attributes hold under a name a registry types Password
+}
+
+// attrValue is a string or number of an attribute's value, by its offset; under says an array or an object holds it.
+type attrValue struct {
+	name  string
+	at    int
+	under bool
+}
+
+// judge reads a document once, keeping what is told of the objects open alone: out are the values told to be credentials,
+// by offset.
+type judge struct {
+	*attrIndex
+	request bool // the document is a request's body, which may set attributes with no type of its own
+	open    []object
+	out     map[int]told
+}
+
+// told are the values of a document that something beside them tells are credentials, by offset; raw says the
+// document's words are its own, which pair nothing and set no attribute. They are the string Value of each object whose
+// Name, Key or AttributeName, their first letter small or not, reads as a credential's, but for one of digits alone beside
+// a name that measures or counts; the strings a registry gives as an attribute's current or default value, where the
+// attribute's Type is Password; and each string and number of the value of an attribute its registry types so, in a Bios
+// wherever it stands, in any object that names a registry held, and in a request.
+func (a *attrIndex) told(data []byte, raw, request bool) map[int]told {
+	j := judge{attrIndex: a, request: request, out: map[int]told{}}
+	j.read(data, raw)
+	return j.out
+}
+
+func (j *judge) read(data []byte, raw bool) {
+	pairs := !raw && (bytes.Contains(data, []byte(`"Value"`)) || bytes.Contains(data, []byte(`"value"`)))
+	typed := !raw && j.sets(data)
+	if !pairs && !typed && !bytes.Contains(data, []byte(`"Password"`)) {
+		return
 	}
-	typed := map[string]bool{}
-	values := map[string][]int{}
-	var set *rules.Set
-	_, _ = set.Scan(data, false, nil, func(l rules.Leaf) error {
+	_ = eachJSONString(data, func(l rules.Leaf) error {
 		n := len(l.Names)
-		if l.Name || l.Number || n == 0 || l.Index[n-1] {
+		if n == 0 {
 			return nil
 		}
-		switch l.Names[n-1] {
-		case "Type":
-			if rules.Unquote(data[l.Start:l.End]) == "Password" {
-				typed[strings.Join(l.Names[:n-1], "\x00")] = true
+		o := j.holder(l)
+		if l.Name {
+			return nil
+		}
+		for k := 0; typed && k < n-1; k++ {
+			if name := l.Names[k+1]; l.Names[k] == "Attributes" && !l.Index[k+1] && j.typed.names[name] {
+				j.open[k].attrs = append(j.open[k].attrs, attrValue{name, l.Start, k+2 < n})
 			}
+		}
+		if l.Number || l.Index[n-1] {
+			return nil
+		}
+		v := data[l.Start:l.End]
+		switch l.Names[n-1] {
+		case "Name", "name", "Key", "key", "AttributeName", "attributeName":
+			if name := rules.Unquote(v); named(name) && credMember(name) {
+				counts := endsAny(strings.ToLower(name), measureEnds)
+				o.counted, o.secret = o.counted || counts, o.secret || !counts
+			}
+		case "Value", "value":
+			switch {
+			case !pairs:
+			case digits(rules.Unquote(v)):
+				o.digits = append(o.digits, l.Start)
+			default:
+				o.values = append(o.values, l.Start)
+			}
+		case "Type":
+			o.password = o.password || rules.Unquote(v) == "Password"
 		case "CurrentValue", "DefaultValue":
-			k := strings.Join(l.Names[:n-1], "\x00")
-			values[k] = append(values[k], l.Start)
+			o.given = append(o.given, l.Start)
+		case "@odata.type":
+			typ := strings.TrimPrefix(rules.Unquote(v), "#")
+			o.bios = o.bios || typ[strings.LastIndexByte(typ, '.')+1:] == "Bios"
+		case "AttributeRegistry":
+			o.registry = rules.Unquote(v)
 		}
 		return nil
 	})
-	out := map[int]bool{}
-	for k, at := range values {
-		if typed[k] {
-			for _, a := range at {
-				out[a] = true
-			}
+	j.settle(0)
+}
+
+// holder is the object or array that holds l; those l is outside of are settled.
+func (j *judge) holder(l rules.Leaf) *object {
+	if len(j.open) == 0 {
+		j.enter("")
+	}
+	k, up := 0, len(l.Names)-1
+	for k < up && k+1 < len(j.open) && j.open[k+1].seg == l.Names[k] {
+		k++
+	}
+	j.settle(k + 1)
+	for ; k < up; k++ {
+		j.enter(l.Names[k])
+	}
+	return &j.open[up]
+}
+
+// enter opens an object, in the room of one settled where there is one.
+func (j *judge) enter(seg string) {
+	j.open = slices.Grow(j.open, 1)[:len(j.open)+1]
+	o := &j.open[len(j.open)-1]
+	*o = object{seg: seg, values: o.values[:0], digits: o.digits[:0], given: o.given[:0],
+		attrs: o.attrs[:0]}
+}
+
+// settle closes the objects from the nth open on.
+func (j *judge) settle(n int) {
+	tell := func(what told, at []int) {
+		for _, a := range at {
+			j.out[a] = what
 		}
 	}
-	return out
+	for i, o := range j.open[n:] {
+		if o.bios || i+n == 0 && j.request || len(j.copiesOf(o.registry)) > 0 {
+			for _, v := range o.attrs {
+				if j.password(o.registry, v.name) {
+					j.out[v.at] = toldTyped
+					if v.under {
+						j.out[v.at] = toldUnder
+					}
+				}
+			}
+		}
+		if o.secret || o.counted {
+			tell(toldPair, o.values)
+		}
+		if o.secret {
+			tell(toldPair, o.digits)
+		}
+		if o.password {
+			tell(toldPassword, o.given)
+		}
+	}
+	j.open = j.open[:n]
+}
+
+// passwordAttrs are the names of the attributes that an attribute registry of the capture types Password, whichever
+// copy does and whatever another says.
+type passwordAttrs struct {
+	names map[string]bool
+	bytes int
+}
+
+// read adds the attributes a body gives where a registry gives them, whatever the body's type, as far as it reads as
+// JSON. It refuses more than a collector holds: a name left out would leave a password unseen.
+func (p *passwordAttrs) read(data []byte) error {
+	if !bytes.Contains(data, []byte(`"Password"`)) {
+		return nil
+	}
+	var at, name string
+	typed := false
+	err := eachJSONString(data, func(l rules.Leaf) error {
+		n := l.Names
+		if l.Name || l.Number || len(n) != 4 || n[0] != "RegistryEntries" || n[1] != "Attributes" || !l.Index[2] {
+			return nil
+		}
+		if n[2] != at {
+			at, name, typed = n[2], "", false
+		}
+		switch n[3] {
+		case "AttributeName":
+			name = rules.Unquote(data[l.Start:l.End])
+		case "Type":
+			typed = typed || rules.Unquote(data[l.Start:l.End]) == "Password"
+		}
+		if !typed || name == "" || p.names[name] {
+			return nil
+		}
+		if p.bytes += len(name); len(p.names) >= maxMembers || p.bytes > maxValueBytes {
+			return errTooMany
+		}
+		if p.names == nil {
+			p.names = map[string]bool{}
+		}
+		p.names[name] = true
+		return nil
+	})
+	if errors.Is(err, errTooMany) {
+		return err
+	}
+	return nil
+}
+
+// attrIndex is what the first pass reads of the attribute registries, registry files and Bios bodies, by which a Bios
+// attribute's enumerated value, or a password, is told; attrLeft is what more it may keep of them, in bytes, and attrOver says
+// it has passed its bound.
+type attrIndex struct {
+	typed      passwordAttrs
+	registries []attrRegistry
+	byID       map[string][]int
+	byURL      map[string][]int
+	locations  map[string][]string
+	attrFiles  map[string]string
+	attrLeft   int
+	attrOver   bool
+}
+
+func newAttrIndex() *attrIndex {
+	return &attrIndex{byID: map[string][]int{}, byURL: map[string][]int{}, locations: map[string][]string{},
+		attrFiles: map[string]string{}, attrLeft: maxAttrBytes}
+}
+
+// learn reads, in the first pass, a body of type typ, as far as it reads, served at url as file.
+func (a *attrIndex) learn(typ, file, url string, data []byte) error {
+	a.attributes(typ, file, url, data)
+	return a.typed.read(data)
+}
+
+// sets says whether a document may hold the value of an attribute some registry types Password.
+func (a *attrIndex) sets(data []byte) bool {
+	return len(a.typed.names) > 0 && bytes.Contains(data, []byte(`"Attributes"`))
+}
+
+// password says whether the attribute name is a password's where the registry named is its own: as the copies of that
+// registry type it, any of them, and where none held does, as any registry does.
+func (a *attrIndex) password(registry, name string) bool {
+	typed := false
+	for _, k := range a.copiesOf(registry) {
+		t, ok := a.registries[k].types[name]
+		if t == "Password" {
+			return true
+		}
+		typed = typed || ok
+	}
+	return a.typed.names[name] && (!typed || a.attrOver)
 }
 
 // credNote is a credential finding's context: what the value is and its length, never any of it.
@@ -150,11 +401,25 @@ func credNote(number bool, n int, registry bool) string {
 	return "a string of " + strconv.Itoa(n) + " bytes under a credential-like name no rule classes"
 }
 
-// addCred records a credential finding of a value of n bytes held under the member name, which a waiver must give
-// to waive it, with the length.
-func (s *scanner) addCred(w where, name string, n int, note string) error {
+// typedNote is credNote for the value of an attribute a registry types Password, whose own name says nothing.
+func typedNote(number bool, n int) string {
+	what := "a string of " + strconv.Itoa(n) + " bytes"
+	if number {
+		what = "a number of " + strconv.Itoa(n) + " digits"
+	}
+	return what + " under an attribute a registry types Password"
+}
+
+// pairNote is credNote for the Value paired with a credential's name.
+func pairNote(n int) string {
+	return "a string of " + strconv.Itoa(n) + " bytes paired with a credential-like name"
+}
+
+// addCred records a credential finding of a value of n bytes, at an offset in the string at w, held under the member
+// name, which a waiver must give to waive it, with the length.
+func (s *scanner) addCred(w where, name string, at, n int, note string) error {
 	from := len(s.raw)
-	if err := s.add(w.file, w.path, w.index, 0, n, credMatcher, kindScan, note); err != nil {
+	if err := s.add(w.file, w.path, w.index, at, n, credMatcher, kindScan, note); err != nil {
 		return err
 	}
 	if len(s.raw) > from {
@@ -178,7 +443,7 @@ var errAttrBound = errors.New("the attribute registries pass their bound")
 
 // spend takes n bytes and a string's cost from what the first pass may keep, and says whether they were left; once
 // they were not, nothing is.
-func (s *scanner) spend(n int) bool {
+func (s *attrIndex) spend(n int) bool {
 	if s.attrOver || n+attrCost > s.attrLeft {
 		s.attrOver = true
 		return false
@@ -217,11 +482,15 @@ type attrEntry struct {
 // attributes reads, in the first pass, a body of type typ, served at url as file, for what tells a Bios attribute's
 // enumerated value from a credential: the name of the registry a Bios body names, the locations a registry file
 // gives for a registry's name, and the values an attribute registry lists for each Enumeration attribute, kept by its
-// Id and by where it is served, with every attribute's type. Everything kept is charged as it is read. A body that does
+// Id and by where it is served, with every attribute's type; a body of another type, or of none, is a registry
+// too where it gives attributes as one does. Everything kept is charged as it is read. A body that does
 // not read whole gives none, but a Bios body is noted as one.
-func (s *scanner) attributes(typ, file, url string, data []byte) {
+func (s *attrIndex) attributes(typ, file, url string, data []byte) {
 	if typ != "Bios" && typ != "MessageRegistryFile" && typ != "AttributeRegistry" {
-		return
+		if !bytes.Contains(data, []byte(`"RegistryEntries"`)) {
+			return
+		}
+		typ = "AttributeRegistry"
 	}
 	var id, registry, bios string
 	var uris []string
@@ -238,7 +507,7 @@ func (s *scanner) attributes(typ, file, url string, data []byte) {
 		if !seen && !s.spend(len(e.name)) {
 			return errAttrBound
 		}
-		if !seen || was == "Enumeration" {
+		if !seen || was == "Enumeration" || e.typ == "Password" {
 			types[e.name] = typeWord(e.typ)
 		}
 		if types[e.name] != "Enumeration" {
@@ -292,7 +561,9 @@ func (s *scanner) attributes(typ, file, url string, data []byte) {
 			case len(p) == 4 && p[3] == "AttributeName":
 				cur.name = rules.Unquote(data[l.Start:l.End])
 			case len(p) == 4 && p[3] == "Type":
-				cur.typ = rules.Unquote(data[l.Start:l.End])
+				if cur.typ != "Password" {
+					cur.typ = rules.Unquote(data[l.Start:l.End])
+				}
 			case len(p) == 6 && p[3] == "Value" && x[4] && p[5] == "ValueName":
 				var v string
 				v, err = text(l)
@@ -324,11 +595,10 @@ func (s *scanner) attributes(typ, file, url string, data []byte) {
 	}
 }
 
-// copiesOf are the registries a Bios body names: every copy of that Id the capture holds, else every one the
+// copiesOf are the registries of the name a Bios body gives: every copy of that Id the capture holds, else every one the
 // registry files locate for the name, each copy of each. There are none for a body that names none the capture
 // holds, nor for a name located where no registry is.
-func (s *scanner) copiesOf(file string) []int {
-	name := s.attrFiles[file]
+func (s *attrIndex) copiesOf(name string) []int {
 	if name == "" {
 		return nil
 	}
@@ -348,11 +618,11 @@ func (s *scanner) copiesOf(file string) []int {
 // unlisted is why string v, at /Attributes/name of the Bios body file, is no value the body's registry lists for the
 // Enumeration attribute it is, empty when it is one: every copy must list it, and once the bound was passed none
 // does. The words are fixed and name nothing read.
-func (s *scanner) unlisted(file, name, v string) string {
+func (s *attrIndex) unlisted(file, name, v string) string {
 	if s.attrOver {
 		return "registry bound passed"
 	}
-	copies := s.copiesOf(file)
+	copies := s.copiesOf(s.attrFiles[file])
 	if len(copies) == 0 {
 		return "no attribute registry found"
 	}

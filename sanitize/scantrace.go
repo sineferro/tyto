@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/internal/marker/unmark"
+	"github.com/sineferro/tyto/internal/rules"
 )
 
 // TraceFinding is one unwaived finding of a trace scan: the file, relative to the trace's directory, the place in
@@ -88,7 +89,7 @@ func (ts *TraceScan) scan(deny []string, waivers []Waiver, flag func(trace.Line)
 			pages["trace/"+l.RespBody.File] = true
 		}
 	}
-	// A trace names its rules but holds none of them, so its answers are read for credentials by base's alone: what a
+	// A trace names its rules but holds none of them, so its bodies are read for credentials by base's alone: what a
 	// roost's rule replaced as a secret is a redaction there; what one kept or drew in another class needs a waiver.
 	base, err := ruleSet("", "")
 	if err != nil {
@@ -185,16 +186,18 @@ func scanPaired(s *scanner, tr *traceIn, metricsOut string) error {
 		if err := scanTraceLines(s, tr); err != nil {
 			return err
 		}
-		for _, rec := range tr.recs {
-			if rec.Line == nil {
-				continue
+		// The registries are read first, as an answer may come before the registry of its attributes.
+		for _, read := range []func(*scanner, *traceIn, *trace.Line, side) error{readSide, scanSide} {
+			for _, rec := range tr.recs {
+				if rec.Line == nil {
+					continue
+				}
+				if err := eachSide(rec.Line, func(sd side) error { return read(s, tr, rec.Line, sd) }); err != nil {
+					return err
+				}
 			}
-			err := eachSide(rec.Line, func(sd side) error { return scanSide(s, tr, rec.Line, sd) })
-			if err != nil {
-				return err
-			}
+			s.budget.settled()
 		}
-		s.budget.settled()
 	}
 	if metricsOut != "" {
 		data, err := os.ReadFile(metricsOut)
@@ -272,12 +275,26 @@ func scanTraceLines(s *scanner, tr *traceIn) error {
 	return nil
 }
 
+// readSide settles whether one sidecar is decoded, and reads the attributes it types Password where it is a registry.
+func readSide(s *scanner, tr *traceIn, l *trace.Line, sd side) error {
+	data, err := tr.load(sd.file)
+	if err != nil {
+		return err
+	}
+	ob := s.budget.first(tr.idx[sd.file], fieldPairs(sd.headers), data)
+	if !sd.resp || sd.part > 0 || ob.opaque {
+		return nil
+	}
+	typ, _ := rules.TypeOf(ob.plain)
+	return s.learn(typ, "trace/"+sd.file, string(l.RawPath), ob.plain)
+}
+
 // scanSide scans one sidecar of the trace's output as a capture's body is, with no rule exempting any of it.
 func scanSide(s *scanner, tr *traceIn, l *trace.Line, sd side) error {
 	data, err := tr.load(sd.file)
 	if err != nil {
 		return err
 	}
-	ob := s.budget.first(tr.idx[sd.file], fieldPairs(sd.headers), data)
+	ob := s.budget.open(tr.idx[sd.file], fieldPairs(sd.headers), data)
 	return s.scanBody("trace/"+sd.file, string(l.RawPath), l.Status.Code, fieldPairs(sd.headers), ob, nil, sd.resp)
 }

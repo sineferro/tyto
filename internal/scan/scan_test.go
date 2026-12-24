@@ -4,6 +4,7 @@ package scan_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sineferro/tyto/internal/scan"
@@ -12,7 +13,7 @@ import (
 // The matchers are named in the sanitize report on disk.
 func TestMatcherNames(t *testing.T) {
 	for got, want := range map[string]string{scan.MAC: "mac", scan.IPv4: "ipv4", scan.IPv6: "ipv6", scan.UUID: "uuid",
-		scan.Hex: "hex", scan.Base64: "base64", scan.Email: "email"} {
+		scan.Hex: "hex", scan.Base64: "base64", scan.Email: "email", scan.Crypt: "crypt", scan.JWT: "jwt"} {
 		if got != want {
 			t.Errorf("matcher %q, want %q", got, want)
 		}
@@ -64,6 +65,50 @@ func TestRawReportsMarked(t *testing.T) {
 	for _, v := range []string{"192.0.2.77", "198.51.100.9", "2001:db8:7fff::17", "user-0a1b2c3d@dom-4e5f6a7b.invalid"} {
 		if got := scan.Raw(v, false); len(got) > 0 {
 			t.Errorf("Raw(%q) = %+v, want nothing", v, got)
+		}
+	}
+}
+
+// Credentials that say what they are by their form alone are reported whole wherever they stand; what only starts or ends
+// as one is not.
+func TestCredentialShapes(t *testing.T) {
+	const (
+		h22 = "rvPlantedHash./0123456"
+		h43 = h22 + "rvPlantedHash./012345"
+		h86 = h43 + h43
+		hdr = "eyJhbGciOiJIUzI1NiJ9"
+		pay = "eyJzdWIiOiJydiJ9"
+		sig = "rv-Planted_Signature0123456789abcdefghijklm"
+	)
+	for _, c := range []struct{ text, matcher string }{
+		{"$1$rvsalt$" + h22, scan.Crypt}, {"$5$rvsalt$" + h43, scan.Crypt}, {"$6$rvsalt$" + h86, scan.Crypt},
+		{"$6$rounds=5000$rvsalt$" + h86, scan.Crypt}, {"$6$$" + h86, scan.Crypt}, {"$2$10$" + h43, scan.Crypt},
+		{"$2a$10$" + h43, scan.Crypt}, {"$2b$12$" + h43, scan.Crypt}, {"$2x$12$" + h43, scan.Crypt},
+		{"$2y$12$" + h43, scan.Crypt},
+		{"$y$j9T$rvsalt$" + h43, scan.Crypt}, {"$gy$j9T$rvsalt$" + h43, scan.Crypt}, {"$7$CU..../....rvsalt$" + h43, scan.Crypt},
+		{`$5$rvsalt$rvPlantedHash.\/0123456rvPlantedHash.\/012345`, scan.Crypt},
+		{hdr + "." + pay + "." + sig, scan.JWT}, {hdr + ".cnYgcGxhbnRlZA." + sig, scan.JWT},
+	} {
+		for _, around := range [][2]string{{"", ""}, {"root:", ":19000:0:99999:7:::"}, {`{"h":"`, `"}`}, {"Bearer ", " ok"}} {
+			want := scan.Found{Match: scan.Match{At: len(around[0]), Text: c.text}, Matcher: c.matcher}
+			for _, path := range []bool{false, true} {
+				if got := scan.Matched(around[0]+c.text+around[1], path); !slices.Contains(got, want) {
+					t.Errorf("%s in %q: %+v", c.matcher, around, got)
+				}
+			}
+		}
+	}
+	for _, v := range []string{"$6$", "$1$ and $2$ are the arguments", "$6$rvsalt$****", "$6$rvsalt$<redacted:86>", "$" + h43,
+		"$3$rvsalt$" + h43, "$2c$12$" + h43, "$6x$rvsalt$" + h43, "$6$" + h43, "$6$" + strings.Repeat("s", 80) + "$" + h22,
+		"$6$rv salt$" + h22, "$1$rvsalt$" + h22[:21], hdr, hdr + "." + pay, hdr + "." + pay + ".", hdr + "..", "eyJ.eyJ.x",
+		hdr + "." + pay + ".<redacted:43>", "a.b.c", "bios.setup.example", "RV-1.02.03-rvplantedversionstring",
+		"d2a84f4b8b650937ec8f73cd8be2c74add5a911ba64df27458ed8229da804a26",
+		"sha256:d2a84f4b8b650937ec8f73cd8be2c74add5a911ba64df27458ed8229da804a26",
+		"47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="} {
+		for _, f := range scan.Matched(v, false) {
+			if f.Matcher == scan.Crypt || f.Matcher == scan.JWT {
+				t.Errorf("%q: reported by %s", v, f.Matcher)
+			}
 		}
 	}
 }

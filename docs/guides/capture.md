@@ -264,7 +264,9 @@ share the capture.
 
 A BIOS setting under a name that reads as a credential's is no `credential` finding when the attribute registry the
 `Bios` resource names, held in the capture, declares that attribute an enumeration and lists the value: it is one of a
-fixed set of choices, not a secret. With that registry missing, unreadable or too large, the value is reported.
+fixed set of choices, not a secret. With that registry missing, unreadable or too large, the value is reported. A setting
+that any attribute registry in the capture declares a password is redacted whatever its name is, and swept from the rest of
+the capture as a value a rule classes is, so take the registries with the capture.
 
 `--trace` and `--metrics` sanitize a recorded trace and an exporter's `/metrics` file taken with the capture, with the
 same mapping, into `--trace-out` and `--metrics-out`. The metrics output is marked by `<metrics-out>.UNSANITIZED`

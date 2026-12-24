@@ -112,7 +112,7 @@ func (j *job) draw() error {
 		p, err = draw()
 	}
 	if p != nil {
-		p.versions = c.guards.versions
+		p.versions, p.common = c.guards.versions, c.common
 	}
 	switch {
 	case errors.Is(err, errTooMany):

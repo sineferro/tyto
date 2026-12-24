@@ -455,9 +455,9 @@ func hookedStaging(t *testing.T) {
 func ruleFileCredential(t *testing.T) {
 	t.Run("a header a rule file names as a credential is redacted, and kept as received without that file", func(t *testing.T) {
 		// A short value is no secret to sweep, so only the header's rule redacts it; the long one echoes in a body.
-		in := small(t, nil, jsonWith("/redfish/v1", `{"@odata.id": "/redfish/v1"}`, "X-Test-Credential", "ab"),
+		in := small(t, nil, jsonWith("/redfish/v1", `{"@odata.id": "/redfish/v1"}`, "X-Test-Ticket", "ab"),
 			jsonWith("/redfish/v1/Systems/1", `{"@odata.id": "/redfish/v1/Systems/1", "Description": "key vendorK3y8Qz"}`,
-				"X-Test-Credential", "vendorK3y8Qz"))
+				"X-Test-Ticket", "vendorK3y8Qz"))
 		for _, c := range []struct {
 			rules      []string
 			want, echo string
@@ -469,14 +469,14 @@ func ruleFileCredential(t *testing.T) {
 			var got []string
 			for _, url := range []string{"/redfish/v1", "/redfish/v1/Systems/1"} {
 				for _, h := range headersAt(t, out, url) {
-					if h[0] == "X-Test-Credential" {
+					if h[0] == "X-Test-Ticket" {
 						got = append(got, h[1])
 					}
 				}
 			}
 			echo := stringAt(t, bodyFor0(t, out, "/redfish/v1/Systems/1"), "/Description")
 			if strings.Join(got, " ") != c.want || echo != c.echo {
-				t.Errorf("with %q X-Test-Credential became %q and its echo %q, want %q and %q", c.rules, got, echo, c.want,
+				t.Errorf("with %q X-Test-Ticket became %q and its echo %q, want %q and %q", c.rules, got, echo, c.want,
 					c.echo)
 			}
 		}

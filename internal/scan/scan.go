@@ -35,6 +35,8 @@ const (
 	Hex    = identity.ShapeHex
 	Base64 = "base64"
 	Email  = "email"
+	Crypt  = "crypt" // a crypt(5) password hash
+	JWT    = "jwt"
 )
 
 func alnum(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
@@ -365,6 +367,28 @@ func base64Runs(v string, path bool, drawn drawnFunc, add func(int, string, stri
 	}
 }
 
+// cryptHash is a hash as crypt(5) writes one: its method, one or two fields of rounds, cost and salt, and a digest of 22
+// characters at least, its slashes escaped or not, as JSON may write them. jwt is a token of three parts, the first a
+// JSON object's base64.
+var (
+	cryptHash = regexp.MustCompile(`\$(?:[1567]|2[abxy]?|g?y)\$(?:[^\s$"]{0,64}\$){1,2}[./\\0-9A-Za-z]{22,}`)
+	jwt       = regexp.MustCompile(`eyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{4,}\.[0-9A-Za-z_-]{16,}`)
+)
+
+// secretShapes finds the credentials that say by their form alone what they are.
+func secretShapes(v string, add func(int, string, string)) {
+	if strings.Count(v, "$") >= 3 {
+		for _, m := range cryptHash.FindAllStringIndex(v, -1) {
+			add(m[0], v[m[0]:m[1]], Crypt)
+		}
+	}
+	if strings.Contains(v, "eyJ") {
+		for _, m := range jwt.FindAllStringIndex(v, -1) {
+			add(m[0], v[m[0]:m[1]], JWT)
+		}
+	}
+}
+
 // nextUnderscore is the offset of the underscore after the one at i in v, or -1.
 func nextUnderscore(v string, i int) int {
 	if j := strings.IndexByte(v[i+1:], '_'); j >= 0 {
@@ -430,6 +454,7 @@ func matched(v string, path bool, drawn drawnFunc) []Found {
 	ipv4(v, add)
 	ipv6(v, add)
 	base64Runs(v, path, drawn, add)
+	secretShapes(v, add)
 	for _, a := range addresses(v) {
 		domain := strings.ToLower(v[a.domain:a.end])
 		if !drawnAddress(v[a.start:a.domain-1], domain) && !slices.ContainsFunc(annotations, func(p string) bool {

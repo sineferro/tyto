@@ -169,6 +169,15 @@ type collector struct {
 	// sweep must replace there; here is the body being read's.
 	placed map[int]map[int][]identity.Original
 	here   map[int][]identity.Original
+	*attrIndex
+	// passwords are the offsets of the values of the attributes a registry types Password, by request, each redacted
+	// where it stands; secretsAt are the body being read's, and beside what tells of its values.
+	beside    map[int]told
+	passwords map[int]map[int]bool
+	secretsAt map[int]bool
+	// common are the passwords only a registry tells of that read as ordinary words or settings, lower case: each goes
+	// too where a member named as a credential holds it alone, and nowhere else.
+	common map[string]bool
 	// aliases are the written forms of the classed originals held as read.
 	aliases map[identity.Original][]string
 	// classedBy are the rules that classed each secret, one past what a report lists, so it can say there were more.
@@ -186,7 +195,10 @@ func newCollector(set *rules.Set, vocab *rules.Vocabulary) *collector {
 		carried: map[identity.Original]bool{}, found: map[string]bool{},
 		protected: map[string]bool{}, guards: newGuards(), budget: newBudget(),
 		shapedAt: map[identity.Original]int{}, shapedIP: map[identity.Original]bool{},
-		placed: map[int]map[int][]identity.Original{}, aliases: map[identity.Original][]string{},
+		placed: map[int]map[int][]identity.Original{}, passwords: map[int]map[int]bool{},
+		common:    map[string]bool{},
+		attrIndex: newAttrIndex(),
+		aliases:   map[identity.Original][]string{},
 		classedBy: map[identity.Original][]rules.Origin{}}
 }
 
@@ -492,7 +504,7 @@ func (c *collector) walk(set *rules.Set, typ string, body []byte, top bool, leaf
 	var addErr error
 	var certs, named, subject []string
 	if top {
-		c.classedAt, c.here = -1, map[int][]identity.Original{}
+		c.classedAt, c.here, c.secretsAt = -1, map[int][]identity.Original{}, map[int]bool{}
 	}
 	_, err := set.ScanAs(body, typ, true, func(h rules.Hit) {
 		if top && h.Kind != rules.Plain && h.Offset >= 0 {
@@ -623,10 +635,12 @@ func (c *collector) credential(name, v string) error {
 	return nil
 }
 
-// secretHeader says whether a header's name says it holds a secret: a credential header, or a name that holds
-// token, auth, cookie or session.
+// secretHeader says whether a header's name says it holds a secret: a credential header, a name that holds token, auth,
+// cookie or session, or one that would be a credential's in a body. The CORS answer of whether a browser may send
+// credentials holds none: its value is the word true, which would be swept from everything beside it.
 func secretHeader(set *rules.Set, name string) bool {
-	return secretName(name) || credential.Header(name, set.CredentialHeaders())
+	return credential.Named(credential.HeaderName, name) || credential.Header(name, set.CredentialHeaders()) ||
+		credMember(name) && !strings.EqualFold(name, "Access-Control-Allow-Credentials")
 }
 
 // field collects what a field of the format holds: its sessions, its URLs and the shapes in a pseudonym's form.
@@ -787,6 +801,11 @@ func (c *collector) each(set *rules.Set, typ string, body []byte, depth int, s r
 	if depth == 0 {
 		at = s.Start
 	}
+	if depth == 0 && !s.Ruled && v != "" && c.beside[s.Start] == toldTyped {
+		if err := c.password(v, s.Start); err != nil {
+			return err
+		}
+	}
 	if last == "TaskMonitor" {
 		if err := c.monitor(v, at); err != nil {
 			return err
@@ -810,6 +829,24 @@ func (c *collector) each(set *rules.Set, typ string, body []byte, depth int, s r
 		return err
 	}
 	return c.text(set, typ, member, v, depth)
+}
+
+// password takes v, at offset at of a Bios body, as the password its registry says it is: redacted there whatever it is.
+func (c *collector) password(v string, at int) error {
+	if credential.Marked(v) {
+		return nil
+	}
+	c.secretsAt[at], c.classedAt = true, at
+	return c.echoes(v)
+}
+
+// echoes takes v, a password only a registry tells of, as one to sweep elsewhere: wherever it stands where it looks a
+// secret, and else as one of common.
+func (c *collector) echoes(v string) error {
+	if !looksSecret(v, c.vocab) {
+		return c.note(c.common, v)
+	}
+	return c.add(asRead(identity.Original{Class: identity.Secret, Value: v}))
 }
 
 // monitor collects the last segment of a task monitor's URL's path as a session, which is its token; a short
@@ -959,12 +996,20 @@ func (c *collector) shapes(v string, path, all bool) error {
 }
 
 func (c *collector) body(i int, body []byte, set *rules.Set) error {
+	c.beside = nil
+	if c.sets(body) {
+		c.beside = c.told(body, false, false)
+	}
 	typ, err := c.scan(set, "", body, 0)
 	if err != nil {
 		return err
 	}
 	c.types[i] = typ
 	c.placed[i], c.here = c.here, nil
+	if len(c.secretsAt) > 0 {
+		c.passwords[i] = c.secretsAt
+	}
+	c.secretsAt = nil
 	return nil
 }
 

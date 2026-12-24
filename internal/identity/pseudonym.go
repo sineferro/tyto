@@ -608,7 +608,9 @@ func (d *drawer) ip6(a netip.Addr) (netip.Addr, error) {
 	}
 	out := netip.MustParseAddr(p).As16()
 	copy(out[8:], []byte{m[0] ^ 0x02, m[1], m[2], 0xff, 0xfe, m[3], m[4], m[5]})
-	return netip.AddrFrom16(out), nil
+	built := netip.AddrFrom16(out)
+	d.memo[k] = built.String()
+	return built, nil
 }
 
 func hexString(b []byte) string {

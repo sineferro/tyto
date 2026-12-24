@@ -3,6 +3,7 @@
 package sanitize
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -334,7 +335,9 @@ func firstPassed(t *testing.T, bios string, left int, docs ...attrDoc) *scanner 
 		if d.typ == "" {
 			d.typ, _ = rules.TypeOf([]byte(d.body))
 		}
-		s.attributes(d.typ, "bodies/"+strconv.Itoa(i+1)+".json", d.url, []byte(d.body))
+		if err := s.learn(d.typ, "bodies/"+strconv.Itoa(i+1)+".json", d.url, []byte(d.body)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return s
 }
@@ -569,6 +572,427 @@ func TestEnumeratedAttributes(t *testing.T) {
 	})
 }
 
+func TestTypedAttributes(t *testing.T) {
+	const id, at = "RvBios.v1_0_0", "/redfish/v1/Registries/RvBios.v1_0_0.json"
+	reg := rvRegistry(id, []string{"SETUP001", "Password"}, []string{"SETUP002", "String"}, []string{"TokenVersion", "Password"})
+	t.Run("T-SAN-288", func(t *testing.T) {
+		t.Run("a string or number left at an attribute a registry types Password is a finding, only there", func(t *testing.T) {
+			bios := `{"@odata.type": "#Bios.v1_2_0.Bios", "Attributes": {"SETUP001": "rvPlanted30", "SETUP002": "rvPlanted30",
+  "TokenVersion": "rvPlanted30", "RvInner": {"SETUP001": "rvPlanted30"}}, "SETUP001": "rvPlanted30",
+  "RvSettings": {"SETUP001": "rvPlanted30"}, "Oem": {"Attributes": {"SETUP001": "rvPlanted30"}}}`
+			want := map[string]string{"/Attributes/SETUP001": "a string of 11 bytes under an attribute a registry types Password"}
+			if got := whyFound(t, bios, 0, attrDoc{url: at, body: reg}); !maps.Equal(got, want) {
+				t.Errorf("findings %v, want %v", got, want)
+			}
+			number := strings.Replace(bios, `"SETUP001": "rvPlanted30", "SETUP002": "rvPlanted30"`,
+				`"SETUP001": 73019428, "SETUP002": 73019428`, 1)
+			want = map[string]string{"/Attributes/SETUP001": "a number of 8 digits under an attribute a registry types Password"}
+			if got := whyFound(t, number, 0, attrDoc{url: at, body: reg}); !maps.Equal(got, want) {
+				t.Errorf("findings %v, want %v", got, want)
+			}
+			if got := whyFound(t, bios, 250, attrDoc{url: at, body: reg}); len(got) != 1 {
+				t.Errorf("past the bound of what registries exempt, findings %v", got)
+			}
+			other := strings.Replace(bios, "#Bios.v1_2_0.Bios", "#RvThing.v1_0_0.RvThing", 1)
+			if got := whyFound(t, bios, 0); len(got) > 0 {
+				t.Errorf("no registry: findings %v", got)
+			}
+			for what, body := range map[string]string{"a type of the vendor's": strings.Replace(reg, "#AttributeRegistry.v1_3_8.",
+				"#RvRegistry.v1_0_0.Rv", 1), "no type": strings.Replace(reg, "@odata.type", "Kind", 1), "cut": reg[:len(reg)-2]} {
+				if got := whyFound(t, bios, 0, attrDoc{url: at, body: body}); len(got) != 1 {
+					t.Errorf("a registry of %s: findings %v", what, got)
+				}
+			}
+			for _, body := range []string{other, strings.Replace(other, `"rvPlanted30"`, `73019428`, 1)} {
+				if got := whyFound(t, body, 0, attrDoc{url: at, body: reg}); len(got) > 0 {
+					t.Errorf("a body of another type: findings %v", got)
+				}
+			}
+		})
+		t.Run("whatever else holds a value there is a finding, however short", func(t *testing.T) {
+			const n = "/Attributes/SETUP001"
+			for v, want := range map[string][]string{`["rvPlanted30", "ab", 7]`: {n + "/0", n + "/1", n + "/2"},
+				`{"Value": "rvPlanted30", "In": [{"X": 12}]}`: {n + "/In/0/X", n + "/Value"},
+				`123`: {n}, `7301.5`: {n}, `-1e2`: {n}, `"ab1"`: {n}, `[]`: nil, `[""]`: nil, `["****", null]`: nil} {
+				bios := `{"@odata.type": "#Bios.v1_2_0.Bios", "Attributes": {"SETUP001": ` + v + `}}`
+				if got := slices.Sorted(maps.Keys(whyFound(t, bios, 0, attrDoc{url: at, body: reg}))); !slices.Equal(got, want) {
+					t.Errorf("%s: findings at %v, want %v", v, got, want)
+				}
+			}
+		})
+		t.Run("a redaction, a mask and an empty value are no finding", func(t *testing.T) {
+			for _, v := range []string{`"<redacted:12>"`, `"****"`, `"********"`, `""`, `null`, `true`, `0`} {
+				bios := `{"@odata.type": "#Bios.v1_2_0.Bios", "Attributes": {"SETUP001": ` + v + `}}`
+				if got := whyFound(t, bios, 0, attrDoc{url: at, body: reg}); len(got) > 0 {
+					t.Errorf("%s: findings %v", v, got)
+				}
+			}
+		})
+	})
+}
+
+// rawCreds are the credential findings of the scan of a body, in order.
+func rawCreds(t *testing.T, body string, set, creds *rules.Set) []rawFinding {
+	t.Helper()
+	s, err := newScanner(scanOptions{creds: creds}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credsOf(t, s, body, set)
+	return slices.DeleteFunc(s.raw, func(r rawFinding) bool { return r.matcher != credMatcher })
+}
+
+// heldAt is rawCreds as text: each its place, its offset, and the member name and the length a waiver gives.
+func heldAt(t *testing.T, body string, set, creds *rules.Set) []string {
+	t.Helper()
+	var out []string
+	for _, r := range rawCreds(t, body, set, creds) {
+		out = append(out, fmt.Sprintf("%s+%d %s %d", r.written, r.offset, r.name, r.length))
+	}
+	return out
+}
+
+// oemConfig is a body whose Oem member Config holds the document given as a string.
+func oemConfig(doc string) string {
+	return `{"@odata.type": "#Manager.v1_9_0.Manager", "Oem": {"Rv": {"Config": ` + string(appendQuoted(nil, doc)) + `}}}`
+}
+
+func TestCredentialsInEmbeddedJSON(t *testing.T) {
+	base := baseRules(t)
+	t.Run("T-SAN-289", func(t *testing.T) {
+		t.Run("a value in JSON a string holds is judged by name as it is outside one, at its offset in the string",
+			func(t *testing.T) {
+				for doc, want := range map[string][]string{
+					`{"rootPwdHash":"rvPlanted40"}`: {"/Oem/Rv/Config+16 rootPwdHash 11"},
+					`{"a":1,"Pwds":["rvPlanted40","rvPlanted41"]}`: {"/Oem/Rv/Config+16 Pwds 11",
+						"/Oem/Rv/Config+30 Pwds 11"},
+					`{"BootPwd":73019428}`:                                 {"/Oem/Rv/Config+11 BootPwd 8"},
+					`{"IpmiPwd":{"Text":"rvPlanted40"}}`:                   {"/Oem/Rv/Config+20 Text 11"},
+					`[{"IpmiPwd":"rvPlanted40"}]`:                          {"/Oem/Rv/Config+13 IpmiPwd 11"},
+					`{"PasswordExpiration":"rvPlanted40"}`:                 {"/Oem/Rv/Config+23 PasswordExpiration 11"},
+					`{"C":"{\"IpmiPwd\":\"rvPlanted40\"}"}`:                {"/Oem/Rv/Config+21 IpmiPwd 11"},
+					`{"IpmiPwd":"{\"VncPwd\":\"rvPlanted40\"}"}`:           {"/Oem/Rv/Config+12 IpmiPwd 24"},
+					`{"Password":"rvPlanted40","Note":"rvPlanted40"}`:      nil,
+					`{"IpmiPwd":"<redacted:9>","VncPwd":"","XPwd":null}`:   nil,
+					`{"IpmiPwd":"****","NumLockKey":"On","BootPwd":730}`:   nil,
+					`{"PasswordPolicy":"Strong","PasswordMaxLength":1024}`: nil,
+					`{"Name":"rvPlanted40","Mode":"IpmiPwd"}`:              nil,
+				} {
+					for what, got := range map[string][]string{"a capture's body": heldAt(t, oemConfig(doc), base, nil),
+						"a trace's answer": heldAt(t, oemConfig(doc), nil, base)} {
+						if !slices.Equal(got, want) {
+							t.Errorf("%s, %s: findings %q, want %q", what, doc, got, want)
+						}
+					}
+				}
+			})
+		t.Run("a string found or ruled whole is not read inside, and a standard name is exempt where the schemas' stand",
+			func(t *testing.T) {
+				set := bundledWith(t, "{property: LegacyConf, action: keep}")
+				doc := string(appendQuoted(nil, `{"IpmiPwd":"rvPlanted40"}`))
+				standard := string(appendQuoted(nil, `{"PasswordExpiration":"rvPlanted40"}`))
+				for body, want := range map[string][]string{
+					`{"Oem": {"VncPwd": ` + doc + `}}`:     {"/Oem/VncPwd+0 VncPwd 25"},
+					`{"Oem": {"LegacyConf": ` + doc + `}}`: nil,
+					`{"Conf": ` + standard + `}`:           nil,
+					`{"Conf": ` + doc + `}`:                {"/Conf+12 IpmiPwd 11"},
+				} {
+					if got := heldAt(t, body, set, nil); !slices.Equal(got, want) {
+						t.Errorf("%s: findings %q, want %q", body, got, want)
+					}
+				}
+			})
+		t.Run("a schema document's string is not read inside", func(t *testing.T) {
+			s, err := newScanner(scanOptions{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := `{"$id": "x", "example": ` + string(appendQuoted(nil, `{"IpmiPwd":"rvPlanted40"}`)) +
+				`, "BootPwd": 73019428}`
+			if err := s.scanBody("bodies/1.json", "/redfish/v1/JsonSchemas/Rv.json", 200, nil, opened{plain: []byte(body)}, base,
+				true); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.raw) > 0 {
+				t.Errorf("findings %+v", s.raw)
+			}
+		})
+	})
+}
+
+func TestCookieMembers(t *testing.T) {
+	base := baseRules(t)
+	t.Run("T-SAN-290", func(t *testing.T) {
+		t.Run("a member that is a cookie is a credential; a setting of cookies is not", func(t *testing.T) {
+			body := `{"Oem": {"Rv": {"Cookie": "SID=rvPlanted50", "Set-Cookie": ["SID=rvPlanted51; Path=/"],
+  "SessionCookie": "rvPlanted52", "CookieDomain": "rv.example", "CookieEnabled": "Always", "CookiePolicy": "Strict",
+  "CookieMaxAgeSeconds": 86400,
+  "cookies": {"SID": "rvPlanted53", "Name": "<redacted:3>", "Kind": "", "X": "****"}}}}`
+			want := map[string][2]any{"/Oem/Rv/Cookie": {"Cookie", 15}, "/Oem/Rv/Set-Cookie/0": {"Set-Cookie", 23},
+				"/Oem/Rv/SessionCookie": {"SessionCookie", 11}, "/Oem/Rv/cookies/SID": {"SID", 11}}
+			if got := credFound(t, body, base, nil); !maps.Equal(got, want) {
+				t.Errorf("findings %v, want %v", got, want)
+			}
+		})
+	})
+}
+
+func TestShortCredentialNames(t *testing.T) {
+	t.Run("T-SAN-291", func(t *testing.T) {
+		t.Run("a name that ends in pass, pw or passcode as a word of its own is a credential's", func(t *testing.T) {
+			for _, n := range []string{"SmtpPass", "UserPass", "SMTPPass", "LdapBindPw", "BindPW", "BindPw2", "AdminPasscode",
+				"Passcode", "pw", "PW", "smtp_pass", "bind-pw", "Users.2.Pw", "SNMPv3Pass", "SMTP_PASS", "admin passcode",
+				"bindpw", "smtppass", "ADMINPW", "USERPASS2", "rootpasscode", "ldapbindpw", "Adminpass", "BMCPW",
+				"SNMPAUTHPASS"} {
+				if !credMember(n) {
+					t.Errorf("%s: not read as a credential's name", n)
+				}
+			}
+			for _, n := range strings.Fields("account admin administrator auth bind bios bmc ftp guest http https ipmi kvm ldap login " +
+				"mail operator priv proxy radius root service smtp snmp sql ssh supervisor user vnc web wifi") {
+				if !credMember(n+"pw") || !credMember(strings.ToUpper(n)+"PASS") {
+					t.Errorf("%s: a pw or a PASS after it is not read as a credential's name", n)
+				}
+			}
+			for _, n := range []string{"Bypass", "ByPass", "MemTestBypass", "MemTestByPass", "BYPASS", "Compass", "Trespass",
+				"Overpass", "Passed", "PassCount", "SmtpPassPolicy", "BindPwEnabled", "PasscodeRequired", "MaxHpw", "Pwm", "Pin",
+				"GpioPin", "PinCode", "Passage", "PwrOk", "bypass", "adminbypass", "compass", "COMPASS", "encompass", "trespass",
+				"SURPASS", "underpass", "overpass", "bandpass", "lowpass", "selftestpass", "MULTIPASS", "maxhpw", "CPUPW",
+				"smtppassed", "adminpwm", "adminpasspolicy"} {
+				if credMember(n) {
+					t.Errorf("%s: read as a credential's name", n)
+				}
+			}
+		})
+		t.Run("a value under such a name is a finding, a mask, a word of three letters or none is not", func(t *testing.T) {
+			body := `{"Oem": {"Rv": {"SmtpPass": "rvPlanted60", "BindPw": 73019428, "AdminPasscode": "****", "UserPass": "",
+  "LdapPw": null, "TestPass": "Yes", "OtherPass": "<redacted:9>", "Bypass": "rvStays60", "Pin": "rvStays61"}}}`
+			want := map[string][2]any{"/Oem/Rv/SmtpPass": {"SmtpPass", 11}, "/Oem/Rv/BindPw": {"BindPw", 8}}
+			if got := credFound(t, body, baseRules(t), nil); !maps.Equal(got, want) {
+				t.Errorf("findings %v, want %v", got, want)
+			}
+		})
+	})
+}
+
+func TestNamedPairs(t *testing.T) {
+	base := baseRules(t)
+	t.Run("T-SAN-292", func(t *testing.T) {
+		t.Run("a string Value beside a Name, a Key or an AttributeName that reads as a credential's is a finding, in any order",
+			func(t *testing.T) {
+				for pair, want := range map[string]string{
+					`{"Name":"AdminPassword","Value":"rvPlanted70"}`:              "Value 11",
+					`{"Value":"rvPlanted70","Kind":"x","Name":"SNMPCommunity"}`:   "Value 11",
+					`{"Key":"SmtpPass","Value":"rvPlanted70"}`:                    "Value 11",
+					`{"AttributeName":"Users.2.Password","Value":"rvPlanted70"}`:  "Value 11",
+					`{"Name":"Setting 4","Key":"ApiKey","Value":"rvPlanted70"}`:   "Value 11",
+					`{"Name":"PasswordMaxAgeDays","Value":"Never expires"}`:       "Value 13",
+					`{"name":"adminpassword","value":"rvPlanted70"}`:              "value 11",
+					`{"value":"rvPlanted70","key":"SmtpPass"}`:                    "value 11",
+					`{"attributeName":"ADMINPW","value":"rvPlanted70"}`:           "value 11",
+					`{"name":"boot","value":"rvStays70"}`:                         "",
+					`{"name":"passwordmaxagedays","value":"3650"}`:                "",
+					`{"title":"adminpassword","value":"rvStays70"}`:               "",
+					`{"Name":"#Rv.ResetPassword","Value":"rvStays70"}`:            "",
+					`{"Name":"Boot","Value":"rvPlanted70"}`:                       "",
+					`{"Name":"PasswordPolicy","Value":"Strong"}`:                  "",
+					`{"Name":"PasswordMaxAgeDays","Value":"3650"}`:                "",
+					`{"Name":"AdminPassword","Value":""}`:                         "",
+					`{"Name":"AdminPassword","Value":null}`:                       "",
+					`{"Name":"AdminPassword","Value":"****"}`:                     "",
+					`{"Name":"AdminPassword","Value":"<redacted:11>"}`:            "",
+					`{"Name":"AdminPassword","Value":true}`:                       "",
+					`{"Name":"AdminPassword","Value":73019428}`:                   "",
+					`{"Name":"AdminPassword","Value":["rvStays70"]}`:              "",
+					`{"Name":"AdminPassword","Value":{"Text":"rvStays70"}}`:       "",
+					`{"Name":"AdminPassword","State":"rvStays70"}`:                "",
+					`{"Title":"AdminPassword","Value":"rvStays70"}`:               "",
+					`{"Name":["AdminPassword"],"Value":"rvStays70"}`:              "",
+					`{"In":{"Name":"AdminPassword"},"Value":"rvStays70"}`:         "",
+					`{"Name":"AdminPassword","In":{"Value":"rvStays70"}}`:         "",
+					`{"Name":"Pressure","Value":"rvStays70"}, {"Name":"RootPwd"}`: "",
+				} {
+					list := `[` + pair + `]`
+					member, _, _ := strings.Cut(want, " ")
+					for where, body := range map[string]string{"": oemConfig(list),
+						"/Oem/Rv/Pairs/0/" + member + "+0 ": `{"Oem": {"Rv": {"Pairs": ` + list + `}}}`} {
+						// A member named Key reads as a credential's itself.
+						got := slices.DeleteFunc(heldAt(t, body, base, nil), func(f string) bool {
+							return strings.Contains(strings.ToLower(f), " key ")
+						})
+						if want == "" && len(got) == 0 {
+							continue
+						}
+						if want == "" || len(got) != 1 || !strings.HasPrefix(got[0], where) ||
+							!strings.HasSuffix(got[0], " "+want) {
+							t.Errorf("%s: findings %q, want %q", body, got, want)
+						}
+					}
+				}
+			})
+		t.Run("a rule on Value settles it, and a registry's own words are none", func(t *testing.T) {
+			const pair = `{"Name":"AdminPassword","Value":"rvPlanted70"}`
+			if got := heldAt(t, pair, bundledWith(t, "{property: Value, action: keep}"), nil); len(got) > 0 {
+				t.Errorf("findings %q", got)
+			}
+			s, err := newScanner(scanOptions{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.scanBody("bodies/1.json", "/redfish/v1/Registries/Rv.json", 200, nil, opened{plain: []byte(pair)}, base,
+				true); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.raw) > 0 {
+				t.Errorf("a registry's findings %+v", s.raw)
+			}
+		})
+	})
+}
+
+// What is kept of a document while its pairs are judged is of the objects open and of the pairs told alone.
+func TestPairsKept(t *testing.T) {
+	const n = 5000
+	doc := `[` + strings.Repeat(`{"Name":"s1","Value":"on"},{"Name":"s2","Value":"7"},`, n) +
+		`{"Name":"AdminPassword","Value":"rvPlanted70"}]`
+	j := judge{attrIndex: newAttrIndex(), out: map[int]told{}}
+	j.read([]byte(doc), false)
+	kept := cap(j.open)
+	for _, o := range j.open[:cap(j.open)] {
+		kept += cap(o.values) + cap(o.digits) + cap(o.given) + cap(o.attrs)
+	}
+	if len(j.out) != 1 || kept > 64 {
+		t.Errorf("%d told and room for %d kept of %d objects, want one told", len(j.out), kept, 2*n+1)
+	}
+	twice := `{"A":{"Name":"AdminPassword"},"A":{"Value":"rvStays70"}}`
+	if got := newAttrIndex().told([]byte(twice), false, false); len(got) > 0 {
+		t.Errorf("two objects of one name are read as one: %v", got)
+	}
+}
+
+// A registry that is not JSON to its end is noticed once, as one where it is served as one.
+func TestRegistriesCut(t *testing.T) {
+	const cut = `{"@odata.type": "#AttributeRegistry`
+	for what, c := range map[string]struct {
+		url    string
+		status int
+		want   string
+	}{
+		"a registry":         {"/redfish/v1/Registries/Rv", 200, "registry"},
+		"a Bios's registry":  {"/redfish/v1/Systems/1/Bios/BiosRegistry", 200, "registry"},
+		"an error":           {"/redfish/v1/Registries/Rv", 404, ""},
+		"no registry":        {"/redfish/v1/$metadata", 200, ""},
+		"beside the service": {"/registries/Rv", 200, "not-json"},
+	} {
+		s, err := newScanner(scanOptions{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.scanBody("bodies/1.json", c.url, c.status, nil, opened{plain: []byte(cut)}, baseRules(t), true); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, r := range s.raw {
+			got += r.matcher
+		}
+		if got != c.want {
+			t.Errorf("%s: notices %q, want %q", what, got, c.want)
+		}
+	}
+}
+
+// The registry an object names decides what it types; any other tells of what that one does not.
+func TestOwnRegistryDecides(t *testing.T) {
+	const id, name, at = "RvBios.v1_0_0", "RvBios.1.0.0", "/redfish/v1/Registries/RvBios.v1_0_0.json"
+	own := func(attrs ...[]string) attrDoc { return attrDoc{url: at, body: rvRegistry(id, attrs...)} }
+	other := attrDoc{url: "/redfish/v1/Registries/RvOther.json", body: rvRegistry("RvOther", []string{"SETUP001", "Password"})}
+	says := func(typ string) []string { return []string{"SETUP001", typ, "rvPlanted30"} }
+	for what, c := range map[string]struct {
+		names string
+		left  int
+		docs  []attrDoc
+		want  bool
+	}{
+		"its own types it a String": {id, 0, []attrDoc{own(says("String")), other}, false},
+		"the other read first":      {id, 0, []attrDoc{other, own(says("Enumeration"))}, false},
+		"its own located by a file": {name, 0, []attrDoc{{url: "/f", body: rvFile(name, at)}, own(says("String")), other},
+			false},
+		"its own does not type it":       {id, 0, []attrDoc{own([]string{"SETUP002", "String"}), other}, true},
+		"its own is not held":            {id, 0, []attrDoc{other}, true},
+		"it names none":                  {"", 0, []attrDoc{own(says("String")), other}, true},
+		"its own types it Password":      {id, 0, []attrDoc{own(says("Password"))}, true},
+		"a copy of its own does":         {id, 0, []attrDoc{own(says("String")), own(says("Password"))}, true},
+		"its own does so after a String": {id, 0, []attrDoc{own(says("String"), says("Password"))}, true},
+		"its own does so before a String in one entry": {id, 0, []attrDoc{{url: at, body: strings.Replace(
+			rvRegistry(id, says("Password")), `"Type": "Password"`, `"Type": "Password", "Type": "String"`, 1)}}, true},
+		"its own is cut before the end":      {id, 0, []attrDoc{{url: at, body: own(says("String")).body[:150]}, other}, true},
+		"what may be kept was passed before": {id, 330, []attrDoc{own(says("String")), own(says("Password"))}, true},
+	} {
+		got := whyFound(t, rvBios(c.names, map[string]string{"SETUP001": "rvPlanted30"}), c.left, c.docs...)
+		if _, found := got["/Attributes/SETUP001"]; found != c.want {
+			t.Errorf("%s: findings %v, want one: %v", what, got, c.want)
+		}
+	}
+}
+
+// A request sets a Bios's attributes with no type of its own to tell it.
+func TestRequestSetsAttributes(t *testing.T) {
+	s, err := newScanner(scanOptions{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.typed.names = map[string]bool{"SETUP001": true}
+	const url, set = "/redfish/v1/Systems/1/Bios/Settings",
+		`{"Attributes":{"SETUP001":"rvPlanted30"},"Oem":{"Attributes":{"SETUP001":"rvPlanted30"}}}`
+	s.opts.creds = baseRules(t)
+	for i, resp := range []bool{false, true} {
+		if err := s.scanBody(strconv.Itoa(i), url, 200, nil, opened{plain: []byte(set)}, nil, resp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.raw) != 1 || s.raw[0].file != "0" {
+		t.Errorf("attributes set with no type: findings %+v, want one in the request's body alone", s.raw)
+	}
+}
+
+func TestPasswordAttributesRead(t *testing.T) {
+	wrap := func(entries string) string {
+		return `{"@odata.type": "#AttributeRegistry.v1_3_8.AttributeRegistry", "RegistryEntries": {"Attributes": ` + entries +
+			`}}`
+	}
+	for what, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"the type after the name and before it": {wrap(`[{"AttributeName": "A", "Type": "Password"},
+  {"Type": "Password", "AttributeName": "B"}, {"AttributeName": "C", "Type": "String"}]`), []string{"A", "B"}},
+		"an entry of no name between two": {wrap(`[{"AttributeName": "A", "Type": "String"}, {"Type": "Password"},
+  {"AttributeName": "C"}]`), nil},
+		"a type given twice": {wrap(`[{"Type": "Password", "Type": "String", "AttributeName": "A"}]`), []string{"A"}},
+		"a type below a member": {wrap(`[{"AttributeName": "A", "Value": [{"Type": "Password"}],
+  "X": {"Type": "Password"}}]`), nil},
+		"attributes that are no array":    {wrap(`{"0": {"AttributeName": "A", "Type": "Password"}}`), nil},
+		"the word as another member's":    {wrap(`[{"AttributeName": "A", "Type": "String", "DisplayName": "Password"}]`), nil},
+		"attributes below another member": {`{"Rv": {"Attributes": [{"AttributeName": "A", "Type": "Password"}]}}`, nil},
+		"entries that are no registry's":  {`{"Attributes": [{"AttributeName": "A", "Type": "Password"}]}`, nil},
+	} {
+		var p passwordAttrs
+		if err := p.read([]byte(c.body)); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Sorted(maps.Keys(p.names)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", what, got, c.want)
+		}
+	}
+	p := passwordAttrs{bytes: maxValueBytes - 2}
+	if err := p.read([]byte(wrap(`[{"AttributeName": "AB", "Type": "Password"}]`))); err != nil {
+		t.Errorf("names up to the bound: %v", err)
+	}
+	if err := p.read([]byte(wrap(`[{"AttributeName": "C", "Type": "Password"}]`))); err != errTooMany {
+		t.Errorf("a name past the bound: %v, want a refusal", err)
+	}
+}
+
 // attrKept is what keeping a registry's types and enumerations costs.
 func attrKept(r attrRegistry) int {
 	n := 0
@@ -582,6 +1006,34 @@ func attrKept(r attrRegistry) int {
 		}
 	}
 	return n
+}
+
+// typedFound holds that an attribute read from data as a password's is one whose value the scan of a Bios body finds,
+// unless a rule classes it.
+func typedFound(t *testing.T, data []byte, base *rules.Set) {
+	t.Helper()
+	s, err := newScanner(scanOptions{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.typed.read(data); err != nil {
+		t.Fatal(err)
+	}
+	s.attrFiles["bodies/1.json"] = ""
+	for name := range s.typed.names {
+		body := string(appendQuoted([]byte(`{"@odata.type": "#Bios.v1_2_0.Bios", "Attributes": {`), name)) + `: "rvPlanted32"}}`
+		ruled := false
+		if _, err := base.Scan([]byte(body), false, nil, func(l rules.Leaf) error {
+			ruled = ruled || l.Ruled
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := credsOf(t, s, body, base); (len(got) == 1) == ruled {
+			t.Fatalf("%q: findings %v, ruled %v", name, got, ruled)
+		}
+		s.raw, s.seen = nil, map[rawKey]bool{}
+	}
 }
 
 // FuzzAttributes fuzzes the first pass's reading of a registry, a registry file or a Bios body under a bound: it
@@ -599,6 +1051,7 @@ func FuzzAttributes(f *testing.F) {
 	}
 	base := baseRules(f)
 	f.Fuzz(func(t *testing.T, data []byte, left uint16) {
+		typedFound(t, data, base)
 		s, err := newScanner(scanOptions{}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -623,6 +1076,37 @@ func FuzzAttributes(f *testing.F) {
 		if err := s.scanBody("bodies/1.json", "/redfish/v1/Systems/1/Bios", 200, nil, opened{plain: []byte(bios)}, base,
 			true); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// FuzzEmbeddedCredentials fuzzes a document's values judged by name: a string that holds the document gives the findings
+// the document gives as an object there, each at its value.
+func FuzzEmbeddedCredentials(f *testing.F) {
+	for _, s := range []string{`{"rootPwdHash":"rvPlanted40"}`, `[{"IpmiPwd":{"Text":["rvPlanted40",73019428]}}]`,
+		`{"Password":"rvPlanted40","PasswordExpiration":"2027-01-01"}`, `{"PwdMode":{"IpmiPwd":"rvPlanted40"}}`,
+		`{"HttpHeaders":["X: rvPlanted40"],"ApiKey":"****"}`, `{}`, `[1]`,
+		`[{"Name":"AdminPassword","Value":"rvPlanted70"},{"Value":"3650","Key":"PasswordMaxAgeDays"}]`} {
+		f.Add(s)
+	}
+	base := baseRules(f)
+	f.Fuzz(func(t *testing.T, doc string) {
+		// A document's own type, and one inside it, which stands a document less deep, may be judged apart.
+		if _, ok := embeddedJSON(doc); !ok || strings.Contains(doc, `\`) || strings.Contains(doc, "@odata.type") {
+			return
+		}
+		var names [2][]string
+		outside := `{"@odata.type": "#Manager.v1_9_0.Manager", "Oem": {"Rv": {"Config": ` + doc + `}}}`
+		for i, body := range []string{oemConfig(doc), outside} {
+			for _, r := range rawCreds(t, body, base, nil) {
+				names[i] = append(names[i], fmt.Sprintf("%s %d", r.name, r.length))
+				if end := r.offset + r.length; i == 0 && (end > len(doc) || strings.Contains(doc[r.offset:end], `"`)) {
+					t.Fatalf("%q: the finding at %d is not a value of the document", doc, r.offset)
+				}
+			}
+		}
+		if !slices.Equal(names[0], names[1]) {
+			t.Fatalf("%q: in a string %q, outside one %q", doc, names[0], names[1])
 		}
 	})
 }
