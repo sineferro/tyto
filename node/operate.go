@@ -9,12 +9,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 var (

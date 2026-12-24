@@ -2,7 +2,7 @@
 
 package ipmitable
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // UserTable is the users of a managed system, as the user commands tell of them.
 type UserTable struct {

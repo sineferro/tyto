@@ -7,8 +7,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // operatorAt is the node whose operator listener a serve printed.

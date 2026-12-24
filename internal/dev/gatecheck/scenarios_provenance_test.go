@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/format/capdir"
+	"github.com/sineferro/roost/format/naming"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
@@ -162,7 +162,7 @@ func FuzzCount(f *testing.F) {
 			t.Fatalf("%q read as %+v", count, at)
 		}
 		for _, c := range at.Captures {
-			if !capdir.ValidFamily(c.Name) || !digestForm.MatchString(c.Digest) {
+			if !naming.Valid(c.Name) || !digestForm.MatchString(c.Digest) {
 				t.Fatalf("%q read as %+v", count, at)
 			}
 		}

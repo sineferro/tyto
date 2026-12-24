@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/version"
+	"github.com/sineferro/roost/program/version"
 )
 
 const wantUsage = "usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], " +

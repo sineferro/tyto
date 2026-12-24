@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 const greetLine = `{"QMP": {"version": {"qemu": {"micro": 3, "minor": 1, "major": 11}, "package": ""}, "capabilities": ["oob"]}}`

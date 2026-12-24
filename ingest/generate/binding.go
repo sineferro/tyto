@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Form is how a row writes its value, in the words a stated row's form and a binding file hold. It is

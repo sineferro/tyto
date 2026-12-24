@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestDesync(t *testing.T) {

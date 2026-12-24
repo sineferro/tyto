@@ -4,16 +4,15 @@ package generate_test
 
 import (
 	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The cases that run on each machine of a roost take what the machine file declares as their oracle and the capture its
@@ -28,9 +27,7 @@ func sanitized(t *testing.T, in string) string {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "capture")
-	err := sanitize.Main(sanitize.Env{Stdout: io.Discard, Stderr: io.Discard}, map[string]string{"in": in, "out": out,
-		"key": key})
-	if err != nil {
+	if err := sanitize.Run(t.Context(), in, sanitize.Settings{Out: out, Key: key}); err != nil {
 		t.Fatalf("the sanitizer exited %d on a synthetic capture", exit.Code(err))
 	}
 	return out

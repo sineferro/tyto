@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/i2c"
-	"github.com/sineferro/tyto/platform"
 )
 
 func fru(id uint8) *uint8 { return &id }

@@ -6,6 +6,9 @@ Every command's `--help`, as the binary prints it. Flags are command-line spelli
 settings each command also reads from its `--config` file and the environment are in [config.md](config.md),
 and its exit codes in [exit-codes.md](exit-codes.md).
 
+The commands `capture`, `record` and `roost init` are those of [roost](https://github.com/sineferro/roost), where their
+code and their guides are.
+
 ## `tyto`
 
 ```text
@@ -81,7 +84,7 @@ Flags:
       --auth string              session or basic (default "session")
       --config string            YAML file of flag values
       --controller string        the controller's role (default "bmc")
-      --family string            the platform family, of the roost or tyto's own: its seeds are added and its relay systems named
+      --family string            the platform family, of the roost or built in: its seeds are added and its relay systems named
   -h, --help[=true|false]        help for capture
       --insecure[=true|false]    take the target's certificate unverified when nothing pins it
       --key string               a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later
@@ -117,13 +120,16 @@ ignored when --out is given. A --metrics-out output is marked by the file beside
 added, which comes off with the output's marker. Inside a git work tree --out, --trace-out and --metrics-out must
 be paths git ignores, or the run is refused.
 
+SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
+signal ends it at once, and what it wrote stays: remove it.
+
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
 name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: denylist, waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
 
 Exit codes:
   0   clean; the marker was removed
   1   residual findings: the output stays marked, see the report
-  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix
+  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped
   5   internal error
 
 Usage:
@@ -154,9 +160,9 @@ Record the named states, the unit and the family a capture shows, after it was t
 
 The states replace any the capture records, the unit any unit and the family any family; a flag not given leaves what the
 capture holds. The unit is an opaque label: it follows the same rules as a unit a roost's controller set lists. The family
-is the one the tools read the capture as. A capture that records no family a roost holds, or the wrong one, gets it
-this way before roost gaps or roost scaffold read it. With no roost to look in, tag holds the family to the form of a
-family's name alone: a tool that reads the capture refuses one its roost and tyto lack. Only capture.json changes. A
+is the one the tools read the capture as: one that records none, or the wrong one, is given it this way before they do.
+With no roost to look in, tag holds the family to the form of a family's name alone: a tool that reads the capture
+refuses one that neither its roost nor tyto has. Only capture.json changes. A
 sanitized capture is tagged in place: capture verify reads the report beside it for its rules alone, so a late tag
 changes nothing it holds the capture to, and it scans the states, the unit and the family as it scans every member. A
 roost that lists the capture holds its tags to what it records.
@@ -428,6 +434,9 @@ metrics output is one file, marked by the file beside it named for it with .UNSA
 only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
 ignores, or the run is refused.
 
+SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
+signal ends it at once, and what it wrote stays: remove it.
+
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These
 settings are keys of the file alone, with no flag: denylist, waivers, keep-logs, replace-oui, time-shift, max-input, max-body.
@@ -435,7 +444,7 @@ settings are keys of the file alone, with no flag: denylist, waivers, keep-logs,
 Exit codes:
   0   clean
   1   residual findings: see the report
-  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix
+  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped
   5   internal error
 
 Usage:
@@ -511,7 +520,7 @@ captures. capture and serve take one with --roost.
 
   roost.yaml            marks the directory a roost
   .gitignore            keeps captures/raw/ and captures/sanitized/ out of the roost's history
-  families/<name>.yaml  a family: one of tyto's baselines, and what the family supplements it with, and the sanitizer
+  families/<name>.yaml  a family: one of the built-in baselines, and what the family supplements it with, and the sanitizer
                         rule files its captures apply
   sanitizer/<name>.yaml a sanitizer rule file, which may only make sanitizing stricter
   waivers/<capture>.jsonl
@@ -643,7 +652,7 @@ Flags:
 
 ```text
 List what a sanitized capture shows that the roost's family and platform trees do not say. Each capture is
-read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as roost scaffold reads
+read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as tyto roost scaffold reads
 one: --waivers, which names one capture's and so needs --capture, or else the roost's waivers/<capture>.jsonl where it
 holds one. It is read only if its family is one the roost or tyto has; tyto capture tag --family records it on a
 capture that lacks it. Nothing is written. A capture --capture names that cannot be read is refused. With every capture
@@ -667,12 +676,12 @@ and where in that file, or for a measure in the capture, it belongs. The classes
   fingerprint    answers the family's fingerprint names no controller of, but for the known ones below
   image-key      an inventory member naming the BMC's image, under a family with no image key rule
   unkeyed        the BMC's image, at /key/image, or the level of a relayed controller that answered, at /key/relays/<id>,
-                 that the family's key cannot read: roost scaffold refuses the capture until it does
+                 that the family's key cannot read: tyto roost scaffold refuses the capture until it does
   page-size      a collection the capture shows in pages, of a type the family states no page size of
   defect         answers at a path that strict JSON refuses, which the set naming the capture does not declare: serve
                  refuses the capture until it does
   untagged       a capture that no set of any platform tree names
-  unlinked       a set keyed by the image the capture shows that names a machine and no capture: roost compare holds
+  unlinked       a set keyed by the image the capture shows that names a machine and no capture: tyto roost compare holds
                  what the set binds to the machine, not to the capture, so no measure of such a capture is listed
   refused        a capture that cannot be read, with why, in a run over every capture
 

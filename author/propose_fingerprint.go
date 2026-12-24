@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // fingerprint proposes the marks that name the BMC as the answerer of the most of the answers that name none, as the

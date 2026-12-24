@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/internal/exit"
 )
 
 // fwRun runs tyto with args and gives its exit and both streams.

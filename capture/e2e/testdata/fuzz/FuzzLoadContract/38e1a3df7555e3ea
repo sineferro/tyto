@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("200700101111")
-string("0")

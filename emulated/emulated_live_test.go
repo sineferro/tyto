@@ -17,12 +17,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/emulated/i2c"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The live tests run a real firmware image in a real emulator; they are skipped where the environment names neither.

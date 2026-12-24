@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // lockWait bounds the wait on a lock another holds. A brief foreign lock, such as a temp cleaner's as it walks the

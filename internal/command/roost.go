@@ -9,15 +9,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/commands"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/compare"
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/cli/roosttools"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/serve"
 )
 
@@ -26,7 +26,7 @@ captures. capture and serve take one with --roost.
 
   roost.yaml            marks the directory a roost
   .gitignore            keeps captures/raw/ and captures/sanitized/ out of the roost's history
-  families/<name>.yaml  a family: one of tyto's baselines, and what the family supplements it with, and the sanitizer
+  families/<name>.yaml  a family: one of the built-in baselines, and what the family supplements it with, and the sanitizer
                         rule files its captures apply
   sanitizer/<name>.yaml a sanitizer rule file, which may only make sanitizing stricter
   waivers/<capture>.jsonl
@@ -103,9 +103,9 @@ var compareFlags = []config.Flag{
 var checkFlags = []config.Flag{serve.RevisionFlag}
 
 func roostTool() cli.Tool {
-	exits := roosttools.RoostExits
+	exits := commands.RoostExits
 	return cli.Tool{Use: "roost", Short: "Make, check or compare a roost", Long: roostLong, Exits: exits, Sub: []cli.Tool{
-		roosttools.Init(),
+		commands.Init(),
 		{Use: "check [DIR]", Short: "Check a roost", Long: roostCheckLong, Exits: exits,
 			Flags: checkFlags, Args: 1,
 			Run: func(_ context.Context, env config.Env, set map[string]string, args []string) error {
@@ -121,11 +121,11 @@ func roostTool() cli.Tool {
 				report, err := checkRoost(dir)
 				var digest string
 				if err == nil {
-					digest, err = roost.DigestOf(dir)
+					digest, err = roostdir.DigestOf(dir)
 				}
 				out := &written{w: env.Stdout}
 				if err == nil {
-					fmt.Fprintln(out, roost.Provenance(digest, revision))
+					fmt.Fprintln(out, roostdir.Provenance(digest, revision))
 					for _, line := range report {
 						fmt.Fprintln(out, line)
 					}
@@ -161,7 +161,7 @@ func dirArg(args []string) string {
 }
 
 // roostExit is err as the command's exit: a node's refusal takes its kind's, a check that failed of itself is internal,
-// whose words the report hides, and any other is as roosttools.RoostExit has it.
+// whose words the report hides, and any other is as commands.RoostExit has it.
 func roostExit(err error) error {
 	refusal, refused := admission.KindOf(err)
 	kind := refusal.Exit()
@@ -169,7 +169,7 @@ func roostExit(err error) error {
 	case errors.Is(err, roostcheck.ErrInternal):
 		kind = exit.Internal
 	case !refused:
-		return roosttools.RoostExit(err)
+		return commands.RoostExit(err)
 	}
 	return &exit.Error{Kind: kind, Err: errors.New(strings.TrimPrefix(err.Error(), "roost: "))}
 }

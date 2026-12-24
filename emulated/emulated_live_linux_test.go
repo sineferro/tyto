@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 func init() { children["orphan"] = orphanMain }

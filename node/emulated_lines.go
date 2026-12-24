@@ -5,10 +5,10 @@ package node
 import (
 	"slices"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // lineStates are the inputs of the firmware as the computer the BMC powers shows them: each is asserted while the computer's

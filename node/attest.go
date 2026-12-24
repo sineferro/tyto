@@ -5,11 +5,11 @@ package node
 import (
 	"slices"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 )
 
 // attestation is what a node's controllers attest with, which outlives each life and each model: the test CA, the

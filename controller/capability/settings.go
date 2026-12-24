@@ -9,12 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // staged is the staged-settings capability: the settings a resource holds at one pointer, its BIOS's attributes by

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Headers are hs as the wire writes them.

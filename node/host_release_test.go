@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
 )

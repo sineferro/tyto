@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // post is the post-code capability: the code the controller shows for the host, as its POST goes.

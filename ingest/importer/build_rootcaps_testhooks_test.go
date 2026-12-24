@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
 )
 
 // TestRecordedBytesUnderTheImporters is the byte twin of TestRecordedCapsUnderTheImporters, under a lowered cap of

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 const stall = 10 * time.Second

@@ -19,12 +19,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // Attesting is what the attestation capability of a node's controllers runs over: the node's test CA, nil to serve

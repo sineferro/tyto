@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 )
 
 // HostVM says that a node runs the host of the computer its BMC powers as a virtual machine, as package vm does. Node

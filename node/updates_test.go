@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 )
 
 // threeControllers is a node of three controllers: one that takes updates, states the refusal a and flashes gpu1, one that takes

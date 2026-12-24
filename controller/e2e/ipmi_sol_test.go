@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // solA is how the controller of solRig serves serial over LAN until that is set, and solB another way.

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The most an event service may say a failed push is tried again, and waited for between tries.

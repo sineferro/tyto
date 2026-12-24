@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // pinned is the pinned client, installed once for the package's tests: an install is a venv and a pip run.

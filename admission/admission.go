@@ -6,7 +6,7 @@ package admission
 import (
 	"errors"
 
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/roost/program/exit"
 )
 
 // Kind is a reason a node refuses to start.

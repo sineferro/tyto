@@ -24,14 +24,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The live steps run a real firmware image in a real emulator behind a node, and are skipped where the environment names
@@ -677,7 +677,7 @@ func TestEmulatedLive(t *testing.T) {
 		}
 		days := dayLines(time.Now().Add(ahead))
 		started := latchOn(days...)
-		cat = bootMachine(parent, "host", qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"),
+		cat = bootMachine(parent, "host", qemu, image, filepath.Join("testdata", "emulation", "catalina.yaml"),
 			started, func(n *Node) { n.current().SetTime(n.clk.Now().Add(ahead)) })
 		if !started.seen() {
 			t.Errorf("the kernel did not start with the date of the chip: no %q on the console", days[0])
@@ -691,7 +691,7 @@ func TestEmulatedLive(t *testing.T) {
 				liveCatalina)
 		}
 		if cat == nil {
-			cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+			cat = bootFirmware(parent, qemu, image, filepath.Join("testdata", "emulation", "catalina.yaml"))
 		}
 		m(cat).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		// The image's restore policy starts the host once the firmware is ready, with the same held press as a reset On: a
@@ -888,7 +888,7 @@ func TestLiveLimits(t *testing.T) {
 
 // The live steps cannot run here, but the tree they boot can be read: it must load, keeping the power parts and powering them.
 func TestLiveRig(t *testing.T) {
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "catalina.yaml"))
 	testkit.Must(t, err)
 	kept := withoutParts(string(file))
 	count := func(s string) int { return strings.Count(kept, s) }

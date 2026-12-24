@@ -6,8 +6,8 @@ import (
 	"encoding/binary"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // Chassis is the device and the chassis, as their commands read and write them.

@@ -16,15 +16,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // The classes of a gap, which are all there are.
@@ -150,12 +151,12 @@ func entries(d *os.File) ([]fs.DirEntry, error) {
 
 // capturesOf is the sanitized captures a roost holds, by name, which are its directories there.
 func capturesOf(dir string) ([]string, error) {
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
-	d, err := r.Dir().Open(roost.SanitizedDir)
+	d, err := r.Dir().Open(roostdir.SanitizedDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -172,7 +173,7 @@ func capturesOf(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range es {
-		if e.IsDir() && capdir.ValidFamily(e.Name()) {
+		if e.IsDir() && naming.Valid(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -332,7 +333,7 @@ func (l *lister) defects(us []importer.Undeclared, b bound) {
 func relayLevels(s *importer.Store, rs []generate.Resource) map[string]string {
 	out := map[string]string{}
 	for _, r := range rs {
-		if r.Controller != string(answerer.BMC) && capdir.ValidFamily(r.Controller) {
+		if r.Controller != string(answerer.BMC) && naming.Valid(r.Controller) {
 			if img, ok := s.RelayImage(r.Controller); ok && img.Version != "" {
 				out[r.Controller] = img.Version
 			}

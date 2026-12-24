@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"errors"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // Table is what the commands read and write: the users, the channel's settings, the device, the chassis, its boot options, the

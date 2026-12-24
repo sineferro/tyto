@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/ingest/replica"

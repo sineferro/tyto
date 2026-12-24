@@ -2,7 +2,7 @@
 
 package ipmitable
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // SensorReading is what a sensor reads.
 type SensorReading struct {

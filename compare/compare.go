@@ -22,19 +22,19 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/roost"
 )
 
 // The exits of a run past the shared ones.
@@ -98,7 +98,7 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 	if _, err := roostcheck.CheckRoost(dir); err != nil {
 		return err
 	}
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func endOf(diffs []Difference) exit.Kind {
 
 // setsOf are the sets of r whose files list captures, by tree and then by set, each with the first start that serves its
 // primary, in the order roost check takes them.
-func setsOf(r *roost.Roost) ([]set, error) {
+func setsOf(r *roostdir.Roost) ([]set, error) {
 	ch, err := r.Checked()
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ func setsOf(r *roost.Roost) ([]set, error) {
 // compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.
 // The node's time stands at the instant the capture shows, so that it answers as the capture holds however long the crawl
 // takes: on the run's clock, its model would sample its signals anew while the crawl read them.
-func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Difference, error) {
+func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([]Difference, error) {
 	res, err := admission.Resolve(r, admission.Request{Platform: s.tree, Bundle: s.bundle})
 	if err != nil {
 		return nil, err

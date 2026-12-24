@@ -115,8 +115,9 @@ func TestReleaseModules(t *testing.T) {
 	}
 }
 
-// The release build links neither the scenario runner, nor any test code, nor a client library that the harness alone
-// uses, with the test hooks or without. The probe of a package that does link them proves the probe sees them.
+// The release build links neither the scenario runner, nor any test code, of the roost's module either, nor a client library
+// that the harness alone uses, with the test hooks or without. The probe of a package that does link them proves the probe
+// sees them.
 func TestReleaseLinksNoTestCode(t *testing.T) {
 	const mod = "github.com/sineferro/tyto/"
 	linked := func(pkg string, tags ...string) (test, libs []string) {
@@ -128,7 +129,8 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 		}
 		for _, p := range strings.Fields(string(out)) {
 			switch {
-			case p == mod+"scenario" || strings.HasPrefix(p, mod+"scenario/") || strings.HasPrefix(p, mod+"testing/"):
+			case p == mod+"scenario" || strings.HasPrefix(p, mod+"scenario/") || strings.HasPrefix(p, mod+"testing/") ||
+				strings.HasPrefix(p, "github.com/sineferro/roost/testing/"):
 				test = append(test, p)
 			case strings.HasPrefix(p, "github.com/stmcginnis/gofish") || strings.HasPrefix(p, "github.com/bmc-toolbox/"):
 				libs = append(libs, p)
@@ -147,6 +149,9 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 	if !slices.Contains(test, mod+"scenario") {
 		t.Errorf("the probe missed the runner that the client harness links: %v", test)
 	}
+	if test, _ := linked("./internal/dev/gaterun"); !slices.Contains(test, "github.com/sineferro/roost/testing/machines") {
+		t.Errorf("the probe missed the roost module's test support that the scenario runner's command links: %v", test)
+	}
 	if !slices.Contains(libs, "github.com/stmcginnis/gofish") {
 		t.Errorf("the probe missed the Go client that the client harness links: %v", libs)
 	}
@@ -156,8 +161,8 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 // a list, and the git runner and the emulator's, which pass it to a child. Everything else is given what it reads, so a
 // variable no setting names is never read.
 func TestReleaseReadsNoEnvironment(t *testing.T) {
-	const mod = "github.com/sineferro/tyto/"
-	allowed := []string{"internal/atrest", "internal/command", "internal/qemu"}
+	const org = "github.com/sineferro/"
+	allowed := []string{"roost/internal/atrest", "tyto/internal/command", "tyto/internal/qemu"}
 	reads := regexp.MustCompile(`\bos\.(Getenv|LookupEnv|Environ|ExpandEnv|Expand)\(|\bsyscall\.Getenv\(`)
 	list := func(pkg string) []string {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{.ImportPath}} {{.Dir}} {{.GoFiles}}",
@@ -171,7 +176,7 @@ func TestReleaseReadsNoEnvironment(t *testing.T) {
 	for _, line := range list(".") {
 		path, rest, _ := strings.Cut(line, " ")
 		dir, files, _ := strings.Cut(rest, " [")
-		if !strings.HasPrefix(path, mod) || slices.Contains(allowed, strings.TrimPrefix(path, mod)) {
+		if !strings.HasPrefix(path, org) || slices.Contains(allowed, strings.TrimPrefix(path, org)) {
 			continue
 		}
 		for _, f := range strings.Fields(strings.TrimSuffix(files, "]")) {
@@ -187,7 +192,7 @@ func TestReleaseReadsNoEnvironment(t *testing.T) {
 	if len(read) != 0 {
 		t.Errorf("the release build reads the environment in %v", read)
 	}
-	if !slices.ContainsFunc(list("."), func(l string) bool { return strings.HasPrefix(l, mod+"internal/atrest ") }) {
+	if !slices.ContainsFunc(list("."), func(l string) bool { return strings.HasPrefix(l, org+"roost/internal/atrest ") }) {
 		t.Error("the probe missed a package that is allowed to read it")
 	}
 }
@@ -215,12 +220,15 @@ func TestReleaseHasNoHook(t *testing.T) {
 	released, hooked := nm(releaseBin(t)), nm(bin)
 	// A release build may hold a function of the same name, so only a data symbol is a variable that can be written.
 	variable := func(syms, name string) bool {
-		return regexp.MustCompile(`(?m) [BbDdRr] github\.com/sineferro/tyto/` + regexp.QuoteMeta(name) + `$`).MatchString(syms)
+		return regexp.MustCompile(`(?m) [BbDdRr] github\.com/sineferro/` + regexp.QuoteMeta(name) + `$`).MatchString(syms)
 	}
 	// One variable of each package that holds hooks: the hooks build holds every one, so that a name gone stale is seen.
 	for _, name := range []string{
-		"node.crashing", "capture.killing", "record.flushing", "sanitize.stepping", "internal/format/trace.granting",
-		"internal/version.overridden", "author.stepping", "ingest/generate.bound", "compare.passing", "view/https.heldHook",
+		"roost/internal/dirlock.onGranted", "tyto/internal/dirlock.onGranted", "roost/capture.killing",
+		"roost/internal/trace.granting", "roost/internal/record.flushing", "roost/sanitize.stepping",
+		"roost/program/version.overridden",
+		"tyto/author.stepping", "tyto/compare.passing",
+		"tyto/ingest/generate.bound", "tyto/node.crashing", "tyto/view/https.heldHook",
 	} {
 		if variable(released, name) {
 			t.Errorf("the release binary holds the variable %s", name)
@@ -230,18 +238,20 @@ func TestReleaseHasNoHook(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"author.decodeBody", "author.maxRoostEntries", "ingest/generate.maxPlaces", "ingest/generate.maxTries",
-		"ingest/generate.maxTotal", "ingest/generate.maxTotalBytes", "ingest/generate.literalIndex",
-		"ingest/importer.defaults", "ingest/importer.maxRootLinks", "ingest/importer.maxRootBytes", "ingest/importer.toolBounds",
-		"ingest/replica.draw", "emulated/probe.open", "emulated/probe.stopRun", "emulated/probe.askOver",
-		"internal/command.probeRun", "internal/command.checkRoost", "roost.parse",
+		"roost/format/machinefile.parse", "tyto/author.decodeBody", "tyto/author.maxRoostEntries",
+		"tyto/ingest/generate.maxPlaces",
+		"tyto/ingest/generate.maxTries", "tyto/ingest/generate.maxTotal", "tyto/ingest/generate.maxTotalBytes",
+		"tyto/ingest/generate.literalIndex", "tyto/ingest/importer.defaults", "tyto/ingest/importer.maxRootLinks",
+		"tyto/ingest/importer.maxRootBytes", "tyto/ingest/importer.toolBounds", "tyto/ingest/replica.draw",
+		"tyto/emulated/probe.open", "tyto/emulated/probe.stopRun", "tyto/emulated/probe.askOver",
+		"tyto/internal/command.probeRun", "tyto/internal/command.checkRoost",
 	} {
 		if variable(released, name) {
 			t.Errorf("the release binary holds the variable %s", name)
 		}
 	}
 	// The constant is in neither build.
-	if !variable(hooked, "author.decodeBody") {
+	if !variable(hooked, "tyto/author.decodeBody") {
 		t.Error("the hooks build lacks the variable author.decodeBody, so the probe sees nothing")
 	}
 }

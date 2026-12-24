@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // rebooting is a modelled controller over f's feed, holding the feed's report entries.

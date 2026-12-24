@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The images the operator says set one part's firmware, and a bundle's whole combination, of the stepped machine, whose

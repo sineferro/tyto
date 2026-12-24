@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // holding is tyto's own roost with the capture of each of the machines' trees taken from a sanitized capture of the roost
@@ -60,7 +60,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 			}
 		})
 		t.Run("serving it is refused as a capture the roost lacks", func(t *testing.T) {
-			r, err := roost.Open(absentRoost(t))
+			r, err := roostdir.Open(absentRoost(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +121,7 @@ func TestCheckRoostBudget(t *testing.T) {
 	dir := holding(t, "boot", "stage")
 	var total int64
 	for _, n := range []string{"boot", "stage"} {
-		r, err := roost.Open(dir)
+		r, err := roostdir.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

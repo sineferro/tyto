@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // Console is a remote console of the machine's IPMI over LAN.
@@ -82,12 +82,12 @@ func (r *play) hangUp(ctx context.Context) {
 }
 
 // ipmiLogin is what the step's session is opened with, its placeholders filled in.
-func (r *play) ipmiLogin(st *roost.IPMI) (IPMILogin, bool) {
+func (r *play) ipmiLogin(st *scenariofile.IPMI) (IPMILogin, bool) {
 	l, ok := r.login(st.Login.Login)
 	suite, served := st.Cipher()
 	admin := st.Login.Admin
 	return IPMILogin{Login: l, Level: st.Privilege(), Suite: suite},
-		ok && served && (admin || len(l.User) <= roost.MaxIPMIUser && len(l.Password) <= roost.MaxIPMIPassword)
+		ok && served && (admin || len(l.User) <= scenariofile.MaxIPMIUser && len(l.Password) <= scenariofile.MaxIPMIPassword)
 }
 
 // opened is the session of the login that an earlier step opened, or a new one.
@@ -115,7 +115,7 @@ func unopened(err error) Failure {
 }
 
 // ipmi sends the command of a step, or logs in where the step expects that to be refused.
-func (r *play) ipmi(ctx context.Context, st *roost.IPMI) Failure {
+func (r *play) ipmi(ctx context.Context, st *scenariofile.IPMI) Failure {
 	if st.Refused() {
 		return r.refused(ctx, st)
 	}
@@ -130,7 +130,7 @@ func (r *play) ipmi(ctx context.Context, st *roost.IPMI) Failure {
 }
 
 // refused logs in with a session of its own, since one that is open says nothing of what a login gets now.
-func (r *play) refused(ctx context.Context, st *roost.IPMI) Failure {
+func (r *play) refused(ctx context.Context, st *scenariofile.IPMI) Failure {
 	l, ok := r.ipmiLogin(st)
 	switch {
 	case r.t.IPMI == nil:
@@ -156,7 +156,7 @@ type ipmiAnswer struct {
 }
 
 // commanded sends the command of a step in the session of its login. Each one counts against the run's requests.
-func (r *play) commanded(ctx context.Context, st *roost.IPMI) (ipmiAnswer, Failure) {
+func (r *play) commanded(ctx context.Context, st *scenariofile.IPMI) (ipmiAnswer, Failure) {
 	if r.t.IPMI == nil {
 		return ipmiAnswer{}, bad("unavailable")
 	}
@@ -166,12 +166,12 @@ func (r *play) commanded(ctx context.Context, st *roost.IPMI) (ipmiAnswer, Failu
 	l, ok := r.ipmiLogin(st)
 	var data []byte
 	if text, set := st.Data.V.(string); ok && set {
-		data, ok = roost.FillBytes(text, r.lookup)
+		data, ok = scenariofile.FillBytes(text, r.lookup)
 	}
 	switch {
 	case !ok || st.NetFn == nil || st.Command == nil:
 		return ipmiAnswer{}, bad("substitution")
-	case len(data) > roost.MaxIPMIData:
+	case len(data) > scenariofile.MaxIPMIData:
 		return ipmiAnswer{}, bad("bound exceeded")
 	}
 	s, f := r.opened(ctx, l)
@@ -182,7 +182,7 @@ func (r *play) commanded(ctx context.Context, st *roost.IPMI) (ipmiAnswer, Failu
 	switch {
 	case err != nil:
 		return ipmiAnswer{}, bad("transport")
-	case len(answer) > roost.MaxIPMIData:
+	case len(answer) > scenariofile.MaxIPMIData:
 		return ipmiAnswer{}, bad("bound exceeded")
 	}
 	return ipmiAnswer{code, answer}, Failure{}
@@ -190,18 +190,18 @@ func (r *play) commanded(ctx context.Context, st *roost.IPMI) (ipmiAnswer, Failu
 
 // judgeIPMI says which check of e the answer fails first, as judge does: the code, which is zero where e has none, the
 // length, then the offsets in their order.
-func (r *play) judgeIPMI(e *roost.Expect, a ipmiAnswer) (string, int) {
+func (r *play) judgeIPMI(e *scenariofile.Expect, a ipmiAnswer) (string, int) {
 	if e == nil {
-		e = &roost.Expect{}
+		e = &scenariofile.Expect{}
 	}
 	checks := []check{{"code", func() bool {
 		if e.Code == nil {
 			return a.code == 0
 		}
-		return roost.Num(a.code) == *e.Code
+		return scenariofile.Num(a.code) == *e.Code
 	}}}
 	if e.Length != nil {
-		checks = append(checks, check{"length", func() bool { return roost.Num(len(a.data)) == *e.Length }})
+		checks = append(checks, check{"length", func() bool { return scenariofile.Num(len(a.data)) == *e.Length }})
 	}
 	for _, at := range slices.SortedFunc(maps.Keys(e.At), func(a, b string) int {
 		return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b)) // as the numbers they write
@@ -213,7 +213,7 @@ func (r *play) judgeIPMI(e *roost.Expect, a ipmiAnswer) (string, int) {
 			continue
 		}
 		checks = append(checks, check{testWord[t.Op], func() bool {
-			offset, ok := roost.Offset(at)
+			offset, ok := scenariofile.Offset(at)
 			return ok && offset < len(a.data) && testBytes(a.data[offset:], t, wants)
 		}})
 	}
@@ -226,8 +226,8 @@ func (r *play) judgeIPMI(e *roost.Expect, a ipmiAnswer) (string, int) {
 }
 
 // wanted is the bytes that a test compares with, and whether each value of it is bytes once filled in.
-func (r *play) wanted(t roost.Test) ([][]byte, bool) {
-	values := []roost.Operand{t.Value}
+func (r *play) wanted(t scenariofile.Test) ([][]byte, bool) {
+	values := []scenariofile.Operand{t.Value}
 	switch t.Op {
 	case "same":
 		values[0].V = "{$" + t.Name + "}"
@@ -238,7 +238,7 @@ func (r *play) wanted(t roost.Test) ([][]byte, bool) {
 	for i, v := range values {
 		text, ok := v.V.(string)
 		if ok {
-			out[i], ok = roost.FillBytes(text, r.lookup)
+			out[i], ok = scenariofile.FillBytes(text, r.lookup)
 		}
 		if !ok {
 			return nil, false
@@ -248,7 +248,7 @@ func (r *play) wanted(t roost.Test) ([][]byte, bool) {
 }
 
 // testBytes judges the bytes that begin data. Fewer than a value has meet no test of it, not even not.
-func testBytes(data []byte, t roost.Test, wants [][]byte) bool {
+func testBytes(data []byte, t scenariofile.Test, wants [][]byte) bool {
 	mask, err := hex.DecodeString(t.Mask)
 	if err != nil {
 		return false
@@ -274,10 +274,10 @@ func under(mask, b []byte) []byte {
 }
 
 // saveIPMI keeps bytes of an answer, as hexadecimal text.
-func (r *play) saveIPMI(list []roost.Save, data []byte) Failure {
+func (r *play) saveIPMI(list []scenariofile.Save, data []byte) Failure {
 	for _, sv := range list {
-		at, ok := roost.Offset(sv.At)
-		if !ok || at >= len(data) || sv.Length != nil && *sv.Length > roost.Num(len(data)-at) {
+		at, ok := scenariofile.Offset(sv.At)
+		if !ok || at >= len(data) || sv.Length != nil && *sv.Length > scenariofile.Num(len(data)-at) {
 			return bad("save")
 		}
 		b := data[at:]

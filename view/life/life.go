@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 )
 
 // State is what a surface is doing.

@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // levelSet proposes the capture into the one tree whose captures each show its model, where the tree's BMC has no set at
@@ -30,7 +30,7 @@ func (p *proposer) levelSet(judge func(string) Fragment) (Fragment, bool) {
 	case len(trees) > 1:
 		return judge("the trees " + strings.Join(trees, ", ") + " show the capture's model, and none holds a set at its " +
 			"level: list it in the tree of its own platform by hand"), true
-	case !capdir.ValidFamily(img.Version):
+	case !naming.Valid(img.Version):
 		return judge("the capture's image gives a level that is no id a set can be named by: list it by hand"), true
 	}
 	tree, level := trees[0], img.Version

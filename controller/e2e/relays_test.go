@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // answering is a relay that answers with its own tag, opens as open says and gives its own not-ready body and depth.

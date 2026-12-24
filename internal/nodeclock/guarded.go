@@ -5,7 +5,7 @@ package nodeclock
 import (
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // Guarded is base with guard running each function a timer runs. guard is given a function to run once, and may take a

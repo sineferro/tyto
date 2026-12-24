@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // The neutral capture's paths: a system with two boot options, its BIOS and settings object, a resource mirroring

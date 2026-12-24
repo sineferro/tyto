@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // serve starts tyto serve on the platform tree of the roost at dir, through the command line, and returns the node's

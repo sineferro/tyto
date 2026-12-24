@@ -24,8 +24,9 @@ that hold them.
 
 ## Layers
 
-- **Formats.** Everything tyto writes and reads has one definition, one bounded reader and one writer: capture
-  directories, traces, sanitize reports, rule files, roost files, snapshots. Other code never parses them its own way.
+- **Formats.** Everything tyto writes and reads has one definition, one bounded reader and one writer. Those of capture
+  directories, traces, sanitize reports, rule files and roost files are [roost](https://github.com/sineferro/roost)'s, which tyto
+  imports; snapshots are tyto's own. Other code never parses them its own way.
 - **Loading and admission.** A start either replays a capture on its family, with no platform tree, or models it on a
   tree at one bundle. Before a node starts, its inputs are resolved and checked together: the roost and its families,
   the tree and bundle, which selects each controller's set at the bundle's level, the topology and relays, and the
@@ -63,16 +64,15 @@ that hold them.
 - **Operator API.** A separate listener, off the tool under test's network, that observes and steers a run: run
   validity, pinned values, injected faults, the clock and, on a modelled node, physical acts and snapshots. A restore is
   all-or-nothing: every part is checked before any changes, so a refused restore leaves the node as it was.
-- **Capture, record, sanitize.** The tools that turn a real unit into data. Capture is read-only toward the BMC; record
-  relays what a client sends. Both write marked output, and they share the sanitizer, because a trace needs the same
-  scrub as a capture.
-- **Roost tooling.** Creating, checking and authoring roosts, and comparing what they serve with their captures.
+- **Capture, record, sanitize.** The tools that turn a real unit into data. They are roost's; tyto's command line has
+  them too.
+- **Roost tooling.** Checking a roost's starts, authoring a roost, and comparing what they serve with their captures.
   Scaffold writes a platform tree's repetitive files from a sanitized capture, gaps lists what a capture shows that the
-  roost does not say, and compare serves each set and holds what it serves to the capture it names. A check loads each
-  family with its rule files, holds every set's captures and key to the roost, and starts each platform tree at each
-  bundle on its exposing set's primary capture, then each bundle and switches a scenario starts a machine on, as serve
-  starts a node, so it refuses what a node's start would. It also holds each scenario's operator steps to the operator
-  API; see [data-path.md](data-path.md#serve).
+  roost does not say, and compare serves each set and holds what it serves to the capture it names. A check makes
+  roost's check of the data, and then starts each platform tree at each bundle on its exposing set's primary capture,
+  then each bundle and switches a scenario starts a machine on, as serve starts a node, so it refuses what a node's
+  start would. It also holds each scenario's operator steps to the operator API; see [the roost
+  check](reference/roost-check.md).
 - **Scenario engine.** Runs flows as plain data against a node and reports fixed words and indexes.
 
 ## Rules that shape it

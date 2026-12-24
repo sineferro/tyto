@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
 )
 
 // withSensor is the small board with one sensor on a bus, at a reading.

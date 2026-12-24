@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/platform"
 )
 
 // board is a recipe with every kind of thing the command line gives, as loaded.

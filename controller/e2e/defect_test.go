@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // A captured defect is answered as captured to a GET of it, and every other read of it finds no JSON there.

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The legs below run a case on each machine of a roost. Each takes what the machine file declares as its oracle and

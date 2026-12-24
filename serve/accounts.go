@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 const (

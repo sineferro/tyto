@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // limit is the size the tests read datagrams under.

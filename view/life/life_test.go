@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/testing/stepclock"
 	"github.com/sineferro/tyto/view/life"
 )

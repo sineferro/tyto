@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/testing/fixtures"
 )
 
 // answersByPath are a store's resources and failures by path.

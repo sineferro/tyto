@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // parts is a BMC that flashes the host's parts and its own image, a relayed controller that flashes the GPU and the bridges,

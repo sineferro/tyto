@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 func crashes(t *testing.T, r *replay) {

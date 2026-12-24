@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // The version groups a family's pattern may hold, each widened past escapes, classes and nested groups, and those that

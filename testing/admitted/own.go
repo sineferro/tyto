@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // ResolvedAs is req resolved against the roost at dir, or else tyto's own test roost, the first of them whose families
@@ -56,7 +56,7 @@ func own(t testing.TB, dir string) bool { return dir == "" || filepath.Clean(dir
 
 // ownRoost is tyto's own test roost, which no test changes, opened once for the process: its platform trees are read
 // once, and its families are read for each start but decoded once.
-func ownRoost(t testing.TB) *roost.Roost {
+func ownRoost(t testing.TB) *roostdir.Roost {
 	t.Helper()
 	r, err := openOwn()
 	if err != nil {
@@ -65,10 +65,10 @@ func ownRoost(t testing.TB) *roost.Roost {
 	return r
 }
 
-var openOwn = sync.OnceValues(func() (*roost.Roost, error) {
+var openOwn = sync.OnceValues(func() (*roostdir.Roost, error) {
 	dir, err := machines.OwnDir()
 	if err != nil {
 		return nil, err
 	}
-	return roost.Open(dir)
+	return roostdir.Open(dir)
 })

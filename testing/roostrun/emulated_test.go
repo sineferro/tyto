@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const emulationFile = "platforms/levels/emulation/bmc.yaml"

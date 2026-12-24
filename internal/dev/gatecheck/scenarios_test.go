@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/version"
+	"github.com/sineferro/roost/program/version"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 

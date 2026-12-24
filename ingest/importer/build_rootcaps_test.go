@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/redfish"
 )
 
 // pairedRoot is a service root linking a path both forms of which were answered.

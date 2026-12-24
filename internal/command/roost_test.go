@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func TestRoost(t *testing.T) {
@@ -134,13 +134,14 @@ func TestRoostCheckScenarios(t *testing.T) {
 		{"a scenario with a field tyto does not know", head + step + "HUNTER2: x\n",
 			"tyto roost check: scenarios/s1.yaml has an unknown field\n"},
 		{"a scenario with an act that is no operation id", head + "  - operator: {act: HUNTER2, body: {}}\n",
-			"tyto roost check: scenarios/s1.yaml is not a valid scenario: an act that is not an operation id\n"},
+			"tyto roost check: scenarios/s1.yaml is not a valid scenario: /steps/0/operator/act: an act that is not an operation id\n"},
 		{"a scenario no machine runs, with an act the operator API lacks",
 			head + "  - operator: {act: no-such-act, body: {a: HUNTER2}}\n",
 			"tyto roost check: scenarios/s1.yaml step 0 is refused: names an act the operator API does not have, " +
 				"a body it refuses, or a status it does not answer\n"},
 		{"a scenario with a placeholder outside the set", head + "  - bundle: {bundle: \"{HUNTER2}\"}\n",
-			"tyto roost check: scenarios/s1.yaml is not a valid scenario: a placeholder outside the closed set\n"},
+			"tyto roost check: scenarios/s1.yaml is not a valid scenario: /steps/0/bundle/bundle: a placeholder " +
+				"that is no parameter and no role of the scenario\n"},
 		{"a scenario naming a role no family has", "apiVersion: tyto/v1\nkind: Scenario\nroles: [HUNTER2]\nsteps:\n" + step,
 			"tyto roost check: scenarios/s1.yaml names a role no family has\n"},
 	} {
@@ -190,8 +191,7 @@ func TestRoostCheckTools(t *testing.T) {
 			"tyto roost check: tools/t.yaml has an unknown field\n"},
 		{"a tool with a placeholder outside the set",
 			map[string]string{"tools/t.yaml": strings.Replace(tool, "{args}", "{HUNTER2}", 1)},
-			"tyto roost check: tools/t.yaml is not a valid tool: a placeholder outside the set or outside its place, or a " +
-				"brace that is no placeholder\n"},
+			"tyto roost check: tools/t.yaml is not a valid tool: /run/argv/1: a placeholder that has no value here\n"},
 		{"a scenario that names a tool the roost lacks", map[string]string{"scenarios/s.yaml": scenario},
 			"tyto roost check: scenarios/s.yaml names a tool the roost does not have\n"},
 		{"a source directory no tool names", map[string]string{"tools/t.yaml": tool, "tools/HUNTER2/x": "x"},
@@ -291,7 +291,7 @@ func TestRoostExit(t *testing.T) {
 		{"a refusal of policy exits as its kind", fmt.Errorf("roost: x %w", admission.Refuse(admission.KindModel, nil)), 4},
 		{"a refusal of usage exits as its kind", fmt.Errorf("roost: x %w", admission.Refuse(admission.KindPin, nil)), 2},
 		{"a refusal of no known kind is internal", fmt.Errorf("roost: x %w", admission.Refuse("other", nil)), 5},
-		{"a directory the caller must fix is a usage error", fmt.Errorf("roost: %w", roost.ErrNoDir), 2},
+		{"a directory the caller must fix is a usage error", fmt.Errorf("roost: %w", roostdir.ErrNoDir), 2},
 		{"anything else the roost refused is policy", errors.New("roost: a file is not valid"), 4},
 		{"a check that failed of itself is internal", fmt.Errorf("x: %w", roostcheck.ErrInternal), 5},
 	} {

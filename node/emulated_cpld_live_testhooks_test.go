@@ -28,13 +28,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // liveCPLD is a newer image of the second board than liveCatalina names: the older one has no CPLD updater.
@@ -243,7 +243,7 @@ func configured(t *testing.T, f *liveBMC) updater {
 // bootCounted boots image on the counted machine, its card the CPLD of the second level's file, beside a register file.
 func bootCounted(t *testing.T, qemu, image string) *liveBMC {
 	t.Helper()
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "catalina-cpld.yaml"))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "catalina-cpld.yaml"))
 	testkit.Must(t, err)
 	recipe := regexp.MustCompile(`levels: \[[^\]]*\]\n    `).ReplaceAllString(string(file), "")
 	recipe = strings.Replace(recipe, "of: gpu1, firmware: fw}", "of: card1, firmware: cfg}\n"+

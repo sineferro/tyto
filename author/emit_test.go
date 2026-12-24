@@ -10,7 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/internal/yamlread"
+	"github.com/sineferro/roost/yamlread"
 )
 
 // plain is v as a document that was read back holds it.

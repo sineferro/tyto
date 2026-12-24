@@ -16,9 +16,9 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // gate is a client that holds each run it is given until its context ends.
@@ -57,7 +57,7 @@ func crowd(t *testing.T, n int, g *gate) (Options, []string) {
 func fakes(n int) []pair {
 	var out []pair
 	for i := range n {
-		out = append(out, pair{name: fmt.Sprintf("p%02d", i), s: &roost.Scenario{}, m: &machine{name: "m"}})
+		out = append(out, pair{name: fmt.Sprintf("p%02d", i), s: &scenariofile.Scenario{}, m: &machine{name: "m"}})
 	}
 	return out
 }
@@ -255,7 +255,7 @@ func TestParallelByMachine(t *testing.T) {
 	a, b := &machine{name: "a"}, &machine{name: "b"}
 	var work []pair
 	for i, m := range []*machine{a, b, a, b} {
-		work = append(work, pair{name: fmt.Sprintf("p%d", i), s: &roost.Scenario{}, m: m})
+		work = append(work, pair{name: fmt.Sprintf("p%d", i), s: &scenariofile.Scenario{}, m: m})
 	}
 	var ran, got []string
 	do := func(_ context.Context, p pair) (Result, error) {

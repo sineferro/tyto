@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // The example hash that hashcat publishes for its mode 7300, IPMI2 RAKP HMAC-SHA1: what the code of RAKP Message 2 covers,

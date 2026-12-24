@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 var toolPaths = [][]string{{"serve"}, {"roost", "check"}}

@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/marker"
 	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 const (

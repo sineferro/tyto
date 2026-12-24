@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/bougou/go-ipmi/pkg/types"
-	"github.com/sineferro/tyto/internal/ipmi/records"
+	"github.com/sineferro/roost/ipmi/records"
 )
 
 // same compares one thing that both sides say.
@@ -36,7 +36,7 @@ func parse(t *testing.T, id uint16, r records.Record) *types.SDR {
 	return s
 }
 
-// TestRecords has go-ipmi read records that internal/ipmi/records writes.
+// TestRecords has go-ipmi read records that roost's ipmi/records writes.
 func TestRecords(t *testing.T) {
 	// Every flag alone, so that no two are swapped.
 	for n := range 8 {

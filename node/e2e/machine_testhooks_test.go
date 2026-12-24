@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // physicalActs checks m: each act of the machine's physical side operated, its event caused by the operator,

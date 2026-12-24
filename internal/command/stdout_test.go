@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/internal/exit"
 )
 
 // fullDisk is a standard output that takes no byte.

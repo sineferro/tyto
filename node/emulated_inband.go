@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // The commands of the BIOS's ask, of the chassis' network function.

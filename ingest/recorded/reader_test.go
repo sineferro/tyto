@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // extra is a store with more query answers and probes than it imported.

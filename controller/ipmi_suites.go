@@ -5,8 +5,8 @@ package controller
 import (
 	"slices"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // SuiteLevels are the highest levels that a Set gave the cipher suites, two in a byte, by the place of a suite among those

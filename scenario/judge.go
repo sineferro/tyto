@@ -14,9 +14,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/roost"
 )
 
 // What a comparison of JSON holds: values, and bytes of pointers and text, as redfish.Walk bounds them; and the
@@ -39,7 +40,7 @@ type check struct {
 // fixed order: outcome, status, exit, the headers sorted by name, the pointers sorted, captured, contains, golden,
 // excludes. It says nothing of what was judged.
 // own is the path the request went to, which captured defaults to.
-func (r *play) judge(ctx context.Context, e *roost.Expect, a reply, own string) (string, int) {
+func (r *play) judge(ctx context.Context, e *scenariofile.Expect, a reply, own string) (string, int) {
 	if e == nil {
 		return "", 0
 	}
@@ -108,7 +109,7 @@ func (r *play) golden(name string, body []byte) bool {
 		return false
 	}
 	want, err := r.t.Golden(name)
-	if errors.Is(err, roost.ErrGoldenSize) {
+	if errors.Is(err, roostdir.ErrGoldenSize) {
 		r.over = true
 	}
 	return err == nil && bytes.Equal(bytes.TrimSpace(want), bytes.TrimSpace(body))
@@ -116,7 +117,7 @@ func (r *play) golden(name string, body []byte) bool {
 
 // header says whether the answer's header name is the value, once the placeholders of it are filled in, or is absent
 // where there is none. A header sent on more than one line is one value of the lines joined as HTTP joins them.
-func (r *play) header(head http.Header, name string, want *roost.HeaderValue) bool {
+func (r *play) header(head http.Header, name string, want *scenariofile.HeaderValue) bool {
 	lines := head.Values(name)
 	if want == nil {
 		return len(lines) == 0
@@ -175,12 +176,12 @@ func differ(a, b []byte, most int) (changes []redfish.Change, more, ok bool) {
 }
 
 // operand is what a test compares with: the JSON of a value, or of the operator's status row it names.
-func (r *play) operand(ctx context.Context, o roost.Operand) ([]byte, bool) {
+func (r *play) operand(ctx context.Context, o scenariofile.Operand) ([]byte, bool) {
 	if o.Row != "" {
 		return r.row(ctx, o.Row)
 	}
-	b, settled, err := roost.EncodeBody(o.V, r.lookup)
-	if errors.Is(err, roost.ErrBodyBound) {
+	b, settled, err := scenariofile.EncodeBody(o.V, r.lookup)
+	if errors.Is(err, scenariofile.ErrBodyBound) {
 		r.over = true
 	}
 	return b, settled
@@ -234,7 +235,7 @@ func (r *play) equal(a, b []byte) bool {
 }
 
 // test judges the value at a pointer. A pointer that holds nothing meets no test, not even not.
-func (r *play) test(ctx context.Context, a reply, pointer string, t roost.Test) bool {
+func (r *play) test(ctx context.Context, a reply, pointer string, t scenariofile.Test) bool {
 	got, ok := valueAt(a.body, pointer)
 	if sv := r.saved[t.Name]; t.Op == "same" && pointer == "" && sv.answer != nil && !ok {
 		// two answers with no body are one answer, when their statuses are
@@ -305,9 +306,9 @@ func (r *play) test(ctx context.Context, a reply, pointer string, t roost.Test) 
 // with Head, its status and head, but for the Date and the framing, which each answer makes for itself, and an ETag
 // where the body is not the one captured, which the node tags afresh or not at all. A head check alone is of the
 // request's own path.
-func (r *play) captured(k *roost.Captured, a reply, own string) bool {
+func (r *play) captured(k *scenariofile.Captured, a reply, own string) bool {
 	ref, isJSON := k.Bytes, false
-	if k.JSON != (roost.PathRef{}) {
+	if k.JSON != (scenariofile.PathRef{}) {
 		ref, isJSON = k.JSON, true
 	}
 	path := own
@@ -317,14 +318,14 @@ func (r *play) captured(k *roost.Captured, a reply, own string) bool {
 			return false
 		}
 	}
-	if r.t.Bench == nil || !roost.PathOK(path) {
+	if r.t.Bench == nil || !scenariofile.PathOK(path) {
 		return false
 	}
 	want, held := r.t.Bench.Captured(path)
 	if k.Head && !sameHead(r.t.Bench, path, a, held && !bytes.Equal(bytes.TrimSpace(want), bytes.TrimSpace(a.body))) {
 		return false
 	}
-	if ref == (roost.PathRef{}) {
+	if ref == (scenariofile.PathRef{}) {
 		return true
 	}
 	if !held {

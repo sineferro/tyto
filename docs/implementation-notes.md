@@ -3,13 +3,14 @@
 This page follows [architecture.md](architecture.md). That page names the parts; this one names packages, and says how
 the mechanisms a contributor is most likely to trip on work: what each guarantees, why it is built that way, what was
 rejected, and what breaks if it is "simplified". [Design decisions](design-decisions.md) says what tyto holds to; this
-page says how the code keeps it. Each section is a summary: the precise contract is in the package doc comment it links
-to, and wins where the two differ.
+page says how the code keeps it. Raw data and its marker, and the trace writer, are on [roost's own
+page][roost: implementation-notes.md]. Each section is a summary: the precise contract is in the package doc comment it
+links to, and wins where the two differ.
 
 ## Time: the clock
 
 **Guarantee.** No logic reads the wall clock. An advance, of a test's `Driven` clock or a node's `Scaled` one, steps
-through every instant a timer falls due on its way. See [package clock](../clock/doc.go) and, for `Scaled`,
+through every instant a timer falls due on its way. See [package clock][roost: clock/doc.go] and, for `Scaled`,
 [package nodeclock](../internal/nodeclock/doc.go).
 
 **Why.** Stepping makes an outcome independent of how finely time is advanced: a flash, a boot or a cut lands at its
@@ -40,13 +41,13 @@ A test that needs a hook goes in a file tagged `testhooks`; one left untagged fa
 vet. See
 [development.md](development.md#the-testhooks-tag-and-the-release-build).
 
-## Wire bytes: internal/wire
+## Wire bytes: roost's wire
 
-**Guarantee.** Capture, record and the Redfish view speak HTTP/1.1 through [internal/wire](../internal/wire/doc.go),
-byte for byte and bounded.
+**Guarantee.** The Redfish view speaks HTTP/1.1 through roost's [wire][roost: wire/doc.go], as
+capture and record do, byte for byte and bounded.
 
-**Why.** `net/http` canonicalises header names, loses their order and adds headers of its own, so it cannot record a
-BMC's bytes or serve them back. The custom code is the price of byte-exact replay.
+**Why.** `net/http` canonicalises header names, loses their order and adds headers of its own, so it cannot
+serve a BMC's bytes back. The custom code is the price of byte-exact replay.
 
 **Trap.** Swapping in `net/http` "for simplicity" silently changes every served header. Two details are easy to lose:
 the answer to a HEAD has no body whatever its `Content-Length` says, so a client that read one would hang or misframe
@@ -55,11 +56,11 @@ connection.
 
 ## One bounded parse path per input
 
-**Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through
-[internal/yamlread](../internal/yamlread/doc.go); BMC bodies through the strict decoders of
-[internal/redfish](../internal/redfish/doc.go) and [internal/rfbody](../internal/rfbody/doc.go), which refuse a name given twice or count it for the caller to refuse;
-tyto's own JSON, such as a snapshot,
-through [internal/jsonwalk](../internal/jsonwalk/jsonwalk.go) within the bounds its caller names.
+**Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through roost's
+[yamlread][roost: yamlread/doc.go]; BMC bodies through the strict decoders of roost's [redfish][roost: redfish/doc.go]
+and of [internal/rfbody](../internal/rfbody/doc.go), which refuse a name given twice or count it for the caller to
+refuse; tyto's own JSON, such as a snapshot, through [internal/jsonwalk](../internal/jsonwalk/jsonwalk.go) within the
+bounds its caller names.
 
 **Why.** A bound is only as good as the path that skips it. The second reader is the one nobody fuzzes, and the one a
 malfunctioning BMC's endless body finds.
@@ -128,7 +129,7 @@ blocking every update.
 
 **Trap.** Matching the machine's whole state against the graph refuses updates for parts they never touch. A host
 power-off or standby never reaches a controller's own image, which sits on standby power: a chart that says it does is
-refused when a machine is built on it, so a start and `roost check` refuse it.
+refused when a machine is built on it, so a start and `tyto roost check` refuse it.
 
 ## Surface life: the gate and the port hold
 
@@ -203,36 +204,6 @@ higher-fidelity layer later only has to answer the acts.
 **Trap.** Calling the node's internals from the schedule "to save a round trip" skips validation and locking, and
 gives schedule-only behaviour no test of the API covers.
 
-## The trace writer's holds
-
-**Guarantee.** A recording run's trace stays within the limits every tool that reads a trace whole takes. A line's
-bytes of the trace are held once its place in the queue is taken, sized for the bodies it will name, so the bodies of
-answers after it cannot spend them. Past the limit the lines after are lost, counted in a gap record at the trace's
-end, and their bodies removed. See [package record](../record/doc.go) and `Hold` in
-[internal/format/trace](../internal/format/trace/writer.go).
-
-**Why.** A body is stored as it streams, but its line waits for the writer. When bytes went to whatever reached the
-writer first, the bodies of later answers spent the room earlier lines needed, and under load a run kept none of its
-lines. The writer also keeps room past the limit for the gap and stop records, so a full trace still says what it lost.
-
-**Trap.** Taking a line's bytes when the writer reaches it, rather than when its place is taken, brings the starvation
-back. So does sizing a place without the upload parts its line will name: the line comes out larger than its hold, and
-a second hold races the bodies after it.
-
-## Raw-data flow
-
-**Guarantee.** Raw output is marked by an `UNSANITIZED` file, its first file, written before any real value. The
-marker comes off only after a clean scan, and a run that fails after that puts it back. A marker rewritten in place is
-renamed over the old one, never removed and written again. Pseudonyms are drawn from a keyed HMAC, the same in every
-file of a run. See [data-path.md](data-path.md#what-raw-means-and-the-marker), [security.md](security.md) and
-[internal/marker](../internal/marker/doc.go).
-
-**Why.** Serve refuses marked input, so the marker is what keeps raw data from being served by mistake; the only
-unmarked output is one a scan has passed.
-
-**Trap.** Removing and recreating a marker leaves an instant with none, which a crash makes permanent; removing it
-before the output is complete unmarks what was never scanned.
-
 ## Gates
 
 **Guarantee.** A gate case has one carrier: a Go subtest named by its id, or the scenarios a case line names, never
@@ -249,7 +220,7 @@ with. Two carriers would let one pass while the other fails.
 ## Test layout
 
 **Guarantee.** `x_test.go` and `x_<aspect>_test.go` test `x.go`. Composition and end-to-end tests live in a test-only `<package>/e2e`, named
-for the behaviour they pin (`node/e2e`, `controller/e2e`, `capture/e2e` and others). Helpers both sides need live once
+for the behaviour they pin (`node/e2e`, `controller/e2e` and others). Helpers both sides need live once
 in a node-free `<package>test` package, such as [node/nodetest](../node/nodetest/doc.go).
 
 **Why.** A reader looking for what pins `x.go` finds it beside it, and a composition test sees only the exported API, as
@@ -257,3 +228,9 @@ a user does.
 
 **Trap.** A test of node's unexported internals stays in `node`; one that needs a test-only export reaches it under
 `testhooks` only, and so runs only tagged. Prefer reading state through the operator API, which runs in both builds.
+
+[roost: clock/doc.go]: https://github.com/sineferro/roost/blob/main/clock/doc.go
+[roost: implementation-notes.md]: https://github.com/sineferro/roost/blob/main/docs/implementation-notes.md
+[roost: redfish/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/doc.go
+[roost: wire/doc.go]: https://github.com/sineferro/roost/blob/main/wire/doc.go
+[roost: yamlread/doc.go]: https://github.com/sineferro/roost/blob/main/yamlread/doc.go

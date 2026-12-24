@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // CommandError is an OEM command of the BMC's family that names what the machine or the capture does not have.

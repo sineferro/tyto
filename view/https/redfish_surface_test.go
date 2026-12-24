@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"

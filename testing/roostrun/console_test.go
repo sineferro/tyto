@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // overIPMI is how the scenario of the steps given, which needs IPMI, ends on each machine of the test roost.

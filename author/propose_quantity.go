@@ -11,10 +11,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // resources are the capture's answers as the generator reads them.

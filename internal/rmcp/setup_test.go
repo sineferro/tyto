@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // parsed reads the payload of a session setup message, of the payload type kind.

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // broken is a machine, and a destination, in which each call is a bug.

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // withHeader is a native answer of {} with its header name set to value alone.

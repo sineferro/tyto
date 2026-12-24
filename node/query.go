@@ -6,9 +6,9 @@ import (
 	"maps"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // The most one expand may inline: bodies looked up, and bytes answered. Past either it is refused, as is any answer

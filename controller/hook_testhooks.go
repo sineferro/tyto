@@ -11,7 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // comparisons counts sameSecret calls, and lastAgainst holds the digest the last one compared against, so a test

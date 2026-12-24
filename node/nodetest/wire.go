@@ -20,14 +20,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // WireClient is a client of the Redfish listener at addr that keeps each answer's head as it came.

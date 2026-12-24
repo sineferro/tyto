@@ -5,8 +5,8 @@ package node
 import (
 	"time"
 
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 )
 
 // Check says whether a node can start the start r: it starts the node as New does, its model and its first life, and stops

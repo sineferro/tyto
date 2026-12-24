@@ -5,7 +5,7 @@ package command
 import (
 	"io"
 
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/roost/program/exit"
 )
 
 // written is a command's standard output, which keeps the first write that failed: a reader of the output, a make

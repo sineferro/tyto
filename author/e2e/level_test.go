@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // relayAt are the changes that give the relay machine the BMC image of level and the system model.

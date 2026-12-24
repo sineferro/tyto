@@ -13,7 +13,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 const (

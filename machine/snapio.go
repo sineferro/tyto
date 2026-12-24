@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/jsonwalk"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The deepest nesting a snapshot may have: the object, its state, and one entry.

@@ -19,17 +19,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestMain(m *testing.M) {

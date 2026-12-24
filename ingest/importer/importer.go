@@ -9,14 +9,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/redfish"
 )
 
-// embedded is tyto's baselines, loaded once.
+// embedded is the built-in baselines, loaded once.
 var embedded = sync.OnceValue(func() profile.Table {
 	t, err := profile.Families()
 	if err != nil {
@@ -167,7 +167,7 @@ func stated() Limits {
 func DefaultLimits() Limits { return defaults() }
 
 // Options are an import's settings. Family names the family whose rules read the capture, and Families holds it; none
-// held, only tyto's baselines stand, and a family none holds reads nothing. Label is the operator's platform
+// held, only the built-in baselines stand, and a family none holds reads nothing. Label is the operator's platform
 // label. Family and Label, left empty, are read from a capture directory's metadata, which a value given here
 // overrides.
 type Options struct {

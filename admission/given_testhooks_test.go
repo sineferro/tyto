@@ -7,8 +7,8 @@ package admission_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestAssembled(t *testing.T) {

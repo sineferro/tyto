@@ -19,13 +19,13 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // fragment is one proposal as printed: its comments, read back, and its YAML.
@@ -940,7 +940,7 @@ func TestPropose(t *testing.T) {
 		})
 		t.Run("a capture no set names is judged, as the entry that lists it declares the body", func(t *testing.T) {
 			fs := of(fragments(t, proposals(t, defected(t, false))), author.Defect)
-			want := []string{"no set names the capture: the entry that lists it declares the body, as roost scaffold and " +
+			want := []string{"no set names the capture: the entry that lists it declares the body, as tyto roost scaffold and " +
 				"the proposal of an untagged capture write it"}
 			if len(fs) != 1 || fs[0].file != "-" || fs[0].yaml != "" || !slices.Equal(fs[0].judgements, want) {
 				t.Errorf("proposals %+v, want no value and the judgement %q", fs, want)
@@ -1618,8 +1618,8 @@ func TestMachineSet(t *testing.T) {
 		fs := fragments(t, proposals(t, dir))
 		untagged, unlinked := of(fs, author.Untagged), of(fs, author.Unlinked)
 		const entries = "- sanitized: cap\n  levels:\n    satellite: L1\n- machine: mach\n  levels:\n    satellite: L1\n"
-		primary := []string{"the set lists a machine and no capture: the capture is proposed as its primary, which roost " +
-			"compare holds the tree to in place of the machine; check the machine was made of it"}
+		primary := []string{"the set lists a machine and no capture: the capture is proposed as its primary, which " +
+			"tyto roost compare holds the tree to in place of the machine; check the machine was made of it"}
 		if len(untagged) != 1 || untagged[0].file != set || untagged[0].mode != "replaces" || untagged[0].at != "/captures" ||
 			untagged[0].yaml != entries || !slices.Equal(untagged[0].judgements, primary) {
 			t.Errorf("proposed %+v, want %q to replace the set's captures, with the judgement %q", untagged, entries, primary)

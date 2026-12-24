@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/roost"
 )
 
 // reply is an answer to judge: a Redfish answer, or a run of the client, which alone has an exit.
@@ -107,7 +107,7 @@ func (r *play) open(ctx context.Context, l Login) (*sess, Failure) {
 		return nil, wire(err)
 	}
 	token, at := a.Head.Get("X-Auth-Token"), a.Head.Get("Location")
-	if a.Status != http.StatusCreated || token == "" || !roost.PathOK(at) {
+	if a.Status != http.StatusCreated || token == "" || !scenariofile.PathOK(at) {
 		if a.Status == http.StatusCreated {
 			abandon(ctx, c, base, l, a, token, at)
 		}
@@ -119,11 +119,11 @@ func (r *play) open(ctx context.Context, l Login) (*sess, Failure) {
 // abandon ends a session the service made but the engine cannot use: a created one with no token or no usable
 // Location. It is found by its Location, else by the id of its answer, and ended with its token, else with the login.
 func abandon(ctx context.Context, c *http.Client, base string, l Login, a Answer, token, at string) {
-	if !roost.PathOK(at) {
+	if !scenariofile.PathOK(at) {
 		var created struct {
 			ID string `json:"@odata.id"`
 		}
-		if json.Unmarshal(a.Body, &created) != nil || !roost.PathOK(created.ID) {
+		if json.Unmarshal(a.Body, &created) != nil || !scenariofile.PathOK(created.ID) {
 			return
 		}
 		at = created.ID
@@ -156,14 +156,14 @@ func ended(ctx context.Context, c *http.Client, base, at string, h http.Header) 
 // pathText substitutes into a path and checks it.
 func (r *play) pathText(p string) (string, bool) {
 	s, ok := r.text(p)
-	return s, ok && roost.PathOK(s)
+	return s, ok && scenariofile.PathOK(s)
 }
 
 // filled is the body v as encoded, its placeholders filled in.
 func (r *play) filled(v any) ([]byte, Failure) {
-	b, settled, err := roost.EncodeBody(v, r.lookup)
+	b, settled, err := scenariofile.EncodeBody(v, r.lookup)
 	switch {
-	case errors.Is(err, roost.ErrBodyBound):
+	case errors.Is(err, scenariofile.ErrBodyBound):
 		return nil, bad("bound exceeded")
 	case !settled:
 		return nil, bad("substitution")
@@ -172,7 +172,7 @@ func (r *play) filled(v any) ([]byte, Failure) {
 }
 
 // login is what a step logs in with, its placeholders filled in.
-func (r *play) login(l roost.Login) (Login, bool) {
+func (r *play) login(l scenariofile.Login) (Login, bool) {
 	if l.Admin {
 		return r.t.Admin, true
 	}
@@ -181,7 +181,7 @@ func (r *play) login(l roost.Login) (Login, bool) {
 	return Login{User: user, Password: pass}, ok1 && ok2 && len(user) <= maxText && len(pass) <= maxText
 }
 
-func (r *play) session(ctx context.Context, se *roost.Session) Failure {
+func (r *play) session(ctx context.Context, se *scenariofile.Session) Failure {
 	l, ok := r.login(se.Login)
 	if !ok {
 		return bad("substitution")
@@ -201,7 +201,7 @@ func (r *play) session(ctx context.Context, se *roost.Session) Failure {
 }
 
 // request sends one request, or one for each element of its each.
-func (r *play) request(ctx context.Context, s *sess, rq *roost.Request) Failure {
+func (r *play) request(ctx context.Context, s *sess, rq *scenariofile.Request) Failure {
 	items := []*string{nil}
 	if rq.Each != nil {
 		list, f := r.items(rq.Each)
@@ -220,7 +220,7 @@ func (r *play) request(ctx context.Context, s *sess, rq *roost.Request) Failure 
 			// A request with no expect must be answered ok: an answer that is not is not passed over unseen.
 			want := rq.Expect
 			if want == nil {
-				want = &roost.Expect{Outcome: "ok"}
+				want = &scenariofile.Expect{Outcome: "ok"}
 			}
 			if why, idx := r.judge(ctx, want, a, own); why != "" {
 				f = failed(why, idx)
@@ -237,7 +237,7 @@ func (r *play) request(ctx context.Context, s *sess, rq *roost.Request) Failure 
 }
 
 // items are the strings of an each: the saved list's elements, or what the pointer picks out of each.
-func (r *play) items(e *roost.Each) ([]string, Failure) {
+func (r *play) items(e *scenariofile.Each) ([]string, Failure) {
 	sv, ok := r.saved[e.In]
 	if !ok || sv.raw == nil {
 		return nil, bad("substitution")
@@ -268,7 +268,7 @@ func (r *play) items(e *roost.Each) ([]string, Failure) {
 
 // exchange sends a request and returns its answer and the path it went to. Each request, each element of an each and
 // each poll counts against the run's bound.
-func (r *play) exchange(ctx context.Context, s *sess, rq *roost.Request) (reply, string, Failure) {
+func (r *play) exchange(ctx context.Context, s *sess, rq *scenariofile.Request) (reply, string, Failure) {
 	if r.requests++; r.requests > maxRunRequests {
 		return reply{}, "", bad("bound exceeded")
 	}
@@ -311,7 +311,7 @@ func (r *play) exchange(ctx context.Context, s *sess, rq *roost.Request) (reply,
 }
 
 // save keeps what a request or a run of the client saved of its answer, within the bounds on what a run holds.
-func (r *play) save(list []roost.Save, a reply) Failure {
+func (r *play) save(list []scenariofile.Save, a reply) Failure {
 	for _, sv := range list {
 		var s saved
 		size := 0
@@ -349,7 +349,7 @@ func (r *play) keep(name string, s saved, size int) Failure {
 }
 
 // tool runs the client its step names once.
-func (r *play) tool(ctx context.Context, t *roost.Client) Failure {
+func (r *play) tool(ctx context.Context, t *scenariofile.Client) Failure {
 	client := r.t.Clients[t.Name]
 	if t.Tool != "" {
 		client = r.t.Tools[t.Tool]
@@ -416,7 +416,7 @@ func (r *play) arg(a string) (string, bool) {
 	if !ok || s == "" || len(s) > maxText || strings.Contains(s, "://") {
 		return "", false
 	}
-	return s, s == a || !strings.HasPrefix(s, "-") && (roost.PathOK(s) || word.MatchString(s))
+	return s, s == a || !strings.HasPrefix(s, "-") && (scenariofile.PathOK(s) || word.MatchString(s))
 }
 
 // tokenArg substitutes into a session token, which is any text but a dash-led one or a URL.

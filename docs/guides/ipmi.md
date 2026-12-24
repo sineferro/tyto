@@ -6,7 +6,7 @@ real surface can: it may hang, crash, show what was true a while ago, or say tha
 
 If you test a tool that talks IPMI, read on as far as [Break it](#break-it). If you write the files of a platform, read
 [State it for a platform](#state-it-for-a-platform) too. [How each part behaves](#how-each-part-behaves) is to look
-things up in, and [roost.md](../reference/roost.md#ipmi) has every key.
+things up in, and [roost.md][roost: roost.md#ipmi] has every key.
 
 - [Start a node that serves it](#start-a-node-that-serves-it)
 - [What it does by default](#what-it-does-by-default)
@@ -122,30 +122,30 @@ the reference.
 
 | | By default | To have it otherwise |
 |---|---|---|
-| On or off | on for good | set: [`enabledAt`](../reference/roost.md#ipmi-1), a Redfish property that switches it |
-| Users | the accounts of Redfish | family: [`users`](../reference/roost.md#a-user-table-of-its-own), a table of their own |
-| Levels | `Administrator`, `Operator` and `ReadOnly` have those of an administrator, an operator and a user; any other role has no access | family: [`roles`](../reference/roost.md#ipmi) |
-| Channel | number 1, up to an administrator | set: [`channel`](../reference/roost.md#ipmi-1) |
-| Sessions | 15 at once; a minute idle | family: [`sessions`](../reference/roost.md#ipmi) |
-| Lockout | a login over IPMI does not count for it; an account that is locked cannot log in | family: [`lockout`](../reference/roost.md#ipmi), and `badPasswords` to have the LAN configuration tell of it |
-| A user there is not | told apart from a wrong password | family: [`hideUsers`](../reference/roost.md#ipmi) |
-| Cipher suites | 3 and 17, for every level | family: [`cipherSuites`](../reference/roost.md#ipmi) |
-| Levels of the suites | told, and a client may set them, but no login is held to them | family: [`suiteLimits`](../reference/roost.md#ipmi) |
-| Device ID | zeros, and the version of the controller's firmware | family: [`device`, `version`](../reference/roost.md#ipmi); set: [`firmware`](../reference/roost.md#ipmi-1) |
-| Warm Reset | not served | family: [`warmReset`](../reference/roost.md#ipmi) |
-| Chassis controls | each does the act of its name | set: [`control`](../reference/roost.md#ipmi-1) |
-| Identify | Get Chassis Status alone shows it | set: [`identify`](../reference/roost.md#ipmi-1), a Redfish property |
-| Power restore policy | unknown | set: [`restorePolicyAt`](../reference/roost.md#ipmi-1), a Redfish property |
-| Boot flags | the boot override of Redfish, where the set has the [`boot-override`](../reference/capabilities.md#boot-override) capability, and none elsewhere; they stay until a boot takes them | set: [`boot`](../reference/roost.md#ipmi-1); family: [`bootFlagsExpire`, `unservedBootOptions`](../reference/roost.md#ipmi) |
-| LAN settings | what Redfish shows of the manager's first interface; none can be set | set: [`lan`](../reference/roost.md#ipmi-1) |
-| Sensors | none: an empty repository | set: [`sdr`](../reference/roost.md#sensor-data-records); family: [`invalidSensor`](../reference/roost.md#ipmi) |
-| FRU devices | none | set: [`fru`](../reference/roost.md#fru-inventory-devices); family: [`fruRead`](../reference/roost.md#ipmi) |
-| Event log | none: its commands are not served | set: [`sel`](../reference/roost.md#the-system-event-log); family: [`selAddsDropped`, `selReadsWhole`](../reference/roost.md#ipmi) |
-| Clock and NTP | with an event log, Set SEL Time sets the clock; NTP is off | set: [`clockAt`, `ntpAt`](../reference/roost.md#the-system-event-log) of `sel` |
-| Serial over LAN | none: its commands are not served | set: [`sol`](../reference/roost.md#serial-over-lan); family: [`solNotices`](../reference/roost.md#ipmi) |
-| Vendor commands | none | family: [`oem`](../reference/roost.md#oem-commands) |
-| Refusals | the codes of the IPMI specification | family: [`statuses`, `codes`, `commandLevels`](../reference/roost.md#ipmi) |
-| A life of its own | always up with its controller | set: [`surface-life`](../reference/capabilities.md#surface-life) with `ipmi` |
+| On or off | on for good | set: [`enabledAt`][roost: roost.md#ipmi-1], a Redfish property that switches it |
+| Users | the accounts of Redfish | family: [`users`][roost: roost.md#a-user-table-of-its-own], a table of their own |
+| Levels | `Administrator`, `Operator` and `ReadOnly` have those of an administrator, an operator and a user; any other role has no access | family: [`roles`][roost: roost.md#ipmi] |
+| Channel | number 1, up to an administrator | set: [`channel`][roost: roost.md#ipmi-1] |
+| Sessions | 15 at once; a minute idle | family: [`sessions`][roost: roost.md#ipmi] |
+| Lockout | a login over IPMI does not count for it; an account that is locked cannot log in | family: [`lockout`][roost: roost.md#ipmi], and `badPasswords` to have the LAN configuration tell of it |
+| A user there is not | told apart from a wrong password | family: [`hideUsers`][roost: roost.md#ipmi] |
+| Cipher suites | 3 and 17, for every level | family: [`cipherSuites`][roost: roost.md#ipmi] |
+| Levels of the suites | told, and a client may set them, but no login is held to them | family: [`suiteLimits`][roost: roost.md#ipmi] |
+| Device ID | zeros, and the version of the controller's firmware | family: [`device`, `version`][roost: roost.md#ipmi]; set: [`firmware`][roost: roost.md#ipmi-1] |
+| Warm Reset | not served | family: [`warmReset`][roost: roost.md#ipmi] |
+| Chassis controls | each does the act of its name | set: [`control`][roost: roost.md#ipmi-1] |
+| Identify | Get Chassis Status alone shows it | set: [`identify`][roost: roost.md#ipmi-1], a Redfish property |
+| Power restore policy | unknown | set: [`restorePolicyAt`][roost: roost.md#ipmi-1], a Redfish property |
+| Boot flags | the boot override of Redfish, where the set has the [`boot-override`][roost: capabilities.md#boot-override] capability, and none elsewhere; they stay until a boot takes them | set: [`boot`][roost: roost.md#ipmi-1]; family: [`bootFlagsExpire`, `unservedBootOptions`][roost: roost.md#ipmi] |
+| LAN settings | what Redfish shows of the manager's first interface; none can be set | set: [`lan`][roost: roost.md#ipmi-1] |
+| Sensors | none: an empty repository | set: [`sdr`][roost: roost.md#sensor-data-records]; family: [`invalidSensor`][roost: roost.md#ipmi] |
+| FRU devices | none | set: [`fru`][roost: roost.md#fru-inventory-devices]; family: [`fruRead`][roost: roost.md#ipmi] |
+| Event log | none: its commands are not served | set: [`sel`][roost: roost.md#the-system-event-log]; family: [`selAddsDropped`, `selReadsWhole`][roost: roost.md#ipmi] |
+| Clock and NTP | with an event log, Set SEL Time sets the clock; NTP is off | set: [`clockAt`, `ntpAt`][roost: roost.md#the-system-event-log] of `sel` |
+| Serial over LAN | none: its commands are not served | set: [`sol`][roost: roost.md#serial-over-lan]; family: [`solNotices`][roost: roost.md#ipmi] |
+| Vendor commands | none | family: [`oem`][roost: roost.md#oem-commands] |
+| Refusals | the codes of the IPMI specification | family: [`statuses`, `codes`, `commandLevels`][roost: roost.md#ipmi] |
+| A life of its own | always up with its controller | set: [`surface-life`][roost: capabilities.md#surface-life] with `ipmi` |
 
 ## What it answers
 
@@ -268,7 +268,7 @@ surfaces, change the machine: hold a signal, replace a part, remove one.
 
 ### A command that says done and does nothing
 
-A controller whose set has [`desync`](../reference/capabilities.md#desync) may lose or put off what it answered as done,
+A controller whose set has [`desync`][roost: capabilities.md#desync] may lose or put off what it answered as done,
 over IPMI as over Redfish. The `desync` platform may lose a power-on. With the host off, arm that:
 
 ```
@@ -348,7 +348,7 @@ rest.
 A [scenario](scenarios.md) has an `ipmi` step, which sends one command and judges its completion code and bytes, or
 holds a login to be refused. Such a scenario has `ipmi` in its `needs`. The test roost's `ipmi-account`, `ipmi-boot`,
 `ipmi-event-log`, `ipmi-power` and `ipmi-sensor` hold the two surfaces to each other. [scenarios.md](scenarios.md#steps)
-says how to write one, and [roost.md](../reference/roost.md#scenarios-scenariosyaml) has the keys.
+says how to write one, and [roost.md][roost: roost.md#scenarios-scenariosyaml] has the keys.
 
 ## State it for a platform
 
@@ -499,7 +499,7 @@ Lockdown leaves every control open, as it does a Redfish reset of the system.
 
 **Cold Reset** is answered first. The controller then restarts, as for the `GracefulRestart` of its Redfish manager. The
 host's power and its signals go on. Every IPMI session ends, and every Redfish session too but on a set with
-[`reset-keeps-sessions`](../reference/capabilities.md#reset-keeps-sessions). It brings back a Redfish service that is
+[`reset-keeps-sessions`][roost: capabilities.md#reset-keeps-sessions]. It brings back a Redfish service that is
 stuck, by an act or by a load scoped to the surface. Where a load has left all of the controller stuck it has no answer,
 like any other reset that a client can ask for. Lockdown refuses it, as it refuses the Redfish reset of the manager, and
 so does an update that locks the manager's reset.
@@ -568,8 +568,8 @@ boot takes, its mode too, and it shows what was captured.
 - A CMOS clear and a verbosity read back as they were set, until the boot that takes the flags, their expiry, another
   Set or a PATCH of the override. The CMOS clear goes where the flags go, over a restart, a loss of AC, a crash, a move,
   and a snapshot and its restore; the verbosity outlasts none of them. Where a [desync
-  rule](../reference/capabilities.md#desync) loses a Set or puts it off, both stay those of the flags that stand, unless
-  the rule reports what was asked; they come with a Set that lands late.
+  rule][roost: capabilities.md#desync] loses a Set or puts it off, both stay those of the flags that stand, unless the
+  rule reports what was asked; they come with a Set that lands late.
 - These are taken and read as zero: a locked keyboard, reset, power or sleep button, a blank screen, console
   redirection, progress traps, a password bypass, the shared mode and the mux setting of the serial port, a device
   instance.
@@ -595,7 +595,7 @@ With `bootFlagsExpire: {value: true, from: manual}` in the family, the controlle
 begins within 60 seconds of node time after a Set of valid flags, and Redfish shows `Disabled`. To see what a tool does
 there that is late with its reset, set the flags, advance the clock by a minute, and have the tool reset the machine.
 
-The expiry is no write of the override that a [desync rule](../reference/capabilities.md#desync) counts or loses. Bit 3
+The expiry is no write of the override that a [desync rule][roost: capabilities.md#desync] counts or loses. Bit 3
 of parameter 3 keeps the flags: while it is set no countdown clears them, and a Set without it begins the countdown of
 flags that IPMI set. This becomes of the countdown and of those flags:
 
@@ -635,7 +635,7 @@ by it. `BootOrder` stays one for both. A countdown is of the flags that IPMI has
 
 The address, the mask, the gateway, the MAC, the VLAN and the source of the address are by default what Redfish shows of
 the first address of the manager's first `EthernetInterface`, and none is settable. The set may have another place or a
-constant for each parameter that it has a [key](../reference/roost.md#ipmi-1) for, and the status lists the place of
+constant for each parameter that it has a [key][roost: roost.md#ipmi-1] for, and the status lists the place of
 each that has one, and names those that are constant. Only what Redfish shows changes: the node still listens where it
 did, and its sessions go on.
 
@@ -702,7 +702,7 @@ suite at level 0 has no login, and one whose family gives it no limit is held to
 | Get Sensor Reading | the raw value, and the thresholds it is past or the states asserted |
 | Get Sensor Thresholds, Get Sensor Hysteresis, Get Sensor Reading Factors | what the sensor's record says of them |
 
-The records are those of the set's [`sdr`](../reference/roost.md#sensor-data-records). Nothing over IPMI changes a
+The records are those of the set's [`sdr`][roost: roost.md#sensor-data-records]. Nothing over IPMI changes a
 record or a sensor.
 
 A sensor reads what a Redfish sensor of the same source reads at that instant, so every act on the machine shows in
@@ -733,7 +733,7 @@ afresh; a snapshot holds which of them were reached, and a restore puts that bac
 | Get FRU Inventory Area Info | the size of a device, which is read by bytes |
 | Read FRU Data | a part of a device, after the number of its bytes. A read that asks for more than the family gives at once, or than is left, is cut to that; one that starts at the end or past it is refused with C9h |
 
-The devices are those of the set's [`fru`](../reference/roost.md#fru-inventory-devices). One that there is not, and one
+The devices are those of the set's [`fru`][roost: roost.md#fru-inventory-devices]. One that there is not, and one
 whose part is absent, answer with the family's code for `noDevice`, CBh by default. Nothing is written to them over
 IPMI: what a device tells changes as the machine does.
 
@@ -886,7 +886,7 @@ one.
 | its session times out, its account goes, the controller resets or is restored, the IPMI service restarts or crashes, IPMI over LAN is turned off | ends without a word |
 | the IPMI service is stuck | is sent nothing, and takes nothing typed |
 
-**Notices.** A family with [`solNotices`](../reference/roost.md#ipmi) tells the console more. A packet with the NACK and
+**Notices.** A family with [`solNotices`][roost: roost.md#ipmi] tells the console more. A packet with the NACK and
 the "character transfer unavailable" bits says that the host stopped running, and one with the NACK bit alone that it
 runs again. What is typed between is refused with both bits. A command of another session's that ends it sends one with
 the NACK and the "SOL deactivating" bits. Nothing is sent where its own command ends it, since a client may take the
@@ -903,7 +903,7 @@ refused. A user's access belongs to the account, and goes with it through both.
 ### A vendor's commands
 
 tyto has no OEM or group-extension command of its own. A family states those of its controllers in its
-[`oem`](../reference/roost.md#oem-commands), and the status lists each in the row `IPMI OEM commands`: its function and
+[`oem`][roost: roost.md#oem-commands], and the status lists each in the row `IPMI OEM commands`: its function and
 number, whose it is, the level it needs, and what it shows, sets or does, with `constant` for one that answers the same
 always. An answer under function 2Ch or 2Eh begins with the group that the request names, also where a fault sets its
 code, and a request too short to name one has the code for `length`, C7h by default.
@@ -925,4 +925,18 @@ fault.
 - [serve.md](serve.md) says how to start and stop a node and how to read its status.
 - [operator.md](operator.md) has the acts on the machine, snapshots, and what else an operator does to a node.
 - [test-a-tool.md](test-a-tool.md) puts them to use in a test.
-- [roost.md](../reference/roost.md#ipmi) has the keys of a family, [and those of a set](../reference/roost.md#ipmi-1).
+- [roost.md][roost: roost.md#ipmi] has the keys of a family, [and those of a set][roost: roost.md#ipmi-1].
+
+[roost: capabilities.md#boot-override]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#boot-override
+[roost: capabilities.md#desync]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#desync
+[roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
+[roost: capabilities.md#surface-life]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#surface-life
+[roost: roost.md#a-user-table-of-its-own]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#a-user-table-of-its-own
+[roost: roost.md#fru-inventory-devices]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#fru-inventory-devices
+[roost: roost.md#ipmi]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#ipmi
+[roost: roost.md#ipmi-1]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#ipmi-1
+[roost: roost.md#oem-commands]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#oem-commands
+[roost: roost.md#scenarios-scenariosyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#scenarios-scenariosyaml
+[roost: roost.md#sensor-data-records]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#sensor-data-records
+[roost: roost.md#serial-over-lan]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#serial-over-lan
+[roost: roost.md#the-system-event-log]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#the-system-event-log

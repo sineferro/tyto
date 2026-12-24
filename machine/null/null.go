@@ -5,7 +5,7 @@ package null
 import (
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/machine"
 )
 

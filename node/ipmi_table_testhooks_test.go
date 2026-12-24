@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	proto "github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // slow is a machine's hook that holds up each command until free is closed.

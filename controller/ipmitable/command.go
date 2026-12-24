@@ -2,7 +2,7 @@
 
 package ipmitable
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // NetFnChassis and NetFnTransport are the network functions of the chassis commands and of those of a channel's medium.
 const (

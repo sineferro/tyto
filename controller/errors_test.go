@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 type answers = profile.Writes

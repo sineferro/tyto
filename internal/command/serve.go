@@ -5,9 +5,9 @@ package command
 import (
 	"context"
 
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/serve"
 )
 

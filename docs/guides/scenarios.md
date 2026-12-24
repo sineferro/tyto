@@ -3,15 +3,15 @@
 A scenario is a client flow written as data: steps, the answers each must give, and values kept for later steps. One
 engine runs it on every machine of a roost that has what it needs, so the same file checks a small fake machine and a
 characterized real one. This guide writes one, from a request to an operator act, and says what `tyto roost check`
-refuses. [run-scenarios.md](run-scenarios.md) runs it.
-[roost.md](../reference/roost.md#scenarios-scenariosyaml) lists every key; [operator.md](operator.md) lists the acts.
+refuses. [run-scenarios.md](run-scenarios.md) runs it. [roost.md][roost: roost.md#scenarios-scenariosyaml] lists every
+key; [operator.md](operator.md) lists the acts.
 
 A scenario sits in the roost as `scenarios/<name>.yaml`. The examples are the test roost's, `testing/roost/scenarios/`,
 which are synthetic, and one more written here to show the pieces together.
 
 ## A first scenario
 
-Start in the roost of [first-roost.md](first-roost.md), or any roost with a machine. This scenario reads the system twice
+Start in the roost of [first-roost.md][roost: first-roost.md], or any roost with a machine. This scenario reads the system twice
 and holds the second answer's `ETag` to the first's. It `needs` nothing, so it runs on every machine that has a `system`
 role. Write `scenarios/etag-stable.yaml`:
 
@@ -69,7 +69,7 @@ steps:
 
 - `needs` names what a machine must offer: the capabilities its platform tree switches on, and features such as `relay`.
   A scenario runs on a machine that offers all of them. `reset` is the capability that lets a system be reset; see
-  [capabilities.md](../reference/capabilities.md).
+  [capabilities.md][roost: capabilities.md].
 - `roles` names the resources the scenario reaches, by the role the machine's family gives them. `{system}` is the
   family's `system` role, so the file is not tied to a path. `{root}` is the service root.
 - `with` gives parameters. `{computer}` takes the value `host`, which a machine's entry in `machines` may override with
@@ -141,15 +141,15 @@ A roost brings its own tools the same way, with `tool:` where a built-in has `na
 The tool is a file `tools/<name>.yaml`: how it is built from the sources under `tools/<name>/` (or found, as a prebuilt
 program pinned by its hash), the arguments of one run, and whether it prints `json` or `text`. The test roost's `probe`
 is a small Go program, built with `go build` into the user's cache the first time a scenario runs it, and built again
-only when its file or its sources change. `roost check` reads tool files and never builds. The run gives the tool the
+only when its file or its sources change. `tyto roost check` reads tool files and never builds. The run gives the tool the
 node's address through `{url}` or `{addr}`. It gives the login only as a file of mode 0600, `{"user": ..., "password":
 ...}`, named by `{login-file}` (or the token's bytes, by `{token-file}`), which is removed after the run: a login never
 reaches the tool's arguments or environment. A tool that cannot be built fails its scenarios, and does not leave them
-pending, since a failed build and an offline one look alike. A scenario that names a tool the roost lacks fails too.
-For a `json` tool `at` and `captured` judge standard output; for a `text` tool `captured` judges it only with `bytes`;
-for either kind `exit`, `contains` and `excludes` do, and so does `golden: <name>`, which holds standard output to the
-file `goldens/<name>` of the roost, apart from the white space around either.
-`docs/reference/roost.md` lists the keys.
+pending, since a failed build and an offline one look alike. A scenario that names a tool the roost lacks fails too. For
+a `json` tool `at` and `captured` judge standard output; for a `text` tool `captured` judges it only with `bytes`; for
+either kind `exit`, `contains` and `excludes` do, and so does `golden: <name>`, which holds standard output to the file
+`goldens/<name>` of the roost, apart from the white space around either. roost's `docs/reference/roost.md` lists the
+keys.
 
 **`bundle`** moves the machine to another bundle of its platform tree, as a firmware update does:
 `- bundle: {bundle: b2}`. `start` and `bundle` name bundles that the machine must have. The machine's switches for its
@@ -186,7 +186,7 @@ the test roost's `counted` does at an operator's, and refuses the login there: g
 
 A login that must be refused is a step that only logs in. It passes where the user, the password, the level or the suite is
 not taken, and a node without room for a session, or one that does not answer, fails it. A wrong password counts toward the
-account's lockout only where the family's [`lockout`](../reference/roost.md#ipmi) says so, as one over Redfish always does:
+account's lockout only where the family's [`lockout`][roost: roost.md#ipmi] says so, as one over Redfish always does:
 
 ```yaml
 - {name: a wrong password, ipmi: {login: {user: "{user}", password: "{next}"}, level: user, expect: {login: refused}}}
@@ -268,7 +268,7 @@ steps:
 Both are plain substitution when the file is read: a `request` step becomes the `session` it abbreviates, keeping its
 `name`, and a name becomes the check as written, so a run, its results and its failures are those of the long form.
 A check's placeholders resolve where it is used, so a `{$name}` or a `same` in a check needs what an earlier step saved
-at each place that uses it. An operator's `expect` takes no name. `roost check` refuses a name no check has, a check
+at each place that uses it. An operator's `expect` takes no name. `tyto roost check` refuses a name no check has, a check
 that nothing uses, a check that is a name, a `request` beside another kind in one step, and more than 64 checks or 16 KiB
 of them.
 
@@ -329,18 +329,22 @@ step that fails when the crash or the trigger does not happen.
 `require` is a list of read-only checks run before the steps. A machine that fails one is left out as not applicable,
 rather than failed. `relevel.yaml` runs only where the machine's image reports its first level.
 
-## What `roost check` refuses
+## What `tyto roost check` refuses
 
 `tyto roost check` reads each scenario against the roost, and holds each operator step and each entry of a schedule to
-the operator API as a node serves it, with no node running. A refusal names the file and exits 4:
+the operator API as a node serves it, with no node running. A refusal names the file, the place in it where a rule of the
+format is broken, and one cause, and exits 4:
 
 ```
 $ tyto roost check site
-tyto roost check: scenarios/t.yaml is not a valid scenario: a need this build does not know
-tyto roost check: scenarios/t.yaml is not a valid scenario: a placeholder outside the closed set
-tyto roost check: scenarios/t.yaml is not a valid scenario: a step of no kind, or of more than one
-tyto roost check: scenarios/t.yaml is not a valid scenario: no steps, or more steps than allowed
-tyto roost check: scenarios/t.yaml is not a valid scenario: a step name that is not a name
+tyto roost check: scenarios/t.yaml is not a valid scenario: /needs/0: a need this build does not know
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/request/path: a placeholder that is no
+  parameter and no role of the scenario
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/request/path: a placeholder of a name saved
+  by no earlier step
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0: a step of more than one kind
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps: no steps
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/name: a step name that is not a name
 tyto roost check: scenarios/t.yaml names a role no family has
 tyto roost check: scenarios/t.yaml names a machine the roost does not have
 tyto roost check: scenarios/t.yaml names a bundle a machine that would run it lacks
@@ -350,11 +354,11 @@ tyto roost check: scenarios/t.yaml schedule 0 is refused: names an act the opera
   refuses, or a status it does not answer
 ```
 
-Each of these came from one mistake in a copy of the test roost: a `needs` of `bogus`, a `{bogus}` or an unsaved
+Each of these came from one mistake in a copy of the test roost: a `needs` of `bogus`, a `{bogus}`, an unsaved
 `{$name}`, a step of two kinds, `steps: []`, a sentence as a `name`, a role no family names, a machine under `machines`
 that is not there, a `start` bundle `zz`, and an act `machine-bang`, an extra body member, a missing one or a
 `clock-advance` of `25h`. The last line is an entry of a `schedule` that names a `no-such-act`. A step's or entry's index
-counts from 0.
+counts from 0, and a place leaves out what the file names itself, such as a parameter: `/with` is one of them.
 
 A machine with no platform tree has no `level` act, so a scenario that such a machine would run may not make one, as a
 step, as an entry of its `schedule` or as the act a `schedule-add` step holds:
@@ -367,14 +371,15 @@ An operator step's `expect` must name a status the act documents. `expect: {stat
 `{status: 409}` is not. A body is judged by its values when every value is known, and by its member names alone when one
 is a saved value.
 
-A mistake in an `ipmi` step is refused with the step's index, but for a key it does not have and a value of the wrong type,
-such as a text where a number goes, which name the file alone as they do in any step:
+A mistake in an `ipmi` step is refused in the same way. A key that a step does not have and a value of the wrong type, such
+as a text where a number goes, name the file alone, as they do in any step:
 
 ```
-tyto roost check: scenarios/t.yaml is not a valid scenario: step 0: an ipmi command in a scenario that does not need ipmi
-tyto roost check: scenarios/t.yaml is not a valid scenario: step 0: a netFn that no request has: it is even, and 0x00 to
-  0x3e
-tyto roost check: scenarios/t.yaml is not a valid scenario: step 0: a test of bytes past the end of the answer
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/ipmi: an ipmi command in a scenario that
+  does not need ipmi
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/ipmi/netFn: a netFn that no request has: it
+  is even, and 0x00 to 0x3e
+tyto roost check: scenarios/t.yaml is not a valid scenario: /steps/0/ipmi/expect/at: a test of bytes past the end of the answer
 ```
 
 `check` does not run anything, so it does not say whether a scenario would pass. It also does not refuse a scenario that
@@ -389,7 +394,12 @@ flow written against the test roost is the first check of the real one.
 
 ## Where next
 
-- [roost.md](../reference/roost.md#scenarios-scenariosyaml) lists every key of a scenario and of each step.
+- [roost.md][roost: roost.md#scenarios-scenariosyaml] lists every key of a scenario and of each step.
 - [operator.md](operator.md) lists the acts a step may take.
 - [run-scenarios.md](run-scenarios.md) runs them, on a roost's machines and against a gates file.
-- [first-roost.md](first-roost.md) writes a first scenario for a roost built from nothing.
+- [first-roost.md][roost: first-roost.md] writes a first scenario for a roost built from nothing.
+
+[roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md
+[roost: roost.md#ipmi]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#ipmi
+[roost: roost.md#scenarios-scenariosyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#scenarios-scenariosyaml

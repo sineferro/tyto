@@ -6,7 +6,7 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 func TestNumber(t *testing.T) {

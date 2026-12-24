@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // Errors Initial returns, each in fixed words.

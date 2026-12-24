@@ -16,9 +16,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 )
 
 var update = flag.Bool("update", false, "rewrite the generated references in docs/reference")
@@ -73,7 +73,10 @@ func cell(s string) string {
 
 const cliIntro = `Every command's ` + "`--help`" + `, as the binary prints it. Flags are command-line spellings; the
 settings each command also reads from its ` + "`--config`" + ` file and the environment are in [config.md](config.md),
-and its exit codes in [exit-codes.md](exit-codes.md).`
+and its exit codes in [exit-codes.md](exit-codes.md).
+
+The commands ` + "`capture`, `record` and `roost init`" + ` are those of [roost](https://github.com/sineferro/roost), where their
+code and their guides are.`
 
 // helpOf is cmd's help, as --help prints it.
 func helpOf(cmd *cobra.Command) (string, error) {

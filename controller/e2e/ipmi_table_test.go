@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/internal/jsonwalk"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The IPMI user ids of a rig's accounts, and the first that is free.

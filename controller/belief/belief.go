@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/arm"
 	"github.com/sineferro/tyto/internal/draw"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The refusals of the wrapper, in fixed words.

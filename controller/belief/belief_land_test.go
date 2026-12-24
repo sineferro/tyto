@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // deferredOrder is a world whose controller has deferred the boot order b, a until a DC cycle.

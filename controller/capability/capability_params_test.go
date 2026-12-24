@@ -7,10 +7,10 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // refused fails unless New refuses caps over src in the package's one error, without a panic.

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const staleLife = "  surface-life: {redfish: {restart: 45s}}\n"

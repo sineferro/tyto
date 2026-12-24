@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/version"
+	"github.com/sineferro/roost/program/version"
 )
 
 func TestSummary(t *testing.T) {

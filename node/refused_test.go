@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // A node with an emulated BMC keeps a simulated controller behind the firmware, so a part of the operator's backend that

@@ -8,8 +8,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/yamlread"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/yamlread"
 )
 
 // nodeAt is the node at a JSON Pointer under n, a document or not, nil where there is none.

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sineferro/roost/format/naming"
 )
 
 // Status of one case in a go test -json run.
@@ -106,10 +108,7 @@ func cleanDir(d string) bool {
 // maxScenarios is the most scenarios one case line names.
 const maxScenarios = 32
 
-var (
-	scenarioName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-	oneID        = regexp.MustCompile(`^[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]+$`)
-)
+var oneID = regexp.MustCompile(`^[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]+$`)
 
 // ParseGates maps each suite to its cases, in file order, and its package directories as written. A line is the
 // suite's name and its directories, a colon, and its entries: NAME ./dir [./dir...]: ENTRY, ENTRY...; or a case
@@ -191,7 +190,7 @@ func caseLine(fields []string, list string) ([]string, error) {
 		return nil, fmt.Errorf("a case line names 1 to %d scenarios", maxScenarios)
 	}
 	for i, s := range scenarios {
-		if !scenarioName.MatchString(s) || slices.Contains(scenarios[:i], s) {
+		if !naming.Valid(s) || slices.Contains(scenarios[:i], s) {
 			return nil, fmt.Errorf("%q is not a scenario name, or is named twice", s)
 		}
 	}

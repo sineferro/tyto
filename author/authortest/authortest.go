@@ -15,10 +15,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/build"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/testing/build"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // Roost is a new roost whose families are the test roost's, holding the sanitized capture name of machine, with its
@@ -34,7 +34,7 @@ func Roost(tb testing.TB, machine, name string) string {
 func Empty(tb testing.TB) string {
 	tb.Helper()
 	dir := filepath.Join(tb.TempDir(), "roost")
-	if err := roost.Init(dir); err != nil {
+	if err := roostdir.Init(dir); err != nil {
 		tb.Fatal(err)
 	}
 	own := filepath.Join(machines.Own(tb), "families")
@@ -121,7 +121,7 @@ func Broken(tb testing.TB, dir, from, machine, name string, paths ...string) {
 	if from != "" {
 		m = of(tb, from, machine)
 	}
-	if err := os.RemoveAll(filepath.Join(dir, roost.SanitizedDir, name)); err != nil {
+	if err := os.RemoveAll(filepath.Join(dir, roostdir.SanitizedDir, name)); err != nil {
 		tb.Fatal(err)
 	}
 	captureTree(tb, dir, m, name, m.Machine.Family, fixtures.CaptureDirPasses, fmt.Sprintf("broken %q", paths),
@@ -170,7 +170,7 @@ func captureTree(tb testing.TB, dir string, m *machines.M, name, family string, 
 	}); err != nil {
 		tb.Fatal(err)
 	}
-	out := filepath.Join(dir, roost.SanitizedDir)
+	out := filepath.Join(dir, roostdir.SanitizedDir)
 	if err := os.MkdirAll(out, 0o750); err != nil {
 		tb.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func captureTree(tb testing.TB, dir string, m *machines.M, name, family string, 
 // Tag records the named states the sanitized capture name of the roost at dir shows, as a run given them does.
 func Tag(tb testing.TB, dir, name string, states ...string) {
 	tb.Helper()
-	file := filepath.Join(dir, roost.SanitizedDir, name, "capture.json")
+	file := filepath.Join(dir, roostdir.SanitizedDir, name, "capture.json")
 	data, err := os.ReadFile(file)
 	if err != nil {
 		tb.Fatal(err)

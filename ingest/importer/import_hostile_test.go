@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 func limited(l importer.Limits) importer.Options {

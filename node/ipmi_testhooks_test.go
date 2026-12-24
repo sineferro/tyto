@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 )
 
 // A crash keeps what clients set in either table, and IPMI's key of it.

@@ -16,11 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 // worldAt is the roost at dir opened.
 func worldAt(t *testing.T, dir string) *world {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func servedLate(t *testing.T, w *world, name, bundle string, later func() *world
 	if i < 0 {
 		t.Fatalf("no machine %s", name)
 	}
-	l, _, err := w.r.StartOf(&roost.Scenario{Start: &roost.Start{Bundle: bundle}}, name, w.machines[i].platform)
+	l, _, err := w.r.StartOf(&scenariofile.Scenario{Start: &scenariofile.Start{Bundle: bundle}}, name, w.machines[i].platform)
 	if err != nil {
 		t.Fatal(err)
 	}

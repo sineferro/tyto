@@ -10,12 +10,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // notFound proposes the not-found answer over the captures of the family the value stands for: its form, and its head
@@ -271,7 +272,7 @@ func (p *proposer) imageAt(g Gap, img importer.Image, parts []Member, notes []st
 	f.At, f.Judgements = "/images", notes
 	entry := imageParts(img)
 	for _, part := range entry {
-		if !versionTok.MatchString(part.Val.(string)) {
+		if !naming.ValidShort(part.Val.(string)) {
 			f.Judgements = append(f.Judgements, "the image's name is no token: write its entry by hand")
 			return []Fragment{f}
 		}

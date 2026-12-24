@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -35,7 +35,7 @@ func FuzzCheck(f *testing.F) {
 	f.Add(uint8(8), 200, 0, `{"Id":"PLANTED"}`)
 	f.Add(uint8(2), 401, 1, `{"a":1}`)
 	words := []string{"outcome", "status", "exit", "equals", "not", "oneOf", "has", "same", "captured", "contains", "excludes"}
-	var parsed []*roost.Expect
+	var parsed []*scenariofile.Expect
 	for _, e := range expects {
 		step := "  - session:\n      login: admin\n      requests:\n" +
 			"        - {method: GET, path: /redfish/v1/x, save: [{name: s, at: /Id}]}\n" +
@@ -43,7 +43,7 @@ func FuzzCheck(f *testing.F) {
 		if rest, ok := strings.CutPrefix(e, "client "); ok {
 			step = "  - client: {name: redfishtool, auth: basic, args: [x], expect: " + rest + "}\n"
 		}
-		s, err := roost.ReadScenario([]byte("apiVersion: tyto/v1\nkind: Scenario\nsteps:\n" + step))
+		s, err := scenariofile.Read([]byte("apiVersion: tyto/v1\nkind: Scenario\nsteps:\n" + step))
 		if err != nil {
 			f.Fatalf("the seed expect does not load: %v", err)
 		}

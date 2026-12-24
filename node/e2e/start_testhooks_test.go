@@ -8,10 +8,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A refusal forced at a node's start is the refusal the start, the bind and the check all give, with the cause the hook gave.

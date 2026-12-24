@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // Dial opens the connection to the firmware.

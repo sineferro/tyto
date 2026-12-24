@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A write takes its turn behind the one under way: one whose life ends as it waits is not taken, and one that the turn comes

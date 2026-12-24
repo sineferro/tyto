@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The user and channel commands.

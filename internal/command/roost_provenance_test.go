@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
 )
 
 // provenance is the line roost check gives first on a roost that passes: the roost at dir's digest, and the revision
 // label after it where one is given.
 func provenance(t *testing.T, dir, revision string) string {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func provenance(t *testing.T, dir, revision string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return roost.Provenance(d, revision) + "\n"
+	return roostdir.Provenance(d, revision) + "\n"
 }
 
 // digestLine is roost check's first line on a roost that passes, with no revision label.
@@ -49,7 +49,7 @@ func TestRoostProvenance(t *testing.T) {
 	}
 	t.Run("T-ROOST-068", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "r")
-		if err := roost.Init(dir); err != nil {
+		if err := roostdir.Init(dir); err != nil {
 			t.Fatal(err)
 		}
 		// A git that would leave its mark first on the path: tyto runs none.

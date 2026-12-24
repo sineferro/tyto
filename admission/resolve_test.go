@@ -12,21 +12,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/local"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // openRoost is the roost at dir, closed with the test.
-func openRoost(t *testing.T, dir string) *roost.Roost {
+func openRoost(t *testing.T, dir string) *roostdir.Roost {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func openRoost(t *testing.T, dir string) *roost.Roost {
 }
 
 // ownRoost is tyto's own test roost.
-func ownRoost(t *testing.T) *roost.Roost { return openRoost(t, machines.Own(t)) }
+func ownRoost(t *testing.T) *roostdir.Roost { return openRoost(t, machines.Own(t)) }
 
 // startOn is the resolution of req against tyto's own test roost.
 func startOn(t *testing.T, req admission.Request) (*admission.Resolved, error) {
@@ -143,7 +144,7 @@ func TestResolveMachineRead(t *testing.T) {
 	r := ownRoost(t)
 	var read []string
 	req := admission.Request{Platform: "levels", Bundle: "b2", Capture: &admission.Capture{Machine: "levels", On: []string{"l2"}},
-		Machine: func(name string) (*roost.Oracle, error) {
+		Machine: func(name string) (*machinefile.Machine, error) {
 			read = append(read, name)
 			return r.Machine(name)
 		}}
@@ -154,7 +155,7 @@ func TestResolveMachineRead(t *testing.T) {
 		t.Fatalf("a level move read %v, %v; want its machine through the start's reader", read, err)
 	}
 	refused := errors.New("not read")
-	req.Machine = func(string) (*roost.Oracle, error) { return nil, refused }
+	req.Machine = func(string) (*machinefile.Machine, error) { return nil, refused }
 	_, err := admission.Resolve(r, req)
 	wantKind(t, "a machine its reader refuses", err, admission.KindReference, "platforms/levels")
 	req.Machine = nil
@@ -422,7 +423,7 @@ func TestResolveRelaysOfAReplay(t *testing.T) {
 func TestResolveRelayKeys(t *testing.T) {
 	t.Parallel()
 	const keyed = "  relays:\n    satellite:"
-	keyedAs := func(t *testing.T, key string) *roost.Roost {
+	keyedAs := func(t *testing.T, key string) *roostdir.Roost {
 		return openRoost(t, machines.Crafted(t, machines.Replace("families/relayed.yaml", keyed, "  relays:\n    "+key+":")))
 	}
 	for _, c := range []struct {
@@ -492,7 +493,7 @@ func TestResolveJoin(t *testing.T) {
 func TestFor(t *testing.T) {
 	t.Parallel()
 	t.Run("a start of the roost is the request that models its machine on its bundle", func(t *testing.T) {
-		got := admission.For(roost.Launch{Tree: "levels", Bundle: "b2", Machine: "levels", On: []string{"l2"}})
+		got := admission.For(roostdir.Launch{Tree: "levels", Bundle: "b2", Machine: "levels", On: []string{"l2"}})
 		want := admission.Request{Platform: "levels", Bundle: "b2",
 			Capture: &admission.Capture{Machine: "levels", On: []string{"l2"}}}
 		if !reflect.DeepEqual(got, want) {
@@ -506,7 +507,7 @@ func TestFor(t *testing.T) {
 			t.Fatal(err)
 		}
 		starts := ch.Starts()
-		if len(starts) == 0 || !slices.ContainsFunc(starts, func(s roost.Launch) bool { return s.Machine == "relay" }) {
+		if len(starts) == 0 || !slices.ContainsFunc(starts, func(s roostdir.Launch) bool { return s.Machine == "relay" }) {
 			t.Fatalf("starts %v", starts)
 		}
 		for _, s := range starts {

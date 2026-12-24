@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 	"go.yaml.in/yaml/v3"
 )
 

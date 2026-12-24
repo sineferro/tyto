@@ -5,10 +5,10 @@ package e2e_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // stale is the precondition form of the tests: a status no other form of either family gives.

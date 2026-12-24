@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/testing/clocktest"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/clocktest"
 )
 
 func TestWait(t *testing.T) {

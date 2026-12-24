@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // storing is a controller with a value in its store, over f's feed, and its durable state in lockdown.

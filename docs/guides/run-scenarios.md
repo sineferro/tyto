@@ -2,7 +2,7 @@
 
 This guide runs tests with tyto: a roost's own scenarios on its machines, a gates file against a roost, and tyto's own
 tests. The scenarios are written as [scenarios.md](scenarios.md) says. To make the roost they run on, read
-[first-roost.md](first-roost.md).
+[first-roost.md][roost: first-roost.md].
 
 ## What you need
 
@@ -12,7 +12,7 @@ tests. The scenarios are written as [scenarios.md](scenarios.md) says. To make t
   pins each client the first time. A client that cannot be fetched leaves the scenarios that use it pending, and
   `make scenarios` exits 2 on them (see below). A roost whose scenarios hold no client step needs neither.
 
-The examples run on the roost [first-roost.md](first-roost.md) builds, at `/path/to/site`, and on tyto's own artificial
+The examples run on the roost [first-roost.md][roost: first-roost.md] builds, at `/path/to/site`, and on tyto's own artificial
 test roost, `testing/roost`.
 
 ## Check the roost first
@@ -25,12 +25,13 @@ $ echo $?
 0
 ```
 
-`roost check` reads every file and judges it against the rest of the roost, but runs nothing. `make scenarios` does it
+`tyto roost check` reads every file and judges it against the rest of the roost, but runs nothing. `make scenarios` does it
 first and stops if it fails. Its first line is the roost's content digest, which moves with any edit to the roost's own
-files; [roost.md](../reference/roost.md#output-and-exit-codes) says what it covers. `make scenarios` and `make gate`
-name the roost by the same digest at the head of their reports, with `git describe` of the roost beside it as its
-revision where the roost is a git work tree of its own, or the label `ROOST_REVISION=<label>` gives. After the results they name each sanitized capture of the roost
-the run's nodes served, by name and digest, in lines `scenarios: served <name> sha256:<hex>`.
+files; [roost-check.md](../reference/roost-check.md#output-and-exit-codes) says what it covers. `make scenarios` and
+`make gate` name the roost by the same digest at the head of their reports, with `git describe` of the roost beside it
+as its revision where the roost is a git work tree of its own, or the label `ROOST_REVISION=<label>` gives. After the
+results they name each sanitized capture of the roost the run's nodes served, by name and digest, in lines `scenarios:
+served <name> sha256:<hex>`.
 
 ## Run a roost's scenarios
 
@@ -134,6 +135,8 @@ target. Judge each by its exit code.
 
 ## Where next
 
-- [scenarios.md](scenarios.md) says how to write a scenario, and what `roost check` refuses in one.
+- [scenarios.md](scenarios.md) says how to write a scenario, and what `tyto roost check` refuses in one.
 - [test-a-tool.md](test-a-tool.md) serves a node so that a tool of your own can be tested against it.
 - [cli.md](../reference/cli.md) and [exit-codes.md](../reference/exit-codes.md) list the commands and their exit codes.
+
+[roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md

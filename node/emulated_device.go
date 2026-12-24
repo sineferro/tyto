@@ -3,12 +3,12 @@
 package node
 
 import (
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // activationMethods is the bit a PLDM firmware device tells for each reset class that realises an image.

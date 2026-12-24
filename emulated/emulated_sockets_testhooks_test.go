@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The emulator is killed and unlinks none of the sockets it listened at, so Close does.

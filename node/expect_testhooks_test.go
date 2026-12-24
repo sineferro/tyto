@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // relayedEntry is the reports of r's relayed controller relayed, and the id of an entry they hold.

@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The bounds on a saved state beside those on what a wrapper holds: entries a belief or an act's list holds, and bytes

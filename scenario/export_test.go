@@ -6,26 +6,26 @@ import (
 	"context"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
 )
 
 // Judge is the judging of an expect over a Redfish answer or a run of the client, with no node.
-func Judge(e *roost.Expect, status, exit int, body []byte, n Bench) (string, int) {
-	p := &play{s: &roost.Scenario{}, t: Target{Bench: n}, saved: map[string]saved{"s": {raw: []byte(`"1"`)}}}
+func Judge(e *scenariofile.Expect, status, exit int, body []byte, n Bench) (string, int) {
+	p := &play{s: &scenariofile.Scenario{}, t: Target{Bench: n}, saved: map[string]saved{"s": {raw: []byte(`"1"`)}}}
 	return p.judge(context.Background(), e, reply{status: status, exit: exit, body: body}, "/redfish/v1/own")
 }
 
 // JudgeWorked is Judge with the bytes the judging charged to its budget.
-func JudgeWorked(e *roost.Expect, status, exit int, body []byte, n Bench) (string, int, int64) {
-	p := &play{s: &roost.Scenario{}, t: Target{Bench: n}, saved: map[string]saved{"s": {raw: []byte(`"1"`)}}}
+func JudgeWorked(e *scenariofile.Expect, status, exit int, body []byte, n Bench) (string, int, int64) {
+	p := &play{s: &scenariofile.Scenario{}, t: Target{Bench: n}, saved: map[string]saved{"s": {raw: []byte(`"1"`)}}}
 	r := reply{status: status, exit: exit, body: body}
 	why, code := p.judge(context.Background(), e, r, "/redfish/v1/own")
 	return why, code, p.work
 }
 
 // JudgeSpent is Judge with the run's budget for judging already spent.
-func JudgeSpent(e *roost.Expect, body []byte) string {
-	p := &play{s: &roost.Scenario{}, work: maxWork}
+func JudgeSpent(e *scenariofile.Expect, body []byte) string {
+	p := &play{s: &scenariofile.Scenario{}, work: maxWork}
 	why, _ := p.judge(context.Background(), e, reply{status: 200, body: body}, "/redfish/v1/own")
 	return why
 }

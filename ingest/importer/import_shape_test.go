@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/format/marker"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/marker"
 )
 
 // An import reads a capture directory and nothing else: a file is refused by its shape, before any marker beside it

@@ -22,6 +22,9 @@ Follow `docs/guides/add-a-capability.md`. It is the procedure; this skill is the
 
 ## Checklist
 
+Steps 1, 2, 5 and 6 are in the roost repository (`github.com/sineferro/roost`); the others are in tyto, on a roost that has
+them.
+
 1. `platform/capabilities.go`: parameter type with a doc comment and a bounding `check() error`; pointer field on
    `Capabilities` tagged with the name.
 2. `platform/capability_test.go` (`TestCapabilityParameters`): loads and refusals. Seed
@@ -34,13 +37,13 @@ Follow `docs/guides/add-a-capability.md`. It is the procedure; this skill is the
 5. Closed word lists: `schemaLayout` in `platform/schema_test.go` and `capabilityWords` in `platform/capref_test.go`.
 6. Regenerate and read the diffs:
    - `go test -tags testhooks ./platform -run '^TestRoostSchema$' -update`
-   - `go test -tags testhooks ./roost -run '^TestRoostSchema$' -update`
+   - `go test -tags testhooks . -run '^TestRoostSchema$' -update`
    - `go test ./platform -run '^TestCapabilityReference$' -update`
    Then run each again without `-update`; they must pass.
 7. Where a `# needs capability:` of `tyto roost gaps --propose` led here, teach the proposer in `author/` (the
    `propose_*.go` of that gap class) to emit the YAML that states it, in place of that line, with a test beside it;
    then `go test -tags testhooks ./author ./author/e2e`. A need whose fragment is in a family file names a form of the
-   family's protocol profile, not a set's capability: it is a key of `platform/profile`, in place of steps 1 to 3.
+   family's protocol profile, not a set's capability: it is a key of roost's `platform/profile`, in place of steps 1 to 3.
 8. Gate cases take the next free number in their suite's `testing/gates/` file; run `go test ./internal/dev/gatecheck`.
 9. Verify by exit code: gofmt, `go vet` in both tag sets, `make lint spdx`, and tagged and untagged tests of
-   `./platform ./controller/capability ./roost ./node ./author` and of every package that imports a changed one.
+   `. ./platform` in roost, of `./controller/capability ./node ./author` in tyto, and of every package that imports a changed one.

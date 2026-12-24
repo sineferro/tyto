@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 

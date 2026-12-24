@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // The tests of the scaffold's bound on signals lower it, so the bound a release holds is pinned here.

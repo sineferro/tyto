@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/node"
 )

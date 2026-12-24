@@ -10,15 +10,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // shape is what the capture shows of the machine, as the files are made of it.
@@ -76,7 +76,7 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 	sh := &shape{name: o.name, tree: req.Platform, family: s.Family(), level: "L1"}
 	if img, ok := s.Image(); ok {
 		sh.image = img
-		if capdir.ValidFamily(img.Version) {
+		if naming.Valid(img.Version) {
 			sh.level = img.Version
 		}
 	}
@@ -103,7 +103,7 @@ func shapeOf(o *opened, req Request) (*shape, error) {
 // whether each is at a path a set can declare as it stands.
 func (sh *shape) declaring(us []importer.Undeclared) bool {
 	for _, u := range us {
-		if !roost.DefectPathOK(u.At) {
+		if !scenariofile.DefectPathOK(u.At) {
 			return false
 		}
 		sh.defects = append(sh.defects, platform.Defect{Path: u.At, Breaks: u.Breaks})
@@ -132,7 +132,7 @@ func relaysOf(o *opened, answers []importer.Resource) ([]relay, error) {
 		if shown == importer.Absent {
 			continue
 		}
-		if !capdir.ValidFamily(id) {
+		if !naming.Valid(id) {
 			return nil, ErrCapture
 		}
 		// A relay that answered is at the level its family's key reads, the one a tree's entry must give it.

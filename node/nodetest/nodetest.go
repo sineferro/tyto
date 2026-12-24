@@ -21,11 +21,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // Crawled is when the synthetic captures were taken: long before the node clock's Epoch, so a captured Date is

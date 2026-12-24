@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A snapshot holds the accounts, so a restore brings back a changed password and leaves no other standing.

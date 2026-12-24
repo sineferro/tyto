@@ -9,8 +9,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const needsHook = "the controller options and fetch dial a test sets are only linked with the test hooks"

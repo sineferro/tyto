@@ -3,7 +3,7 @@
 package controller
 
 import (
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/wire"
 	"strings"
 	"testing"
 )

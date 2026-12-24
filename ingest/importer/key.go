@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // The token shapes a key's model and board are shown in, which the label is held to, and the longest each may be. The

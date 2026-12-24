@@ -12,14 +12,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // familyAt is a fragment of g at the place at of the family file. A capture read as a baseline is proposed a family of
@@ -30,7 +30,7 @@ func (p *proposer) familyAt(g Gap, at string) Fragment {
 	if baseline && !p.created {
 		p.created = true
 		name := strings.TrimSuffix(path.Base(p.family), ".yaml")
-		then := "tyto capture tag --in " + roost.SanitizedDir + "/" + p.o.name + " --family " + name
+		then := "tyto capture tag --in " + roostdir.SanitizedDir + "/" + p.o.name + " --family " + name
 		f := g.fragment(p.family, "")
 		f.Then = then
 		if p.doc(p.family) == nil {
@@ -280,7 +280,8 @@ type reads struct {
 	served  map[string]*served            // what each capture a set lists holds, read once a run
 	held    int                           // the bytes of what served holds
 	full    bool                          // whether the run has read as much of them as it may
-	roost   *roost.Roost                  // the roost the captures served reads are read from, within one budget
+	roost   *roostdir.Roost               // the roost the captures served reads are read from
+	room    int64                         // the bytes that may still be read of them
 }
 
 // r is the run's reads, with each part made where it is not there yet.

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // pinSet are pins over whole bodies: each path's body with the pointers a pin set.

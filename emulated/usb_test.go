@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/platform"
 )
 
 // usbBoard is board with ports of its virtual hub exported.

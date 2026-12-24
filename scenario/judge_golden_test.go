@@ -10,7 +10,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -95,7 +95,7 @@ func TestScenarioGolden(t *testing.T) {
 		scFailed(t, scRun(t, "", goldenStep, tg), 0, -1, 1, "golden g")
 	})
 	t.Run("a golden over the bytes a roost allows fails as a bound, not as a mismatch", func(t *testing.T) {
-		g := &goldens{held: map[string]string{"g": "a"}, err: fmt.Errorf("roost: goldens/g %w", roost.ErrGoldenSize)}
+		g := &goldens{held: map[string]string{"g": "a"}, err: fmt.Errorf("roost: goldens/g %w", roostdir.ErrGoldenSize)}
 		scFailed(t, run(t, g, []byte("a")), 0, -1, 1, "bound exceeded")
 	})
 	t.Run("a golden of 4 MiB is held to output of as much, and a byte of difference fails", func(t *testing.T) {

@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // What a node refuses of a machine's start, the check of the roost refuses, naming the machine and the kind's words, and

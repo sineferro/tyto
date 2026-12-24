@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // fullBacklog is a socket listening with a backlog of one, as the emulator's HTTPS forward does, filled with connections

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/testing/clocktest"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/clocktest"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 func nodeOn(t *testing.T) (*Scaled, *clock.Driven) {

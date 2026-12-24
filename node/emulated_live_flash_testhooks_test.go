@@ -18,11 +18,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // ahead is how far from the wall clock the live node's controller is set, so that a date the firmware shows is one tyto gave.

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // UsersError is how the bundles of a tree that serve IPMI differ in whose its users are.

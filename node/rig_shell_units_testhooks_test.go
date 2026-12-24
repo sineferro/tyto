@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // shellServer is an SSH server of one account whose commands are the words the tests give it. It tells of each command it

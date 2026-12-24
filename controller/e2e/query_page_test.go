@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const (

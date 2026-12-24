@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/testing/stepclock"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const failsafe = 30 * time.Second

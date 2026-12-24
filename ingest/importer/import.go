@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/marker"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/marker"
 )
 
 // refusal is the import's refusal that an error from a reader stands for. It returns a sentinel, placed at most in a

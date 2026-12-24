@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A guest that goes on through a level move, and then turns itself off, is seen to by the node's new machine: a recorded run

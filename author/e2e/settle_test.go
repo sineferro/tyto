@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // settles applies everything gaps --propose prints for each capture named, round after round until a round writes

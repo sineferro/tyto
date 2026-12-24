@@ -18,16 +18,16 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
@@ -97,7 +97,7 @@ var RevisionFlag = config.Flag{Name: "roost-revision", Env: "TYTO_ROOST_REVISION
 // Revision is the revision label the settings eff give, none where they give the empty one.
 func Revision(eff config.Effective) (string, error) {
 	v := eff[RevisionFlag.Name].Val
-	if !roost.ValidRevision(v) {
+	if !roostdir.ValidRevision(v) {
 		return "", exit.Usagef("--roost-revision is at most 128 bytes of printable ASCII, with no space")
 	}
 	return v, nil
@@ -132,9 +132,9 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	}
 	sandboxed := (cfg.Host == nil || !cfg.Host.NoSandbox) && (cfg.Emulate == nil || !cfg.Emulate.NoSandbox) &&
 		(cfg.EmulateHMC == nil || !cfg.EmulateHMC.NoSandbox)
-	var r *roost.Roost
+	var r *roostdir.Roost
 	if dir != "" {
-		if r, err = roost.Open(dir); err != nil {
+		if r, err = roostdir.Open(dir); err != nil {
 			return roostRefused(err)
 		}
 		defer r.Close()
@@ -579,9 +579,9 @@ func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
 	return got, false, nil
 }
 
-// families are tyto's baselines and the families of the roost the setting names, if any.
+// families are the built-in baselines and the families of the roost the setting names, if any.
 func families(v config.Value) (profile.Table, error) {
-	t, err := roost.FamilyTable(v.Val)
+	t, err := roostdir.FamilyTable(v.Val)
 	if err != nil {
 		return profile.Table{}, roostRefused(err)
 	}
@@ -590,7 +590,7 @@ func families(v config.Value) (profile.Table, error) {
 
 // roostRefused is the exit a roost that does not open or load takes.
 func roostRefused(err error) error {
-	if errors.Is(err, roost.ErrNoDir) {
+	if errors.Is(err, roostdir.ErrNoDir) {
 		return exit.Usagef("--roost names no directory")
 	}
 	return refusal(exit.Policy, "--roost is refused: "+strings.TrimPrefix(err.Error(), "roost: "))

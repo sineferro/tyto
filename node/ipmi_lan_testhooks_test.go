@@ -7,7 +7,7 @@ package node
 import (
 	"testing"
 
-	proto "github.com/sineferro/tyto/internal/ipmi"
+	proto "github.com/sineferro/roost/ipmi"
 )
 
 // A crash keeps what was set, and nothing in progress. What the clients left at a place is no fault of the set, so that the

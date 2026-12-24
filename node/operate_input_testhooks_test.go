@@ -7,7 +7,7 @@ package node
 import (
 	"testing"
 
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // What the operator says an input reads is what the machine reads, whenever it was said, on whatever level the node is.

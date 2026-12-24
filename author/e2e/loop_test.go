@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // root is the checkout the guide's commands run from.

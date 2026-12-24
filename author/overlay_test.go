@@ -8,13 +8,13 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/roost"
 )
 
 // A file laid over a tree takes no more bytes than a proposal counts it at, so that one within the bound loads.
 func TestLaidOverAsCounted(t *testing.T) {
-	r, err := roost.Open(authortest.Empty(t))
+	r, err := roostdir.Open(authortest.Empty(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A trigger on open connections waits for more than the family's listener holds open, or it could never fire.

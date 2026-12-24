@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // The datagrams outside a session, laid out by hand from the specification's tables.

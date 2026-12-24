@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const (

@@ -13,9 +13,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/platform"
 )
 
 const partSuffix = ".part"

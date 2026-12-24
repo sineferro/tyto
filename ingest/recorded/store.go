@@ -7,8 +7,8 @@ package recorded
 import (
 	"iter"
 
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/redfish"
 )
 
 // Store is a capture's records as the importer holds them.

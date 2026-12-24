@@ -7,7 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"io"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // Index is the position of the first member called name, or -1.

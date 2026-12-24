@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sineferro/tyto/internal/marker"
+	"github.com/sineferro/roost/format/marker"
 )
 
 // markedAbove says whether a directory above the one in is open on carries the marker. It climbs from in itself, a

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // Answered is a connection to the node on which one request was answered and read to its end, left open.

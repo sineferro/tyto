@@ -9,11 +9,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Chassis is what the device and chassis commands of IPMI are of.

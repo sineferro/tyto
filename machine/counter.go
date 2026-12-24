@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/platform"
 )
 
 // countPlan is one counter the table holds: its signal and place in order, its part, the text it resets to, the

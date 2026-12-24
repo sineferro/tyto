@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // nearLast advances n's clock, by itself, to before the last instant a node clock reaches.

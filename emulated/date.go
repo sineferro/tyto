@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/emulated/gdbport"
 	"github.com/sineferro/tyto/internal/nodeclock"
 )

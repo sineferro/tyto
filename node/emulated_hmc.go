@@ -5,7 +5,7 @@ package node
 import (
 	"errors"
 
-	"github.com/sineferro/tyto/platform/answerer"
+	"github.com/sineferro/roost/platform/answerer"
 )
 
 // hmcID is the id of the controller behind the BMC that a node can emulate.

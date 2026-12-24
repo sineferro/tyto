@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // A reading's invalid form is the one its controller's profile states for its surface; a surface stating none, and

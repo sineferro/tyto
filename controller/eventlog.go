@@ -17,13 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi/sel"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // EventLog is a log the controller grows: Name is its model's, Service its LogService and Entries the collection of

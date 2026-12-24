@@ -6,7 +6,7 @@ import (
 	"flag"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/dev/tagdump"
+	"github.com/sineferro/roost/testing/tagdump"
 	"github.com/sineferro/tyto/machine"
 )
 

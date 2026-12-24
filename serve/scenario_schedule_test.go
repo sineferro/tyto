@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // scheduled is a scenario of the levels machine that holds the schedule given, one entry to a line.

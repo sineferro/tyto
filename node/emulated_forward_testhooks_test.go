@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // firmware is the firmware's forwarded services as a test plays them, at the addresses the controller forwards from: a TCP

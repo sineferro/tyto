@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // WriteSlot puts an image of one firmware kind of a component into one of its slots. A controller writes only

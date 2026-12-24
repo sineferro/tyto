@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/stepclock"
 )
 

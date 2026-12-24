@@ -14,10 +14,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // OEMCommand is what an OEM or group-extension command of IPMI answers and does.

@@ -1,2 +1,0 @@
-go test fuzz v1
-[]byte("apiVersion: tyto/v1\nkind: Scenario\nsteps:\n- wait: {retry: 00}")

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // forwardListener listens where the emulator of the controller id of node n forwards the firmware's TCP service at port

@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestNew(t *testing.T) {
@@ -246,16 +246,19 @@ func TestAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		deps := strings.Fields(string(out))
-		const module = "github.com/sineferro/tyto/"
+		const module, roost = "github.com/sineferro/tyto/", "github.com/sineferro/roost/"
 		for _, d := range deps {
 			for _, layer := range []string{"controller", "view", "operator", "node", "host", "inband", "guest", "ingest",
-				"rack", "platform/answerer", "platform/registry"} {
+				"rack"} {
 				if rest, ok := strings.CutPrefix(d, module+layer); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 					t.Errorf("the machine's tests pull in %s", d)
 				}
 			}
+			if d == roost+"platform/answerer" || d == roost+"platform/registry" {
+				t.Errorf("the machine's tests pull in %s", d)
+			}
 		}
-		if !strings.Contains(string(out), module+"clock\n") {
+		if !strings.Contains(string(out), roost+"clock\n") {
 			t.Fatalf("the dependency list %q lacks the clock, so it proves nothing", deps)
 		}
 		m := build(t, rigOpts{})

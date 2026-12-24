@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/identity"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/local"
 )

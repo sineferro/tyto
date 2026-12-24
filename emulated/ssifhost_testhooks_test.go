@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ssif"
-	"github.com/sineferro/tyto/platform"
 )
 
 const ssifAddr = 0x10

@@ -13,7 +13,7 @@ import (
 	"hash"
 	"io"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 const keySize = 20

@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/probe"
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/platform"
 )
 
 // fwExits are bare tyto fw's, which only shows its help.

@@ -9,11 +9,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/sanitize"
 )
 
 func TestImageMember(t *testing.T) {

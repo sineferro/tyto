@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/format/marker"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/marker"
 )
 
 // heldRoost is a directory holding a sanitized capture, name "cap", where a roost keeps one, and the directory it was

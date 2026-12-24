@@ -18,16 +18,17 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // check is tyto roost check on dir, and what it exited with and said.
@@ -75,7 +76,7 @@ func TestScaffold(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := roost.ReadMachine(data)
+		m, err := machinefile.Read(data)
 		if err != nil {
 			t.Fatalf("the machine file does not read back: %v", err)
 		}
@@ -263,15 +264,11 @@ func TestScaffold(t *testing.T) {
 				t.Errorf("%s: %v", f, err)
 				continue
 			}
-			doc, err := y.Parse(data)
-			if err == nil {
-				err = yamlread.Header(doc, yamlread.APIVersion, kindNames[rel])
-			}
-			if err == nil {
-				err = yamlread.Decode(doc, kinds[rel])
-			}
-			if err != nil {
+			var doc *yaml.Node
+			show := func(is *yaml.Node) error { doc = is; return nil }
+			if err := y.Document(data, kindNames[rel], kinds[rel], show); err != nil {
 				t.Errorf("%s does not read back through the strict reader: %v", f, err)
+				continue
 			}
 			if at := zeroed(doc, ""); len(at) > 0 {
 				t.Errorf("%s writes a zero it should leave out, at %v", f, at)
@@ -593,7 +590,7 @@ func TestScaffoldMachineOff(t *testing.T) {
 		if code, said := check(t, dir); code != 0 {
 			t.Fatalf("roost check exited %d on the scaffold of a host that is off, with a machine: %s", code, said)
 		}
-		m, err := roost.ReadMachine(readFile(t, dir, "machines/mach.yaml"))
+		m, err := machinefile.Read(readFile(t, dir, "machines/mach.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -744,7 +741,7 @@ func TestScaffoldAnsweredControllers(t *testing.T) {
 					t.Fatalf("Scaffold %s = %v", tree, err)
 				}
 			}
-			r, err := roost.Open(dir)
+			r, err := roostdir.Open(dir)
 			if err != nil {
 				t.Fatal(err)
 			}

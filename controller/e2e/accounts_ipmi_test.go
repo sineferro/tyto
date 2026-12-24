@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // roomy is a policy under which a password may be too long for an IPMI key, with the lockout of policyA.

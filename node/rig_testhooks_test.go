@@ -8,13 +8,13 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // assembled is the start of a rig whose families a test has edited, from the parts it holds.

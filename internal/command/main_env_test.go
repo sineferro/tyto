@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // TestMain keeps the caller's TYTO_ variables from the runs of Main.

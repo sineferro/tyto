@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // machineStore is the capture a start of machine name serves, replayed, as Resolve imports it from the roost at dir.
@@ -122,7 +122,7 @@ func TestCaptureIsTheFixtures(t *testing.T) {
 			}
 			// The crawl's own answers to the seeds a machine lacks are failures of the fixtures alone.
 			declared := slices.DeleteFunc(want.Failures(), func(r importer.Resource) bool {
-				return !slices.ContainsFunc(m.Machine.Failures, func(f roost.Failure) bool { return f.Path == r.Path })
+				return !slices.ContainsFunc(m.Machine.Failures, func(f machinefile.Failure) bool { return f.Path == r.Path })
 			})
 			if g, w := project(got.Failures()), project(declared); !reflect.DeepEqual(g, w) {
 				t.Errorf("the resolved capture's failures are %+v, the fixtures' %+v", g, w)

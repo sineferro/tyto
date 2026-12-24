@@ -17,13 +17,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/internal/nodeclock"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Reader is what a controller reads of the whole capture, beyond the answers it owns, to answer a query.

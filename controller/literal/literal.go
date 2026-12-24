@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/machine/signal"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Number is v, plain or in exponent form, written over the captured literal lit in form, and whether form writes it: as

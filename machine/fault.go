@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/platform"
 )
 
 // Reseat pulls a component and puts it back, with every part it carries that did not go out on its own. Under a board

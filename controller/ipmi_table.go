@@ -7,8 +7,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // nullUser is the IPMI user id of the user without a name, which is disabled and can be given nothing.

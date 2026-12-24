@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/roost"
 )
 
 func TestAuthorExit(t *testing.T) {
@@ -20,7 +20,7 @@ func TestAuthorExit(t *testing.T) {
 			want exit.Kind
 		}{
 			{author.ErrCapture, exit.Usage}, {author.ErrTree, exit.Usage}, {author.ErrWrite, exit.Usage},
-			{author.ErrLists, exit.Usage}, {roost.ErrNoDir, exit.Usage}, {importer.ErrAbsent, exit.Usage},
+			{author.ErrLists, exit.Usage}, {roostdir.ErrNoDir, exit.Usage}, {importer.ErrAbsent, exit.Usage},
 			{author.ErrReport, exit.Policy}, {author.ErrFamily, exit.Policy}, {author.ErrKey, exit.Policy},
 			{author.ErrRelays, exit.Policy},
 			{author.ErrExists, exit.Policy}, {author.ErrBounds, exit.Policy}, {author.ErrSets, exit.Policy},

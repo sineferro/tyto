@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // names are identifiers in the platform's grammar, at the edges of it.

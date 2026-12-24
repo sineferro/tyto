@@ -5,9 +5,9 @@ package importer_test
 import (
 	"testing/fstest"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // markedFamily is the crafted family the literal captures are read by: the rules no family of the test roost gives. It

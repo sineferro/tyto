@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 var messages = []struct {

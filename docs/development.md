@@ -9,12 +9,6 @@ page explains what the pieces are.
 
 The ones to meet first. Each package's own doc comment says more.
 
-Data tools:
-
-- `roost`: the layout of one site's characterization data, its families, platform trees and machines, and captures.
-- `capture`, `sanitize`, `record`: crawl a BMC read-only, make raw output safe to share, and record a client's traffic.
-- `platform`: loads and validates a platform tree.
-
 Simulator:
 
 - `node`: composes one node, its machine, controllers, views and operator listener; `serve` is `tyto serve` on top of it.
@@ -23,29 +17,53 @@ Simulator:
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
 - `controller/literal`: writes a machine's numbers over the JSON literals that a capture shows in their place.
 - `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
+- `admission`: resolves what a start names, and refuses what cannot be served.
+- `author`, `compare`: the aids that write a roost from a capture, and the comparison of what is served with one.
 
 Commands:
 
-- `internal/cli`: a command line drawn from tables; `internal/command` is the `tyto` command tree.
-- `internal/cli/roosttools`: the commands that need no node, which another program can hold under a name of its own.
+- `internal/command`: the `tyto` command tree.
 - `internal/roostcheck`: holds a roost's starts to the start a node makes of each.
 
-Internal codecs and formats:
+Internal codecs:
 
-- `internal/redfish`, `internal/wire`: a Redfish service's bodies as bytes, and HTTP/1.1 kept byte for byte.
-- `internal/rfbody`: what the simulator's side does with those bodies: values located, `$expand`, queries and writes.
-- `internal/ipmi`, `internal/rmcp`: the numbers and codecs of IPMI, and the datagrams of IPMI over LAN.
-- `internal/format/capdir`, `internal/format/trace`: the capture directory and the recording proxy's trace.
-- `internal/format/strictjson`: the capture directory's JSON, read strictly and written whole.
-- `capture/journal`: the journal of a capture that can still be resumed.
-- `internal/yamlread`, `internal/atrest`, `internal/dirlock`: the bounded YAML reader, at-rest protections for files, and the
-  lock on a directory.
+- `internal/rfbody`: what the simulator's side does with Redfish bodies: values located, `$expand`, queries and writes.
+- `internal/rmcp`, `internal/bmcext`: the datagrams of IPMI over LAN, and an emulated controller's in-band channel.
+- `internal/dirlock`: the lock on a directory. roost has the same package, internal to it.
 
 Test support:
 
-- `testing/testkit`, `testing/fixtures`: shared helpers, and synthetic captures with every value invented.
-- `testing/stubbmc`, `testing/ipmiclient`: a scripted BMC, and a remote console of IPMI over LAN.
+- `testing/ipmiclient`: a remote console of IPMI over LAN.
 - `internal/dev`: the gate, scenario and generator programs, and the import rules in `internal/dev/layers`.
+
+From [roost](https://github.com/sineferro/roost), a module of its own, tyto takes what reads and makes the data: the
+layout of a roost and its platform trees, the capture, record and sanitize tools and their commands, the capture format,
+the YAML reader, HTTP/1.1 byte for byte, Redfish bodies, the numbers of IPMI, the clock, and test support such as
+synthetic captures and the scripted BMC. [Its own page][roost: development.md] lists them. A change to one of them is
+made and tested there.
+
+## Two repositories
+
+To work on roost and tyto at once, join the checkouts in a workspace outside both, and point `GOWORK` at it:
+
+```
+mkdir <scratch>/ws && cd <scratch>/ws && go work init <roost checkout> <tyto checkout>
+export GOWORK=<scratch>/ws/go.work
+```
+
+What builds the release binary (`release_test.go`, `scripts/release-mutants.sh`) and `TestGoIPMI`, whose client is a module
+of its own, leave the workspace out: they judge the release of roost that `go.mod` names. With a roost that is not
+released, the first fail and the last fails or is skipped.
+
+To take a release of roost:
+
+1. Publish it: a tag on roost's `main`.
+2. `go get github.com/sineferro/roost@<tag> && go mod tidy`, here and in `testing/clients/goipmi`.
+3. With `GOWORK=off` and the network: `go test .`, `go test -tags testhooks ./testing/clients`, `make lint` and
+   `scripts/release-mutants.sh`. Then the whole of CI.
+
+Never tag tyto on a roost that is not published: nobody could build it. When a release of roost mends the sanitizer, tyto
+needs one too, for `tyto capture` holds the sanitizer it was built with.
 
 ## Test layers
 
@@ -57,7 +75,7 @@ Test support:
   roost, and fails unless every listed case ran, once, and passed. A failed case is listed with the errors its tests
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
   with its errors, a package with its build's output, its first panic, or the last of its own output. CI's unit
-  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt`, `ipmi.txt`, `host.txt` and
+  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`, `host.txt` and
   `emulated.txt` (the Makefile's `CIGATES`) with one `make gate-ci FROM=<file>`, which takes the Go cases from the tagged
   pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the tests again, and
   still runs the scenarios; it needs `python3` and the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
@@ -68,8 +86,8 @@ Test support:
   name and why where it is left off.
 - **The test roost**, `testing/roost/`, is a small roost of artificial machines, families and scenarios. Behaviour is
   proved on it, never on a real product: a new capability needs a machine here that switches it on.
-- **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and
-  records what it was asked. Tests that need a BMC (capture, record, the client lanes) talk to it.
+- **The stub BMC**, roost's `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules,
+  and records what it was asked. Tests that need a BMC talk to it.
 - **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
   and the client of a scenario's `ipmi` steps. It shares `internal/rmcp` with the server, so `testing/clients/goipmi`
   holds both to an independent library.
@@ -93,7 +111,7 @@ Test support:
   `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys on every push to
   `main` and every pull request, on a release of the project's QEMU build that it pins by URL and sha256.
   [host-vm.md](guides/host-vm.md) is the guide to the host itself.
-- **Fixtures built from a seed**, `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
+- **Fixtures built from a seed**, roost's `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the public
   mockups and hand-written synthetic files.
@@ -125,10 +143,9 @@ its timer with `BlockUntil`; advancing first is the classic flake.
 
 `make help` lists every target. The ones that matter day to day:
 
-- `make test` runs every test with the tag, then the untagged pass, `make test-release`, which runs two kinds of test
-  without it. First, the tests the tag leaves out of the build, those in `!testhooks` files: the shard tool's
-  `-untagged-only` finds them by their files' build lines and names, so a new one is picked up. Second, the tests
-  `RELEASEALSO` in the Makefile names, a package whole or tests of it by name. A file only the release build compiles,
+- `make test` runs every test with the tag, then the untagged pass, `make test-release`, which runs without it
+  the tests the tag leaves out of the build, those in `!testhooks` files: the shard tool's `-untagged-only` finds them by
+  their files' build lines and names, so a new one is picked up. A file only the release build compiles,
   such as a package's `hook.go`, is exercised by no tagged test, and these are the fewest tests that fail when one of
   those files misbehaves. `scripts/release-mutants.sh` proves it: it breaks each release file in a copy of the tree,
   one at a time, and fails unless the untagged pass fails on every one. Run it when a `!testhooks` file changes, or
@@ -170,7 +187,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
 - A release is published from the releases page. `release.yml` then re-runs no test, but refuses unless the tagged
   commit is on `main` and already passed all four, and unless the version stamp (`scripts/version.sh`) is the tag and
   its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and attaches the seven
-  binaries, `tyto-<os>-<arch>`, and their SBOMs to the release; if any step fails, the release goes back to a draft.
+  binaries, `tyto-<os>-<arch>`, their SBOMs and the licenses of what they hold
+  (`scripts/licenses.sh`) to the release; if any step fails, the release goes back to a draft.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.
@@ -183,8 +201,6 @@ Generated output is pinned by golden files in each package's `testdata/`, and th
 `docs/reference/` by tests that compare them with the code. A change that moves one regenerates it with `-update`
 (the table of commands is in the dev-workflow skill), and the diff is read line by line before it is committed. Every
 golden test runs again without `-update`, and a golden that changes on the second run is a nondeterminism bug.
-Drift tests keep the hand-written roost schema reference to the strict decoders' keys: a new or renamed key fails the
-test until its row is written.
 
 ## How a change is checked
 
@@ -198,3 +214,5 @@ test until its row is written.
 
 CI repeats the whole of it on the pull request. A test that fails now and then is a bug to fix, proved with
 `-count=500 -run '^TestName$'`, not one to rerun.
+
+[roost: development.md]: https://github.com/sineferro/roost/blob/main/docs/development.md

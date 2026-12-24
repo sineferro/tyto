@@ -20,8 +20,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"
@@ -33,7 +34,6 @@ import (
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"

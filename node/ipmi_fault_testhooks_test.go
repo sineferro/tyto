@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // What waits is lost at once as the process that held it ends, with no datagram to tell of that, and at the end of its wait

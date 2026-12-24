@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/version"
+	"github.com/sineferro/roost/program/version"
 )
 
 // pkgRun is a go test -json run of the package pkg, in which each of ids passed as a subtest of TestX.

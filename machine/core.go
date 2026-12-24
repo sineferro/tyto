@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 )
 
 // Errors New and Restore return. Each error wraps one of these and never quotes what it read.

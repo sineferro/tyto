@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // ServeStream answers the plain HTTP requests that arrive on conn in turn as c does, until one cannot be framed, gets no

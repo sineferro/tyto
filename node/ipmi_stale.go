@@ -5,9 +5,9 @@ package node
 import (
 	"time"
 
+	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 

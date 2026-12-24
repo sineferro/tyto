@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
-	"github.com/sineferro/tyto/platform"
 )
 
 const heldSize = 16 * kib

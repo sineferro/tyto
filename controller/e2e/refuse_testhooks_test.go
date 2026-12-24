@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // lockedRefusals is the phased service with every write locked while busy, and a refusal stated for each phase a Task may

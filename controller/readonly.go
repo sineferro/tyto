@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
 )
 

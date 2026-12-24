@@ -11,10 +11,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi/sel"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // SEL is the log that is the system event log of IPMI, by its model's name, the place that shows the controller's clock, and the

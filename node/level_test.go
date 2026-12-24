@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // levelsRig is the levels machine modelled on b1, its roost's bundles one act away.

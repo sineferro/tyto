@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"

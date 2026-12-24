@@ -9,7 +9,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // Field is what a body holds at a pointer Fields was asked for: how many times it gives it, and its text when the

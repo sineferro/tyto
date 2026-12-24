@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A node's start that fails for no reason of the input is no refusal of a machine: the check ends as the tool's own

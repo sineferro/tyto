@@ -1,7 +1,0 @@
-{"waivers": 2}
-{"file":"bodies/5.json","pointer":"/Oem/\u003cmatch\u003e/\u003cmatch\u003e","offset":0,"matcher":"kept-serial","reason":"the fixture's own"}
-{"file":"bodies/25.json","pointer":"/Oem/\u003cmatch\u003e/\u003cmatch\u003e","offset":0,"matcher":"kept-serial","reason":"the fixture's own"}
-{"file":"bodies/304.json","pointer":"/Oem/\u003cmatch\u003e/\u003cmatch\u003e","offset":0,"matcher":"kept-serial","reason":"the fixture's own"}
-{"file":"bodies/553.json","pointer":"/Oem/\u003cmatch\u003e/\u003cmatch\u003e","offset":0,"matcher":"kept-serial","reason":"the fixture's own"}
-{"file":"links.jsonl","pointer":"/70/pointer","offset":13,"matcher":"kept-serial","reason":"the fixture's own"}
-{"file":"volatile.json","pointer":"/resources/17/changes/0/pointer","offset":13,"matcher":"kept-serial","reason":"the fixture's own"}

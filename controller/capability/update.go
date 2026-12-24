@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // What an update service has where its set says nothing: the most bytes of an image, how long a fetch may take, and where

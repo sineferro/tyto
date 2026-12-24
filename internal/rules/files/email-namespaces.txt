@@ -1,5 +1,0 @@
-# Public e-mail namespaces: exact domains, any local part, no subdomains, one a line, sorted.
-dell.com
-libssh.org
-openssh.com
-redhat.com

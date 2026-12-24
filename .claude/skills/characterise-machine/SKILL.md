@@ -6,11 +6,12 @@ description: Use when taking a machine from captures of its BMC, or from its BMC
 # Characterise a machine
 
 `docs/guides/characterize.md` walks the whole loop once on a stand-in unit; `docs/guides/author.md` says what scaffold
-and gaps write and what each gap class means; every key is in `docs/reference/roost.md`. Placeholders: `<roost>`,
+and gaps write and what each gap class means; every key is in roost's
+`docs/reference/roost.md` (https://github.com/sineferro/roost/blob/main/docs/reference/roost.md). Placeholders: `<roost>`,
 `<capture>` (a name under `<roost>/captures/sanitized/`), `<tree>`, `<machine>`, `<label>`.
 
 Code proposes; you drive the loop and make the judgement calls. Run every command but `tyto capture` with the `TYTO_`
-variables unset, as the `capture-safely` skill says.
+variables unset. Read the `capture-safely` skill before any run against a real BMC.
 
 ## The loop
 
@@ -26,7 +27,7 @@ variables unset, as the `capture-safely` skill says.
 
    The first fragment creates `families/<capture>.yaml` on `baseline: dmtf`; its `# then:` line retags the capture to
    it (its path is relative to the roost). Put each fragment in its `# file:` at its `# at:` (a list there is appended
-   to), at its `# replaces:`, or as a new file where it says `# create`. Then run `roost check` and propose again, until
+   to), at its `# replaces:`, or as a new file where it says `# create`. Then run `tyto roost check` and propose again, until
    only judgements are left. Only the first capture of a family is tagged `dmtf`: take later ones with
    `--family <the family made>`, or tag them so, and gaps measures them against it. Settle the family's fingerprint
    and image key before step 3: scaffold keys each set by the level the family's key reads, and never writes into a
@@ -57,7 +58,8 @@ variables unset, as the `capture-safely` skill says.
    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:18444/admin/v1/status
    ```
 
-   `runValidity` lists what the node cannot stand behind, stand-ins as `provisional` (`docs/reference/glossary.md`).
+   `runValidity` lists what the node cannot stand behind, stand-ins as `provisional` (in
+   roost's `docs/reference/glossary.md`).
    Stop the server by its PID.
 7. **Compare served with captured:** `tyto roost compare <roost>` prints `same` for each set and exits 0; 10 lists each
    difference by path and class (`tyto roost compare --help`).
@@ -77,8 +79,8 @@ variables unset, as the `capture-safely` skill says.
 
 ## Done when
 
-`roost check`, `roost compare`, `make scenarios ROOST=<roost>` and `make gate ROOST=<roost> GATES=<file>` exit 0, and
-`roost gaps --propose` proposes nothing that is not a recorded judgement or a capability taken to `add-capability`.
+`tyto roost check`, `tyto roost compare`, `make scenarios ROOST=<roost>` and `make gate ROOST=<roost> GATES=<file>` exit 0, and
+`tyto roost gaps --propose` proposes nothing that is not a recorded judgement or a capability taken to `add-capability`.
 
 ## Rules that bind
 

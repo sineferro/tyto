@@ -10,18 +10,18 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/local"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func TestServeProvenance(t *testing.T) {
 	t.Run("T-ROOST-069", func(t *testing.T) {
 		dir := local.TestRoostDir()
-		r, err := roost.Open(dir)
+		r, err := roostdir.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +125,7 @@ func served(t *testing.T, admin string) []operator.Captured {
 // capturedOf is the digest of the roost's sanitized capture name.
 func capturedOf(t *testing.T, dir, name string) (string, error) {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,8 @@ func TestServeCaptures(t *testing.T) {
 				}
 				n := listening{redfish, admin}
 				nodetest.AdminWant(t, n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
-				if err := os.WriteFile(filepath.Join(own, roost.SanitizedDir, "lv1", "added"), []byte("x"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(own, roostdir.SanitizedDir, "lv1", "added"), []byte("x"),
+					0o600); err != nil {
 					t.Fatal(err)
 				}
 				if now, err := capturedOf(t, own, "lv1"); err != nil || now == first {
@@ -192,7 +193,7 @@ func TestServeCaptures(t *testing.T) {
 			})
 		t.Run("a move to a capture that cannot be digested is refused, and status names what is served", func(t *testing.T) {
 			odd := machines.Crafted(t, levelsServing...)
-			if err := os.Symlink("capture.json", filepath.Join(odd, roost.SanitizedDir, "lv2", "HUNTER2")); err != nil {
+			if err := os.Symlink("capture.json", filepath.Join(odd, roostdir.SanitizedDir, "lv2", "HUNTER2")); err != nil {
 				t.Fatal(err)
 			}
 			redfish, admin, _ := launched(t, "", "--roost", odd, "--platform", "levels", "--bundle", "b1", "--addr",
@@ -206,7 +207,7 @@ func TestServeCaptures(t *testing.T) {
 			san := fixtures.SanitizedTree(t, fixtures.CaptureDir, machines.Named(t, "plain").Tree(t),
 				fixtures.Tree{Seed: 7, Now: machines.Crawled, Family: "plain"})
 			dir := roostOf(t, nil)
-			c1 := filepath.Join(dir, roost.SanitizedDir, "c1")
+			c1 := filepath.Join(dir, roostdir.SanitizedDir, "c1")
 			if err := os.CopyFS(c1, os.DirFS(san.Dir)); err != nil {
 				t.Fatal(err)
 			}
@@ -249,7 +250,7 @@ func TestServeCaptures(t *testing.T) {
 		t.Run("a capture that cannot be digested is refused at its set, quoting no name", func(t *testing.T) {
 			t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 			odd := machines.Crafted(t, levelsServing...)
-			if err := os.Symlink("capture.json", filepath.Join(odd, roost.SanitizedDir, "lv1", "HUNTER2")); err != nil {
+			if err := os.Symlink("capture.json", filepath.Join(odd, roostdir.SanitizedDir, "lv1", "HUNTER2")); err != nil {
 				t.Fatal(err)
 			}
 			code, _, stderr := ranServe(t, "", "--roost", odd, "--platform", "levels", "--bundle", "b1", "--addr",

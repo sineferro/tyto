@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 const (
@@ -36,7 +36,7 @@ func declared(names ...string) machines.Change {
 // checkedOnly is what reading the roost as a check does before any start: its error, if the roost is refused.
 func checkedOnly(t *testing.T, dir string) error {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,9 +201,9 @@ func TestCaptureStates(t *testing.T) {
 		holds(t,
 			onStage("a state declared and named", named, nil, declared("s1")),
 			onStage("a state named and not declared", named, platform.ErrReference),
-			inFile(onStage("a state declared and named by none", "[{machine: stage}]", roost.ErrUnusedState, declared("s1")),
+			inFile(onStage("a state declared and named by none", "[{machine: stage}]", roostdir.ErrUnusedState, declared("s1")),
 				states),
-			inFile(onStage("a state declared among those named", named, roost.ErrUnusedState, declared("s1", "s2")), states),
+			inFile(onStage("a state declared among those named", named, roostdir.ErrUnusedState, declared("s1", "s2")), states),
 			inFile(onStage("a state that is no id", "[{machine: stage}, {sanitized: far1, states: [Bad_Name]}]",
 				platform.ErrMalformed, declared("Bad_Name")), "states.yaml"),
 			inFile(onStage("a file with a member it has not", "[{machine: stage}, {sanitized: far1, states: [s1]}]",
@@ -233,9 +233,9 @@ func TestCaptureReachable(t *testing.T) {
 			return s
 		}
 		holds(t,
-			unreached("an entry no bundle agrees with", farL2, roost.ErrUnreachable),
+			unreached("an entry no bundle agrees with", farL2, roostdir.ErrUnreachable),
 			unreached("the same entry, a bundle that agrees", farL2, nil, thirdBundle),
-			unreached("a primary no bundle agrees with", pairOne[len("captures: "):], roost.ErrUnreachable,
+			unreached("a primary no bundle agrees with", pairOne[len("captures: "):], roostdir.ErrUnreachable,
 				machines.Replace("platforms/pair/bundles/b1.yaml", "far: L1", "far: L2")),
 			unreached("the same primary, a bundle that agrees", pairOne[len("captures: "):], nil, thirdBundle))
 	})

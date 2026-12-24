@@ -11,10 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // Stated row errors. Each one Generate returns wraps one of these and names a row by its index, never its text, or

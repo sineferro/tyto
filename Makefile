@@ -6,52 +6,35 @@ GO          ?= go
 GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GATES       ?= testing/gates/tools.txt
 # The gates files CI judges, which make gate-ci runs.
-CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt proxy.txt ipmi.txt host.txt emulated.txt)
+CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt ipmi.txt host.txt emulated.txt)
 FUZZTIME    ?= 30s
-SHA256SUM   ?= sha256sum
-PUBDOCS     := internal/rules/files/public-documents.txt
 # The packages whose tests run in several processes at once, each as -shard PACKAGE=COUNT, and the recorded times the split
 # is balanced by (make times rewrites them). The rest run in one process. A package runs in no more processes at once
 # than the machine has CPUs. testing/clients runs as a process of its own, so that its long build of a pinned client
 # starts first, by its recorded time, rather than at the alphabetical tail of the rest.
-SHARDED     := ./capture/e2e=2 ./sanitize/e2e=5 ./node=2 ./node/e2e=3 ./testing/fixtures=2 ./testing/clients=1
+SHARDED     := ./node=2 ./node/e2e=3 ./testing/clients=1
 SHARDS      := $(addprefix -shard ,$(SHARDED))
 TIMES       := internal/dev/shard/times.txt
 SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIMES)
 # The packages race leaves out though their test binaries start goroutines, because the concurrency they exercise does not
 # matter. Packages whose test binaries start none are left out unlisted, but every e2e package is listed here or in
-# RACEALSO, or race does not start. testing/fixtures: its goroutines are the stub BMC's, which testing/stubbmc keeps under
-# the detector. ingest/importer, ingest/recorded, ingest/generate and platform/profile start none of their own, and their
-# tests run one at a time (generate's one goroutine only stands in for a failing test); the memo profile shares is
-# internal/clone's, which runs under the detector. author starts none and shares nothing; internal/command races the
-# interrupt that ends a scaffold. platform and scenario start none either, and the only goroutine their binaries hold is
-# internal/dirlock's wait for a lock, which runs under the detector; testing/roostrun races whole scenarios run at once.
-# author/e2e: its nodes only answer a test beside them, and node, node/e2e, serve and compare race them. capture/e2e: the
-# capture's goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel,
-# and capture's own tests abandon a run in flight under the detector. sanitize/e2e: the sanitizer is single-threaded but
-# for the trace writer, which internal/format/trace keeps under it.
-RACESKIP     = ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate ./platform/profile ./author \
-	./platform ./scenario ./author/e2e ./capture/e2e ./sanitize/e2e
+# RACEALSO, or race does not start. ingest/importer, ingest/recorded and ingest/generate start none of their own, and
+# their tests run one at a time (generate's one goroutine only stands in for a failing test). author starts none and shares
+# nothing; internal/command races the interrupt that ends a scaffold. scenario starts none either;
+# testing/roostrun races whole scenarios run at once. author/e2e: its nodes only answer a test beside them, and node,
+# node/e2e, serve and compare race them.
+RACESKIP     = ./ingest/importer ./ingest/recorded ./ingest/generate ./author ./scenario ./author/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
-# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. clock and
-# internal/nodeclock: their clocks are safe to read while driven. view/life: every method of a surface is safe from
-# any goroutine. view/ipmi: sessions ended and counted while datagrams come. internal/atrest: parallel opens of one
-# directory. internal/wire: clients against servers on goroutines of the tests. Then the e2e packages whose tests
-# exercise concurrency themselves. node/e2e: clients and operators at once on a node whose machine moves, resets and
-# changes level under them. controller/e2e: many clients beside log reads and clock steps, and writes queued behind
-# one held. record/e2e: requests in flight through the proxy as it cuts, drains and stops, which no test of record's
-# own starts whole.
-RACEALSO     = ./clock ./internal/nodeclock ./view/life ./view/ipmi ./internal/atrest ./internal/wire ./node/e2e \
-	./controller/e2e ./record/e2e
-# The untagged pass runs the tests the tag leaves out of the build, which -untagged-only finds, and these besides: a
-# file only the release build compiles (built !testhooks) is exercised by no tagged test, and with the release-only
-# tests these are the fewest that fail when one of those files misbehaves, as scripts/release-mutants.sh proves.
-# sanitize/e2e TestEphemeralKey builds its capture and trace through capture's and record's release hooks, and
-# sanitizes them under sanitize's and the trace format's release bounds; TestTraceLogsDropped meets sanitize's release
-# decode budget. internal/version TestVersion reads the version a release binary reports.
-RELEASEALSO  = ./sanitize/e2e=TestEphemeralKey,TestTraceLogsDropped ./internal/version=TestVersion
-# test's untagged pass.
-RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(addprefix -also ,$(RELEASEALSO)) $(call JSONOUT,test-plain) \
+# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/nodeclock:
+# its clock is safe to read while driven. internal/fetch: a stall seen by the clock while a body is read. internal/qemu: a
+# program ended while its output is read. view/life: every method of a surface is safe from any goroutine. view/ipmi:
+# sessions ended and counted while datagrams come. Then the e2e packages whose tests exercise concurrency themselves.
+# node/e2e: clients and operators at once on a node whose machine moves, resets and changes level under them.
+# controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
+RACEALSO     = ./internal/nodeclock ./internal/fetch ./internal/qemu ./view/life ./view/ipmi ./node/e2e ./controller/e2e
+# test's untagged pass: the tests the tag leaves out of the build, which -untagged-only finds. A file that only the release
+# build compiles (built !testhooks) is exercised by them alone, as scripts/release-mutants.sh proves.
+RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-plain) \
 	-- -timeout 20m $(TESTFLAGS)
 # JSONDIR=<dir> also keeps each run's events as go test -json in that directory, for their times.
 JSONOUT      = $(if $(JSONDIR),-json-out $(JSONDIR)/$(1).json)
@@ -120,7 +103,7 @@ CROSSVET    ?= both
 test test-release: export GOGC ?= 400
 
 .PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate gate-ci \
-	scenarios journeys emulation times public-documents clean help
+	scenarios journeys emulation times clean help
 
 all: build
 
@@ -132,8 +115,8 @@ build:
 	$(GO) build -ldflags '$(LDFLAGS)' -o tyto .
 
 ## test: run all tests, with the testhooks build tag the tool suites need, then without it, as the release build is
-## compiled, only the tests that the tag leaves out of the build and those RELEASEALSO names (make test-release); the
-## slow packages run in shards. It trusts Go's test cache, which cannot see files outside the module, subprocesses or
+## compiled, only the tests that the tag leaves out of the build (make test-release); the slow
+## packages run in shards. It trusts Go's test cache, which cannot see files outside the module, subprocesses or
 ## the network: COUNT=1 bypasses it, and make gate is the run before a merge that does. The timeout covers the root
 ## package's release builds on a loaded runner
 test:
@@ -141,7 +124,7 @@ test:
 	$(SHARD) $(PARTARG) $(call JSONOUT,test-hooks) -- -tags testhooks -timeout 20m $(TESTFLAGS)
 	$(RELEASEPASS)
 
-## test-release: test's untagged pass alone: the tests the tag leaves out of the build, and those RELEASEALSO names
+## test-release: test's untagged pass alone: the tests the tag leaves out of the build
 test-release:
 	$(if $(JSONDIR),mkdir -p $(JSONDIR))
 	$(RELEASEPASS)
@@ -159,7 +142,7 @@ test-full:
 	$(SHARD) -- -count=1
 	$(GO) test -tags testhooks -count=1 -shuffle=on ./...
 
-## test-v: verbose tests; narrow with RUN=<test name pattern> and/or PKG=./testing/stubbmc
+## test-v: verbose tests; narrow with RUN=<test name pattern> and/or PKG=./view/https
 test-v:
 	$(GO) test -tags testhooks -v -run '$(RUN)' $(or $(PKG),./...)
 
@@ -172,7 +155,7 @@ reaper:
 
 ## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
 ## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest
-## package, the sanitizer's, under the detector. PART=k/N runs one balanced part of N, as CI does in N jobs
+## package under the detector. PART=k/N runs one balanced part of N, as CI does in N jobs
 race:
 	$(if $(JSONDIR),mkdir -p $(JSONDIR))
 	$(SHARD) $(PARTARG) -race-needs-go $(addprefix -skip ,$(RACESKIP)) $(addprefix -also ,$(RACEALSO)) \
@@ -323,13 +306,6 @@ emulation:
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact
 times:
 	$(SHARD) $(if $(FROM),-record-from $(FROM),-record -- -tags testhooks -count=1)
-
-## public-documents: rebuild the pinned public documents from an unpacked DMTF Redfish publication, DSP8010=<dir>,
-## keeping the file's header; the checksum the tests pin then changes with it (SHA256SUM='shasum -a 256' on macOS)
-public-documents:
-	@test -d '$(DSP8010)/json-schema' && test -d '$(DSP8010)/registries' || { echo 'set DSP8010'; exit 1; }
-	set -o pipefail; { grep '^#' $(PUBDOCS); $(SHA256SUM) '$(DSP8010)'/json-schema/*.json '$(DSP8010)'/registries/*.json | \
-		cut -d' ' -f1 | LC_ALL=C sort -u; } > $(PUBDOCS).new && mv $(PUBDOCS).new $(PUBDOCS)
 
 ## clean: remove the built binary and the test cache
 clean:

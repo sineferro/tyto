@@ -15,11 +15,11 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	surf "github.com/sineferro/tyto/view/life"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const imageL2 = "IMG-ALPHA-STD-L2.bin"

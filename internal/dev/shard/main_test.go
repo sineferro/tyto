@@ -21,6 +21,12 @@ import (
 // testdata is the fixtures' directory, found before any test changes directory.
 var testdata, _ = filepath.Abs("testdata")
 
+// The fixtures are modules of their own, in no workspace that this one may be worked on in.
+func TestMain(m *testing.M) {
+	os.Setenv("GOWORK", "off")
+	os.Exit(m.Run())
+}
+
 func shardRun(t *testing.T, args ...string) (code int, out, errs string) {
 	t.Helper()
 	t.Chdir(filepath.Join(testdata, "mod"))
@@ -515,39 +521,17 @@ func TestSkipLeavesAPackageOut(t *testing.T) {
 	}
 }
 
-// A narrowed run can still name what it needs beside what it finds: a package whole, or tests of it by name, each
-// checked to have run once.
-func TestAlsoKeepsWhatANarrowedRunWouldDrop(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		args []string
-		want map[string]int
-	}{
-		{"a package whole, beside the release tests", []string{"-untagged-only", "testhooks", "-also", "./f", "./f", "./m"},
-			map[string]int{"m.TestRelease=pass": 1, "m.FuzzRelease=pass": 1, "f.TestOnly=pass": 1}},
-		{"tests by name, sharded", []string{"-untagged-only", "testhooks", "-shard", "./a=2", "-also", "./a=TestOne,TestTwo",
-			"-also", "./m=TestPlain", "./a", "./m"},
-			map[string]int{"m.TestRelease=pass": 1, "m.FuzzRelease=pass": 1, "m.TestPlain=pass": 1, "a.TestOne=pass": 1,
-				"a.TestTwo=pass": 1}},
-		{"a package with no goroutine, under the race selection", []string{"-race-needs-go", "-also", "./f", "./f", "./i",
-			"./k"}, map[string]int{"f.TestOnly=pass": 1, "k.TestIt=pass": 1}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := runResults(t, c.args...); !maps.Equal(got, c.want) {
-				t.Errorf("ran %v, want %v", got, c.want)
-			}
-		})
-	}
-	code, _, errs := shardRun(t, "-json", "-untagged-only", "testhooks", "-also", "./a=TestGone", "./a", "--")
-	if code != 1 || !strings.Contains(errs, "TestGone ran 0 times") {
-		t.Errorf("a named test that is not there: exit %d, stderr %q; want 1 and the name", code, errs)
+// The race selection can still name a package that it would not find.
+func TestAlsoKeepsAPackageWithNoGoroutine(t *testing.T) {
+	got := runResults(t, "-race-needs-go", "-also", "./f", "./f", "./i", "./k")
+	if want := map[string]int{"f.TestOnly=pass": 1, "k.TestIt=pass": 1}; !maps.Equal(got, want) {
+		t.Errorf("ran %v, want %v", got, want)
 	}
 	for _, args := range [][]string{
 		{"-also", "./f", "./f"},
-		{"-race-needs-go", "-also", "./f=TestOnly", "./f"},
-		{"-untagged-only", "testhooks", "-also", "./f=", "./f"},
-		{"-untagged-only", "testhooks", "-also", "./f", "./m"},
-		{"-untagged-only", "testhooks", "-skip", "./f", "-also", "./f", "./f", "./m"},
+		{"-untagged-only", "testhooks", "-also", "./f", "./f"},
+		{"-race-needs-go", "-also", "./f", "./m"},
+		{"-race-needs-go", "-skip", "./f", "-also", "./f", "./f", "./m"},
 	} {
 		if code, _, errs := shardRun(t, append(args, "--")...); code != 2 || errs == "" {
 			t.Errorf("%q: exit %d, stderr %q, want 2 and a reason", args, code, errs)

@@ -7,7 +7,7 @@ package node
 import (
 	"testing"
 
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // A part's serial number that no area can hold does not stop a node that restarts after a crash, which keeps the machine.

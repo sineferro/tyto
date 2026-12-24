@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A relayed controller that is down answers a write sent to it as the BMC's not-ready form, so nothing reaches it, and

@@ -14,11 +14,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // coveredFamily is the plain family with the forms the plain machine's capture shows stated, as a characteriser's would be.

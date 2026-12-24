@@ -7,8 +7,8 @@ package e2e_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/admitted"
 )
 

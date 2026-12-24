@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // timeoutAt is where a write sets the session idle timeout.

@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/guest"
 )

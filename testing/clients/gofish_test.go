@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // asked is what a fake service was asked, in order, as "METHOD path".

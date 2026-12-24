@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/wire"
 )
 
 func TestFamilyAnswerParts(t *testing.T) {

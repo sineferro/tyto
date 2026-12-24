@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestBodyCaps(t *testing.T) {

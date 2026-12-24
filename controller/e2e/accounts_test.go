@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const acctsPath = accountService + "/Accounts"

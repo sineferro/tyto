@@ -18,11 +18,11 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/sanitize/classed"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/framing"
-	"github.com/sineferro/tyto/internal/identity"
-	"github.com/sineferro/tyto/sanitize/classed"
 )
 
 // redraws bounds the keys one replica tries before its identity is refused as colliding with another's.

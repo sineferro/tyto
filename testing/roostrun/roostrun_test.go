@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // copied is a copy of the hand-written roost, which a test may change: the scenarios and the replay machine of

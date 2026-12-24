@@ -5,7 +5,7 @@ package rfbody
 import (
 	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // StandardSessions is the session collection every service keeps.

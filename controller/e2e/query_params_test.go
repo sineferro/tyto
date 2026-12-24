@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // sysKept is the system as a $select that names no property leaves it, with rest after the annotations.

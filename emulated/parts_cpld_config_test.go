@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/i2c"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestCPLDConfigPart(t *testing.T) {

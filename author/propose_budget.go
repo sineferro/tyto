@@ -14,11 +14,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/yamlread"
 )
 
 // The bytes and nodes a file a proposal goes in may hold: a tree's as the tree's loader reads it, a family's as the
@@ -29,7 +29,7 @@ var (
 	treeBytes, treeNodes     = platform.FileBytes(), platform.FileNodes()
 	familyBytes, familyNodes = profile.FileBytes(), profile.FileNodes()
 	allBytes, allNodes       = platform.TotalBytes(), platform.TreeNodes()
-	roostBytes               = roost.PlatformBytes()
+	roostBytes               = roostdir.PlatformBytes()
 )
 
 // usage is the bytes and nodes the files proposals go in hold, and the trees they lie in, and the bytes of the roost's

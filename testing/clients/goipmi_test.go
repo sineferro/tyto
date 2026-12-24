@@ -16,17 +16,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/serve"
 	"github.com/sineferro/tyto/testing/gopin"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
-// TestGoIPMI runs the tests of the module that holds internal/ipmi to go-ipmi, in place, since they read this one. They
+// TestGoIPMI runs the tests of the module that holds roost's ipmi to go-ipmi, in place, since they read this one. They
 // are skipped where their modules cannot be fetched, which only their build needs.
 //
 // The module replaces this one by the tree, so a bump of a dependency here asks it for newer indirect versions. Go runs

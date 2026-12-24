@@ -5,9 +5,9 @@ package capability
 import (
 	"encoding/json"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // certificateString is where a certificate resource holds its certificate.

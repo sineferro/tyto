@@ -23,6 +23,10 @@ fi
 if [ -n "$(setting -tags)" ]; then
 	echo "$bin was built with the tags $(setting -tags), so it may hold test hooks"; exit 1
 fi
+# A module out of a workspace has no version, and nothing says what was in it.
+if grep -qE '^[[:space:]]*dep[[:space:]].*\(devel\)' <<<"$info"; then
+	echo "$bin links a module from a workspace, not from a release"; exit 1
+fi
 linked=$(awk '$1 == "dep" || $1 == "=>" { print $1, $2 }' <<<"$info")
 if [ -z "$linked" ]; then
 	echo "no module lines in the build information of $bin"; exit 1

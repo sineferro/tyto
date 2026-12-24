@@ -9,19 +9,19 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/local"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // roostOf is a new roost holding the families given, by file name.
 func roostOf(t *testing.T, families map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "r")
-	if err := roost.Init(dir); err != nil {
+	if err := roostdir.Init(dir); err != nil {
 		t.Fatal(err)
 	}
 	for name, body := range families {

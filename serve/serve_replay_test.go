@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // serveArgs are the arguments that serve path on any free ports.

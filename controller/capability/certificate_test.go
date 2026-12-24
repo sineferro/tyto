@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/tlscert"
-	"github.com/sineferro/tyto/platform"
 )
 
 // madePEM is a certificate made for the test, and its key, each as PEM.

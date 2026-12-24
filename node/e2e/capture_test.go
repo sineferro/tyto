@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	tyto "github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // captureOf runs tyto capture, as the binary parses it, on args with only the node's account in its environment, and

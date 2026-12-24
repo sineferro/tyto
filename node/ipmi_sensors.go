@@ -9,14 +9,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // sensorHook is the id that the sensors of IPMI follow the machine under. A machine tells its hooks in the order of their ids,

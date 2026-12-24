@@ -7,7 +7,7 @@ import (
 	"path"
 	"slices"
 
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/platform"
 )
 
 // The reset classes a firmware rule names.

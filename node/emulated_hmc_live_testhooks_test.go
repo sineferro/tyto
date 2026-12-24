@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -50,7 +50,7 @@ func liveEnv(t *testing.T, names ...string) []string {
 // liveRecipe is an emulation file of testdata for every level, without what stands under the key drop.
 func liveRecipe(t *testing.T, name, drop string) string {
 	t.Helper()
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", name))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", name))
 	testkit.Must(t, err)
 	var out []string
 	in := false

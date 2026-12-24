@@ -3,8 +3,8 @@
 package ipmi
 
 import (
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // Boot is the boot options of the chassis, as Set and Get System Boot Options write and read them.

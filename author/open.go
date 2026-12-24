@@ -3,19 +3,21 @@
 package author
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/sanitize"
 )
 
 // The refusals of the aids, in fixed words that quote nothing of a capture. A roost that is not a directory is the
@@ -59,7 +61,10 @@ type Request struct {
 }
 
 // verifyReport is the verify of the sanitizer, which a test replaces to reach what a capture it would refuse holds.
-var verifyReport = sanitize.VerifyOutput
+var verifyReport = func(o sanitize.Output) error {
+	_, err := sanitize.VerifyOutput(context.Background(), o)
+	return err
+}
 
 // importLimits bound the import of a capture; the importer's own where zero, which a test lowers.
 var importLimits importer.Limits
@@ -67,7 +72,7 @@ var importLimits importer.Limits
 // opened is a capture read: the roost it is of, its families, and what the importer made of it.
 type opened struct {
 	req     Request // what the capture was opened by, whose roost and denylist the captures trees list are opened by too
-	roost   *roost.Roost
+	roost   *roostdir.Roost
 	name    string
 	table   profile.Table
 	store   *importer.Store
@@ -108,7 +113,7 @@ func readable(answers []importer.Resource) []generate.Resource {
 // An aid that lists what the capture holds reads it strictly: the roost's sets must read. A body broken in a way no set
 // declares is kept, to be listed or declared. A capture whose verifiedKey verified marks is not verified again.
 func open(req Request, strict bool, verified map[string]bool) (o *opened, err error) {
-	r, err := roost.Open(req.Roost)
+	r, err := roostdir.Open(req.Roost)
 	if err != nil {
 		return nil, err
 	}
@@ -152,15 +157,15 @@ func open(req Request, strict bool, verified map[string]bool) (o *opened, err er
 // nameOf is the name of the capture a request gives, which is one of the roost's: a directory is taken for the capture it
 // is only where it is one of the roost's.
 func nameOf(req Request) (string, error) {
-	if capdir.ValidFamily(req.Capture) {
+	if naming.Valid(req.Capture) {
 		return req.Capture, nil
 	}
 	dir, err := filepath.Abs(req.Capture)
 	if err != nil {
 		return "", ErrCapture
 	}
-	base, err := filepath.Abs(filepath.Join(req.Roost, roost.SanitizedDir))
-	if err != nil || filepath.Dir(dir) != base || !capdir.ValidFamily(filepath.Base(dir)) {
+	base, err := filepath.Abs(filepath.Join(req.Roost, roostdir.SanitizedDir))
+	if err != nil || filepath.Dir(dir) != base || !naming.Valid(filepath.Base(dir)) {
 		return "", ErrCapture
 	}
 	return filepath.Base(dir), nil
@@ -170,8 +175,8 @@ func nameOf(req Request) (string, error) {
 func verifiedKey(name, waivers string) string { return name + "\x00" + waivers }
 
 // verify refuses a capture that carries the marker, or whose report is not beside it or does not verify.
-func verify(r *roost.Roost, req Request, name string) error {
-	at := roost.SanitizedDir + "/" + name
+func verify(r *roostdir.Roost, req Request, name string) error {
+	at := roostdir.SanitizedDir + "/" + name
 	if _, err := r.Dir().Lstat(at + "/UNSANITIZED"); err == nil {
 		return importer.ErrUnsanitized
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -193,7 +198,7 @@ func verify(r *roost.Roost, req Request, name string) error {
 	waivers := req.Waivers
 	if waivers == "" {
 		// Each capture was sanitized with its own waivers, so one file given for them all cannot verify them all.
-		own := roost.WaiversDir + "/" + name + ".jsonl"
+		own := roostdir.WaiversDir + "/" + name + ".jsonl"
 		switch fi, err := r.Dir().Lstat(own); {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil || !fi.Mode().IsRegular():
@@ -210,7 +215,7 @@ func verify(r *roost.Roost, req Request, name string) error {
 			return ErrLists
 		}
 	}
-	return verdict(verifyReport(sanitize.Output{In: filepath.Join(abs, roost.SanitizedDir, name), Roost: abs,
+	return verdict(verifyReport(sanitize.Output{In: filepath.Join(abs, roostdir.SanitizedDir, name), Roost: abs,
 		Denylist: req.Denylist, Waivers: waivers}))
 }
 

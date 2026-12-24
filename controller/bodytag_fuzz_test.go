@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // FuzzBodyTag holds the rewrites of the tag a body repeats to JSON: a body that is one object keeps every other member

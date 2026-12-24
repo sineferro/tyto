@@ -19,15 +19,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The journey of a firmware device: the image with a PLDM daemon finds the device on its bus and updates it. Nothing in the
@@ -76,7 +76,7 @@ const endpointRecord = `{"Name": "tyto endpoint", "Type": "Board", "Probe": "TRU
 // that part behind the file's device.
 func journeyRig(t *testing.T) rig {
 	t.Helper()
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "gb200nvl-pldm.yaml"))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "gb200nvl-pldm.yaml"))
 	testkit.Must(t, err)
 	body := string(file)
 	for old, to := range map[string]string{"  - levels: [\"20250702\"]\n    machine:": "  - machine:", "of: gpu1,": "of: bios,"} {

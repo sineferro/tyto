@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func TestIPMIEventLogCrash(t *testing.T) {

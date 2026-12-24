@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/ingest/generate"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 func TestSignalValue(t *testing.T) {

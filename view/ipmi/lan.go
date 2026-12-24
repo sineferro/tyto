@@ -5,8 +5,8 @@ package ipmi
 import (
 	"bytes"
 
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // LAN is the parameters of the LAN configuration but those of the engine's own, which are what it offers a login. It has the

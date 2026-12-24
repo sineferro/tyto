@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // feed keeps the controller's parts at what the machine holds, until ctx ends: once at the start, and again after every batch

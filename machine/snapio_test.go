@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/machine"
 )
 

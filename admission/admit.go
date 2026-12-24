@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // admit holds the capture to the tree it is modelled on: it is the capture the set of the exposing controller is keyed by,
@@ -21,7 +21,7 @@ import (
 // set's captures that the capture is, which the holder of the captures keys, not the set the bundle selects; it is -1
 // for a capture that is none, which is held to the primary's levels. A tree with no set for the exposing controller has
 // no key to hold it to. A listed capture shows the tags of its entry.
-func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.Set, listed int) error {
+func (r *Resolved) admit(rt *roostdir.Roost, tree, exposing string, set *platform.Set, listed int) error {
 	pl, s := r.pl, r.store
 	bad := func(k Kind) error { return refuse(k, "", nil) }
 	answered := map[string]bool{}

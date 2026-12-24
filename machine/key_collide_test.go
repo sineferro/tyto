@@ -5,8 +5,8 @@ package machine_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // firmwareOf is the rig's hardware with its GPU's firmware of the kind given, realised by an AC cycle.

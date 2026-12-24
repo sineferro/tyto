@@ -22,10 +22,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
@@ -33,8 +35,6 @@ import (
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/guest/agent"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The journeys of a host run by a real program, a guest of our own in it. They need TYTO_TEST_QEMU to name the program:

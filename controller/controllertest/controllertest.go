@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // Seen is one request as the controller received it, body read whole.

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // stopped is a test that notes a fatal failure and stops there, as a test does, without failing the test it wraps.

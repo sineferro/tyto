@@ -11,9 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/roost"
 )
 
 var (
@@ -85,7 +85,7 @@ func machineFile(ctx context.Context, o *opened, req Request) ([]byte, error) {
 // bounds, or the roost's machines past those they share, is the bounds on a scaffold; anything else is the roost's own.
 func machineRefusal(err error) error {
 	for _, k := range []error{yamlread.ErrBytes, yamlread.ErrTotal, yamlread.ErrFiles, yamlread.ErrNodes, yamlread.ErrWidth,
-		yamlread.ErrDepth, yamlread.ErrKeyWork, roost.ErrTooMany} {
+		yamlread.ErrDepth, yamlread.ErrKeyWork, roostdir.ErrTooMany} {
 		if errors.Is(err, k) {
 			return ErrBounds
 		}

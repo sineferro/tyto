@@ -12,14 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // relayModel is the machine the model cases serve: its capture, platform tree and first bundle, and the roost whose

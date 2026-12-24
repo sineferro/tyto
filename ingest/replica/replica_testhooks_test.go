@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // A node draws no address its capture's text holds where no draw swaps it, such as one in free text: serving that

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestStorage(t *testing.T) {

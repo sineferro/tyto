@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/platform"
 )
 
 // redialMillis is how long the emulator waits before it connects a link's socket again once it was closed.

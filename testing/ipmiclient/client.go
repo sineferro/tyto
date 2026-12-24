@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 

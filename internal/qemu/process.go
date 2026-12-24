@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // MaxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.

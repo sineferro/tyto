@@ -5,11 +5,11 @@ what a capture shows that the roost does not yet say. Both read a capture only a
 neither prints a value of it. Every flag and exit code is in [cli.md](../reference/cli.md) and
 [exit-codes.md](../reference/exit-codes.md).
 
-You need a roost holding a sanitized capture in `captures/sanitized/<name>`, its `<name>.sanitize-report.json` beside it,
-and the family the capture belongs to. [capture.md](capture.md) takes a capture; [first-roost.md](first-roost.md) makes a
-roost and a family by hand; [characterize.md](characterize.md) runs both aids in the whole loop, on a simulated unit.
-Neither aid writes or lists anything of IPMI over LAN, which a capture of Redfish does not show: state that by hand, as
-[ipmi.md](ipmi.md#state-it-for-a-platform) says.
+You need a roost holding a sanitized capture in `captures/sanitized/<name>`, its `<name>.sanitize-report.json` beside
+it, and the family the capture belongs to. [capture.md][roost: capture.md] takes a capture;
+[first-roost.md][roost: first-roost.md] makes a roost and a family by hand; [characterize.md](characterize.md) runs both
+aids in the whole loop, on a simulated unit. Neither aid writes or lists anything of IPMI over LAN, which a capture of
+Redfish does not show: state that by hand, as [ipmi.md](ipmi.md#state-it-for-a-platform) says.
 
 ## Scaffold
 
@@ -46,7 +46,7 @@ What is written, always as new files:
   relay written is said on standard error, `tyto roost scaffold: relay <id> at <level>: ...`, ending `the level its
   answer gives, as the family's key reads it` or `a stand-in level, as it answered nothing`. One the capture shows no
   trace of is not written, whatever the family declares: the machine has none, and a node served on the tree serves
-  none. `roost check` refuses a tree that leaves out a controller its capture shows. A capture that relays a controller
+  none. `tyto roost check` refuses a tree that leaves out a controller its capture shows. A capture that relays a controller
   its image's profile does not is refused. A join waits for the host's boot (`host-boot-complete`) where the capture
   shows the host on and past its POST. Where it does not, as with the host off, a boot progress of `None` or a POST
   stage, or none at all, the join answers `always`, a stand-in listed as `relay-readiness`;
@@ -65,10 +65,10 @@ What is written, always as new files:
 - the states the capture records, when it records any, and the unit it records, as `tyto capture tag --unit` gives it,
   as its entry's `unit`;
 - with `--machine <name>`, `machines/<name>.yaml`: a style for each controller that answered and each answered resource
-  as plain data. The set lists the capture first, its primary, which `roost compare` holds the tree to, and the machine
+  as plain data. The set lists the capture first, its primary, which `tyto roost compare` holds the tree to, and the machine
   beside it, which scenarios start. The file holds bodies copied from the sanitized capture, out of its report's reach:
   review it and commit it as any machine file. It is held to a machine file's limits, and with the roost's machines to
-  the limits they share ([roost.md](../reference/roost.md#limits)), so a capture of more resources than one sequence of a
+  the limits they share ([roost.md][roost: roost.md#limits]), so a capture of more resources than one sequence of a
   machine holds, or one the roost's machines leave no room for, is refused.
 
 A platform tree that is there already is never written into, whatever it holds, and no file that is there is touched:
@@ -101,7 +101,7 @@ A line is the capture, a class, the file that would say it, a count, and where. 
 | `state`, `level` | a state or level the capture records that the set's entry for it does not tag |
 | `fingerprint` | answers the family's fingerprint marks name no controller of, but for the known ones below |
 | `image-key` | the BMC's firmware inventory names its image, and the family has no image key rule |
-| `unkeyed` | the family's key cannot read the BMC's image (`/key/image`) or the level of a relayed controller that answered (`/key/relays/<id>`), so `roost scaffold` refuses the capture; the proposal says what keeps the key from reading it, and where the family has no rule for a relay, proposes one over the member the relay answered with its level (the judgements are listed below) |
+| `unkeyed` | the family's key cannot read the BMC's image (`/key/image`) or the level of a relayed controller that answered (`/key/relays/<id>`), so `tyto roost scaffold` refuses the capture; the proposal says what keeps the key from reading it, and where the family has no rule for a relay, proposes one over the member the relay answered with its level (the judgements are listed below) |
 | `page-size` | a collection the capture shows in pages is of a type the family states no page size of |
 | `defect` | answers at a path are JSON that strict JSON refuses, for a name given twice or text that does not decode, and the set naming the capture does not declare them; serve refuses the capture until it does |
 | `untagged` | no set of any platform tree names the capture |
@@ -164,23 +164,23 @@ An `untagged` capture is proposed into the set it fits: a set that lists capture
 gives the capture's family, keyed by the image the capture shows, or by none where the family's key reads none, in a
 tree whose listed captures each show the capture's own system and chassis model. The model is the one the family's key
 reads, or else the `Model` of the first system and chassis. The entry carries the conditions the capture shows on that
-tree, as `roost check` reads them (the host is off where every place the tree binds the host's power to is off), and
-declares the bodies it breaks, as `roost scaffold` writes one. It is proposed only where the tree takes it, as its
-loader holds a set's captures, where the tree holds every relayed controller the capture shows, and where `roost check`
+tree, as `tyto roost check` reads them (the host is off where every place the tree binds the host's power to is off), and
+declares the bodies it breaks, as `tyto roost scaffold` writes one. It is proposed only where the tree takes it, as its
+loader holds a set's captures, where the tree holds every relayed controller the capture shows, and where `tyto roost check`
 would model the capture listed, on the first bundle at the levels it shows whose set it is listed in: where the rows of
 the bundle's sets bind a place the capture does not show, or the capture shows its host booted with the host off, the
 proposal is judged, naming the bundle and the refusal. A set that lists a
 machine and no capture, the one an `unlinked` gap names, takes the capture as its primary, ahead of the machine, where
 the capture is keyed by an image and each machine the set lists shows the capture's system and chassis model: the
 fragment replaces the set's `captures`, judged `check the machine was made of it`, and once it is in, `gaps`, the
-proposal and `roost compare` all hold the tree to the capture. Where neither the capture nor the set is keyed by an
+proposal and `tyto roost compare` all hold the tree to the capture. Where neither the capture nor the set is keyed by an
 image, or a machine shows another model or none, it is judged. A capture keyed by an image, at a level of its BMC that
 the tree of its model holds no set of, joins that tree as a further level set: the proposal makes
 `controllers/bmc/<level>.yaml`, keyed by the image and listing the capture, with the rows of its host's power and image;
 adds the level to the topology's `levels`; and makes a bundle at it, each relay at the level the capture shows, its
 `components` left out and judged for you to state, as a firmware's version is the capture's own text. The tree
 is the one whose listed captures and machines each show the capture's model; the set is proposed only where the tree
-holds a set of each relay at that level, takes the entry, and `roost check` would model the capture on the new bundle,
+holds a set of each relay at that level, takes the entry, and `tyto roost check` would model the capture on the new bundle,
 and never in a tree of another model. The set, its level and its bundle are proposed together or not at all. A
 capture the proposal lists has its measures bound in the same proposal, in the set it goes in: a measure the set of
 another level of the controller binds in a row of that place alone is bound to the signal that row names, which the
@@ -189,10 +189,10 @@ place another bundle that selects the set it would go in binds in a set of its o
 relay's measures went in the relay's set binds them in the BMC's, is bound in the set that lists the capture, sharing
 that row's signal, or judged where that row is a pattern's or names a signal the tree does not hold, where no set
 of the tree lists the capture, or where a set of that bundle lists it: a second row in the shared set would bind the
-place twice where `roost check` starts the other bundle. A run over every
+place twice where `tyto roost check` starts the other bundle. A run over every
 capture proposes nothing twice, and each capture reads the roost as what the run proposed before it would leave it: a
 second capture's rows, its listing and the room it has are judged against the first's level sets, bundles, rows and
-listings, so that what the run proposes, applied together, `roost check` takes. Of two captures whose proposals
+listings, so that what the run proposes, applied together, `tyto roost check` takes. Of two captures whose proposals
 exclude each other, the one the run proposes for first holds.
 Otherwise the proposal is judged and holds no YAML: where
 no set fits, or the family's key does not read the image a set is keyed by; where the capture shows no model, or no
@@ -312,13 +312,13 @@ the manager or a member that nothing shows is the BMC's is read, the judgement c
 out. Its pattern is fitted to the names they all give, as a relay's is, with the same judgements, or cuts the one dotted
 version of a word that holds a stamp of the build beside it, as `4.1.2-20250210`, where the names do not differ. Where no
 such member is there, or no pattern fits, the rule is judged with those counts. With it goes the key of each set that
-lists a capture of the family, whichever capture is named, since `roost check` refuses a set with no key once the family
+lists a capture of the family, whichever capture is named, since `tyto roost check` refuses a set with no key once the family
 has one: its `version` is what the rule cuts from the capture, and where the captures a set lists give several versions
 it is judged, since a set is keyed by one.
 
 What is printed of the capture as it holds it is this, and no more: resource paths, as the sanitized capture names them,
 in rows, signal names, roles and broken bodies' declarations, a broken body's query with them (a role whose path may
-name a part by an id of the unit's own is judged, not printed, and `roost scaffold` writes the same paths); a gauge's
+name a part by an id of the unit's own is judged, not printed, and `tyto roost scaffold` writes the same paths); a gauge's
 reading and a page size, numbers; JSON pointers to the members a row reads; a relayed controller's level and the line,
 channel and version its image key cuts, tokens; collection type names; header names, and the values of those whose form
 tyto knows; the member names of the unauthorised answer's body; and the state names and unit label the capture is tagged
@@ -331,3 +331,7 @@ capture's name is the roost's own, so no captured value names the family. Every 
 `--propose` exits 1 when there is a gap and 0 when there is none. The gaps past the bound on a class are counted on a
 last line, `# more: <capture> <n> gaps past the bound of their class are not proposed: do what the fragments of that
 class say, then propose again`.
+
+[roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
+[roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md
+[roost: roost.md#limits]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#limits

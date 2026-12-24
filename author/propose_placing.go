@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/roost"
 )
 
 // undeclarable is the judgement on a broken body at a path no set can declare.
@@ -136,7 +136,7 @@ func (p *proposer) entering(c capSet) Fragment {
 			lists = "the run proposes into the set"
 		}
 		return judge("the capture " + held[same].Sanitized + ", which " + lists + ", shows the same conditions: " +
-			"where the two are of separate units, tag each with its own (tyto capture tag --in " + roost.SanitizedDir +
+			"where the two are of separate units, tag each with its own (tyto capture tag --in " + roostdir.SanitizedDir +
 			"/<name> --unit <label>) and give the entry listed its unit, then propose again; else list only one of them")
 	}
 	id := c.controller + "/" + strings.TrimSuffix(path.Base(c.file), ".yaml")
@@ -155,7 +155,7 @@ func (p *proposer) entering(c capSet) Fragment {
 			entries = append(entries, entryMap(l))
 		}
 		f.Replace, f.Judgements = true, []string{"the set lists a machine and no capture: the capture is proposed as its " +
-			"primary, which roost compare holds the tree to in place of the machine; check the machine was made of it"}
+			"primary, which tyto roost compare holds the tree to in place of the machine; check the machine was made of it"}
 	}
 	f.Value = entries
 	if why := p.startsOn(c.tree, id, e, f); why != "" {
@@ -171,7 +171,7 @@ func (p *proposer) startsOn(tree, holder string, e platform.Capture, with ...Fra
 	fsys, err := p.treeFS(tree, with...)
 	var bundle string
 	if err == nil {
-		bundle, err = roost.Starting(fsys, holder, e)
+		bundle, err = roostdir.Starting(fsys, holder, e)
 	}
 	switch {
 	case err != nil:

@@ -8,8 +8,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The words of a hardware file the machine transitions on. A hardware file naming any other is no configuration.

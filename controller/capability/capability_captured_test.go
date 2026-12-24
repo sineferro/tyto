@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // namedPaths are the places a machine's capabilities, as their parameters name them, show state at: the system, where a boot

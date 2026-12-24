@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/literal"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Bound is one property a controller writes from the machine: where it sits in its resource, the key of the

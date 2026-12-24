@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
 )
 
 // Result is what a scaffold wrote: the paths, relative to the roost and sorted, the bodies strict JSON refuses that it
@@ -43,7 +43,7 @@ type Declared struct {
 // machine file, the machine reader's own bound, since a machine holds every answer of the capture.
 var (
 	maxFiles, maxFileBytes, maxTotalBytes, maxSignals = 128, platform.FileBytes(), platform.TotalBytes(), 1024
-	maxMachineBytes                                   = roost.MachineBytes()
+	maxMachineBytes                                   = machinefile.MaxBytes
 )
 
 // Scaffold writes the platform tree req names, and its machine if it names one, from the sanitized capture it names, as
@@ -51,7 +51,7 @@ var (
 // unstated, which a node served on the files lists as a stand-in. Where ctx ends before the files are all written, those
 // written are removed and the error is ErrInterrupted.
 func Scaffold(ctx context.Context, req Request) (Result, error) {
-	if !capdir.ValidFamily(req.Platform) || req.Machine != "" && !capdir.ValidFamily(req.Machine) {
+	if !naming.Valid(req.Platform) || req.Machine != "" && !naming.Valid(req.Machine) {
 		return Result{}, ErrTree
 	}
 	o, err := open(req, false, nil)

@@ -16,11 +16,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/sanitize"
 )
 
 // What the captures of a family show of a not-found answer or of tags that the family cannot state as they show it is
@@ -61,7 +61,7 @@ func TestFamilyApart(t *testing.T) {
 		s, tally := seen(version), newTally()
 		for i := range count {
 			r := importer.Resource{Path: fmt.Sprintf("/r%d", i), Body: fmt.Appendf(nil, `{"Name":"%d"}`, i)}
-			tally.add(r, `"`+(&roost.ETag{Digits: 16, WithPath: withPath}).Digest(r.Path, r.Body)+`"`)
+			tally.add(r, `"`+(&machinefile.ETag{Digits: 16, WithPath: withPath}).Digest(r.Path, r.Body)+`"`)
 		}
 		s.tags = map[string]*tagTally{"bmc": tally}
 		return s

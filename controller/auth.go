@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const (

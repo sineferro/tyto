@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"
 )

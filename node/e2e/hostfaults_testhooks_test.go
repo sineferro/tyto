@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // noBootState is the state the edited hosts end their POST at when they find nothing to boot.

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // untokened serves nodes of a replay with no operator token in the environment until the test ends, and returns what

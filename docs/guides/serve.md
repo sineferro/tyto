@@ -57,7 +57,7 @@ ipmi 127.0.0.1:8623
 [The IPMI guide](ipmi.md) says how to reach it, as which user, and what it answers.
 
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
-needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
+needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md][roost: capture.md];
 it is safe to serve once `tyto capture verify` exits 0 on it.
 
 A replay changes nothing a client writes. To let a client's `PATCH` of a captured resource stick, pass
@@ -84,7 +84,7 @@ tyto serve --roost testing/roost --platform boot --accounts accounts
 
 The tree's set names the capture it is served from, so `--platform` alone serves the tree's own capture. Add
 `--replay DIR` to model another capture on the tree. The capture must fit the tree, and `serve` refuses one that does
-not, with exit 4; [roost.md](../reference/roost.md) says what a tree requires of it.
+not, with exit 4; [roost.md][roost: roost.md] says what a tree requires of it.
 
 A modelled node serves the same Redfish surface, with the machine's state bound into the answers, and IPMI over LAN
 where its platform states it. A client that powers the system off sees it go off, after the delay the model gives. The
@@ -92,7 +92,7 @@ operator API gains the machine's acts, the controllers' resets and lockdown, and
 served with `--replay-writes=pin`.
 
 What a client may change beyond the machine's power and boot is what the tree's sets switch on
-([capabilities.md](../reference/capabilities.md)): firmware updates, staged BIOS settings, writes that do machine acts,
+([capabilities.md][roost: capabilities.md]): firmware updates, staged BIOS settings, writes that do machine acts,
 event subscriptions and the event stream, a replaced certificate and attested parts. A client may also write the account
 policy and the session timeout ([operator.md](operator.md#accounts-and-sessions)).
 
@@ -139,7 +139,7 @@ has not read, so none of it is typed at the next boot. The operator's `machine-c
 `machine-console` has nothing to give, as the guest reads what is typed itself.
 
 The console is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
-[hardware.yaml](../reference/roost.md#hardwareyaml)): the guest then has two, and the first leads nowhere. An operating system
+[hardware.yaml][roost: roost.md#hardwareyaml]): the guest then has two, and the first leads nowhere. An operating system
 has to have its console on that port (`console=ttyS1` on a Linux kernel's command line), or serial over LAN shows the
 firmware's text alone.
 
@@ -311,7 +311,7 @@ An image that could not be given is listed among the run's divergences, as `host
 
 By default the node's BMC is the simulated controller. `--emulate bmc --image bmc=FILE --vm SETTINGS` has the node run the
 BMC's own firmware image in QEMU instead, as the platform tree's `emulation/bmc.yaml` says (see
-[the emulation file](../reference/roost.md#emulationcontrolleryaml)): its flash is built from the image the first time, its
+[the emulation file][roost: roost.md#emulationcontrolleryaml]): its flash is built from the image the first time, its
 boot environment is kept, and its Redfish service is what the firmware itself serves. The node still models the machine
 behind it, so the operator API reads and acts on the machine as before; AC loss and return take the firmware's power and
 give it back, and the operator's reset of the BMC is a reset of the emulated machine.
@@ -350,7 +350,7 @@ loses one transfer; the firmware runs on.
 The recipe's `lines` join the firmware's pins to the machine: its power, reset and NMI outputs act on the computer, and its
 inputs follow the computer's power. The inputs that change together are set one at a time, in the order the recipe lists
 them and with the delays it states for each edge, as a board's lines follow its power good: a firmware may miss an edge
-that comes too close behind another (see [the lines](../reference/roost.md#emulationcontrolleryaml)).
+that comes too close behind another (see [the lines][roost: roost.md#emulationcontrolleryaml]).
 
 The emulator runs in QEMU's seccomp sandbox (`-sandbox`), which QEMU has on Linux alone: elsewhere `tyto serve` refuses
 `--emulate` and names `--no-sandbox`, which runs the emulator outside the sandbox, as it runs the host's program, and so
@@ -499,7 +499,7 @@ stored  surface  update  uplevels
   ```
 
 - A machine is a file in `machines/`. It is the data a fixture is built from, and a tree's set may name it as its
-  capture. You choose a machine by choosing the tree that models it. [roost.md](../reference/roost.md) says how a tree
+  capture. You choose a machine by choosing the tree that models it. [roost.md][roost: roost.md] says how a tree
   names its capture, and [concepts.md](../concepts.md) says what a machine is.
 - A name that is not in the roost is refused with exit 4, as `platforms/nope is refused: the platform tree does not
   load`. Naming neither `--replay` nor `--platform` is a usage error, exit 2.
@@ -603,3 +603,9 @@ kill -INT "$pid"; wait "$pid"
 
 Exit codes: 0 stopped by a signal, 2 a usage error (a bad flag or address, a missing token), 4 the input is refused, 5
 internal. [exit-codes.md](../reference/exit-codes.md) lists them all.
+
+[roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
+[roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
+[roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml

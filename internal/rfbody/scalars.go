@@ -9,7 +9,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // ErrTooMany is a body holding more than its reader's bound.

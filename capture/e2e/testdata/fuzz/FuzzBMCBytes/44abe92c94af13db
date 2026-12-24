@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("01A0021")
-[]byte("0")

@@ -19,17 +19,18 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func write(t *testing.T, dir, rel, body string) {
@@ -47,7 +48,7 @@ func write(t *testing.T, dir, rel, body string) {
 // breaks strict JSON answers.
 func grow(t *testing.T, dir, name, target, text string, headers ...[2]string) {
 	t.Helper()
-	at := filepath.Join(dir, roost.SanitizedDir, name)
+	at := filepath.Join(dir, roostdir.SanitizedDir, name)
 	raw, err := os.ReadFile(filepath.Join(at, "requests.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +362,7 @@ func TestMachineStyles(t *testing.T) {
 			doc := Map{{"apiVersion", "tyto/v1"}, {"kind", "Machine"}, {"family", "plain"}, {"platform", "p"},
 				{"styles", Map{{"bmc", style}}},
 				{"resources", List{Map{{"path", "/redfish/v1"}, {"style", "bmc"}, {"body", body}}}}}
-			_, err := roost.ReadMachine(Emit(doc))
+			_, err := machinefile.Read(Emit(doc))
 			return err
 		}
 		hs := func(kv ...string) []importer.Header {
@@ -493,7 +494,7 @@ func FuzzStyle(f *testing.F) {
 		doc := Map{{"apiVersion", "tyto/v1"}, {"kind", "Machine"}, {"family", "plain"}, {"platform", "p"},
 			{"styles", Map{{"bmc", styleOf(hs)}}},
 			{"resources", List{Map{{"path", "/redfish/v1"}, {"style", "bmc"}, {"body", Map{{"Id", "1"}}}}}}}
-		if _, err := roost.ReadMachine(Emit(doc)); err != nil && !bad(name, value) && !bad(name2, value2) {
+		if _, err := machinefile.Read(Emit(doc)); err != nil && !bad(name, value) && !bad(name2, value2) {
 			t.Fatalf("the machine reader refuses the style: %v", err)
 		}
 	})

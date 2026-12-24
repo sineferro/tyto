@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // AdvancedBy asks the operator to advance the node clock by the duration given.

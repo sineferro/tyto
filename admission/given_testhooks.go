@@ -5,9 +5,9 @@
 package admission
 
 import (
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Given are the parts of a resolution that a test holds already: a capture imported, the families it is served on, which

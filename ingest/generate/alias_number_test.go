@@ -5,8 +5,8 @@ package generate_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // A legacy member joins a sensor by the number the family says the sensor gives at its pointer, and by no other.

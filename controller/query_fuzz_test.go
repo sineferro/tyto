@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 )
 
 func TestLocated(t *testing.T) {

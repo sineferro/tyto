@@ -14,15 +14,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/capture"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func request(extra ...func(*author.Request)) author.Request {
@@ -222,7 +223,7 @@ func TestScaffoldGuards(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := roost.ReadMachine(data)
+		m, err := machinefile.Read(data)
 		if err != nil {
 			t.Fatalf("the machine does not read back: %v", err)
 		}
@@ -292,7 +293,7 @@ func jsonOf(t *testing.T, v any) string {
 // holds.
 func capturedBodies(t *testing.T, dir, name string) map[string]any {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +333,7 @@ func TestTaggedFamily(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				dir := authortest.Empty(t)
 				authortest.CaptureAs(t, dir, "relay", "cap", recorded)
-				in := filepath.Join(dir, roost.SanitizedDir, "cap")
+				in := filepath.Join(dir, roostdir.SanitizedDir, "cap")
 				if _, err := author.Find(author.Request{Roost: dir, Capture: "cap"}); !errors.Is(err, author.ErrFamily) {
 					t.Errorf("before the tag: Find = %v, want %v", err, author.ErrFamily)
 				}
@@ -340,11 +341,10 @@ func TestTaggedFamily(t *testing.T) {
 				if _, err := author.Scaffold(t.Context(), request(inRoost)); !errors.Is(err, author.ErrFamily) {
 					t.Errorf("before the tag: Scaffold = %v, want %v", err, author.ErrFamily)
 				}
-				if err := capture.Tag(map[string]string{"in": in, "family": "relayed"}); err != nil {
+				if err := capture.Tag(in, capture.Tags{Family: "relayed"}); err != nil {
 					t.Fatalf("Tag = %v", err)
 				}
-				env := sanitize.Env{Stdout: io.Discard, Stderr: io.Discard}
-				if err := sanitize.Verify(env, map[string]string{"in": in, "roost": dir}); exit.Code(err) != 0 {
+				if _, err := sanitize.VerifyOutput(t.Context(), sanitize.Output{In: in, Roost: dir}); exit.Code(err) != 0 {
 					t.Errorf("capture verify after the tag = %v (exit %d), want 0", err, exit.Code(err))
 				}
 				if g, err := author.Find(author.Request{Roost: dir, Capture: "cap"}); err != nil || len(g) != 1 {
@@ -360,12 +360,11 @@ func TestTaggedFamily(t *testing.T) {
 			func(t *testing.T) {
 				dir := authortest.Empty(t)
 				authortest.CaptureAs(t, dir, "relay", "cap", "")
-				in := filepath.Join(dir, roost.SanitizedDir, "cap")
-				if err := capture.Tag(map[string]string{"in": in, "family": "10.0.0.1"}); err != nil {
+				in := filepath.Join(dir, roostdir.SanitizedDir, "cap")
+				if err := capture.Tag(in, capture.Tags{Family: "10.0.0.1"}); err != nil {
 					t.Fatalf("Tag = %v", err)
 				}
-				env := sanitize.Env{Stdout: io.Discard, Stderr: io.Discard}
-				if err := sanitize.Verify(env, map[string]string{"in": in, "roost": dir}); exit.Code(err) != 1 {
+				if _, err := sanitize.VerifyOutput(t.Context(), sanitize.Output{In: in, Roost: dir}); exit.Code(err) != 1 {
 					t.Errorf("capture verify = %v (exit %d), want a finding", err, exit.Code(err))
 				}
 				if _, err := author.Find(author.Request{Roost: dir, Capture: "cap"}); !errors.Is(err, author.ErrReport) {

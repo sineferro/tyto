@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi/records"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )

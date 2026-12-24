@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // Which captures are read over a family does not hang on the capture named or the waivers the run was given: each is read

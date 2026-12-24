@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // vmFile writes text as a settings file in a directory of its own and gives its path.

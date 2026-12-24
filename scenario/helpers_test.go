@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -235,9 +235,9 @@ func (n *scNode) advanced() []time.Duration {
 const scHead = "apiVersion: tyto/v1\nkind: Scenario\n"
 
 // scn reads a scenario of the header lines and the steps given.
-func scn(t *testing.T, head, steps string) *roost.Scenario {
+func scn(t *testing.T, head, steps string) *scenariofile.Scenario {
 	t.Helper()
-	s, err := roost.ReadScenario([]byte(scHead + head + "steps:\n" + steps))
+	s, err := scenariofile.Read([]byte(scHead + head + "steps:\n" + steps))
 	if err != nil {
 		t.Fatalf("the scenario under test does not load: %v", err)
 	}
@@ -266,7 +266,7 @@ func scRun(t *testing.T, head, steps string, tg scenario.Target) scenario.Report
 }
 
 // scGo runs a scenario against a service.
-func scGo(t *testing.T, s *roost.Scenario, tg scenario.Target) scenario.Report {
+func scGo(t *testing.T, s *scenariofile.Scenario, tg scenario.Target) scenario.Report {
 	t.Helper()
 	rep, err := scenario.Run(t.Context(), s, tg)
 	if err != nil {

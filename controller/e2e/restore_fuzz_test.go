@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	rf "github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
 )
 

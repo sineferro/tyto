@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/clock"
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The boot commands, their parameters, and the completion codes of their own.

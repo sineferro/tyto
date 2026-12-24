@@ -6,7 +6,7 @@ plays the board around it, the power lines, the parts on its buses and the host'
 that it models as it does for the simulated controller.
 
 This guide walks you from an image to a served node. [serve.md](serve.md#run-the-bmc-from-its-firmware-image) is the
-reference for how the node behaves and [the emulation file](../reference/roost.md#emulationcontrolleryaml) for every key.
+reference for how the node behaves and [the emulation file][roost: roost.md#emulationcontrolleryaml] for every key.
 What is described here is tried under QEMU with public OpenBMC images. tyto makes no claim that an image runs, or a board
 answers, as it would on real hardware.
 
@@ -14,7 +14,7 @@ Beside this guide you will want:
 
 - [serve.md](serve.md#run-the-bmc-from-its-firmware-image), how an emulated node serves;
 - [operator.md](operator.md) and [operator-api.json](../reference/operator-api.json), the calls that read and act on the machine;
-- [the roost reference on the emulation file](../reference/roost.md#emulationcontrolleryaml), every key of the emulation file;
+- [the roost reference on the emulation file][roost: roost.md#emulationcontrolleryaml], every key of the emulation file;
 - [the command line reference for `tyto fw`](../reference/cli.md#tyto-fw), the flags of the probe.
 
 ## What you need
@@ -341,3 +341,5 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - A large image is read in full to identify it each time a node or a probe starts and at each reset to factory, and
   again to build the drives that are not there yet, at a first start and at each reset to factory, so an image of 16 GiB
   adds that much reading to each.
+
+[roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml

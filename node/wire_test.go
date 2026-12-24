@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // credentials are the Basic credentials of r's account, or none when it has none.

@@ -20,10 +20,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
 )
 
 const (

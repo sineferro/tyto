@@ -16,7 +16,7 @@ linters:
       forbid:
         # A reader of a capture directory it did not make uses a bounded open; Open is for a test's own directory.
         - pattern: ^capdir\.Open$
-          pkg: ^github\.com/sineferro/tyto/internal/format/capdir$
+          pkg: ^github\.com/sineferro/roost/format/capdir$
     lll:
       line-length: 130
       tab-width: 4
@@ -30,14 +30,6 @@ linters:
       # A CLI opening the paths it is given is the point; G304 is for paths that arrive off the network.
       - linters: [gosec]
         text: G304
-      # A BMC presents a self-signed certificate; capture records its facts and offers a pin instead.
-      - path: capture/capture\.go
-        linters: [gosec]
-        text: G402
-      # Certificate fingerprints are still shown as SHA-1, so the sweep has to know them.
-      - path: sanitize/plan\.go
-        linters: [gosec]
-        text: G401|G505
       # RAKP and its session keys are defined over HMAC-MD5 and HMAC-SHA1, and a session must speak them to be answered.
       - path: internal/rmcp/handshake\.go
         linters: [gosec]
@@ -50,8 +42,8 @@ linters:
       - path: node/nodetest/
         linters: [gosec]
         text: G101|G402
-      # WriteAt and EditedRoost write where a test tells them to, which gosec reads as a path that came in from outside.
-      - path: node/nodetest/nodetest\.go|testing/machines/relayed\.go
+      # WriteAt writes where a test tells it to, which gosec reads as a path that came in from outside.
+      - path: node/nodetest/nodetest\.go
         linters: [gosec]
         text: G703
       # The test guest's builder runs tools on the files and variables a test names, shares one read-only image, makes the

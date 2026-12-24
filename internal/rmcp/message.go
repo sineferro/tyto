@@ -2,7 +2,7 @@
 
 package rmcp
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // Message is an IPMI message as a LAN carries it, a request or a response.
 type Message struct {

@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestFound(t *testing.T) {

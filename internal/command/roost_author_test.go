@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // run is tyto with args in the environment environ lists, and what it exited with, printed and said.

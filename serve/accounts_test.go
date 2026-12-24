@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // accountsFile writes accounts as an accounts file and returns its path.

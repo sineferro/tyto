@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/sanitize"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/sanitize"
 )
 
 // verifiedWith records the waivers file each capture's report is verified with, none as "", by capture directory name.

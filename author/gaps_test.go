@@ -11,15 +11,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/roost"
 )
 
 // stocked is a roost whose captures directory holds n directories, each with a report file beside it as a capture has.
 func stocked(t *testing.T, n int) string {
 	t.Helper()
 	dir := authortest.Empty(t)
-	at := filepath.Join(dir, roost.SanitizedDir)
+	at := filepath.Join(dir, roostdir.SanitizedDir)
 	if err := os.MkdirAll(at, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestListings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			r, err := roost.Open(dir)
+			r, err := roostdir.Open(dir)
 			if err != nil {
 				t.Fatal(err)
 			}

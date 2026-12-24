@@ -226,7 +226,7 @@ A restore is one instant to the node's clients: the requests under way are answe
 those that come while it waits for them wait too, then are answered on the state it restored, or on the old one where
 it is refused. A slow client never holds the restore up, nor a move. A request whose body is still streaming in, such
 as a firmware upload, is cut at once. An answer being sent is cut where its client has not read it within one
-[`guard`](../reference/roost.md#profiles-defaults-and-imagesprofile), 10 s unless the profile says otherwise, of when
+[`guard`][roost: roost.md#profiles-defaults-and-imagesprofile], 10 s unless the profile says otherwise, of when
 the restore began to wait; one still being made then is waited for, and has one guard from when it begins to be sent.
 A snapshot the node refuses is refused before that: it waits for nothing and cuts nothing. The operator API stays open
 meanwhile, so a request waiting on the node clock can be let through with a `clock/advance`.
@@ -353,7 +353,7 @@ crash ends.
 ### Give a signal a value from outside
 
 Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware file
-gives such a signal [`input`](../reference/roost.md#hardwareyaml), and whoever knows the value sets it:
+gives such a signal [`input`][roost: roost.md#hardwareyaml], and whoever knows the value sets it:
 
 ```
 $ curl -s -H "$AUTH" -d '{"signal": "shelf.output", "value": "3100.5"}' $O/machine/input
@@ -441,7 +441,7 @@ by name: see [what an emulated BMC serves](serve.md#what-an-emulated-bmc-serves)
 ### Desync: a controller that reports state out of step
 
 A controller whose set has the `desync` capability can answer success to a write or an action and then not do it, or
-do it at a later event, as the set's rules say ([capabilities.md](../reference/capabilities.md#desync)). The machine keeps
+do it at a later event, as the set's rules say ([capabilities.md][roost: capabilities.md#desync]). The machine keeps
 the truth, and the controller reports it unless a rule says it reports the value that was asked. `desync-arm` makes the
 next attempt of an effect desync, as the rule for it says:
 
@@ -493,7 +493,7 @@ Redfish session, and a login then under way opens none. So does a restart that e
 of its `for`, since a hung process is killed and saves nothing; `up` set over `stuck` lets the same process go on, with
 its sessions. `restarting` set on a service that is not stuck is a clean restart and keeps them, idling on the node clock
 meanwhile. A reset of the controller ends them too, unless its set has the `reset-keeps-sessions` capability, which names
-[the reboots that end them all the same](../reference/capabilities.md#reset-keeps-sessions). Accounts, settings and event
+[the reboots that end them all the same][roost: capabilities.md#reset-keeps-sessions]. Accounts, settings and event
 subscriptions outlast a crash of the service.
 
 A stale service answers every read, a query included, from a copy of what its controller and the controllers it relays
@@ -576,21 +576,20 @@ threshold at or past the family's connection cap is refused as a limit the tree 
 
 ### Firmware updates
 
-A controller whose set has the `firmware-update` capability takes an image pushed to the update service's
-`HttpPushUri` as the body, or to its `MultipartHttpPushUri` as the `UpdateFile` part of a form. It answers 202 with a
-`Location` for the task it made, and the task is read at that path. The image is hashed as it streams and kept nowhere,
-so a client may push far more than memory holds; one over the set's `maxImage` is refused unread, and the connection
-closes. An upload must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the
-connection closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not
-read, such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where
-the set states `targets`, an update writes only the firmware its `Targets` name
-([capabilities.md](../reference/capabilities.md#firmware-update)). What the
-digest names is the operator's expectation, if one states it, else the tree's `images.yaml`: the
-versions the image sets land in the pending slots of the parts the controller flashes, to be realised by the resets the
-hardware states, or the image is refused in the form the set names. Where any digest is stated, an image none names is
-refused; where none is, it is taken and sets no version, and `status` counts it as unmapped. A run's `sets` are the
-slots it wrote, as `<component>.<firmware>`. The counts in `status` are of every update the node has run, those that
-`updates` no longer lists included.
+A controller whose set has the `firmware-update` capability takes an image pushed to the update service's `HttpPushUri`
+as the body, or to its `MultipartHttpPushUri` as the `UpdateFile` part of a form. It answers 202 with a `Location` for
+the task it made, and the task is read at that path. The image is hashed as it streams and kept nowhere, so a client may
+push far more than memory holds; one over the set's `maxImage` is refused unread, and the connection closes. An upload
+must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the connection
+closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not read,
+such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where the set
+states `targets`, an update writes only the firmware its `Targets` name
+([capabilities.md][roost: capabilities.md#firmware-update]). What the digest names is the operator's expectation, if one
+states it, else the tree's `images.yaml`: the versions the image sets land in the pending slots of the parts the
+controller flashes, to be realised by the resets the hardware states, or the image is refused in the form the set names.
+Where any digest is stated, an image none names is refused; where none is, it is taken and sets no version, and `status`
+counts it as unmapped. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in `status` are of
+every update the node has run, those that `updates` no longer lists included.
 
 A set that also states `fetch` takes a `SimpleUpdate` too. Its `ImageURI` is fetched over the protocols `fetch` lists,
 among `HTTP` and `HTTPS`, and the fetch is done before the answer, so the image is judged as a pushed one is and the 202
@@ -725,12 +724,12 @@ another word, is a 400.
 ### Event logs and events
 
 A controller whose set has the `event-log` capability appends to its logs as the machine's events happen, by the model
-the set states ([capabilities.md](../reference/capabilities.md#event-log)), and `controller-log` appends an entry by its
-name. With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and
-written to each client of the service's server-sent event stream. A controller that is down, booting, without AC or
-crashed, logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore
-puts them back, drops the subscriptions clients made and ends every stream. A controller reset and a move to another
-level end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
+the set states ([capabilities.md][roost: capabilities.md#event-log]), and `controller-log` appends an entry by its name.
+With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and written
+to each client of the service's server-sent event stream. A controller that is down, booting, without AC or crashed,
+logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore puts
+them back, drops the subscriptions clients made and ends every stream. A controller reset and a move to another level
+end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
 which lists them beside those of its own capture, less any a client deleted.
 [bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
 
@@ -750,7 +749,7 @@ Two limits, where Redfish has more:
 
 - An array is taken whole, with the objects in it. Redfish has an element `{}` leave the one at its place as it is, null take
   it away, and an object given in part merge into it; here each is stored as given.
-- A resource that [`stored-settings`](../reference/capabilities.md#stored-settings) keeps whole takes no write of a member
+- A resource that [`stored-settings`][roost: capabilities.md#stored-settings] keeps whole takes no write of a member
   within its objects: that has the family's `notWritable` form, unless `pointers` names the member.
 
 A snapshot of an earlier version may hold an object that a client gave as `{}`, which then hid each of its members.
@@ -850,3 +849,11 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 - [test-a-tool.md](test-a-tool.md) puts the acts, faults and pins to use in a test of a tool.
 - [ipmi.md](ipmi.md) is the guide to a node's IPMI over LAN.
 - [scenarios.md](scenarios.md) drives these acts from a scenario, so a run is repeatable.
+
+[roost: capabilities.md#desync]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#desync
+[roost: capabilities.md#event-log]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#event-log
+[roost: capabilities.md#firmware-update]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#firmware-update
+[roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
+[roost: capabilities.md#stored-settings]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#stored-settings
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
+[roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

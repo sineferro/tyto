@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
 	surf "github.com/sineferro/tyto/view/life"
 
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 )
 
 // darkCrashed is a node whose BMC's own image a cut flash left dark, and whose surface the load of two requests that the

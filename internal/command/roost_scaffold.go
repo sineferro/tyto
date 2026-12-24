@@ -12,12 +12,12 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/roost"
 )
 
 var authorExits = []exit.Row{
@@ -172,7 +172,7 @@ func authorExit(err error) error {
 	switch {
 	case errors.As(err, &typed):
 		return err
-	case errors.Is(err, roost.ErrNoDir), errors.Is(err, author.ErrCapture), errors.Is(err, author.ErrTree),
+	case errors.Is(err, roostdir.ErrNoDir), errors.Is(err, author.ErrCapture), errors.Is(err, author.ErrTree),
 		errors.Is(err, author.ErrWrite), errors.Is(err, author.ErrLists), errors.Is(err, importer.ErrAbsent):
 		kind = exit.Usage
 	case errors.Is(err, author.ErrVerify):

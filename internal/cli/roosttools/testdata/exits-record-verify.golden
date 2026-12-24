@@ -1,5 +1,0 @@
-Exit codes:
-  0   clean
-  1   a finding
-  2   usage error, or an output that is not what the trace and its stamp say
-  5   internal error

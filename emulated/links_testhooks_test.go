@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu/qmp"
-	"github.com/sineferro/tyto/platform"
 )
 
 // linked is a small board with one link to another controller.

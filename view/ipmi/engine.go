@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
 )
 
 // Engine is one surface's sessions, and what answers its datagrams. Handle is one listener's to call, one datagram at a

@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -248,7 +248,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 	t.Run("T-EMUC-100", func(t *testing.T) {
 		t.Run("T-EMUC-101", func(t *testing.T) {
 			qemu, image := liveSettings(t, liveRomulus)
-			recipe := filepath.Join("..", "platform", "testdata", "emulation", "romulus.yaml")
+			recipe := filepath.Join("testdata", "emulation", "romulus.yaml")
 			fw = bootMachine(parent, "stepped", qemu, image, recipe, nil)
 			flash = filepath.Join(fw.emulatedOf().Directory(), "flash1.img")
 			fw.await(t, "the host's firmware in the inventory", liveSettle, func() bool { return fw.inventoried(biosVersion) })

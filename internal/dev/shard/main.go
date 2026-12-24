@@ -2,7 +2,7 @@
 
 // Command shard runs go test with the slow packages split across processes.
 //
-//	shard [-go PROGRAM] [-untagged-only TAG] [-race-needs-go] [-also PKG[=TEST,...]]... [-skip PKG]... [-json]
+//	shard [-go PROGRAM] [-untagged-only TAG] [-race-needs-go] [-also PKG]... [-skip PKG]... [-json]
 //	      [-times FILE [-record | -record-from FILE]] [-part K/N] [-shard PKG=K]... [-short PKG]... [PATTERN...]
 //	      [-- GOTESTFLAGS...]
 //
@@ -18,8 +18,8 @@
 // each package's by name, and a package with none is left out: the tests of the release build, which a run with the tag
 // cannot reach. With -race-needs-go only the packages whose test binary holds a go statement of the module's own non-test
 // code are run, and each whose path ends in /e2e must be named by -also or -skip: an end-to-end test builds most of the
-// module whatever it is about, so its go statements say nothing. -also keeps a package whole in either narrowed run, and
-// with -untagged-only PKG=TEST,... adds those tests of it, each checked to have run once. -skip leaves a package out.
+// module whatever it is about, so its go statements say nothing. -also keeps a package that has none. -skip leaves a
+// package out of any run.
 // These narrow the run before any part is cut, so the parts still cover what is left exactly once.
 //
 // With -part K/N the run is only part K of N balanced parts: each sharded set of tests and each other package goes to
@@ -75,27 +75,6 @@ func (s *splits) Set(v string) error {
 	return nil
 }
 
-// extra is an -also flag's package and the tests of it to run; nil runs the whole package.
-type extra struct {
-	pkg   string
-	tests []string
-}
-
-type extras []extra
-
-func (e *extras) Set(v string) error {
-	pkg, names, named := strings.Cut(v, "=")
-	x := extra{pkg: pkg}
-	if named {
-		x.tests = strings.Split(names, ",")
-	}
-	if pkg == "" || slices.Contains(x.tests, "") {
-		return fmt.Errorf("%q is not PACKAGE, or PACKAGE= and tests separated by commas", v)
-	}
-	*e = append(*e, x)
-	return nil
-}
-
 // pkgs is a repeated flag's packages.
 type pkgs []string
 
@@ -120,8 +99,7 @@ func (p *part) Set(v string) error {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	var shards splits
-	var short, skip pkgs
-	var also extras
+	var short, skip, also pkgs
 	var only part
 	var flags []string
 	if i := slices.Index(args, "--"); i >= 0 {
@@ -140,7 +118,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	untagged := fs.String("untagged-only", "", "TAG: run only the tests that exist only without the tag")
 	needsGo := fs.Bool("race-needs-go", false,
 		"run only the packages whose test binary has a go statement of this module's code; -also or -skip names each e2e one")
-	fs.Func("also", "PACKAGE[=TEST,...]: keep a package, or add those tests of it, in a narrowed run", also.Set)
+	fs.Func("also", "PACKAGE: keep a package that -race-needs-go would leave out", also.Set)
 	fs.Func("skip", "PACKAGE: leave a package out of the run", skip.Set)
 	fs.Func("short", "PACKAGE: run a package's tests with -short", short.Set)
 	if err := fs.Parse(args); err != nil {
@@ -158,10 +136,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		misuse = "-record and -record-from need -times"
 	case *record && *recordFrom != "":
 		misuse = "-record records this run, -record-from another: not both"
-	case len(also) > 0 && *untagged == "" && !*needsGo:
-		misuse = "-also needs -untagged-only or -race-needs-go"
-	case *untagged == "" && slices.ContainsFunc(also, func(x extra) bool { return x.tests != nil }):
-		misuse = "-also PACKAGE=TEST,... needs -untagged-only"
+	case len(also) > 0 && !*needsGo:
+		misuse = "-also needs -race-needs-go"
 	case *record && *untagged != "":
 		misuse = "-record needs every test, not -untagged-only"
 	case *record && only.n > 0:
@@ -329,55 +305,44 @@ type scope struct {
 	untaggedOnly string // only the tests that exist only without this tag
 	needsGo      bool   // only the packages whose test binary starts goroutines, each end-to-end one named below
 	skip         pkgs   // never these
-	also         extras // these whole, or these tests of them, whatever the two above leave out
+	also         pkgs   // these, whatever needsGo leaves out
 }
 
-// narrow returns the packages left, and with untaggedOnly the tests to run of each, nil without it, but for the
-// packages that run whole, which whole names.
-func (r *runner) narrow(all, patterns []string, sc scope) (left []string, tests map[string][]string, whole map[string]bool,
-	err error) {
+// narrow returns the packages left, and with untaggedOnly the tests to run of each, nil without it.
+func (r *runner) narrow(all, patterns []string, sc scope) (left []string, tests map[string][]string, err error) {
 	for _, p := range sc.skip {
 		pkg, err := r.onePackage(p)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		all = slices.DeleteFunc(all, func(q string) bool { return q == pkg })
 	}
-	named := map[string][]string{}
-	whole = map[string]bool{}
-	for _, x := range sc.also {
-		pkg, err := r.onePackage(x.pkg)
+	kept := map[string]bool{}
+	for _, p := range sc.also {
+		pkg, err := r.onePackage(p)
 		if err != nil || !slices.Contains(all, pkg) {
-			return nil, nil, nil, fmt.Errorf("%s is not one package of the run", x.pkg)
+			return nil, nil, fmt.Errorf("%s is not one package of the run", p)
 		}
-		if x.tests == nil {
-			whole[pkg] = true
-		}
-		named[pkg] = append(named[pkg], x.tests...)
+		kept[pkg] = true
 	}
 	left = all
 	if sc.untaggedOnly != "" {
 		if tests, err = r.untaggedOnly(all, patterns, sc.untaggedOnly); err != nil {
-			return nil, nil, nil, err
-		}
-		for pkg, names := range named {
-			tests[pkg] = append(tests[pkg], names...)
-			slices.Sort(tests[pkg])
-			tests[pkg] = slices.Compact(tests[pkg])
+			return nil, nil, err
 		}
 	}
 	if sc.needsGo {
-		unnamed := slices.DeleteFunc(slices.Clone(all), func(p string) bool { return whole[p] || !strings.HasSuffix(p, "/e2e") })
+		unnamed := slices.DeleteFunc(slices.Clone(all), func(p string) bool { return kept[p] || !strings.HasSuffix(p, "/e2e") })
 		if len(unnamed) > 0 {
-			return nil, nil, nil, fmt.Errorf("in neither -also nor -skip: %s; add each to RACEALSO in the Makefile if its tests "+
+			return nil, nil, fmt.Errorf("in neither -also nor -skip: %s; add each to RACEALSO in the Makefile if its tests "+
 				"exercise concurrency, or else to RACESKIP, with the reason", strings.Join(unnamed, " "))
 		}
 		if left, err = r.startsGoroutines(all, patterns); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
-		left = slices.DeleteFunc(slices.Clone(all), func(p string) bool { return !whole[p] && !slices.Contains(left, p) })
+		left = slices.DeleteFunc(slices.Clone(all), func(p string) bool { return !kept[p] && !slices.Contains(left, p) })
 	}
-	return left, tests, whole, nil
+	return left, tests, nil
 }
 
 // item is what one go test process runs, and what its part weighs: a sharded package's set of tests, or one package whole.
@@ -419,12 +384,11 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 	if err != nil {
 		return err
 	}
-	all, selected, whole, err := r.narrow(all, patterns, sc)
+	all, selected, err := r.narrow(all, patterns, sc)
 	if err != nil {
 		return err
 	}
-	// A package runs by name when the run is narrowed to named tests and it is not kept whole.
-	byName := func(pkg string) bool { return selected != nil && !whole[pkg] }
+	byName := selected != nil // the run is narrowed to named tests
 	shorts := map[string]bool{}
 	for _, p := range short {
 		pkg, err := r.onePackage(p)
@@ -461,7 +425,7 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 			continue
 		}
 		ks[pkg] = sh.k
-		if byName(pkg) {
+		if byName {
 			continue
 		}
 		rest = slices.DeleteFunc(rest, func(p string) bool { return p == pkg })
@@ -484,14 +448,16 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 	}
 	// The selected tests run by name, sharded or not, so that each is checked to have run once; a package with none has
 	// no set and does not run.
-	for _, pkg := range slices.DeleteFunc(slices.Clone(all), func(p string) bool { return !byName(p) }) {
-		addSets(pkg, selected[pkg], max(ks[pkg], 1))
+	if byName {
+		for _, pkg := range all {
+			addSets(pkg, selected[pkg], max(ks[pkg], 1))
+		}
+		rest = nil
 	}
-	rest = slices.DeleteFunc(rest, byName)
 	items = append(items, wholeItems(rest, recorded)...)
 	for _, it := range items {
 		_, whole := recorded[it.pkg]["."]
-		if !byName(it.pkg) && (len(recorded[it.pkg]) == 0 || whole != (it.set == nil)) {
+		if !byName && (len(recorded[it.pkg]) == 0 || whole != (it.set == nil)) {
 			r.untimed = append(r.untimed, it.pkg)
 		}
 	}

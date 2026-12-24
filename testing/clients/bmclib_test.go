@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
 	"github.com/sineferro/tyto/testing/gopin"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // fakeDriver writes a driver that prints each argument on a line, then the mode and text of the login file it is named,

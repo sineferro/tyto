@@ -5,8 +5,8 @@ package capability_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/platform"
 )
 
 // allowless is a capture whose resources hold no Allow.

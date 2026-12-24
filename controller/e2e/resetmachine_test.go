@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // TestResetReachesTheMachine pins that a controller's own reset is the machine's BMC reset for that controller, so

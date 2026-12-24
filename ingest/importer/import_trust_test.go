@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // markerLine is a marker whose contents carry the canary, which no refusal may echo.

@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // etag proposes the form of the controller's hex tags over the captures of the family the value stands for: the form most
@@ -238,10 +238,10 @@ func (t *tagTally) add(r importer.Resource, tag string) {
 	want := `"` + strings.ToLower(m[2]) + `"`
 	t.tested[n]++
 	byBody := (profile.ETag{Digits: n}).Tag(nil, r.Path, "", nil, r.Body)
-	if byBody == want || `"`+(&roost.ETag{Digits: n}).Digest(r.Path, r.Body)+`"` == want {
+	if byBody == want || `"`+(&machinefile.ETag{Digits: n}).Digest(r.Path, r.Body)+`"` == want {
 		t.bodies[n]++
 	}
-	if `"`+(&roost.ETag{Digits: n, WithPath: true}).Digest(r.Path, r.Body)+`"` == want {
+	if `"`+(&machinefile.ETag{Digits: n, WithPath: true}).Digest(r.Path, r.Body)+`"` == want {
 		t.paths[n]++
 	}
 }

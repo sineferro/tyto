@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	proto "github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/testing/machines"
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // The identify state is the controller's, which both surfaces show: a stale Redfish shows the one it held, and IPMI, which is

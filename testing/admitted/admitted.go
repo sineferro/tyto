@@ -4,11 +4,11 @@
 package admitted
 
 import (
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // Resolved is req resolved against the roost at dir, tyto's own test roost where dir is empty.
@@ -42,7 +42,7 @@ func Families(dir string) (profile.Table, error) {
 			return profile.Table{}, err
 		}
 	}
-	return roost.FamilyTable(dir)
+	return roostdir.FamilyTable(dir)
 }
 
 // PlatformIn is the platform tree of the roost at dir at bundle.
@@ -56,12 +56,12 @@ func PlatformIn(dir, tree, bundle string) (*platform.Platform, error) {
 }
 
 // open opens the roost at dir, tyto's own test roost where dir is empty.
-func open(dir string) (*roost.Roost, error) {
+func open(dir string) (*roostdir.Roost, error) {
 	if dir == "" {
 		var err error
 		if dir, err = machines.OwnDir(); err != nil {
 			return nil, err
 		}
 	}
-	return roost.Open(dir)
+	return roostdir.Open(dir)
 }

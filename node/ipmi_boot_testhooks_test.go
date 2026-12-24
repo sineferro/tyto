@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A crash of the controller leaves what a snapshot holds, its countdown going on, and none of the parameters.

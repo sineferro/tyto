@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/node"
 )
 

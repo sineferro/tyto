@@ -65,3 +65,13 @@ jobs:
           path: dist/tyto-${{ matrix.os }}-${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 7
+      - name: the licenses of what the binaries hold
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: scripts/licenses.sh > dist/LICENSES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request' && matrix.os == 'linux' && matrix.arch == 'amd64'
+        with:
+          name: tyto-licenses
+          path: dist/LICENSES.txt
+          if-no-files-found: error
+          retention-days: 7

@@ -6,11 +6,11 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // miss is what a family's key cannot read of a capture: the place in the family whose rule would read it, and what keeps
@@ -55,7 +55,7 @@ func unreadOf(o *opened) []miss {
 func answeredRelays(s *importer.Store) []string {
 	ids := map[string]bool{}
 	for _, r := range s.Resources() {
-		if c := ownerOf(r); c != string(answerer.BMC) && capdir.ValidFamily(c) {
+		if c := ownerOf(r); c != string(answerer.BMC) && naming.Valid(c) {
 			ids[c] = true
 		}
 	}

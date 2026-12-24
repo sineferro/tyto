@@ -5,11 +5,11 @@ package node
 import (
 	"strings"
 
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
-	proto "github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // ParameterError is a parameter of the LAN configuration that the BMC cannot have at its place, with the id of the set that

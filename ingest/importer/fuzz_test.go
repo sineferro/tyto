@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 var fuzzLimits = importer.Limits{Bytes: 1 << 20, Records: 256, Body: 64 << 10, Headers: 64}

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // refusalOnly is a service whose images are refused only by the refusals an operator arms: the digests are stated, and a

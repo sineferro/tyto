@@ -13,12 +13,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // Fragment is the YAML that would close a gap, or the part of it a file of the roost can say, at one place of one file.
@@ -113,7 +113,6 @@ var (
 	odataType   = regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9]*(\.v[0-9]+_[0-9]+_[0-9]+)?\.[A-Za-z][A-Za-z0-9]*$`)
 	headerToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
 	authScheme  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,31}`)
-	versionTok  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	systemModel = regexp.MustCompile(`^/redfish/v1/(Systems|Chassis)/[^/]+$`)
 	// unitFree is a segment of a resource path that may name a part the way every unit of a model does, such as 1,
 	// BMC or System.Unit.1: words, and an index of one digit, or a number of two. A host's name, such as
@@ -262,7 +261,7 @@ func (p *proposer) defect(g Gap) {
 	}
 	i, found := p.undeclared[g.Pointer]
 	f := g.fragment(g.File, "")
-	if !found || !roost.DefectPathOK(p.o.rep.Undeclared[i].At) {
+	if !found || !scenariofile.DefectPathOK(p.o.rep.Undeclared[i].At) {
 		p.judge(f, "the path is none a set can declare as it stands: declare it by hand")
 		return
 	}
@@ -274,7 +273,7 @@ func (p *proposer) defect(g Gap) {
 			return
 		}
 	}
-	p.judge(f, "no set names the capture: the entry that lists it declares the body, as roost scaffold and "+
+	p.judge(f, "no set names the capture: the entry that lists it declares the body, as tyto roost scaffold and "+
 		"the proposal of an untagged capture write it")
 }
 

@@ -9,10 +9,10 @@ import (
 	"io"
 	"slices"
 
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/author"
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
 )
 
 var gapsExits = []exit.Row{
@@ -33,7 +33,7 @@ var gapsFlags = slices.Concat([]config.Flag{
 }, verifyFlags)
 
 const roostGapsLong = `List what a sanitized capture shows that the roost's family and platform trees do not say. Each capture is
-read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as roost scaffold reads
+read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as tyto roost scaffold reads
 one: --waivers, which names one capture's and so needs --capture, or else the roost's waivers/<capture>.jsonl where it
 holds one. It is read only if its family is one the roost or tyto has; tyto capture tag --family records it on a
 capture that lacks it. Nothing is written. A capture --capture names that cannot be read is refused. With every capture
@@ -57,12 +57,12 @@ and where in that file, or for a measure in the capture, it belongs. The classes
   fingerprint    answers the family's fingerprint names no controller of, but for the known ones below
   image-key      an inventory member naming the BMC's image, under a family with no image key rule
   unkeyed        the BMC's image, at /key/image, or the level of a relayed controller that answered, at /key/relays/<id>,
-                 that the family's key cannot read: roost scaffold refuses the capture until it does
+                 that the family's key cannot read: tyto roost scaffold refuses the capture until it does
   page-size      a collection the capture shows in pages, of a type the family states no page size of
   defect         answers at a path that strict JSON refuses, which the set naming the capture does not declare: serve
                  refuses the capture until it does
   untagged       a capture that no set of any platform tree names
-  unlinked       a set keyed by the image the capture shows that names a machine and no capture: roost compare holds
+  unlinked       a set keyed by the image the capture shows that names a machine and no capture: tyto roost compare holds
                  what the set binds to the machine, not to the capture, so no measure of such a capture is listed
   refused        a capture that cannot be read, with why, in a run over every capture
 

@@ -12,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // Fragment is a proposal as an applier takes it: the file it goes in, the place, how ("at", "replaces" or "create"), and

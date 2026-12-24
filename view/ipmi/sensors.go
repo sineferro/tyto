@@ -5,9 +5,9 @@ package ipmi
 import (
 	"encoding/binary"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/records"
 )
 
 // Sensors is what the sensors read, as their commands tell it.

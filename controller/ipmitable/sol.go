@@ -2,7 +2,7 @@
 
 package ipmitable
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // SOLSettings are how a controller serves serial over LAN.
 type SOLSettings struct {

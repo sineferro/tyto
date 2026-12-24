@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // A release node starts, and its operator takes a snapshot of it: in a release nothing refuses either.

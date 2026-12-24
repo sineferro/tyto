@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/internal/exit"
 )
 
 const canary = "zq9canary"

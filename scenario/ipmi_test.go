@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -195,10 +195,10 @@ func TestIPMILoginRefused(t *testing.T) {
 }
 
 func TestIPMIFails(t *testing.T) {
-	long := func([]byte) (uint8, []byte, error) { return 0, make([]byte, roost.MaxIPMIData+1), nil }
+	long := func([]byte) (uint8, []byte, error) { return 0, make([]byte, scenariofile.MaxIPMIData+1), nil }
 	lost := func([]byte) (uint8, []byte, error) { return 0, nil, errors.New("PLANTED-ANSWER") }
 	half := strings.Repeat("{$whole}", 2)
-	whole := func([]byte) (uint8, []byte, error) { return 0, make([]byte, roost.MaxIPMIData), nil }
+	whole := func([]byte) (uint8, []byte, error) { return 0, make([]byte, scenariofile.MaxIPMIData), nil }
 	for _, c := range []struct {
 		name, steps string
 		console     *scConsole
@@ -232,7 +232,7 @@ func TestIPMIFails(t *testing.T) {
 	}
 	t.Run("a password of the node's own account past the bytes of one is the node's to refuse", func(t *testing.T) {
 		tg := overIPMI(t, &scConsole{})
-		tg.Admin.Password = strings.Repeat("p", roost.MaxIPMIPassword+1)
+		tg.Admin.Password = strings.Repeat("p", scenariofile.MaxIPMIPassword+1)
 		scFailed(t, scRun(t, scNeeds, cmd(""), tg), 0, -1, -1, "login")
 	})
 	t.Run("a run of more commands than a run may have", func(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // A pulled cable shows its interface's link down, and only that interface's, and only where the capture states a link.

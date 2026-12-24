@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sineferro/tyto/internal/cli"
-	"github.com/sineferro/tyto/internal/cli/roosttools"
-	"github.com/sineferro/tyto/internal/config"
+	"github.com/sineferro/roost/program/cli"
+	"github.com/sineferro/roost/program/commands"
+	"github.com/sineferro/roost/program/config"
 )
 
 const usage = "usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], " +
@@ -38,5 +38,5 @@ func newRoot(environ []string) *cobra.Command { return cli.New(program, usage, t
 
 // tools are tyto's commands, which the references are drawn from too.
 func tools() []cli.Tool {
-	return append(roosttools.Tools(), serveTool(), roostTool(), fwTool())
+	return append(commands.Tools(), serveTool(), roostTool(), fwTool())
 }

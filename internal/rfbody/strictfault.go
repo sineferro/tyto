@@ -7,7 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"io"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // StrictFault is the fault of a body that decodes only once one allowance is made, and says whether there is one. A

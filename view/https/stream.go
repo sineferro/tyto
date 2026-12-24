@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/wire"
 )
 
 // bodyRate is the slowest a streamed body may arrive, in bytes a second, over its whole length: a body is cut once it

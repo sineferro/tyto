@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // recoveryTree is the phased update machine over a tree of two bundles of one controller level. The first states the BIOS

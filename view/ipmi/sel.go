@@ -7,9 +7,9 @@ import (
 	"math"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/sel"
 )
 
 // Log is the controller's event log and the clock that dates it, as the commands of the system event log read and write them.

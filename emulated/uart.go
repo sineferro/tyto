@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/platform"
 )
 
 const (

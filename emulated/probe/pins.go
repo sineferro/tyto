@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/platform"
 )
 
 const pinsEvery = 100 * time.Millisecond

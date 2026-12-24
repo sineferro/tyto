@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Kind is what a quantity is.

@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // Bounds bound what Diff decodes of the bodies that came content-coded: each body to Body bytes, and all of them

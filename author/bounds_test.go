@@ -14,12 +14,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func TestBounds(t *testing.T) {

@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/roost"
 )
 
 // checkCaptureBytes is the bytes a check may read of the roost's sanitized captures, all of them together. It is twice
@@ -19,7 +20,7 @@ import (
 // it stops a roost whose starts read without end, not one whose captures sit far below that bound.
 var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 
-// CheckRoost checks the roost at dir as roost.Checked does, and then holds each start the roost declares to the start a
+// CheckRoost checks the roost at dir as roostdir.Checked does, and then holds each start the roost declares to the start a
 // node makes of it: resolved as serve resolves it, and checked as a node starts. Each capture a set lists beside its
 // primary is held so too, at the bundle it starts on, so that what a check takes a node can model whichever capture of
 // a set it serves. The roost is opened once, and its sanitized captures are read one at a time, all of them within one
@@ -27,18 +28,20 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // the report, and the rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
 func CheckRoost(dir string) (report []string, err error) {
 	var absent, remarks []string
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
-	r.LimitCaptures(checkCaptureBytes)
+	room := checkCaptureBytes
 	ch, err := r.Checked()
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range append(ch.Starts(), ch.Entries()...) {
-		res, err := admission.Resolve(r, admission.For(s))
+		req := admission.For(s)
+		req.Room = &room
+		res, err := admission.Resolve(r, req)
 		if err == nil {
 			var got []node.Remark
 			got, err = node.Remarks(res)
@@ -61,7 +64,7 @@ func CheckRoost(dir string) (report []string, err error) {
 		}
 	}
 	acts := operator.Acts()
-	if err := ch.EachAct(func(a roost.StepAct) error {
+	if err := ch.EachAct(func(a scenariofile.StepAct) error {
 		if !takenAct(acts, a) {
 			ref := admission.Refuse(admission.KindScenario, nil)
 			ref.Where = fmt.Sprintf("%s step %d", a.File, a.Step)
@@ -82,7 +85,7 @@ func CheckRoost(dir string) (report []string, err error) {
 
 // takenAct says whether the operator API has the act of the step, takes its body (or, where a value is only known at a
 // run, the names of its members) and documents the status the step expects of it. A body past its bound is taken by none.
-func takenAct(acts []operator.Act, a roost.StepAct) bool {
+func takenAct(acts []operator.Act, a scenariofile.StepAct) bool {
 	i := slices.IndexFunc(acts, func(x operator.Act) bool { return x.Name == a.Act })
 	if i < 0 || a.Past {
 		return false
@@ -99,7 +102,7 @@ func takenAct(acts []operator.Act, a roost.StepAct) bool {
 var ErrInternal = errors.New("serve: a node's start failed for no reason of the roost")
 
 // refusedStartOf is the refusal of start s for err, and ErrInternal for a failure that is no refusal.
-func refusedStartOf(s roost.Launch, err error) error {
+func refusedStartOf(s roostdir.Launch, err error) error {
 	var ref *admission.Refusal
 	if !errors.As(err, &ref) {
 		return ErrInternal

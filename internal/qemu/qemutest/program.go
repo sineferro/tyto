@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // NoSandbox is what a test's settings say of the program's sandbox: off on a system other than Linux, which has none.

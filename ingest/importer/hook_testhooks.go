@@ -4,7 +4,7 @@
 
 package importer
 
-import "github.com/sineferro/tyto/internal/format/capdir"
+import "github.com/sineferro/roost/format/capdir"
 
 // The caps on the service root's links that a package test lowers.
 var maxRootLinks, maxRootBytes = linkCap, linkByteCap

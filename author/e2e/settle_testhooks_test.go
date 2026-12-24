@@ -7,9 +7,9 @@ package e2e_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // pastRows lowers the stated rows a binding reads for the test to a few more than a scaffold writes, and returns measures

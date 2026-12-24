@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // Lockdown sets or clears the controller's lockdown. It must not be called from within a request.

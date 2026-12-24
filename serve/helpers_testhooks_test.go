@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // nodeStarts counts the nodes that start until the test ends.

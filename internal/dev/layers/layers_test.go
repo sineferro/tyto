@@ -21,10 +21,29 @@ import (
 
 const module = "github.com/sineferro/tyto"
 
+// library is the module of the roost and what fills and reads it. A rule names its packages as library/...,
+// such as roost/platform.
+const library = "roost"
+
+// files are the packages of the roost and of the files in it that say what a machine should answer or what is done to it.
+var files = []string{"roost/format/roostdir", "roost/format/machinefile", "roost/format/scenariofile", "roost/format/toolfile",
+	"roost/errobj"}
+
+// relative is the name the rules have for an imported package, or "" for one of neither module.
+func relative(imported string) string {
+	if to, ok := strings.CutPrefix(imported, module+"/"); ok {
+		return to
+	}
+	if to, ok := strings.CutPrefix(imported, "github.com/sineferro/"); ok && within(to, library) {
+		return to
+	}
+	return ""
+}
+
 // within reports whether pkg is layer or below it, both module-relative.
 func within(pkg, layer string) bool { return pkg == layer || strings.HasPrefix(pkg, layer+"/") }
 
-// crossing names the layer rule an import of to by from breaks, or "" when it breaks none. Both are module-relative.
+// crossing names the layer rule an import of to by from breaks, or "" when it breaks none. Both are named as relative does.
 func crossing(from, to string) string {
 	switch {
 	case within(to, "author") && !within(from, "author") && !within(from, "internal/command"):
@@ -43,8 +62,8 @@ func crossing(from, to string) string {
 	case within(to, "machine/vm") && (within(from, "controller") || within(from, "view") || within(from, "operator") ||
 		within(from, "machine") && !within(from, "machine/vm")):
 		return "what runs a host in a virtual machine is known to its own package and to what composes a node"
-	case within(from, "machine") && (within(to, "internal/wire") || within(to, "internal/redfish") ||
-		within(to, "internal/rfbody") || within(to, "platform/registry")):
+	case within(from, "machine") && (within(to, "roost/wire") || within(to, "roost/redfish") ||
+		within(to, "internal/rfbody") || within(to, "roost/platform/registry")):
 		return "the machine knows no protocol"
 	// roost compare serves a set as serve does, in-process, so that the node it captures is the one serve would start.
 	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "compare" &&
@@ -52,41 +71,22 @@ func crossing(from, to string) string {
 		return "only serve, the roost's check and compare, and the scenario runner compose nodes"
 	case within(to, "serve") && !within(from, "serve") && !within(from, "internal/command") && !within(from, "testing"):
 		return "serve is a command's wiring, which only the command line and the harness call"
-	case within(from, "testing/machines") && within(to, "machine"):
-		return "the machine oracle takes no fact from the simulator"
-	case (within(from, "view/https") || within(from, "view/ipmi")) && within(to, "platform"):
+	case (within(from, "view/https") || within(from, "view/ipmi")) && within(to, "roost/platform"):
 		return "a listener is told its caps, and reads no platform data"
-	case within(from, "platform") && (within(to, "machine") || within(to, "controller") || within(to, "view") ||
-		within(to, "operator") || within(to, "node") || within(to, "ingest")):
-		return "platform data knows nothing that reads it"
 	case (within(from, "machine") || within(from, "controller") || within(from, "view") || within(from, "operator")) &&
-		(within(to, "ingest") || within(to, "platform/answerer")):
+		(within(to, "ingest") || within(to, "roost/platform/answerer")):
 		return "only the node reads a capture"
-	case within(to, "roost") && (within(from, "machine") || within(from, "controller") || within(from, "view") ||
-		within(from, "operator") || within(from, "node") || within(from, "platform") || within(from, "ingest")):
+	case slices.Contains(files, to) && (within(from, "machine") || within(from, "controller") ||
+		within(from, "view") || within(from, "operator") || within(from, "node") || within(from, "ingest")):
 		return "the simulator reads no roost"
-	case within(from, "roost") && within(to, "testing"):
-		return "a roost is read by the release tree, which holds no test code"
-	case within(from, "roost") && within(to, "operator"):
-		return "a roost is data, which knows nothing that acts on a machine"
-	case within(from, "roost") && within(to, "admission"):
-		return "admission refuses what a roost holds, so the roost never imports it"
-	case within(from, "roost") && within(to, "scenario"):
-		return "a roost is read by the scenario runner, which it never imports"
 	case within(from, "admission") && (within(to, "machine") || within(to, "ingest/generate")):
 		return "admission resolves what a node starts on, and knows no machine and no generator"
-	case within(from, "internal/format") && within(to, "internal/exit"):
-		return "a format holds words, and the command that writes them says how it exits"
 	case within(from, "admission") && within(to, "view"):
 		return "admission holds a start to the caps that platform data states, and knows no view"
 	case within(from, "author") && (to == "controller" || to == "machine"):
 		return "the authoring aids write roosts, and use no more of the simulator than its leaf words"
 	case within(from, "controller/literal") && within(to, "controller"):
 		return "the forms of a number are a leaf that knows no controller"
-	case within(from, "internal/ipmi") && within(to, "internal/rmcp"):
-		return "the IPMI vocabulary knows nothing of the wire that carries it"
-	case within(to, "internal/rmcp") && treeOf(from) != "":
-		return "the roost and what fills and reads it speak no RMCP+"
 	case within(from, "scenario") && (within(to, "testing") || within(to, "node") || within(to, "operator")):
 		return "the scenario runner knows no test code and no node"
 	}
@@ -102,16 +102,23 @@ func runner(from, to, file string) string {
 	return ""
 }
 
-// oracle names the rule a simulator file breaks by importing to, or "" when it breaks none: a machine's fixture is
-// built from its file alone, so only the simulator's tests reach the builders, and the sanitizer reads a roost, so only
-// they reach more of it than what its base rules class.
+// support are the directories whose code only tests link: the harness, the development tools, the doubles and what an
+// author's or a program's tests share.
+var support = append([]string{"testing", "internal/dev", "author/authortest", "internal/qemu/qemutest"}, doubles...)
+
+// oracle names the rule a file breaks by importing to, or "" when it breaks none: a machine's fixture is built from its file
+// alone, so only tests reach the builders and the rest of the roost module's test support, and the sanitizer reads a roost, so
+// the simulator reaches no more of it than what its base rules class.
 func oracle(from, to, file string) string {
-	simulator := slices.ContainsFunc([]string{"machine", "controller", "view", "operator", "node", "platform", "ingest"},
-		func(layer string) bool { return within(from, layer) })
-	if simulator && (within(to, "testing/build") || within(to, "testing/machines")) && !strings.HasSuffix(file, "_test.go") {
-		return "the simulator never reads the machine oracle"
+	if strings.HasSuffix(file, "_test.go") {
+		return ""
 	}
-	if simulator && within(to, "sanitize") && !within(to, "sanitize/classed") && !strings.HasSuffix(file, "_test.go") {
+	if within(to, "roost/testing") && !slices.ContainsFunc(support, func(dir string) bool { return within(from, dir) }) {
+		return "the release tree uses no test support"
+	}
+	simulator := slices.ContainsFunc([]string{"machine", "controller", "view", "operator", "node", "ingest"},
+		func(layer string) bool { return within(from, layer) })
+	if simulator && within(to, "roost/sanitize") && !within(to, "roost/sanitize/classed") {
 		return "the simulator knows no more of the sanitizer than what its base rules class"
 	}
 	return ""
@@ -140,24 +147,16 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"author/e2e", "author", "aids_test.go", false},
 		{"node", "author", "node.go", true},
 		{"serve", "author", "serve.go", true},
-		{"roost", "scenario", "scenario.go", true},
-		{"roost", "scenario", "scenario_test.go", true},
-		{"roost", "operator", "scenario.go", true},
-		{"roost", "operator", "scenario_test.go", true},
-		{"roost", "internal/redfish", "scenario.go", false},
 		{"scenario", "testing/clients", "scenario.go", true},
-		{"scenario", "testing/machines", "scenario_test.go", true},
-		{"testing/machines", "machine", "declared.go", true},
-		{"testing/machines", "machine/fw", "declared_test.go", true},
+		{"scenario", "testing/admitted", "scenario_test.go", true},
 		{"scenario", "node", "scenario.go", true},
 		{"scenario", "operator", "scenario.go", true},
-		{"scenario", "roost", "scenario.go", false},
+		{"scenario", "roost/format/roostdir", "scenario.go", false},
 		{"serve", "scenario", "serve.go", true},
 		{"internal/command", "scenario", "cli.go", true},
 		{"serve", "scenario", "serve_test.go", false},
 		{"node", "scenario", "scenarios_test.go", false},
 		{"testing/clients", "scenario", "replay.go", false},
-		{"roost", "admission", "checked.go", true},
 		{"admission", "node", "admission.go", true},
 		{"node", "admission", "node.go", false},
 		{"serve", "admission", "check.go", false},
@@ -177,36 +176,39 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"admission", "machine", "resolve.go", true},
 		{"admission", "ingest/generate", "resolve.go", true},
 		{"admission", "view/https", "admit.go", true},
-		{"internal/ipmi", "internal/rmcp", "suite.go", true},
-		{"internal/ipmi/records", "internal/rmcp", "sdr_test.go", true},
-		{"internal/rmcp", "internal/ipmi", "setup.go", false},
-		{"roost", "internal/rmcp", "scenario_test.go", true},
-		{"platform/profile", "internal/rmcp", "ipmi.go", true},
-		{"capture", "internal/rmcp", "capture.go", true},
-		{"record", "internal/rmcp", "record.go", true},
-		{"sanitize", "internal/rmcp", "plan.go", true},
+		{"internal/rmcp", "roost/ipmi", "setup.go", false},
 		{"view/ipmi", "internal/rmcp", "setup.go", false},
-		{"view/ipmi", "platform", "settings.go", true},
-		{"view/https", "platform", "redfish.go", true},
-		{"internal/format/capdir", "internal/exit", "vocabulary.go", true},
-		{"capture", "internal/exit", "exit.go", false},
-		{"admission", "platform", "admit.go", false},
+		{"view/ipmi", "roost/platform", "settings.go", true},
+		{"view/https", "roost/platform", "redfish.go", true},
+		{"admission", "roost/platform", "admit.go", false},
 		{"admission", "ingest/importer", "resolve.go", false},
 		{"internal/jsonwalk", "machine", "jsonwalk.go", true},
-		{"internal/jsonwalk", "internal/wire", "jsonwalk_test.go", true},
+		{"internal/jsonwalk", "roost/wire", "jsonwalk_test.go", true},
 		{"internal/jsonwalk", "internal/jsonwalk", "jsonwalk_test.go", false},
 		{"machine", "internal/jsonwalk", "snapio.go", false},
 		{"controller", "internal/jsonwalk", "durable_form.go", false},
 		{"node", "internal/jsonwalk", "snapshot.go", false},
-		{"machine", "platform/registry", "machine.go", true},
+		{"machine", "roost/platform/registry", "machine.go", true},
 		{"machine", "internal/rfbody", "machine.go", true},
-		{"controller", "platform/registry", "errors.go", false},
-		{"controller", "platform/answerer", "pins.go", true},
-		{"node", "platform/answerer", "node.go", false},
-		{"ingest/replica", "sanitize", "replica.go", true},
-		{"ingest/replica", "sanitize", "replica_test.go", false},
-		{"ingest/replica", "sanitize/classed", "replica.go", false},
-		{"compare", "sanitize", "compare.go", false},
+		{"controller", "roost/platform/registry", "errors.go", false},
+		{"controller", "roost/platform/answerer", "pins.go", true},
+		{"node", "roost/platform/answerer", "node.go", false},
+		{"ingest/replica", "roost/sanitize", "replica.go", true},
+		{"ingest/replica", "roost/sanitize", "replica_test.go", false},
+		{"ingest/replica", "roost/sanitize/classed", "replica.go", false},
+		{"compare", "roost/sanitize", "compare.go", false},
+		{"machine", "roost/wire", "machine.go", true},
+		{"machine", "roost/redfish", "machine.go", true},
+		{"machine", "roost/platform", "machine.go", false},
+		{"node", "roost/format/roostdir", "node.go", true},
+		{"node", "roost/format/machinefile", "node.go", true},
+		{"ingest/replica", "roost/errobj", "replica_test.go", true},
+		{"admission", "roost/format/roostdir", "resolve.go", false},
+		{"serve", "roost/testing/testkit", "serve.go", true},
+		{"node", "roost/testing/machines", "node.go", true},
+		{"node", "roost/testing/machines", "node_test.go", false},
+		{"node/nodetest", "roost/testing/fixtures", "nodetest.go", false},
+		{"testing/roostrun", "roost/testing/testkit", "engine.go", false},
 	} {
 		rule := cmp.Or(crossing(c.from, c.to), runner(c.from, c.to, c.file), oracle(c.from, c.to, c.file))
 		if (rule != "") != c.broken {
@@ -331,10 +333,9 @@ func TestExternalRules(t *testing.T) {
 // layers are the packages the walk must find, so that none goes unchecked.
 var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw",
 	"machine/backend", "controller", "controller/controllertest", "controller/pins", "controller/capability",
-	"controller/ipmitable", "controller/literal", "view/https", "view/ipmi", "operator", "node", "platform", "platform/answerer",
-	"platform/profile", "platform/registry", "clock", "serve", "compare", "internal/roostcheck", "node/nodetest",
-	"roost", "scenario", "admission", "testing/build", "testing/machines", "internal/jsonwalk", "ingest/recorded",
-	"ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/ipmi", "internal/rmcp",
+	"controller/ipmitable", "controller/literal", "view/https", "view/ipmi", "operator", "node", "serve",
+	"compare", "internal/roostcheck", "node/nodetest", "scenario", "admission", "internal/jsonwalk",
+	"ingest/recorded", "ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/rmcp",
 	"internal/rfbody"}
 
 // hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it
@@ -368,14 +369,14 @@ func walkLayers(root string) (seen, broken []string, err error) {
 		}
 		for _, imp := range f.Imports {
 			imported, _ := strconv.Unquote(imp.Path.Value)
-			if slices.Contains(parsers, imported) && !slices.Contains([]string{"internal/command", "internal/command"}, from) {
+			if slices.Contains(parsers, imported) && !slices.Contains([]string{"internal/command"}, from) {
 				broken = append(broken, path+" imports "+imported+": only the command package parses a command line")
 			}
 			if rule := external(from, imported, name); rule != "" {
 				broken = append(broken, path+" imports "+imported+": "+rule)
 			}
-			to, ok := strings.CutPrefix(imported, module+"/")
-			if !ok || from == "" { // the module root's own files are no layer, though they are the release command
+			to := relative(imported)
+			if to == "" || from == "" { // the module root's own files are no layer, though they are the release command
 				continue
 			}
 			if rule := cmp.Or(crossing(from, to), testOnly(to, name), oracle(from, to, name),
@@ -426,6 +427,12 @@ func TestLayersPlanted(t *testing.T) {
 	}
 	if got := plant(t, "serve", "serve.go", "github.com/stmcginnis/gofish"); len(got) != 1 {
 		t.Errorf("a release package importing gofish: %v", got)
+	}
+	if got := plant(t, "machine", "machine.go", "github.com/sineferro/roost/wire"); len(got) != 1 {
+		t.Errorf("the machine importing a protocol of the roost module's: %v", got)
+	}
+	if got := plant(t, "node", "node.go", "github.com/sineferro/roost/format/roostdir"); len(got) != 1 {
+		t.Errorf("the node importing the roost: %v", got)
 	}
 	if got := plant(t, ".", "main.go", "github.com/stmcginnis/gofish"); len(got) != 1 {
 		t.Errorf("the release command importing gofish: %v", got)
@@ -483,8 +490,8 @@ func calls(root, path string, names []string) (found []string, err error) {
 	return found, err
 }
 
-// reads are the files that may start a read of what a start is made of: admission resolves a start, the roost reads its own
-// trees, and the importer and the platform package are what they read with.
+// reads says whether file may start a read of what a start is made of: admission resolves a start, and the importer is what it
+// reads with.
 func reads(file string, allowed ...string) bool {
 	return slices.ContainsFunc(allowed, func(dir string) bool { return strings.HasPrefix(file, dir+"/") })
 }
@@ -496,7 +503,7 @@ func TestStartsAreResolvedNotRead(t *testing.T) {
 		allowed []string
 	}{
 		{module + "/ingest/importer", importerCalls, []string{"admission", "ingest/importer"}},
-		{module + "/platform", platformCalls, []string{"admission", "roost", "platform"}},
+		{"github.com/sineferro/roost/platform", platformCalls, []string{"admission"}},
 	} {
 		found, err := calls("../../..", c.path, c.names)
 		if err != nil {

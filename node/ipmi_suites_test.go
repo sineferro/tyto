@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	proto "github.com/sineferro/tyto/internal/ipmi"
+	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // levelsOf is the data of the levels of the suites, of which the first four are given, in two bytes.

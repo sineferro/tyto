@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // Wait waits until d has passed on c, or until ctx ends, whose error it then gives.

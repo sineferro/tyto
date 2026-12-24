@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/emulated/probe"
-	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 

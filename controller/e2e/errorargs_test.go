@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // TestArgumentsSubstituteInOnePass pins that an argument holding a placeholder is carried as written, in each

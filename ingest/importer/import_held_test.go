@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/platform/answerer"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
 )
 
 // A record gives its headers up to the resource made of it, so they are held once.

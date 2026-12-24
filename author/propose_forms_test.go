@@ -12,15 +12,16 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // notDecoded is the part of the case that watches the decoder, which only the tagged build can do.
@@ -152,7 +153,7 @@ func TestProposedForms(t *testing.T) {
 		t.Run("the tags' form is their most common count, their case, and the digest most of them are", func(t *testing.T) {
 			bodies := []string{`{"a":1}`, `{"a":2}`, `{"a":3}`}
 			digest := func(path, body string, n int, withPath bool) string {
-				return (&roost.ETag{Digits: n, WithPath: withPath}).Digest(path, []byte(body))
+				return (&machinefile.ETag{Digits: n, WithPath: withPath}).Digest(path, []byte(body))
 			}
 			tagged := func(n int, withPath bool, form func(i int, tag string) string) []importer.Resource {
 				var rs []importer.Resource
@@ -407,7 +408,7 @@ func TestProposedForms(t *testing.T) {
 			})
 		t.Run("a broken body is declared only at a path a set can declare it at", func(t *testing.T) {
 			const set = "platforms/p/controllers/bmc/L1.yaml"
-			r, err := roost.Open(authortest.Empty(t))
+			r, err := roostdir.Open(authortest.Empty(t))
 			if err != nil {
 				t.Fatal(err)
 			}

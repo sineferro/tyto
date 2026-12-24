@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // relayDated fails unless the answer's Date is the relay's.

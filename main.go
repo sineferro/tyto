@@ -6,9 +6,9 @@ package main
 import (
 	"os"
 
+	"github.com/sineferro/roost/program/version"
 	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/internal/version"
 )
 
 // stamped is the version that a build gives with -ldflags -X; see scripts/version.sh.

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // maxTasks is the most Tasks a controller holds, the oldest finished dropped first.

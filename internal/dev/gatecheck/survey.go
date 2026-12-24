@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sineferro/roost/format/naming"
 )
 
 // maxRoostScenarios is the most scenario files of a roost a survey reads.
@@ -33,7 +35,7 @@ func roostScenarios(roost string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range es {
-		if name, ok := strings.CutSuffix(e.Name(), ".yaml"); ok && !e.IsDir() && scenarioName.MatchString(name) {
+		if name, ok := strings.CutSuffix(e.Name(), ".yaml"); ok && !e.IsDir() && naming.Valid(name) {
 			out = append(out, name)
 		}
 	}

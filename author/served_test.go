@@ -11,9 +11,9 @@ import (
 
 	"github.com/sineferro/tyto/ingest/generate"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A run reads the captures a set lists within a bound: past it, a measure whose row a capture listed would have to show

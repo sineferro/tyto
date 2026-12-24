@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
 )
 
 // own is tyto's test roost, found beside this package.
@@ -21,7 +21,7 @@ func tytoOwn() own {
 
 // differs says whether the roost's file of the scenario is not tyto's own test roost's of that name: it is different
 // bytes, or tyto's roost holds none.
-func (o own) differs(r *roost.Roost, name string) bool {
+func (o own) differs(r *roostdir.Roost, name string) bool {
 	file := "scenarios/" + name + ".yaml"
 	theirs, err := r.Dir().ReadFile(file)
 	if err != nil {

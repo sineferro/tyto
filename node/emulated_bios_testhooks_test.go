@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // bmcFirmware plays the controller's answers to what the BIOS asks, and keeps what it was asked.

@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sineferro/roost/format/marker"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/marker"
 )
 
 // An input exchanged for a marked one while it is read is never imported as the marked one: the marker is looked for

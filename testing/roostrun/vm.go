@@ -9,12 +9,13 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/guest"
 )
@@ -51,7 +52,7 @@ func onFirstPort(pl *platform.Platform) bool {
 
 // serve judges what a VM cannot run before the node is made, and removes the node's directory once the node is closed,
 // which the node's VM uses until then.
-func (v *VMHost) serve(ctx context.Context, e *engine, s *roost.Scenario, _ roost.Launch, rs *admission.Resolved) (
+func (v *VMHost) serve(ctx context.Context, e *engine, s *scenariofile.Scenario, _ roostdir.Launch, rs *admission.Resolved) (
 	Status, string, error) {
 	if rep, ok := scenario.Unoffered(s, unoffered); ok {
 		return NotApplicable, rep.Failure.String(), nil

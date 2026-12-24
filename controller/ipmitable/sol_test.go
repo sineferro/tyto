@@ -5,7 +5,7 @@ package ipmitable
 import (
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 func TestSOLSettingsValid(t *testing.T) {

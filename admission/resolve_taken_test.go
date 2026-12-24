@@ -6,22 +6,24 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"testing"
 
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/stubbmc"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/sanitize"
 	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
 // stubbed answers GET path with body, in gzip if zipped.
@@ -54,10 +56,6 @@ func TestCaptureIntoRoost(t *testing.T) {
 	if err := os.WriteFile(key, bytes.Repeat([]byte{0x5a}, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(config, []byte("interval: 0s\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	b := stubbmc.New(&stubbmc.Script{Tree: "../testing/testdata/dmtf/public-rackmount1",
 		Auth:     &stubbmc.Auth{User: user, Password: password},
 		Sessions: &stubbmc.Sessions{Location: stubbmc.LocationPath, Delete: stubbmc.DeleteOK},
@@ -68,23 +66,25 @@ func TestCaptureIntoRoost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	var stderr bytes.Buffer
-	env := capture.Env{Stdin: &bytes.Buffer{}, Stdout: &bytes.Buffer{}, Stderr: &stderr, Getenv: func(k string) (string, bool) {
-		v, ok := map[string]string{"TYTO_USER": user, "TYTO_PASSWORD": password}[k]
-		return v, ok
-	}}
-	env.Program.Name, env.Program.Env = "tyto", "TYTO_"
-	if err := capture.Main(t.Context(), env, map[string]string{"target": "https://" + b.Addr(), "insecure": "true", "raw": "true",
-		"label": "plat", "out": raw, "no-probes": "true", "roost": dir, "family": "plain", "config": config}); err != nil {
-		t.Fatalf("capture = %v (stderr %q)", err, stderr.String())
-	}
-	if err := sanitize.Main(sanitize.Env{Stdout: &bytes.Buffer{}, Stderr: &stderr},
-		map[string]string{"in": raw, "out": out, "key": key}); err != nil {
-		t.Fatalf("sanitize = %v (stderr %q)", err, stderr.String())
-	}
 	table, err := admitted.Families(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	made, err := capture.MakeDir(raw, "plat", clock.Real().Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lim := capture.DefaultLimits()
+	lim.Interval = 0
+	run := &capture.Run{Target: &url.URL{Scheme: "https", Host: b.Addr()}, Auth: capture.Auth{User: user, Password: password},
+		Limits: lim, Clock: clock.Real(), Out: made, Dial: (&net.Dialer{}).DialContext, Resolver: &net.Resolver{},
+		Platform: "plat", Role: "bmc", Family: table.Rules["plain"].Seeds, FamilyName: "plain",
+		Relay: table.Rules["plain"].RelayName(), Insecure: true}
+	if sum, err := run.Do(t.Context()); err != nil || sum.Exit != 0 {
+		t.Fatalf("the capture ended exit %d, stop %q: %v", sum.Exit, sum.Stop, err)
+	}
+	if err := sanitize.Run(t.Context(), raw, sanitize.Settings{Out: out, Key: key}); err != nil {
+		t.Fatalf("sanitize = %v", err)
 	}
 	want, rep, err := importer.Import(out, importer.Options{Families: table})
 	if err != nil {

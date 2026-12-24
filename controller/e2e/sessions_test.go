@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 func TestSessionTable(t *testing.T) {

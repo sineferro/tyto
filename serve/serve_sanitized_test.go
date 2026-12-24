@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const stageSet = "platforms/stage/controllers/bmc/L1.yaml"
@@ -51,7 +51,7 @@ func TestInventoryDefect(t *testing.T) {
 			"  - path: /redfish/v1/Systems\n"),
 		machines.Replace(stageSet, "captures: [{machine: stage}]",
 			"captures: [{machine: stage, defects: [{path: \""+defectAt+"\", breaks: duplicate-name}]}]"))
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

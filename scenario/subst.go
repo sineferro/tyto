@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
 )
 
 // lookup is the JSON value a placeholder stands for, and whether the name is in the closed set and has one now.
@@ -26,4 +26,4 @@ func (r *play) lookup(name string) ([]byte, bool) {
 }
 
 // text substitutes every placeholder of s as text.
-func (r *play) text(s string) (string, bool) { return roost.FillText(s, r.lookup) }
+func (r *play) text(s string) (string, bool) { return scenariofile.FillText(s, r.lookup) }

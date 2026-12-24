@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // Pipe carries c to the connection dial opens and back, byte for byte, until either end ends, ctx does, or the far end

@@ -10,9 +10,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
 )

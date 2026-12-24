@@ -37,7 +37,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `max-unhealthy` | fixed | `10m` | cumulative unhealthy time that stops the run |
 | `probe-timeout` | fixed | `270s` | time allowed to each probe |
 | `no-probes` | flag, file | `false` | send no probe |
-| `family` | flag, file |  | the platform family, of the roost or tyto's own: its seeds are added and its relay systems named |
+| `family` | flag, file |  | the platform family, of the roost or built in: its seeds are added and its relay systems named |
 | `roost` | flag, `TYTO_ROOST`, file |  | the roost the run is for; read on each run, never recorded in the capture |
 | `log-pages` | file | `2` | pages fetched after the first, per log entry collection |
 | `log-entries` | file | `20` | entry resources fetched per log entry collection |

@@ -9,8 +9,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // managing names the manager resource whose reset action restarts the controller.

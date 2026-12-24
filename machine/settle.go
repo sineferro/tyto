@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // ErrSettle is a machine that does not settle within the steps Settle takes, or whose act is refused.

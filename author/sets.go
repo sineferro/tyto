@@ -14,13 +14,13 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/roost"
 )
 
 // held is one entry of a set's captures that names the capture, and the set's file.
@@ -95,7 +95,7 @@ func measureSet(named held, owner string, shown map[string]string) string {
 	}
 	tree := treeOfFile(named.file) + "/"
 	level := cmp.Or(named.entry.Levels[owner], shown[owner])
-	if !capdir.ValidFamily(level) {
+	if !naming.Valid(level) {
 		return tree + "controllers/" + owner
 	}
 	return tree + "controllers/" + owner + "/" + level + ".yaml"
@@ -103,7 +103,7 @@ func measureSet(named held, owner string, shown map[string]string) string {
 
 // setsNaming reads the controller sets of the roost's platform trees, a tree whose sets name the capture giving the places
 // its sets state.
-func setsNaming(r *roost.Roost, capture string) (bound, error) {
+func setsNaming(r *roostdir.Roost, capture string) (bound, error) {
 	var b bound
 	root := r.Dir()
 	y := platform.Reader()
@@ -205,7 +205,7 @@ func startRows(root *os.Root, y *yamlread.Reader, tree string, named held,
 	defer sub.Close()
 	holder := path.Base(path.Dir(named.file)) + "/" + strings.TrimSuffix(path.Base(named.file), ".yaml")
 	// A tree that does not load binds as its sets state; roost check says why it does not.
-	name, _ := roost.Starting(sub.FS(), holder, named.entry)
+	name, _ := roostdir.Starting(sub.FS(), holder, named.entry)
 	if name == "" {
 		return nil, false, nil
 	}
@@ -243,7 +243,7 @@ func listing(root *os.Root, dir string, most int) ([]fs.DirEntry, error) {
 		return nil, ErrBounds
 	}
 	for _, e := range es {
-		if !capdir.ValidFamily(strings.TrimSuffix(e.Name(), ".yaml")) {
+		if !naming.Valid(strings.TrimSuffix(e.Name(), ".yaml")) {
 			return nil, ErrSets
 		}
 	}

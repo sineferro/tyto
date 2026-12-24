@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
 )
@@ -100,7 +100,7 @@ func prebuiltYAML(path, sum, run string) string {
 func makeRoost(t testing.TB, name, doc string, src map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "roost")
-	if err := roost.Init(dir); err != nil {
+	if err := roostdir.Init(dir); err != nil {
 		t.Fatal(err)
 	}
 	writeTool(t, dir, name, doc, src)

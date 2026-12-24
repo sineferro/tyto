@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/yamlread"
+	"github.com/sineferro/roost/yamlread"
 )
 
 // Member is one key of a Map and its value.

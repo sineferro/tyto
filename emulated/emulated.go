@@ -24,11 +24,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/dirlock"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The failures of Open, each a fixed word.

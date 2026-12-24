@@ -12,12 +12,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
 )
 
 // The judgements of a measure whose row a check would refuse, or that a run cannot tell of.
@@ -222,16 +222,15 @@ func (p *proposer) served(e platform.Capture) (*served, error) {
 		return nil, ErrBounds
 	}
 	if rd.roost == nil {
-		r, err := roost.Open(p.o.req.Roost)
+		r, err := roostdir.Open(p.o.req.Roost)
 		if err != nil {
 			return nil, err
 		}
-		r.LimitCaptures(2 * importer.DefaultLimits().Bytes)
-		rd.roost = r
+		rd.roost, rd.room = r, 2*importer.DefaultLimits().Bytes
 	}
 	res, err := admission.Resolve(rd.roost, admission.Request{Capture: &admission.Capture{Machine: e.Machine,
-		On: e.On, Sanitized: e.Sanitized}})
-	if room, bounded := rd.roost.CaptureRoom(); err != nil && bounded && room == 0 {
+		On: e.On, Sanitized: e.Sanitized}, Room: &rd.room})
+	if err != nil && rd.room <= 0 {
 		rd.full = true
 		return nil, ErrBounds
 	}

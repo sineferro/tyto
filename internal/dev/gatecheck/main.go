@@ -59,7 +59,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/version"
+	"github.com/sineferro/roost/program/version"
 )
 
 // stamped is the version that make gives with -ldflags -X.

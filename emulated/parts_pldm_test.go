@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/endpoint"
-	"github.com/sineferro/tyto/platform"
 )
 
 func pldmBoard() *platform.Recipe {

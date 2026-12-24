@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/roost/yamlread"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // patchedAs sets the property at pointer, one at the top, of the resource at path to value.

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The signals a computer's power gates are listed, and signals that cannot be compiled are an error, never an empty

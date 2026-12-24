@@ -13,7 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
 )
 
 // Outcome is the class of answer a request must get.
@@ -188,7 +189,7 @@ type Ran struct {
 }
 
 // maxRan bounds what the engine keeps of each output of a run.
-const maxRan = roost.MaxGolden
+const maxRan = roostdir.MaxGolden
 
 // Client is a client the scenario runs.
 type Client interface {
@@ -201,7 +202,7 @@ var errTarget = errors.New("scenario: a scenario run with no scenario, no client
 // gives it with Captured: no request is sent, so a machine is not made n/a by how a served node answers. Each is a read of
 // a path, judged as a read that was answered 200 with the capture's body, or 404 where it holds none. A check that is not
 // met makes the machine NotApplicable, with the word of the check; one that cannot be judged fails the run.
-func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
+func Require(ctx context.Context, s *scenariofile.Scenario, t Target) (Report, error) {
 	if s == nil || t.Bench == nil {
 		return Report{}, errTarget
 	}
@@ -231,7 +232,7 @@ func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 
 // Run runs the scenario's steps against t, in order, stopping at the first that fails. It returns an error only
 // for a run it cannot make or one the context ended; every other failure is in the report, in fixed words.
-func Run(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
+func Run(ctx context.Context, s *scenariofile.Scenario, t Target) (Report, error) {
 	if s == nil || t.Client == nil || t.Redfish == "" {
 		return Report{}, errTarget
 	}
@@ -263,7 +264,7 @@ func Run(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 // Unoffered judges, before a run, a scenario on a node that does not offer the operator's acts that acts names: one that
 // takes such an act, in an entry of its schedule or in a step, is not applicable, its failure at the first (the schedule's
 // entries before the steps) with why "unoffered" and the act's name. ok is false where it takes none.
-func Unoffered(s *roost.Scenario, acts []string) (rep Report, ok bool) {
+func Unoffered(s *scenariofile.Scenario, acts []string) (rep Report, ok bool) {
 	refused := func(i int, act string) (Report, bool) {
 		if slices.Contains(acts, act) {
 			return reportAt(NotApplicable, i, bad("unoffered "+act)), true
@@ -296,9 +297,9 @@ func held(t Target) Target {
 
 // play is the state of one run of a scenario.
 type play struct {
-	s        *roost.Scenario
+	s        *scenariofile.Scenario
 	t        Target
-	with     map[string]roost.Param
+	with     map[string]scenariofile.Param
 	saved    map[string]saved
 	kept     int // bytes saved so far
 	requests int
@@ -311,8 +312,8 @@ type play struct {
 }
 
 // newPlay is a run of s on t that has made no step yet, the values of the machine over the scenario's own.
-func newPlay(s *roost.Scenario, t Target) *play {
-	r := &play{s: s, t: t, with: map[string]roost.Param{}, saved: map[string]saved{}}
+func newPlay(s *scenariofile.Scenario, t Target) *play {
+	r := &play{s: s, t: t, with: map[string]scenariofile.Param{}, saved: map[string]saved{}}
 	maps.Copy(r.with, s.With)
 	maps.Copy(r.with, s.Machines[t.Machine].With)
 	return r
@@ -336,7 +337,7 @@ func reportAt(as Status, i int, f Failure) Report {
 	return Report{Status: as, Failure: f}
 }
 
-func (r *play) step(ctx context.Context, st roost.Step) Failure {
+func (r *play) step(ctx context.Context, st scenariofile.Step) Failure {
 	if st.IPMI == nil { // which may end a session on the node: by its clock, its accounts or what serves it
 		r.hangUp(ctx)
 	}
@@ -357,7 +358,7 @@ func (r *play) step(ctx context.Context, st roost.Step) Failure {
 	return bad("substitution")
 }
 
-func (r *play) operate(ctx context.Context, o *roost.Operator) Failure {
+func (r *play) operate(ctx context.Context, o *scenariofile.Operator) Failure {
 	n := r.t.Bench
 	switch {
 	case n == nil:
@@ -379,7 +380,7 @@ func (r *play) operate(ctx context.Context, o *roost.Operator) Failure {
 	return Failure{}
 }
 
-func (r *play) level(ctx context.Context, b *roost.BundleStep) Failure {
+func (r *play) level(ctx context.Context, b *scenariofile.BundleStep) Failure {
 	if r.t.Bench == nil {
 		return bad("unavailable")
 	}
@@ -396,7 +397,7 @@ func (r *play) level(ctx context.Context, b *roost.BundleStep) Failure {
 // wait polls until its expect holds, and advances the node's clock by every (WaitAdvance) only after a poll that did not
 // meet it; none after the last. Each poll logs in and out of its own session, since the node's sessions time out on its
 // clock, which the advances move. The wall clock is never read.
-func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
+func (r *play) wait(ctx context.Context, w *scenariofile.Wait) Failure {
 	for k := 1; ; k++ {
 		why, idx, f := r.polled(ctx, w)
 		if f.Why != "" {
@@ -422,7 +423,7 @@ func (r *play) wait(ctx context.Context, w *roost.Wait) Failure {
 }
 
 // polled is one poll of a wait: the check that what it reads fails first.
-func (r *play) polled(ctx context.Context, w *roost.Wait) (why string, idx int, f Failure) {
+func (r *play) polled(ctx context.Context, w *scenariofile.Wait) (why string, idx int, f Failure) {
 	if w.IPMI != nil {
 		defer r.hangUp(ctx)
 		a, f := r.commanded(ctx, w.IPMI)
@@ -441,7 +442,7 @@ func (r *play) polled(ctx context.Context, w *roost.Wait) (why string, idx int, 
 }
 
 // poll reads what a wait judges: the operator's status, or its request answered in a session of its own.
-func (r *play) poll(ctx context.Context, w *roost.Wait) (reply, string, Failure) {
+func (r *play) poll(ctx context.Context, w *scenariofile.Wait) (reply, string, Failure) {
 	if w.Request == nil {
 		b, err := r.status(ctx)
 		if err != nil {

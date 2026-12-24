@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // A guarded clock runs each function through its guard, once and when it is due, and is its base in all else.

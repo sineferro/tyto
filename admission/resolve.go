@@ -12,14 +12,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/errobj"
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/roost/errobj"
 )
 
 // Capture is what a start serves in place of a platform tree's own capture: exactly one form.
@@ -37,10 +39,13 @@ type Request struct {
 	Family           string // the capture's family where it is not the one the capture records
 	Pin              bool   // a write is stored as a pin, which a modelled node cannot
 	// Machine reads a machine of the roost by name, for a caller that holds machines read already; nil reads its file.
-	Machine func(name string) (*roost.Oracle, error)
+	Machine func(name string) (*machinefile.Machine, error)
 	// Tree is the files of Platform, for a caller that holds a tree the roost does not, as one it would write, loaded at
 	// Bundle; nil loads the roost's.
 	Tree fs.FS
+	// Room is the bytes that may still be read of sanitized captures, which the capture read lessens: requests that share it
+	// are held to it together, one after another. Nil bounds each capture alone.
+	Room *int64
 }
 
 // Relay is a controller the node serves behind the exposing one: when it answers, and the profile it answers by.
@@ -79,7 +84,7 @@ type Resolved struct {
 }
 
 // Resolve is what a start is asked to be, resolved against the roost r: nil for tyto's own families and no platform.
-func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
+func Resolve(r *roostdir.Roost, req Request) (*Resolved, error) {
 	if req.Platform != "" && req.Pin {
 		return nil, refuse(KindPin, "", nil)
 	}
@@ -173,7 +178,7 @@ func Resolve(r *roost.Roost, req Request) (*Resolved, error) {
 // directory.
 func (r *Resolved) Sanitized() string { return r.sanitized }
 
-// SanitizedDigest is the digest of the sanitized capture the start serves, as roost.CaptureDigest gives it; none where it
+// SanitizedDigest is the digest of the sanitized capture the start serves, as roostdir.CaptureDigest gives it; none where it
 // serves none. It is taken once, when first asked for, so a check that never asks reads no capture twice. A capture that
 // cannot be digested is refused, at the set file that names it.
 func (r *Resolved) SanitizedDigest() (string, error) {
@@ -190,7 +195,7 @@ var ErrNoBundle = errors.New("admission: the platform tree holds no such bundle"
 // bundle, serving the primary capture of
 // that bundle's exposing set, with the request's family and pin setting kept. A
 // bundle the tree lacks is ErrNoBundle.
-func To(r *roost.Roost, req Request) func(bundle string) (*Resolved, error) {
+func To(r *roostdir.Roost, req Request) func(bundle string) (*Resolved, error) {
 	return func(bundle string) (*Resolved, error) {
 		bundles, err := r.Bundles(req.Platform)
 		if err != nil {
@@ -208,7 +213,7 @@ func To(r *roost.Roost, req Request) func(bundle string) (*Resolved, error) {
 // whatever capture of the roost it started on, since a machine's switches are those of the bundle it started at. A start
 // with no tree, or of a capture directory the operator names, has none; one that levels names no family and no pin, which
 // only a capture directory takes, and reads its machines as the start did.
-func LevelOf(r *roost.Roost, req Request) func(bundle string) (*Resolved, error) {
+func LevelOf(r *roostdir.Roost, req Request) func(bundle string) (*Resolved, error) {
 	if req.Platform == "" || req.Capture != nil && req.Capture.Dir != "" {
 		return nil
 	}
@@ -228,7 +233,7 @@ func entryOf(c *Capture, listed []platform.Capture) int {
 }
 
 // For is the request that starts one machine of a roost as the roost declares it.
-func For(s roost.Launch) Request {
+func For(s roostdir.Launch) Request {
 	return Request{Platform: s.Tree, Bundle: s.Bundle, Capture: &Capture{Machine: s.Machine, On: slices.Clone(s.On),
 		Sanitized: s.Sanitized}}
 }
@@ -251,7 +256,7 @@ func treePath(name string) string {
 
 // families are tyto's own families and, with a roost, its, read again for each start: an edit of the roost's families
 // is seen by the next start.
-func families(r *roost.Roost) (profile.Table, error) {
+func families(r *roostdir.Roost) (profile.Table, error) {
 	if r == nil {
 		return profile.Families()
 	}
@@ -259,7 +264,7 @@ func families(r *roost.Roost) (profile.Table, error) {
 }
 
 // platformOf is the platform tree req names, at its one bundle where none is named, and that bundle.
-func platformOf(r *roost.Roost, req Request) (*platform.Platform, string, error) {
+func platformOf(r *roostdir.Roost, req Request) (*platform.Platform, string, error) {
 	where := treePath(req.Platform)
 	if r == nil {
 		return nil, "", refuse(KindPlatform, where, nil)
@@ -328,7 +333,7 @@ func (d declared) faults() map[string]redfish.Fault {
 // capture is the capture c names, imported. A refusal of what c names is of kind, at where; one of the machine's capture
 // itself is at the machine's file, and one of a sanitized capture or of what the reference declares of its capture is at
 // the set file, decl.at. Only a reference declares defects.
-func capture(r *roost.Roost, table profile.Table, c *Capture, req Request, kind Kind, where string, decl declared) (
+func capture(r *roostdir.Roost, table profile.Table, c *Capture, req Request, kind Kind, where string, decl declared) (
 	*importer.Store, importer.Report, error) {
 	forms := 0
 	for _, given := range []bool{c != nil && c.Machine != "", c != nil && c.Dir != "", c != nil && c.Sanitized != ""} {
@@ -348,12 +353,12 @@ func capture(r *roost.Roost, table profile.Table, c *Capture, req Request, kind 
 	case r == nil:
 		return nil, importer.Report{}, refuse(kind, where, nil)
 	}
-	if slices.ContainsFunc(decl.defects, func(d platform.Defect) bool { return !roost.DefectPathOK(d.Path) }) {
+	if slices.ContainsFunc(decl.defects, func(d platform.Defect) bool { return !scenariofile.DefectPathOK(d.Path) }) {
 		return nil, importer.Report{}, refuse(KindCapture, decl.at, nil)
 	}
 	opts := importer.Options{Family: req.Family, Families: table, Defects: decl.faults()}
 	if c.Sanitized != "" {
-		return sanitized(r, c.Sanitized, opts, decl.at)
+		return sanitized(r, c.Sanitized, opts, decl.at, req.Room)
 	}
 	read := r.Machine
 	if req.Machine != nil {
@@ -382,26 +387,26 @@ func capture(r *roost.Roost, table profile.Table, c *Capture, req Request, kind 
 	return s, importer.Report{}, nil
 }
 
-// sanitized is the sanitized capture name of the roost r, imported within the byte budget the roost has left for them,
-// which it is charged what the import read, and never past the bound serve reads one capture within. A name that is no
-// id is refused unopened.
-func sanitized(r *roost.Roost, name string, opts importer.Options, at string) (*importer.Store, importer.Report, error) {
-	if !capdir.ValidFamily(name) {
+// sanitized is the sanitized capture name of the roost r, imported within room where it is given, which is lessened by what
+// the import read, and never past the bound serve reads one capture within. A name that is no id is refused unopened.
+func sanitized(r *roostdir.Roost, name string, opts importer.Options, at string, room *int64) (
+	*importer.Store, importer.Report, error) {
+	if !naming.Valid(name) {
 		return nil, importer.Report{}, refuse(KindCapture, at, nil)
 	}
-	room, bounded := r.CaptureRoom()
-	if bounded {
-		if room == 0 {
+	if room != nil {
+		if *room <= 0 {
 			return nil, importer.Report{}, refuse(KindCapture, at, importer.ErrLimit)
 		}
-		opts.Limits.Bytes = min(room, importer.DefaultLimits().Bytes)
+		opts.Limits.Bytes = min(*room, importer.DefaultLimits().Bytes)
 	}
 	s, rep, err := importer.ImportRoot(r.Dir(), name, opts)
 	switch {
+	case room == nil:
 	case err == nil:
-		r.ChargeCaptures(rep.Read)
-	case errors.Is(err, importer.ErrLimit) && bounded:
-		r.ChargeCaptures(opts.Limits.Bytes)
+		*room -= rep.Read
+	case errors.Is(err, importer.ErrLimit):
+		*room -= opts.Limits.Bytes
 	}
 	if err != nil {
 		return nil, importer.Report{}, refuse(KindCapture, at, err)

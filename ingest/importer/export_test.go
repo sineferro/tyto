@@ -2,7 +2,7 @@
 
 package importer
 
-import "github.com/sineferro/tyto/internal/format/capdir"
+import "github.com/sineferro/roost/format/capdir"
 
 // DirBounds are the bounds an import of a capture directory recording c opens it under.
 func DirBounds(c capdir.Capture, lim Limits) capdir.Bounds { return dirBounds(c, lim) }

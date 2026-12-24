@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/redfish"
 )
 
 type queryKey struct{ path, query string }

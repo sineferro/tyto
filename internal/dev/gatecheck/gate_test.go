@@ -125,35 +125,10 @@ func TestParseGates(t *testing.T) {
 	})
 	t.Run("the repository's gates file parses", func(t *testing.T) {
 		got := repoGates(t, "tools.txt")
-		for _, suite := range []string{"STUB", "CAP", "SAN"} {
-			if len(got[suite]) == 0 {
-				t.Errorf("suite %s has no cases", suite)
-			}
-		}
-		// The recording proxy and the cases that need its traces are gated elsewhere.
-		if r, ok := got["REC"]; ok {
-			t.Errorf("REC = %v, want no REC suite", r)
-		}
-		// 001..007, 200..212, 214..218 and 220..222.
-		if s := got["STUB"]; len(s) != 28 || s[0] != "T-STUB-001" || slices.Contains(s, "T-STUB-213") ||
-			slices.Contains(s, "T-STUB-219") || s[27] != "T-STUB-222" {
-			t.Errorf("STUB = %v, want 28 cases from T-STUB-001 to T-STUB-222 without T-STUB-213 and T-STUB-219", s)
-		}
-		// 001..006, 010..023, 030..037, 040..056, 060..064, 070..081 and 200..273.
-		if c := got["CAP"]; len(c) != 136 || c[0] != "T-CAP-001" || !slices.Contains(c, "T-CAP-077") || c[131] != "T-CAP-269" ||
-			c[135] != "T-CAP-273" {
-			t.Errorf("CAP = %v, want 136 cases from T-CAP-001 to T-CAP-273", c)
-		}
-		// 001..012, 020..023, 030..036, 040..051, 060..064, 066..067, 208, 210..245 and 247..292.
-		trace := []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-207"}
-		if s := got["SAN"]; len(s) != 125 || s[0] != "T-SAN-001" || !slices.Contains(s, "T-SAN-022") || s[124] != "T-SAN-292" ||
-			slices.ContainsFunc(trace, func(c string) bool { return slices.Contains(s, c) }) {
-			t.Errorf("SAN = %v, want 125 cases from T-SAN-001 to T-SAN-292 without the trace cases", s)
-		}
-		// 001..029, 031..145.
-		if r := got["ROOSTKIT"]; len(r) != 144 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
-			r[143] != "T-ROOST-145" {
-			t.Errorf("ROOSTKIT = %v, want 144 cases from T-ROOST-001 to T-ROOST-145 without T-ROOST-030", r)
+		// 001..029, 031..065, 068..071, 073..119 and 121..145.
+		if r := got["ROOSTKIT"]; len(got) != 1 || len(r) != 140 || r[0] != "T-ROOST-001" || slices.Contains(r, "T-ROOST-030") ||
+			r[139] != "T-ROOST-145" {
+			t.Errorf("suites %v, want ROOSTKIT alone, 140 cases from T-ROOST-001 to T-ROOST-145 without T-ROOST-030", got)
 		}
 	})
 	t.Run("the repository's replay gates file parses", func(t *testing.T) {
@@ -187,10 +162,8 @@ func TestParseGates(t *testing.T) {
 		}
 	})
 	t.Run("the repository's model gates files parse", func(t *testing.T) {
-		// 001..007, 010, 011, 020..024, 030..032, 040..042, 050, 051, 060..062, 070..079,
-		// 082..093, 200..250, 261..265, 286..299, 303..323, 325..364, 372, 373, 375, 376..386, 389..391, 405..412, 414..422,
-		// 423..434, 393..403, 437..455, 457..459 and 435, 436; 070, 071, 082..085, 200, 213, 261..265, 286..288, 292, 295,
-		// 300..302, 324, 371, 387, 388, 392, 404, 413, 435, 436 and 456 are case lines.
+		// 070, 071, 082..085, 200, 213, 261..265, 286..288, 292, 295, 300..302, 324, 371, 387, 388, 392, 404, 413, 435, 436,
+		// 456 and 460..462 are case lines.
 		model := repoGates(t, "model.txt")
 		if a := model["ACCT"]; !slices.Equal(a, []string{"T-ACCT-001", "T-ACCT-002"}) {
 			t.Errorf("ACCT = %v, want T-ACCT-001 and T-ACCT-002", a)
@@ -205,24 +178,23 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 281 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 262 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
-			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") || !slices.Contains(m, "T-MODEL-391") ||
-			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") || !slices.Contains(m, "T-MODEL-352") ||
+			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") ||
+			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") ||
 			!slices.Contains(m, "T-MODEL-348") || !slices.Contains(m, "T-MODEL-353") || !slices.Contains(m, "T-MODEL-364") ||
-			!slices.Contains(m, "T-MODEL-405") ||
 			!slices.Contains(m, "T-MODEL-371") || !slices.Contains(m, "T-MODEL-375") || !slices.Contains(m, "T-MODEL-374") ||
 			!slices.Contains(m, "T-MODEL-365") || !slices.Contains(m, "T-MODEL-370") ||
 			!slices.Contains(m, "T-MODEL-423") || !slices.Contains(m, "T-MODEL-426") || !slices.Contains(m, "T-MODEL-427") ||
 			!slices.Contains(m, "T-MODEL-434") || !slices.Contains(m, "T-MODEL-418") ||
 			!slices.Contains(m, "T-MODEL-416") || !slices.Contains(m, "T-MODEL-413") ||
-			!slices.Contains(m, "T-MODEL-393") || !slices.Contains(m, "T-MODEL-403") || !slices.Contains(m, "T-MODEL-437") ||
+			!slices.Contains(m, "T-MODEL-393") || !slices.Contains(m, "T-MODEL-403") ||
 			!slices.Contains(m, "T-MODEL-435") || !slices.Contains(m, "T-MODEL-436") ||
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
 			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") ||
 			!slices.Contains(m, "T-MODEL-463") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 281 cases from T-MODEL-001 to "+
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 262 cases from T-MODEL-001 to "+
 				"T-MODEL-463 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003"}) {
@@ -284,26 +256,6 @@ func TestParseGates(t *testing.T) {
 			}
 		}
 	})
-	t.Run("the repository's proxy gates file parses", func(t *testing.T) {
-		got := repoGates(t, "proxy.txt")
-		// 001..008, 010..014, 020..024, 026..028, 040..047, 050..054, 056, 200..201, 203..206, 210..214, 220..224, 230
-		// and 232..239.
-		if r := got["REC"]; len(got) != 3 || len(r) != 60 || r[0] != "T-REC-001" || r[59] != "T-REC-239" ||
-			!slices.Contains(r, "T-REC-007") || !slices.Contains(r, "T-REC-206") || !slices.Contains(r, "T-REC-224") ||
-			!slices.Contains(r, "T-REC-056") || slices.Contains(r, "T-REC-055") || slices.Contains(r, "T-REC-202") ||
-			slices.Contains(r, "T-REC-231") {
-			t.Errorf("suites %v, want REC holding 60 cases from T-REC-001 to T-REC-239, STUB and SAN", got)
-		}
-		// The synthetic trace's case, which the tools' file leaves out.
-		if s := got["STUB"]; !slices.Equal(s, []string{"T-STUB-213"}) {
-			t.Errorf("STUB = %v, want T-STUB-213 alone", s)
-		}
-		// The sanitizer's trace cases.
-		if s := got["SAN"]; !slices.Equal(s, []string{"T-SAN-037", "T-SAN-065", "T-SAN-200", "T-SAN-201", "T-SAN-202",
-			"T-SAN-203", "T-SAN-204", "T-SAN-205", "T-SAN-206", "T-SAN-207"}) {
-			t.Errorf("SAN = %v, want T-SAN-037, 065 and 200..207", s)
-		}
-	})
 	t.Run("the repository's IPMI gates file parses", func(t *testing.T) {
 		got := repoSuites(t, "ipmi.txt")
 		if s := got["IPMI"]; len(got) != 1 ||
@@ -358,12 +310,12 @@ func TestParseGates(t *testing.T) {
 			return out
 		}
 		unit := repoSuites(t, "emulated.txt")
-		want := ids("T-EMUC", 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 33, 34, 35, 44, 45, 46, 51,
-			54, 56, 57, 61, 62, 63, 65, 66, 67, 68, 70, 71, 90, 91, 92, 93, 94, 104, 105, 106, 107, 108, 115, 116, 117, 118, 119,
-			120, 121, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 150, 151, 152, 153, 154, 155, 156,
-			157, 158, 159, 162, 163, 164, 165, 166, 167, 169, 180, 181, 182, 183, 184, 185, 186, 187, 16)
+		want := ids("T-EMUC", 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 33, 34, 35, 44, 45, 46, 51,
+			54, 56, 57, 61, 62, 63, 65, 66, 67, 68, 70, 71, 90, 91, 92, 93, 94, 104, 105, 107, 108, 117, 118, 119,
+			120, 121, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 150, 151, 152, 153, 154, 155, 156,
+			157, 158, 159, 163, 164, 165, 166, 169, 180, 181, 182, 183, 184, 185, 186, 187, 16)
 		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/ffs", "./emulated/i2c", "./emulated/mctp",
-			"./emulated/probe", "./internal/command", "./machine", "./node", "./platform"}
+			"./emulated/probe", "./internal/command", "./machine", "./node"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
 		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
 			!reflect.DeepEqual(e.Cases, cases) {

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 var _ clock.Clock = (*Scaled)(nil)

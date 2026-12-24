@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/author/authortest"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func TestPageOf(t *testing.T) {

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/testca"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // certsOf is each certificate of the PEM text, in order; a block that is no certificate fails the test.

@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("--fz-boundary\r\n\r\n\r\n--fz-boundary                                                                                                                                                                                                                                                                \r\n")
-int(-55)

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/scenario"
 )
 
 // expectOf is the expect of the one wait a scenario holds.
-func expectOf(t *testing.T, at string) *roost.Expect {
+func expectOf(t *testing.T, at string) *scenariofile.Expect {
 	t.Helper()
 	s := scn(t, "", "  - wait: {operatorStatus: true, polls: 1, expect: {at: {"+at+"}}}\n")
 	return s.Steps[0].Wait.Expect

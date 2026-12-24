@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // errFed is the end of an answer whose body went on: nothing framed it, so the connection ends with it.

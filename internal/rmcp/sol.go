@@ -2,7 +2,7 @@
 
 package rmcp
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // SOL is a packet of the serial over LAN payload, in either direction.
 type SOL struct {

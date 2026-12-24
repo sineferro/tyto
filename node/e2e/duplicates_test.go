@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 const (

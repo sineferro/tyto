@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // judged is what a steps judge was asked: the slots each update it judged would write.

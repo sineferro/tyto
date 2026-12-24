@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 var satellite = machine.Source{Kind: machine.Controller, ID: "satellite"}

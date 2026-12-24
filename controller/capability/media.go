@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The properties of a slot the actions set, and the most bytes of an image.

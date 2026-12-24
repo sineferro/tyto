@@ -19,7 +19,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // uploadMax is the most that is placed in the firmware's upload directory: a host's flash and its archive around it.

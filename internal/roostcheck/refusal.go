@@ -7,6 +7,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
@@ -15,17 +19,15 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
 
 // reasons are the sentinels whose own words may follow a refusal's: the errors of what was read, never the bytes of it.
 var reasons = []error{
 	platform.ErrMissing, platform.ErrRead, platform.ErrTooLarge, platform.ErrVersion, platform.ErrMalformed,
 	platform.ErrReference, platform.ErrTemplates, platform.ErrTwoSources, platform.ErrChain, platform.ErrKey,
-	roost.ErrLayout, roost.ErrTooMany, roost.ErrBytes, roost.ErrNoSuchBundle, roost.ErrMachine, roost.ErrNoFamily,
-	roost.ErrNoTree, profile.ErrClash, profile.ErrBaseline, profile.ErrDecoded, profile.ErrInvalid, profile.ErrTooMany,
+	roostdir.ErrLayout, roostdir.ErrTooMany, roostdir.ErrBytes, roostdir.ErrNoSuchBundle, machinefile.ErrInvalid,
+	roostdir.ErrNoFamily,
+	roostdir.ErrNoTree, profile.ErrClash, profile.ErrBaseline, profile.ErrDecoded, profile.ErrInvalid, profile.ErrTooMany,
 	profile.ErrStray, importer.ErrUnsanitized, importer.ErrVersion, importer.ErrLimit, importer.ErrMalformed,
 	importer.ErrAbsent, importer.ErrDefect,
 	machine.ErrEvent, machine.ErrResetClass, machine.ErrRequest, machine.ErrOutcome, machine.ErrUnreplaceable,
@@ -114,7 +116,7 @@ func wordsOf(err error, among []error) string {
 
 // Models is why roost check would refuse the start req of r, in the words it prints after the place it names: the
 // refusal, and the finer reason it gives; "" where it would model it.
-func Models(r *roost.Roost, req admission.Request) string {
+func Models(r *roostdir.Roost, req admission.Request) string {
 	res, err := admission.Resolve(r, req)
 	if err == nil {
 		err = node.Check(res)

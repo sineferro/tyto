@@ -7,7 +7,7 @@ package node
 import (
 	"testing"
 
-	proto "github.com/sineferro/tyto/internal/ipmi"
+	proto "github.com/sineferro/roost/ipmi"
 )
 
 // What the machine and the clients have done since is no fault of the family, so that a node comes back from a crash over it.

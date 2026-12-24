@@ -28,7 +28,7 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | clean; the marker was removed |
 | 1 | residual findings: the output stays marked, see the report |
-| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix |
+| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped |
 | 5 | internal error |
 
 ## `tyto capture tag`
@@ -91,7 +91,7 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | clean |
 | 1 | residual findings: see the report |
-| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix |
+| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped |
 | 5 | internal error |
 
 ## `tyto record summarize`

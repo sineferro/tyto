@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/scenariofile"
 )
 
-// A body a request sends, a client is given as data and a test compares an answer with is the bytes roost.EncodeBody
+// A body a request sends, a client is given as data and a test compares an answer with is the bytes scenariofile.EncodeBody
 // gives for the value written and the values of the scenario: there is one encoder.
 func TestOneBodyEncoder(t *testing.T) {
 	const doc = `{A: "{n}", B: "{l}", C: "x{s}y", D: "{t}", E: "{system}", F: [null, "{root}", 1.50]}`
 	const head = "roles: [system]\nwith: {n: 5, l: [a, b], s: \"<&>\", t: true}\n"
 	s := scn(t, head, "  - client: {name: c, auth: basic, args: [x], data: "+doc+"}\n")
 	value := s.Steps[0].Client.Data.V
-	want, settled, err := roost.EncodeBody(value, s.Values(s.With, map[string]string{"system": "/redfish/v1/Systems/1"}))
+	want, settled, err := scenariofile.EncodeBody(value, s.Values(s.With, map[string]string{"system": "/redfish/v1/Systems/1"}))
 	if !settled || err != nil || !strings.Contains(string(want), `"B":["a","b"]`) || !strings.Contains(string(want), `"A":5`) {
 		t.Fatalf("EncodeBody = %q, %v, %v", want, settled, err)
 	}

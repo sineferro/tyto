@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/stepclock"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // history is a machine whose events are fixed, and which may have dropped those before them.

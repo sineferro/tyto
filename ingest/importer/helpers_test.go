@@ -5,9 +5,9 @@ package importer_test
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/sanitize"
-	"github.com/sineferro/tyto/testing/fixtures"
 )
 
 // canary is planted wherever input bytes could reach an error or a report; it must never come back.
@@ -185,11 +185,8 @@ func sanitizeInput(dir, in, out string) (err error) {
 	if err := os.WriteFile(key, testKey, 0o600); err != nil {
 		return err
 	}
-	var stderr bytes.Buffer
-	err = sanitize.Main(sanitize.Env{Stdout: io.Discard, Stderr: &stderr}, map[string]string{"in": in, "out": out,
-		"key": key})
-	if err != nil {
-		return fmt.Errorf("the sanitizer exited %d: %s", exit.Code(err), strings.TrimSpace(stderr.String()))
+	if err := sanitize.Run(context.Background(), in, sanitize.Settings{Out: out, Key: key}); err != nil {
+		return fmt.Errorf("the sanitizer exited %d: %w", exit.Code(err), err)
 	}
 	return nil
 }

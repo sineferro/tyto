@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/internal/rfbody"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // pageSize proposes the members a page of the type holds, over the pages of every capture of the family the value stands

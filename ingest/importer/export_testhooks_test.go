@@ -4,7 +4,7 @@
 
 package importer
 
-import "github.com/sineferro/tyto/internal/format/capdir"
+import "github.com/sineferro/roost/format/capdir"
 
 // LowerRootCaps sets the importer's own caps on the service root's links to links and bytes until the func it returns
 // restores them.

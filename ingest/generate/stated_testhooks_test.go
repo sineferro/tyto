@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/platform"
 )
 
 // Rows over bodies bind as they would were each tried at every path and pointer: a row of a literal place tried there

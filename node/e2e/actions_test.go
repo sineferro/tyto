@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The forms the update machine's set may state: two OEM actions of its system, and properties of the system.

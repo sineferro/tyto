@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/ipmi/records"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The commands of the FRU inventory devices, and what the counted machine serves by them.
