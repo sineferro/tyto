@@ -204,7 +204,7 @@ type state struct {
 	session    string
 	lost       error // why a session a login made was not taken, so may be left on the BMC
 	reloginAt  time.Time
-	witness    string           // the first resource read with credentials, asked again when another answers 401
+	witness    string           // the first resource read that needs the credentials, asked again when another answers 401
 	refusing   bool             // a resource was refused though the credentials were taken
 	loggedIn   bool             // the login step is behind the run
 	writeErr   *stop            // the first failure to write the output, held until the next request
@@ -482,6 +482,9 @@ func (s *state) crawl(ctx context.Context) *stop {
 	}
 	if st := s.drain(ctx); st != nil {
 		return st
+	}
+	if s.refusing && s.witness == "" {
+		return stopped(capdir.StopAuth) // a login that opens nothing is as good as refused
 	}
 	if s.r.Probes {
 		if st := s.probe(ctx, s.named, p, nil); st != nil {

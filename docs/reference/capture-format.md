@@ -134,7 +134,7 @@ From the example run:
 | `max-line` | 10 | An answer's head would take its line past 1 MiB (`capdir.MaxLine`) |
 | `unreachable` | 3 | The BMC could not be reached before the login, or answered the login with neither a 2xx nor a refusal |
 | `pin` | 3 | The leaf certificate was refused: not the one pinned, or not trusted |
-| `auth` | 11 | The BMC refused the credentials: a login, only by a 401 or a 403, or by a 401 what the run had read before |
+| `auth` | 11 | The BMC refused the credentials: a login, only by a 401 or a 403, or by a 401 what the run had read before or every resource |
 | `policy` | 4 | The safety guard refused a request |
 | `unhealthy` | 10 | Health checks failed in a row |
 | `unhealthy-time` | 10 | The BMC was unhealthy for too long in all |
@@ -164,7 +164,7 @@ first line of the example, laid out here over several lines:
 - `seq`: the line's number.
 - `phase`: what it was sent for: `session` (the login, the logout and the session collection), `host` (the host's
   power state), `crawl`, `probe`, `health` (the service root, read to learn whether the BMC is well, or after a 401
-  the first resource read with credentials, to learn whether the BMC still takes them) or `pass2`.
+  the first resource read that needs the credentials, to learn whether the BMC still takes them) or `pass2`.
 - `method`, `url`: the request as sent.
 - `from`: the resource whose body linked to it; empty for a seed or a request the run made itself.
 - `reqHeaders`, `respHeaders`: `[name, value]` pairs in wire order.

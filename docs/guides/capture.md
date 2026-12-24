@@ -212,10 +212,11 @@ that collected it. Past 64 places of one original, one finding counts the rest, 
   for a stop of `max-bodies` or `max-line` in `capture.json`: the capture passed a bound no run raises, and it ends.
   After a write error, such as a full disk, make room first: the log says `the output could not be written`, and
   `capture.json` may name no stop.
-- **11**: the BMC refused the credentials: a login answered 401 or 403, which is never sent again, or a resource the run
-  had read before came to answer 401 as well. A resource that alone answers 401 to a session the BMC still takes does not
-  end the run: its 401 is recorded, a warning in the log names it, and the run goes on. To tell the two apart the run logs
-  in again once, then asks again for the first resource it read. With Basic auth there is no login, and a 401 to the first
+- **11**: the BMC refused the credentials: a login answered 401 or 403, which is never sent again, or a resource the
+  run had read before came to answer 401 as well, or, though the login was taken, nothing that needs one could be
+  read. A resource that alone answers 401 to a session the BMC still takes does not end the run: its 401 is recorded,
+  a warning in the log names it, and the run goes on. To tell the two apart the run logs in again once, then asks
+  again for the first resource it read that needs a login. With Basic auth there is no login, and a 401 to the first
   request that carries credentials ends the run.
 - **12**: the logout failed, so a session may be left on the BMC; the request log names it. The capture is sanitized
   all the same.

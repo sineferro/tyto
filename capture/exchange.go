@@ -554,7 +554,7 @@ func (s *state) attempt(ctx context.Context, c call) (reply, *stop) {
 		return rep, st
 	}
 	if rep.resp.Status != http.StatusUnauthorized {
-		if s.witness == "" && rep.err == nil && rep.resp.Status/100 == 2 {
+		if s.witness == "" && rep.err == nil && rep.resp.Status/100 == 2 && !loginless(c.target) {
 			s.witness = c.target
 		}
 		return rep, nil
@@ -601,7 +601,7 @@ func (s *state) attempt(ctx context.Context, c call) (reply, *stop) {
 }
 
 // stands says whether the BMC still takes the run's credentials, a 401 to target aside: it asks again for the first
-// resource it read with them, once. With none read yet nothing says it does not, but for Basic auth, whose first
+// resource it read that needs them, once. With none read yet nothing says it does not, but for Basic auth, whose first
 // request is its login.
 func (s *state) stands(ctx context.Context, target string) (bool, *stop) {
 	switch s.witness {
@@ -612,6 +612,16 @@ func (s *state) stands(ctx context.Context, target string) (bool, *stop) {
 	}
 	rep, st := s.get(ctx, call{phase: capdir.PhaseHealth, target: s.witness, witness: true})
 	return rep.resp == nil || rep.resp.Status != http.StatusUnauthorized, st
+}
+
+// loginless says whether target is one of those the Redfish standard has a BMC answer without a login, so that its answer
+// says nothing of the run's credentials.
+func loginless(target string) bool {
+	switch strings.TrimRight(target, "/") {
+	case "/redfish", "/redfish/v1", "/redfish/v1/$metadata", "/redfish/v1/odata":
+		return true
+	}
+	return false
 }
 
 // inWindow reports whether the last re-login is too recent for another.

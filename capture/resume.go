@@ -218,11 +218,14 @@ func (s *state) reopen() error {
 		return err
 	}
 	for _, l := range re.Requests {
-		if l.Method == "GET" && l.Status/100 == 2 && l.Error == "" && l.URL != serviceRoot && l.Phase != capdir.PhaseProbe {
+		if l.Method == "GET" && l.Status/100 == 2 && l.Error == "" && !loginless(l.URL) && l.Phase != capdir.PhaseProbe {
 			s.witness = l.URL // as the run that read it had it
 			break
 		}
 	}
+	s.refusing = s.witness == "" && slices.ContainsFunc(re.Requests, func(l capdir.Request) bool {
+		return l.Method == "GET" && l.Status == http.StatusUnauthorized
+	})
 	if err := s.rehearse(); err != nil {
 		return err
 	}

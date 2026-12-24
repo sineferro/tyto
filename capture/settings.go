@@ -60,7 +60,8 @@ var Exits = []exit.Row{
 		Words: "partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, " +
 			"or a write error"},
 	{Kind: ExitAuth,
-		Words: "authentication failed: the login answered 401 or 403, or a resource read before came to answer 401"},
+		Words: "authentication failed: the login answered 401 or 403, a resource read before came to answer 401, " +
+			"or none could be read"},
 	{Kind: ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
 	{Kind: ExitUnsanitized, Words: "complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize"},
 }

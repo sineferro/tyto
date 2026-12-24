@@ -6,6 +6,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -133,6 +134,36 @@ func TestRefusedResource(t *testing.T) {
 		r, _ := newRun(t, b)
 		clean(t, driven(t, r, b))
 		wasRead(t, b, child)
+	}))
+	for _, open := range []string{"", "/redfish", "/redfish/v1/$metadata", "/redfish/v1/odata"} {
+		t.Run("a login that opens nothing but "+cmp.Or(open, "the root")+" ends the run, and a resume of one stopped before",
+			inBubble(func(t *testing.T) {
+				closed := func(first ...stubbmc.Rule) *bmc {
+					for _, p := range append([]string{coll, hosts}, letters...) {
+						first = append(first, refusing(p, 0))
+					}
+					if open != "" {
+						first = append(first, at(open, "{}"))
+					}
+					return tree(t, first...)
+				}
+				b := closed()
+				r, _ := newRun(t, b)
+				ended(t, driven(t, r, b), r.Out.Path, 11, "auth")
+				b = closed(fault("GET", letters[4], 1, stubbmc.FaultHang), answer("GET", letters[4], 0, 404, nil, ""),
+					answer("GET", letters[5], 0, 404, nil, ""))
+				r = killable(t, b)
+				cancelled(t, b, r, sent("GET", letters[4]))
+				ended(t, resumeIn(t, b, r.Out.Path, nil), r.Out.Path, 11, "auth")
+			}))
+	}
+	t.Run("a session that expires is replaced where what was read first needs none", inBubble(func(t *testing.T) {
+		b := tree(t, refusing(coll, 0), refusing(hosts, 0), at("/redfish", "{}"), refusing(letters[0], 2),
+			refusing(letters[1], 1))
+		r, _ := newRun(t, b)
+		r.Limits.Interval = 2 * window
+		clean(t, driven(t, r, b))
+		statusesAre(t, readOut(t, r.Out), letters[1], 401, 200)
 	}))
 	t.Run("a resume does not ask again for a refused resource, settled when the run stopped", inBubble(func(t *testing.T) {
 		b := tree(t, refusing(hosts, 0), refusing(letters[0], 0), refusing(letters[1], 0),
