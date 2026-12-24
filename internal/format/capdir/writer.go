@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/atrest"
+	"github.com/sineferro/tyto/internal/marker"
 )
 
 // Writer writes a capture directory, every file under an os.Root that follows no symlink to a file. It
@@ -95,6 +96,46 @@ func create(root *os.Root, name string, data []byte) error {
 	}
 	_, err = f.Write(data)
 	return errors.Join(err, f.Close())
+}
+
+// Unbegun says whether dir holds only what a run stopped before its first journal leaves, some of what Create writes or
+// nothing: such a run sent nothing.
+func Unbegun(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			return false
+		}
+		switch name := e.Name(); name {
+		case marker.Name, "capture.json", "volatile.json", tempName("journal"):
+			if !info.Mode().IsRegular() {
+				return false
+			}
+		case "requests.jsonl", "links.jsonl", "probes.jsonl":
+			if !info.Mode().IsRegular() || info.Size() != 0 {
+				return false
+			}
+		case "bodies":
+			if held, err := os.ReadDir(filepath.Join(dir, name)); err != nil || len(held) != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Clear empties dir of what a run that is Unbegun left in it, for another to start there.
+func Clear(dir string) error {
+	if !Unbegun(dir) {
+		return fmt.Errorf("capdir: %s holds more than the start of a capture", dir)
+	}
+	return empty(dir)
 }
 
 // empty removes everything Create wrote into dir.

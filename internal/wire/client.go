@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -89,7 +90,8 @@ type incoming struct {
 // without one; 204 and 304 and the answer to a HEAD have none. A chunked body is decoded, and its trailers join the headers
 // once it is read to its end. A response it cannot read wraps ErrMalformed; a stream cut short is
 // io.ErrUnexpectedEOF. When it fails after a status line, it returns that response's head as far as
-// it was read, with no body. No length the peer sends sizes memory.
+// it was read, with no body; it returns nil only when the first line is no status line. No length the peer sends sizes
+// memory.
 func readResponse(br *bufio.Reader, method string) (*incoming, error) {
 	in, err := readFinal(br, method)
 	return in, inResponse(err)
@@ -99,13 +101,17 @@ func inResponse(err error) error { return within("response", err) }
 
 func readFinal(br *bufio.Reader, method string) (*incoming, error) {
 	for interim := 0; ; interim++ {
+		var none *incoming
+		if interim > 0 {
+			none = &incoming{}
+		}
 		line, err := readLine(br, interim == 0)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		resp, proto, err := parseStatusLine(line)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		if resp.Headers, err = readFields(br, maxHead-len(line), nil); err != nil {
 			return &incoming{resp: resp}, err
@@ -118,7 +124,7 @@ func readFinal(br *bufio.Reader, method string) (*incoming, error) {
 			return in, nil
 		}
 		if interim == maxInterim {
-			return nil, malformed("more than %d interim responses", maxInterim)
+			return &incoming{}, malformed("more than %d interim responses", maxInterim)
 		}
 	}
 }
@@ -369,7 +375,8 @@ type Exchange struct {
 	// Answered is whether any byte of an answer arrived.
 	Answered bool
 	// Sent is whether the request was written, in part or whole, and Resent whether it was written
-	// again on a new connection after the reused one failed before any byte of an answer.
+	// again on a new connection after the reused one failed before any byte of an answer, or gave a first line that is
+	// no status line.
 	Sent, Resent bool
 	// Written is whether the request was written whole on the connection that last carried it, so an
 	// answer was awaited there: a replacement that never connected leaves it false.
@@ -397,9 +404,10 @@ type Client struct {
 // after MaxBody bytes. It returns the head whenever one was read whole, with the error that ended
 // the exchange early: ErrBodyOver, the body cut short, or sink's own. The connection is kept only
 // when the body was read to its end, nothing the peer sent after it is waiting, and the peer keeps
-// it open. A reused connection that fails before any byte of the answer arrives is replaced once and
-// r sent again on the new one, unless r.Once; nothing else is sent twice. r.Once goes on a new connection
-// when the peer has closed the kept one since its last answer. Cancelling ctx, or the timeout
+// it open. A request goes on a new connection when the peer has closed the kept one, or sent anything on it, since its last
+// answer: bytes past an answer's end are no answer to the next request. A reused connection that fails before any byte of
+// the answer arrives, or whose first line is no status line, as when such bytes come after that look, is replaced once and
+// r sent again on the new one, unless r.Once; nothing else is sent twice. Cancelling ctx, or the timeout
 // passing (c.Timeout, or r.Timeout from the write on when set), closes the connection and ends the exchange.
 func (c *Client) Do(ctx context.Context, r *Request, sink func(*Response, io.Reader) error) (*Response, Exchange, error) {
 	if err := ctx.Err(); err != nil {
@@ -440,14 +448,15 @@ func (c *Client) Do(ctx context.Context, r *Request, sink func(*Response, io.Rea
 
 func (c *Client) exchange(ctx context.Context, method string, msg []byte, once bool, writing, redialling func(),
 	sink func(*Response, io.Reader) error, ex *Exchange) (*Response, bool, error) {
-	if once && c.conn != nil && !c.alive() {
+	if c.conn != nil && !c.alive() {
 		_ = c.Close()
 	}
 	in, err := c.send(ctx, method, msg, writing, ex)
-	if err != nil && !once && ex.Reused && !ex.Answered && ctx.Err() == nil {
+	stray := in == nil && errors.Is(err, ErrMalformed)
+	if err != nil && !once && ex.Reused && (!ex.Answered || stray) && ctx.Err() == nil {
 		_ = c.Close()
 		redialling()
-		ex.Sent = false
+		ex.Sent, ex.Answered, ex.Timing.FirstByte = false, false, 0
 		in, err = c.send(ctx, method, msg, writing, ex)
 		ex.Sent, ex.Resent = true, ex.Sent
 	}
@@ -518,13 +527,21 @@ func (c *Client) open(ctx context.Context, ex *Exchange) error {
 	return nil
 }
 
-// alive is whether the kept connection is open as far as a look that does not wait can tell. A request
-// that may not be sent again would be lost unanswered on a connection the peer closed while it sat idle,
-// which leaves an end of stream, a reset or a TLS alert waiting; nothing else arrives unasked either. A
-// connection with no socket to look at counts as open.
+// alive is whether the kept connection is open and quiet as far as a look that does not wait can tell. A peer
+// that closed it while it sat idle left an end of stream, a reset or a TLS alert waiting, and one whose last
+// answer ran past its length the rest of it; nothing else arrives unasked. A connection with no socket to
+// look at counts as open.
 func (c *Client) alive() bool {
 	raw := c.conn
 	if tc, ok := raw.(*tls.Conn); ok {
+		// A record read off the socket with the last answer's waits in the TLS layer, where a read past its deadline
+		// finds it, and nothing more.
+		if tc.SetReadDeadline(time.Unix(1, 0)) != nil {
+			return false
+		}
+		if _, err := c.br.Peek(1); !errors.Is(err, os.ErrDeadlineExceeded) || tc.SetReadDeadline(time.Time{}) != nil {
+			return false
+		}
 		raw = tc.NetConn()
 	}
 	sc, ok := raw.(syscall.Conn)

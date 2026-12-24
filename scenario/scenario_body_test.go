@@ -3,6 +3,7 @@
 package scenario_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,4 +66,21 @@ func TestOneBodyEncoder(t *testing.T) {
 		scPassed(t, scRun(t, kib, unlike(under), b.target()))
 		scFailed(t, scRun(t, kib, unlike(past), b.target()), 0, 0, 0, "bound exceeded")
 	})
+}
+
+// A request whose body is written as null sends a JSON null; one with no body sends none.
+func TestNullBodySent(t *testing.T) {
+	b := newSCBMC(t)
+	step := ses("{method: POST, path: /redfish/v1/Created, body: null, expect: {status: 201}}",
+		"{method: POST, path: /redfish/v1/Created, expect: {status: 201}}")
+	scPassed(t, scRun(t, "", step, b.target()))
+	var posted []string
+	for _, h := range b.sent() {
+		if h.path == "/redfish/v1/Created" {
+			posted = append(posted, h.body)
+		}
+	}
+	if !slices.Equal(posted, []string{"null", ""}) {
+		t.Errorf("the requests sent %q, want null and nothing", posted)
+	}
 }

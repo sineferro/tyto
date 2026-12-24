@@ -82,6 +82,11 @@ tyto capture sanitize: report .../captures/sanitized/lab1-20261208T130052Z.sanit
 tyto capture sanitize: review the report before sharing the output
 ```
 
+The run follows the links of every JSON answer, also one sent with a byte order mark, as `text/plain` or with no
+`Content-Type`, and keeps its bytes as sent. It warns `an answer gave no links`, naming the resource, when the service
+root or a collection links nothing and does not say that it is empty, when JSON cannot be read whole, and when a resource
+right under the root is no JSON: what such an answer should link is not in the capture, though the run ends `complete`.
+
 What the run leaves in the roost:
 
 ```
@@ -158,6 +163,8 @@ TYTO_USER=admin TYTO_PASSWORD=... \
 `--raw` records and sanitizes nothing. `--key` and `--rules` are refused with it. It is a flag of the command line
 alone: no file or variable can skip sanitizing. With `--out` it writes the raw capture there and needs no roost;
 otherwise it writes into the roost's `captures/raw/`. Sanitize it later with `tyto capture sanitize`.
+The directory must be new, or hold only what a run killed before its first request left there. `--resume` refuses such a
+leftover, which holds nothing to resume: capture again, and remove it if it is in the way.
 
 ## Check before you share
 
@@ -206,7 +213,13 @@ that collected it. Past 64 places of one original, one finding counts the rest, 
   400). The login is sent once. Resume the run once the BMC answers.
 - **10**: a cap, the load contract, a signal or a write error stopped the run. Nothing is sanitized. Resume it, but
   for a stop of `max-bodies` or `max-line` in `capture.json`: the capture passed a bound no run raises, and it ends.
-- **11**: the BMC refused the credentials, with a 401 or a 403.
+  After a write error, such as a full disk, make room first: the log says `the output could not be written`, and
+  `capture.json` may name no stop.
+- **11**: the BMC refused the credentials: a login answered 401 or 403, which is never sent again, or a resource the run
+  had read before came to answer 401 as well. A resource that alone answers 401 to a session the BMC still takes does not
+  end the run: its 401 is recorded, a warning in the log names it, and the run goes on. To tell the two apart the run logs
+  in again once, then asks again for the first resource it read. With Basic auth there is no login, and a 401 to the first
+  request that carries credentials ends the run.
 - **12**: the logout failed, so a session may be left on the BMC; the request log names it. The capture is sanitized
   all the same.
 - **13**: sanitizing did not finish. The raw capture is kept; run `tyto capture sanitize` on it, with `--rules`
@@ -230,6 +243,10 @@ if the first run named a family. A resume settles the rule files afresh: the fam
 run gave with `--rules` must be given again. The key is taken afresh too: a resume given no key draws one of its own
 for the whole capture, and logs `sanitizing with a key of its own`, even when the first run was given `--key`. Give
 `--key` again to keep the pseudonyms of your other runs. A resumed run that completes is sanitized as a first run is.
+
+A resume goes on where the run stopped. It asks again for a resource whose answer a signal cut short, and follows what
+that answer links; the cut request keeps its line. A failure the BMC gave itself, such as a 503 or a refusal, stands, and is
+not asked again. A probe is never sent twice.
 
 ## Sanitize a capture alone
 

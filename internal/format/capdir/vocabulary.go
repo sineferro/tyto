@@ -16,7 +16,7 @@ const (
 	PhaseHost    Phase = "host"    // the host's power state
 	PhaseCrawl   Phase = "crawl"
 	PhaseProbe   Phase = "probe"
-	PhaseHealth  Phase = "health" // the service root, read to learn whether the BMC is well
+	PhaseHealth  Phase = "health" // a read to learn whether the BMC is well, or still takes the credentials
 	PhasePass2   Phase = "pass2"  // the second pass
 )
 

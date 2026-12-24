@@ -205,6 +205,8 @@ type state struct {
 	session    string
 	lost       error // why a session a login made was not taken, so may be left on the BMC
 	reloginAt  time.Time
+	witness    string           // the first resource read with credentials, asked again when another answers 401
+	refusing   bool             // a resource was refused though the credentials were taken
 	loggedIn   bool             // the login step is behind the run
 	writeErr   *stop            // the first failure to write the output, held until the next request
 	probes     []capdir.Probe   // one per catalogue entry once the probe phase was reached
@@ -339,8 +341,17 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 	sum := Summary{Exit: s.c.Exit, Stop: reason, Logout: lerr, Leaf: s.pinFailed, Ended: ends(reason, len(s.j.Runs))}
 	cerr := s.w.Close(s.scrubbed(s.c))
 	killHook("close", s.lastLine)
+	if cerr != nil && ends(reason, len(s.j.Runs)) {
+		reason = capdir.StopWriteError // capture.json does not say the capture ended, so a resume ends it
+		s.j.Runs[len(s.j.Runs)-1].Stop = reason
+	}
 	if err := errors.Join(cerr, s.ended(reason)); err != nil {
-		return sum, err
+		if !s.loggedIn {
+			return sum, err
+		}
+		sum.Stop, sum.Ended = capdir.StopWriteError, ends(reason, len(s.j.Runs))
+		sum.Exit = int(exit.Resolve(precedence, append(kinds, capdir.StopWriteError.Exit())...))
+		return sum, nil
 	}
 	if r.resume == nil && reason == capdir.StopPin && !s.trusted {
 		// Refused at its first connection, the run holds no answer, and an ended capture of nothing is only litter.

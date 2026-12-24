@@ -555,10 +555,52 @@ func readScenario(data []byte, shared *yamlread.Reader) (*Scenario, error) {
 	if err := yamlread.DecodeText(data, &s); err != nil {
 		return nil, err
 	}
+	nullBodies(doc, &s)
 	if err := s.valid(); err != nil {
 		return nil, err
 	}
 	return &s, nil
+}
+
+// nullBodies marks as written the body of each request of s that doc writes as null, which the decoder leaves as one not
+// written.
+func nullBodies(doc *yaml.Node, s *Scenario) {
+	member := func(n *yaml.Node, name string) *yaml.Node {
+		for i := 0; n != nil && n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == name {
+				return n.Content[i+1]
+			}
+		}
+		return nil
+	}
+	// The decoder drops a null item of a list, so the others move up.
+	items := func(n *yaml.Node) []*yaml.Node {
+		if n == nil {
+			return nil
+		}
+		return slices.DeleteFunc(slices.Clone(n.Content), func(c *yaml.Node) bool { return c.ShortTag() == "!!null" })
+	}
+	mark := func(n *yaml.Node, r *Request) {
+		if body := member(n, "body"); body != nil && body.ShortTag() == "!!null" {
+			r.Body.Set = true
+		}
+	}
+	for name, steps := range map[string][]Step{"require": s.Require, "steps": s.Steps} {
+		for i, n := range items(member(doc.Content[0], name)) {
+			st := &steps[i]
+			if st.Request != nil {
+				mark(member(n, "request"), &st.Request.Request)
+			}
+			if st.Session != nil {
+				for j, r := range items(member(member(n, "session"), "requests")) {
+					mark(r, &st.Session.Requests[j])
+				}
+			}
+			if st.Wait != nil && st.Wait.Request != nil {
+				mark(member(member(n, "wait"), "request"), st.Wait.Request)
+			}
+		}
+	}
 }
 
 func bad(why string) error { return fmt.Errorf("%w: %s", ErrScenario, why) }

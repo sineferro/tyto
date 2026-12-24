@@ -152,6 +152,9 @@ func serve(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 	})
 }
 
+// linkedRoot is a root that links the registries, for a run that is to log no warning of one that links nothing.
+var linkedRoot = at("/redfish/v1/", rootLinking("/redfish/v1/Registries"))
+
 // serveMockup is a BMC with a session service serving the whole mockup, as edit leaves it.
 func serveMockup(t *testing.T, edit func(*stubbmc.Script)) *bmc {
 	t.Helper()
@@ -1035,8 +1038,9 @@ func TestSessions(t *testing.T) {
 			{Name: "Content-Length", Value: "0"}}
 		const window = time.Minute
 		session2, session3 := coll+"/2", coll+"/3"
-		t.Run("a second 401 within the window stops the run", func(t *testing.T) {
-			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, unauthorised, "")))
+		t.Run("a 401 again after the re-login, and to what the run had read, stops the run", func(t *testing.T) {
+			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, unauthorised, ""),
+				answer("GET", coll, 2, 401, unauthorised, "")))
 			r, _ := newRun(t, b)
 			ended(t, complete(t, r), r.Out.Path, 11, "auth")
 			lastIs(t, b, "DELETE", session2)
@@ -1052,9 +1056,9 @@ func TestSessions(t *testing.T) {
 			lastIs(t, b, "DELETE", session2)
 			noneLive(t, b)
 		})
-		// Each 401 below is on its own resource, so only the window can stop the run. The clock passes
-		// the window before the first, so a window counted from the run's start would not stop it.
-		t.Run("a 401 on another resource, the clock unmoved since the re-login, stops the run", inBubble(func(t *testing.T) {
+		// Each 401 below is on its own resource, so only the window can keep the run from a login. The clock passes
+		// the window before the first, so a window counted from the run's start would not.
+		t.Run("a 401 on another resource, the clock unmoved since the re-login, sets off no login", inBubble(func(t *testing.T) {
 			b := serve(t, addRules(delayed(answer("GET", "/redfish/v1/Systems", 1, 401, unauthorised, ""), 2*window),
 				answer("GET", "/redfish/v1/odata", 1, 401, unauthorised, "")))
 			r, _ := newRun(t, b)
@@ -1062,7 +1066,10 @@ func TestSessions(t *testing.T) {
 			w := launchWatched(t, t.Context(), r, b)
 			w.reach(t, sent("GET", "/redfish/v1/Systems"))
 			held(t, b, w.done, 2*window)
-			ended(t, w.finish(t), r.Out.Path, 11, "auth")
+			clean(t, w.finish(t))
+			if n := count(b.Log(), "POST", coll); n != 2 {
+				t.Errorf("%d logins, want the first and one re-login", n)
+			}
 			lastIs(t, b, "DELETE", session2)
 		}))
 		for name, after := range map[string]time.Duration{
@@ -1085,8 +1092,8 @@ func TestSessions(t *testing.T) {
 				noneLive(t, b)
 			}))
 		}
-		t.Run("a 401 under Basic auth ends the run", func(t *testing.T) {
-			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 1, 401, unauthorised, "")))
+		t.Run("a 401 under Basic auth to the first request with credentials ends the run", func(t *testing.T) {
+			b := serve(t, addRules(answer("GET", coll, 1, 401, unauthorised, "")))
 			r, _ := newRun(t, b)
 			r.Auth.Basic = true
 			ended(t, complete(t, r), r.Out.Path, 11, "auth")

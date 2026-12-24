@@ -49,8 +49,11 @@ func TestCommandEndOverPipes(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := <-done
-		if code := exit.Code(err); code != int(exit.Internal) {
-			t.Fatalf("command exited %d, want %d (stderr %q)", code, exit.Internal, stderr.String())
+		if code := exit.Code(err); code != 10 {
+			t.Fatalf("command exited %d, want %d (stderr %q)", code, 10, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "the output could not be written") {
+			t.Errorf("stderr %q does not say that the output could not be written", stderr.String())
 		}
 		if !slices.ContainsFunc(logLines(t, stderr.String()), func(l map[string]any) bool {
 			return l["msg"] == "logout failed" && !mentions(l, session1) && mentions(l, "the capture's request log names it")
@@ -127,7 +130,10 @@ func TestCommandTrust(t *testing.T) {
 	t.Run("by default a leaf a CA of the ca file issued for the target is taken, with no warning", func(t *testing.T) {
 		withCredentials(t)
 		cert, ca := loopbackCertificate(t, wallValid)
-		b := serve(t, withCertificate(cert))
+		b := serve(t, func(sc *stubbmc.Script) {
+			withCertificate(cert)(sc)
+			sc.Rules = append(sc.Rules, linkedRoot)
+		})
 		capture.OnDial(func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return b.dial(ctx, network, b.Addr())
 		})

@@ -17,6 +17,7 @@ import (
 type item struct {
 	url, key, from string
 	sent           bool
+	silent         bool     // its answer should have given links, and gave none
 	seed           bool     // never tainted
 	lifted         bool     // a link that lifts an upload URI's hold named it, so no upload URI holds it
 	log            *collCap // the log entry collection it is a page of, or the one it is

@@ -58,8 +58,9 @@ func init() {
 			recordedStop(t, r.Out.Path, 4, "max-requests")
 		}},
 		trip{"a guard trip in the logout after an auth stop: 4 over 11", func(t *testing.T) {
-			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401,
-				[]wire.Header{{Name: "Content-Length", Value: "0"}}, "")))
+			noBody := []wire.Header{{Name: "Content-Length", Value: "0"}}
+			b := serve(t, addRules(answer("GET", "/redfish/v1/Systems", 0, 401, noBody, ""),
+				answer("GET", coll, 2, 401, noBody, "")))
 			r, _ := newRun(t, b)
 			rewrite(t, "DELETE", coll+"/2", 1)
 			refused(t, b, r)

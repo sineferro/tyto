@@ -537,7 +537,7 @@ func TestSecondPass(t *testing.T) {
 				at(h, typed(h, sensorKind, `"a":1`, `"b":1`, `"c":1`, `"d":1`, `"e":1`)),
 				answer("GET", i, 0, 404, []wire.Header{{Name: "Content-Type", Value: "application/json"},
 					{Name: "Content-Length", Value: "2"}}, "{}"),
-				answer("GET", j, 0, 200, []wire.Header{{Name: "Content-Type", Value: "text/plain"},
+				answer("GET", j, 0, 200, []wire.Header{{Name: "Content-Type", Value: "text/html"},
 					{Name: "Content-Length", Value: strconv.Itoa(len(odata(j)))}}, odata(j)),
 				at(k, odata(k)))
 			r := passing(t, b, capture.Pass2All)

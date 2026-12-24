@@ -64,7 +64,7 @@ Exit codes:
   4   refused by policy: the safety guard tripped, a bug; or a --roost that is no roost
   5   internal error
   10  partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error
-  11  authentication failed: the login answered 401 or 403
+  11  authentication failed: the login answered 401 or 403, or a resource read before came to answer 401
   12  complete, but the logout failed: a session may be left on the BMC
   13  complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize
 

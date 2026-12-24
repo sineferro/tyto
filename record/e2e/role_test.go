@@ -291,9 +291,15 @@ func TestRoleRead(t *testing.T) {
 		log, tr := roleRun(t, padded(record.MaxRoleBody), member)
 		wantReads(t, log, accountsPath+"/1")
 		wantRole(t, tr, acctRole)
+		if b := proxyLines(tr)[0].RespBody; b.Truncated {
+			t.Errorf("an answer of the cap is recorded as cut: %d of %d stored", b.Stored, b.Len)
+		}
 		log, tr = roleRun(t, padded(record.MaxRoleBody+1), member)
 		wantReads(t, log)
 		wantRole(t, tr, trace.RoleUnknown)
+		if b := proxyLines(tr)[0].RespBody; !b.Truncated || b.Stored != record.MaxRoleBody || b.Len != record.MaxRoleBody+1 {
+			t.Errorf("over the cap: %d of %d stored, truncated %v; want it cut at the cap", b.Stored, b.Len, b.Truncated)
+		}
 	})
 	t.Run("members that are not one plain segment under the collection, and its next link, are never followed",
 		func(t *testing.T) {

@@ -59,7 +59,8 @@ var Exits = []exit.Row{
 	{Kind: capdir.ExitPartial,
 		Words: "partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, " +
 			"or a write error"},
-	{Kind: capdir.ExitAuth, Words: "authentication failed: the login answered 401 or 403"},
+	{Kind: capdir.ExitAuth,
+		Words: "authentication failed: the login answered 401 or 403, or a resource read before came to answer 401"},
 	{Kind: capdir.ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
 	{Kind: ExitUnsanitized, Words: "complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize"},
 }
@@ -103,6 +104,10 @@ func execute(ctx context.Context, env Env, set map[string]string) error {
 			attrs = append(attrs, "leafSha256", sum.Leaf)
 		}
 		log.Log(ctx, level, "run ended", attrs...)
+	}
+	if sum.Stop == capdir.StopWriteError || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		log.Error("the output could not be written", "hint",
+			"see that its disk has room, then resume the capture, or start again if it made no request")
 	}
 	if sum.Logout != nil {
 		log.Error("logout failed", "error", sum.Logout.Error(), "hint",
@@ -242,7 +247,11 @@ func configure(ctx context.Context, env Env, set map[string]string, log *slog.Lo
 	if run.Auth.User, run.Auth.Password, err = Credentials(ctx, eff["user"], eff["password"], stdin, stderr); err != nil {
 		return nil, nil, err
 	}
-	if run.Out, err = atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now()); err != nil {
+	run.Out, err = atrest.Open(eff["roost"].Val, out, run.Platform, run.Clock.Now())
+	if errors.Is(err, atrest.ErrExists) && out != "" && capdir.Unbegun(out) {
+		run.Out, err = atrest.Retake(out)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	log.Info("config", "settings", dump(eff, "", rawSet, insecure))

@@ -914,7 +914,7 @@ func TestCrawl(t *testing.T) {
 		})
 	})
 
-	t.Run("links are read only from a 2xx JSON body read whole", func(t *testing.T) {
+	t.Run("links are read only from a 2xx body read whole, of a JSON type or of JSON sent as text", func(t *testing.T) {
 		const limit = 4096
 		linking := func(from string) string { return `{"Next":` + odata("/redfish/v1/From"+from) + `}` }
 		typed := func(path string, status int, contentType, body string) stubbmc.Rule {
@@ -952,15 +952,17 @@ func TestCrawl(t *testing.T) {
 		r, _ := newRun(t, b)
 		r.Limits.MaxBody = limit
 		clean(t, complete(t, r))
-		onlyRequests(t, b, sessionRun(append(paths, "/redfish/v1/FromVendor", "/redfish/v1/FromPartial",
-			"/redfish/v1/FromJSONFirst", "/redfish/v1/FromCreated")...)...)
+		onlyRequests(t, b, sessionRun(append(paths, "/redfish/v1/FromNoType", "/redfish/v1/FromTwoTypes",
+			"/redfish/v1/FromVendor", "/redfish/v1/FromPartial", "/redfish/v1/FromJSONFirst", "/redfish/v1/FromCreated")...)...)
 		d := readOut(t, r.Out)
-		for _, p := range slices.Concat(paths[:7], paths[11:]) {
+		for _, p := range slices.Concat(paths[:2], paths[3:6], paths[11:]) {
 			if slices.ContainsFunc(d.Links, func(l capdir.Link) bool { return l.From == p }) {
 				t.Errorf("links.jsonl holds a link from %s", p)
 			}
 		}
-		hasLinks(t, d, linkFrom("/redfish/v1/Vendor", "/Next/@odata.id", "/redfish/v1/FromVendor", "fetched", ""),
+		hasLinks(t, d, linkFrom("/redfish/v1/NoType", "/Next/@odata.id", "/redfish/v1/FromNoType", "fetched", ""),
+			linkFrom("/redfish/v1/TwoTypes", "/Next/@odata.id", "/redfish/v1/FromTwoTypes", "fetched", ""),
+			linkFrom("/redfish/v1/Vendor", "/Next/@odata.id", "/redfish/v1/FromVendor", "fetched", ""),
 			linkFrom("/redfish/v1/Partial", "/Next/@odata.id", "/redfish/v1/FromPartial", "fetched", ""),
 			linkFrom("/redfish/v1/JSONFirst", "/Next/@odata.id", "/redfish/v1/FromJSONFirst", "fetched", ""),
 			linkFrom("/redfish/v1/Created", "/Next/@odata.id", "/redfish/v1/FromCreated", "fetched", ""))

@@ -2602,7 +2602,7 @@ step keeps its `name`, and a step has `request` or `session`, never both. A `req
 |---|---|
 | `method` | `GET`, `POST`, `PATCH`, `PUT` or `DELETE` |
 | `path` | the path, placeholders allowed, with one query after it if the request needs one, as `/redfish/v1/Systems?$top=2` |
-| `body` | a JSON body |
+| `body` | a JSON body; written as `null`, `~` or nothing after the colon, it sends a JSON `null`, and left out, no body |
 | `match` | send `If-Match` with the ETag last read: `true` for its own path, or a path |
 | `expect` | what the answer must be |
 | `save` | what it keeps of the answer |

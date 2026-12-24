@@ -375,7 +375,7 @@ func TestCommandLine(t *testing.T) {
 		cert, _ := testCertificate(t)
 		b := serve(t, func(sc *stubbmc.Script) {
 			withCertificate(cert)(sc)
-			sc.Rules = append(sc.Rules, closing("/redfish"))
+			sc.Rules = append(sc.Rules, closing("/redfish"), linkedRoot)
 		})
 		args := cliArgs(t, "https://"+b.Addr(), "plat", "--no-probes")
 		got := command(t, append(args, "--out", filepath.Join(t.TempDir(), "out"))...)
@@ -598,7 +598,10 @@ func TestCommandRecordsSettings(t *testing.T) {
 			cert, leaf := testCertificate(t)
 			sum := sha256.Sum256(leaf.Raw)
 			for fp, code := range map[string]int{hex.EncodeToString(sum[:]): 0, fingerprint: 3} {
-				b := serve(t, withCertificate(cert))
+				b := serve(t, func(sc *stubbmc.Script) {
+					withCertificate(cert)(sc)
+					sc.Rules = append(sc.Rules, linkedRoot)
+				})
 				out := filepath.Join(t.TempDir(), "out")
 				args := fileArgs(t, []string{"--target", "https://" + b.Addr(), "--label", "plat", "--out", out,
 					"--tls-fingerprint", fp}, true)

@@ -169,6 +169,30 @@ func Open(base, out, label string, now time.Time) (Dir, error) {
 	return Dir{Path: full}, nil
 }
 
+// Retake is the directory out, which an earlier Open made and its caller left with nothing begun in it: it is still one
+// private to its owner, that git ignores. What it holds is the caller's to judge.
+func Retake(out string) (Dir, error) {
+	path, err := filepath.Abs(out)
+	if err != nil {
+		return Dir{}, fail(kindOf(err), "working directory: %v", err)
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return Dir{}, fail(kindOf(err), "%v", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Dir{}, fail(kindOf(err), "%v", err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode().Perm() != 0o700 || int(st.Uid) != os.Geteuid() {
+		return Dir{}, fail(exit.Usage, "%s: %w", path, ErrExists)
+	}
+	if err := CheckIgnored(path); err != nil {
+		return Dir{}, err
+	}
+	return Dir{Path: path}, nil
+}
+
 // rawRoot is the directory captures/raw is under: the base, which must be there, else the root of the git work tree
 // holding the working directory, else the working directory.
 func rawRoot(base, wd string) (string, error) {

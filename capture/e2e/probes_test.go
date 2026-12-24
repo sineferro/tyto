@@ -761,9 +761,10 @@ func TestAtMostOnce(t *testing.T) {
 					{"an idled-out session is replaced, and not read again", []stubbmc.Rule{busyOnly, busy(absent, 0),
 						nth(unauthorised(session1), 1)}, slices.Concat([]stubbmc.Req{rootAgain, own}, relogged,
 						[]stubbmc.Req{smallSent[1], rootAgain, own2}), "complete", []time.Duration{base, 2 * base}, true},
-					{"a second 401 within the window stops the run", []stubbmc.Rule{busyOnly, busy(absent, 0),
-						unauthorised(coll + "/*")}, slices.Concat([]stubbmc.Req{rootAgain, own}, relogged,
-						[]stubbmc.Req{smallSent[1], rootAgain, own2}), "auth", []time.Duration{base, 2 * base}, true},
+					{"a second 401 within the window, and one to what the run had read, stops the run", []stubbmc.Rule{busyOnly,
+						busy(absent, 0), unauthorised(coll + "/*"), nth(unauthorised(coll), 2)}, slices.Concat(
+						[]stubbmc.Req{rootAgain, own}, relogged, []stubbmc.Req{smallSent[1], rootAgain, own2, get(coll)}), "auth",
+						[]time.Duration{base, 2 * base}, true},
 				} {
 					t.Run(c.name, inBubble(func(t *testing.T) {
 						b := smallTree(t, c.first...)
