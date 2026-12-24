@@ -608,6 +608,8 @@ func TestMirroredBootOrderOfSomeEntries(t *testing.T) {
 			`["Disk:Two","Net:Card","Shell"]`, `["B2","B1"]`},
 		{"the rest as shown", `,"BootOrder":["B1","B2"]`, `["Net:Card","Shell","Disk:Two"]`, `["B2","B1"]`, `["Net:Card"]`,
 			`["Net:Card","Disk:Two","Shell"]`, `["B1","B2"]`},
+		{"one that holds an option twice", `,"BootOrder":["B1","B2","B2"]`, `["Disk:Two","Net:Card","Shell"]`, ``, `["Net:Card"]`,
+			`["Net:Card","Disk:Two","Shell"]`, `["B1","B2"]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := capture()

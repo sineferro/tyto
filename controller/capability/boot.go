@@ -424,11 +424,11 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 	return machine.Stage{Computer: m.computer, Settings: settings}
 }
 
-// joined is list with those of more that it lacks after it.
+// joined is list with those of more that it lacks after it, each once: a captured order may hold an option twice.
 func joined(list, more []string) []string {
 	out := append([]string{}, list...)
 	for _, s := range more {
-		if !slices.Contains(list, s) {
+		if !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}
