@@ -391,6 +391,17 @@ func TestEmulatedHMCLink(t *testing.T) {
 				t.Errorf("the HMC's end echoed %q, %v", got, err)
 			}
 		})
+		t.Run("to an emulated one that refuses the port, the stream is closed", func(t *testing.T) {
+			cfg, p := hmcRig(t, true)
+			e, _ := hmcUp(t, cfg, p, 2)
+			hmcReady(e)
+			c, br := linked(t, p)
+			_, err := io.WriteString(c, sent)
+			testkit.Must(t, err)
+			if got, err := io.ReadAll(br); err != nil || len(got) != 0 {
+				t.Errorf("the stream gave %q, %v; want it closed", got, err)
+			}
+		})
 		t.Run("to an emulated one whose firmware does not answer, not at all", func(t *testing.T) {
 			cfg, p := hmcRig(t, true)
 			e, _ := hmcUp(t, cfg, p, 2)

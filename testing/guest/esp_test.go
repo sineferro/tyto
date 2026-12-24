@@ -113,6 +113,23 @@ func TestESP(t *testing.T) {
 	}
 }
 
+// A file with no cluster has an entry that names none, and no chain: a checker takes any other for one of the wrong size.
+func TestESPOfNoFile(t *testing.T) {
+	img, err := writeESP(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := openVolume(t, img)
+	efiDir, _ := v.find(v.root, "EFI        ")
+	bootDir, _ := v.find(v.chain(efiDir), "BOOT       ")
+	if first, size := v.find(v.chain(bootDir), "BOOTX64 EFI"); first != 0 || size != 0 {
+		t.Errorf("the entry of an empty file names cluster %d and %d bytes, want neither", first, size)
+	}
+	if used := v.fat[2*4:]; !bytes.Equal(used, make([]byte, len(used))) {
+		t.Error("a cluster past the directories is in use")
+	}
+}
+
 func TestClusterSectors(t *testing.T) {
 	const max64 = 65522 * 64 * 512
 	for _, c := range []struct {

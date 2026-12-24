@@ -123,8 +123,9 @@ func environ(home string) []string {
 }
 
 // Run runs the client with args as c says: the service at c.Addr over HTTPS whatever its certificate, a timeout far
-// above any step's, and the login in a configuration file only the run's user reads, removed when the run ends,
-// never on its command line. The client's home is its own.
+// above any step's, and the login in a configuration file only the run's user reads, removed when the run ends, never on
+// its command line. A session's token does stand there, in the client's option for one, for any user of the machine to
+// read: it is one of the node under test, and ends with it. The client's home is its own.
 func (r Redfishtool) Run(ctx context.Context, c scenario.Call, args ...string) (scenario.Ran, error) {
 	full := []string{"-r", c.Addr, "-S", "Always", "-T", "120"}
 	switch {

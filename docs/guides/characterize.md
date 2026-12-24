@@ -36,7 +36,10 @@ admin 127.0.0.1:18444
 ```
 
 The `relay` tree is a BMC with a second controller behind it. The token and the password are examples, fit only for a
-node on loopback; [serve.md](serve.md) says what a node needs. With a real unit you skip this step, and read
+node on loopback; [serve.md](serve.md) says what a node needs. Where another program has one of the two ports, `serve` prints
+no `redfish` line, says `tyto serve: cannot listen on --addr` (or `--admin-addr`) and exits 2: take free ports, and give the
+same ones in the steps after this. Go on only once both lines are there, or the next step captures whatever else listens at
+that address. With a real unit you skip this step, and read
 [security.md](../security.md) first.
 
 ## 3. Capture it
@@ -68,6 +71,7 @@ A raw capture stays on the machine where it was taken. The roost's `.gitignore` 
 $ tyto capture sanitize --in ~/lab/captures/raw/unit1 --roost ~/lab
 tyto capture sanitize: report /home/you/lab/captures/sanitized/unit1.sanitize-report.json
 tyto capture sanitize: review the report before sharing the output
+tyto capture sanitize: no rule knows what 30 texts of the output hold: read them in the report's kept
 $ tyto capture verify --in ~/lab/captures/sanitized/unit1 --roost ~/lab
 $ echo $?
 0
@@ -95,6 +99,9 @@ behind the BMC; the hardware; a bundle; a controller set for each controller; an
 plain data scenarios run on. What the capture cannot give, such as the host's timings and the signals behind its
 readings, is written as a stand-in, and a served node lists each as provisional. [author.md][roost: author.md] says what each
 file holds.
+
+A server's PCI functions are in no Redfish capture. `tyto roost pci` writes them into the tree from what `lspci` or sysfs lists
+on the server: [the PCI layout][roost: PCI layout] of roost's guide has the commands. tyto does not serve them yet.
 
 ## 6. List what the roost does not yet say
 
@@ -205,5 +212,6 @@ take another capture in another state, then check, run the scenarios and compare
 walk-through, remove `~/lab`, `~/lab-accounts`, `~/lab-fast.yaml` and `~/lab-gates.txt`.
 
 [roost: author.md]: https://github.com/sineferro/roost/blob/main/docs/guides/author.md
+[roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
 [roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md
