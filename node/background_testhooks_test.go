@@ -5,7 +5,6 @@
 package node
 
 import (
-	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,10 +46,7 @@ func TestWokenPanic(t *testing.T) {
 			}
 		})
 		testkit.Must(t, load.Set(surf.Stuck, time.Minute))
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		defer func() { cancel(); testkit.Must(t, nodetest.Within(t, done)) }()
+		nodetest.Serving(t, n)
 		clk.Advance(time.Minute)
 		wantCrash(t, n, ended, "surface")
 	})

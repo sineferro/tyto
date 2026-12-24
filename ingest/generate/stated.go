@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -490,10 +491,7 @@ func walk(rs []Resource, rows []platform.StatedRow, lax bool) (map[string]stated
 				if tries++; tries > maxTries {
 					return nil, 0, over
 				}
-				at := map[string]string{}
-				for k, v := range bound {
-					at[k] = v
-				}
+				at := maps.Clone(bound)
 				sibling := func(n int, prop string) (string, bool) {
 					m, ok := byPointer["/"+strings.Join(s.segs[:n+1], "/")+"/"+prop]
 					return m.text, ok && m.str

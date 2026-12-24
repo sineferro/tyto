@@ -114,8 +114,8 @@ func TestLiveHMC(t *testing.T) {
 			default:
 			}
 		}
-		askingLinks.Store(&note)
-		defer askingLinks.Store(nil)
+		askingLinks.set(note)
+		defer askingLinks.set(nil)
 		recipe := liveRecipe(t, "catalina.yaml", "i2c")
 		e := liveNode(t, env[0], map[string]string{"bmc": recipe}, map[string]string{"bmc": env[1]})
 		// The link is dark while the host is off or booting, as the relayed controller is on the host's power.
@@ -166,8 +166,8 @@ func TestLiveHMC(t *testing.T) {
 					default:
 					}
 				}
-				splicingLinks.Store(&note)
-				defer splicingLinks.Store(nil)
+				splicingLinks.set(note)
+				defer splicingLinks.set(nil)
 				e := liveNode(t, env[0], map[string]string{"bmc": liveRecipe(t, "catalina.yaml", "i2c"),
 					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
 				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))

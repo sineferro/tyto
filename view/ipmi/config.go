@@ -67,8 +67,8 @@ type Config struct {
 	// InvalidSensor is how a sensor without a valid reading answers. The default is a raw value of zero, with the reading
 	// unavailable and the sensor scanned.
 	InvalidSensor *InvalidSensor
-	// MostRead is the most bytes of a FRU inventory device that a read gives. The default is the most there may be,
-	// DefaultMostRead.
+	// MostRead is the most bytes of a FRU inventory device that a read gives. The default is the most there may be, which
+	// is what an answer holds beside their count.
 	MostRead int
 	// WarmReset serves Warm Reset, as the reset that Cold Reset is.
 	WarmReset bool

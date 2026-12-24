@@ -64,15 +64,12 @@ func registryPath(url string) bool {
 	return strings.HasPrefix(p, "/redfish/v1/Registries/") || strings.HasPrefix(p, "/registries/") || biosRegistry(p)
 }
 
-// registryType says whether a body's type is a registry's.
-func registryType(body []byte) bool {
-	t, _ := rules.TypeOf(body)
-	return t == "AttributeRegistry" || t == "MessageRegistry"
-}
-
 // misplacedRegistry says whether a JSON body is typed a registry but served outside the registries, so it is
 // sanitized as any body and noted.
-func misplacedRegistry(url string, body []byte) bool { return !registryPath(url) && registryType(body) }
+func misplacedRegistry(url string, body []byte) bool {
+	t, _ := rules.TypeOf(body)
+	return !registryPath(url) && (t == "AttributeRegistry" || t == "MessageRegistry")
+}
 
 // verbatimBody says whether a body served at url is a schema or registry document: by its URL, or by a registry's
 // type where registries are served. A root that names its JSON Schema makes it none elsewhere.
@@ -625,14 +622,13 @@ func (c *collector) urls(v string) (bool, error) {
 
 // credential collects the credentials a header holds, each echoed one a secret so an echo elsewhere is swept; the
 // header itself is redacted where it stands.
-func (c *collector) credential(name, v string) error {
+func (c *collector) credential(name, v string) {
 	for _, p := range credential.Secrets(name, v, c.set.CredentialHeaders()) {
 		c.secretIf(p, echoed(p, c.vocab))
 	}
 	if !credential.Header(name, c.set.CredentialHeaders()) && secretHeader(c.set, name) && !credential.Challenge(name) {
 		c.secretIf(v, echoed(v, c.vocab))
 	}
-	return nil
 }
 
 // secretHeader says whether a header's name says it holds a secret: a credential header, a name that holds token, auth,
@@ -643,17 +639,21 @@ func secretHeader(set *rules.Set, name string) bool {
 		credMember(name) && !strings.EqualFold(name, "Access-Control-Allow-Credentials")
 }
 
-// field collects what a field of the format holds: its sessions, its URLs and the shapes in a pseudonym's form.
-// The other shapes stay findings.
-func (c *collector) field(s string) error {
-	if err := c.sessions(s); err != nil {
-		return err
+// field collects what each of some fields of the format holds: its sessions, its URLs and the shapes in a pseudonym's
+// form. The other shapes stay findings.
+func (c *collector) field(texts ...string) error {
+	for _, s := range texts {
+		if err := c.sessions(s); err != nil {
+			return err
+		}
+		if err := c.shapes(s, strings.HasPrefix(s, "/"), false); err != nil {
+			return err
+		}
+		if _, err := c.urls(s); err != nil {
+			return err
+		}
 	}
-	if err := c.shapes(s, strings.HasPrefix(s, "/"), false); err != nil {
-		return err
-	}
-	_, err := c.urls(s)
-	return err
+	return nil
 }
 
 // header collects what a header's value holds; an entity tag's digits are no identifier, so its shapes are left.
@@ -959,13 +959,7 @@ func (c *collector) shapes(v string, path, all bool) error {
 	if len(raw) == 0 {
 		return nil
 	}
-	var redacted [][2]int
-	_ = urlParts(v, func(p urlPart) error {
-		if p.kind != partHost {
-			redacted = append(redacted, [2]int{p.at, p.end})
-		}
-		return nil
-	})
+	redacted := urlSecrets(v)
 	reported := map[scan.Found]bool{}
 	for _, m := range scan.Matched(v, path) {
 		reported[m] = true

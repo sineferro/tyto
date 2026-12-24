@@ -439,23 +439,28 @@ func TestSSIF(t *testing.T) {
 				t.Errorf("the host waited %d times before it sent again, not once", n)
 			}
 		})
-		t.Run("no answer to a byte", func(t *testing.T) {
-			r, c, bmc := boot(t)
-			warm(t, r, c, bmc)
-			bmc.set(func() { bmc.silentAt = bmc.opens + 3 }) // the length byte of the next request
-			rq := requestOf(2)
-			rq.Data[0] = 4
-			got := r.askSSIF(c, rq, bmc)
-			if got.err != nil || len(got.reply.Data) != 4 {
-				t.Fatalf("a request after a byte no one answered: %+v", got)
-			}
-			if bmc.conns != 2 {
-				t.Errorf("the host used %d connections, not 2", bmc.conns)
-			}
-			if n := r.clk.Armed(ssifPause); n != 1 {
-				t.Errorf("the host waited %d times before it sent again, not once", n)
-			}
-		})
+		for name, fault := range map[string]func(*ssifBMC){
+			"no answer to a byte":        func(bmc *ssifBMC) { bmc.silentAt = bmc.opens + 3 }, // the next request's length
+			"the connection lost midway": func(bmc *ssifBMC) { bmc.dropAt = bmc.opens + 4 },   // after a byte of its data
+		} {
+			t.Run(name, func(t *testing.T) {
+				r, c, bmc := boot(t)
+				warm(t, r, c, bmc)
+				bmc.set(func() { fault(bmc) })
+				rq := requestOf(2)
+				rq.Data[0] = 4
+				got := r.askSSIF(c, rq, bmc)
+				if got.err != nil || len(got.reply.Data) != 4 {
+					t.Fatalf("the request that met it: %+v", got)
+				}
+				if bmc.conns != 2 {
+					t.Errorf("the host used %d connections, not 2", bmc.conns)
+				}
+				if n := r.clk.Armed(ssifPause); n != 1 {
+					t.Errorf("the host waited %d times before it sent again, not once", n)
+				}
+			})
+		}
 		for _, kind := range []string{"W", "wcmd", "R"} {
 			t.Run("an answer that takes long, the firmware refusing "+kind, func(t *testing.T) {
 				r, c, bmc := boot(t)
@@ -539,23 +544,6 @@ func TestSSIF(t *testing.T) {
 				}
 			})
 			okAfter(t, r, c, bmc)
-		})
-		t.Run("the connection lost midway", func(t *testing.T) {
-			r, c, bmc := boot(t)
-			warm(t, r, c, bmc)
-			bmc.set(func() { bmc.dropAt = bmc.opens + 4 }) // after a byte of the next request's data
-			rq := requestOf(2)
-			rq.Data[0] = 4
-			got := r.askSSIF(c, rq, bmc)
-			if got.err != nil || len(got.reply.Data) != 4 {
-				t.Fatalf("a request after the connection was lost: %+v", got)
-			}
-			if bmc.conns != 2 {
-				t.Errorf("the host used %d connections, not 2", bmc.conns)
-			}
-			if n := r.clk.Armed(ssifPause); n != 1 {
-				t.Errorf("the host waited %d times before it sent again, not once", n)
-			}
 		})
 		t.Run("the limit", func(t *testing.T) {
 			r, c, bmc := boot(t)

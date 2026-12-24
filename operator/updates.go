@@ -45,7 +45,7 @@ type expectedBody struct {
 
 // updatesOf is the status member of u: how many updates run, were refused or were taken with no version set. It is
 // none where nothing is counted.
-func updatesOf(u Updates) *controller.UpdateCounts {
+func updatesOf(u *Updates) *controller.UpdateCounts {
 	if u == nil {
 		return nil
 	}
@@ -69,41 +69,38 @@ func (bl *builder) updates() {
 			if (len(b.Sets) == 0) == (b.Refuse == "") {
 				return nil, ErrBody
 			}
-			id, err := u.Expect(controller.Expectation{SHA256: b.SHA256, Sets: b.Sets, Refuse: b.Refuse})
+			id, err := u.Expected.Arm(controller.Expectation{SHA256: b.SHA256, Sets: b.Sets, Refuse: b.Refuse})
 			if err != nil {
 				return nil, err
 			}
 			return &reply[expectedBody]{expectedBody{id}}, nil
 		})
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/refuse"}, maxActBytes,
-		func(_ context.Context, in *named[refuseBody]) (*reply[armedBody], error) {
-			b := in.Body
-			n, after, span, err := armShape(b.Count, b.Window)
+	clears(bl, post("update/expect/clear"), u.Expected.ClearAll, u.Expected.Clear)
+	arms(bl, "update/refuse", u.Refusals, func(b refuseBody) (controller.Arming, error) {
+		n, after, span, err := armShape(b.Count, b.Window)
+		return controller.Arming{Form: b.Form, Controller: b.Controller, Component: b.Component, Count: n, After: after,
+			For: span}, err
+	})
+	arms(bl, "update/stall", u.Stalls, func(b stallBody) (controller.Stalling, error) {
+		n, after, span, err := armShape(b.Count, b.Window)
+		return controller.Stalling{Phase: b.Phase, Controller: b.Controller, Component: b.Component, Count: n, After: after,
+			For: span}, err
+	})
+}
+
+// arms registers the act at path that arms the entry of t that of reads from its body, and the act that clears them.
+func arms[B, A any](bl *builder, path string, t Armed[A], of func(B) (A, error)) {
+	add(bl, huma.Operation{Method: http.MethodPost, Path: path}, maxActBytes,
+		func(_ context.Context, in *named[B]) (*reply[armedBody], error) {
+			a, err := of(in.Body)
 			if err != nil {
 				return nil, err
 			}
-			id, err := u.Refuse(controller.Arming{Form: b.Form, Controller: b.Controller, Component: b.Component, Count: n,
-				After: after, For: span})
+			id, err := t.Arm(a)
 			if err != nil {
 				return nil, err
 			}
 			return &reply[armedBody]{armedBody{id}}, nil
 		})
-	clears(bl, post("update/refuse/clear"), u.ClearRefuses, u.ClearRefuse)
-	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/stall"}, maxActBytes,
-		func(_ context.Context, in *named[stallBody]) (*reply[armedBody], error) {
-			b := in.Body
-			n, after, span, err := armShape(b.Count, b.Window)
-			if err != nil {
-				return nil, err
-			}
-			id, err := u.Stall(controller.Stalling{Phase: b.Phase, Controller: b.Controller, Component: b.Component, Count: n,
-				After: after, For: span})
-			if err != nil {
-				return nil, err
-			}
-			return &reply[armedBody]{armedBody{id}}, nil
-		})
-	clears(bl, post("update/stall/clear"), u.ClearStalls, u.ClearStall)
-	clears(bl, post("update/expect/clear"), u.ClearExpects, u.ClearExpect)
+	clears(bl, post(path+"/clear"), t.ClearAll, t.Clear)
 }

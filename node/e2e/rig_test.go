@@ -379,15 +379,7 @@ func replayNode(t *testing.T, a answers, base *clock.Driven, edit func(*profile.
 	cfg.Accounts = []controller.Account{nodeAdmin}
 	n, err := cfg.New(t, base)
 	testkit.Must(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Errorf("Serve = %v after its context ended, want nil", err)
-		}
-	})
+	nodetest.Serving(t, n)
 	return n
 }
 
@@ -397,8 +389,7 @@ type machineNode struct {
 	t      *testing.T
 	m      *machines.M
 	r      *replay
-	stop   context.CancelFunc
-	done   chan error
+	stop   func()
 	bundle string
 	taken  string // a capture directory to serve in place of the machine's own capture, "" for none
 }
@@ -439,24 +430,17 @@ func (s *machineNode) start(bundle string, on []string, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
+	s.stop, s.bundle = nodetest.Serving(s.t, n), bundle
 	s.r = &replay{n: n, clk: clk, store: store, client: wireClient(s.t, n.RedfishAddr().String()), account: replayAccount}
-	s.stop, s.done, s.bundle = stop, done, bundle
 	return nil
 }
 
 // close stops the node, if one is serving.
 func (s *machineNode) close() {
-	if s.stop == nil {
-		return
+	if s.stop != nil {
+		s.stop()
+		s.stop = nil
 	}
-	s.stop()
-	if err := nodetest.Within(s.t, s.done); err != nil {
-		s.t.Errorf("Serve = %v after its context ended, want nil", err)
-	}
-	s.stop = nil
 }
 
 // credentials are the Basic credentials of r's account, or none when it has none.
@@ -543,13 +527,7 @@ func replicasOf(t *testing.T, cfg rig, deployment string) []*replay {
 	}
 	var out []*replay
 	for _, n := range nodes {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			nodetest.Within(t, done)
-		})
+		nodetest.Serving(t, n)
 		out = append(out, &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount})
 	}
 	return out

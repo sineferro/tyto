@@ -123,20 +123,7 @@ func stoppable(t *testing.T, cfg rig, clk clock.Clock) (*replay, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	stopped := false
-	stop := func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v", err)
-			}
-		}
-	}
-	t.Cleanup(stop)
+	stop := nodetest.Serving(t, n)
 	return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
 }
 

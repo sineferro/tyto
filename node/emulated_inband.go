@@ -196,12 +196,7 @@ func (e *emulatedBMC) followConsole(ctx context.Context) {
 }
 
 // rehome tells the console that the machine was replaced.
-func (e *emulatedBMC) rehome() {
-	select {
-	case e.moved <- struct{}{}:
-	default:
-	}
-}
+func (e *emulatedBMC) rehome() { nudge(e.moved) }
 
 // typed is what the firmware writes to its host port, typed at the host's console.
 func (e *emulatedBMC) typed(text []byte) {

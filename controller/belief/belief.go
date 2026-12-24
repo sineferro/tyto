@@ -282,12 +282,16 @@ func (b *Machine) Shown() {
 		return
 	}
 	b.dirty = false
-	overlay := make(map[machine.Key]row, len(b.overlay))
-	for k, r := range b.overlay {
+	b.shown = b.asShown()
+}
+
+// asShown is a copy of what h holds, as readers see it.
+func (h *held) asShown() shown {
+	overlay := make(map[machine.Key]row, len(h.overlay))
+	for k, r := range h.overlay {
 		overlay[k] = *r
 	}
-	b.shown = shown{deferred: slices.Clone(b.deferred), overlay: overlay}
-	b.showHistory()
+	return shown{slices.Clone(h.deferred), overlay, h.dropped, h.overflow, slices.Clone(h.refused)}
 }
 
 // showHistory shows the history held, apart from the rest of what is held: a clear shows it at once, in the middle of
@@ -433,12 +437,7 @@ func (b *Machine) Arm(a Arm) (int, error) {
 func (b *Machine) Clear(id int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n := len(b.armed)
-	b.armed = slices.DeleteFunc(b.armed, func(e *entry) bool { return e.id == id })
-	if len(b.armed) == n {
-		return ErrNoID
-	}
-	return nil
+	return b.held.Clear(id)
 }
 
 // ClearAll removes every armed entry, and the history: the attempts counted, the dropped and overflow counts and the
@@ -446,9 +445,7 @@ func (b *Machine) Clear(id int) error {
 func (b *Machine) ClearAll() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := State{held: b.held}
-	s.ClearAll()
-	b.held = s.held
+	b.held.ClearAll()
 	b.showHistory()
 }
 
@@ -519,6 +516,18 @@ func (b *Machine) Report() Report {
 	return report(b.id, b.armed, b.shown, b.m.View())
 }
 
+// differ is the row of k, at which the surface shows text, where it shows any, and not what truth holds.
+func differ(k machine.Key, text string, shown bool, truth machine.Instant, cause Cause) Differ {
+	d := Differ{Key: k.String(), Surface: "redfish", Cause: cause}
+	if v, ok := truth.Value(k); ok {
+		d.Truth = &v.Text
+	}
+	if shown {
+		d.Belief = &text
+	}
+	return d
+}
+
 // report is controller's report of the entries armed and of s, against the machine's truth.
 func report(controller string, armed []*entry, s shown, truth machine.Instant) Report {
 	r := Report{Controller: controller, Armed: []Armed{}, Deferred: []Deferred{}, Differs: []Differ{},
@@ -532,14 +541,7 @@ func report(controller string, armed []*entry, s shown, truth machine.Instant) R
 	keys := slices.Sorted(maps.Keys(s.overlay))
 	for _, k := range keys[:min(len(keys), maxDiffers)] {
 		held := s.overlay[k]
-		d := Differ{Key: k.String(), Surface: "redfish", Cause: held.cause}
-		if v, ok := truth.Value(k); ok {
-			d.Truth = &v.Text
-		}
-		if !held.gone {
-			d.Belief = &held.value.Text
-		}
-		r.Differs = append(r.Differs, d)
+		r.Differs = append(r.Differs, differ(k, held.value.Text, !held.gone, truth, held.cause))
 	}
 	return r
 }

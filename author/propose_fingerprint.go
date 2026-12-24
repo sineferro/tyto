@@ -192,8 +192,8 @@ func marksOf(heads [][]answerer.Header) (profile.Marks, int) {
 	slices.SortFunc(tags, func(a, b *int) int { return cmp.Compare(*a, *b) })
 	for _, tag := range append([]*int{nil}, tags...) {
 		for _, bare := range []bool{false, true} {
-			for _, charset := range []*bool{nil, ptr(true), ptr(false)} {
-				for _, pragma := range []*bool{nil, ptr(true), ptr(false)} {
+			for _, charset := range []*bool{nil, new(true), new(false)} {
+				for _, pragma := range []*bool{nil, new(true), new(false)} {
 					m := profile.Marks{ETag: tag, Bare: bare, Charset: charset, Pragma: pragma}
 					fp := profile.Fingerprint{Controllers: map[string]profile.Marks{string(answerer.BMC): m}}
 					n := 0
@@ -212,8 +212,6 @@ func marksOf(heads [][]answerer.Header) (profile.Marks, int) {
 	}
 	return best, named
 }
-
-func ptr[T any](v T) *T { return &v }
 
 // marks is how many marks m reads.
 func marks(m profile.Marks) int {

@@ -162,24 +162,4 @@ func TestResolve(t *testing.T) {
 		_, err := Resolve(keys, Sources{File: []byte("password: fake-pass\n")})
 		wantUsage(t, "password in file", err)
 	})
-	t.Run("Dump lists every key sorted with its source, and no secret", func(t *testing.T) {
-		e, err := Resolve(keys, src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := e.Dump()
-		if strings.Contains(got, "fake-pass") || strings.Contains(got, "password") {
-			t.Fatalf("Dump() shows the credential: %s", got)
-		}
-		dumped := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
-		want := [][3]string{{"max-auth-failures", "5", "env"}, {"mode", "local", "file"}, {"out", "flag-out", "flag"}}
-		if len(dumped) != len(want) {
-			t.Fatalf("Dump() =\n%s\nwant %d lines", got, len(want))
-		}
-		for i, w := range want {
-			if !strings.HasPrefix(dumped[i], w[0]) || !strings.Contains(dumped[i], w[1]) || !strings.Contains(dumped[i], w[2]) {
-				t.Errorf("line %d = %q, want key %s first, value %s and source %s", i, dumped[i], w[0], w[1], w[2])
-			}
-		}
-	})
 }

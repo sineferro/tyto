@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/identity"
@@ -58,25 +59,24 @@ type names struct {
 
 // add registers text; of texts equal case aside, the first registered is the one replaced.
 func (s *sweeper) add(text string, p pattern) {
-	if text != "" {
-		if s.first == nil {
-			s.first, s.shaped = map[string]int{}, map[string]bool{}
-		}
-		if _, ok := s.first[strings.ToLower(text)]; !ok {
-			s.first[strings.ToLower(text)] = len(s.pats)
-		}
-		if c, err := identity.Parse(p.class); err != nil || !c.Named() {
-			s.shaped[strings.ToLower(text)] = true
-		}
-		if _, ok := s.secrets[strings.ToLower(text)]; !ok && p.class == string(identity.Secret) {
-			if s.secrets == nil {
-				s.secrets = map[string]int{}
-			}
-			s.secrets[strings.ToLower(text)] = len(s.pats)
-		}
-		s.texts = append(s.texts, text)
-		s.pats = append(s.pats, p)
+	if text == "" {
+		return
 	}
+	if s.first == nil {
+		s.first, s.shaped, s.secrets = map[string]int{}, map[string]bool{}, map[string]int{}
+	}
+	low := strings.ToLower(text)
+	if _, ok := s.first[low]; !ok {
+		s.first[low] = len(s.pats)
+	}
+	if c, err := identity.Parse(p.class); err != nil || !c.Named() {
+		s.shaped[low] = true
+	}
+	if _, ok := s.secrets[low]; !ok && p.class == string(identity.Secret) {
+		s.secrets[low] = len(s.pats)
+	}
+	s.texts = append(s.texts, text)
+	s.pats = append(s.pats, p)
 }
 
 func (s *sweeper) build() {
@@ -91,7 +91,7 @@ func (s *sweeper) build() {
 }
 
 func alnum(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	return c >= '0' && c <= '9' || isLetter(c)
 }
 
 func continues(c byte, ip int) bool { return ip == 6 && c == ':' || ip != 0 && c == '.' }
@@ -117,13 +117,8 @@ type run struct {
 
 // runs are the matches the sweep takes in t, in order: at each offset from the start the longest, joined into
 // one run with any that overlaps it; a match inside another is taken with it. keep says whether a match stays as
-// it is, and a run with one kept is kept whole.
-func (s *sweeper) runs(t string, keep func(i, j, pat int) bool) []run {
-	return s.runsIn(t, keep, false)
-}
-
-// runsIn is runs; in prose, a bare pattern is no match.
-func (s *sweeper) runsIn(t string, keep func(i, j, pat int) bool, prose bool) []run {
+// it is, and a run with one kept is kept whole. In prose, a bare pattern is no match.
+func (s *sweeper) runs(t string, keep func(i, j, pat int) bool, prose bool) []run {
 	var all []hit
 	s.m.each(t, true, func(at, n, pat int) bool {
 		if !ipFree(t, at, at+n, s.pats[pat].ip) || prose && s.bare[pat] {
@@ -447,7 +442,7 @@ func straddles(in string, pseudo [][2]int, i, j int) bool {
 // pass replaces each run of v, a view of in, that no pseudonym in pseudo touches.
 func (s *sweeper) pass(in string, v view, pseudo [][2]int, pointer, prose bool, fired *[]int) (string, [][2]int, bool) {
 	g := segmentsOf(v.text, pointer)
-	rs := s.runsIn(v.text, func(i, j, pat int) bool {
+	rs := s.runs(v.text, func(i, j, pat int) bool {
 		return s.protected(v.text, g, i, j) || s.stays(v.text, i, j, pat)
 	}, prose)
 	if len(rs) == 0 {
@@ -491,17 +486,12 @@ func (s *sweeper) pass(in string, v view, pseudo [][2]int, pointer, prose bool, 
 // originals replaced by the pseudonyms of its originals in order, reading in unescaped and as written, pass over
 // pass until nothing changes or the passes run out, a pseudonym never swept again; then each private key redacted.
 // pointer says in is a JSON pointer, which holds no URL.
-func (s *sweeper) sweep(in string, pointer bool) swept { return s.sweepURLs(in, pointer, !pointer) }
-
-// sweepURLs is sweep, reading URLs only if urls.
-func (s *sweeper) sweepURLs(in string, pointer, urls bool) swept {
-	return s.sweepIn(in, pointer, urls, false)
+func (s *sweeper) sweep(in string, pointer bool) swept {
+	return s.sweepIn(in, pointer, !pointer, false)
 }
 
-// sweepProse is sweep for a registry or schema's prose, public text in which a bare name or account is a word of
-// the language: each is kept, and the string listed for review.
-func (s *sweeper) sweepProse(in string) swept { return s.sweepIn(in, false, true, true) }
-
+// sweepIn is sweep, reading URLs only if urls. prose says in is a registry or schema's prose, public text in which a
+// bare name or account is a word of the language: each is kept, and the string listed for review.
 func (s *sweeper) sweepIn(in string, pointer, urls, prose bool) swept {
 	out := swept{text: in}
 	if urls {
@@ -541,7 +531,7 @@ func (s *sweeper) sweepIn(in string, pointer, urls, prose bool) swept {
 // keepsWord says whether t, as written or unescaped, keeps a word where it stands, which is listed for review.
 func (s *sweeper) keepsWord(t string) bool {
 	for _, v := range []view{unescapedView(t), {t, nil}} {
-		for _, h := range hitsOf(s.runsIn(v.text, nil, false)) {
+		for _, h := range hitsOf(s.runs(v.text, nil, false)) {
 			if s.stays(v.text, h.at, h.end, h.pat) {
 				return true
 			}
@@ -563,12 +553,9 @@ func (s *sweeper) replaced(r swept, text string) bool {
 // value.
 func (s *sweeper) kept(t string) []leftover {
 	out := s.foundIn(t, nil, false, true)
-	_ = urlParts(t, func(p urlPart) error {
-		if p.kind != partHost {
-			out = append(out, leftover{t[p.at:p.end], string(identity.Secret), p.at, nil})
-		}
-		return nil
-	})
+	for _, sp := range urlSecrets(t) {
+		out = append(out, leftover{t[sp[0]:sp[1]], string(identity.Secret), sp[0], nil})
+	}
 	return out
 }
 
@@ -583,7 +570,7 @@ func (s *sweeper) found(t string, pseudo [][2]int) []leftover {
 func (s *sweeper) foundIn(t string, pseudo [][2]int, prose, asIs bool) []leftover {
 	var out []leftover
 	for _, v := range []view{unescapedView(t), {t, nil}} {
-		for _, h := range append(hitsOf(s.runsIn(v.text, nil, prose)), s.glued(v.text)...) {
+		for _, h := range append(hitsOf(s.runs(v.text, nil, prose)), s.glued(v.text)...) {
 			if s.pats[h.pat].whole && (asIs || s.stays(v.text, h.at, h.end, h.pat)) {
 				continue
 			}
@@ -648,29 +635,16 @@ const minGluedSecret = 6
 
 // oneKind says whether text is all letters or all digits.
 func oneKind(text string) bool {
-	letters, digits := 0, 0
-	for _, c := range []byte(text) {
-		switch {
-		case c >= '0' && c <= '9':
-			digits++
-		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
-			letters++
-		}
-	}
-	return letters == len(text) || digits == len(text)
+	return strings.Trim(text, "0123456789") == "" || strings.IndexFunc(text, func(r rune) bool {
+		return r >= utf8.RuneSelf || !isLetter(byte(r))
+	}) < 0
 }
 
 // distinct says whether an original is unlikely to stand inside other text by chance: one an echoed credential
 // could be, or an identifier of twelve hex digits or more. A short name part, a domain or a word is none.
 func distinct(text, class string) bool {
-	hex := 0
-	for _, c := range []byte(text) {
-		if isHexDigit(c) {
-			hex++
-		}
-	}
 	c := identity.Class(class)
-	return echoed(text, noVocabulary) || (sweeps[c] == sweepHex || c == identity.Cert) && hex >= 12
+	return echoed(text, noVocabulary) || (sweeps[c] == sweepHex || c == identity.Cert) && len(identity.Hex(text)) >= 12
 }
 
 // hexBeside says whether a hex digit stands right before or after [i, j) of t, which makes an address there part

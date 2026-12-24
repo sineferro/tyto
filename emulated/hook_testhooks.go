@@ -35,59 +35,21 @@ func (c *Controller) hookConsole(r *ring) {
 	}
 }
 
-func (c *Controller) hookLosing() {
-	if f := c.cfg.onLosing; f != nil {
+func call(f func()) {
+	if f != nil {
 		f()
 	}
 }
 
-func (c *Controller) hookClosing() {
-	if f := c.cfg.onClosing; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookTellerGone() {
-	if f := c.cfg.onTellerGone; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookAwaitTeller() {
-	if f := c.cfg.onAwaitTeller; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookDraining() {
-	if f := c.cfg.onDraining; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookHeld() {
-	if f := c.cfg.onHeld; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookTurn() {
-	if f := c.cfg.onTurn; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookReset() {
-	if f := c.cfg.onReset; f != nil {
-		f()
-	}
-}
-
-func (c *Controller) hookRebuilt() {
-	if f := c.cfg.onRebuilt; f != nil {
-		f()
-	}
-}
+func (c *Controller) hookLosing()      { call(c.cfg.onLosing) }
+func (c *Controller) hookClosing()     { call(c.cfg.onClosing) }
+func (c *Controller) hookTellerGone()  { call(c.cfg.onTellerGone) }
+func (c *Controller) hookAwaitTeller() { call(c.cfg.onAwaitTeller) }
+func (c *Controller) hookDraining()    { call(c.cfg.onDraining) }
+func (c *Controller) hookHeld()        { call(c.cfg.onHeld) }
+func (c *Controller) hookTurn()        { call(c.cfg.onTurn) }
+func (c *Controller) hookReset()       { call(c.cfg.onReset) }
+func (c *Controller) hookRebuilt()     { call(c.cfg.onRebuilt) }
 
 // ConsoleText is what the firmware's console holds of the run there is now, empty where there is none.
 func (c *Controller) ConsoleText() string {
@@ -103,52 +65,33 @@ func (c *Controller) ConsoleText() string {
 // Directory is where the controller keeps its storage and sockets.
 func (c *Controller) Directory() string { return c.cfg.Directory }
 
+// set and callSet set and call a hook that another package may set while the controller runs.
+func (c *Controller) set(hook *func(), f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	*hook = f
+}
+
+func (c *Controller) callSet(hook *func()) {
+	c.mu.Lock()
+	f := *hook
+	c.mu.Unlock()
+	call(f)
+}
+
 // OnConfirm sets what is called once the wait for a confirming read of the clock is armed, for a test in another package,
 // which cannot tell that wait's timer from others as long.
-func (c *Controller) OnConfirm(f func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cfg.onConfirm = f
-}
+func (c *Controller) OnConfirm(f func()) { c.set(&c.cfg.onConfirm, f) }
 
-func (c *Controller) hookConfirm() {
-	c.mu.Lock()
-	f := c.cfg.onConfirm
-	c.mu.Unlock()
-	if f != nil {
-		f()
-	}
-}
+func (c *Controller) hookConfirm() { c.callSet(&c.cfg.onConfirm) }
 
 // OnTimeSet sets what is called once a set by the firmware has been handed to TimeSet, for a test in another package.
-func (c *Controller) OnTimeSet(f func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cfg.onTimeSet = f
-}
+func (c *Controller) OnTimeSet(f func()) { c.set(&c.cfg.onTimeSet, f) }
 
-func (c *Controller) hookTimeSet() {
-	c.mu.Lock()
-	f := c.cfg.onTimeSet
-	c.mu.Unlock()
-	if f != nil {
-		f()
-	}
-}
+func (c *Controller) hookTimeSet() { c.callSet(&c.cfg.onTimeSet) }
 
 // OnPollWait sets what is called each time the readiness poll has armed the wait for its next try, for a test in another
 // package, which cannot tell that wait's timer from others as long.
-func (c *Controller) OnPollWait(f func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cfg.onPollWait = f
-}
+func (c *Controller) OnPollWait(f func()) { c.set(&c.cfg.onPollWait, f) }
 
-func (c *Controller) hookPollWait() {
-	c.mu.Lock()
-	f := c.cfg.onPollWait
-	c.mu.Unlock()
-	if f != nil {
-		f()
-	}
-}
+func (c *Controller) hookPollWait() { c.callSet(&c.cfg.onPollWait) }

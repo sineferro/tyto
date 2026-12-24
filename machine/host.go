@@ -44,11 +44,13 @@ const (
 	evRestart  = "restart"
 )
 
-// quiet drops what a computer's host has in hand: power going away ends POST and the OS with it. No
-// power transition of the computer is pending when it is called. A flash is the part's, not its host's: a reset that
+// quiet drops what a computer's host has in hand, but for the transitions of kept: power going away ends POST and the OS with
+// it. No power transition of the computer is pending when it is called. A flash is the part's, not its host's: a reset that
 // does not take the part's power leaves it running.
-func (tx *txn) quiet(computer string) {
-	tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool { return p.Target == computer && p.Event != evApplyDone })
+func (tx *txn) quiet(computer string, kept ...string) {
+	tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool {
+		return p.Target == computer && p.Event != evApplyDone && !slices.Contains(kept, p.Event)
+	})
 }
 
 // post starts a computer's POST at at: the settings staged for it apply, unless a fault leaves them unconsumed, and
@@ -139,11 +141,7 @@ func (m *Core) consume(tx *txn, computer string) {
 	} else {
 		tx.clear(Region(computer, BootIgnored))
 	}
-	if next := tx.text(Region(computer, BootNext)); next != "" {
-		tx.put(Region(computer, BootConsumedNext), next)
-	} else {
-		tx.drop(Region(computer, BootConsumedNext))
-	}
+	tx.putOrDrop(Region(computer, BootConsumedNext), tx.text(Region(computer, BootNext)))
 	if tx.text(Region(computer, BootEnabled)) == Once {
 		for _, item := range []string{BootTarget, BootNext, BootEnabled} {
 			tx.drop(Region(computer, item))
@@ -249,8 +247,7 @@ func (tx *txn) requested(computer string) bool {
 // booting says whether a computer's POST has not reached boot complete, or its host waits for its BIOS, so that no OS is up.
 func (m *Core) booting(tx *txn, computer string) bool {
 	h := m.hosts[computer]
-	_, waits := tx.waiting(computer)
-	return waits || len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
+	return tx.waiting(computer) || len(h.Post) > 0 && tx.text(Region(computer, BootProgress)) != h.Complete
 }
 
 // osText is a response as the machine holds it: its name, and a delaying one's time after it.

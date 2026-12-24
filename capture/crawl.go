@@ -116,14 +116,10 @@ func (s *state) tellSilent(it *item, rep reply) {
 func (s *state) replay(lines []capdir.Request, unanswered map[int]bool) (*stop, error) {
 	c := s.cr
 	for i := 0; i < len(lines); {
-		for c.next < len(c.queue) && (c.queue[c.next].sent || c.tainted[c.queue[c.next].key] != "") {
-			c.next++
-		}
-		if c.next >= len(c.queue) || c.queue[c.next].url != lines[i].URL {
+		it := c.pop()
+		if it == nil || it.url != lines[i].URL {
 			return nil, errors.New("capture: a crawl line the crawl would not have sent")
 		}
-		it := c.queue[c.next]
-		c.next++
 		j := i + 1
 		for j < len(lines) && lines[j].URL == it.url {
 			j++
@@ -211,17 +207,18 @@ func names(doc redfish.Doc) bool {
 // finish writes what the crawl found: its links and the caps of the collections it reached as settle gives
 // them, then the probes, and then volatile.json.
 func (s *state) finish() {
-	c := s.cr
-	if c == nil {
-		return
+	if s.cr != nil && s.writeFound() != nil {
+		s.writeFailed()
 	}
-	if s.r.resume != nil && s.w.Rewrite() != nil {
-		if s.writeErr == nil {
-			s.writeFailed()
+}
+
+func (s *state) writeFound() error {
+	if s.r.resume != nil {
+		if err := s.w.Rewrite(); err != nil {
+			return err
 		}
-		return
 	}
-	links, caps := c.settle()
+	links, caps := s.cr.settle()
 	s.c.Caps = append(s.c.Caps, caps...)
 	for _, l := range links {
 		err := linkHook(l)
@@ -231,31 +228,22 @@ func (s *state) finish() {
 				Action: l.Action, Rule: l.Rule})
 		}
 		if err != nil {
-			if s.writeErr == nil {
-				s.writeFailed()
-			}
-			return
+			return err
 		}
 	}
 	for _, p := range s.probes {
 		p.Target = s.scrub.String(p.Target)
 		if err := s.w.AddProbe(p); err != nil {
-			if s.writeErr == nil {
-				s.writeFailed()
-			}
-			return
+			return err
 		}
 	}
 	if s.vol == nil {
-		return
+		return nil
 	}
-	err := volatileHook(*s.vol)
-	if err == nil {
-		err = s.w.Volatile(s.scrubbedVolatile(*s.vol))
+	if err := volatileHook(*s.vol); err != nil {
+		return err
 	}
-	if err != nil && s.writeErr == nil {
-		s.writeFailed()
-	}
+	return s.w.Volatile(s.scrubbedVolatile(*s.vol))
 }
 
 // scrubbedVolatile is v with the run's secrets scrubbed from the paths and pointers it names.

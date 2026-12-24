@@ -117,12 +117,10 @@ func servesIPMI(r *admission.Resolved) bool {
 // ipmiSurfaceNow is the surface the IPMI socket suits: that of the life the node serves now or, at a level that serves no
 // IPMI, one that stays crashed, so that the socket's port is kept and refuses.
 func (n *Node) ipmiSurfaceNow() *surf.Surface {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.life.ipmi == nil {
-		return n.unserved
+	if v := n.lifeNow().ipmi; v != nil {
+		return v.surface
 	}
-	return n.life.ipmi.surface
+	return n.unserved
 }
 
 // packets is a UDP socket as a gate takes one: what it accepts is the next datagram.

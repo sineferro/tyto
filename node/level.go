@@ -84,9 +84,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	if err != nil {
 		return err
 	}
-	n.mu.Lock()
-	old := n.life
-	n.mu.Unlock()
+	old := n.lifeNow()
 	number := old.number + 1
 	l, lim, v, err := n.compose(res, tree, mo, number)
 	if err != nil {
@@ -98,9 +96,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 		mo.m.Stop()
 		return err
 	}
-	n.mu.Lock()
-	caps := capturesWith(n.captures, c)
-	n.mu.Unlock()
+	caps := capturesWith(n.Served(), c)
 	open := old.door.close(func() { n.draining(true) })
 	n.draining(false)
 	defer open(false)
@@ -134,18 +130,12 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 // taking of its state the machine replaced is at rest, so that what falls due meanwhile happens once: on mo's, or on it
 // where the move fails.
 func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()) (*model, bool, error) {
-	n.mu.Lock()
-	gone, timeout, ended := n.life != old || old.crashed, n.timeout, n.served != nil && n.served.Err() != nil
-	n.mu.Unlock()
-	switch {
-	case ended:
-		return nil, false, errShutdown
-	case gone:
-		return nil, false, errCrashed
+	if _, err := n.serves(old); err != nil {
+		return nil, false, err
 	}
 	crashPoint(n.index, "swapping")
-	if timeout > 0 {
-		if err := l.ctl.SetTimeout(timeout); err != nil {
+	if n.timeout > 0 { // which the operator's lock holds still
+		if err := l.ctl.SetTimeout(n.timeout); err != nil {
 			return nil, false, err
 		}
 	}

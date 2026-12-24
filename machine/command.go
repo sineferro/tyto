@@ -134,7 +134,7 @@ func (m *Core) take(c Command, now time.Time) Result {
 		return r
 	}
 	if h := m.hooks.by[c.From.ID]; c.From.Kind == Controller && h != nil {
-		if changes := m.delta(tx, m.head); !h.Take(c, changes, tx.order, now) {
+		if changes, _ := m.diff(tx, m.head); !h.Take(c, changes, tx.order, now) {
 			return r
 		}
 	}

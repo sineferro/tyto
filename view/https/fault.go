@@ -346,20 +346,13 @@ func cut(w *bufio.Writer, head *wire.Response, parts [][]byte, n int) error {
 		total += len(p)
 	}
 	if total == 0 {
-		if _, err := w.Write(h.Bytes()[:h.Len()-2]); err != nil {
-			return err
-		}
-		return w.Flush()
+		h.Truncate(h.Len() - 2)
 	}
-	n = min(max(n, 0), total-1)
-	if _, err := w.Write(h.Bytes()); err != nil {
-		return err
-	}
+	_, _ = w.Write(h.Bytes()) // a write that fails fails the flush too
+	n = max(min(n, total-1), 0)
 	for _, p := range parts {
 		k := min(n, len(p))
-		if _, err := w.Write(p[:k]); err != nil {
-			return err
-		}
+		_, _ = w.Write(p[:k])
 		n -= k
 	}
 	return w.Flush()

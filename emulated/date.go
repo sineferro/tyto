@@ -70,12 +70,8 @@ func (c *Controller) dialPort(ctx context.Context) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
-		pause := c.cfg.Clock.NewTimer(redialEvery)
-		select {
-		case <-pause.C():
-		case <-ctx.Done():
-			pause.Stop()
-			return nil, ctx.Err()
+		if err := clock.Wait(ctx, c.cfg.Clock, redialEvery); err != nil {
+			return nil, err
 		}
 	}
 }
@@ -176,23 +172,15 @@ func (k *keeper) resume() {
 // at a reset, as the emulator has zeroed the registers before it tells of one.
 func (c *Controller) tend(k *keeper) {
 	var tick clock.Timer
-	defer func() {
-		if tick != nil {
-			tick.Stop()
-		}
-	}()
+	defer stopTimer(&tick)
 	for {
 		if tick == nil && c.keepsDate() {
 			tick = c.cfg.Clock.NewTimer(dateEvery)
 		}
-		var due <-chan time.Time
-		if tick != nil {
-			due = tick.C()
-		}
 		select {
 		case <-k.r.ctx.Done():
 			return
-		case <-due:
+		case <-firing(tick):
 			tick = nil
 			if !k.written {
 				k.resume()

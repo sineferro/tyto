@@ -59,8 +59,8 @@ func FuzzCheck(f *testing.F) {
 	f.Fuzz(func(t *testing.T, which uint8, status, exit int, body string) {
 		w := int(which) % len(parsed)
 		e := parsed[w]
-		why, idx := scenario.Judge(e, status, exit, exit != 0, []byte(body), node)
-		if why2, idx2 := scenario.Judge(e, status, exit, exit != 0, []byte(body), node); why2 != why || idx2 != idx {
+		why, idx := scenario.Judge(e, status, exit, []byte(body), node)
+		if why2, idx2 := scenario.Judge(e, status, exit, []byte(body), node); why2 != why || idx2 != idx {
 			t.Fatalf("judged twice, as %q %d and %q %d", why, idx, why2, idx2)
 		}
 		switch w { // what a judge that always answered "met" would get wrong

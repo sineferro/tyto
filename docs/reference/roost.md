@@ -112,6 +112,7 @@ profile and `ipmi` in a controller set. [The IPMI guide](../guides/ipmi.md) says
 | checks of one expect | 64: each pointer of its `at`, each of its `excludes` and each of its `headers`, and one for each of `outcome`, `status`, `exit`, `captured`, `contains` and `golden` that is given |
 | platform trees | 256, with 256 bundles each, and 256 MiB read by one check in all |
 | entries of one platform tree | 4096, its dotfiles not counted |
+| dotfiles beside families, scenarios, machines, goldens, bundles or platform trees | not counted in their limit; 4096 past it are read, and more is refused as too many |
 | a platform tree file | 32 MiB, and 2 Mi YAML nodes |
 | sanitizer rule files | 64 files of 256 KiB each, and 16 named by one family |
 | starts one check admits | 1024 |

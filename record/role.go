@@ -19,20 +19,7 @@ const AccountsPath = "/redfish/v1/AccountService/Accounts"
 // nothing before or after it.
 func isMember(link string) bool {
 	rest, ok := strings.CutPrefix(link, AccountsPath+"/")
-	if !ok || rest == "" || rest == "." || rest == ".." {
-		return false
-	}
-	for i := range len(rest) {
-		if !unreserved(rest[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// unreserved says whether c is a character a URI never escapes.
-func unreserved(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~", c) >= 0
+	return ok && plainSegment(rest)
 }
 
 // topLevel reads an answer's body, at most MaxRoleBody bytes of it, as one JSON object and returns its members,

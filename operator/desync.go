@@ -45,26 +45,8 @@ func desyncOf(d Desyncs) *desyncStatus {
 // armShape is how many attempts an arming act applies to, 1 where no count is given and 0 for no limit, and the window it
 // applies in, each member read and in range.
 func armShape(count *int, w *windowBody) (n int, after, span time.Duration, err error) {
-	n = 1
-	if count != nil {
-		n = *count
-	}
-	if w != nil {
-		var a, f string
-		if w.After != nil {
-			a = *w.After
-		}
-		if w.For != nil {
-			f = *w.For
-		}
-		var errA, errF error
-		after, errA = duration(a)
-		span, errF = duration(f)
-		if errA != nil || errF != nil {
-			return 0, 0, 0, ErrBody
-		}
-	}
-	return n, after, span, nil
+	after, span, err = w.read()
+	return or(count, 1), after, span, err
 }
 
 // arm is the entry b asks for, its members read and each in range.

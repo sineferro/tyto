@@ -635,6 +635,7 @@ func TestEachMachine(t *testing.T) {
 			t.Errorf("257 machines: %v", err)
 		}
 		delete(files, "machines/m256.yaml")
+		files["machines/.DS_Store"] = ""
 		if got, err := read(t, made(t, files)); err != nil || len(got) != 256 {
 			t.Errorf("256 machines: %d, %v", len(got), err)
 		}

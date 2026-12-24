@@ -397,32 +397,18 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 		case m.pointer:
 			var asked []string
 			_ = json.Unmarshal(p.Value, &asked)
-			fixed := append([]string{}, asked...)
-			for _, e := range m.shownOrder(snap) {
-				if !slices.Contains(asked, e) {
-					fixed = append(fixed, e)
-				}
-			}
+			fixed := joined(asked, m.shownOrder(snap))
 			b, _ := json.Marshal(fixed)
 			settings[m.setting] = string(b)
 			if m.after == "" {
 				continue
 			}
 			first := m.optionsNamed(asked)
-			order := slices.Clone(first)
-			for _, o := range m.orderNow(snap) {
-				if !slices.Contains(first, o) {
-					order = append(order, o)
-				}
-			}
+			order := joined(first, m.orderNow(snap))
 			// An order that lacks an option an entry names would not show the entries as asked.
 			if len(first) > 0 {
 				named := m.optionsNamed(fixed)
-				for _, o := range named {
-					if !slices.Contains(order, o) {
-						order = append(order, o)
-					}
-				}
+				order = joined(order, named)
 				for i, k := 0, 0; i < len(order); i++ {
 					if slices.Contains(named, order[i]) {
 						order[i], k = named[k], k+1
@@ -436,6 +422,17 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 		}
 	}
 	return machine.Stage{Computer: m.computer, Settings: settings}
+}
+
+// joined is list with those of more that it lacks after it.
+func joined(list, more []string) []string {
+	out := append([]string{}, list...)
+	for _, s := range more {
+		if !slices.Contains(list, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // optionsNamed are the boot options entries name, each once, in their order.

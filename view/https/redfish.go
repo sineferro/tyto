@@ -127,12 +127,7 @@ type Limits struct {
 	Guard time.Duration
 }
 
-type limits struct {
-	conns int
-	guard time.Duration
-}
-
-var defaults = limits{conns: DefaultConns, guard: 10 * time.Second}
+var defaults = Limits{Conns: DefaultConns, Guard: 10 * time.Second}
 
 // The connection cap where none is given, and the most one may be. They are platform data's own caps, which a view does not
 // know: a node's test holds the two pairs equal.
@@ -145,13 +140,13 @@ const (
 const maxGuard = 10 * time.Minute
 
 // resolved is l with each field that is not positive at its default, and each held to its ceiling.
-func (l Limits) resolved() limits {
+func (l Limits) resolved() Limits {
 	out := defaults
 	if l.Conns > 0 {
-		out.conns = min(l.Conns, MaxConns)
+		out.Conns = min(l.Conns, MaxConns)
 	}
 	if l.Guard > 0 {
-		out.guard = min(l.Guard, maxGuard)
+		out.Guard = min(l.Guard, maxGuard)
 	}
 	return out
 }
@@ -166,7 +161,7 @@ func Serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 }
 
 // serve is Serve with the clock its backoff waits on.
-func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, clk clock.Clock, lim limits,
+func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, clk clock.Clock, lim Limits,
 	crashed func(), opts ...Option) (err error) {
 	var o options
 	for _, opt := range opts {
@@ -236,7 +231,7 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 			unserved(ln, raw)
 			break
 		}
-		if len(open) >= lim.conns {
+		if len(open) >= lim.Conns {
 			mu.Unlock()
 			raw.Close()
 			continue
@@ -262,7 +257,7 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		mu.Unlock()
 		go func() {
 			defer wg.Done()
-			cn := &connection{raw: raw, conn: tls.Server(raw, conf), c: c, fl: fl, lv: lv, guard: lim.guard}
+			cn := &connection{raw: raw, conn: tls.Server(raw, conf), c: c, fl: fl, lv: lv, guard: lim.Guard}
 			cn.answer(ctx, crashed)
 			mu.Lock()
 			defer mu.Unlock()

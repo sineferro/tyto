@@ -133,9 +133,12 @@ func (g *gate) saw(s *surf.Surface, now surf.Status) {
 }
 
 // poke has the gate look at its surface again: the life serving has changed.
-func (g *gate) poke() {
+func (g *gate) poke() { nudge(g.poked) }
+
+// nudge leaves a word in ch, which holds one, unless one that was not yet taken is there: that says the same.
+func nudge(ch chan<- struct{}) {
 	select {
-	case g.poked <- struct{}{}:
+	case ch <- struct{}{}:
 	default:
 	}
 }

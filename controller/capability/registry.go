@@ -80,8 +80,7 @@ type location struct {
 // its bounds, and a number or a boolean its own kind or a string that reads as one. Unjudged for a type it does not
 // know, and an enumeration that lists no values, which leave the value to the captured kind.
 func (a attribute) judge(v json.RawMessage) controller.Verdict {
-	var s string
-	isString := v[0] == '"' && json.Unmarshal(v, &s) == nil
+	text, isString := unquoted(v)
 	switch a.kind {
 	case "Enumeration":
 		if len(a.values) == 0 {
@@ -94,15 +93,11 @@ func (a attribute) judge(v json.RawMessage) controller.Verdict {
 		}
 		return controller.Passed
 	case "Boolean":
-		if controller.JSONKind(v) == 'b' || isString && (s == "true" || s == "false") {
+		if text == "true" || text == "false" {
 			return controller.Passed
 		}
 		return controller.TypeError
 	case "Integer":
-		text := string(v)
-		if isString {
-			text = s
-		}
 		n, err := strconv.ParseInt(text, 10, 64)
 		switch {
 		case err != nil:

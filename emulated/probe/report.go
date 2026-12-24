@@ -114,7 +114,7 @@ func level(b bool) int {
 }
 
 func list(w io.Writer, what string, names []string, more bool) {
-	if len(names) == 0 {
+	if len(names) == 0 && !more {
 		fmt.Fprintf(w, "%s: none\n", what)
 		return
 	}
@@ -224,19 +224,6 @@ func (r *Report) driverAt(a Address) string {
 	return noDriver
 }
 
-func (r *Report) traceNotes() (out []string) {
-	if r.traceCut {
-		out = append(out, "the trace was longer than is read: later starts are not counted")
-	}
-	if r.unparsed > 0 {
-		out = append(out, fmt.Sprintf("lines of the trace not understood: %d", r.unparsed))
-	}
-	return out
-}
-
-// noAddresses is why there is no list of them.
-func (r *Report) noAddresses() string { return cmp.Or(r.noTrace, unavailable) }
-
 const (
 	drove         = "pins of the main gpio controller the firmware drove"
 	askedFor      = "i2c addresses asked for and not answered"
@@ -280,57 +267,47 @@ func (r *Report) Write(w io.Writer) {
 	} else {
 		list(w, watches, r.watchedLines(), false)
 	}
+	r.writePins(w, r.morePins)
+	r.writeAddresses(w)
+	r.inband.write(w)
+}
+
+// writePins writes the pins the firmware drove, and with more that there were others.
+func (r *Report) writePins(w io.Writer, more bool) {
 	if r.pinsUnknown != "" {
 		fmt.Fprintf(w, "%s: not known: %s\n", drove, r.pinsUnknown)
-	} else {
-		list(w, drove, r.pinLines(), r.morePins)
+		return
 	}
+	list(w, drove, r.pinLines(), more)
+}
+
+func (r *Report) writeAddresses(w io.Writer) {
 	if !r.naksKnown {
-		fmt.Fprintf(w, "%s: %s\n", askedFor, r.noAddresses())
-	} else {
-		list(w, askedFor, r.addressLines(), r.moreNAKs)
-		for _, n := range r.traceNotes() {
-			fmt.Fprintf(w, "  %s\n", n)
-		}
+		fmt.Fprintf(w, "%s: %s\n", askedFor, cmp.Or(r.noTrace, unavailable))
+		return
 	}
-	r.inband.write(w)
+	list(w, askedFor, r.addressLines(), r.moreNAKs)
+	if r.traceCut {
+		fmt.Fprintln(w, "  the trace was longer than is read: later starts are not counted")
+	}
+	if r.unparsed > 0 {
+		fmt.Fprintf(w, "  lines of the trace not understood: %d\n", r.unparsed)
+	}
 }
 
 // File is an emulation file as far as the run tells: what the image was run with, and as comments what it drove and asked
 // for.
 func (r *Report) File() []byte {
-	var b bytes.Buffer
+	var b, said bytes.Buffer
 	b.WriteString("# What tyto fw probe ran the image with. Lines, parts and what only the board says are left to write.\n")
-	comment := func(what string, lines []string) {
-		if len(lines) == 0 {
-			fmt.Fprintf(&b, "# %s: none\n", what)
-			return
-		}
-		fmt.Fprintf(&b, "# %s:\n", what)
-		for _, l := range lines {
-			fmt.Fprintf(&b, "#   %s\n", l)
-		}
-	}
 	if !r.Answered() {
 		fmt.Fprintf(&b, "# The service root did not answer within the %v this run had: the bound below is that, and may be "+
 			"too short.\n", r.recipe.Ready.Within)
 	}
-	if r.pinsUnknown != "" {
-		fmt.Fprintf(&b, "# %s: not known: %s\n", drove, r.pinsUnknown)
-	} else {
-		comment(drove, r.pinLines())
-	}
-	if r.naksKnown {
-		lines := r.addressLines()
-		if r.moreNAKs {
-			lines = append(lines, "and more, not listed")
-		}
-		comment(askedFor, lines)
-		for _, n := range r.traceNotes() {
-			fmt.Fprintf(&b, "#   %s\n", n)
-		}
-	} else {
-		fmt.Fprintf(&b, "# %s: %s\n", askedFor, r.noAddresses())
+	r.writePins(&said, false)
+	r.writeAddresses(&said)
+	for l := range strings.Lines(said.String()) {
+		b.WriteString("# " + l)
 	}
 	out, err := yaml.Marshal(emulationOf(r.recipe))
 	if err != nil {

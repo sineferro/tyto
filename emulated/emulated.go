@@ -194,12 +194,7 @@ func Open(cfg Config) (*Controller, error) {
 	}
 	var c *Controller
 	reconfigured := make(chan struct{}, 1)
-	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet, func(s string) { c.logLine(s) }, func() {
-		select {
-		case reconfigured <- struct{}{}:
-		default:
-		}
-	})
+	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet, func(s string) { c.logLine(s) }, func() { signal(reconfigured) })
 	if err != nil {
 		return nil, err
 	}

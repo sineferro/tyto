@@ -326,9 +326,6 @@ type Run struct {
 	builds map[string][]string // the first lines each build that failed wrote, by import path
 }
 
-// ReadRun reads a go test -json stream.
-func ReadRun(r io.Reader) (*Run, error) { return readRun(r) }
-
 // ran is one occurrence of a case: its status in the package it ran in.
 type ran struct {
 	pkg    string
@@ -384,8 +381,8 @@ func absent(module string, suites map[string]Suite, ended func(pkg string) bool)
 // stops before its result: it proves nothing.
 func (n *node) unexplained() bool { return !n.ended || n.failed && n.worst() != Fail }
 
-// readRun reads a go test -json stream into each package's tree of tests.
-func readRun(r io.Reader) (*Run, error) {
+// ReadRun reads a go test -json stream into each package's tree of tests.
+func ReadRun(r io.Reader) (*Run, error) {
 	u := &Run{pkgs: map[string]*node{}, builds: map[string][]string{}}
 	br := bufio.NewReader(r)
 	for {
@@ -462,17 +459,8 @@ func (u *Run) apply(ev event) {
 			cur.reported(strings.TrimPrefix(line, cur.indent))
 		}
 	case "pass", "fail", "skip":
-		cur := n.current()
-		if cur == nil {
-			return // a result with no run event: go test never writes one
-		}
-		switch ev.Action {
-		case "pass":
-			cur.outcome = passed
-		case "fail":
-			cur.outcome = failed
-		case "skip":
-			cur.outcome = skipped
+		if cur := n.current(); cur != nil { // go test never writes a result with no run event
+			cur.outcome = map[string]outcome{"pass": passed, "fail": failed, "skip": skipped}[ev.Action]
 		}
 	}
 }
@@ -557,11 +545,9 @@ func Check(gate []string, results map[string]Status) []Problem {
 }
 
 // Failed lists every test of the run that failed or was cut off of itself, with the errors it reported, up to their
-// bound; and each
-// package that failed: by the build that failed it, its first panic, its stream stopping before its result, or else the
-// last of its own output where no test of it failed. It counts the failed tests, and the packages.
+// bound; and each package that failed: by the build that failed it, its first panic, its stream stopping before its
+// result, or else the last of its own output where no test of it failed. It counts the failed tests, and the packages.
 func (u *Run) Failed() (lines []string, tests, pkgs int) {
-	var after []string
 	for _, pkg := range slices.Sorted(maps.Keys(u.pkgs)) {
 		root := u.pkgs[pkg]
 		if pkg == "" || root.ended && !root.failed {
@@ -592,9 +578,9 @@ func (u *Run) Failed() (lines []string, tests, pkgs int) {
 		walk(root, "")
 		tests += found
 		listed := func(what string, of []string) {
-			after = append(after, pkg+"\t"+what)
+			lines = append(lines, pkg+"\t"+what)
 			for _, l := range of {
-				after = append(after, pkg+"\t"+what+"\t"+l)
+				lines = append(lines, pkg+"\t"+what+"\t"+l)
 			}
 		}
 		if root.failedBuild != "" {
@@ -609,8 +595,6 @@ func (u *Run) Failed() (lines []string, tests, pkgs int) {
 		if found == 0 && root.failedBuild == "" && root.panic == nil && root.ended {
 			listed("failed", root.tail)
 		}
-		lines = append(lines, after...)
-		after = nil
 	}
 	if tests > maxErrLines {
 		lines = append(lines, fmt.Sprintf("and %d more failed tests", tests-maxErrLines))

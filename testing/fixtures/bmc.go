@@ -310,15 +310,6 @@ func lengthened(headers [][2]string, n int) [][2]string {
 	return out
 }
 
-// first is the value of the first field named name in headers, matched without case, and whether there is one.
-func first(headers [][2]string, name string) (string, bool) {
-	i := slices.IndexFunc(headers, func(h [2]string) bool { return strings.EqualFold(h[0], name) })
-	if i < 0 {
-		return "", false
-	}
-	return headers[i][1], true
-}
-
 // changed is body with / appended to the link a member named for a planted value holds under /Oem/Planted, when it
 // has one: the value the BMC moves on to.
 func (b *builder) changed(body []byte) []byte {

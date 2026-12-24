@@ -131,7 +131,7 @@ func readTraceRoot(root *os.Root, dir string, lim limits, cost int64, hooked, ma
 	if at, err := f.Stat(); err != nil || !os.SameFile(ti, at) {
 		return nil, errTraceChanged
 	}
-	copy(t.whole[:], hh.h.Sum(nil))
+	copy(t.whole[:], hh.sum())
 	spent := ti.Size()
 	for k, rec := range t.recs {
 		if rec.Line == nil {

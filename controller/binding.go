@@ -138,12 +138,12 @@ func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.I
 	res.Header = slices.Clone(res.Header)
 	switch {
 	case at < 0 && rule.InBody != 0:
-		res.Body = withoutTag(body)
+		res.Body = withoutMember(body, tagName)
 	case at < 0:
 	case fresh == "":
 		res.Header = slices.Delete(res.Header, at, at+1)
 		if rule.InBody != 0 {
-			res.Body = withoutTag(body)
+			res.Body = withoutMember(body, tagName)
 		}
 	case rule.InBody != 0:
 		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
@@ -202,15 +202,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	if err != nil {
 		return body
 	}
-	meets := func(p string) bool {
-		return slices.ContainsFunc(pinned, func(at string) bool { return under(p, at) || under(at, p) })
-	}
-	type cut struct {
-		span redfish.Span
-		text []byte
-		part bool // the part's absence wrote it
-	}
-	var cuts []cut
+	var cuts []overwrite
 	held := map[string]string{}        // the objects below the top that hold more than their reference
 	stamps := map[string]time.Time{}   // each entry's Timestamp to write, by pointer
 	marks := map[string]bool{}         // each entry's stale mark to write, by pointer
@@ -253,7 +245,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 		v, ok := snap.Value(b.Key)
 		if b.Entry != "" && report != nil {
 			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
-			if meets(entry) {
+			if meets(entry, pinned) {
 				return nil
 			}
 			if ev, t, known := report(b.Entry); known {
@@ -274,7 +266,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 				}
 			}
 			leaves := b.Invalid.Resource == profile.Dropped || b.Invalid.Resource == profile.Unlisted
-			if el, ok := element(pointer); ok && leaves && !meets(el) {
+			if el, ok := element(pointer); ok && leaves && !meets(el, pinned) {
 				listed = append(listed, Bound{Pointer: el})
 			}
 			if b.Invalid.Reading == profile.Omitted {
@@ -284,7 +276,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 		}
 		v.Text = s.shownText(of, b.Key, lit, v.Text, snap)
 		if text, written := s.placed(b, lit, v, ok, snap); written {
-			cuts = append(cuts, cut{at, text, b.Part != ""})
+			cuts = append(cuts, overwrite{at, text, b.Part != ""})
 		}
 		return nil
 	})
@@ -294,7 +286,7 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	for p, t := range stamps {
 		if at, ok := spans[p]; ok {
 			if text, ok := stamped(lits[p], t); ok {
-				cuts = append(cuts, cut{at, text, false})
+				cuts = append(cuts, overwrite{at: at, text: text})
 			}
 		}
 	}
@@ -307,27 +299,26 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 		if places, found, err := redfish.LocateAll(body, addrs); err == nil {
 			for i, p := range at {
 				if lit := string(body[places[i].Start:places[i].End]); found[i] && (lit == "true" || lit == "false") {
-					cuts = append(cuts, cut{places[i], []byte(strconv.FormatBool(marks[p])), false})
+					cuts = append(cuts, overwrite{places[i], []byte(strconv.FormatBool(marks[p])), false})
 				}
 			}
 		}
 	}
 	for p, word := range words {
 		at, ok := spans[p]
-		if !ok || lits[p][0] != '"' || meets(p) {
+		if !ok || lits[p][0] != '"' || meets(p, pinned) {
 			continue
 		}
-		i := slices.IndexFunc(cuts, func(c cut) bool { return c.span.Start == at.Start })
+		i := slices.IndexFunc(cuts, func(c overwrite) bool { return c.at.Start == at.Start })
 		if q, err := jsontext.AppendQuote(nil, word); err == nil && (i < 0 || !cuts[i].part) {
-			cuts = append(slices.DeleteFunc(cuts, func(c cut) bool { return c.span.Start == at.Start }), cut{at, q, false})
+			cuts = slices.DeleteFunc(cuts, func(c overwrite) bool { return c.at.Start == at.Start })
+			cuts = append(cuts, overwrite{at: at, text: q})
 		}
 	}
-	// A stale mark stated over a bound place yields to the place's own value, which was cut first.
-	slices.SortStableFunc(cuts, func(x, y cut) int { return x.span.Start - y.span.Start })
 	member := func(prefix string, m map[string]Bound) {
 		for _, b := range m {
 			b.Pointer = prefix + b.Pointer
-			if b.Kind == Member && !meets(b.Pointer) && s.gone(b, snap) {
+			if b.Kind == Member && !meets(b.Pointer, pinned) && s.gone(b, snap) {
 				listed = append(listed, b)
 			}
 		}
@@ -338,22 +329,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	if s.binding.Drops {
 		for at, id := range named {
-			if indexed(at) && !meets(at) && s.unlisting(id, snap) != 0 {
+			if indexed(at) && !meets(at, pinned) && s.unlisting(id, snap) != 0 {
 				listed = append(listed, Bound{Pointer: at})
 			}
 		}
 	}
-	out := make([]byte, 0, len(body))
-	from := 0
-	for _, c := range cuts {
-		if c.span.Start < from {
-			continue
-		}
-		out = append(append(out, body[from:c.span.Start]...), c.text...)
-		from = c.span.End
-	}
-	out = append(out, body[from:]...)
-	return unlisted(omitted(out, omit), listed, s.elsewhere(path, body, snap))
+	// A stale mark stated over a bound place yields to the place's own value, which was cut first.
+	return unlisted(omitted(splice(body, cuts), omit), listed, s.elsewhere(path, body, snap))
 }
 
 // unlisting is how the resource at path is left out as of snap, or 0 where it is not: its own reading, at its top,
@@ -390,7 +372,7 @@ func (s *Sim) pinned(path, pointer string) bool {
 		return false
 	}
 	_, applied := s.pins.Over(path, res.Body)
-	return slices.ContainsFunc(applied, func(at string) bool { return under(pointer, at) || under(at, pointer) })
+	return meets(pointer, applied)
 }
 
 // elsewhere is how many members of the collection at path, left out as of snap, body, a page or a view of it, does
@@ -418,15 +400,10 @@ func (s *Sim) elsewhere(path string, body []byte, snap machine.Instant) int {
 
 // memberItems are the elements of body's Members, where it has them.
 func memberItems(body []byte) [][]byte {
-	members, err := redfish.Members(body)
-	if err != nil {
+	array, ok := topLevel(body, "Members")
+	if !ok {
 		return nil
 	}
-	i := redfish.Index(members, "Members")
-	if i < 0 {
-		return nil
-	}
-	array := body[members[i].Value.Start:members[i].Value.End]
 	spans, err := redfish.Elements(array)
 	if err != nil {
 		return nil
@@ -719,10 +696,50 @@ func under(pointer, at string) bool {
 	return pointer == at || strings.HasPrefix(pointer, at+"/") || at == ""
 }
 
+// meets says whether pointer is at, below or above one of pinned.
+func meets(pointer string, pinned []string) bool {
+	return slices.ContainsFunc(pinned, func(at string) bool { return under(pointer, at) || under(at, pointer) })
+}
+
+// overwrite is what is written over a place of a body.
+type overwrite struct {
+	at   redfish.Span
+	text []byte
+	part bool // a part's absence wrote it
+}
+
+// splice is body with cuts written over their places, of those that overlap the first.
+func splice(body []byte, cuts []overwrite) []byte {
+	slices.SortStableFunc(cuts, func(a, b overwrite) int { return a.at.Start - b.at.Start })
+	out := make([]byte, 0, len(body))
+	from := 0
+	for _, c := range cuts {
+		if c.at.Start < from {
+			continue
+		}
+		out = append(append(out, body[from:c.at.Start]...), c.text...)
+		from = c.at.End
+	}
+	return append(out, body[from:]...)
+}
+
+// tagName is the member in which a body repeats its tag.
+const tagName = "@odata.etag"
+
+// topLevel is the value of body's member name, where it has one at its top level.
+func topLevel(body []byte, name string) ([]byte, bool) {
+	ms, err := redfish.Members(body)
+	i := redfish.Index(ms, name)
+	if err != nil || i < 0 {
+		return nil, false
+	}
+	return body[ms[i].Value.Start:ms[i].Value.End], true
+}
+
 // repeated is body with the tag it repeats at its top level, in whatever form, fresh.
 func repeated(body []byte, fresh string) []byte {
 	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, "@odata.etag")
+	i := redfish.Index(ms, tagName)
 	if err != nil || i < 0 {
 		return body
 	}
@@ -731,37 +748,16 @@ func repeated(body []byte, fresh string) []byte {
 		return body
 	}
 	return slices.Concat(body[:ms[i].Value.Start], quoted, body[ms[i].Value.End:])
-}
-
-// withoutTag is body without the tag it repeats at its top level.
-func withoutTag(body []byte) []byte {
-	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, "@odata.etag")
-	switch {
-	case err != nil || i < 0:
-		return body
-	case i > 0:
-		return slices.Concat(body[:ms[i-1].Value.End], body[ms[i].Value.End:])
-	case len(ms) > 1:
-		return slices.Concat(body[:ms[0].Key.Start], body[ms[1].Key.Start:])
-	}
-	return slices.Concat(body[:ms[0].Key.Start], body[ms[0].Value.End:])
 }
 
 // retagged is body with the tag it repeats at its top level fresh, where it repeats the one it was captured with.
 func retagged(body []byte, captured, fresh string) []byte {
-	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, "@odata.etag")
-	if err != nil || i < 0 {
+	tag, ok := topLevel(body, tagName)
+	if !ok {
 		return body
 	}
-	if was, err := jsontext.AppendUnquote(nil, body[ms[i].Value.Start:ms[i].Value.End]); err != nil ||
-		string(was) != captured {
+	if was, err := jsontext.AppendUnquote(nil, tag); err != nil || string(was) != captured {
 		return body
 	}
-	quoted, err := jsontext.AppendQuote(nil, fresh)
-	if err != nil {
-		return body
-	}
-	return slices.Concat(body[:ms[i].Value.Start], quoted, body[ms[i].Value.End:])
+	return repeated(body, fresh)
 }

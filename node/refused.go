@@ -65,16 +65,16 @@ func (e *emulatedBMC) refuse(b *operator.Backend) {
 	if b.Level != nil {
 		b.Level = func(string) error { return errEmulatedSimulated }
 	}
-	if call := b.Controller; call != nil {
-		b.Controller = func(id string, c operator.Call) error {
-			if e.n.emulatedOf(answerer.ID(id)) == nil || c != operator.CallReset && c != operator.CallFactoryDefault {
-				return errEmulatedSimulated
-			}
-			return call(id, c)
+	call := b.Controller
+	b.Controller = func(id string, c operator.Call) error {
+		if e.n.emulatedOf(answerer.ID(id)) == nil || c != operator.CallReset && c != operator.CallFactoryDefault {
+			return errEmulatedSimulated
 		}
+		return call(id, c)
 	}
 	b.Desync = refusedDesyncs{b.Desync}
-	b.Updates = refusedUpdates{b.Updates}
+	b.Updates.Expected, b.Updates.Refusals, b.Updates.Stalls = refusing[controller.Expectation]{},
+		refusing[controller.Arming]{}, refusing[controller.Stalling]{}
 	b.Surfaces = refusedSurfaces{b.Surfaces}
 	b.Attestation = refusedAttestation{b.Attestation}
 }
@@ -92,20 +92,16 @@ func (t connectionFaults) Add(f fault.Fault) (fault.Listed, error) {
 // refuseSimulatedHMC has b refuse by name the calls that would take, land or move a state of the simulated HMC, which an
 // emulated one has none of, and the pins, deviations and failures armed on it, which its firmware never meets.
 func refuseSimulatedHMC(b *operator.Backend) {
-	hmc := string(hmcID)
 	b.Snapshot = func() ([]byte, error) { return nil, errHMCEmulated }
 	b.Restore = func([]byte) error { return errHMCEmulated }
 	if b.Level != nil {
 		b.Level = func(string) error { return errHMCEmulated }
 	}
-	if pin, unpin, fails := b.Pin, b.Unpin, b.ApplyFails; pin != nil && unpin != nil && fails != nil {
-		b.Pin = func(p pins.Pin) error { return unlessHMC(p.Controller, func() error { return pin(p) }) }
-		b.Unpin = func(t pins.Target) error { return unlessHMC(t.Controller, func() error { return unpin(t) }) }
-		b.ApplyFails = func(id, m string) error { return unlessHMC(id, func() error { return fails(id, m) }) }
-	}
-	if b.Desync != nil {
-		b.Desync = hmcDesyncs{b.Desync, hmc}
-	}
+	pin, unpin, fails := b.Pin, b.Unpin, b.ApplyFails
+	b.Pin = func(p pins.Pin) error { return unlessHMC(p.Controller, func() error { return pin(p) }) }
+	b.Unpin = func(t pins.Target) error { return unlessHMC(t.Controller, func() error { return unpin(t) }) }
+	b.ApplyFails = func(id, m string) error { return unlessHMC(id, func() error { return fails(id, m) }) }
+	b.Desync = hmcDesyncs{b.Desync}
 }
 
 // unlessHMC is do's error, or the refusal where id is the emulated HMC.
@@ -116,13 +112,10 @@ func unlessHMC(id string, do func() error) error {
 	return do()
 }
 
-type hmcDesyncs struct {
-	operator.Desyncs
-	hmc string
-}
+type hmcDesyncs struct{ operator.Desyncs }
 
 func (d hmcDesyncs) Arm(id string, a belief.Arm) (int, error) {
-	if id == d.hmc {
+	if id == string(hmcID) {
 		return 0, errHMCEmulated
 	}
 	return d.Desyncs.Arm(id, a)
@@ -133,17 +126,12 @@ type refusedDesyncs struct{ operator.Desyncs }
 func (refusedDesyncs) Arm(string, belief.Arm) (int, error) { return 0, errEmulatedRequest }
 func (refusedDesyncs) Clear(int) error                     { return errEmulatedRequest }
 
-type refusedUpdates struct{ operator.Updates }
+// refusing is a table of the simulated controller's that takes no entry and no clear.
+type refusing[A any] struct{}
 
-func (refusedUpdates) Expect(controller.Expectation) (int, error) { return 0, errEmulatedSimulated }
-func (refusedUpdates) ClearExpect(int) error                      { return errEmulatedSimulated }
-func (refusedUpdates) ClearExpects() error                        { return errEmulatedSimulated }
-func (refusedUpdates) Refuse(controller.Arming) (int, error)      { return 0, errEmulatedSimulated }
-func (refusedUpdates) ClearRefuse(int) error                      { return errEmulatedSimulated }
-func (refusedUpdates) ClearRefuses() error                        { return errEmulatedSimulated }
-func (refusedUpdates) Stall(controller.Stalling) (int, error)     { return 0, errEmulatedSimulated }
-func (refusedUpdates) ClearStall(int) error                       { return errEmulatedSimulated }
-func (refusedUpdates) ClearStalls() error                         { return errEmulatedSimulated }
+func (refusing[A]) Arm(A) (int, error) { return 0, errEmulatedSimulated }
+func (refusing[A]) Clear(int) error    { return errEmulatedSimulated }
+func (refusing[A]) ClearAll() error    { return errEmulatedSimulated }
 
 type refusedSurfaces struct{ operator.Surfaces }
 

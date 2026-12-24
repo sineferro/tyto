@@ -33,7 +33,6 @@ import (
 
 // The payload commands, and the parameters of serial over LAN.
 const (
-	activatePayload   = 0x48
 	deactivatePayload = 0x49
 	setSerial         = 0x21
 	getSerial         = 0x22
@@ -572,9 +571,7 @@ func TestIPMISerialLeft(t *testing.T) {
 	r := modelServed(t, levelRig(t, "levels", append(withAccounts("levels"), machines.Replace(
 		"platforms/levels/controllers/bmc/L1.yaml", "stated:", "ipmi: {sol: {}}\nstated:"))...))
 	terminalOf(t, r)
-	r.n.mu.Lock()
-	l := r.n.life
-	r.n.mu.Unlock()
+	l := r.n.lifeNow()
 	left := func(what string, ctx context.Context) {
 		t.Helper()
 		if !l.ipmi.engine.Streaming().IsValid() {

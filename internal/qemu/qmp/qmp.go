@@ -250,14 +250,11 @@ func (c *Client) read() {
 	defer close(c.readerDone)
 	for {
 		m, err := c.message()
-		if err != nil {
-			c.fail()
-			return
-		}
-		switch m.kind {
-		case event:
+		switch {
+		case err != nil:
+		case m.kind == event:
 			err = c.push(Event{m.name, m.data})
-		case answer:
+		case m.kind == answer:
 			err = c.deliver(m)
 		default:
 			err = ErrBroken

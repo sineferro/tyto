@@ -138,12 +138,6 @@ func afterAuthority(value string) (lead, rest string, ok bool) {
 	return lead, rest, true
 }
 
-// NamesAuthority says whether a Location value names an authority, so that the run rewrites it to its own.
-func NamesAuthority(value string) bool {
-	_, _, ok := afterAuthority(value)
-	return ok
-}
-
 // rewriteLocation points a Location value that names an authority at authority, the run's own, and says
 // whether it did. Control bytes in what follows the authority are percent-encoded, and a backslash that ends
 // it is the slash a browser reads it as, so no part of the old authority can be read as the new one's.

@@ -39,19 +39,8 @@ type media struct {
 
 func buildMedia(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.VirtualMedia
-	collection, err := b.resolved(c.Collection)
-	if c.Collection == "" {
-		var sys *systemBody
-		sys, err = b.systemOf()
-		if sys != nil {
-			collection = sys.VirtualMedia.ID
-		}
-	}
+	paths, err := b.collected(c.Collection, func(sys *systemBody) ref { return sys.VirtualMedia })
 	if err != nil || b.ctx.Computer == "" {
-		return ErrConfig
-	}
-	paths, ok := members(b.ctx.Source, collection)
-	if !ok {
 		return ErrConfig
 	}
 	m := &media{computer: b.ctx.Computer, protocols: c.Protocols, optional: c.ProtocolOptional, keepImage: c.EjectKeepsImage,

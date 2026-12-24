@@ -26,43 +26,30 @@ type updating struct {
 	counts  controller.UpdateCounts
 }
 
-func (u *updating) Expect(e controller.Expectation) (int, error) {
-	u.expects = append(u.expects, e)
-	return 5, u.err
+// updateTable is one of the tables of u: what is armed in it goes to got, under id.
+type updateTable[A any] struct {
+	u   *updating
+	got *[]A
+	id  int
 }
 
-func (u *updating) ClearExpect(id int) error {
-	u.cleared = append(u.cleared, id)
-	return u.err
+func (b updateTable[A]) Arm(a A) (int, error) {
+	*b.got = append(*b.got, a)
+	return b.id, b.u.err
 }
 
-func (u *updating) Refuse(a controller.Arming) (int, error) {
-	u.armed = append(u.armed, a)
-	return 6, u.err
+func (b updateTable[A]) Clear(id int) error {
+	b.u.cleared = append(b.u.cleared, id)
+	return b.u.err
 }
 
-func (u *updating) ClearRefuse(id int) error {
-	u.cleared = append(u.cleared, id)
-	return u.err
-}
+func (b updateTable[A]) ClearAll() error { b.u.all++; return b.u.err }
 
-func (u *updating) Stall(s controller.Stalling) (int, error) {
-	u.stalled = append(u.stalled, s)
-	return 7, u.err
-}
-
-func (u *updating) ClearStall(id int) error {
-	u.cleared = append(u.cleared, id)
-	return u.err
-}
-
-func (u *updating) ClearStalls() error              { u.all++; return u.err }
-func (u *updating) ClearRefuses() error             { u.all++; return u.err }
-func (u *updating) ClearExpects() error             { u.all++; return u.err }
-func (u *updating) Report() controller.UpdateReport { return u.report }
-func (u *updating) Counts() controller.UpdateCounts { return u.counts }
 func (u *updating) backend() operator.Backend {
-	return operator.Backend{Updates: u, Validity: func() operator.Validity { return operator.Validity{} }}
+	return operator.Backend{Updates: &operator.Updates{Expected: updateTable[controller.Expectation]{u, &u.expects, 5},
+		Refusals: updateTable[controller.Arming]{u, &u.armed, 6}, Stalls: updateTable[controller.Stalling]{u, &u.stalled, 7},
+		Report: func() controller.UpdateReport { return u.report }, Counts: func() controller.UpdateCounts { return u.counts }},
+		Validity: func() operator.Validity { return operator.Validity{} }}
 }
 
 const digest64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

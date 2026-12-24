@@ -5,7 +5,6 @@ package node
 import (
 	"encoding/json"
 	"net"
-	"path"
 	"slices"
 	"strings"
 
@@ -55,19 +54,12 @@ func hostCards(t *recorded.Tree, system string, index int) []vm.Card {
 		if nic == nil || stateOf(nic) == "Absent" {
 			continue
 		}
-		mac, ok := addressOf(nic, "MACAddress")
-		if !ok {
-			mac, ok = addressOf(nic, "PermanentMACAddress")
-		}
+		mac, ok := addressOf(nic)
 		if !ok || seen[mac] {
 			continue
 		}
 		seen[mac] = true
-		id := textOf(nic, "Id")
-		if id == "" {
-			id = path.Base(at)
-		}
-		cards = append(cards, vm.Card{ID: id, MAC: mac})
+		cards = append(cards, vm.Card{ID: idOf(nic, at), MAC: mac})
 	}
 	if len(cards) == 0 {
 		return []vm.Card{{MAC: [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x55 + byte(index)}}} //nolint:gosec // at most 64
@@ -75,13 +67,15 @@ func hostCards(t *recorded.Tree, system string, index int) []vm.Card {
 	return cards
 }
 
-// addressOf is the unicast address that the member of o named key holds.
-func addressOf(o map[string]any, key string) (mac [6]byte, ok bool) {
-	hw, err := net.ParseMAC(textOf(o, key))
-	if err != nil || len(hw) != len(mac) {
-		return mac, false
+// addressOf is the unicast address of the network interface nic: its MACAddress, or else its PermanentMACAddress.
+func addressOf(nic map[string]any) (mac [6]byte, ok bool) {
+	for _, key := range []string{"MACAddress", "PermanentMACAddress"} {
+		hw, err := net.ParseMAC(textOf(nic, key))
+		if err == nil && len(hw) == len(mac) && vm.ValidMAC([6]byte(hw)) {
+			return [6]byte(hw), true
+		}
 	}
-	return [6]byte(hw), vm.ValidMAC([6]byte(hw))
+	return mac, false
 }
 
 // Where a boot option's device is told by its path: the names of its nodes.

@@ -92,7 +92,7 @@ func bareMACs(v string) []identity.Original {
 		groups := strings.Split(word, "-")
 		guid := make([]bool, len(groups))
 		for k := 0; k+5 <= len(groups); k++ {
-			if isGUID(strings.Join(groups[k:k+5], "-")) {
+			if guidForm.MatchString(strings.Join(groups[k:k+5], "-")) {
 				for g := k; g < k+5; g++ {
 					guid[g] = true
 				}
@@ -108,22 +108,8 @@ func bareMACs(v string) []identity.Original {
 	return out
 }
 
-func isGUID(t string) bool {
-	if len(t) != 36 {
-		return false
-	}
-	for i := range len(t) {
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if t[i] != '-' {
-				return false
-			}
-		case !isHexDigit(t[i]):
-			return false
-		}
-	}
-	return true
-}
+// guidForm is a GUID with its hyphens and nothing around it.
+var guidForm = regexp.MustCompile(`^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
 
 // freeText is the MACs, IPv4 addresses and partition GUIDs in a text a shape member or a URL holds.
 func freeText(v string) []identity.Original {
@@ -176,7 +162,7 @@ func freeText(v string) []identity.Original {
 		if end < 0 {
 			continue
 		}
-		if args := strings.Split(window[:end], ","); len(args) >= 3 && isGUID(strings.TrimSpace(args[2])) {
+		if args := strings.Split(window[:end], ","); len(args) >= 3 && guidForm.MatchString(strings.TrimSpace(args[2])) {
 			out = append(out, identity.Original{Class: identity.UUID, Value: strings.TrimSpace(args[2])})
 		}
 	}
@@ -247,8 +233,6 @@ const (
 	hostSet   = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
 )
 
-func letter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
-
 // urlStart is one URL found in a word: where its text starts, where its authority starts (its path, for a
 // relative URL), its form, and whether it starts inside the query of the URL before it, whose pairs it carries on.
 type urlStart struct {
@@ -268,10 +252,7 @@ func urlParts(v string, f func(urlPart) error) error {
 			w++
 			continue
 		}
-		end := w
-		for end < len(v) && strings.IndexByte(blanks, v[end]) < 0 {
-			end++
-		}
+		end := until(v, w, len(v), blanks, false)
 		starts = urlStarts(v, w, end, within(pem, w, w), starts[:0])
 		open, owner := false, false
 		for k, st := range starts {
@@ -326,7 +307,7 @@ func urlStarts(v string, w, end int, inPEM bool, out []urlStart) []urlStart {
 		}
 		switch {
 		case strings.HasPrefix(v[k:end], "://"):
-			if k > w && letter(v[k-1]) {
+			if k > w && isLetter(v[k-1]) {
 				from := k
 				for from > w && strings.IndexByte(schemeSet, v[from-1]) >= 0 {
 					from--
@@ -381,15 +362,20 @@ func userEnd(v string, auth, end, limit int) int {
 	return -1
 }
 
+// until is where the first byte of ends, or an & if amp, stands in v[i:limit], or limit.
+func until(v string, i, limit int, ends string, amp bool) int {
+	for i < limit && strings.IndexByte(ends, v[i]) < 0 && (!amp || v[i] != '&') {
+		i++
+	}
+	return i
+}
+
 // urlAt calls f with the parts of the URL st starts, read no further than limit, and says whether its query was
 // still open there, so the URL that starts at limit carries it on.
 func urlAt(v string, st urlStart, limit int, f func(urlPart) error) (bool, error) {
 	at := st.auth
 	if !st.relative {
-		end := st.auth
-		for end < limit && strings.IndexByte(urlEnd, v[end]) < 0 && (!st.inQuery || v[end] != '&') {
-			end++
-		}
+		end := until(v, st.auth, limit, urlEnd, st.inQuery)
 		if st.hostOnly {
 			end = st.auth + strings.Index(v[st.auth:limit], ":/")
 		}
@@ -397,8 +383,7 @@ func urlAt(v string, st urlStart, limit int, f func(urlPart) error) (bool, error
 		u := strings.LastIndexByte(v[st.auth:end], '@') + st.auth
 		if u < st.auth && !st.hostOnly {
 			if u = userEnd(v, st.auth, end, limit); u >= 0 {
-				for end = u; end < limit && strings.IndexByte(urlEnd, v[end]) < 0; end++ {
-				}
+				end = until(v, u, limit, urlEnd, false)
 			}
 		}
 		if u >= st.auth {
@@ -432,37 +417,24 @@ func urlAt(v string, st urlStart, limit int, f func(urlPart) error) (bool, error
 		}
 	}
 	// The path, and the parameters of its segments.
-	i := at
-	for i < limit && strings.IndexByte("?#"+stops, v[i]) < 0 && (!st.inQuery || v[i] != '&') {
-		if v[i] != ';' {
-			i++
-			continue
-		}
-		j := i + 1
-		for j < limit && strings.IndexByte("/?#"+stops, v[j]) < 0 && (!st.inQuery || v[j] != '&') {
-			j++
-		}
+	i := until(v, at, limit, ";?#"+stops, st.inQuery)
+	for i < limit && v[i] == ';' {
+		j := until(v, i+1, limit, urlEnd, st.inQuery)
 		if err := pairs(v, i+1, j, false, false, f); err != nil {
 			return false, err
 		}
-		i = j
+		i = until(v, j, limit, ";?#"+stops, st.inQuery)
 	}
 	open := false
 	if i < limit && (v[i] == '?' || v[i] == '&') {
-		j := i + 1
-		for j < limit && strings.IndexByte("#"+stops, v[j]) < 0 {
-			j++
-		}
+		j := until(v, i+1, limit, "#"+stops, false)
 		if err := pairs(v, i+1, j, v[i] == '?', v[i] == '?' && st.relative || v[i] == '&' && st.ownerRelative, f); err != nil {
 			return false, err
 		}
 		open, i = j == limit, j
 	}
 	if i < limit && v[i] == '#' {
-		j := i + 1
-		for j < limit && strings.IndexByte(stops, v[j]) < 0 {
-			j++
-		}
+		j := until(v, i+1, limit, stops, false)
 		if err := pairs(v, i+1, j, false, false, f); err != nil {
 			return false, err
 		}
@@ -488,10 +460,7 @@ func pairs(v string, from, to int, keyless, relative bool, f func(urlPart) error
 		return f(urlPart{from, to, partQuery})
 	}
 	for at := from; at < to; {
-		next := at
-		for next < to && v[next] != '&' && v[next] != ';' {
-			next++
-		}
+		next := until(v, at, to, "&;", false)
 		if eq := strings.IndexByte(v[at:next], '='); eq >= 0 && at+eq+1 < next {
 			if name := v[at : at+eq]; !relative || !strings.HasPrefix(name, "$") && !replayed[strings.ToLower(name)] {
 				if err := f(urlPart{at + eq + 1, next, partQuery}); err != nil {

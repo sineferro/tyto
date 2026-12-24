@@ -3,6 +3,7 @@
 package roostcheck
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -41,26 +42,17 @@ var rowReasons = []error{generate.ErrRow, generate.ErrUnplaced, generate.ErrConf
 // rowWords are the words of a refusal of stated rows: the row of a set and how it is refused, a row of no set, rows over
 // a bound only together, and none for a cause of no row.
 func rowWords(err error) string {
-	why := "is refused"
-	for _, r := range rowReasons {
-		if errors.Is(err, r) {
-			why = r.Error()
-			break
-		}
-	}
+	why := wordsOf(err, rowReasons)
+	over := wordsOf(err, []error{generate.ErrManyRows, generate.ErrManyTries, generate.ErrManyPlaces})
 	at, ok := errors.AsType[*generate.StatedError](err)
 	switch {
 	case ok:
-		return fmt.Sprintf("row %d of controllers/%s.yaml %s", at.Row, at.Set, why)
-	case errors.Is(err, generate.ErrManyRows):
-		return generate.ErrManyRows.Error()
-	case errors.Is(err, generate.ErrManyTries):
-		return generate.ErrManyTries.Error()
-	case errors.Is(err, generate.ErrManyPlaces):
-		return generate.ErrManyPlaces.Error()
+		return fmt.Sprintf("row %d of controllers/%s.yaml %s", at.Row, at.Set, cmp.Or(why, "is refused"))
+	case over != "":
+		return over
 	case errors.Is(err, generate.ErrTooLarge):
 		return "the stated rows are over a bound they are read within"
-	case why != "is refused":
+	case why != "":
 		return "a row " + why
 	}
 	return ""
@@ -90,39 +82,34 @@ func describe(ref *admission.Refusal, where string) string {
 	if where != "" {
 		text = where + " is refused: " + text
 	}
-	if r, ok := errors.AsType[*importer.Refusal](ref); ok {
-		return text + ": " + r.Error()
+	why := cmp.Or(said[*importer.Refusal](ref), said[*admission.UsersError](ref), said[*node.FirmwareError](ref),
+		said[*node.ReadingError](ref), said[*node.DeviceError](ref), said[*node.ParameterError](ref),
+		said[*node.CommandError](ref), rowWords(ref), wordsOf(ref, reasons))
+	if m, ok := errors.AsType[*node.Unmodelled](ref); ok && why == "" {
+		why = m.Step
 	}
-	if u, ok := errors.AsType[*admission.UsersError](ref); ok {
-		return text + ": " + u.Error()
+	if why == "" {
+		return text
 	}
-	if f, ok := errors.AsType[*node.FirmwareError](ref); ok {
-		return text + ": " + f.Error()
+	return text + ": " + why
+}
+
+// said is the words of the E that err holds, none where it holds none.
+func said[E error](err error) string {
+	if e, ok := errors.AsType[E](err); ok {
+		return e.Error()
 	}
-	if r, ok := errors.AsType[*node.ReadingError](ref); ok {
-		return text + ": " + r.Error()
-	}
-	if d, ok := errors.AsType[*node.DeviceError](ref); ok {
-		return text + ": " + d.Error()
-	}
-	if l, ok := errors.AsType[*node.ParameterError](ref); ok {
-		return text + ": " + l.Error()
-	}
-	if c, ok := errors.AsType[*node.CommandError](ref); ok {
-		return text + ": " + c.Error()
-	}
-	if why := rowWords(ref); why != "" {
-		return text + ": " + why
-	}
-	for _, why := range reasons {
-		if errors.Is(ref, why) {
-			return text + ": " + why.Error()
+	return ""
+}
+
+// wordsOf is the words of the first of among that err is, none where it is none.
+func wordsOf(err error, among []error) string {
+	for _, e := range among {
+		if errors.Is(err, e) {
+			return e.Error()
 		}
 	}
-	if m, ok := errors.AsType[*node.Unmodelled](ref); ok {
-		return text + ": " + m.Step
-	}
-	return text
+	return ""
 }
 
 // Models is why roost check would refuse the start req of r, in the words it prints after the place it names: the

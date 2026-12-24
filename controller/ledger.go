@@ -282,14 +282,20 @@ func (l *Ledger) Refuse(a Arming, now time.Time) (int, error) {
 	if !refusalName.MatchString(a.Form) || len(a.Controller) > maxName || len(a.Component) > maxName || !e.Valid() {
 		return 0, ErrArming
 	}
+	return l.arm(&l.arms, armed{form: a.Form, controller: a.Controller, component: a.Component, Entry: e})
+}
+
+// arm adds a to list, the ledger's refusals or its stalls, and gives the id it is cleared by.
+func (l *Ledger) arm(list *[]*armed, a armed) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.arms) >= maxArmed {
+	if len(*list) >= maxArmed {
 		return 0, ErrArmFull
 	}
 	l.nextArm++
-	l.arms = append(l.arms, &armed{id: l.nextArm, form: a.Form, controller: a.Controller, component: a.Component, Entry: e})
-	return l.nextArm, nil
+	a.id = l.nextArm
+	*list = append(*list, &a)
+	return a.id, nil
 }
 
 // ClearRefuse drops the armed refusal id.
@@ -331,15 +337,7 @@ func (l *Ledger) Stall(s Stalling, now time.Time) (int, error) {
 	if !slices.Contains(stallPhases, s.Phase) || len(s.Controller) > maxName || len(s.Component) > maxName || !e.Valid() {
 		return 0, errStalling
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.stalls) >= maxArmed {
-		return 0, ErrArmFull
-	}
-	l.nextArm++
-	l.stalls = append(l.stalls, &armed{id: l.nextArm, form: s.Phase, controller: s.Controller, component: s.Component,
-		Entry: e})
-	return l.nextArm, nil
+	return l.arm(&l.stalls, armed{form: s.Phase, controller: s.Controller, component: s.Component, Entry: e})
 }
 
 // ClearStall drops the armed stall id, and lets go of the updates it holds.

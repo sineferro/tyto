@@ -14,6 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // IPMI is how a controller that serves IPMI over LAN opens its sessions and refuses what it does not take. The baseline gives
@@ -327,38 +328,34 @@ func (c IPMIAuthentication) String() string {
 }
 
 func spaced[T comparable](list []T, names map[T]string) string {
+	return joined(list, " ", func(v T) string { return names[v] })
+}
+
+func joined[T any](list []T, sep string, text func(T) string) string {
 	out := make([]string, len(list))
 	for i, v := range list {
-		out[i] = names[v]
+		out[i] = text(v)
 	}
-	return strings.Join(out, " ")
+	return strings.Join(out, sep)
 }
 
 func suitesText(suites []CipherSuite) string {
-	out := make([]string, len(suites))
-	for i, s := range suites {
-		out[i] = strconv.Itoa(int(*s.ID))
+	return joined(suites, ", ", func(s CipherSuite) string {
 		if s.Limit != 0 {
-			out[i] += " at " + s.Limit.String()
+			return strconv.Itoa(int(*s.ID)) + " at " + s.Limit.String()
 		}
-	}
-	return strings.Join(out, ", ")
+		return strconv.Itoa(int(*s.ID))
+	})
 }
 
 func commandLevelsText(levels []CommandLevel) string {
-	out := make([]string, len(levels))
-	for i, c := range levels {
-		out[i] = fmt.Sprintf("0x%02x/0x%02x at %s", *c.NetFn, *c.Command, c.Level)
-	}
-	return strings.Join(out, ", ")
+	return joined(levels, ", ", func(c CommandLevel) string {
+		return fmt.Sprintf("0x%02x/0x%02x at %s", *c.NetFn, *c.Command, c.Level)
+	})
 }
 
 func bootOptionsText(options []BootOption) string {
-	out := make([]string, len(options))
-	for i, o := range options {
-		out[i] = strconv.Itoa(int(o))
-	}
-	return strings.Join(out, ", ")
+	return joined(options, ", ", func(o BootOption) string { return strconv.Itoa(int(o)) })
 }
 
 // barred says whether no role has access, as when a family took every one away, which leaves no row of any.
@@ -576,25 +573,20 @@ func nulledIPMI(p *yaml.Node, at string) error {
 		return nil
 	}
 	at += "/ipmi"
-	for i := 0; i+1 < len(p.Content); i += 2 {
-		if p.Content[i].Value != "ipmi" {
-			continue
-		}
-		v := p.Content[i+1]
-		if v.ShortTag() == "!!null" {
-			return invalid(at + ": " + noValue)
-		}
-		var err error
-		valuesOf(ipmiType, v, at, func(at string, v *yaml.Node) {
-			if err == nil && slices.ContainsFunc(v.Content, anyNull) {
-				err = invalid(at + ": a null within a value")
-			}
-		})
-		if err != nil {
-			return err
-		}
+	v := yamlread.Below(p, "ipmi")
+	switch {
+	case v == nil:
+		return nil
+	case v.ShortTag() == "!!null":
+		return invalid(at + ": " + noValue)
 	}
-	return nil
+	var err error
+	valuesOf(ipmiType, v, at, func(at string, v *yaml.Node) {
+		if err == nil && slices.ContainsFunc(v.Content, anyNull) {
+			err = invalid(at + ": a null within a value")
+		}
+	})
+	return err
 }
 
 var ipmiType = reflect.TypeFor[IPMI]()

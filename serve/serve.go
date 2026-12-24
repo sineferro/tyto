@@ -211,20 +211,17 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 // announce tells each node's addresses and then the drawn token, if there is one: on standard output alone, so that no
 // log holds it.
 func announce(w io.Writer, nodes []*node.Node, token string) error {
+	var b strings.Builder
 	for _, n := range nodes {
-		if _, err := fmt.Fprintf(w, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr()); err != nil {
-			return err
-		}
+		fmt.Fprintf(&b, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr())
 		if a := n.IPMIAddr(); a != nil {
-			if _, err := fmt.Fprintf(w, "ipmi %s\n", a); err != nil {
-				return err
-			}
+			fmt.Fprintf(&b, "ipmi %s\n", a)
 		}
 	}
-	if token == "" {
-		return nil
+	if token != "" {
+		fmt.Fprintf(&b, "token %s\n", token)
 	}
-	_, err := fmt.Fprintf(w, "token %s\n", token)
+	_, err := io.WriteString(w, b.String())
 	return err
 }
 
@@ -452,9 +449,6 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return err
 		}
-		if cfg.Host != nil {
-			cfg.Host.NoSandbox = unsandboxed
-		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
 			return exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario")
@@ -462,13 +456,13 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 		if cfg.Host, err = hostSettings(f.Val); err != nil {
 			return err
 		}
-		cfg.Host.NoSandbox = unsandboxed
 	}
 	if cfg.Emulate != nil && cfg.Generated {
 		// The firmware has its own accounts: a generated one would be a login that does not work.
 		cfg.Accounts, cfg.Generated = nil, false
 	}
 	if cfg.Host != nil {
+		cfg.Host.NoSandbox = unsandboxed
 		if n := cfg.Host.Network; n != nil && count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
 			return exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several")
 		}

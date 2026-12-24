@@ -308,9 +308,7 @@ func TestLevelRestart(t *testing.T) {
 			defer free()
 			under := r.later(t, "GET", "/redfish/v1")
 			nodetest.Within(t, held)
-			r.n.mu.Lock()
-			life := r.n.life
-			r.n.mu.Unlock()
+			life := r.n.lifeNow()
 			done := make(chan struct{})
 			var got int
 			go func() {

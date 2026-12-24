@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -306,8 +307,7 @@ func (s *scanner) add(file string, path []string, index []bool, offset, length i
 		return errTooFindings
 	}
 	s.seen[key] = true
-	at, written, shown := s.place(file, path, index)
-	s.raw = append(s.raw, rawFinding{file: at, written: pointerOf(written), shown: shown,
+	s.raw = append(s.raw, rawFinding{file: file, written: key.written, shown: s.show(file, path, index),
 		offset: offset, length: length, matcher: matcher, kind: kind, context: context})
 	return nil
 }
@@ -329,21 +329,16 @@ func (s *scanner) coded(file string, ob opened, leftCoded bool) (bool, error) {
 	return false, nil
 }
 
-// ordinal is segs with n added to its last hidden segment; false when none is hidden.
-func ordinal(segs []string, n int) ([]string, bool) {
+// ordinal is segs with n added to its last hidden segment, if one is hidden.
+func ordinal(segs []string, n int) []string {
 	for j := len(segs) - 1; j >= 0; j-- {
 		if segs[j] == hidden {
 			segs = slices.Clone(segs)
 			segs[j] = hidden + "#" + strconv.Itoa(n)
-			return segs, true
+			return segs
 		}
 	}
-	return segs, false
-}
-
-// place is a place as the report names it: its file, its path as written and as shown.
-func (s *scanner) place(file string, path []string, index []bool) (string, []string, []string) {
-	return file, path, s.show(file, path, index)
+	return segs
 }
 
 // twin says whether a scan matcher finds the shape of a kept original's class.
@@ -359,27 +354,21 @@ func twin(kept, scanned string) bool {
 // verify reports the twin alone, a kept finding's waiver waives a twin no waiver of its own waives. It says which
 // waivers it used.
 func (s *scanner) result(waivers []Waiver) ([]finding, []bool) {
-	type group struct{ total, next int }
 	keyOf := func(i int) rawKey {
 		r := s.raw[i]
 		return rawKey{r.file, pointerOf(r.shown), r.offset, r.matcher, r.kind}
 	}
 	// Ordinals are told over every finding, twins included, as verify, which keeps them, tells them.
-	groups := map[rawKey]*group{}
+	total, told := map[rawKey]int{}, map[rawKey]int{}
 	for i := range s.raw {
-		k := keyOf(i)
-		if groups[k] == nil {
-			groups[k] = &group{}
-		}
-		groups[k].total++
+		total[keyOf(i)]++
 	}
 	pointers := make([]string, len(s.raw))
 	for i, r := range s.raw {
-		g := groups[keyOf(i)]
-		g.next++
-		shown := r.shown
-		if g.total > 1 {
-			shown, _ = ordinal(shown, g.next)
+		k, shown := keyOf(i), r.shown
+		told[k]++
+		if total[k] > 1 {
+			shown = ordinal(shown, told[k])
 		}
 		pointers[i] = pointerOf(shown)
 	}
@@ -452,6 +441,21 @@ func (s *scanner) result(waivers []Waiver) ([]finding, []bool) {
 // every run of hex digits that could be part of an identifier, every URL credential and query value, the hits,
 // and, in sanitize, each original wherever it stands; sorted and merged.
 func (s *scanner) hiddenSpans(t string, path bool, hits []scan.Found) [][2]int {
+	spans := shapeSpans(t, path)
+	for _, m := range hits {
+		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
+	}
+	for _, m := range longHex.FindAllStringIndex(t, -1) {
+		spans = append(spans, [2]int{m[0], m[1]})
+	}
+	if s.opts.originals != nil {
+		spans = append(spans, s.opts.originals(t, false)...)
+	}
+	return merged(spans)
+}
+
+// urlSecrets are the spans in t of the credentials and query values of its URLs.
+func urlSecrets(t string) [][2]int {
 	var spans [][2]int
 	_ = urlParts(t, func(p urlPart) error {
 		if p.kind != partHost {
@@ -459,52 +463,21 @@ func (s *scanner) hiddenSpans(t string, path bool, hits []scan.Found) [][2]int {
 		}
 		return nil
 	})
+	return spans
+}
+
+// shapeSpans are the spans in t of every shape the scan knows, and of every URL credential and query value.
+func shapeSpans(t string, path bool) [][2]int {
+	spans := urlSecrets(t)
 	for _, m := range scan.Text(t, path) {
 		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
 	}
-	for _, m := range hits {
-		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
-	}
-	spans = append(spans, hexSpans(t)...)
-	if s.opts.originals != nil {
-		spans = append(spans, s.opts.originals(t, false)...)
-	}
-	return merged(spans)
+	return spans
 }
 
-func isHexChar(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
-}
-
-// hexSpans are the runs of hex digits, joined by single separators, of twelve digits or more: any of them may be
-// part of an identifier a window cuts.
-func hexSpans(t string) [][2]int {
-	var out [][2]int
-	for i := 0; i < len(t); {
-		if !isHexChar(t[i]) {
-			i++
-			continue
-		}
-		j, digits := i, 0
-		for j < len(t) {
-			switch {
-			case isHexChar(t[j]):
-				digits++
-				j++
-				continue
-			case (t[j] == ':' || t[j] == '-' || t[j] == '.') && j+1 < len(t) && isHexChar(t[j+1]) && j > i:
-				j++
-				continue
-			}
-			break
-		}
-		if digits >= 12 {
-			out = append(out, [2]int{i, j})
-		}
-		i = j
-	}
-	return out
-}
+// longHex is a run of hex digits, joined by single separators, of twelve digits or more: any may be part of an
+// identifier a window cuts.
+var longHex = regexp.MustCompile(`[0-9A-Fa-f](?:[:.-]?[0-9A-Fa-f]){11,}`)
 
 // merged is spans sorted, those that meet joined.
 func merged(spans [][2]int) [][2]int {
@@ -520,21 +493,10 @@ func merged(spans [][2]int) [][2]int {
 	return out
 }
 
-func (s *scanner) mask(t string) string { return maskWith(s.opts.originals, t) }
-
 // maskWith is a name the report shows, a type, a URL or a pointer, with each match the scan makes in it, and
 // each original where the sweep would take it, hidden.
 func maskWith(originals func(string, bool) [][2]int, t string) string {
-	var spans [][2]int
-	for _, m := range scan.Text(t, strings.HasPrefix(t, "/")) {
-		spans = append(spans, [2]int{m.At, m.At + len(m.Text)})
-	}
-	_ = urlParts(t, func(p urlPart) error {
-		if p.kind != partHost {
-			spans = append(spans, [2]int{p.at, p.end})
-		}
-		return nil
-	})
+	spans := shapeSpans(t, strings.HasPrefix(t, "/"))
 	if originals != nil {
 		spans = append(spans, originals(t, true)...)
 	}
@@ -666,8 +628,7 @@ func (j *jsonScan) run(data []byte) error {
 			if h.Offset >= 0 {
 				reviewedAt = h.Offset
 			}
-			at, _, shown := j.s.place(j.file, h.Names, h.Index)
-			j.s.review = append(j.s.review, reviewEntry{at, pointerOf(shown)})
+			j.s.review = append(j.s.review, reviewEntry{j.file, pointerOf(j.s.show(j.file, h.Names, h.Index))})
 		}
 	}
 	walk := j.set
@@ -730,10 +691,7 @@ func (j *jsonScan) run(data []byte) error {
 		if !j.body {
 			field = lineField(j.prefix, js.Names)
 			if j.file == "capture.json" || headerItem(field) {
-				full = "/" + strings.Join(j.prefix, "/") + pointerOf(js.Names)
-				if len(j.prefix) == 0 {
-					full = pointerOf(js.Names)
-				}
+				full = pointerOf(w.path)
 			}
 		}
 		switch {
@@ -775,14 +733,7 @@ func headerItem(field []string) bool {
 }
 
 // digits says whether s is a run of ASCII digits.
-func digits(s string) bool {
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return s != ""
-}
+func digits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
 
 // credentialAt records a credential finding of string v at an offset in the string at w, and says whether it is one: one
 // a registry gives as a password's value, or, outside a verbatim document, whose own words a member's name is not, one

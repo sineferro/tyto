@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -52,10 +51,6 @@ const (
 
 // secrets are what a log line of the run may never carry.
 var secrets = credential.Logged
-
-func usage(format string, a ...any) error {
-	return &exit.Error{Kind: exit.Usage, Err: fmt.Errorf(format, a...)}
-}
 
 // Run is a proxy that has started.
 type Run struct {
@@ -153,38 +148,33 @@ func (p *Proxy) Start(ctx context.Context) (*Run, error) {
 func (p *Proxy) newServer() (*server, error) {
 	u := p.Upstream
 	if u == nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-		return nil, usage("the upstream is not an https URL with a host and no user information")
+		return nil, exit.Usagef("the upstream is not an https URL with a host and no user information")
 	}
 	if p.Mode != "" && p.Mode != ModeLocal {
-		return nil, usage("only the local mode is built")
+		return nil, exit.Usagef("only the local mode is built")
 	}
 	if p.Intent != IntentReadOnly && p.Intent != IntentWrite {
-		return nil, usage("the intent is read-only or write")
+		return nil, exit.Usagef("the intent is read-only or write")
 	}
 	if p.MaxAuthFailures < 0 || p.Drain < 0 || p.Queue < 0 {
-		return nil, usage("a limit is below zero")
+		return nil, exit.Usagef("a limit is below zero")
 	}
 	if !utf8.ValidString(p.Label) {
-		return nil, usage("the label is not valid UTF-8")
+		return nil, exit.Usagef("the label is not valid UTF-8")
 	}
 	if !loopback(p.Listen) {
-		return nil, usage("the listen address is not a loopback address")
+		return nil, exit.Usagef("the listen address is not a loopback address")
 	}
 	tm, err := NewTemplater(p.PathRules)
 	if err != nil {
-		return nil, usage("%v", err)
+		return nil, exit.Usagef("%v", err)
 	}
 	clk := p.Clock
 	if clk == nil {
 		clk = clock.Real()
 	}
 	lim := p.Limits
-	if lim.Body == 0 {
-		lim.Body = DefaultLimits.Body
-	}
-	if lim.Stored == 0 {
-		lim.Stored = DefaultLimits.Stored
-	}
+	lim.Body, lim.Stored = cmp.Or(lim.Body, DefaultLimits.Body), cmp.Or(lim.Stored, DefaultLimits.Stored)
 	start := clk.Now()
 	cert, err := newCertificate(start)
 	if err != nil {
@@ -193,7 +183,7 @@ func (p *Proxy) newServer() (*server, error) {
 	listening()
 	ln, err := net.Listen("tcp", p.Listen)
 	if err != nil {
-		return nil, usage("the listen address cannot be listened on")
+		return nil, exit.Usagef("the listen address cannot be listened on")
 	}
 	s := &server{p: p, clk: clk, start: start, lim: lim, tm: tm, ln: ln, cert: cert, host: u.Hostname(),
 		hostHeader: u.Host, dialAddr: net.JoinHostPort(u.Hostname(), portOf(u)), conns: map[*conn]struct{}{},

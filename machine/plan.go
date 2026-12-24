@@ -50,10 +50,9 @@ type guard struct {
 }
 
 var (
-	guardForm  = regexp.MustCompile(`^mirror\(([^()\s]+)\) (==|!=) ([A-Za-z0-9_.-]+)$`)
-	hasForm    = regexp.MustCompile(`^has\(([^()\s]+)\)$`)
-	countForm  = regexp.MustCompile(`^count\(([^()\s,]+), healthy\) >= ([0-9]+)$`)
-	validities = []Validity{Valid, Unpowered, Absent, Failed, NotSampled}
+	guardForm = regexp.MustCompile(`^mirror\(([^()\s]+)\) (==|!=) ([A-Za-z0-9_.-]+)$`)
+	hasForm   = regexp.MustCompile(`^has\(([^()\s]+)\)$`)
+	countForm = regexp.MustCompile(`^count\(([^()\s,]+), healthy\) >= ([0-9]+)$`)
 )
 
 // build derives the plan from the hardware, and says whether the machine can run it.
@@ -399,7 +398,7 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		_, computer := m.hw.Computers[p.owner]
 		isSetting := computer && (p.class == StagedKey || p.class == SettingKey)
 		isMedia, isCable := computer && p.class == MediaKey, computer && p.class == CableKey
-		if !m.pl.has(k, p.class) && !isSetting && !isMedia && !isCable || !slices.Contains(validities, v.Validity) ||
+		if !m.pl.has(k, p.class) && !isSetting && !isMedia && !isCable || !slices.Contains(Validities, v.Validity) ||
 			v.Validity != Valid && p.class != QuantityKey && !unreadable(p, v.Validity) || !m.mailboxText(k, p, v.Text) {
 			return false
 		}
@@ -451,11 +450,7 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 		if p.class == FaultKey && p.name == FaultAbsent && v.Text != "" && !m.carriedBy(p.owner, v.Text) {
 			return false
 		}
-		owner, isPower := m.pl.owner[k]
-		if !isPower {
-			continue
-		}
-		if !m.powerText(owner, v.Text, ends[owner]) {
+		if owner, isPower := m.pl.owner[k]; isPower && !m.powerText(owner, v.Text, ends[owner]) {
 			return false
 		}
 	}
@@ -486,23 +481,17 @@ func (m *Core) check(vals map[Key]Value, ends map[string]string) bool {
 	}
 	for c, ev := range ends {
 		p := vals[Region(c, PowerRegion)].Text
+		want := PowerOff
 		switch ev {
 		case "power-on":
-			if p != PoweringOn {
-				return false
-			}
+			want = PoweringOn
 		case "power-off":
-			if p != PoweringOff {
-				return false
-			}
+			want = PoweringOff
 		case string(HostReset):
-			if p != PowerOn {
-				return false
-			}
-		default:
-			if p != PowerOff {
-				return false
-			}
+			want = PowerOn
+		}
+		if p != want {
+			return false
 		}
 	}
 	return true

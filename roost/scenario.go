@@ -3,11 +3,11 @@
 package roost
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -99,28 +99,14 @@ type Param struct {
 // Substitute is s with each placeholder put the text of its parameter in, and whether every one is a scalar parameter
 // that with gives, as the scenarios' runs put it in.
 func Substitute(s string, with map[string]Param) (string, bool) {
-	var b strings.Builder
-	last := 0
-	for _, m := range Placeholder.FindAllStringSubmatchIndex(s, -1) {
-		p, ok := with[s[m[2]:m[3]]]
-		if !ok || p.IsList {
-			return "", false
+	return FillText(s, func(name string) ([]byte, bool) {
+		p, ok := with[name]
+		if n, number := p.Scalar.(Number); number {
+			return []byte(n), ok && !p.IsList
 		}
-		b.WriteString(s[last:m[0]])
-		switch v := p.Scalar.(type) {
-		case string:
-			b.WriteString(v)
-		case Number:
-			b.WriteString(string(v))
-		case bool:
-			b.WriteString(strconv.FormatBool(v))
-		default:
-			b.WriteString("null")
-		}
-		last = m[1]
-	}
-	b.WriteString(s[last:])
-	return b.String(), true
+		raw, err := json.Marshal(p.Scalar)
+		return raw, ok && !p.IsList && err == nil
+	})
 }
 
 // Start is a bundle of a platform tree.
@@ -280,14 +266,7 @@ func operandOf(n *yaml.Node) Operand {
 }
 
 // sourced says whether a mapping has a member named source.
-func sourced(n *yaml.Node) bool {
-	for i := 0; i < len(n.Content); i += 2 {
-		if n.Content[i].Value == "source" {
-			return true
-		}
-	}
-	return false
-}
+func sourced(n *yaml.Node) bool { return yamlread.Below(n, "source") != nil }
 
 // HeaderValue is the text a header must have once its placeholders are filled in, written as a YAML string.
 type HeaderValue string
@@ -372,12 +351,11 @@ func members(n *yaml.Node, names ...string) (map[string]*yaml.Node, error) {
 		return nil, errUnion
 	}
 	out := make(map[string]*yaml.Node, len(n.Content)/2)
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		k := n.Content[i]
+	for k, v := range yamlread.Pairs(n) {
 		if k.Kind != yaml.ScalarNode || !slices.Contains(names, k.Value) {
 			return nil, errUnion
 		}
-		out[k.Value] = n.Content[i+1]
+		out[k.Value] = v
 	}
 	return out, nil
 }
@@ -532,17 +510,9 @@ func ReadScenario(data []byte) (*Scenario, error) {
 
 // readScenario is ReadScenario charging the file's nodes to shared, when given.
 func readScenario(data []byte, shared *yamlread.Reader) (*Scenario, error) {
-	doc, err := yamlread.New(yamlread.Limits{Bytes: maxScenarioFile, Nodes: maxScenarioNodes, Width: maxScenarioWidth,
-		Depth: maxScenarioDep, KeyWork: 2 * maxScenarioWidth * maxScenarioWidth}).Parse(data)
+	doc, err := document(data, "Scenario", yamlread.Limits{Bytes: maxScenarioFile, Nodes: maxScenarioNodes,
+		Width: maxScenarioWidth, Depth: maxScenarioDep, KeyWork: 2 * maxScenarioWidth * maxScenarioWidth}, shared)
 	if err != nil {
-		return nil, err
-	}
-	if shared != nil {
-		if err := shared.Walk(doc); err != nil {
-			return nil, err
-		}
-	}
-	if err := yamlread.Header(doc, yamlread.APIVersion, "Scenario"); err != nil {
 		return nil, err
 	}
 	if err := yamlread.Numbers(reflect.TypeFor[Scenario](), doc, ""); err != nil {
@@ -565,14 +535,6 @@ func readScenario(data []byte, shared *yamlread.Reader) (*Scenario, error) {
 // nullBodies marks as written the body of each request of s that doc writes as null, which the decoder leaves as one not
 // written.
 func nullBodies(doc *yaml.Node, s *Scenario) {
-	member := func(n *yaml.Node, name string) *yaml.Node {
-		for i := 0; n != nil && n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
-			if n.Content[i].Value == name {
-				return n.Content[i+1]
-			}
-		}
-		return nil
-	}
 	// The decoder drops a null item of a list, so the others move up.
 	items := func(n *yaml.Node) []*yaml.Node {
 		if n == nil {
@@ -581,23 +543,23 @@ func nullBodies(doc *yaml.Node, s *Scenario) {
 		return slices.DeleteFunc(slices.Clone(n.Content), func(c *yaml.Node) bool { return c.ShortTag() == "!!null" })
 	}
 	mark := func(n *yaml.Node, r *Request) {
-		if body := member(n, "body"); body != nil && body.ShortTag() == "!!null" {
+		if body := yamlread.Below(n, "body"); body != nil && body.ShortTag() == "!!null" {
 			r.Body.Set = true
 		}
 	}
 	for name, steps := range map[string][]Step{"require": s.Require, "steps": s.Steps} {
-		for i, n := range items(member(doc.Content[0], name)) {
+		for i, n := range items(yamlread.Below(doc, name)) {
 			st := &steps[i]
 			if st.Request != nil {
-				mark(member(n, "request"), &st.Request.Request)
+				mark(yamlread.Below(n, "request"), &st.Request.Request)
 			}
 			if st.Session != nil {
-				for j, r := range items(member(member(n, "session"), "requests")) {
+				for j, r := range items(yamlread.Below(n, "session", "requests")) {
 					mark(r, &st.Session.Requests[j])
 				}
 			}
 			if st.Wait != nil && st.Wait.Request != nil {
-				mark(member(member(n, "wait"), "request"), st.Wait.Request)
+				mark(yamlread.Below(n, "wait", "request"), st.Wait.Request)
 			}
 		}
 	}
@@ -609,6 +571,6 @@ func bad(why string) error { return fmt.Errorf("%w: %s", ErrScenario, why) }
 // go. Their files share the directory's limits, and their nodes the roost-wide budget. A roost with no scenarios
 // directory has none; dotfiles are not read.
 func (r *Roost) EachScenario(f func(name string, s *Scenario) error) error {
-	return each(r, scenarios, maxScenarios, maxScenarioFile, maxScenarioTotal, maxRoostNodes, maxScenarioWidth,
-		maxScenarioDep, readScenario, f)
+	return each(r, scenarios, maxScenarios, maxScenarioFile, maxScenarioTotal,
+		nodeReader(maxRoostNodes, maxScenarioWidth, maxScenarioDep), readScenario, f)
 }

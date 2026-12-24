@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -159,7 +160,6 @@ const (
 	maxEach        = 256      // elements of an each
 	maxSaved       = 64 << 10 // bytes of one saved value
 	maxSavedAll    = 1 << 20  // bytes saved in all
-	maxPathBytes   = 2 << 10  // a path after substitution
 	maxText        = 256      // a login, an argument or a bundle after substitution
 	maxStatus      = 1 << 20  // the operator status read
 )
@@ -205,13 +205,7 @@ func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 	if s == nil || t.Bench == nil {
 		return Report{}, errTarget
 	}
-	r := &play{s: s, t: t, with: map[string]roost.Param{}, saved: map[string]saved{}}
-	for k, p := range s.With {
-		r.with[k] = p
-	}
-	for k, p := range s.Machines[t.Machine].With {
-		r.with[k] = p
-	}
+	r := newPlay(s, t)
 	for i, st := range s.Require {
 		if st.Wait == nil || st.Wait.Request == nil {
 			return reportAt(Failed, i, bad("unavailable")), nil
@@ -238,31 +232,18 @@ func Require(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
 // Run runs the scenario's steps against t, in order, stopping at the first that fails. It returns an error only
 // for a run it cannot make or one the context ended; every other failure is in the report, in fixed words.
 func Run(ctx context.Context, s *roost.Scenario, t Target) (Report, error) {
-	if s == nil {
-		return Report{}, errTarget
-	}
-	return execute(ctx, s, t, s.Steps)
-}
-
-func execute(ctx context.Context, s *roost.Scenario, t Target, steps []roost.Step) (Report, error) {
 	if s == nil || t.Client == nil || t.Redfish == "" {
 		return Report{}, errTarget
 	}
-	r := &play{s: s, t: held(t), with: map[string]roost.Param{}, saved: map[string]saved{}}
-	for k, p := range s.With {
-		r.with[k] = p
-	}
-	for k, p := range s.Machines[t.Machine].With {
-		r.with[k] = p
-	}
+	r := newPlay(s, held(t))
 	run, cancel := context.WithTimeout(ctx, maxRunTime)
 	defer cancel()
 	defer r.hangUp(run)
-	for i, st := range steps {
+	for i, st := range s.Steps {
 		f, at := r.step(run, st), i
 		// A step that retries follows one that is no wait, which the roost holds to.
 		for k := 0; i > 0 && st.Wait != nil && f.Why == "wait bound" && k < st.Wait.Retry; k++ {
-			if f, at = r.step(run, steps[i-1]), i-1; f.Why == "" {
+			if f, at = r.step(run, s.Steps[i-1]), i-1; f.Why == "" {
 				f, at = r.step(run, st), i
 			}
 		}
@@ -307,11 +288,9 @@ func Unoffered(s *roost.Scenario, acts []string) (rep Report, ok bool) {
 // held is t with a client that follows no redirect: an answer that redirects is the answer, so a login and a token
 // never go to a service the scenario did not name.
 func held(t Target) Target {
-	if t.Client != nil {
-		c := *t.Client
-		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		t.Client = &c
-	}
+	c := *t.Client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	t.Client = &c
 	return t
 }
 
@@ -329,6 +308,14 @@ type play struct {
 	rowsRead bool
 	item     *string // the {item} of the request being sent
 	consoles []kept  // the sessions of IPMI open now
+}
+
+// newPlay is a run of s on t that has made no step yet, the values of the machine over the scenario's own.
+func newPlay(s *roost.Scenario, t Target) *play {
+	r := &play{s: s, t: t, with: map[string]roost.Param{}, saved: map[string]saved{}}
+	maps.Copy(r.with, s.With)
+	maps.Copy(r.with, s.Machines[t.Machine].With)
+	return r
 }
 
 // saved is what a step kept: a JSON value, or an answer whole.
@@ -378,12 +365,9 @@ func (r *play) operate(ctx context.Context, o *roost.Operator) Failure {
 	case o.Act == WaitAdvance:
 		return bad("act")
 	}
-	body, settled, err := roost.EncodeBody(o.Body.V, r.lookup)
-	switch {
-	case errors.Is(err, roost.ErrBodyBound):
-		return bad("bound exceeded")
-	case !settled:
-		return bad("substitution")
+	body, f := r.filled(o.Body.V)
+	if f.Why != "" {
+		return f
 	}
 	status, reason, err := n.Operate(ctx, o.Act, body)
 	if err != nil {

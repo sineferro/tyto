@@ -84,11 +84,16 @@ func (c *Controller) order(o order) uint64 {
 	}
 	starts := c.starts
 	c.mu.Unlock()
+	signal(c.wake)
+	return starts
+}
+
+// signal has whoever waits on c look again. One that is to look already is told no more.
+func signal(c chan<- struct{}) {
 	select {
-	case c.wake <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
-	return starts
 }
 
 // interrupt makes the run that is under way give up what waits on its monitor, so that an order to end it is not held up by
@@ -493,14 +498,8 @@ func (c *Controller) event(r *run, e qmp.Event) {
 		c.mu.Unlock()
 		c.tell(Word{Kind: Restarted, Run: r.number})
 	}
-	select {
-	case r.reset <- struct{}{}: // after the count, which a start over carries
-	default:
-	}
-	select {
-	case r.rebooted <- struct{}{}:
-	default:
-	}
+	signal(r.reset) // after the count, which a start over carries
+	signal(r.rebooted)
 	c.hookReset()
 }
 
@@ -510,10 +509,7 @@ func (c *Controller) tell(w Word) {
 	c.words = append(c.words, w)
 	c.mu.Unlock()
 	c.hookQueued(w)
-	select {
-	case c.tellers <- struct{}{}:
-	default:
-	}
+	signal(c.tellers)
 }
 
 // teller tells the words one at a time, until Close. Close waits for it, so that no word is told once Close has returned.
@@ -632,11 +628,7 @@ func dialBacklog(ctx context.Context, clk clock.Clock, path string) (net.Conn, e
 		if !errors.Is(err, syscall.EAGAIN) || tries == backlogTries {
 			return conn, err
 		}
-		t := clk.NewTimer(backlogStep)
-		select {
-		case <-t.C():
-		case <-ctx.Done():
-			t.Stop()
+		if clock.Wait(ctx, clk, backlogStep) != nil {
 			return nil, err
 		}
 	}

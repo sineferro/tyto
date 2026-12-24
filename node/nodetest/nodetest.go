@@ -5,6 +5,7 @@ package nodetest
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"io"
@@ -40,6 +41,28 @@ func Dumped(t *testing.T, recs []answerer.Record) string {
 	out := filepath.Join(t.TempDir(), "capture")
 	testkit.Must(t, fixtures.Crawl(out, recs, Crawled, "", ""))
 	return out
+}
+
+// Serving serves n until the stop it returns is called or the test ends, and fails the test unless Serve then returns nil.
+func Serving(t *testing.T, n interface{ Serve(context.Context) error }) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- n.Serve(ctx) }()
+	stopped := false
+	stop = func() {
+		t.Helper()
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		if err := Within(t, done); err != nil {
+			t.Errorf("Serve = %v after its context ended, want nil", err)
+		}
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 // Sent opens a TLS connection to addr and sends a GET of path on it, with token when there is one.

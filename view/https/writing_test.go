@@ -91,7 +91,7 @@ func TestHurriedAnswers(t *testing.T) {
 	asked := func(t *testing.T, a controller.Answer, guard time.Duration) *http.Response {
 		t.Helper()
 		c := tlsDial(t, startedWith(t, &scripted{answer: a}, listening(t), clock.NewDriven(epoch),
-			limits{conns: defaults.conns, guard: guard}))
+			Limits{Conns: defaults.Conns, Guard: guard}))
 		if err := c.SetReadDeadline(time.Now().Add(failsafe)); err != nil {
 			t.Fatal(err)
 		}

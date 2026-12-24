@@ -12,6 +12,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -422,11 +423,11 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 			return nil, err
 		}
 		if s.users.ipmi {
-			var systems map[string]string
+			access := set.sessions.Channel
+			s.channel = &channel{m: m, stated: access, active: access, kept: access}
 			if s.writeRules != nil {
-				systems = s.writeRules.Systems
+				s.channel.computers = slices.Sorted(maps.Values(s.writeRules.Systems))
 			}
-			s.channel = newChannel(m, systems, set.sessions.Channel)
 			if sol := set.sessions.SOL; sol != nil {
 				s.serial = &serial{stated: *sol, now: *sol}
 			}

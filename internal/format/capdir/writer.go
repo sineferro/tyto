@@ -43,12 +43,9 @@ var ErrBodies = errors.New("capdir: the bodies would pass their bound")
 
 func begin(dir string, c Capture, mark func() error) (w *Writer, err error) {
 	c.Format = Format
-	if err := checkCapture(c); err != nil {
-		return nil, fmt.Errorf("capdir: capture.json: %w", err)
-	}
-	capture, err := jsonLine(c)
+	capture, err := checkedLine("capture.json", c, checkCapture)
 	if err != nil {
-		return nil, fmt.Errorf("capdir: capture.json: %w", err)
+		return nil, err
 	}
 	if err := mark(); err != nil {
 		return nil, err
@@ -179,6 +176,27 @@ func jsonLine(v any) ([]byte, error) {
 	return append(b, '\n'), err
 }
 
+// checkedLine is v as one line once check takes it; an error names what v is.
+func checkedLine[T any](what string, v T, check func(T) error) ([]byte, error) {
+	err := check(v)
+	var line []byte
+	if err == nil {
+		line, err = jsonLine(v)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("capdir: %s: %w", what, err)
+	}
+	return line, nil
+}
+
+// room is the bytes of bodies the directory may still take.
+func (w *Writer) room() int64 {
+	if w.most > 0 {
+		return w.most - w.bodies
+	}
+	return math.MaxInt64 - 1
+}
+
 // Body streams body into request seq's body file, named by the sequence number and an extension
 // from the first Content-Type of headers, hashing it on the way, and returns the file's record for
 // that request's line. It refuses a sequence number not above the last request's; a body it cannot
@@ -190,10 +208,7 @@ func (w *Writer) Body(seq int, headers [][2]string, body io.Reader) (*Body, erro
 	file := "bodies/" + strconv.Itoa(seq) + extension(headers)
 	hash := sha256.New()
 	var n int64
-	left := int64(math.MaxInt64 - 1)
-	if w.most > 0 {
-		left = w.most - w.bodies
-	}
+	left := w.room()
 	body = io.LimitReader(body, left+1)
 	err := w.in(func(root *os.Root) error {
 		f, err := root.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -225,10 +240,7 @@ func (w *Writer) Rescrub(seq int, again func(io.Reader) io.Reader) (*Body, error
 		return nil, fmt.Errorf("capdir: request %d has no body to read again", seq)
 	}
 	file := w.pending.File
-	left := int64(math.MaxInt64 - 1)
-	if w.most > 0 {
-		left = w.most - w.bodies
-	}
+	left := w.room()
 	hash := sha256.New()
 	var n int64
 	var err error
@@ -321,12 +333,9 @@ func (w *Writer) Add(r Request) (err error) {
 			}
 		}
 	}
-	if err := checkRequest(r); err != nil {
-		return fmt.Errorf("capdir: request %d: %w", r.Seq, err)
-	}
-	line, err := jsonLine(r)
+	line, err := checkedLine(fmt.Sprintf("request %d", r.Seq), r, checkRequest)
 	if err != nil {
-		return fmt.Errorf("capdir: request %d: %w", r.Seq, err)
+		return err
 	}
 	if len(line) > MaxLine {
 		return fmt.Errorf("capdir: request %d: %w", r.Seq, ErrLong)
@@ -367,12 +376,9 @@ func extension(headers [][2]string) string {
 
 // AddLink writes one line of links.jsonl, refusing, writing nothing, an action Open refuses.
 func (w *Writer) AddLink(l Link) error {
-	if err := checkLink(l); err != nil {
-		return fmt.Errorf("capdir: link: %w", err)
-	}
-	line, err := jsonLine(l)
+	line, err := checkedLine("link", l, checkLink)
 	if err != nil {
-		return fmt.Errorf("capdir: link: %w", err)
+		return err
 	}
 	return w.appendLine("links.jsonl", line, math.MaxInt64)
 }
@@ -380,12 +386,9 @@ func (w *Writer) AddLink(l Link) error {
 // AddProbe writes one line of probes.jsonl. A line Open would refuse, or one holding a string that is
 // not UTF-8, is refused, and nothing is written.
 func (w *Writer) AddProbe(p Probe) error {
-	if err := checkProbe(p); err != nil {
-		return fmt.Errorf("capdir: probe: %w", err)
-	}
-	line, err := jsonLine(p)
+	line, err := checkedLine("probe", p, checkProbe)
 	if err != nil {
-		return fmt.Errorf("capdir: probe: %w", err)
+		return err
 	}
 	return w.appendLine("probes.jsonl", line, math.MaxInt64)
 }
@@ -393,12 +396,9 @@ func (w *Writer) AddProbe(p Probe) error {
 // Volatile replaces volatile.json with v, renaming a new file over it. It refuses, writing nothing,
 // what Open would refuse.
 func (w *Writer) Volatile(v Volatile) error {
-	if err := checkVolatile(v); err != nil {
-		return fmt.Errorf("capdir: volatile.json: %w", err)
-	}
-	line, err := jsonLine(v)
+	line, err := checkedLine("volatile.json", v, checkVolatile)
 	if err != nil {
-		return fmt.Errorf("capdir: volatile.json: %w", err)
+		return err
 	}
 	return w.replace("volatile.json", line)
 }
@@ -407,12 +407,9 @@ func (w *Writer) Volatile(v Volatile) error {
 // a crash, never meets it part-written. It refuses, writing nothing, a time that is not in UTC.
 func (w *Writer) Close(c Capture) error {
 	c.Format = Format
-	if err := checkCapture(c); err != nil {
-		return fmt.Errorf("capdir: capture.json: %w", err)
-	}
-	line, err := jsonLine(c)
+	line, err := checkedLine("capture.json", c, checkCapture)
 	if err != nil {
-		return fmt.Errorf("capdir: capture.json: %w", err)
+		return err
 	}
 	return w.replace("capture.json", line)
 }

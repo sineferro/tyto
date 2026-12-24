@@ -18,10 +18,9 @@ import (
 	"github.com/sineferro/tyto/roost"
 )
 
-// reply is an answer to judge: a Redfish answer, or a run of the client (exit set, client true).
+// reply is an answer to judge: a Redfish answer, or a run of the client, which alone has an exit.
 type reply struct {
 	status, exit int
-	client       bool
 	head         http.Header
 	body         []byte
 }
@@ -160,6 +159,18 @@ func (r *play) pathText(p string) (string, bool) {
 	return s, ok && roost.PathOK(s)
 }
 
+// filled is the body v as encoded, its placeholders filled in.
+func (r *play) filled(v any) ([]byte, Failure) {
+	b, settled, err := roost.EncodeBody(v, r.lookup)
+	switch {
+	case errors.Is(err, roost.ErrBodyBound):
+		return nil, bad("bound exceeded")
+	case !settled:
+		return nil, bad("substitution")
+	}
+	return b, Failure{}
+}
+
 // login is what a step logs in with, its placeholders filled in.
 func (r *play) login(l roost.Login) (Login, bool) {
 	if l.Admin {
@@ -265,16 +276,12 @@ func (r *play) exchange(ctx context.Context, s *sess, rq *roost.Request) (reply,
 	if !ok {
 		return reply{}, "", bad("substitution")
 	}
-	var body string
+	var body []byte
 	if rq.Body.Set {
-		b, settled, err := roost.EncodeBody(rq.Body.V, r.lookup)
-		switch {
-		case errors.Is(err, roost.ErrBodyBound):
-			return reply{}, "", bad("bound exceeded")
-		case !settled:
-			return reply{}, "", bad("substitution")
+		var f Failure
+		if body, f = r.filled(rq.Body.V); f.Why != "" {
+			return reply{}, "", f
 		}
-		body = string(b)
 	}
 	h := http.Header{"X-Auth-Token": {s.token}}
 	switch {
@@ -292,7 +299,7 @@ func (r *play) exchange(ctx context.Context, s *sess, rq *roost.Request) (reply,
 	case rq.Method != http.MethodDelete:
 		h.Set("If-None-Match", "1")
 	}
-	a, err := Send(ctx, r.t.Client, r.t.Redfish, rq.Method, path, body, h)
+	a, err := Send(ctx, r.t.Client, r.t.Redfish, rq.Method, path, string(body), h)
 	if err != nil {
 		return reply{}, "", wire(err)
 	}
@@ -360,12 +367,9 @@ func (r *play) tool(ctx context.Context, t *roost.Client) Failure {
 	}
 	call := Call{Addr: r.t.ClientAddr, Login: r.t.Admin, Auth: "Basic"}
 	if t.Data.Set {
-		b, settled, err := roost.EncodeBody(t.Data.V, r.lookup)
-		switch {
-		case errors.Is(err, roost.ErrBodyBound):
-			return bad("bound exceeded")
-		case !settled:
-			return bad("substitution")
+		b, f := r.filled(t.Data.V)
+		if f.Why != "" {
+			return f
 		}
 		call.Data = string(b)
 	}
@@ -394,9 +398,8 @@ func (r *play) tool(ctx context.Context, t *roost.Client) Failure {
 	case ran.Cut || len(ran.Out) > maxRan || len(ran.Err) > maxRan:
 		return bad("bound exceeded")
 	}
-	a := reply{exit: ran.Exit, client: true, status: ran.Status, body: ran.Out}
-	path := ""
-	if why, idx := r.judge(ctx, t.Expect, a, path); why != "" {
+	a := reply{exit: ran.Exit, status: ran.Status, body: ran.Out}
+	if why, idx := r.judge(ctx, t.Expect, a, ""); why != "" {
 		return failed(why, idx)
 	}
 	return r.save(t.Save, a)

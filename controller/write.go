@@ -660,11 +660,6 @@ func asked(body []byte, props []Property) (out []Property, held []onCapture) {
 	return out, held
 }
 
-// captureRefusal is the family's refusal of p against what the capture holds for it, or nil if p passes the value checks.
-func (s *Sim) captureRefusal(p Property, c onCapture) *profile.Refusal {
-	return s.verdict(c.takes(p.Value))
-}
-
 // takes judges v by what the capture holds for a property: Unjudged for a value that the property could hold.
 func (c onCapture) takes(v json.RawMessage) Verdict {
 	if len(v) > maxValue {
@@ -882,13 +877,7 @@ func (s *Sim) stored(path string, body []byte, ks []Kept, pinned []string, snap 
 // spliced is body with each of ks spliced into its place, a place the body lacks added to its object, and whether
 // that changed it. A place at or above or below a pinned pointer is the pin's. Nothing else in body changes.
 func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
-	var mine []Kept
-	for _, k := range ks {
-		meets := func(p string) bool { return under(k.Pointer, p) || under(p, k.Pointer) }
-		if !slices.ContainsFunc(pinned, meets) {
-			mine = append(mine, k)
-		}
-	}
+	mine := slices.DeleteFunc(slices.Clone(ks), func(k Kept) bool { return meets(k.Pointer, pinned) })
 	if len(mine) == 0 {
 		return body, false
 	}
@@ -908,15 +897,11 @@ func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
 			return body, false
 		}
 	}
-	type cut struct {
-		at   redfish.Span
-		text []byte
-	}
-	var cuts []cut
+	var cuts []overwrite
 	adds := map[int]int{} // the cut adding members to the object that ends at each offset
 	for i, k := range mine {
 		if found[i] {
-			cuts = append(cuts, cut{spans[i], k.Value})
+			cuts = append(cuts, overwrite{at: spans[i], text: k.Value})
 			continue
 		}
 		obj := redfish.Span{Start: len(body) - len(bytes.TrimLeft(body, ws)), End: len(bytes.TrimRight(body, ws))}
@@ -944,18 +929,8 @@ func spliced(body []byte, ks []Kept, pinned []string) ([]byte, bool) {
 			member = slices.Concat([]byte(","), member)
 		}
 		adds[end] = len(cuts)
-		cuts = append(cuts, cut{redfish.Span{Start: end, End: end}, member})
+		cuts = append(cuts, overwrite{at: redfish.Span{Start: end, End: end}, text: member})
 	}
-	slices.SortStableFunc(cuts, func(a, b cut) int { return a.at.Start - b.at.Start })
-	out := make([]byte, 0, len(body))
-	from := 0
-	for _, c := range cuts {
-		if c.at.Start < from {
-			continue
-		}
-		out = append(append(out, body[from:c.at.Start]...), c.text...)
-		from = c.at.End
-	}
-	out = append(out, body[from:]...)
+	out := splice(body, cuts)
 	return out, !bytes.Equal(out, body)
 }

@@ -36,8 +36,7 @@ type Store struct {
 func (r Resource) copied() Resource {
 	r.Headers, r.Body, r.Escaped = slices.Clone(r.Headers), bytes.Clone(r.Body), slices.Clone(r.Escaped)
 	if r.Timing != nil {
-		t := *r.Timing
-		r.Timing = &t
+		r.Timing = new(*r.Timing)
 	}
 	return r
 }
@@ -108,18 +107,6 @@ func (s *Store) Queries() []Resource {
 	return out
 }
 
-// WithoutQueries is a copy of s less the query answers drop names, by path and query, and less the probes whose
-// answers they are.
-func (s *Store) WithoutQueries(drop func(path, query string) bool) *Store {
-	c := *s
-	c.queries = maps.Clone(s.queries)
-	maps.DeleteFunc(c.queries, func(k queryKey, _ Resource) bool { return drop(k.path, k.query) })
-	c.probes = slices.DeleteFunc(slices.Clone(s.probes), func(p Probe) bool {
-		return p.Answer != nil && p.Answer.Query != "" && drop(p.Answer.Path, p.Answer.Query)
-	})
-	return &c
-}
-
 // Probes are a capture directory's probes, in its order.
 func (s *Store) Probes() []Probe {
 	out := slices.Clone(s.probes)
@@ -174,6 +161,5 @@ func cloned(b *bool) *bool {
 	if b == nil {
 		return nil
 	}
-	c := *b
-	return &c
+	return new(*b)
 }

@@ -483,15 +483,19 @@ func (s *state) droppedNow() int {
 
 // flush writes the journal once a line was written since it last was.
 func (s *state) flush() {
-	if !s.pending || s.writeErr != nil {
-		return
+	if s.pending && s.writeErr == nil {
+		s.save("journal")
 	}
+}
+
+// save writes the journal as the run stands, and is a point, named at, where a test may kill the run.
+func (s *state) save(at string) {
 	s.pending = false
 	if s.w.Journal(s.journal()) != nil {
 		s.writeFailed()
 		return
 	}
-	killHook("journal", s.lastLine)
+	killHook(at, s.lastLine)
 }
 
 // ended writes the journal as the run ends it, or removes it once the capture cannot be resumed.
@@ -653,8 +657,8 @@ func (s *state) byStep(lines []capdir.Request) (*prior, error) {
 	return p, nil
 }
 
-// snapshotOf is the snapshot a read of the session collection records, own if it lists an earlier
-// login's session.
+// snapshotOf is the snapshot a read of the session collection records, own if it lists one of sessions, none of them
+// the empty path of a run with no session.
 func (s *state) snapshotOf(rep reply, sessions []string) *capdir.SessionCount {
 	if !readBack(rep) {
 		return &capdir.SessionCount{}
@@ -663,7 +667,7 @@ func (s *state) snapshotOf(rep reply, sessions []string) *capdir.SessionCount {
 	if count != nil {
 		n = *count
 	}
-	own := slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(sessions, id) })
+	own := slices.ContainsFunc(ids, func(id string) bool { return id != "" && slices.Contains(sessions, id) })
 	return &capdir.SessionCount{Count: n, Own: own}
 }
 

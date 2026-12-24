@@ -236,9 +236,6 @@ func (r *Reports) Held() []Held {
 	return out
 }
 
-// validities are the reasons a value may hold.
-var validities = []machine.Validity{machine.Valid, machine.Unpowered, machine.Absent, machine.Failed, machine.NotSampled}
-
 // maxHeldText bounds the text of a restored entry's value.
 const maxHeldText = 4 << 10
 
@@ -310,7 +307,7 @@ func (r *Reports) check(hs []Held) error {
 	seen := map[string]bool{}
 	for _, h := range hs {
 		e, ok := r.entries[h.ID]
-		if !ok || seen[h.ID] || !slices.Contains(validities, h.Value.Validity) || !utf8.ValidString(h.Value.Text) ||
+		if !ok || seen[h.ID] || !slices.Contains(machine.Validities, h.Value.Validity) || !utf8.ValidString(h.Value.Text) ||
 			len(h.Value.Text) > maxHeldText || h.At.Before(lastRefresh(e.Captured, e.Every, e.phase)) ||
 			!lastRefresh(h.At, e.Every, e.phase).Equal(h.At) && !h.At.Equal(e.Captured) {
 			return ErrDurable

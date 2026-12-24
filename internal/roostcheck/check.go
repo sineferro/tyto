@@ -23,9 +23,8 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // node makes of it: resolved as serve resolves it, and checked as a node starts. Each capture a set lists beside its
 // primary is held so too, at the bundle it starts on, so that what a check takes a node can model whichever capture of
 // a set it serves. The roost is opened once, and its sanitized captures are read one at a time, all of them within one
-// budget of bytes. A start whose
-// sanitized capture the checkout does not hold is not refused: its set's file is listed in the report, and the rest of the
-// check goes on. The report is the lines to print for what the check found that is no refusal.
+// budget of bytes. A start whose sanitized capture the checkout does not hold is not refused: its set's file is listed in
+// the report, and the rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
 func CheckRoost(dir string) (report []string, err error) {
 	var absent, remarks []string
 	r, err := roost.Open(dir)
@@ -38,7 +37,7 @@ func CheckRoost(dir string) (report []string, err error) {
 	if err != nil {
 		return nil, err
 	}
-	check := func(s roost.Launch) error {
+	for _, s := range append(ch.Starts(), ch.Entries()...) {
 		res, err := admission.Resolve(r, admission.For(s))
 		if err == nil {
 			var got []node.Remark
@@ -55,16 +54,10 @@ func CheckRoost(dir string) (report []string, err error) {
 			if !slices.Contains(absent, ref.Where) {
 				absent = append(absent, ref.Where)
 			}
-			return nil
+			continue
 		}
 		if err != nil {
-			return refusedStartOf(s, err)
-		}
-		return nil
-	}
-	for _, s := range append(ch.Starts(), ch.Entries()...) {
-		if err := check(s); err != nil {
-			return nil, err
+			return nil, refusedStartOf(s, err)
 		}
 	}
 	acts := operator.Acts()

@@ -97,7 +97,7 @@ func (r *recorded) wasClosed() bool {
 }
 
 // startedWith runs serve on ln until the test ends, and checks it returned nil.
-func startedWith(t *testing.T, c Controller, ln net.Listener, clk clock.Clock, lim limits) string {
+func startedWith(t *testing.T, c Controller, ln net.Listener, clk clock.Clock, lim Limits) string {
 	t.Helper()
 	cert, err := Certificate(epoch)
 	if err != nil {

@@ -284,11 +284,7 @@ func (b *logbook) sel() *grown {
 	if b == nil {
 		return nil
 	}
-	i := slices.IndexFunc(b.logs, func(g *grown) bool { return g.sel != nil })
-	if i < 0 {
-		return nil
-	}
-	return b.logs[i]
+	return first(b.logs, func(g *grown) bool { return g.sel != nil })
 }
 
 // EventLog is the system event log as the controller has it now. The controller has one.

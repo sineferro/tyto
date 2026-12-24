@@ -176,11 +176,8 @@ func (m *Core) TakeBackends(from *Core) {
 
 // hostPowered says whether a computer's power region says its host runs: it is on, or going off.
 func (m *Core) hostPowered(computer string) bool {
-	switch m.head.text(Region(computer, PowerRegion)) {
-	case PowerOn, PoweringOff:
-		return true
-	}
-	return false
+	power := m.head.text(Region(computer, PowerRegion))
+	return power == PowerOn || power == PoweringOff
 }
 
 // align gives each backend a start where its computer is powered and no start runs, and a kill where it is not and one does.

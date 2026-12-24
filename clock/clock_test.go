@@ -3,6 +3,8 @@
 package clock
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -456,5 +458,27 @@ func TestRealAt(t *testing.T) {
 	later := c.Now().Add(time.Hour)
 	if tm, fn := c.NewTimerAt(later), c.AfterFuncAt(later, func() {}); !tm.Stop() || !fn.Stop() {
 		t.Error("a timer an hour ahead was due already")
+	}
+}
+
+func TestWait(t *testing.T) {
+	c := NewDriven(epoch)
+	ctx, cancel := context.WithCancel(t.Context())
+	got := make(chan error)
+	wait := func() {
+		go func() { got <- Wait(ctx, c, time.Second) }()
+		if err := c.BlockUntil(1, failsafe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait()
+	c.Advance(time.Second)
+	if err := <-got; err != nil {
+		t.Errorf("a wait that passed: %v", err)
+	}
+	wait()
+	cancel()
+	if err := <-got; !errors.Is(err, context.Canceled) || c.Waiters() != 0 {
+		t.Errorf("a wait cut short: %v, with %d timers left", err, c.Waiters())
 	}
 }

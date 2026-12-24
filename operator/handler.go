@@ -65,11 +65,7 @@ func (bl *builder) reads() {
 	}
 	if b.Power != nil {
 		add(bl, get("machine/power"), 0, func(context.Context, *struct{}) (*reply[[]ComputerPower], error) {
-			rows := b.Power()
-			if rows == nil {
-				rows = []ComputerPower{}
-			}
-			return &reply[[]ComputerPower]{rows}, nil
+			return &reply[[]ComputerPower]{some(b.Power())}, nil
 		})
 	}
 	bl.machineReads()
@@ -112,9 +108,7 @@ func (bl *builder) machineReads() {
 	if b.Machine != nil {
 		add(bl, get("machine"), 0, func(context.Context, *struct{}) (*reply[MachineState], error) {
 			s := b.Machine()
-			if s.State == nil {
-				s.State = []MachineValue{}
-			}
+			s.State = some(s.State)
 			return &reply[MachineState]{s}, nil
 		})
 	}
@@ -125,19 +119,13 @@ func (bl *builder) machineReads() {
 			After uint64 `query:"after"`
 		}) (*reply[MachineChanges], error) {
 			c := b.Changes(in.After)
-			if c.Changes == nil {
-				c.Changes = []MachineChange{}
-			}
+			c.Changes = some(c.Changes)
 			return &reply[MachineChanges]{c}, nil
 		})
 	}
 	if b.Clocks != nil {
 		add(bl, get("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
-			rows := b.Clocks()
-			if rows == nil {
-				rows = []ControllerClock{}
-			}
-			return &reply[[]ControllerClock]{rows}, nil
+			return &reply[[]ControllerClock]{some(b.Clocks())}, nil
 		})
 	}
 }
@@ -154,10 +142,7 @@ func lists[T any](bl *builder, path string, read func() ([]T, error)) {
 		if err != nil {
 			return nil, err
 		}
-		if rows == nil {
-			rows = []T{}
-		}
-		return &reply[[]T]{rows}, nil
+		return &reply[[]T]{some(rows)}, nil
 	})
 }
 

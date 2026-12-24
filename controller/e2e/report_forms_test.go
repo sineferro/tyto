@@ -118,11 +118,7 @@ func TestRenderEntryForms(t *testing.T) {
 			number profile.Number
 			want   string
 		}{{profile.AsCaptured, `"40.25"`}, {profile.Shortest, `"40.25"`}, {profile.IntString, `"40"`}} {
-			b := profile.Bodies{Numbers: map[profile.Surface]profile.Value[profile.Number]{profile.Report: {V: c.number}}}
-			got := string(get(entrySim(t, b, body, entryValues, nil), report).Body)
-			if !strings.Contains(got, `"MetricId":"M0","MetricValue":`+c.want+`,`) {
-				t.Errorf("%v: %s, want the first entry %s", c.number, got, c.want)
-			}
+			wantFirst(t, c.number, body, entryValues, c.want)
 		}
 	})
 	t.Run("a stale mark stated at the entry's value yields to the value", func(t *testing.T) {
@@ -185,15 +181,10 @@ func TestRenderEntryForms(t *testing.T) {
 		values := maps.Clone(entryValues)
 		values["e0"] = valid("40")
 		for _, c := range []struct {
-			name   string
 			number profile.Number
 			want   string
-		}{{"as captured", profile.AsCaptured, `"4.00e+01"`}, {"shortest", profile.Shortest, `"4e+01"`}} {
-			b := profile.Bodies{Numbers: map[profile.Surface]profile.Value[profile.Number]{profile.Report: {V: c.number}}}
-			got := string(get(entrySim(t, b, body, values, nil), report).Body)
-			if !strings.Contains(got, `"MetricId":"M0","MetricValue":`+c.want+`,`) {
-				t.Errorf("%s: %s, want the first entry %s", c.name, got, c.want)
-			}
+		}{{profile.AsCaptured, `"4.00e+01"`}, {profile.Shortest, `"4e+01"`}} {
+			wantFirst(t, c.number, body, values, c.want)
 		}
 	})
 	t.Run("a signal fixed in exponent form is written as it is where the entry shows no decimals", func(t *testing.T) {
@@ -212,27 +203,28 @@ func TestRenderEntryForms(t *testing.T) {
 			{`"N/A"`, profile.IntString, `"0"`},
 		} {
 			body := strings.Replace(entryKinds(), `"44.500000"`, c.captured, 1)
-			b := profile.Bodies{Numbers: map[profile.Surface]profile.Value[profile.Number]{profile.Report: {V: c.number}}}
-			got := string(get(entrySim(t, b, body, values, nil), report).Body)
-			if !strings.Contains(got, `"MetricId":"M0","MetricValue":`+c.want+`,`) {
-				t.Errorf("captured %s in form %v: %s, want the first entry %s", c.captured, c.number, got, c.want)
-			}
+			wantFirst(t, c.number, body, values, c.want)
 		}
 	})
 	t.Run("an entry captured with no number in it takes its family's number form, shortest by default", func(t *testing.T) {
 		body := strings.Replace(entryKinds(), `"44.500000"`, `"nan"`, 1)
 		for _, c := range []struct {
-			name   string
 			number profile.Number
 			want   string
-		}{{"as captured", profile.AsCaptured, `"40.25"`}, {"int-string", profile.IntString, `"40"`}} {
-			b := profile.Bodies{Numbers: map[profile.Surface]profile.Value[profile.Number]{profile.Report: {V: c.number}}}
-			got := string(get(entrySim(t, b, body, entryValues, nil), report).Body)
-			if !strings.Contains(got, `"MetricId":"M0","MetricValue":`+c.want+`,`) {
-				t.Errorf("%s: %s, want the first entry %s", c.name, got, c.want)
-			}
+		}{{profile.AsCaptured, `"40.25"`}, {profile.IntString, `"40"`}} {
+			wantFirst(t, c.number, body, entryValues, c.want)
 		}
 	})
+}
+
+// wantFirst holds the first entry of body, its values in the form number, to show want.
+func wantFirst(t *testing.T, number profile.Number, body string, values map[string]machine.Value, want string) {
+	t.Helper()
+	b := profile.Bodies{Numbers: map[profile.Surface]profile.Value[profile.Number]{profile.Report: {V: number}}}
+	got := string(get(entrySim(t, b, body, values, nil), report).Body)
+	if !strings.Contains(got, `"MetricId":"M0","MetricValue":`+want+`,`) {
+		t.Errorf("in form %v: %s, want the first entry %s", number, got, want)
+	}
 }
 
 // renderedKinds is entryKinds with its five values and two marks, in order, as want gives them.

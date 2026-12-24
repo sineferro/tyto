@@ -24,8 +24,7 @@ func (e *emulatedBMC) feed(ctx context.Context) {
 	n := e.n
 	mo := n.modelNow()
 	seq := mo.m.View().Seq()
-	fed := e.given
-	e.push(ctx, mo, fed)
+	e.push(ctx, mo)
 	for {
 		batches, more, whole := mo.m.Events(seq)
 		for _, b := range batches {
@@ -35,14 +34,14 @@ func (e *emulatedBMC) feed(ctx context.Context) {
 		}
 		if len(batches) > 0 || !whole {
 			e.settle()
-			e.push(ctx, mo, fed)
+			e.push(ctx, mo)
 		}
 		if more == nil {
 			// The machine has stopped: the node runs another where it moved, and none once it ends.
 			if cur := n.modelNow(); cur != mo {
 				mo, seq = cur, cur.m.View().Seq()
 				e.settle() // a transition that ended on it before this was shown in no batch the feed reads
-				e.push(ctx, mo, fed)
+				e.push(ctx, mo)
 				continue
 			}
 			<-ctx.Done()
@@ -53,7 +52,7 @@ func (e *emulatedBMC) feed(ctx context.Context) {
 			return
 		case <-more:
 		case <-e.c.Reconfigured():
-			e.report(mo, fed)
+			e.report(mo)
 		}
 	}
 }
@@ -72,7 +71,7 @@ func supplies(view machine.Instant, of string) string {
 }
 
 // report tells the machine of each CPLD whose design in force is not the one the machine holds.
-func (e *emulatedBMC) report(mo *model, fed []image) {
+func (e *emulatedBMC) report(mo *model) {
 	for i, x := range e.i2c {
 		part, ok := e.c.Parts()[i].(*i2c.CPLDConfig)
 		if !ok {
@@ -94,7 +93,7 @@ func (e *emulatedBMC) report(mo *model, fed []image) {
 			continue
 		}
 		// The batch of this word is no other's write, though the part may have configured itself again before it is met.
-		fed[i].design = fmt.Sprint(mo.m.View().Value(machine.Slot(x.Of, x.Firmware, machine.Active)))
+		e.given[i].design = fmt.Sprint(mo.m.View().Value(machine.Slot(x.Of, x.Firmware, machine.Active)))
 	}
 }
 
@@ -170,9 +169,9 @@ type image struct {
 }
 
 // push sets each part to what the machine holds now, and has a CPLD that got its power back since configure itself from its
-// flash. fed is what each EEPROM was last given, so that the firmware's own writes
-// to it are kept until the machine's FRU changes, and what the part cannot hold is said once, not at each batch.
-func (e *emulatedBMC) push(ctx context.Context, mo *model, fed []image) {
+// flash. An EEPROM is given its FRU only where the machine's changed, so that the firmware's own writes to it are kept until
+// then, and what the part cannot hold is said once, not at each batch.
+func (e *emulatedBMC) push(ctx context.Context, mo *model) {
 	view := mo.m.View()
 	e.pushLines(mo, view)
 	parts := e.c.Parts()
@@ -184,7 +183,7 @@ func (e *emulatedBMC) push(ctx context.Context, mo *model, fed []image) {
 			c, err := strconv.ParseFloat(v.Text, 64)
 			part.Set(c, ok && v.Validity == machine.Valid && err == nil)
 		case *i2c.EEPROM:
-			e.pushFRU(ctx, mo, part, x, &fed[i])
+			e.pushFRU(ctx, mo, part, x, &e.given[i])
 		case *i2c.CPLD:
 			var regs [256]byte
 			for _, g := range x.Registers {
@@ -197,11 +196,11 @@ func (e *emulatedBMC) push(ctx context.Context, mo *model, fed []image) {
 		case *endpoint.Endpoint:
 			part.Changed()
 		case *i2c.CPLDConfig:
-			cycled = e.pushCPLD(part, x, mo, &fed[i]) || cycled
+			cycled = e.pushCPLD(part, x, mo, &e.given[i]) || cycled
 		}
 	}
 	if cycled {
-		e.report(mo, fed)
+		e.report(mo)
 	}
 	partsFed(view.Seq())
 }

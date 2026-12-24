@@ -251,6 +251,22 @@ func (b *building) resolved(path string) (string, error) {
 	return path, nil
 }
 
+// collected are the paths of the members of collection, or where it is empty, of the one the system resource links as of says.
+func (b *building) collected(collection string, of func(*systemBody) ref) ([]string, error) {
+	at, err := b.resolved(collection)
+	if err == nil && at == "" {
+		var sys *systemBody
+		if sys, err = b.systemOf(); err == nil {
+			at = of(sys).ID
+		}
+	}
+	paths, ok := members(b.ctx.Source, at)
+	if err != nil || !ok {
+		return nil, ErrConfig
+	}
+	return paths, nil
+}
+
 // Properties classes each property the capabilities write.
 func (s *Set) Properties() map[controller.Place]controller.WriteRule {
 	out := map[controller.Place]controller.WriteRule{}
@@ -435,10 +451,18 @@ func text(snap machine.Instant, key machine.Key) string {
 	return v.Text
 }
 
-// kind is the JSON kind of a value: '"', '0', 'b', 'n', '[' or '{'.
+// quoted is s as a JSON string.
 func quoted(s string) json.RawMessage {
 	b, _ := json.Marshal(s)
 	return b
+}
+
+// unquoted is the text of v, a string's own or another value's as written, and whether v is a string.
+func unquoted(v json.RawMessage) (text string, isString bool) {
+	if v[0] == '"' && json.Unmarshal(v, &text) == nil {
+		return text, true
+	}
+	return string(v), false
 }
 
 // single is the one string v holds, alone or as a list of one.

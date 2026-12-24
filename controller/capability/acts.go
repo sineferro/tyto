@@ -4,6 +4,7 @@ package capability
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -83,11 +84,7 @@ func computerOf(systems map[string]string, path string) string {
 }
 
 func (m *machineActs) claims() []controller.Place {
-	var out []controller.Place
-	for pl := range m.places {
-		out = append(out, pl)
-	}
-	return out
+	return slices.Collect(maps.Keys(m.places))
 }
 
 func (m *machineActs) properties(out map[controller.Place]controller.WriteRule) {
@@ -101,21 +98,19 @@ func (*machineActs) shown(string, machine.Instant) []controller.Property { retur
 // action takes a POST of a stated action whose body holds only the value that names its act; any other is left to the
 // family, as where none is stated.
 func (m *machineActs) action(path string, props []controller.Property) controller.Acted {
-	if len(props) != 1 {
-		return controller.Acted{}
-	}
-	if act := m.actions[path+"#"+props[0].Pointer].of(props[0]); act != nil {
-		return controller.Acted{Verdict: controller.Passed, Act: act}
-	}
-	return controller.Acted{}
+	return taken(m.actions, path, props)
 }
 
 // form takes a form stated by the method its path does not imply, whose body holds only the value that names its act.
 func (m *machineActs) form(method, path string, props []controller.Property) controller.Acted {
+	return taken(m.others, method+" "+path, props)
+}
+
+func taken(acts map[string]named, form string, props []controller.Property) controller.Acted {
 	if len(props) != 1 {
 		return controller.Acted{}
 	}
-	if act := m.others[method+" "+path+"#"+props[0].Pointer].of(props[0]); act != nil {
+	if act := acts[form+"#"+props[0].Pointer].of(props[0]); act != nil {
 		return controller.Acted{Verdict: controller.Passed, Act: act}
 	}
 	return controller.Acted{}

@@ -50,18 +50,11 @@ func (m *Core) AttachBIOS(computer string, b BIOS) error {
 	return err
 }
 
-// starts is a computer's power coming on: its host starts, after the wait for its BIOS where it has one.
-func (m *Core) starts(tx *txn, at time.Time, computer string) {
+// starts is a computer's power coming on, or a host reset of it ending, by op: its POST begins, after the wait for its BIOS
+// where it has one, as a BIOS reads its controller's boot request at every POST.
+func (m *Core) starts(tx *txn, at time.Time, computer string, op backend.Op) {
 	if !m.awaitBIOS(tx, at, computer) {
-		m.boots(tx, at, computer, backend.Start)
-	}
-}
-
-// restarts is a host reset of a computer ending: its POST begins again, after the wait for its BIOS where it has one, as a
-// BIOS reads its controller's boot request at every POST.
-func (m *Core) restarts(tx *txn, at time.Time, computer string) {
-	if !m.awaitBIOS(tx, at, computer) {
-		m.boots(tx, at, computer, backend.Reset)
+		m.boots(tx, at, computer, op)
 	}
 }
 
@@ -88,14 +81,8 @@ func (m *Core) letStart(tx *txn, at time.Time, computer string) {
 	m.boots(tx, at, computer, op)
 }
 
-// waiting says whether a computer's start waits for its BIOS, and for how long.
-func (tx *txn) waiting(computer string) (pending, bool) {
-	i := tx.scheduled(computer, evAsk)
-	if i < 0 {
-		return pending{}, false
-	}
-	return tx.sched[i], true
-}
+// waiting says whether a computer's start waits for its BIOS.
+func (tx *txn) waiting(computer string) bool { return tx.scheduled(computer, evAsk) >= 0 }
 
 // answered takes the end of the hold that the controller's answer a is of, and says whether there was one: an answer to a hold
 // that is over, or of an earlier start, is of none.

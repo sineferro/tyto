@@ -91,7 +91,7 @@ func isWrite(l trace.Line) bool {
 		return !ok || strings.TrimSuffix(path, "/") != sessionPath
 	case "DELETE":
 		m, under := strings.CutPrefix(path, sessionPath+"/")
-		return !ok || !under || m == "." || m == ".." || !unreservedSegment(m)
+		return !ok || !under || !plainSegment(m)
 	}
 	return true
 }
@@ -119,9 +119,9 @@ func judgedPath(target string) (string, bool) {
 	return path, true
 }
 
-// unreservedSegment says whether s is one non-empty path segment of RFC 3986's unreserved characters.
-func unreservedSegment(s string) bool {
-	return s != "" && !slices.ContainsFunc([]byte(s), func(c byte) bool {
+// plainSegment says whether s is one path segment of characters a URI never escapes, but not . or .. itself.
+func plainSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !slices.ContainsFunc([]byte(s), func(c byte) bool {
 		return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && strings.IndexByte("-._~", c) < 0
 	})
 }

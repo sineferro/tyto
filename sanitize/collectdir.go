@@ -68,19 +68,15 @@ func (c *collector) collect(d *capdir.Dir, read func(capdir.Request) ([]byte, er
 		if err := c.protectPath(r.URL); err != nil {
 			return err
 		}
-		for _, s := range []string{r.URL, r.From} {
-			if err := c.field(s); err != nil {
-				return err
-			}
+		if err := c.field(r.URL, r.From); err != nil {
+			return err
 		}
 		for _, hs := range [][][2]string{r.ReqHeaders, r.RespHeaders} {
 			for _, h := range hs {
 				if err := c.header(h[0], h[1]); err != nil {
 					return err
 				}
-				if err := c.credential(h[0], h[1]); err != nil {
-					return err
-				}
+				c.credential(h[0], h[1])
 			}
 		}
 		switch {
@@ -107,12 +103,7 @@ func (c *collector) collect(d *capdir.Dir, read func(capdir.Request) ([]byte, er
 		if err := c.sessions(l.Pointer); err != nil {
 			return err
 		}
-		for _, s := range []string{l.From, l.Raw, l.Key} {
-			if err := c.field(s); err != nil {
-				return err
-			}
-		}
-		return nil
+		return c.field(l.From, l.Raw, l.Key)
 	})
 	if err != nil {
 		return err

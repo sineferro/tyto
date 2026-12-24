@@ -249,22 +249,7 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 }
 
 func (t *table) byID(id string) *account {
-	i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.id == id })
-	if i < 0 {
-		return nil
-	}
-	return t.accounts[i]
-}
-
-// dropSessions ends every session whose user keep refuses. It requires t.mu held.
-func (t *table) dropSessions(keep func(user string) bool) {
-	t.live = slices.DeleteFunc(t.live, func(x *session) bool {
-		if keep(x.user) {
-			return false
-		}
-		delete(t.byKey, x.key)
-		return true
-	})
+	return first(t.accounts, func(a *account) bool { return a.id == id })
 }
 
 // serveAccounts answers a request of the account collection or one of its members, past authentication, the role
@@ -366,20 +351,20 @@ func (t *table) setPassword(a *account, set secret, keep bool) {
 	}
 	a.password, a.failures = set, 0
 	if !keep {
-		t.dropSessions(func(user string) bool { return user != a.name })
+		t.dropOf(a)
 	}
 }
 
 // end ends every session of a. It requires t.mu held.
 func (t *table) end(a *account) {
 	a.changes++
-	t.dropSessions(func(user string) bool { return user != a.name })
+	t.dropOf(a)
 }
 
 // delete deletes a. It requires t.mu held.
 func (t *table) delete(a *account) {
 	t.accounts = slices.DeleteFunc(t.accounts, func(x *account) bool { return x == a })
-	t.dropSessions(func(user string) bool { return user != a.name })
+	t.dropOf(a)
 }
 
 // taken says whether an account other than a has the name. It requires t.mu held.
@@ -469,7 +454,7 @@ func bodyTag(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	for _, p := range pairs {
-		if p.key == "@odata.etag" {
+		if p.key == tagName {
 			return p.raw, true
 		}
 	}
@@ -659,16 +644,11 @@ func shifted(t time.Time, d time.Duration) time.Time {
 func (t *table) restore(accounts []*account, next int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	same := func(user string) bool {
-		i := slices.IndexFunc(t.accounts, func(a *account) bool { return a.name == user })
-		j := slices.IndexFunc(accounts, func(a *account) bool { return a.name == user })
-		if i < 0 || j < 0 {
-			return false
-		}
-		o, n := t.accounts[i], accounts[j]
-		return o.id == n.id && o.role == n.role && o.enabled == n.enabled && sameSecret(n.password, o.password)
-	}
-	t.dropSessions(same)
+	t.drop(func(x *session) bool {
+		o, n := t.named(x.user), first(accounts, func(a *account) bool { return a.name == x.user })
+		return o == nil || n == nil || o.id != n.id || o.role != n.role || o.enabled != n.enabled ||
+			!sameSecret(n.password, o.password)
+	})
 	for _, n := range accounts {
 		if o := t.byID(n.id); o != nil {
 			n.changes = o.changes

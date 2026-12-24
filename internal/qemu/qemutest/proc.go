@@ -64,6 +64,13 @@ func newProc(t *testing.T, conn net.Conn) (*Proc, bool) {
 	return f, true
 }
 
+func wake(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
 func (f *Proc) read(r *bufio.Reader) {
 	defer close(f.Gone)
 	for {
@@ -98,24 +105,15 @@ func (f *Proc) read(r *bufio.Reader) {
 				full += " " + string(m.Args)
 			}
 			f.sawFull = append(f.sawFull, full)
-			select {
-			case f.sawMore <- struct{}{}:
-			default:
-			}
+			wake(f.sawMore)
 		case m.Typed != "":
 			f.typedText.WriteString(m.Typed)
-			select {
-			case f.typedMore <- struct{}{}:
-			default:
-			}
+			wake(f.typedMore)
 		case m.Mismatch != "":
 			f.mismatched = m.Mismatch
 		case m.WaitsAt != nil:
 			f.waitsAt, f.waitsFor = *m.WaitsAt, m.Command
-			select {
-			case f.waitsMore <- struct{}{}:
-			default:
-			}
+			wake(f.waitsMore)
 		case m.TypedAt != nil:
 			f.typedAt = *m.TypedAt
 		case m.Pin != "":
@@ -141,6 +139,12 @@ func (f *Proc) write(m map[string]any) {
 	_, _ = f.conn.Write(append(b, '\n'))
 }
 
+// have tells the fake m, and returns once it has done it.
+func (f *Proc) have(m map[string]any) {
+	f.Tell(m)
+	f.Heard()
+}
+
 // Event has the fake send the monitor's event name with data.
 func (f *Proc) Event(name, data string) {
 	f.Tell(map[string]any{"send": json.RawMessage(`{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "` + name +
@@ -150,7 +154,6 @@ func (f *Proc) Event(name, data string) {
 func (f *Proc) GuestShutdown() { f.Event("SHUTDOWN", `{"guest": true, "reason": "guest-shutdown"}`) }
 func (f *Proc) GuestReset()    { f.Event("RESET", `{"guest": true, "reason": "guest-reset"}`) }
 
-// heard returns once everything the fake said before it was asked has been heard, or it is gone.
 // Heard returns once the fake has done everything the test told it, and the test has taken everything the fake said before.
 func (f *Proc) Heard() {
 	f.Tell(map[string]any{"ping": true})
@@ -192,32 +195,27 @@ func (f *Proc) Die() {
 
 // Monitor has the fake answer each command of its human monitor with output from now on.
 func (f *Proc) Monitor(output string) {
-	f.Tell(map[string]any{"monitor": output})
-	f.Heard()
+	f.have(map[string]any{"monitor": output})
 }
 
 // MonitorFor has the fake answer the command line of its human monitor with output from now on, whatever Monitor says.
 func (f *Proc) MonitorFor(command, output string) {
-	f.Tell(map[string]any{"monitor": output, "monitorFor": command})
-	f.Heard()
+	f.have(map[string]any{"monitor": output, "monitorFor": command})
 }
 
 // HoldMonitor has the fake keep its answer to each command of its human monitor from now on, until ReleaseMonitor.
 func (f *Proc) HoldMonitor() {
-	f.Tell(map[string]any{"holdMonitor": true})
-	f.Heard()
+	f.have(map[string]any{"holdMonitor": true})
 }
 
 // ReleaseMonitor has it give the answers it keeps, and the next at once.
 func (f *Proc) ReleaseMonitor() {
-	f.Tell(map[string]any{"releaseMonitor": true})
-	f.Heard()
+	f.have(map[string]any{"releaseMonitor": true})
 }
 
 // Status has the fake answer query-status with the run state given from now on.
 func (f *Proc) Status(state string) {
-	f.Tell(map[string]any{"status": state})
-	f.Heard()
+	f.have(map[string]any{"status": state})
 }
 
 // Listen has a deaf fake read what is typed at its console from now on.
@@ -305,8 +303,7 @@ func (f *Proc) Write(text string) { f.Tell(map[string]any{"console": text}) }
 // SetPin sets the level of a pin of the fake's GPIO device as the firmware would drive it.
 // It returns once the fake has done it.
 func (f *Proc) SetPin(pin string, level bool) {
-	f.Tell(map[string]any{"pin": pin, "level": level})
-	f.Heard()
+	f.have(map[string]any{"pin": pin, "level": level})
 }
 
 // Pin is the level the fake holds of a pin, once everything told it before has been done.
@@ -343,14 +340,12 @@ func (f *Proc) FirmwareReset() { f.Tell(map[string]any{"reset": true}) }
 // ResetAtSet has the firmware reset itself once, as the next set of pin, or of a KCS register, is made and before the set is
 // answered.
 func (f *Proc) ResetAtSet(pin string) {
-	f.Tell(map[string]any{"resetAt": pin})
-	f.Heard()
+	f.have(map[string]any{"resetAt": pin})
 }
 
 // HoldSet has the fake hold its answer to the next set of pin, once it has made it, until Release.
 func (f *Proc) HoldSet(pin string) {
-	f.Tell(map[string]any{"holdAt": pin})
-	f.Heard()
+	f.have(map[string]any{"holdAt": pin})
 }
 
 // Release has the fake answer the set that HoldSet held.
@@ -358,8 +353,7 @@ func (f *Proc) Release() { f.Tell(map[string]any{"release": true}) }
 
 // Glitch has the next read of a pin come after a reset of the firmware, which the monitor tells of just before it answers.
 func (f *Proc) Glitch() {
-	f.Tell(map[string]any{"glitch": true})
-	f.Heard()
+	f.have(map[string]any{"glitch": true})
 }
 
 // LPCWrite is a byte the host wrote to a KCS channel's data or command register: Command says which, by the command/data bit

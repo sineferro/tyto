@@ -70,7 +70,9 @@ func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 		tx.put(k, im.Version)
 		due := tx.at.Add(im.For)
 		if i := tx.scheduled(im.Component, evApplyDone); i >= 0 {
-			tx.sched[i].Due = later(tx.sched[i].Due, due)
+			if due.After(tx.sched[i].Due) {
+				tx.sched[i].Due = due
+			}
 		} else {
 			tx.sched = append(tx.sched, pending{Due: due, Target: im.Component, Event: evApplyDone})
 		}
@@ -138,13 +140,6 @@ func (m *Core) emptySettings(tx *txn, part, firmware string) {
 		}
 		tx.put(Region(c, SettingsEmptied), part)
 	}
-}
-
-func later(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
 }
 
 // land puts a written image where it waits for its reset, or where it is active when no reset need realise it, and

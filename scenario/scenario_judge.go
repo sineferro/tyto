@@ -159,11 +159,6 @@ func compare(a, b []byte) (same, comparable bool) {
 	return ok && len(d) == 0, ok
 }
 
-func equalJSON(a, b []byte) bool {
-	same, _ := compare(a, b)
-	return same
-}
-
 // differ lists the changes from a to b, at most most, whether there were more, and whether both could be walked.
 func differ(a, b []byte, most int) (changes []redfish.Change, more, ok bool) {
 	ta, err := redfish.Walk(a, walkValues, walkRoom)
@@ -228,9 +223,13 @@ func (r *play) charge(n int) bool {
 	return !r.over
 }
 
-// equal is equalJSON of a and b, charged.
+// equal says whether a and b are one JSON value, charged.
 func (r *play) equal(a, b []byte) bool {
-	return r.charge(len(a)+len(b)) && equalJSON(a, b)
+	if !r.charge(len(a) + len(b)) {
+		return false
+	}
+	same, _ := compare(a, b)
+	return same
 }
 
 // test judges the value at a pointer. A pointer that holds nothing meets no test, not even not.

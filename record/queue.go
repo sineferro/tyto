@@ -152,17 +152,13 @@ func (q *queue) reserve(t float64, n int64, held bool) *item {
 	}
 	q.flushLost()
 	it := &item{t: t, place: true}
-	switch {
-	case q.bytes+n > maxQueueBytes:
-		it.gap = &trace.Gap{Lost: 1, From: t, To: t}
-		q.s.lost()
-	case !q.s.w.Hold(n):
-		it.gap = &trace.Gap{Lost: 1, From: t, To: t}
-		it.over, q.over = true, true
-		q.s.lost()
-	default:
+	if fits := q.bytes+n <= maxQueueBytes; fits && q.s.w.Hold(n) {
 		it.size = n
 		q.bytes += n
+	} else {
+		it.gap = merge(nil, 1, t, t)
+		it.over, q.over = fits, q.over || fits
+		q.s.lost()
 	}
 	q.items = append(q.items, it)
 	return it
@@ -312,40 +308,27 @@ func (q *queue) write(it *item) {
 			s.debugExchange(it.debug)
 		}
 	case it.line != nil:
-		l := *it.line
-		s.debugExchange(debugOf(l))
-		if q.full {
+		s.debugExchange(debugOf(*it.line))
+		if q.full || !q.writePending() {
 			w.Unhold(it.size)
 			q.lose(it)
 			return
 		}
-		if q.pending != nil {
-			if err := w.Gap(*q.pending); err != nil {
-				w.Unhold(it.size)
-				q.lose(it)
-				return
-			}
-			q.pending = nil
-		}
-		if err := w.AddHeld(l, it.size); errors.Is(err, trace.ErrOver) {
+		err := w.AddHeld(*it.line, it.size)
+		if errors.Is(err, trace.ErrOver) {
 			q.full = true
 			q.mu.Lock()
 			q.over = true
 			q.mu.Unlock()
 			q.warn()
-			q.lose(it)
-			return
-		} else if err != nil {
+		}
+		if err != nil {
 			q.lose(it)
 			return
 		}
-		flushed(l.Seq)
+		flushed(it.line.Seq)
 	case it.stop != nil:
-		if q.pending != nil {
-			if w.Gap(*q.pending) == nil {
-				q.pending = nil
-			}
-		}
+		q.writePending()
 		if err := w.Stop(*it.stop); err != nil {
 			s.lost()
 		}
@@ -356,19 +339,20 @@ func (q *queue) write(it *item) {
 	}
 }
 
+// writePending writes the gap not yet written, and says whether none is left.
+func (q *queue) writePending() bool {
+	if q.pending != nil && q.s.w.Gap(*q.pending) == nil {
+		q.pending = nil
+	}
+	return q.pending == nil
+}
+
 // lose counts the line of a place the writer could not write lost to the gap, and removes its sidecars, which no
 // line names, giving their bytes back to the trace.
 func (q *queue) lose(it *item) {
 	q.pending = merge(q.pending, 1, it.line.T, it.line.T)
 	q.s.lost()
 	drop(it.sides)
-}
-
-// current is the item the writer holds, nil when it waits for one.
-func (q *queue) current() *item {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.holding
 }
 
 // giveUp has the writer take nothing more once it is done with what it holds.

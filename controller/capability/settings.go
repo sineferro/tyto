@@ -180,11 +180,10 @@ func (st *staged) act(props []controller.Property, _ machine.Instant) machine.Ac
 
 // canonical is a BIOS value as the computer holds it: JSON of the attribute's captured kind.
 func (st *staged) canonical(name string, v json.RawMessage) string {
-	var s string
-	isString := v[0] == '"' && json.Unmarshal(v, &s) == nil
+	s, isString := unquoted(v)
 	switch {
 	case st.integral[name]:
-		n, _ := strconv.ParseInt(cmp.Or(s, string(v)), 10, 64)
+		n, _ := strconv.ParseInt(s, 10, 64)
 		return strconv.FormatInt(n, 10)
 	case st.kinds[name] == '0' && isString, st.kinds[name] == 'b' && isString:
 		return s
@@ -214,8 +213,7 @@ func (st *staged) check(p controller.Property) controller.Verdict {
 		return in(p.Value, list)
 	}
 	v := p.Value
-	var s string
-	isString := json.Unmarshal(v, &s) == nil && v[0] == '"'
+	s, isString := unquoted(v)
 	ok = false
 	switch st.kinds[name] {
 	case '"':
@@ -223,11 +221,7 @@ func (st *staged) check(p controller.Property) controller.Verdict {
 	case 'n':
 		ok = isString || string(v) == "null"
 	case '0':
-		text := string(v)
-		if isString {
-			text = s
-		}
-		_, err := strconv.ParseInt(text, 10, 64)
+		_, err := strconv.ParseInt(s, 10, 64)
 		ok = err == nil
 		if !st.integral[name] {
 			var n json.Number
@@ -235,7 +229,7 @@ func (st *staged) check(p controller.Property) controller.Verdict {
 				isString && json.Unmarshal([]byte(s), &n) == nil && s != "" && strings.IndexByte("-0123456789", s[0]) >= 0
 		}
 	case 'b':
-		ok = controller.JSONKind(v) == 'b' || isString && (s == "true" || s == "false")
+		ok = s == "true" || s == "false"
 	}
 	if !ok {
 		return controller.TypeError

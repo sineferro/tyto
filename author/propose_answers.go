@@ -115,9 +115,6 @@ func (p *proposer) headGuessed(at, errs, body string) bool {
 	return nodeAt(p.doc(p.family), "/defaults/"+errs+"/heads/"+body) != nil
 }
 
-// refusedHead are the headers a family's error head may not hold: those the node frames, and those that name one resource.
-var refusedHead = map[string]bool{"transfer-encoding": true, "etag": true, "allow": true, "link": true}
-
 // missedShapeOf is the not-found answer a, its form as its body, of a controller that heads its own answers own: its head
 // is none where it names the headers own does, in order and typed for the form, as the controller serves that head where
 // the family states none. A head's length is filled in as it is served, so none is kept.
@@ -134,7 +131,7 @@ func missedShapeOf(a importer.Resource, own []wire.Header) *answerShape {
 	}
 	sh.body = form.String()
 	kept := slices.DeleteFunc(generate.General(generate.Headers(a.Headers)),
-		func(h wire.Header) bool { return refusedHead[strings.ToLower(h.Name)] })
+		func(h wire.Header) bool { return profile.FramedHeaders[strings.ToLower(h.Name)] })
 	same := sameHead(kept, typedHead(own, form))
 	if len(kept) > maxHead {
 		kept = kept[:maxHead]

@@ -2,7 +2,10 @@
 
 package capdir
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Phase is what a request line was sent for.
 type Phase string
@@ -123,3 +126,23 @@ func Stops() []Stop { return slices.Clone(stops) }
 
 // known says whether s is a stop a run gives.
 func (s Stop) known() bool { return slices.Contains(stops, s) }
+
+// ContentCoding is the one content coding a response's Content-Encoding values name, gzip or deflate, empty for none or
+// identity. It says false for a coding that is not read and for more than one.
+func ContentCoding(values []string) (string, bool) {
+	var all []string
+	for c := range strings.SplitSeq(strings.Join(values, ","), ",") {
+		if c = strings.ToLower(strings.TrimSpace(c)); c != "" && c != "identity" {
+			all = append(all, c)
+		}
+	}
+	switch {
+	case len(all) == 0:
+		return "", true
+	case len(all) == 1 && (all[0] == "gzip" || all[0] == "x-gzip"):
+		return "gzip", true
+	case len(all) == 1 && all[0] == "deflate":
+		return "deflate", true
+	}
+	return "", false
+}

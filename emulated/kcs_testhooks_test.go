@@ -291,7 +291,7 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 			case stalled && n > after && !bmc.dead && late < kcsStep:
 				// The wait's bound is not reached: the firmware gives its byte once the host has polled again.
 				r.clk.Advance(late)
-				r.polledAgain(done, n)
+				r.armedPast(kcsPoll, done, n)
 				bmc.catchUp()
 				stalled = false
 			case stalled && n > after && !bmc.dead:
@@ -299,7 +299,7 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 				// host has seen the bound: a new wait is. A byte the firmware gives so late races the abort's writes.
 				began := r.clk.Armed(kcsStep)
 				r.clk.Advance(late)
-				r.waitBegun(done, began)
+				r.armedPast(kcsStep, done, began)
 				bmc.catchUp()
 				stalled = false
 			default:
@@ -320,11 +320,11 @@ func (r *rig) held(done <-chan struct{}, bmc *kcsBMC, late time.Duration) {
 	}
 }
 
-// waitBegun returns once the host has begun a wait for a step past the n-th, or its request is done.
-func (r *rig) waitBegun(done <-chan struct{}, n int) {
+// armedPast returns once the host has armed a wait of d past the n-th, or its request is done.
+func (r *rig) armedPast(d time.Duration, done <-chan struct{}, n int) {
 	r.t.Helper()
 	for {
-		have, sig := r.clk.Seen(kcsStep)
+		have, sig := r.clk.Seen(d)
 		if have > n {
 			return
 		}
@@ -333,25 +333,7 @@ func (r *rig) waitBegun(done <-chan struct{}, n int) {
 			return
 		case <-sig:
 		case <-time.After(failsafe):
-			r.t.Fatal("the host never began a new wait")
-		}
-	}
-}
-
-// polledAgain returns once the host has armed a poll past the n-th, or its request is done.
-func (r *rig) polledAgain(done <-chan struct{}, n int) {
-	r.t.Helper()
-	for {
-		have, sig := r.clk.Seen(kcsPoll)
-		if have > n {
-			return
-		}
-		select {
-		case <-done:
-			return
-		case <-sig:
-		case <-time.After(failsafe):
-			r.t.Fatal("the host never polled again")
+			r.t.Fatalf("the host never armed a new wait of %v", d)
 		}
 	}
 }

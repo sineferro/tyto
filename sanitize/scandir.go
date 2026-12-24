@@ -5,7 +5,6 @@ package sanitize
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -91,46 +90,33 @@ func scanDir(d *capdir.Dir, set *rules.Set, deny []string, waivers []Waiver, opt
 	} else if err := liveFields(s.live, d); err != nil {
 		return nil, err
 	}
-	marshal := func(v any) ([]byte, error) { return json.Marshal(v, jsontext.AllowInvalidUTF8(true)) }
-	one := func(file string, v any) error {
-		data, err := marshal(v)
+	one := func(file string, v any, prefix ...string) error {
+		data, err := json.Marshal(v, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
-		return (&jsonScan{s: s, file: file}).run(data)
-	}
-	lines := func(file string, n int, at func(i int) any) error {
-		for i := range n {
-			data, err := marshal(at(i))
-			if err != nil {
-				return err
-			}
-			if err := (&jsonScan{s: s, file: file, prefix: []string{strconv.Itoa(i)}}).run(data); err != nil {
-				return err
-			}
-		}
-		return nil
+		return (&jsonScan{s: s, file: file, prefix: prefix}).run(data)
 	}
 	if err := one("capture.json", d.Capture); err != nil {
 		return nil, err
 	}
-	if err := lines("requests.jsonl", len(d.Requests), func(i int) any { return d.Requests[i] }); err != nil {
-		return nil, err
+	for i, r := range d.Requests {
+		if err := one("requests.jsonl", r, at(i)); err != nil {
+			return nil, err
+		}
 	}
 	n := 0
 	err = d.EachLink(func(l capdir.Link) error {
-		data, err := marshal(l)
-		if err != nil {
-			return err
-		}
 		n++
-		return (&jsonScan{s: s, file: "links.jsonl", prefix: []string{strconv.Itoa(n - 1)}}).run(data)
+		return one("links.jsonl", l, at(n-1))
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := lines("probes.jsonl", len(d.Probes), func(i int) any { return d.Probes[i] }); err != nil {
-		return nil, err
+	for i, p := range d.Probes {
+		if err := one("probes.jsonl", p, at(i)); err != nil {
+			return nil, err
+		}
 	}
 	if err := one("volatile.json", d.Volatile); err != nil {
 		return nil, err
@@ -169,7 +155,7 @@ func (s *scanner) scanBody(file, url string, status int, headers [][2]string, ob
 	verb := set != nil && resp && verbatimURL(url)
 	if !validJSON(data) {
 		// A page the input read as none was swept with the notice the input gives it.
-		page := resp && errorPageOf(status, headers, len(data)) && (s.opts.pages == nil || s.opts.pages[file])
+		page := resp && errorPage(status, headers, len(data)) && (s.opts.pages == nil || s.opts.pages[file])
 		if !verb && len(data) > 0 && !page {
 			note := "the body is not JSON: swept as text"
 			if !utf8.Valid(data) {
@@ -346,8 +332,7 @@ func (s *scanner) done(waivers []Waiver) (*scanResult, error) {
 		}
 	}
 	for _, p := range s.opts.words {
-		at, _, shown := s.place(p.file, p.path, p.index)
-		s.review = append(s.review, reviewEntry{at, pointerOf(shown)})
+		s.review = append(s.review, reviewEntry{p.file, pointerOf(s.show(p.file, p.path, p.index))})
 	}
 	findings, used := s.result(waivers)
 	return &scanResult{findings: findings, used: used, review: s.review}, nil

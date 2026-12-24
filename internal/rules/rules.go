@@ -460,20 +460,6 @@ func TypeOf(body []byte) (string, error) {
 	return typ, nil
 }
 
-// collect is every value body's properties hold that the set classes, in document order.
-func (s *Set) collect(body []byte) ([]identity.Original, error) {
-	var out []identity.Original
-	_, err := s.Walk(body, func(h Hit) {
-		if h.Kind == Identify {
-			out = append(out, h.Original)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 type walker struct {
 	s     *Set
 	typ   string
@@ -505,15 +491,12 @@ type Leaf struct {
 // it, but for annotations and members a rule of their own names.
 func (s *Set) Walk(body []byte, f func(Hit)) (string, error) { return s.Scan(body, false, f, nil) }
 
-// WalkAll is Walk, but it reports as well each string no rule classes as an identifier that a member holds alone.
-func (s *Set) WalkAll(body []byte, f func(Hit)) (string, error) { return s.Scan(body, true, f, nil) }
-
-// Scan is Walk and WalkAll in one pass: it also calls leaf, if given, with each member name, string and number, in
-// order, a string or number after the hits of its member. A set reads one JSON value and refuses what follows it, and
-// refuses a body whose root object is cut short before any leaf, as its type is read first. A nil set holds no rule
-// and gives no type; it reads every value of the body, and as far as it reads as JSON, so a cut gives its leaves up
-// to it.
-func (s *Set) Scan(body []byte, plain bool, f func(Hit), leaf func(Leaf) error) (string, error) {
+// Scan is Walk, which with all reports as well each string no rule classes as an identifier that a member holds alone,
+// and calls leaf, if given, with each member name, string and number, in order, a string or number after the hits of its
+// member. A set reads one JSON value and refuses what follows it, and refuses a body whose root object is cut short
+// before any leaf, as its type is read first. A nil set holds no rule and gives no type; it reads every value of the
+// body, and as far as it reads as JSON, so a cut gives its leaves up to it.
+func (s *Set) Scan(body []byte, all bool, f func(Hit), leaf func(Leaf) error) (string, error) {
 	typ := ""
 	if s != nil {
 		var err error
@@ -521,7 +504,7 @@ func (s *Set) Scan(body []byte, plain bool, f func(Hit), leaf func(Leaf) error) 
 			return "", errRefused
 		}
 	}
-	return s.ScanAs(body, typ, plain, f, leaf)
+	return s.ScanAs(body, typ, all, f, leaf)
 }
 
 // ScanAs is Scan for a body whose type the caller has read.

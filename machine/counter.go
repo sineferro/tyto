@@ -98,18 +98,7 @@ func (m *Core) taken(part string, depth int) []string {
 			sent = slices.Concat(sent, hostWords, []string{string(ACCycle)})
 		}
 	}
-	var out []string
-	for _, ev := range sent {
-		act, ok := ch.ParentEvents[ev]
-		if !ok {
-			continue
-		}
-		if act != propagateWord {
-			ev = act
-		}
-		out = append(out, ev)
-	}
-	return out
+	return passedOn(ch.ParentEvents, sent)
 }
 
 // undergo is part, or every part where part is "", going through evs: each of its counters whose row names one resets,

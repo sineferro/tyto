@@ -4,6 +4,8 @@ package roost
 
 import (
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 // UnmarshalYAML reads the name of a check of the scenario, or an expect written out. It takes the decoder's own
@@ -23,17 +25,8 @@ func (e *Expect) UnmarshalYAML(unmarshal func(any) error) error {
 
 // checksFit bounds the text of the scenario's checks before they are decoded.
 func checksFit(doc *yaml.Node) error {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
-		root = root.Content[0]
-	}
-	if root.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "checks" && checkBytes(root.Content[i+1]) > maxCheckBytes {
-			return bad("checks over 16 KiB")
-		}
+	if checks := yamlread.Below(doc, "checks"); checks != nil && checkBytes(checks) > maxCheckBytes {
+		return bad("checks over 16 KiB")
 	}
 	return nil
 }

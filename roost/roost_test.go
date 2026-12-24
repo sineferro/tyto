@@ -337,9 +337,10 @@ func TestCheckBounds(t *testing.T) {
 				files[f] = body
 			}
 		}
+		files["platforms/.DS_Store"] = ""
 		dir := made(t, files)
 		if err := checks(dir); err != nil {
-			t.Errorf("256 trees: %v", err)
+			t.Errorf("256 trees and a dotfile: %v", err)
 		}
 		if err := os.Mkdir(filepath.Join(dir, "platforms", "p256"), 0o755); err != nil {
 			t.Fatal(err)

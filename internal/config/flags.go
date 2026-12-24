@@ -90,7 +90,7 @@ func Settings(flags []Flag, set map[string]string, env func(string) (string, boo
 			continue
 		}
 		if _, ok := given[f.Name]; ok && f.Where != Anywhere {
-			return nil, usagef("--%s is no flag", f.Name)
+			return nil, exit.Usagef("--%s is no flag", f.Name)
 		}
 		if f.Where == Default && !fileSetsDefaults {
 			fixed = append(fixed, f)

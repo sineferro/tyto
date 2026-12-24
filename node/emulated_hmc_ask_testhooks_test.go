@@ -210,9 +210,7 @@ func TestEmulatedHMCRefused(t *testing.T) {
 			e, _ := hmcUp(t, cfg, p, 1)
 			got, root := hmcFirmware(t, e.n)
 			hmcAnswers(t, e, root)
-			e.n.mu.Lock()
-			l := e.n.life
-			e.n.mu.Unlock()
+			l := e.n.lifeNow()
 			l.relays[hmcID].halt()
 			addr := e.n.RedfishAddr().String()
 			if code, body := nodetest.GetWith(t, addr, hmcPath, nodetest.LoginAt(t, addr, replayAccount)); code != 200 ||

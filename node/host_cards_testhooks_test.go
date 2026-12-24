@@ -53,15 +53,6 @@ func paddedRig(t *testing.T, pad int, nics ...nic) rig {
 	return cfg
 }
 
-// macs are the addresses of cards, in order.
-func macs(cards []vm.Card) [][6]byte {
-	var out [][6]byte
-	for _, c := range cards {
-		out = append(out, c.MAC)
-	}
-	return out
-}
-
 func mac(last byte) [6]byte { return [6]byte{0x02, 0x00, 0x5e, 0x00, 0x10, last} }
 
 func TestHostCards(t *testing.T) {

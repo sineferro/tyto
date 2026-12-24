@@ -138,8 +138,11 @@ func (m *Core) supply(tx *txn, parts []string) {
 	}
 }
 
-func (tx *txn) busy(computer string) bool {
-	return slices.ContainsFunc(tx.sched, func(p pending) bool {
+func (tx *txn) busy(computer string) bool { return requestIn(tx.sched, computer) >= 0 }
+
+// requestIn is where the power request or reset of computer is in sched, -1 where it has none.
+func requestIn(sched []pending, computer string) int {
+	return slices.IndexFunc(sched, func(p pending) bool {
 		return p.Target == computer && slices.Contains(requestWords, p.Event)
 	})
 }
@@ -212,9 +215,7 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	key, ev := Region(a.Target, PowerRegion), string(a.Class)
 	on := tx.text(key) == PowerOn
-	if i := slices.IndexFunc(tx.sched, func(p pending) bool {
-		return p.Target == a.Target && slices.Contains(requestWords, p.Event)
-	}); i >= 0 {
+	if i := requestIn(tx.sched, a.Target); i >= 0 {
 		if !physical {
 			return refused(InTransition)
 		}
@@ -289,15 +290,15 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		tx.ending = ""
 		m.fanOut(tx, computer, ev)
 	case string(HostReset):
-		if _, waits := tx.waiting(computer); !waits { // the BIOS has not let the host start, which a reset leaves so
-			m.restarts(tx, at, computer)
+		if !tx.waiting(computer) { // the BIOS has not let the host start, which a reset leaves so
+			m.starts(tx, at, computer, backend.Reset)
 		}
 		return
 	default:
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, PowerOn)
 		m.fanOut(tx, computer, "power-on")
-		m.starts(tx, at, computer)
+		m.starts(tx, at, computer, backend.Start)
 	}
 	m.follow(tx)
 }

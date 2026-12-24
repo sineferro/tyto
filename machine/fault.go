@@ -227,7 +227,7 @@ func (m *Core) pull(tx *txn, part string, back bool) {
 			if p == part {
 				by = ""
 			}
-			tx.set(Faulted(p, FaultAbsent), cell{v: Value{Text: by, Validity: Valid}})
+			tx.put(Faulted(p, FaultAbsent), by)
 		}
 	}
 }
@@ -242,7 +242,7 @@ func (m *Core) putBack(tx *txn, part string) ([]string, bool) {
 		if by == "" {
 			tx.clear(Faulted(p, FaultAbsent))
 		} else {
-			tx.set(Faulted(p, FaultAbsent), cell{v: Value{Text: by, Validity: Valid}})
+			tx.put(Faulted(p, FaultAbsent), by)
 		}
 	}
 	mark(part)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package ipmi
+package sanitize
 
 import (
 	"strings"
@@ -9,7 +9,7 @@ import (
 	"github.com/sineferro/tyto/internal/identity"
 )
 
-func TestField(t *testing.T) {
+func TestIPMIField(t *testing.T) {
 	for line, want := range map[string][3]string{
 		" Chassis Serial        : SN1":           {"Chassis Serial", "SN1", "ok"},
 		"Board Serial:WM23S7Q00412":              {"Board Serial", "WM23S7Q00412", "ok"},
@@ -20,14 +20,14 @@ func TestField(t *testing.T) {
 		"Set <redacted:4>: x <redacted:2>":       {"Set <redacted:4>", "x <redacted:2>", "ok"},
 		"Odd <redacted:x> : y":                   {"Odd <redacted", "x> : y", "ok"},
 	} {
-		name, value, ok := Field(line)
+		name, value, ok := ipmiField(line)
 		if name != want[0] || value != want[1] || ok != (want[2] == "ok") {
-			t.Errorf("Field(%q) = %q, %q, %v; want %q", line, name, value, ok, want)
+			t.Errorf("ipmiField(%q) = %q, %q, %v; want %q", line, name, value, ok, want)
 		}
 	}
 }
 
-func TestClass(t *testing.T) {
+func TestIPMIClass(t *testing.T) {
 	for name, want := range map[string]struct {
 		class identity.Class
 		known bool
@@ -40,27 +40,27 @@ func TestClass(t *testing.T) {
 		"Subnet Mask": {"", true}, "Product Name": {"", true}, "IPv6 Static Address 0": {"", false},
 		"Board Custom Data": {"", false}, "": {"", false},
 	} {
-		if class, known := Class(name); class != want.class || known != want.known {
-			t.Errorf("Class(%q) = %q, %v; want %q, %v", name, class, known, want.class, want.known)
+		if class, known := ipmiClass(name); class != want.class || known != want.known {
+			t.Errorf("ipmiClass(%q) = %q, %v; want %q, %v", name, class, known, want.class, want.known)
 		}
 	}
 }
 
-func FuzzField(f *testing.F) {
+func FuzzIPMIField(f *testing.F) {
 	for _, s := range []string{" Chassis Serial : SN1", "Board Serial:X", "  : X=Unused", "no colon", ":", " a :: b "} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, line string) {
-		name, value, ok := Field(line)
+		name, value, ok := ipmiField(line)
 		if !ok {
 			if name != "" || value != "" {
-				t.Fatalf("Field(%q) is no field but gave %q, %q", line, name, value)
+				t.Fatalf("ipmiField(%q) is no field but gave %q, %q", line, name, value)
 			}
 			return
 		}
 		if name == "" || strings.Contains(name, ":") || name != strings.TrimSpace(name) || value != strings.TrimSpace(value) {
-			t.Fatalf("Field(%q) = %q, %q", line, name, value)
+			t.Fatalf("ipmiField(%q) = %q, %q", line, name, value)
 		}
-		Class(name)
+		ipmiClass(name)
 	})
 }

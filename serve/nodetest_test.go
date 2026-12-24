@@ -8,7 +8,6 @@ import "github.com/sineferro/tyto/node/nodetest"
 const (
 	adminSecret = nodetest.AdminSecret
 	failsafe    = nodetest.Failsafe
-	sessionsAt  = nodetest.SessionsAt
 )
 
 type (
@@ -25,7 +24,5 @@ var (
 	getWith     = nodetest.GetWith
 	leaves      = nodetest.Leaves
 	loginAt     = nodetest.LoginAt
-	loginJSON   = nodetest.LoginJSON
 	rootDump    = nodetest.RootDump
-	writeAt     = nodetest.WriteAt
 )

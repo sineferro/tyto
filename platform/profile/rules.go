@@ -351,16 +351,13 @@ func (i *ImageSource) ready() error {
 	}
 	named := map[string]bool{}
 	for _, name := range re.SubexpNames() {
-		switch name {
-		case "":
-		case partLine, partChannel, partVersion:
-			if named[name] {
-				return invalid("an image pattern with a group that is no part of an image key, or one named twice")
-			}
-			named[name] = true
-		default:
+		if name == "" {
+			continue
+		}
+		if named[name] || !slices.Contains([]string{partLine, partChannel, partVersion}, name) {
 			return invalid("an image pattern with a group that is no part of an image key, or one named twice")
 		}
+		named[name] = true
 	}
 	if !named[partVersion] {
 		return invalid("an image pattern that names no version")

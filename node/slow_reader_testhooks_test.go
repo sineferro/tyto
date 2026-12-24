@@ -7,7 +7,6 @@ package node
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -42,9 +41,7 @@ func (l long) Do(ctx context.Context, r *controller.Request) controller.Answer {
 
 // atDoor is the controller of the life n is in, behind its door.
 func atDoor(n *Node) hooked {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	l := n.life
+	l := n.lifeNow()
 	return hooked{l.ctl, n.index, l.door, n.current, l.surface, l.loads, n.clk}
 }
 
@@ -68,12 +65,8 @@ func servingLong(t *testing.T, n *Node, guard time.Duration, parts int) (addr st
 // readLong sends a read to addr, whose answer the test reads from what it gives.
 func readLong(t *testing.T, addr string) *bufio.Reader {
 	t.Helper()
-	c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
-	testkit.Must(t, err)
-	t.Cleanup(func() { c.Close() })
-	_, err = io.WriteString(c, "GET /redfish/v1/ HTTP/1.1\r\nHost: x\r\n\r\n")
-	testkit.Must(t, err)
-	return bufio.NewReader(c)
+	_, br := nodetest.Sent(t, addr, "/redfish/v1/", "")
+	return br
 }
 
 // longAnswer reads the head of the answer on br.

@@ -5,9 +5,7 @@
 package e2e_test
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -24,7 +22,6 @@ import (
 
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // darkCrashed is a node whose BMC's own image a cut flash left dark, and whose surface the load of two requests that the
@@ -161,28 +158,14 @@ func hostPower(t *testing.T, r *replay) string {
 	return v.Text
 }
 
-// opened is a connection the node's listener took and a request it answered, left open to count among those the listener
-// holds.
-func opened(t *testing.T, r *replay) {
-	t.Helper()
-	c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-	testkit.Must(t, err)
-	t.Cleanup(func() { c.Close() })
-	_ = c.SetDeadline(time.Now().Add(surfaceWait))
-	_, err = c.Write([]byte("GET /redfish/v1 HTTP/1.1\r\nHost: bmc\r\n\r\n"))
-	testkit.Must(t, err)
-	_, err = bufio.NewReader(c).ReadString('\n')
-	testkit.Must(t, err)
-}
-
 func TestSurfaceTriggersServed(t *testing.T) {
 	t.Parallel()
 	rigs := surfaceRigs(t)
 	t.Run("triggers at the node", func(t *testing.T) {
 		t.Run("the connection that makes more than the count open meets the state, and again once up", func(t *testing.T) {
 			r := modelServed(t, rigs("{restart: 45s, triggers: [{when: {connections: 2}, state: stuck}]}"))
-			opened(t, r)
-			opened(t, r)
+			answered(t, r.n) // each left open, to count among those the listener holds
+			answered(t, r.n)
 			wantState(t, r.n, "up")
 			hs := startedTLS(t, r.n)
 			st := awaitSurface(t, r.n, surf.Stuck)

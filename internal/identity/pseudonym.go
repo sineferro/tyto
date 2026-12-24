@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -210,7 +211,7 @@ func Pseudonyms(key []byte, values []Original, o Options) ([]string, error) {
 func Hex(s string) string {
 	var b strings.Builder
 	for i := range len(s) {
-		if c := s[i]; c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' {
+		if c := s[i]; isHexByte(c) {
 			b.WriteByte(c | 0x20)
 		}
 	}
@@ -269,15 +270,7 @@ func imageExt(v string) string {
 
 // hexRun says whether v is 32 or more hex digits and nothing else.
 func hexRun(v string) bool {
-	if len(v) < 32 {
-		return false
-	}
-	for i := range len(v) {
-		if !isHexByte(v[i]) {
-			return false
-		}
-	}
-	return true
+	return len(v) >= 32 && strings.Trim(v, "0123456789abcdefABCDEF") == ""
 }
 
 // markedHex renders a hex run or a session value as the scan knows for a pseudonym: its length, all hex and 5a5a5a5a
@@ -286,11 +279,8 @@ func hexRun(v string) bool {
 func markedHex(key []byte, v Original, n int) string {
 	s := newStream(key, n, string(v.Class), v.Value)
 	upper := strings.ToLower(v.Value) != v.Value && strings.ToUpper(v.Value) == v.Value
-	b := []byte("5a5a5a5a")
-	for len(b) < len(v.Value) {
-		b = append(b, hexDigit[s.intn(16)])
-	}
-	b = b[:len(v.Value)]
+	b := make([]byte, len(v.Value))
+	s.fillHex(b[copy(b, "5a5a5a5a"):])
 	if v.Class == Session {
 		return string(b)
 	}
@@ -302,11 +292,16 @@ func markedHex(key []byte, v Original, n int) string {
 	return string(b)
 }
 
-func hex8(s *stream) string {
-	b := make([]byte, 8)
+// fillHex draws each byte of b as a hex digit.
+func (s *stream) fillHex(b []byte) {
 	for i := range b {
 		b[i] = hexDigit[s.intn(16)]
 	}
+}
+
+func hex8(s *stream) string {
+	b := make([]byte, 8)
+	s.fillHex(b)
 	return string(b)
 }
 
@@ -394,13 +389,6 @@ func serial(key []byte, v Original, n int) string {
 	return string(b) + exponent
 }
 
-func boolByte(b bool) byte {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // upperStyle says whether a notation is written in upper case: it has letters, and none is lower case.
 func upperStyle(v string) bool {
 	return strings.ContainsAny(v, "ABCDEF") && !strings.ContainsAny(v, "abcdef")
@@ -414,7 +402,7 @@ func writeHex(v, digits string) string {
 	b := []byte(v)
 	k := 0
 	for i, c := range b {
-		if c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' {
+		if isHexByte(c) {
 			b[i] = digits[k]
 			k++
 		}
@@ -454,15 +442,11 @@ func (d *drawer) hexCore(c Class, canon string) (string, error) {
 			if d.o.WholeMAC {
 				first = 6
 			}
-			for i := first; i < 12; i++ {
-				b[i] = hexDigit[s.intn(16)]
-			}
+			s.fillHex(b[first:])
 			return string(b)
 		}
 		b := []byte("5a5a5a5a" + strings.Repeat("0", 24))
-		for i := 8; i < 32; i++ {
-			b[i] = hexDigit[s.intn(16)]
-		}
+		s.fillHex(b[8:])
 		b[12] = canon[12]
 		nibble := hexVal(canon[16])&0xc | s.intn(4)
 		b[16] = hexDigit[nibble]
@@ -583,7 +567,7 @@ func (d *drawer) ip6(a netip.Addr) (netip.Addr, error) {
 	var mac string
 	if eui {
 		m := []byte{b[8] ^ 0x02, b[9], b[10], b[13], b[14], b[15]}
-		mac = hexString(m)
+		mac = hex.EncodeToString(m)
 		eui = d.macs[mac]
 	}
 	p, err := d.unique(IP, k, func(n int) string {
@@ -602,23 +586,12 @@ func (d *drawer) ip6(a netip.Addr) (netip.Addr, error) {
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	m := make([]byte, 6)
-	for i := range m {
-		m[i] = hexVal(core[2*i])<<4 | hexVal(core[2*i+1])
-	}
+	m, _ := hex.DecodeString(core) // always hex
 	out := netip.MustParseAddr(p).As16()
 	copy(out[8:], []byte{m[0] ^ 0x02, m[1], m[2], 0xff, 0xfe, m[3], m[4], m[5]})
 	built := netip.AddrFrom16(out)
 	d.memo[k] = built.String()
 	return built, nil
-}
-
-func hexString(b []byte) string {
-	out := make([]byte, 0, 2*len(b))
-	for _, c := range b {
-		out = append(out, hexDigit[c>>4], hexDigit[c&15])
-	}
-	return string(out)
 }
 
 func (d *drawer) domain(rest string) string {
@@ -627,13 +600,15 @@ func (d *drawer) domain(rest string) string {
 
 func (d *drawer) name(v Original) (string, error) {
 	canon := strings.ToLower(v.Value)
-	dot := strings.HasSuffix(canon, ".")
-	canon = strings.TrimSuffix(canon, ".")
+	dot := ""
+	if strings.HasSuffix(canon, ".") {
+		canon, dot = canon[:len(canon)-1], "."
+	}
 	if canon == "" {
 		return "", errNotOfClass
 	}
 	if v.Domain {
-		return d.domain(canon) + strings.Repeat(".", int(boolByte(dot))), nil
+		return d.domain(canon) + dot, nil
 	}
 	p, err := d.unique(Name, ck{Name, canon, false}, func(n int) string {
 		host := hex8(newStream(d.key, n, string(Name), canon))
@@ -648,7 +623,7 @@ func (d *drawer) name(v Original) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return p + strings.Repeat(".", int(boolByte(dot))), nil
+	return p + dot, nil
 }
 
 // shift is a timestamp moved by the shift in its own form: RFC 3339, a date alone, or an epoch number of seconds or

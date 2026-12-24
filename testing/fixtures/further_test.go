@@ -3,13 +3,9 @@
 package fixtures_test
 
 import (
-	"bytes"
-	"crypto/tls"
 	"encoding/json"
-	"io"
 	"io/fs"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,10 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/stubbmc"
 )
 
 // ipmiFiles are the IPMI dump's files, in output order.
@@ -32,27 +26,6 @@ var (
 	sdrLine   = regexp.MustCompile(`^[^|]*\S[^|]*\|[^|]+\|[^|]+$`)
 	selLine   = regexp.MustCompile(`^\s*[0-9a-fA-F]+ \|[^|]+\|[^|]+\|[^|]+\|.*$`)
 )
-
-// layoutFile is one resource of a mockup layout: its path under /redfish/v1 and its file.
-type layoutFile struct{ path, file string }
-
-// layoutResources lists a mockup layout's resource files, sorted by resource path; other files are left out.
-func layoutResources(t *testing.T, dir string) []layoutFile {
-	t.Helper()
-	var out []layoutFile
-	for rel := range filesUnder(t, dir) {
-		switch {
-		case rel == "$metadata/index.xml":
-			out = append(out, layoutFile{"/redfish/v1/$metadata", rel})
-		case rel == "index.json":
-			out = append(out, layoutFile{"/redfish/v1", rel})
-		case strings.HasSuffix(rel, "/index.json"):
-			out = append(out, layoutFile{"/redfish/v1/" + strings.TrimSuffix(rel, "/index.json"), rel})
-		}
-	}
-	slices.SortFunc(out, func(a, b layoutFile) int { return strings.Compare(a.path, b.path) })
-	return out
-}
 
 // heldInIPMI is heldIn for the IPMI dumps.
 func heldInIPMI(t *testing.T, out string) []held {
@@ -104,98 +77,6 @@ func fieldOf(text, name string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// servedAsTree serves dir with the stub and holds that a walk of every @odata.id from the root, then a fetch of
-// every resource no link reaches, answers 200 with each resource file's bytes.
-func servedAsTree(t *testing.T, dir string) {
-	t.Helper()
-	tree, err := filepath.Abs(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := stubbmc.New(&stubbmc.Script{Tree: tree, Auth: &stubbmc.Auth{User: "admin", Password: "fake-pass"}},
-		clock.NewDriven(now))
-	if err := s.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	files := map[string]string{}
-	for _, r := range layoutResources(t, dir) {
-		files[r.path] = r.file
-	}
-	fetch := func(p string) []byte {
-		t.Helper()
-		req, err := http.NewRequest(http.MethodGet, "https://"+s.Addr()+p, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.SetBasicAuth("admin", "fake-pass")
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := os.ReadFile(filepath.Join(dir, files[p]))
-		if resp.StatusCode != 200 || err != nil || !bytes.Equal(body, want) {
-			t.Errorf("GET %s: %d with %d bytes; want 200 with its file's (%v)", p, resp.StatusCode, len(body), err)
-		}
-		return body
-	}
-	seen := map[string]bool{}
-	for queue := []string{"/redfish/v1"}; len(queue) > 0; queue = queue[1:] {
-		p := queue[0]
-		if seen[p] {
-			continue
-		}
-		seen[p] = true
-		var doc any
-		if err := json.Unmarshal(fetch(p), &doc); err != nil {
-			t.Fatalf("%s: not JSON: %v", p, err)
-		}
-		queue = append(queue, odataIDs(doc)...)
-	}
-	if len(seen) < 100 {
-		t.Fatalf("the walk reached %d resources", len(seen))
-	}
-	for p := range files {
-		if !seen[p] {
-			fetch(p)
-		}
-	}
-}
-
-// odataIDs are the tree paths a document links by @odata.id, fragments and trailing slashes dropped.
-func odataIDs(doc any) []string {
-	var out []string
-	var visit func(any)
-	visit = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, val := range x {
-				if s, ok := val.(string); ok && k == "@odata.id" {
-					s, _, _ = strings.Cut(s, "#")
-					if strings.HasPrefix(s, "/redfish/v1") {
-						out = append(out, strings.TrimSuffix(s, "/"))
-					}
-					continue
-				}
-				visit(val)
-			}
-		case []any:
-			for _, e := range x {
-				visit(e)
-			}
-		}
-	}
-	visit(doc)
-	slices.Sort(out)
-	return out
 }
 
 func TestFurtherForms(t *testing.T) {

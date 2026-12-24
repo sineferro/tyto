@@ -3,7 +3,6 @@
 package belief
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 	"time"
@@ -75,15 +74,10 @@ func (b *Machine) Stale(copy machine.Instant, keys []machine.Key, since time.Tim
 // key order, and how many more there are.
 func staled(overlay map[machine.Key]row, copy, truth machine.Instant, keys []machine.Key, since time.Time) (
 	[]Differ, int) {
-	all := map[machine.Key]bool{}
-	for _, k := range keys {
-		all[k] = true
-	}
-	for k := range overlay {
-		all[k] = true
-	}
+	all := slices.AppendSeq(slices.Clone(keys), maps.Keys(overlay))
+	slices.Sort(all)
 	out, unlisted := []Differ{}, 0
-	for _, k := range slices.SortedFunc(maps.Keys(all), cmp.Compare[machine.Key]) {
+	for _, k := range slices.Compact(all) {
 		shown, held := copy.Value(k)
 		real, there := truth.Value(k)
 		if shown == real && held == there {
@@ -93,17 +87,11 @@ func staled(overlay map[machine.Key]row, copy, truth machine.Instant, keys []mac
 			unlisted++
 			continue
 		}
-		d := Differ{Key: k.String(), Surface: "redfish", Cause: Cause{By: ByStale, At: since}}
-		if there {
-			d.Truth = &real.Text
-		}
-		if held {
-			d.Belief = &shown.Text
-		}
+		cause := Cause{By: ByStale, At: since}
 		if o, ok := overlay[k]; ok && o.value == shown && !o.gone == held {
-			d.Cause = o.cause
+			cause = o.cause
 		}
-		out = append(out, d)
+		out = append(out, differ(k, shown.Text, held, truth, cause))
 	}
 	return out, unlisted
 }

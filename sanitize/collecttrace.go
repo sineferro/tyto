@@ -100,16 +100,6 @@ func collectHeader(c *collector, t *traceIn, k int, f trace.Field) error {
 	return nil
 }
 
-// member is the member name a JSON value stands under, past any array indexes.
-func member(js rules.Leaf) string {
-	for i := len(js.Names) - 1; i >= 0; i-- {
-		if i >= len(js.Index) || !js.Index[i] {
-			return js.Names[i]
-		}
-	}
-	return ""
-}
-
 // credField says whether a member or a form field of a request's body is a credential's by its name: as an answer's member
 // would be, or by a word that only a request's is read for.
 func credField(name string) bool { return credential.Named(credential.Field, name) || credMember(name) }
@@ -139,7 +129,7 @@ func (t *traceIn) credAt(c *collector, k int, body []byte, js rules.Leaf, beside
 	if js.Name || len(js.Names) == 0 {
 		return nil
 	}
-	name := member(js)
+	name := memberOf(js.Names, js.Index)
 	v := string(body[js.Start:js.End])
 	if !js.Number {
 		v = rules.Unquote(body[js.Start:js.End])
@@ -416,10 +406,8 @@ func collectTrace(c *collector, set *rules.Set, t *traceIn, dropLogs bool) error
 	if err := c.host(t.header.Upstream); err != nil {
 		return err
 	}
-	for _, s := range []string{t.header.Label, t.header.Proxy} {
-		if err := c.field(s); err != nil {
-			return err
-		}
+	if err := c.field(t.header.Label, t.header.Proxy); err != nil {
+		return err
 	}
 	for k, rec := range t.recs {
 		if rec.Role != "" {

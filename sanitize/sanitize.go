@@ -18,7 +18,6 @@ import (
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/identity"
-	"github.com/sineferro/tyto/internal/marker/unmark"
 	"github.com/sineferro/tyto/internal/rules"
 	"github.com/sineferro/tyto/internal/scan"
 )
@@ -348,7 +347,7 @@ func (r *runner) deliver(pl *placement, m *made, open int) error {
 	if open == 0 {
 		line, err := os.ReadFile(m.marked)
 		if err == nil {
-			err = unmark.Remove(filepath.Dir(m.marked))
+			err = unmark(filepath.Dir(m.marked))
 		}
 		if err != nil {
 			return refusal(exit.Internal, "the marker could not be removed")

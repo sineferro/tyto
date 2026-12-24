@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"iter"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -519,30 +520,17 @@ func answer(got Read, want importer.Resource, m Moving, decode coder) []Differen
 	}
 	// A moving header is held out of the order and values compared, since a node may give it anew in another place, and
 	// is held only to being given as often.
-	moving := func(name string) int {
-		return slices.IndexFunc(m.Heads, func(h string) bool { return strings.EqualFold(h, name) })
-	}
 	given := make([]int, len(m.Heads))
-	wantHead := make([]string, 0, len(wantLines))
-	for _, h := range wantLines {
-		hn, _, _ := strings.Cut(h, ": ")
-		switch i := moving(hn); {
-		case strings.EqualFold(hn, "Date"):
-		case i >= 0:
-			given[i]++
-		default:
-			wantHead = append(wantHead, h)
-		}
+	still := func(lines []string, count int) []string {
+		return slices.DeleteFunc(slices.Clone(lines), func(line string) bool {
+			i := slices.IndexFunc(m.Heads, func(h string) bool { return named(line, h) })
+			if i >= 0 {
+				given[i] += count
+			}
+			return i >= 0 || named(line, "Date")
+		})
 	}
-	var gotHead []string
-	for _, h := range gotLines {
-		hn, _, _ := strings.Cut(h, ": ")
-		if i := moving(hn); i >= 0 {
-			given[i]--
-		} else {
-			gotHead = append(gotHead, h)
-		}
-	}
+	wantHead, gotHead := still(wantLines, 1), still(gotLines, -1)
 	for i, n := range given {
 		if n != 0 {
 			at(m.Heads[i], Header)
@@ -606,10 +594,7 @@ func uncoded(head []string, body []byte, limit int64) (string, []string, []byte)
 	if coding == "" {
 		return "", head, body
 	}
-	return coding, slices.DeleteFunc(slices.Clone(head), func(h string) bool {
-		name, _, _ := strings.Cut(h, ": ")
-		return strings.EqualFold(name, "Content-Encoding")
-	}), plain
+	return coding, slices.DeleteFunc(slices.Clone(head), func(h string) bool { return named(h, "Content-Encoding") }), plain
 }
 
 // headers are the names of the headers whose values, in order, differ between two heads, each once, sorted.
@@ -623,19 +608,9 @@ func headers(a, b []string) []string {
 		return m
 	}
 	va, vb := values(a), values(b)
-	var names []string
-	for n, x := range va {
-		if !slices.Equal(x, vb[n]) {
-			names = append(names, n)
-		}
-	}
-	for n := range vb {
-		if _, ok := va[n]; !ok {
-			names = append(names, n)
-		}
-	}
+	names := slices.AppendSeq(slices.Collect(maps.Keys(va)), maps.Keys(vb))
 	slices.Sort(names)
-	return names
+	return slices.DeleteFunc(slices.Compact(names), func(n string) bool { return slices.Equal(va[n], vb[n]) })
 }
 
 // Crawled is the reads of the capture directory d: each GET of its crawl, its login and its host reads that was

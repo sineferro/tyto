@@ -409,23 +409,22 @@ func (r *Roost) Checked() (*Checked, error) {
 		}
 	}
 	var ms []*seen
-	err = each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineRoostNodes, maxMachineWidth,
-		maxMachineDepth, readMachine, func(name string, m *Oracle) error {
-			switch {
-			case !table.Has(m.Family):
-				return refused(machines+"/"+name+".yaml", ErrNoFamily)
-			case m.Platform != "" && trees[m.Platform] == nil:
-				return refused(machines+"/"+name+".yaml", ErrNoTree)
-			}
-			s := &seen{name: name, family: m.Family, platform: m.Platform, switches: m.Switches}
-			var tree []string
-			if t := trees[m.Platform]; t != nil {
-				tree, s.bundles = t.caps, t.bundles
-			}
-			s.offers = Offers(m, table, tree)
-			ms = append(ms, s)
-			return nil
-		})
+	err = r.EachMachine(func(name string, m *Oracle) error {
+		switch {
+		case !table.Has(m.Family):
+			return refused(machines+"/"+name+".yaml", ErrNoFamily)
+		case m.Platform != "" && trees[m.Platform] == nil:
+			return refused(machines+"/"+name+".yaml", ErrNoTree)
+		}
+		s := &seen{name: name, family: m.Family, platform: m.Platform, switches: m.Switches}
+		var tree []string
+		if t := trees[m.Platform]; t != nil {
+			tree, s.bundles = t.caps, t.bundles
+		}
+		s.offers = Offers(m, table, tree)
+		ms = append(ms, s)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -626,18 +625,12 @@ func entries(root *os.Root, dir, label string, most int, dirs bool) ([]string, e
 		return nil, refused(label, yamlread.ErrRead)
 	}
 	defer d.Close()
-	es, err := d.ReadDir(most + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, refused(label, yamlread.ErrRead)
-	}
-	if len(es) > most {
-		return nil, refused(label, ErrTooMany)
+	es, err := listing(d, label, most)
+	if err != nil {
+		return nil, err
 	}
 	names := make([]string, 0, len(es))
 	for _, e := range es {
-		if strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
 		name, yaml := strings.CutSuffix(e.Name(), ".yaml")
 		if dirs {
 			name, yaml = e.Name(), false
@@ -649,6 +642,18 @@ func entries(root *os.Root, dir, label string, most int, dirs bool) ([]string, e
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+// listing is the entries of the directory d, called label in errors, but for its dotfiles, at most most of them.
+func listing(d fs.File, label string, most int) ([]fs.DirEntry, error) {
+	es, err := yamlread.Entries(d, most)
+	switch {
+	case errors.Is(err, yamlread.ErrEntries):
+		return nil, refused(label, ErrTooMany)
+	case err != nil:
+		return nil, refused(label, yamlread.ErrRead)
+	}
+	return es, nil
 }
 
 // budget is what a check may still read.

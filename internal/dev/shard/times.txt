@@ -173,13 +173,11 @@ github.com/sineferro/tyto/internal/dev/vocabgen . 0.015
 github.com/sineferro/tyto/internal/draw . 0.007
 github.com/sineferro/tyto/internal/exit . 0.011
 github.com/sineferro/tyto/internal/format/capdir . 3.815
-github.com/sineferro/tyto/internal/format/ipmi . 0.016
 github.com/sineferro/tyto/internal/format/trace . 34.729
 github.com/sineferro/tyto/internal/identity . 0.261
 github.com/sineferro/tyto/internal/jsonwalk . 0.104
 github.com/sineferro/tyto/internal/logx . 0.011
 github.com/sineferro/tyto/internal/marker . 1.052
-github.com/sineferro/tyto/internal/marker/unmark . 0.607
 github.com/sineferro/tyto/internal/redfish . 3.134
 github.com/sineferro/tyto/internal/roostcheck . 5.232
 github.com/sineferro/tyto/internal/rules . 0.895
@@ -660,7 +658,6 @@ github.com/sineferro/tyto/testing/clients TestRedfishtoolOutputCap 0.130
 github.com/sineferro/tyto/testing/clients TestRedfishtoolPins 0.000
 github.com/sineferro/tyto/testing/clients TestRedfishtoolRun 0.040
 github.com/sineferro/tyto/testing/clients TestRedfishtoolUninstalled 0.000
-github.com/sineferro/tyto/testing/clients TestReplay 0.040
 github.com/sineferro/tyto/testing/clients TestSetupCommandCancel 0.000
 github.com/sineferro/tyto/testing/clients TestStatusOf 0.000
 github.com/sineferro/tyto/testing/clients TestToolArgv 0.090

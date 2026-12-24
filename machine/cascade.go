@@ -66,10 +66,10 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		if hasBoot {
 			m.progress(tx, part, BootNone, tx.at)
 		}
-		wait, waits := tx.waiting(part)
-		tx.quiet(part)
-		if waits && ev == "host-reset" { // a reset is no loss of power: the host still waits for its BIOS
-			tx.sched = append(tx.sched, wait)
+		if ev == "host-reset" { // a reset is no loss of power: the host still waits for its BIOS
+			tx.quiet(part, evAsk)
+		} else {
+			tx.quiet(part)
 		}
 		if _, computer := m.hw.Computers[part]; computer {
 			n, _ := strconv.ParseUint(tx.text(Region(part, Resets)), 10, 64)
@@ -80,7 +80,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		if hasPower {
 			tx.put(pk, PowerOn)
 			if _, computer := m.hw.Computers[part]; computer {
-				m.starts(tx, tx.at, part)
+				m.starts(tx, tx.at, part, backend.Start)
 			}
 		}
 	}

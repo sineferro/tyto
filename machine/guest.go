@@ -62,7 +62,7 @@ func (a GuestReset) do(m *Core, tx *txn, from Source) Result {
 		return refused(InTransition)
 	}
 	tx.cause = Command{From: from, Act: Reset{Target: computer, Class: HostReset}}
-	if _, waits := tx.waiting(computer); waits {
+	if tx.waiting(computer) {
 		return Result{}
 	}
 	if m.computers[computer].bios != nil {

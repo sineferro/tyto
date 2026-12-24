@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -35,7 +34,6 @@ import (
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
 )
 
@@ -211,18 +209,11 @@ func setsOf(r *roost.Roost) ([]set, error) {
 		}
 		_, s := p.Exposing()
 		i := slices.IndexFunc(out, func(have set) bool { return have.name == l.Tree+"/"+s.CaptureSet })
-		if i >= 0 && out[i].bundle == "" && atLevels(p, s.Primary()) {
+		if i >= 0 && out[i].bundle == "" && s.Primary().StartsAt(&p.Bundle) {
 			out[i].tree, out[i].bundle = l.Tree, l.Bundle
 		}
 	}
 	return out, nil
-}
-
-// atLevels says whether p is at the levels c shows.
-func atLevels(p *platform.Platform, c platform.Capture) bool {
-	return !slices.ContainsFunc(slices.Collect(maps.Keys(c.Levels)), func(k string) bool {
-		return p.Bundle.Controllers[k] != c.Levels[k]
-	})
 }
 
 // compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.

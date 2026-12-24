@@ -33,18 +33,15 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	if ctx.Ledger == nil || ctx.Hardware == nil {
 		return ErrConfig
 	}
-	u := &controller.Update{Ledger: ctx.Ledger, MaxImage: p.MaxImage, Collection: p.Task.Collection, Type: p.Task.Type,
-		Mismatch: p.Mismatch, Busy: p.Busy, TooLarge: p.TooLarge, Refusals: map[string]controller.UpdateRefusal{},
-		Catalogue: map[[32]byte]controller.Image{}}
-	u.MaxImage = cmp.Or(u.MaxImage, defaultMaxImage)
-	u.Collection = cmp.Or(u.Collection, defaultTaskCollection)
-	u.Type = cmp.Or(u.Type, defaultTaskType)
+	u := &controller.Update{Ledger: ctx.Ledger, MaxImage: cmp.Or(p.MaxImage, defaultMaxImage),
+		Collection: cmp.Or(p.Task.Collection, defaultTaskCollection), Type: cmp.Or(p.Task.Type, defaultTaskType),
+		Mismatch: p.Mismatch, Busy: p.Busy, TooLarge: p.TooLarge, Targets: p.Targets,
+		Refusals: map[string]controller.UpdateRefusal{}, Catalogue: map[[32]byte]controller.Image{}}
 	if p.Fetch != nil {
 		u.Fetch = &controller.Fetch{Protocols: slices.Clone(p.Fetch.Protocols),
 			Limit: cmp.Or(p.Fetch.Limit, defaultFetchLimit)}
 		u.FetchFailed = p.FetchFailed
 	}
-	u.Targets = p.Targets
 	for name, r := range p.Refusals {
 		out := controller.UpdateRefusal{Now: r.Now}
 		if r.Task != nil {
@@ -71,13 +68,10 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 		}
 	}
 	u.Slots = func(sets map[string]string) []machine.WriteSlot {
-		flashed := map[fw.Slot]bool{}
-		for _, sl := range fw.Reported(hw, id) {
-			flashed[sl] = true
-		}
+		flashed := fw.Reported(hw, id)
 		var out []machine.WriteSlot
 		for sl, v := range fw.Versions(hw, sets) {
-			if flashed[sl] {
+			if slices.Contains(flashed, sl) {
 				out = append(out, machine.WriteSlot{Component: sl.Component, Firmware: sl.Firmware, Slot: "pending", Version: v})
 			}
 		}

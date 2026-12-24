@@ -8,6 +8,8 @@ import (
 	"strconv"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sineferro/tyto/internal/yamlread"
 )
 
 const maxEmulationFile = 1 << 20
@@ -107,7 +109,7 @@ func (r Recipe) MarshalYAML() (any, error) {
 	if err := n.Encode(plain(r)); err != nil {
 		return nil, err
 	}
-	if lines := below(&n, "lines"); lines != nil {
+	if lines := yamlread.Below(&n, "lines"); lines != nil {
 		byName := map[string][]*yaml.Node{}
 		for i := 0; i+1 < len(lines.Content); i += 2 {
 			byName[lines.Content[i].Value] = lines.Content[i : i+2 : i+2]

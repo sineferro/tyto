@@ -40,12 +40,8 @@ type Wire struct {
 func (w *Wire) Send(ctx context.Context, frame []byte) error {
 	if w.conn == nil {
 		if w.pause > 0 {
-			t := w.Clock.NewTimer(w.pause)
-			select {
-			case <-t.C():
-			case <-ctx.Done():
-				t.Stop()
-				return ctx.Err()
+			if err := clock.Wait(ctx, w.Clock, w.pause); err != nil {
+				return err
 			}
 		}
 		conn, err := w.Dial(ctx)

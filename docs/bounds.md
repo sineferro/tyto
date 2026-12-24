@@ -483,7 +483,7 @@ A scenario is trusted roost data: these bounds keep a broken service or a mistak
   (`scenario.maxRunRequests`).
 - Elements of one `each`: 256 (`scenario.maxEach`).
 - A saved value: 64 KiB (`scenario.maxSaved`); all saved values: 1 MiB (`scenario.maxSavedAll`).
-- A path after substitution: 2 KiB (`scenario.maxPathBytes`); a login, an argument or a bundle: 256 bytes
+- A path, as written and after substitution: 2 KiB (`roost.maxPathText`); a login, an argument or a bundle: 256 bytes
   (`scenario.maxText`).
 - A body or operand as encoded: 64 KiB (`roost.maxEncoded`). Past it, the check fails as "bound exceeded".
 - The operator status read: 1 MiB (`scenario.maxStatus`).

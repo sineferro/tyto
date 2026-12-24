@@ -242,6 +242,19 @@ func (f *fakeProc) write(w io.Writer, line string) {
 	_, _ = io.WriteString(w, line)
 }
 
+// set changes what the fake answers by.
+func (f *fakeProc) set(change func()) {
+	f.gm.Lock()
+	defer f.gm.Unlock()
+	change()
+}
+
+func (f *fakeProc) done(id int) { f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id)) }
+
+func (f *fakeProc) refuse(id int) {
+	f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
+}
+
 // control does what the test says: put a line on the monitor or text on the console, write to standard error, exit, or
 // answer a ping, which proves everything said before it has been done.
 func (f *fakeProc) control(r *bufio.Reader) {
@@ -283,26 +296,18 @@ func (f *fakeProc) control(r *bufio.Reader) {
 		}
 		switch {
 		case m.Monitor != nil && m.MonitorFor != "":
-			f.gm.Lock()
-			f.monitors[m.MonitorFor] = *m.Monitor
-			f.gm.Unlock()
+			f.set(func() { f.monitors[m.MonitorFor] = *m.Monitor })
 		case m.Monitor != nil:
-			f.gm.Lock()
-			f.monitor = *m.Monitor
-			f.gm.Unlock()
+			f.set(func() { f.monitor = *m.Monitor })
 		case m.HoldMonitor:
-			f.gm.Lock()
-			f.hold = make(chan struct{})
-			f.gm.Unlock()
+			f.set(func() { f.hold = make(chan struct{}) })
 		case m.ReleaseMonitor:
 			f.gm.Lock()
 			close(f.hold)
 			f.hold = nil
 			f.gm.Unlock()
 		case m.Status != "":
-			f.gm.Lock()
-			f.status = m.Status
-			f.gm.Unlock()
+			f.set(func() { f.status = m.Status })
 		case m.Send != nil:
 			f.write(f.qmp, string(m.Send)+"\r\n")
 		case m.Console != "":
@@ -316,23 +321,15 @@ func (f *fakeProc) control(r *bufio.Reader) {
 		case m.GoOn:
 			f.goOn <- struct{}{}
 		case m.Pin != "" && m.Level != nil:
-			f.gm.Lock()
-			f.pins[m.Pin] = *m.Level
-			f.gm.Unlock()
+			f.set(func() { f.pins[m.Pin] = *m.Level })
 		case m.Reset:
 			f.guestReset()
 		case m.Glitch:
-			f.gm.Lock()
-			f.glitch = true
-			f.gm.Unlock()
+			f.set(func() { f.glitch = true })
 		case m.ResetAt != "":
-			f.gm.Lock()
-			f.resetAt = m.ResetAt
-			f.gm.Unlock()
+			f.set(func() { f.resetAt = m.ResetAt })
 		case m.HoldAt != "":
-			f.gm.Lock()
-			f.holdAt = m.HoldAt
-			f.gm.Unlock()
+			f.set(func() { f.holdAt = m.HoldAt })
 		case m.Release:
 			f.release <- struct{}{}
 		case m.Ask != "":
@@ -447,7 +444,7 @@ func (f *fakeProc) serve(conf Conf) {
 				f.drop(`{"guest": false, "reason": "host-qmp-system-reset"}`)
 			}
 			if c.Execute == conf.Refuse {
-				f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", c.ID))
+				f.refuse(c.ID)
 				continue
 			}
 			if onPin {
@@ -458,7 +455,7 @@ func (f *fakeProc) serve(conf Conf) {
 				f.lpcRegister(c.Execute, c.ID, c.Arguments)
 				continue
 			}
-			f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", c.ID))
+			f.done(c.ID)
 			var device struct{ ID string }
 			if c.Execute == "device_del" && !conf.Keep && json.Unmarshal(c.Arguments, &device) == nil {
 				f.write(f.qmp, `{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "DEVICE_DELETED", "data": `+
@@ -479,7 +476,7 @@ func (f *fakeProc) pin(command string, id int, args json.RawMessage, refuse stri
 	said := map[string]any{"saw": command, "args": args}
 	if json.Unmarshal(args, &a) != nil || a.Property == refuse || refuse == "*" {
 		f.say(said)
-		f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
+		f.refuse(id)
 		return
 	}
 	if command == "qom-set" {
@@ -500,7 +497,7 @@ func (f *fakeProc) pin(command string, id int, args json.RawMessage, refuse stri
 		if hold {
 			<-f.release
 		}
-		f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
+		f.done(id)
 		return
 	}
 	f.say(said)
@@ -525,7 +522,7 @@ func (f *fakeProc) lpcRegister(command string, id int, args json.RawMessage) {
 		Value    uint32
 	}
 	if json.Unmarshal(args, &a) != nil || len(a.Property) != 4 {
-		f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
+		f.refuse(id)
 		return
 	}
 	name, channel := a.Property[:3], a.Property[3:]
@@ -544,7 +541,7 @@ func (f *fakeProc) lpcRegister(command string, id int, args json.RawMessage) {
 			cd := f.lpc["str"+channel]&lpcCD != 0
 			f.gm.Unlock()
 			f.say(map[string]any{"lpc": channel, "val": a.Value, "cd": cd})
-			f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
+			f.done(id)
 			return
 		case "str":
 			f.lpc[a.Property] = f.lpc[a.Property]&^lpcCD | a.Value&lpcCD
@@ -552,7 +549,7 @@ func (f *fakeProc) lpcRegister(command string, id int, args json.RawMessage) {
 			f.lpc[a.Property] = a.Value
 		}
 		f.gm.Unlock()
-		f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id))
+		f.done(id)
 		return
 	}
 	if name == "odr" {

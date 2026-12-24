@@ -91,18 +91,20 @@ func styled(value, r string) func(string) string {
 	}
 }
 
-func hexCase(r string) func(string) string {
+// hexCase writes up where the digits found are in upper case, and lo elsewhere.
+func hexCase(lo, up string) func(string) string {
 	return func(found string) string {
 		if found != strings.ToLower(found) && found == strings.ToUpper(found) {
-			return strings.ToUpper(r)
+			return up
 		}
-		return strings.ToLower(r)
+		return lo
 	}
 }
 
 func (p *plan) prints(oldHex, newHex string) {
-	p.sw.add(oldHex, pattern{repl: hexCase(newHex), class: string(identity.Cert)})
-	p.sw.add(colons(oldHex), pattern{repl: hexCase(colons(newHex)), class: string(identity.Cert)})
+	for _, form := range [][2]string{{oldHex, newHex}, {colons(oldHex), colons(newHex)}} {
+		p.sw.add(form[0], pattern{repl: hexCase(form[1], strings.ToUpper(form[1])), class: string(identity.Cert)})
+	}
 }
 
 func sums(b []byte) [][]byte {
@@ -313,6 +315,11 @@ func buildPlan(key []byte, list []identity.Original, o identity.Options, leaf st
 		p.leaf = hmacHex(key, leaf)
 		p.prints(leaf, p.leaf)
 	}
+	written := func(v identity.Original, r string) {
+		for _, f := range slices.Concat([]string{v.Value}, aliases[v]) {
+			p.sw.add(f, pattern{repl: styled(f, r), class: string(v.Class)})
+		}
+	}
 	var order []string
 	var names []int
 	forms := map[string]*hexForm{}
@@ -333,10 +340,7 @@ func buildPlan(key []byte, list []identity.Original, o identity.Options, leaf st
 			if sweeps[v.Class] == sweepText && i < len(list) && isWord(v) {
 				p.words[v] = r
 			} else if !v.Number {
-				p.sw.add(v.Value, pattern{repl: styled(v.Value, r), class: string(v.Class)})
-				for _, f := range aliases[v] {
-					p.sw.add(f, pattern{repl: styled(f, r), class: string(v.Class)})
-				}
+				written(v, r)
 			}
 		case sweepName:
 			// A parent domain drawn for a name's parts is registered with them, by the name.
@@ -348,10 +352,7 @@ func buildPlan(key []byte, list []identity.Original, o identity.Options, leaf st
 				p.words[v] = r
 				continue
 			}
-			p.sw.add(v.Value, pattern{repl: styled(v.Value, r), class: string(v.Class)})
-			for _, f := range aliases[v] {
-				p.sw.add(f, pattern{repl: styled(f, r), class: string(v.Class)})
-			}
+			written(v, r)
 		case sweepHex:
 			k := string(v.Class) + strings.ToLower(v.Value)
 			if forms[k] == nil {
@@ -417,12 +418,7 @@ func buildPlan(key []byte, list []identity.Original, o identity.Options, leaf st
 		if up == "" {
 			up = strings.ToUpper(lo)
 		}
-		p.sw.add(k[len(f.class):], pattern{class: string(f.class), repl: func(found string) string {
-			if found != strings.ToLower(found) && found == strings.ToUpper(found) {
-				return up
-			}
-			return lo
-		}})
+		p.sw.add(k[len(f.class):], pattern{class: string(f.class), repl: hexCase(lo, up)})
 	}
 	for _, i := range names {
 		p.nameParts(values[i], res[i], domains, func(s string) bool { return set.Skip(identity.Name, s) },

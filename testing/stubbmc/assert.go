@@ -39,45 +39,6 @@ func NoneMatched(log []Entry, m Match) error {
 	return nil
 }
 
-// AtMostOne holds when at most one request matches m.
-func AtMostOne(log []Entry, m Match) error {
-	if err := m.valid(); err != nil {
-		return err
-	}
-	var first *Entry
-	for i, e := range log {
-		if !m.matchesRequest(e.Method, e.Target, e.Headers) {
-			continue
-		}
-		if first != nil {
-			return fmt.Errorf("second matching request %s %s (first was %s %s)", e.Method, e.Target, first.Method, first.Target)
-		}
-		first = &log[i]
-	}
-	return nil
-}
-
-// MinGap holds when consecutive requests matching m arrived at least gap apart, by the injected clock.
-func MinGap(log []Entry, m Match, gap time.Duration) error {
-	if err := m.valid(); err != nil {
-		return err
-	}
-	var prev *Entry
-	for i, e := range log {
-		if !m.matchesRequest(e.Method, e.Target, e.Headers) {
-			continue
-		}
-		if prev != nil {
-			if d := e.Arrived.Sub(prev.Arrived); d < gap {
-				return fmt.Errorf("request %s %s arrived %v after %s %s, want at least %v",
-					e.Method, e.Target, d, prev.Method, prev.Target, gap)
-			}
-		}
-		prev = &log[i]
-	}
-	return nil
-}
-
 // MaxConcurrent holds when no more than n connections are open at any point of events, which must be in the order
 // Server.Events gives.
 func MaxConcurrent(events []ConnEvent, n int) error {

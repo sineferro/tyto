@@ -3,6 +3,7 @@
 package clock
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -32,6 +33,18 @@ type Timer interface {
 	C() <-chan time.Time
 	// Stop reports whether it stopped the timer before it fired. A timer that has fired, or been stopped, reports false.
 	Stop() bool
+}
+
+// Wait waits until d has passed on c, or until ctx ends, whose error it then gives.
+func Wait(ctx context.Context, c Clock, d time.Duration) error {
+	t := c.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Real returns the wall clock.
@@ -93,65 +106,58 @@ func (d *Driven) Now() time.Time {
 func (d *Driven) After(dt time.Duration) <-chan time.Time { return d.NewTimer(dt).C() }
 
 // NewTimer arms a timer that fires when an Advance reaches dt from Now. It counts as a waiter until it fires or stops.
-func (d *Driven) NewTimer(dt time.Duration) Timer {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	t := &drivenTimer{d: d, due: d.now.Add(dt), ch: make(chan time.Time, 1)}
-	if dt <= 0 {
-		t.ch <- d.now
-		return t
-	}
-	d.arm(t)
+func (d *Driven) NewTimer(dt time.Duration) Timer { return d.newTimer(in(dt)) }
+
+// NewTimerAt arms a timer that fires when an Advance reaches at, at once where Now reads that or later.
+func (d *Driven) NewTimerAt(at time.Time) Timer { return d.newTimer(on(at)) }
+
+func (d *Driven) newTimer(due func(now time.Time) time.Time) Timer {
+	t := &drivenTimer{d: d, ch: make(chan time.Time, 1)}
+	d.arm(t, due)
 	return t
 }
 
 // AfterFunc runs f inside the Advance that reaches its due time, on the goroutine that called Advance and after the
 // clock's lock is released, so f may use the clock and its effect is complete when Advance returns.
 func (d *Driven) AfterFunc(dt time.Duration, f func()) Timer {
-	d.mu.Lock()
-	t := &drivenTimer{d: d, due: d.now.Add(dt), fn: f}
-	if dt <= 0 {
-		d.mu.Unlock()
+	t := &drivenTimer{d: d, fn: f}
+	if !d.arm(t, in(dt)) {
 		f()
-		return t
 	}
-	defer d.mu.Unlock()
-	d.arm(t)
-	return t
-}
-
-// NewTimerAt arms a timer that fires when an Advance reaches at, at once where Now reads that or later.
-func (d *Driven) NewTimerAt(at time.Time) Timer {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	t := &drivenTimer{d: d, due: at, ch: make(chan time.Time, 1)}
-	if !at.After(d.now) {
-		t.ch <- d.now
-		return t
-	}
-	d.arm(t)
 	return t
 }
 
 // AfterFuncAt runs f inside the Advance that reaches at, as AfterFunc does, and on a goroutine of its own where Now
 // already reads at or later.
 func (d *Driven) AfterFuncAt(at time.Time, f func()) Timer {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	t := &drivenTimer{d: d, due: at, fn: f}
-	if !at.After(d.now) {
+	t := &drivenTimer{d: d, fn: f}
+	if !d.arm(t, on(at)) {
 		go f()
-		return t
 	}
-	d.arm(t)
 	return t
 }
 
-// arm requires d.mu held.
-func (d *Driven) arm(t *drivenTimer) {
+// in and on give when a timer is due, of the time as it is armed.
+func in(dt time.Duration) func(time.Time) time.Time {
+	return func(now time.Time) time.Time { return now.Add(dt) }
+}
+
+func on(at time.Time) func(time.Time) time.Time { return func(time.Time) time.Time { return at } }
+
+// arm holds t until it is due, and says whether it does: one due already has its channel, if any, filled instead.
+func (d *Driven) arm(t *drivenTimer, due func(now time.Time) time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t.due = due(d.now); !t.due.After(d.now) {
+		if t.ch != nil {
+			t.ch <- d.now
+		}
+		return false
+	}
 	d.pending = append(d.pending, t)
 	close(d.armed)
 	d.armed = make(chan struct{})
+	return true
 }
 
 func (t *drivenTimer) C() <-chan time.Time { return t.ch }

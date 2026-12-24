@@ -586,14 +586,8 @@ func (m *Core) release(tx *txn) {
 	m.spare, tx.slots = tx.slots, nil
 }
 
-// delta is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
-// again for what it changed.
-func (m *Core) delta(tx *txn, old *view) []Change {
-	changes, _ := m.diff(tx, old)
-	return changes
-}
-
-// diff is delta, and the slot of each change, or -1 for a key outside them.
+// diff is what tx changes of the view old, in the order it set the keys, once the validity of the signals is taken
+// again for what it changed, and the slot of each change, or -1 for a key outside them.
 func (m *Core) diff(tx *txn, old *view) ([]Change, []int) {
 	m.revalidate(tx)
 	n := 0
@@ -648,13 +642,7 @@ func (m *Core) reschedule(sched []pending) {
 // compare orders transitions by due time, then computer, then a fixed rank of their events: a POST step, then a
 // power request or reset, then the OS acting on a graceful request.
 func (p pending) compare(o pending) int {
-	if c := p.Due.Compare(o.Due); c != 0 {
-		return c
-	}
-	if c := strings.Compare(p.Target, o.Target); c != 0 {
-		return c
-	}
-	return rank(p.Event) - rank(o.Event)
+	return cmp.Or(p.Due.Compare(o.Due), strings.Compare(p.Target, o.Target), rank(p.Event)-rank(o.Event))
 }
 
 func rank(ev string) int {
@@ -698,10 +686,8 @@ func (m *Core) flush() {
 		m.pub.mu.Unlock()
 	}
 	m.turned()
-	if len(m.hooks.by) > 0 {
-		for _, id := range slices.Sorted(maps.Keys(m.hooks.by)) {
-			m.hooks.by[id].Shown()
-		}
+	for _, id := range slices.Sorted(maps.Keys(m.hooks.by)) {
+		m.hooks.by[id].Shown()
 	}
 	m.dispatch()
 }
@@ -825,6 +811,15 @@ func (t *txn) setSlot(i int, c cell) {
 func (t *txn) put(k Key, text string) { t.set(k, cell{v: Value{Text: text, Validity: Valid}}) }
 
 func (t *txn) drop(k Key) { t.set(k, cell{gone: true}) }
+
+// putOrDrop has k hold text, or nothing where that is empty.
+func (t *txn) putOrDrop(k Key, text string) {
+	if text == "" {
+		t.drop(k)
+	} else {
+		t.put(k, text)
+	}
+}
 
 // clear drops k where it is held: a key dropped is one that the transaction set, whether it was held or not.
 func (t *txn) clear(k Key) {

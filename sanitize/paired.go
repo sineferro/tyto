@@ -12,7 +12,6 @@ import (
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/marker/unmark"
 	"github.com/sineferro/tyto/internal/rules"
 )
 
@@ -91,8 +90,9 @@ func (pr *paired) write(j *job, s *settings) (*scanResult, *written, error) {
 			return nil, nil, refusal(exit.Internal, "the metrics output could not be written")
 		}
 	}
-	sc, err := newScanner(scanOptions{originals: j.plan.sw.spans, regenerated: j.plan.regenerated, kept: w.kept,
-		words: w.words, live: j.c.liveSet(), opaque: w.opaque, pages: w.pages, creds: j.plan.set}, j.deny)
+	opts := j.scanOptions(w)
+	opts.creds = j.plan.set
+	sc, err := newScanner(opts, j.deny)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,7 +151,7 @@ func (pr *paired) unmark(r *runner, s *settings) error {
 	mark := marker.Beside(s.metricsOut)
 	line, err := os.ReadFile(mark)
 	if err == nil {
-		err = unmark.Beside(s.metricsOut)
+		err = unmarkBeside(s.metricsOut)
 	}
 	if err != nil {
 		return refusal(exit.Internal, "the metrics output's marker could not be removed")

@@ -22,7 +22,7 @@ func TestTreeLinesOneBuffer(t *testing.T) {
 	}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	lines, err := treeLines(dir, "", nil)
+	lines, err := treeLines(dir, "", func(string) bool { return false })
 	runtime.ReadMemStats(&after)
 	if n := after.TotalAlloc - before.TotalAlloc; err != nil || len(lines) != files || n > files*(16<<10) {
 		t.Errorf("hashing %d files (%v) allocated %d bytes, want far fewer than a buffer a file", len(lines), err, n)

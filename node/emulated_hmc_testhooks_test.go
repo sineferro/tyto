@@ -6,7 +6,6 @@ package node
 
 import (
 	"bufio"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -38,7 +37,6 @@ const (
 	hmcPath = "/redfish/v1/Systems/Board_0" // the relay machine's HMC answers it
 	hmcSaid = `{"Name":"the firmware of the HMC"}`
 	hmcBody = `{"controller":"hmc"}`
-	linkLog = "one connection at a time"
 )
 
 // hmcRig is the relay machine with its relayed controller named hmc, emulated by the fake program, and where bmc is true
@@ -86,16 +84,8 @@ func hmcUp(t *testing.T, cfg rig, p *qemutest.Program, count int) (*emuNode, map
 			t.Fatal("a proof of a command line left its process")
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
 	e := &emuNode{n: n, p: p, clk: clk, polls: polls}
-	t.Cleanup(func() {
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Errorf("Serve = %v", err)
-		}
-	})
+	nodetest.Serving(t, n)
 	return e, processes(t, e, count)
 }
 

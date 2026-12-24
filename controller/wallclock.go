@@ -117,6 +117,9 @@ type date struct {
 
 // dateOf is the date that text, the machine's at key, is, and false for none.
 func (c *wallClock) dateOf(key machine.Key, text string) (date, bool) {
+	if key.Class() != machine.RegionKey || key.Name() != machine.BootProgressSince {
+		return date{}, false
+	}
 	at, ahead, ok := machine.StampOf(text, c.computer())
 	return date{key, at, ahead}, ok
 }
@@ -328,9 +331,6 @@ func (s *Sim) owner(path string) *Sim {
 // shownText is v, the text at key as of snap, as the resource at path shows it: a date by the reference as the clock of the
 // controller that the resource is of had it, in the form of the captured date lit, in UTC to the second where lit is none.
 func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, snap machine.Instant) string {
-	if key.Class() != machine.RegionKey || key.Name() != machine.BootProgressSince {
-		return v
-	}
 	o := s.owner(path)
 	d, ok := o.clock.dateOf(key, v)
 	if !ok {
@@ -350,9 +350,6 @@ func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, snap
 // ownText is v, the text at key as of snap, as what the controller tells of itself has it, which no capture gives a form: a
 // date by its clock, and v as it is where that is the date the machine holds.
 func (s *Sim) ownText(key machine.Key, v string, snap machine.Instant) string {
-	if key.Class() != machine.RegionKey || key.Name() != machine.BootProgressSince {
-		return v
-	}
 	d, ok := s.clock.dateOf(key, v)
 	if !ok {
 		return v

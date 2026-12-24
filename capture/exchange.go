@@ -152,7 +152,7 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 		// The scrub reads a body decoded, so it never rewrites a compressed stream; one it cannot decode is
 		// never written, nor read.
 		var readable bool
-		if coding, readable = contentCoding(resp.Headers); !readable && !stream {
+		if coding, readable = capdir.ContentCoding(wire.Values(resp.Headers, "Content-Encoding")); !readable && !stream {
 			codingErr = errCoding
 			_, werr = io.Copy(io.Discard, body)
 			return werr
@@ -381,17 +381,11 @@ func (s *state) recorded(headers []wire.Header) [][2]string {
 // aboutToProbe records in the journal the probe about to be sent, before it is: each attempt, so the
 // line of one that never went out stays listed.
 func (s *state) aboutToProbe(id capdir.ProbeID) *stop {
-	if s.writeErr != nil {
-		return s.writeErr
+	if s.writeErr == nil {
+		s.j.Probes = append(s.j.Probes, capdir.SentProbe{ID: id})
+		s.save("probe")
 	}
-	s.j.Probes = append(s.j.Probes, capdir.SentProbe{ID: id})
-	s.pending = false
-	if s.w.Journal(s.journal()) != nil {
-		s.writeFailed()
-		return s.writeErr
-	}
-	killHook("probe", s.lastLine)
-	return nil
+	return s.writeErr
 }
 
 // told are the errors the run's decisions tell apart, by the fixed words a line carries for each, which
@@ -485,8 +479,11 @@ func (s *state) commit() (*capdir.Body, bool) {
 }
 
 // writeFailed holds the output's failure as the run's stop: a partial capture once the run has logged
-// in, and an internal error before.
+// in, and an internal error before. A failure held already stands.
 func (s *state) writeFailed() {
+	if s.writeErr != nil {
+		return
+	}
 	kind := exit.Internal
 	if s.loggedIn {
 		kind = exitOf(capdir.StopWriteError)
@@ -660,36 +657,11 @@ func (s *state) redacted(target string) bool {
 	return s.prior != nil && credential.Holds(target)
 }
 
-// contentCoding is a response's one content coding, gzip or deflate, empty for none; false for one the run cannot
-// decode, or for more than one.
-func contentCoding(headers []wire.Header) (string, bool) {
-	var all []string
-	for _, h := range headers {
-		if !strings.EqualFold(h.Name, "Content-Encoding") {
-			continue
-		}
-		for c := range strings.SplitSeq(h.Value, ",") {
-			if c = strings.ToLower(strings.TrimSpace(c)); c != "" && c != "identity" {
-				all = append(all, c)
-			}
-		}
-	}
-	switch {
-	case len(all) == 0:
-		return "", true
-	case len(all) == 1 && (all[0] == "gzip" || all[0] == "x-gzip"):
-		return "gzip", true
-	case len(all) == 1 && all[0] == "deflate":
-		return "deflate", true
-	}
-	return "", false
-}
-
 // Decoded is body as a capture writes it from an answer with head, and the content coding it was decoded from: gzip or
 // deflate, decoded whole to no more than limit bytes. A body that is not so decoded, being of no bytes, of no coding or
 // of one a capture does not read, or not decoding whole within limit, is as it came, its coding none.
 func Decoded(head []wire.Header, body []byte, limit int64) (string, []byte) {
-	coding, ok := contentCoding(head)
+	coding, ok := capdir.ContentCoding(wire.Values(head, "Content-Encoding"))
 	if !ok || coding == "" || len(body) == 0 {
 		return "", body
 	}

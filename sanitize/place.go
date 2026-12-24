@@ -43,10 +43,8 @@ func placeOutputs(s *settings, in *input) (*placement, error) {
 	if !pl.explicit && inside(filepath.Join(pl.root, atrest.Captures, atrest.Staging), in.resolved) {
 		return nil, exit.Usagef("the staging area captures/raw would be inside the input")
 	}
-	if s.emitMap != "" {
-		if err := pl.placeMap(s, in.resolved); err != nil {
-			return nil, err
-		}
+	if err := placeMap(s, in.resolved, pl.outR, pl.dest, pl.staged, pl.repR, pl.repDest); err != nil {
+		return nil, err
 	}
 	if err := pairedPaths(s, in.resolved, pl.outR, pl.dest, pl.staged, pl.repR, pl.repDest); err != nil {
 		return nil, err
@@ -158,14 +156,15 @@ func openRoost(path string) (*roost.Roost, string, error) {
 	return r, dir, nil
 }
 
-// placeMap refuses an identity map that would overlap the input, the output, the report or a paired file.
-func (pl *placement) placeMap(s *settings, inR string) error {
-	em, err := resolve(s.emitMap)
-	if err != nil || !outsideAll(em, inR, pl.outR, pl.dest, pl.staged, pl.repR, pl.repDest) {
-		return exit.Usagef("%s", emitMapPlace)
+// placeMap refuses an identity map, if one is asked for, that would overlap a paired file or one of others: the input, the
+// output and the report.
+func placeMap(s *settings, others ...string) error {
+	if s.emitMap == "" {
+		return nil
 	}
-	if !outsideAll(em, s.trace, s.traceOut, s.metrics, s.metricsOut) {
-		return exit.Usagef("%s", emitMapPlace)
+	em, err := resolve(s.emitMap)
+	if err != nil || !outsideAll(em, append(others, s.trace, s.traceOut, s.metrics, s.metricsOut)...) {
+		return exit.Usagef("--emit-map must be a new path outside the inputs, the outputs and the report")
 	}
 	return nil
 }
@@ -198,8 +197,6 @@ func destination(base, name string) (string, error) {
 	return dest, nil
 }
 
-const emitMapPlace = "--emit-map must be a new path outside the inputs, the outputs and the report"
-
 // outsideAll says whether path p stands outside each of paths given, and holds none of them.
 func outsideAll(p string, paths ...string) bool {
 	for _, x := range paths {
@@ -228,10 +225,8 @@ func placePaired(s *settings) (string, error) {
 	if err := pairedPaths(s, repR); err != nil {
 		return "", err
 	}
-	if s.emitMap != "" {
-		if em, err := resolve(s.emitMap); err != nil || !outsideAll(em, s.trace, s.traceOut, s.metrics, s.metricsOut, repR) {
-			return "", exit.Usagef("%s", emitMapPlace)
-		}
+	if err := placeMap(s, repR); err != nil {
+		return "", err
 	}
 	return repR, nil
 }

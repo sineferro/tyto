@@ -414,7 +414,7 @@ func (a *attest) claims() []controller.Place {
 			out = append(out, controller.Place{Path: m.integrity, Pointer: m.summary.pointer})
 		}
 		if m.cert != "" {
-			out = append(out, controller.Place{Path: m.cert, Pointer: certAt})
+			out = append(out, controller.Place{Path: m.cert, Pointer: certificateString})
 		}
 		for _, p := range certMembers {
 			if m.cert != "" && a.at.CA != nil {
@@ -432,8 +432,6 @@ func (a *attest) claims() []controller.Place {
 }
 
 func (*attest) properties(map[controller.Place]controller.WriteRule) {}
-
-const certAt = "/CertificateString"
 
 // certMembers are the members of a certificate resource that describe the certificate, which the test CA's answer for.
 var certMembers = []string{"/CertificateType", "/Issuer", "/Subject", "/ValidNotBefore", "/ValidNotAfter",
@@ -491,9 +489,9 @@ func (a *attest) shown(path string, snap machine.Instant) []controller.Property 
 		if path == m.cert && m.cert != "" {
 			switch {
 			case r.missing:
-				at[certAt] = ""
+				at[certificateString] = ""
 			case a.at.CA != nil:
-				at[certAt] = string(a.device(m, r.serial).Chain())
+				at[certificateString] = string(a.device(m, r.serial).Chain())
 			}
 			if a.at.CA != nil {
 				maps.Copy(at, described(a.device(m, r.serial)))
@@ -544,12 +542,8 @@ func parseSigned(props []controller.Property) (signedRequest, controller.Acted) 
 	}
 	for _, p := range props {
 		name := strings.TrimPrefix(p.Pointer, "/")
-		null := string(p.Value) == "null"
-		switch name {
-		case "Nonce", "SlotId", "MeasurementIndices":
-			if null {
-				return refused(controller.TypeError, name)
-			}
+		if string(p.Value) == "null" && slices.Contains([]string{"Nonce", "SlotId", "MeasurementIndices"}, name) {
+			return refused(controller.TypeError, name)
 		}
 		switch name {
 		case "Nonce":

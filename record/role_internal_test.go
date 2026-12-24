@@ -297,7 +297,7 @@ func TestCredentialsOfRepeatedLines(t *testing.T) {
 		}
 		return &wire.Incoming{Head: &wire.Response{Status: 201, Headers: hs}}
 	}
-	x := &exch{req: &wire.Request{Method: "POST", Target: sessionsPath}, path: sessionsPath}
+	x := &exch{req: &wire.Request{Method: "POST", Target: sessionPath}, path: sessionPath}
 	for name, c := range map[string]struct {
 		in   *wire.Incoming
 		want string

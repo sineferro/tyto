@@ -67,7 +67,6 @@ var vocabulary = []string{
 	"is not a valid family: a header that is not a name and a value on one line",
 	"is not a valid family: a page or body over 64 KiB",
 	"is not a valid family: a duration not over zero and at most a day",
-	"is not a valid family: a negative connection cap",
 	"is not a valid family: a connection cap or socket guard written as zero",
 	"is not a valid family: a token alphabet that is not distinct printable characters",
 	"is not a valid family: more relayed controllers or member forms than allowed",
@@ -560,6 +559,7 @@ func TestFamilyBounds(t *testing.T) {
 			t.Errorf("257 families: %v, want the directory refused for its files", err)
 		}
 		delete(files, "f256.yaml")
+		files[".DS_Store"] = ""
 		if table, err := profile.Families(dirOf(files)); err != nil || !table.Has("f255") {
 			t.Errorf("256 families: %v", err)
 		}

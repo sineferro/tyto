@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -373,9 +372,7 @@ func TestLoadStepsDown(t *testing.T) {
 			r := bmcLadder(t, "{slow: {when: {connections: 1}, delay: 1s}}")
 			answeredAtOnce(t, r, root, 200)
 			wantLoad(t, r, "bmc", "up", "one connection open")
-			c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-			testkit.Must(t, err)
-			defer c.Close()
+			c, _ := raw(t, r.n)
 			awaitSurface(t, r.n, surf.Slow)
 			c.Close()
 			awaitSurface(t, r.n, surf.Up)
@@ -1118,9 +1115,7 @@ func dialled(t *testing.T, r *replay, n int) []net.Conn {
 func rawGet(t *testing.T, r *replay, path string) <-chan int {
 	t.Helper()
 	got := make(chan int, 1)
-	c, err := tls.Dial("tcp", r.n.RedfishAddr().String(), &tls.Config{InsecureSkipVerify: true})
-	testkit.Must(t, err)
-	t.Cleanup(func() { c.Close() })
+	c, _ := raw(t, r.n)
 	testkit.Must(t, c.SetReadDeadline(time.Now().Add(nodetest.Failsafe)))
 	// The answer may come after the test has ended, which closes c: the reader uses nothing of t's.
 	go func() {

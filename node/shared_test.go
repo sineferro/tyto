@@ -104,7 +104,6 @@ var (
 	sessionCapture = nodetest.SessionCapture
 	socketDir      = nodetest.SocketDir
 	spliceMember   = nodetest.SpliceMember
-	statusBlock    = nodetest.StatusBlock
 
 	wantExpanded = nodetest.WantExpanded
 	wantInlined  = nodetest.WantInlined

@@ -19,7 +19,6 @@ import (
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/mctp"
-	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -149,17 +148,6 @@ func controllerBus(t *testing.T, path string) <-chan []byte {
 		}
 	}()
 	return got
-}
-
-// asked writes the device a request of firmware update and gives its answer from the completion code on.
-func asked(t *testing.T, d i2c.Device, got <-chan []byte, cmd byte, data []byte) []byte {
-	t.Helper()
-	h := pldm.Header{Instance: cmd & 0x1f, Request: true, Type: pldm.TypeUpdate, Command: cmd}
-	out := exchanged(t, d, got, mctp.Message{SrcEID: 8, DestEID: 9, TagOwner: true, Type: mctp.TypePLDM,
-		Body: append(h.Append(nil), data...)})
-	_, answer, err := pldm.Decode(out.Body)
-	testkit.Must(t, err)
-	return answer
 }
 
 // controlled writes the device a control request and gives its answer's data.

@@ -5,10 +5,8 @@ package roost
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"slices"
-	"strings"
 
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/yamlread"
@@ -60,19 +58,13 @@ func (r *Roost) checkGoldens() ([]string, error) {
 		return nil, refused(goldens, yamlread.ErrRead)
 	}
 	defer d.Close()
-	es, err := d.ReadDir(maxGoldens + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, refused(goldens, yamlread.ErrRead)
-	}
-	if len(es) > maxGoldens {
-		return nil, refused(goldens, ErrTooMany)
+	es, err := listing(d, goldens, maxGoldens)
+	if err != nil {
+		return nil, err
 	}
 	var names []string
 	total := 0
 	for _, e := range es {
-		if strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
 		fi, err := e.Info()
 		switch {
 		case err != nil:

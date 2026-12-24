@@ -17,7 +17,6 @@ import (
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/format/trace"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/marker/unmark"
 	"github.com/sineferro/tyto/internal/rules"
 )
 
@@ -85,7 +84,7 @@ func (ts *TraceScan) scan(deny []string, waivers []Waiver, flag func(trace.Line)
 	pages := map[string]bool{}
 	for _, rec := range tr.recs {
 		if l := rec.Line; l != nil && l.RespBody != nil && l.RespBody.File != "" &&
-			errorPageOf(l.Status.Code, fieldPairs(l.RespHeaderList), int(l.RespBody.Stored)) {
+			errorPage(l.Status.Code, fieldPairs(l.RespHeaderList), int(l.RespBody.Stored)) {
 			pages["trace/"+l.RespBody.File] = true
 		}
 	}
@@ -168,7 +167,7 @@ func (ts *TraceScan) Marker() ([]byte, error) {
 }
 
 // Unmark removes the marker of the directory scanned, through the handle held since its first read.
-func (ts *TraceScan) Unmark() error { return unmark.RemoveFrom(ts.handle) }
+func (ts *TraceScan) Unmark() error { return unmarkHeld(ts.handle) }
 
 // Close lets the directory go.
 func (ts *TraceScan) Close() error {

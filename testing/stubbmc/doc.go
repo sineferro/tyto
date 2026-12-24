@@ -13,8 +13,8 @@
 //
 // The test asserts on what the stub saw. Log and Events return snapshots of every request, refused ones included, and
 // every connection event; WaitLog and WaitEvents wait for the stub's own goroutines to record them. Exactly, NoneMatched,
-// AtMostOne, MinGap, MaxConcurrent and ClosedWithin check a snapshot and return nil, or an error that names the
-// offending request or connection.
+// MaxConcurrent and ClosedWithin check a snapshot and return nil, or an error that names the offending request or
+// connection.
 //
 // A Server takes its time from the clock it is given. On clock.Real every delay and window runs in wall time. On a
 // clock.Driven they move only as the test advances it, and each wait arms one timer, so a test drives a back-off or an

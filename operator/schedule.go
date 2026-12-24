@@ -120,9 +120,7 @@ func (bl *builder) schedule() {
 	}
 	add(bl, get("schedule"), 0, func(context.Context, *struct{}) (*reply[Scheduled], error) {
 		l := s.List()
-		if l.Entries == nil {
-			l.Entries = []Entry{}
-		}
+		l.Entries = some(l.Entries)
 		return &reply[Scheduled]{l}, nil
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/add", Metadata: map[string]any{unschedulable: true}},

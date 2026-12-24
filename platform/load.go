@@ -119,7 +119,7 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 	}
 	if p.Steps != nil {
 		if _, ok := p.Steps.Next[sel.Bundle]; !ok {
-			return nil, fmt.Errorf("platform: %s %w: no list for a bundle of the tree", stepsFile, ErrReference)
+			return nil, refusal(stepsFile, ErrReference, "no list for a bundle of the tree")
 		}
 	}
 	name := "bundles/" + sel.Bundle + ".yaml"
@@ -129,14 +129,15 @@ func (l *loader) load(sel Selection) (*Platform, error) {
 	if err := checkBundle(name, &p.Bundle, &p.Topology); err != nil {
 		return nil, err
 	}
-	if l.whole != nil {
-		if err := checkHardware(&p.Hardware, &p.Topology, &p.Bundle); err != nil {
+	if l.whole == nil {
+		if err := l.r.decode("hardware.yaml", "Hardware", &p.Hardware, false); err != nil {
 			return nil, err
 		}
-	} else {
-		if err := l.hardware(); err != nil {
-			return nil, err
-		}
+	}
+	if err := checkHardware(&p.Hardware, &p.Topology, &p.Bundle); err != nil {
+		return nil, err
+	}
+	if l.whole == nil {
 		if err := l.emulations(); err != nil {
 			return nil, err
 		}
@@ -262,29 +263,6 @@ func (l *loader) emulatedFRUs() error {
 	return nil
 }
 
-// hardware reads the hardware model, then checks it.
-func (l *loader) hardware() error {
-	const name = "hardware.yaml"
-	data, ok, err := l.r.file(name)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("platform: %s %w", name, ErrMissing)
-	}
-	doc, err := l.r.parse(name, data)
-	if err != nil {
-		return err
-	}
-	if err := header(name, "Hardware", doc); err != nil {
-		return err
-	}
-	if err := decodeNode(name, "Hardware", doc, data, &l.p.Hardware); err != nil {
-		return err
-	}
-	return checkHardware(&l.p.Hardware, &l.p.Topology, &l.p.Bundle)
-}
-
 // parseSet splits a set id into its controller and level, each a valid name.
 func parseSet(sid string) (controller, level string, ok bool) {
 	controller, level, ok = strings.Cut(sid, "/")
@@ -302,52 +280,48 @@ func (l *loader) set(sid string) (*setFile, error) {
 		return nil, err
 	}
 	if k := s.Key; k != nil && k.Image.Version == "" {
-		return nil, fmt.Errorf("platform: %s %w: a key with no version", file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "a key with no version")
 	}
 	if s.Key != nil && l.joined(controller) {
-		return nil, fmt.Errorf("platform: %s %w: a key on a set seen only through a join, which nothing reads", file,
-			ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "a key on a set seen only through a join, which nothing reads")
 	}
 	if s.Capabilities.SurfaceLife != nil && l.joined(controller) {
-		return nil, fmt.Errorf("platform: %s %w: a surface life on a set seen only through a join, which has no surface",
-			file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "a surface life on a set seen only through a join, which has no surface")
 	}
 	if s.IPMI != nil && l.joined(controller) {
-		return nil, fmt.Errorf("platform: %s %w: /ipmi: a set seen only through a join, which has no address to serve it at",
-			file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "/ipmi: a set seen only through a join, which has no address to serve it at")
 	}
 	if sl := s.Capabilities.SurfaceLife; sl != nil && sl.IPMI != nil && s.IPMI == nil {
-		return nil, fmt.Errorf("platform: %s %w: a life of the ipmi surface on a set that states no ipmi", file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "a life of the ipmi surface on a set that states no ipmi")
 	}
 	if err := checkSet(file, &s.ControllerSet); err != nil {
 		return nil, err
 	}
 	if i := s.IPMI; i != nil && i.Firmware != nil && !firmwareOf(&l.p.Hardware, *i.Firmware) {
-		return nil, fmt.Errorf("platform: %s %w: /ipmi/firmware: no firmware of a component", file, ErrReference)
+		return nil, refusal(file, ErrReference, "/ipmi/firmware: no firmware of a component")
 	}
 	if i := s.IPMI; i != nil && i.SOL != nil && !i.SOL.on(&l.p.Hardware, l.p.Hardware.Wiring[controller].Power) {
-		return nil, fmt.Errorf("platform: %s %w: /ipmi/sol/computer: no computer of the hardware", file, ErrReference)
+		return nil, refusal(file, ErrReference, "/ipmi/sol/computer: no computer of the hardware")
 	}
 	if ld := s.Capabilities.Ladder; ld != nil && !ld.fits(l.joined(controller)) {
-		return nil, fmt.Errorf("platform: %s %w: a load ladder counting connections a relayed controller never holds, "+
-			"or requests past a silent step that reads none", file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "a load ladder counting connections a relayed controller never holds, "+
+			"or requests past a silent step that reads none")
 	}
 	if d := s.Capabilities.Desync; d != nil && l.p.Hardware.Wiring[controller].Power == "" &&
 		slices.ContainsFunc(d.Effects, func(e DesyncEffect) bool { return slices.Contains(hostEvents, e.Until) }) {
-		return nil, fmt.Errorf("platform: %s %w: a desync rule that waits for an event of a computer the controller "+
-			"does not power", file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed,
+			"a desync rule that waits for an event of a computer the controller does not power")
 	}
 	if a := s.Capabilities.Attestation; a != nil && slices.ContainsFunc(a.Parts, func(p AttestedPart) bool {
 		_, ok := l.p.Hardware.Components[p.Part]
 		return !ok
 	}) {
-		return nil, fmt.Errorf("platform: %s %w: an attested part the hardware does not hold", file, ErrReference)
+		return nil, refusal(file, ErrReference, "an attested part the hardware does not hold")
 	}
 	if u := s.Capabilities.FirmwareUpdate; u != nil {
 		for _, im := range l.p.Images.Entries {
 			if _, stated := u.Refusals[im.Refuse]; im.Refuse != "" && !stated {
-				return nil, fmt.Errorf("platform: %s %w: an image refused by a refusal the set does not state", file,
-					ErrReference)
+				return nil, refusal(file, ErrReference, "an image refused by a refusal the set does not state")
 			}
 		}
 	}
@@ -355,7 +329,7 @@ func (l *loader) set(sid string) (*setFile, error) {
 		s.Stated[i].Stated = true
 	}
 	if s.Captures != nil && len(s.Captures) == 0 {
-		return nil, fmt.Errorf("platform: %s %w: a list of captures with none", file, ErrMalformed)
+		return nil, refusal(file, ErrMalformed, "a list of captures with none")
 	}
 	s.own = len(s.Captures) > 0
 	if s.sources() > 1 {

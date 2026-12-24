@@ -390,30 +390,29 @@ func (a *attrIndex) password(registry, name string) bool {
 	return a.typed.names[name] && (!typed || a.attrOver)
 }
 
-// credNote is a credential finding's context: what the value is and its length, never any of it.
-func credNote(number bool, n int, registry bool) string {
-	switch {
-	case registry:
-		return "a string of " + strconv.Itoa(n) + " bytes a registry gives as a password's value"
-	case number:
-		return "a number of " + strconv.Itoa(n) + " digits under a credential-like name no rule classes"
+// described is what a credential finding's context says of its value: what it is and its length, never any of it.
+func described(number bool, n int) string {
+	if number {
+		return "a number of " + strconv.Itoa(n) + " digits"
 	}
-	return "a string of " + strconv.Itoa(n) + " bytes under a credential-like name no rule classes"
+	return "a string of " + strconv.Itoa(n) + " bytes"
+}
+
+// credNote is a credential finding's context.
+func credNote(number bool, n int, registry bool) string {
+	if registry {
+		return described(number, n) + " a registry gives as a password's value"
+	}
+	return described(number, n) + " under a credential-like name no rule classes"
 }
 
 // typedNote is credNote for the value of an attribute a registry types Password, whose own name says nothing.
 func typedNote(number bool, n int) string {
-	what := "a string of " + strconv.Itoa(n) + " bytes"
-	if number {
-		what = "a number of " + strconv.Itoa(n) + " digits"
-	}
-	return what + " under an attribute a registry types Password"
+	return described(number, n) + " under an attribute a registry types Password"
 }
 
 // pairNote is credNote for the Value paired with a credential's name.
-func pairNote(n int) string {
-	return "a string of " + strconv.Itoa(n) + " bytes paired with a credential-like name"
-}
+func pairNote(n int) string { return described(false, n) + " paired with a credential-like name" }
 
 // addCred records a credential finding of a value of n bytes, at an offset in the string at w, held under the member
 // name, which a waiver must give to waive it, with the length.

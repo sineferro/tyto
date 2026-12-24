@@ -97,12 +97,7 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 		return Answer{}, false
 	}
 	if d := s.reads.Queries.AllAfter.V; d > 0 {
-		t := s.clk.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-t.C():
-		case <-ctx.Done():
-		}
+		_ = clock.Wait(ctx, s.clk, d)
 		if s.Down() {
 			return s.booting(r), true
 		}
@@ -331,7 +326,7 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 func (s *Sim) derived(path string, plain Answer, body []byte) Answer {
 	plain.Header = slices.DeleteFunc(plain.Header, func(h wire.Header) bool { return strings.EqualFold(h.Name, "ETag") })
 	if s.inBody(path) {
-		body = withoutTag(body)
+		body = withoutMember(body, tagName)
 	}
 	plain.Body = body
 	return plain
@@ -384,7 +379,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 	case next >= 0:
 		body = linked(body, own(res.Body, r.Path), next)
 	case applied:
-		body = unlinked(body)
+		body = withoutMember(body, linkName)
 	}
 	if r.RawQuery != "" && applied && len(body) > s.reads.Bounds.Bytes {
 		s.reads.Bounded()
@@ -406,7 +401,7 @@ func (s *Sim) expanded(r *Request, plain Answer, body []byte, e redfish.Expand, 
 		return s.queryRefusal(ex.Refusal, r, plain)
 	}
 	if s.inBody(r.Path) {
-		body = withoutTag(body)
+		body = withoutMember(body, tagName)
 	}
 	parts, inlined, err := s.inline(body, e, typ, ex.Checked, snap)
 	switch {
@@ -659,29 +654,21 @@ func (s *Sim) pages(path, own string, link []byte, items [][]byte, before int) [
 		if !ok || res.Status/100 != 2 {
 			break
 		}
-		members, err := redfish.Members(res.Body)
-		i := redfish.Index(members, "Members")
-		if err != nil || i < 0 {
+		more := memberItems(res.Body)
+		if len(more) == 0 || len(items)+len(more) > s.reads.Bounds.Bodies {
 			break
 		}
-		array := res.Body[members[i].Value.Start:members[i].Value.End]
-		spans, err := redfish.Elements(array)
-		if err != nil || len(spans) == 0 || len(items)+len(spans) > s.reads.Bounds.Bodies {
-			break
+		for _, it := range more {
+			size += len(it)
 		}
-		for _, sp := range spans {
-			size += sp.End - sp.Start
-			items = append(items, array[sp.Start:sp.End])
-		}
-		before += len(spans)
+		items = append(items, more...)
+		before += len(more)
 		if size > s.reads.Bounds.Bytes {
 			break
 		}
-		l := redfish.Index(members, linkName)
-		if l < 0 {
+		if link, ok = topLevel(res.Body, linkName); !ok {
 			break
 		}
-		link = res.Body[members[l].Value.Start:members[l].Value.End]
 	}
 	return items
 }
@@ -693,13 +680,12 @@ func (s *Sim) chain(path string) ([][]byte, bool) {
 	if !ok || res.Status/100 != 2 || s.reads == nil {
 		return nil, false
 	}
-	members, err := redfish.Members(res.Body)
-	l := redfish.Index(members, linkName)
-	if err != nil || l < 0 {
+	link, ok := topLevel(res.Body, linkName)
+	if !ok {
 		return nil, false
 	}
 	first := memberItems(res.Body)
-	all := s.pages(path, own(res.Body, path), res.Body[members[l].Value.Start:members[l].Value.End], first, len(first))
+	all := s.pages(path, own(res.Body, path), link, first, len(first))
 	return all, len(all) > len(first)
 }
 
@@ -738,10 +724,10 @@ func linked(body []byte, path string, next int) []byte {
 	return slices.Concat(body[:end], []byte(`,"`+linkName+`":`), link, body[end:])
 }
 
-// unlinked is body without the nextLink it holds, and the comma that set it off.
-func unlinked(body []byte) []byte {
+// withoutMember is body without its top-level member name, where it has one, and the comma that set it off.
+func withoutMember(body []byte, name string) []byte {
 	members, err := redfish.Members(body)
-	i := redfish.Index(members, linkName)
+	i := redfish.Index(members, name)
 	if err != nil || i < 0 {
 		return body
 	}

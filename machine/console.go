@@ -156,16 +156,8 @@ func (m *Core) TakeConsoles(from *Core) {
 
 // running says whether computer's host runs: it has power, and no reset holds it.
 func (m *Core) running(computer string) bool {
-	if _, known := m.hw.Computers[computer]; !known {
-		return false
-	}
-	switch m.head.text(Region(computer, PowerRegion)) {
-	case PowerOn:
-		return !(&txn{sched: m.sched.due}).busy(computer)
-	case PoweringOff:
-		return true
-	}
-	return false
+	power := m.head.text(Region(computer, PowerRegion))
+	return power == PoweringOff || power == PowerOn && requestIn(m.sched.due, computer) < 0
 }
 
 // console does to the consoles what tx holds for them.

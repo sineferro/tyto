@@ -4,6 +4,7 @@ package vm
 
 import (
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -217,20 +218,8 @@ func (v *VM) say(p *proc, b []byte) {
 			v.held -= drop
 		}
 	}
-	v.queue = slicesDeleteEmpty(v.queue)
+	v.queue = slices.DeleteFunc(v.queue, func(t told) bool { return t.act == nil && len(t.text) == 0 })
 	v.cond.Broadcast()
-}
-
-// slicesDeleteEmpty is q without the text that was dropped whole.
-func slicesDeleteEmpty(q []told) []told {
-	out := q[:0]
-	for _, t := range q {
-		if t.act != nil || len(t.text) > 0 {
-			out = append(out, t)
-		}
-	}
-	clear(q[len(out):])
-	return out
 }
 
 // lastWordsOf waits, within a bound, for the console of p to be read to its end. It is for a process that has gone or been

@@ -349,20 +349,8 @@ func wantsIPMI(r *admission.Resolved, cfg Config) bool {
 	return servesIPMI(r) || cfg.Emulate != nil && cfg.IPMIAddr != ""
 }
 
-// compose builds the controllers of the node's life number, of the start res, its capture as t serves it, and its model
-// mo. A seed it is given is its own for each node and life, so no two hand out one session's token.
-func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, number int) (*life, https.Limits,
-	operator.Validity, error) {
-	cfg := n.cfg
-	cfg.Seed = n.lifeSeed(number)
-	return compose(res, cfg, t, mo, n.clk, &n.refusedExpands, t.Pins(n.pins), n)
-}
-
-// lifeSeed is the seed of the node's life number, or none where the node has none.
+// lifeSeed is the seed of the node's life number: its own for each node and life, so no two hand out one session's token.
 func (n *Node) lifeSeed(number int) []byte {
-	if len(n.cfg.Seed) == 0 {
-		return nil
-	}
 	h := hmac.New(sha256.New, n.cfg.Seed)
 	h.Write(identity.Message("node", strconv.Itoa(n.index), strconv.Itoa(number)))
 	return h.Sum(nil)
@@ -370,11 +358,10 @@ func (n *Node) lifeSeed(number int) []byte {
 
 // treeOf is the capture of r as cfg's node serves it: with the node's own identity where it has one.
 func treeOf(r *admission.Resolved, cfg Config) *recorded.Tree {
-	var s recorded.Store = r.Store()
 	if cfg.view != nil {
-		s = cfg.view
+		return recorded.New(cfg.view)
 	}
-	return recorded.New(s)
+	return recorded.New(r.Store())
 }
 
 // faultSeed is the seed a node's fault draws take from the node's seed, its own for each node.
@@ -403,12 +390,15 @@ func (n *Node) Close() {
 	n.bmc.close()
 }
 
-// compose builds the node's controllers from t, one per answering controller of the capture, each on its profile: the
-// BMC's, which answers on the listener and keeps its clients' sessions, and each relayed controller's behind its own
-// relay where the capture holds its answers. All answer through pins. On n's model they write through its binding from
-// its machine, the BMC judges writes, and each relay opens as its join's readiness says, watched by n.
-func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, clk clock.Clock, refused *atomic.Int64,
-	pins controller.Pins, n *Node) (*life, https.Limits, operator.Validity, error) {
+// compose builds the controllers of the node's life number, of the start res, from t, its capture as the node serves it: one
+// per answering controller of the capture, each on its profile, the BMC's, which answers on the listener and keeps its
+// clients' sessions, and each relayed controller's behind its own relay where the capture holds its answers. All answer
+// through the node's pins. On the model mo they write through its binding from its machine, the BMC judges writes, and each
+// relay opens as its join's readiness says, watched by n.
+func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, number int) (*life, https.Limits,
+	operator.Validity, error) {
+	cfg, clk := n.cfg, clock.Clock(n.clk)
+	cfg.Seed = n.lifeSeed(number)
 	rep := res.Report()
 	v := operator.Validity{Mode: operator.Mode{Run: operator.RunReplay}, Unknown: rep.Unknown}
 	for _, w := range rep.Warnings {
@@ -466,7 +456,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			q.AllAfter = profile.Value[time.Duration]{}
 		}
 		return controller.WithQueries(controller.Reads{Queries: q, From: t.Reader(c, forms),
-			Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { refused.Add(1) },
+			Bounds: rf.Bounds{Bodies: expandBodies, Bytes: expandBytes}, Bounded: func() { n.refusedExpands.Add(1) },
 			Expanding: slots})
 	}
 	scope := profile.Scope{Modelled: mo != nil, IPMI: mo.ipmi() != nil}
@@ -520,7 +510,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	if err != nil {
 		return nil, https.Limits{}, v, err
 	}
-	pinned := controller.WithPins(pins, res.Pinned())
+	pinned := controller.WithPins(t.Pins(n.pins), res.Pinned())
 	opts := []controller.Option{reads(answerer.BMC, p.Queries), controller.WithBinding(binding),
 		controller.WithTagSeed(seedOf(cfg.Seed, "etag", string(answerer.BMC))),
 		controller.WithSessions(controller.Sessions{Seed: cfg.Seed, Accounts: cfg.Accounts, Profile: p.Sessions,
@@ -530,7 +520,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			BadPasswords: p.IPMI.BadPasswords.V, Suites: suiteIDs(p.IPMI),
 			SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.IPMI.Versions()}),
 		pinned}
-	l := newLife(max(cfg.Index, 1))
+	l := newLife(n.index)
 	clk = clock.Guarded(clk, n.guard(l, "surface")) // the controllers guard their own
 	if mo != nil {
 		w, rows, err := mo.writes(own, t.Held(answerer.BMC), p)
@@ -584,7 +574,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		if r.rc, err = build(); err != nil {
 			return nil, https.Limits{}, v, err
 		}
-		if n != nil && n.emulatedOf(id) != nil {
+		if n.emulatedOf(id) != nil {
 			r.load = nil // the firmware bears its own load
 		}
 		if mo != nil {
@@ -595,10 +585,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 	}
 	opts = append(opts, controller.WithRelays(func(path string) controller.Relayer {
 		if r, ok := relayed[t.Owner(path)]; ok {
-			if n != nil {
-				if e := n.emulatedOf(r.id); e != nil {
-					return emulatedRelay{r, e}
-				}
+			if e := n.emulatedOf(r.id); e != nil {
+				return emulatedRelay{r, e}
 			}
 			return r
 		}
@@ -702,7 +690,7 @@ func (n *Node) backend() operator.Backend {
 	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: readable(n.requests),
 		RedfishLog:  readable(n.redfishLog),
 		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
-		Clock: acted{n.clk, &n.opmu, n.sched, n}, SessionTimeout: n.setTimeout,
+		Clock: acted{n.clk, n}, SessionTimeout: n.setTimeout,
 		Faults: faultTable{n.faults, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched,
 		ReadGuard: readGuard}
 	if n.ipmi != nil {
@@ -711,14 +699,12 @@ func (n *Node) backend() operator.Backend {
 	if n.model != nil {
 		b.Attestation = attests{n}
 		b.Power, b.Machine, b.Changes, b.Clocks = n.computerPower, n.machineState, n.machineChanges, n.controllerClocks
-	}
-	if n.model != nil {
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
 		b.ApplyFails = n.applyFails
 		b.Console = n.console
 		b.Desync = desyncs{n}
 		b.Surfaces = surfaces{n}
-		b.Updates = updates{n}
+		b.Updates = n.updates()
 		b.RestoreBytes = machine.MaxSnapshot + maxDurable
 		if n.cfg.Level != nil && n.cfg.view == nil {
 			b.Level = n.level
@@ -740,9 +726,7 @@ func (n *Node) backend() operator.Backend {
 // answers once every entry it brought due has answered. With nothing due in the advance it is one step.
 type acted struct {
 	*clock.Scaled
-	opmu  *sync.Mutex
-	sched *schedule
-	n     *Node
+	n *Node
 }
 
 // Advance answers once the node has taken into account the firmware the advance made active, as an act does.
@@ -771,7 +755,7 @@ func (c acted) advance(d time.Duration) error {
 		step := d
 		now := c.Now()
 		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
-		if due, ok := c.sched.after(now); ok && !now.Add(d).After(clock.Last) {
+		if due, ok := c.n.sched.after(now); ok && !now.Add(d).After(clock.Last) {
 			step = min(d, due.Sub(now))
 		}
 		err := c.step(step)
@@ -779,7 +763,7 @@ func (c acted) advance(d time.Duration) error {
 		c.n.suitNow()
 		// Fired on a refused step too: the base clock may have reached an entry while the step waited.
 		c.n.firing.Add(1)
-		c.sched.drain()
+		c.n.sched.drain()
 		c.n.firing.Add(-1)
 		if err != nil {
 			return err
@@ -791,10 +775,10 @@ func (c acted) advance(d time.Duration) error {
 }
 
 func (c acted) step(d time.Duration) error {
-	c.sched.advancing.Add(1)
-	defer c.sched.advancing.Add(-1)
-	c.opmu.Lock()
-	defer c.opmu.Unlock()
+	c.n.sched.advancing.Add(1)
+	defer c.n.sched.advancing.Add(-1)
+	c.n.opmu.Lock()
+	defer c.n.opmu.Unlock()
 	return c.Scaled.Advance(d)
 }
 
@@ -962,12 +946,7 @@ func (n *Node) guard(l *life, unit string) func(func()) {
 }
 
 // crashNow is the crash, in a unit of the node's own, of the life it is in.
-func (n *Node) crashNow(unit string) {
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
-	n.crash(l, unit)
-}
+func (n *Node) crashNow(unit string) { n.crash(n.lifeNow(), unit) }
 
 // crash lists a panic in unit during l, writes its crash marker to the log, and ends l.
 func (n *Node) crash(l *life, unit string) {
@@ -1024,12 +1003,9 @@ func (n *Node) relive() (err error) {
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
 	n.mu.Lock()
-	was := n.life
+	was, carried, over, dropped, ipmiDropped := n.life, slices.Clone(n.carried), n.unlisted, n.dropped, n.ipmiDropped
+	n.mu.Unlock()
 	number := was.number + 1
-	n.mu.Unlock()
-	n.mu.Lock()
-	carried, over, dropped, ipmiDropped := slices.Clone(n.carried), n.unlisted, n.dropped, n.ipmiDropped
-	n.mu.Unlock()
 	kept := map[string]controller.Durable{}
 	olds := was.controllers()
 	for _, id := range slices.Sorted(maps.Keys(olds)) {
@@ -1129,11 +1105,14 @@ func (n *Node) logDropped() (redfish, ipmi int) {
 	return dropped, ipmiDropped
 }
 
-func (n *Node) current() *controller.Sim {
+// lifeNow is the life the node serves now.
+func (n *Node) lifeNow() *life {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.life.ctl
+	return n.life
 }
+
+func (n *Node) current() *controller.Sim { return n.lifeNow().ctl }
 
 // setTimeout overrides the session timeout of this life and of every one after it.
 func (n *Node) setTimeout(d time.Duration) error {
@@ -1534,14 +1513,10 @@ func (n *Node) capturedOf(res *admission.Resolved) (operator.Captured, error) {
 	if c.Name == "" {
 		return c, nil
 	}
-	n.mu.Lock()
-	i := slices.IndexFunc(n.captures, func(h operator.Captured) bool { return h.Name == c.Name })
-	if i >= 0 {
-		c = n.captures[i]
-	}
-	n.mu.Unlock()
-	if i >= 0 {
-		return c, nil
+	for _, held := range n.Served() {
+		if held.Name == c.Name {
+			return held, nil
+		}
 	}
 	var err error
 	c.Digest, err = res.SanitizedDigest()

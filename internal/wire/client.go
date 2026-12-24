@@ -93,38 +93,52 @@ type incoming struct {
 // it was read, with no body; it returns nil only when the first line is no status line. No length the peer sends sizes
 // memory.
 func readResponse(br *bufio.Reader, method string) (*incoming, error) {
-	in, err := readFinal(br, method)
+	in, _, err := readFinal(br, nil, method)
 	return in, inResponse(err)
 }
 
 func inResponse(err error) error { return within("response", err) }
 
-func readFinal(br *bufio.Reader, method string) (*incoming, error) {
-	for interim := 0; ; interim++ {
+// readFinal is readResponse and, with raw, what RelayResponse reads: the interim heads as well, each head copied to raw
+// once it is read whole and framed.
+func readFinal(br *bufio.Reader, raw io.Writer, method string) (*incoming, []*Response, error) {
+	var interim []*Response
+	for n := 0; ; n++ {
 		var none *incoming
-		if interim > 0 {
+		if n > 0 {
 			none = &incoming{}
 		}
-		line, err := readLine(br, interim == 0)
+		line, err := readLine(br, n == 0)
 		if err != nil {
-			return none, err
+			return none, nil, err
 		}
 		resp, proto, err := parseStatusLine(line)
 		if err != nil {
-			return none, err
+			return none, nil, err
 		}
+		in := &incoming{resp: resp}
 		if resp.Headers, err = readFields(br, maxHead-len(line), nil); err != nil {
-			return &incoming{resp: resp}, err
+			return in, nil, err
 		}
 		if resp.Status >= 200 {
-			in, err := frame(br, resp, proto, method, nil)
+			framed, err := frame(br, resp, proto, method, raw)
 			if err != nil {
-				return &incoming{resp: resp}, err
+				return in, nil, err
 			}
-			return in, nil
+			in = framed
+		} else if n == maxInterim {
+			return &incoming{}, nil, malformed("more than %d interim responses", maxInterim)
 		}
-		if interim == maxInterim {
-			return &incoming{}, malformed("more than %d interim responses", maxInterim)
+		if raw != nil {
+			if _, err := raw.Write(rawLines(resp.Headers, line)); err != nil {
+				return in, nil, err
+			}
+		}
+		if resp.Status >= 200 {
+			return in, interim, nil
+		}
+		if raw != nil {
+			interim = append(interim, resp)
 		}
 	}
 }

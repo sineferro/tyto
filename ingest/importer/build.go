@@ -68,9 +68,7 @@ func (a answer) headers() []answerer.Header {
 }
 
 // merged says whether a header arrived more than once.
-func (a answer) merged(headers []answerer.Header) bool { return repeated(headers) }
-
-func repeated(headers []answerer.Header) bool {
+func merged(headers []answerer.Header) bool {
 	seen := make(map[string]bool, len(headers))
 	for _, h := range headers {
 		name := strings.ToLower(h.Name)
@@ -259,9 +257,6 @@ func (b *builder) index() (last map[string]answer, queries map[queryKey]answer, 
 	return last, queries, nil
 }
 
-// maxPath is the longest path an answer may be kept under.
-const maxPath = 1024
-
 // sessions are the collections whose direct children are the sessions the crawler made: the standard one, and the one
 // the root's Links.Sessions names as redfish.NamedSessions judges it.
 func (b *builder) sessions(last map[string]answer) ([]string, error) {
@@ -402,7 +397,7 @@ func (b *builder) resource(a answer) (Resource, error) {
 			return Resource{}, placed(ErrHeader, a.place())
 		}
 	}
-	r.Merged = a.merged(r.Headers)
+	r.Merged = merged(r.Headers)
 	switch {
 	case a.rec != nil:
 		r.Body = a.rec.Body

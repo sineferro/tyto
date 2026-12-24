@@ -96,6 +96,14 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 		fmt.Fprintln(stderr, "       gatecheck -names GATES-FILE...")
 		fmt.Fprintln(stderr, "       go test -json ./... | gatecheck -failed")
 	}
+	misuse := func() (int, string) {
+		fs.Usage()
+		return 2, usageSummary
+	}
+	refuse := func(why any) (int, string) {
+		fmt.Fprintln(stderr, "gatecheck:", why)
+		return 2, usageSummary
+	}
 	if err := fs.Parse(args); err != nil {
 		return 2, usageSummary
 	}
@@ -103,25 +111,21 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 	case *failedMode:
 		if *packages || *names || *surveyMode || *external || *suite != "" || *results != "" || *roost != "" ||
 			fs.NArg() != 0 {
-			fs.Usage()
-			return 2, usageSummary
+			return misuse()
 		}
 		return listFailed(stdin, stdout, stderr)
 	case *packages || *names:
 		if *packages && *names || *suite != "" || *results != "" || *external || fs.NArg() == 0 {
-			fs.Usage()
-			return 2, usageSummary
+			return misuse()
 		}
 		return list(*names, fs.Args(), stdout, stderr)
 	case *surveyMode:
 		if *external || *suite != "" || *packages || *names || *roost == "" || *results == "" || fs.NArg() == 0 {
-			fs.Usage()
-			return 2, usageSummary
+			return misuse()
 		}
 		f, err := os.Open(*results)
 		if err != nil {
-			fmt.Fprintf(stderr, "gatecheck: %v\n", err)
-			return 2, usageSummary
+			return refuse(err)
 		}
 		defer f.Close()
 		run, _, err := ReadScenarioRun(f)
@@ -134,42 +138,31 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 			fmt.Fprintf(stderr, "gatecheck: %v\n", err)
 		}
 		return code, summary
-	case *roost != "":
-		fs.Usage()
-		return 2, usageSummary
-	case fs.NArg() != 1 || *external && *results == "":
-		fs.Usage()
-		return 2, usageSummary
+	case *roost != "" || fs.NArg() != 1 || *external && *results == "":
+		return misuse()
 	}
 	g, err := loadGates(fs.Arg(0))
 	if err != nil {
-		fmt.Fprintf(stderr, "gatecheck: %v\n", err)
-		return 2, usageSummary
+		return refuse(err)
 	}
 	suites := g.suites
 	if *suite != "" {
 		listed, ok := suites[*suite]
 		if !ok {
-			fmt.Fprintf(stderr, "gatecheck: unknown suite %q\n", *suite)
-			return 2, usageSummary
+			return refuse(fmt.Sprintf("unknown suite %q", *suite))
 		}
 		suites = map[string]Suite{*suite: listed}
 	}
 	order := slices.Sorted(maps.Keys(suites))
-	carried := false
-	for _, s := range suites {
-		carried = carried || len(s.Cases) > 0
-	}
-	if carried && *results == "" {
-		fmt.Fprintln(stderr, "gatecheck: the gates file has case lines and no -scenarios results")
-		return 2, usageSummary
+	carried := func(name string) bool { return len(suites[name].Cases) > 0 }
+	if *results == "" && slices.ContainsFunc(order, carried) {
+		return refuse("the gates file has case lines and no -scenarios results")
 	}
 	var scenarios ScenarioRun
 	if *results != "" {
 		f, err := os.Open(*results)
 		if err != nil {
-			fmt.Fprintf(stderr, "gatecheck: %v\n", err)
-			return 2, usageSummary
+			return refuse(err)
 		}
 		defer f.Close()
 		var at Roost

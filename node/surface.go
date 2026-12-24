@@ -29,11 +29,7 @@ func surfaceOf(mo *model, clk clock.Clock, freeze func() any, ld *surf.Ladder) *
 	if mo == nil {
 		return nil
 	}
-	set := mo.pl.Sets[string(answerer.BMC)]
-	if set == nil {
-		return nil
-	}
-	if sl := set.Capabilities.SurfaceLife; sl != nil && sl.Redfish != nil {
+	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.Redfish != nil {
 		return surf.New(clk, *sl.Redfish, freeze, ld)
 	}
 	if ld == nil {
@@ -60,10 +56,7 @@ func (l *life) ladder(of *platform.Ladder, seed []byte, id answerer.ID) *surf.La
 		l.pmu.Lock()
 		l.pending[id] = true
 		l.pmu.Unlock()
-		select {
-		case l.recovering <- struct{}{}:
-		default: // the recoveries will find id among the pending
-		}
+		nudge(l.recovering)
 	}}
 }
 
@@ -96,10 +89,7 @@ func (n *Node) recover(l *life, id answerer.ID) {
 	crashPoint(n.index, "recovering")
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
-	n.mu.Lock()
-	current := n.life == l
-	n.mu.Unlock()
-	if !current {
+	if n.lifeNow() != l {
 		return
 	}
 	sf := l.surface
@@ -146,11 +136,7 @@ func (l *life) surfaces() (out []*surf.Surface) {
 }
 
 // surfaceNow is the life of the Redfish service the node serves now, nil where its level states none.
-func (n *Node) surfaceNow() *surf.Surface {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.life.surface
-}
+func (n *Node) surfaceNow() *surf.Surface { return n.lifeNow().surface }
 
 // sockets are the gates of the node's surfaces, none while it does not serve.
 func (n *Node) sockets() []*gate {
@@ -190,10 +176,7 @@ func (n *Node) rebooted(l *life, by string) {
 		n.suit(s)
 	}
 	if l.ipmi != nil {
-		select {
-		case l.ipmi.rebooted <- struct{}{}:
-		default: // the listener has yet to take the last
-		}
+		nudge(l.ipmi.rebooted)
 	}
 }
 
@@ -202,9 +185,7 @@ func (n *Node) rebooted(l *life, by string) {
 // report whether or not it desyncs, so that its stale rows have a place; while the surface is not stale its rows are the
 // controller's beliefs alone.
 func (n *Node) surfaceRows(mo *model, truth machine.Instant, out map[string]belief.Report) {
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
+	l := n.lifeNow()
 	if l.surface == nil {
 		return
 	}
@@ -273,18 +254,7 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 // List is the surfaces of each controller that has any, in the order of their ids: the BMC's Redfish service and its IPMI
 // over LAN, and the Redfish service of each relayed controller with a load ladder, as the BMC relays it.
 func (s surfaces) List() []operator.Surface {
-	s.n.mu.Lock()
-	l := s.n.life
-	s.n.mu.Unlock()
-	sfs := map[answerer.ID]*surf.Surface{}
-	if l.surface != nil {
-		sfs[answerer.BMC] = l.surface
-	}
-	for id, r := range l.relays {
-		if r.load != nil {
-			sfs[id] = r.load
-		}
-	}
+	l := s.n.lifeNow()
 	var rows []operator.Surface
 	add := func(id answerer.ID, word string, s *surf.Surface) {
 		st := s.Status()
@@ -298,15 +268,17 @@ func (s surfaces) List() []operator.Surface {
 		}
 		rows = append(rows, row)
 	}
-	lan := l.ipmi != nil && l.ipmi.stated
-	if lan && l.surface == nil {
-		sfs[answerer.BMC] = nil
-	}
-	for _, id := range slices.Sorted(maps.Keys(sfs)) {
-		if s := sfs[id]; s != nil {
-			add(id, redfishSurface, s)
+	ids := slices.AppendSeq([]answerer.ID{answerer.BMC}, maps.Keys(l.relays))
+	slices.Sort(ids)
+	for _, id := range ids {
+		sf := l.surface
+		if r, ok := l.relays[id]; ok {
+			sf = r.load
 		}
-		if lan && id == answerer.BMC {
+		if sf != nil {
+			add(id, redfishSurface, sf)
+		}
+		if id == answerer.BMC && l.ipmi != nil && l.ipmi.stated {
 			add(id, ipmiSurface, l.ipmi.surface)
 		}
 	}

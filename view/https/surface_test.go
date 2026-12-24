@@ -151,7 +151,7 @@ func livingOn(t *testing.T, conns int, made func(*clock.Driven) *life.Surface) *
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, c, clk, limits{conns: conns, guard: time.Minute},
+		done <- serve(ctx, ln, cert, c, clk, Limits{Conns: conns, Guard: time.Minute},
 			func() { t.Error("an answer panicked") }, WithFaults(fs), WithSurface(s))
 	}()
 	var stopped atomic.Bool
@@ -279,7 +279,7 @@ func (a *alive) handshaking(t *testing.T) <-chan error {
 func TestSurfaceStuck(t *testing.T) {
 	t.Run("T-MODEL-417", func(t *testing.T) {
 		t.Run("a connection made while stuck is not handshaken until the surface is up again", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			within(t, a.s.waits, "the listener's watch of its surface") // the first wait of the sweep, and then it is parked
 			a.set(t, life.Stuck, 0)
 			within(t, a.s.waits, "the sweep's wait on the change") // from here the only waiter is a connection
@@ -305,7 +305,7 @@ func TestSurfaceStuck(t *testing.T) {
 			}
 		})
 		t.Run("a request on an open connection is not asked while stuck, and is asked once up again", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, br := a.open(t)
 			if head, _ := readAnswer(t, br); statusLine(head) != "HTTP/1.1 200 OK" {
 				t.Fatalf("the first request read %v, want 200", head)
@@ -330,7 +330,7 @@ func TestSurfaceStuck(t *testing.T) {
 			}
 		})
 		t.Run("a hold ends when the listener closes, with no state change", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, br := a.open(t)
 			readAnswer(t, br)
 			a.set(t, life.Stuck, 0)
@@ -347,7 +347,7 @@ func TestSurfaceStuck(t *testing.T) {
 func TestSurfaceHeldAfterAnswer(t *testing.T) {
 	t.Run("T-MODEL-419", func(t *testing.T) {
 		t.Run("a request taken as the surface stuck is never answered, and its door let go once", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			a.c.enter, a.c.proceed = make(chan struct{}, 1), make(chan struct{})
 			_, br := a.open(t)
 			within(t, a.c.enter, "the request")
@@ -364,7 +364,7 @@ func TestSurfaceHeldAfterAnswer(t *testing.T) {
 			}
 		})
 		t.Run("a request the controller took as the surface crashed is reset, unanswered, and done once", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			a.c.enter, a.c.proceed = make(chan struct{}, 1), make(chan struct{})
 			_, br := a.open(t)
 			within(t, a.c.enter, "the request")
@@ -377,7 +377,7 @@ func TestSurfaceHeldAfterAnswer(t *testing.T) {
 			}
 		})
 		t.Run("a request the controller answers while the surface is stale is written", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			a.c.enter, a.c.proceed = make(chan struct{}, 1), make(chan struct{})
 			_, br := a.open(t)
 			within(t, a.c.enter, "the request")
@@ -394,7 +394,7 @@ func TestSurfaceCrashed(t *testing.T) {
 	t.Run("T-MODEL-420", func(t *testing.T) {
 		t.Run("a connection made while crashed or restarting is reset unanswered, and served once up", func(t *testing.T) {
 			for _, st := range []life.State{life.Crashed, life.Restarting} {
-				a := living(t, defaults.conns)
+				a := living(t, defaults.Conns)
 				a.set(t, st, 0)
 				hs := a.handshaking(t)
 				if got := next(t, a.s.connected); got != st {
@@ -418,7 +418,7 @@ func TestSurfaceCrashed(t *testing.T) {
 			}
 		})
 		t.Run("a request tells the controller how often the surface had lost its sessions as it was asked", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			asked := func(what string, want int) {
 				t.Helper()
 				_, br := a.open(t)
@@ -435,7 +435,7 @@ func TestSurfaceCrashed(t *testing.T) {
 			asked("after a restart too", 1)
 		})
 		t.Run("a request held by a process that a reset kills tells of the losses before that one", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, br := a.open(t)
 			readAnswer(t, br)
 			next(t, a.s.requested)
@@ -451,7 +451,7 @@ func TestSurfaceCrashed(t *testing.T) {
 			}
 		})
 		t.Run("a request whose process crashes once it is read is not asked of the one up after it", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			a.s.then = func() {
 				a.set(t, life.Crashed, 0)
 				a.set(t, life.Up, 0)
@@ -463,14 +463,14 @@ func TestSurfaceCrashed(t *testing.T) {
 			}
 		})
 		t.Run("connections open when the surface crashes are reset at once, idle ones too", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			_, br := a.open(t)
 			readAnswer(t, br)
 			a.set(t, life.Crashed, 0)
 			resetUnanswered(t, br, "an idle connection of a crashed surface")
 		})
 		t.Run("an idle connection is reset by a stuck end and its restart crossed in one advance", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, br := a.open(t)
 			readAnswer(t, br)
 			a.set(t, life.Stuck, time.Minute)
@@ -483,7 +483,7 @@ func TestSurfaceCrashed(t *testing.T) {
 			}
 		})
 		t.Run("a request held while stuck is reset by a crash and an up set at once after it", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, br := a.open(t)
 			readAnswer(t, br)
 			a.set(t, life.Stuck, 0)
@@ -495,7 +495,7 @@ func TestSurfaceCrashed(t *testing.T) {
 			resetUnanswered(t, br, "a request held through a crash")
 		})
 		t.Run("a connection held while stuck is reset when the surface goes on to restart", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, br := a.open(t)
 			readAnswer(t, br)
 			a.set(t, life.Stuck, time.Minute)
@@ -535,7 +535,7 @@ func TestSurfaceCrashed(t *testing.T) {
 func TestSurfaceTriggers(t *testing.T) {
 	t.Run("T-MODEL-428", func(t *testing.T) {
 		t.Run("the connection that makes more than the trigger's count open meets its state", func(t *testing.T) {
-			a := living(t, defaults.conns, lifetest.Connections(2, "stuck"))
+			a := living(t, defaults.Conns, lifetest.Connections(2, "stuck"))
 			for range 2 {
 				_, br := a.open(t)
 				readAnswer(t, br)
@@ -557,7 +557,7 @@ func TestSurfaceTriggers(t *testing.T) {
 			}
 		})
 		t.Run("the request that makes more than the trigger's count meets its state, and is the one held", func(t *testing.T) {
-			a := living(t, defaults.conns, lifetest.Requests(2, 10*time.Second, "stuck"))
+			a := living(t, defaults.Conns, lifetest.Requests(2, 10*time.Second, "stuck"))
 			c, br := a.open(t)
 			readAnswer(t, br)
 			send(t, c, get)
@@ -581,7 +581,7 @@ func TestSurfaceTriggers(t *testing.T) {
 			}
 		})
 		t.Run("a connection whose process has died since is not counted open, before any sweep", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			for range 2 {
 				_, br := a.open(t)
 				readAnswer(t, br)
@@ -609,7 +609,7 @@ func TestSurfaceTriggers(t *testing.T) {
 		})
 		t.Run("a request on a connection whose process has died since counts toward no trigger, before any sweep",
 			func(t *testing.T) {
-				a := living(t, defaults.conns, lifetest.Requests(1, time.Hour, "stuck"))
+				a := living(t, defaults.Conns, lifetest.Requests(1, time.Hour, "stuck"))
 				c, br := a.open(t)
 				readAnswer(t, br)
 				next(t, a.s.requested)
@@ -636,7 +636,7 @@ func TestSurfaceTriggers(t *testing.T) {
 
 func TestSurfaceLoad(t *testing.T) {
 	t.Run("a request whose client leaves while a slow surface delays it is not answered", func(t *testing.T) {
-		a := livingOn(t, defaults.conns, func(clk *clock.Driven) *life.Surface {
+		a := livingOn(t, defaults.Conns, func(clk *clock.Driven) *life.Surface {
 			return lifetest.Slowed(clk, lifeRestart, time.Second)
 		})
 		c, _ := a.open(t)
@@ -726,7 +726,7 @@ func slowStreaming(t *testing.T) (addr string, clk *clock.Driven, sf *life.Surfa
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, s, clk, limits{conns: 4, guard: time.Minute},
+		done <- serve(ctx, ln, cert, s, clk, Limits{Conns: 4, Guard: time.Minute},
 			func() { t.Error("an answer panicked") }, WithSurface(w))
 	}()
 	t.Cleanup(func() {
@@ -744,7 +744,7 @@ func slowStreaming(t *testing.T) (addr string, clk *clock.Driven, sf *life.Surfa
 func TestSurfaceFaults(t *testing.T) {
 	t.Run("T-MODEL-431", func(t *testing.T) {
 		t.Run("a fault uses none of its count while the surface is stuck, and applies once it is up", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			c, held := a.open(t)
 			readAnswer(t, held)
 			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Rule: fault.Rule{Probability: 1, Count: 1},
@@ -767,7 +767,7 @@ func TestSurfaceFaults(t *testing.T) {
 			}
 		})
 		t.Run("a fault uses none of its count on a connection a crashed surface reset", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			_, held := a.open(t)
 			readAnswer(t, held)
 			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Rule: fault.Rule{Probability: 1, Count: 1},
@@ -786,7 +786,7 @@ func TestSurfaceFaults(t *testing.T) {
 			}
 		})
 		t.Run("a fault applies while the surface is stale", func(t *testing.T) {
-			a := living(t, defaults.conns)
+			a := living(t, defaults.Conns)
 			if _, err := a.fs.Add(Fault{Kind: Status, Code: 503, Rule: fault.Rule{Probability: 1}, Body: ErrorBody}); err != nil {
 				t.Fatal(err)
 			}

@@ -3,7 +3,6 @@
 package generate
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -135,11 +134,7 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 		b.Rows = append(b.Rows, r)
 		b.State[key] = e.version
 	}
-	byPlace := func(x, y Row) int {
-		return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-	}
-	slices.SortFunc(b.Rows, byPlace)
-	slices.SortFunc(b.Overridden, byPlace)
+	b.sort()
 	flasher := map[machine.Key]string{}
 	for ctl := range hw.Wiring {
 		for _, s := range fw.Reported(hw, ctl) {

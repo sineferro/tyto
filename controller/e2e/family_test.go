@@ -117,14 +117,7 @@ func familyRig(t *testing.T, f family, fam *famDouble) *wrig {
 	binder := w.binder
 	w = writeRigOn(t, f, familyTree(), controller.WithWrites(ws))
 	w.binder = binder
-	w.m.Script(func(c machine.Command, s machine.Instant) (machine.Result, []machine.Change) {
-		if a, isMedia := c.Act.(machine.Media); isMedia && w.outcome == machine.Applied {
-			return machine.Result{Outcome: machine.Applied},
-				[]machine.Change{{Key: machine.Attached(a.Computer, a.Slot), Value: ok(a.Image)}}
-		}
-		return w.script(c, s)
-	})
-	return w
+	return w.takingMedia()
 }
 
 func TestFamilyShown(t *testing.T) {

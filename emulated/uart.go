@@ -3,7 +3,6 @@
 package emulated
 
 import (
-	"context"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -89,10 +88,7 @@ func (c *Controller) Console(text []byte) {
 	u.text = append(u.text, text...)
 	u.text = u.text[max(len(u.text)-maxUART, 0):]
 	u.mu.Unlock()
-	select {
-	case u.wake <- struct{}{}:
-	default:
-	}
+	signal(u.wake)
 }
 
 func (u *uartText) take() []byte {
@@ -110,20 +106,7 @@ func (c *Controller) keepUART(r *run) {
 	}
 	c.uart.take()
 	c.goroutine(r, func() {
-		for r.ctx.Err() == nil {
-			if conn, err := new(net.Dialer).DialContext(r.ctx, "unix", filepath.Join(c.cfg.Directory, uartSocket)); err == nil {
-				release := context.AfterFunc(r.ctx, func() { conn.Close() })
-				c.pump(r, conn)
-				release()
-				conn.Close()
-			}
-			pause := c.cfg.Clock.NewTimer(redialEvery)
-			select {
-			case <-pause.C():
-			case <-r.ctx.Done():
-				pause.Stop()
-			}
-		}
+		c.keep(r, filepath.Join(c.cfg.Directory, uartSocket), func(conn net.Conn) { c.pump(r, conn) })
 	})
 }
 

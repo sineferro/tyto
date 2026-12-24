@@ -96,13 +96,12 @@ func (r *runner) startsGoroutines(pkgs, patterns []string) ([]string, error) {
 // untaggedOnly is each package's tests that only the build without the tag has: the release build's own tests, which a
 // run with the tag cannot reach. A test the tag merely moves to another file is in both builds and is not one.
 func (r *runner) untaggedOnly(pkgs, patterns []string, tag string) (map[string][]string, error) {
-	args := append([]string{"list", "-f", "{{.ImportPath}}\t{{.Dir}}"}, r.buildFlags()...)
-	out, err := r.command(append(args, patterns...)...).Output()
+	listed, err := r.list("{{.ImportPath}}\t{{.Dir}}", patterns)
 	if err != nil {
-		return nil, fmt.Errorf("go list %s failed", strings.Join(patterns, " "))
+		return nil, err
 	}
 	dirs := map[string]string{}
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, l := range listed {
 		if pkg, dir, ok := strings.Cut(l, "\t"); ok {
 			dirs[pkg] = dir
 		}
@@ -132,11 +131,8 @@ func onlyWithout(ctxt build.Context, dir, tag string) ([]string, error) {
 			continue
 		}
 		inWithout, err := ctxt.MatchFile(dir, name)
-		if err != nil {
-			return nil, fmt.Errorf("%s cannot be read", filepath.Join(dir, name))
-		}
-		inWith, err := tagged.MatchFile(dir, name)
-		if err != nil {
+		inWith, terr := tagged.MatchFile(dir, name)
+		if err != nil || terr != nil {
 			return nil, fmt.Errorf("%s cannot be read", filepath.Join(dir, name))
 		}
 		if !inWithout && !inWith {

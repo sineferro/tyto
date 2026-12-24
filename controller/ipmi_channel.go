@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"maps"
 	"slices"
 	"sync"
 
@@ -24,11 +23,6 @@ type channel struct {
 	// As sync last found them: the controller's life, and each computer's count of resets.
 	life   uint64
 	resets []string
-}
-
-func newChannel(m machine.Machine, systems map[string]string, stated ipmi.ChannelAccess) *channel {
-	return &channel{m: m, stated: stated, active: stated, kept: stated,
-		computers: slices.Sorted(maps.Values(systems))}
 }
 
 // sync puts kept in force again where the controller or a system was reset, or a system's power went, since it was last

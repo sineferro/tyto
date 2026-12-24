@@ -14,8 +14,8 @@ type Inventory interface {
 	Device(id uint8) []byte
 }
 
-// DefaultMostRead is the most bytes of a device that fit an answer beside their count.
-const DefaultMostRead = maxData - 1
+// defaultMostRead is the most bytes of a device that fit an answer beside their count.
+const defaultMostRead = maxData - 1
 
 var inventoryCommands = map[Command]entry{
 	{netFnStorage, 0x10}: {ipmi.PrivilegeUser, (*call).inventoryInfo},

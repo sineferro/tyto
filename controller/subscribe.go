@@ -95,7 +95,7 @@ type stream struct {
 func newSender(s *Sim, e *Events) *sender {
 	snd := &sender{svc: e, clk: s.clk, guard: s.guard, nextSub: 1, nextID: 1}
 	if res, ok := s.src.Captured(e.Subscriptions); ok && res.Status/100 == 2 && wholeObject(res.Body) {
-		snd.shell, snd.listed = unlinked(res.Body), memberItems(res.Body)
+		snd.shell, snd.listed = withoutMember(res.Body, linkName), memberItems(res.Body)
 		snd.captured = slices.Clone(snd.listed)
 		snd.nextSub = highestID(snd.listed, nil) + 1
 	}
@@ -245,17 +245,14 @@ func (snd *sender) push(ctx context.Context, sub *subscription, done chan struct
 				next.Stop()
 				break
 			}
-			if ctx.Err() != nil {
-				next.Stop()
-				sub.pending = ev
-				return
-			}
 			select {
 			case <-ctx.Done():
-				next.Stop()
+			case <-next.C():
+			}
+			next.Stop()
+			if ctx.Err() != nil {
 				sub.pending = ev
 				return
-			case <-next.C():
 			}
 		}
 		ev = nil

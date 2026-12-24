@@ -255,7 +255,6 @@ func (s *Sim) showsApply(f *flight, applying bool) bool {
 	return false
 }
 
-// begin holds the flight f and its Task t; one past its transfer counts among the flights.
 // held is a copy of the Tasks, none where u is nil.
 func (u *updating) held() []task {
 	if u == nil {
@@ -266,12 +265,10 @@ func (u *updating) held() []task {
 	return slices.Clone(u.tasks)
 }
 
+// begin holds the flight f and its Task t; one past its transfer counts among the flights.
 func (u *updating) begin(f *flight, t task) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.flying == nil {
-		u.flying = map[int]*flight{}
-	}
 	u.flying[f.run] = f
 	if f.phase != PhaseTransfer {
 		u.flights++
@@ -612,9 +609,6 @@ func (s *Sim) carryUpdates(from *Sim) {
 		if f.held != "" {
 			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
 			moved()
-		}
-		if u.flying == nil {
-			u.flying = map[int]*flight{}
 		}
 		u.flying[g.run] = g
 		if g.phase == PhaseApply {

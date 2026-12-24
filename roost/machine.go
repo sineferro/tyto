@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"reflect"
@@ -57,20 +56,7 @@ func (r *Roost) FitMachine(name string, data []byte) error {
 	if _, err := readMachine(data, nodes); err != nil {
 		return refused(label, err)
 	}
-	ok, err := kind(r.root, machines, machines)
-	if err != nil || !ok {
-		return err
-	}
-	d, err := r.root.OpenRoot(machines)
-	if err != nil {
-		return refused(machines, yamlread.ErrRead)
-	}
-	defer d.Close()
-	names, err := yamlFiles(d.FS(), machines, maxMachines-1)
-	if err != nil {
-		return err
-	}
-	return eachFile(d, machines, names, maxMachines-1, maxMachineFile, maxMachineTotal-len(data), nodes, readMachine,
+	return each(r, machines, maxMachines-1, maxMachineFile, maxMachineTotal-len(data), nodes, readMachine,
 		func(string, *Oracle) error { return nil })
 }
 
@@ -358,16 +344,8 @@ func (f *flight) fly(key string, data []byte) (m *Oracle, kept bool, waiting int
 func parseMachine(key string, data []byte, shared *yamlread.Reader) (*Oracle, bool, error) {
 	limits := yamlread.Limits{Bytes: maxMachineFile, Nodes: maxMachineNodes, Width: maxMachineWidth, Depth: maxMachineDepth,
 		KeyWork: 2 * maxMachineWidth * maxMachineWidth}
-	doc, err := yamlread.New(limits).Parse(data)
+	doc, err := document(data, "Machine", limits, shared)
 	if err != nil {
-		return nil, false, err
-	}
-	if shared != nil {
-		if err := shared.Walk(doc); err != nil {
-			return nil, false, err
-		}
-	}
-	if err := yamlread.Header(doc, yamlread.APIVersion, "Machine"); err != nil {
 		return nil, false, err
 	}
 	if err := yamlread.Numbers(reflect.TypeFor[Oracle](), doc, ""); err != nil {
@@ -395,6 +373,18 @@ func parseMachine(key string, data []byte, shared *yamlread.Reader) (*Oracle, bo
 		return nil, false, err
 	}
 	return &m, machinesRead.Put(key, keptMachine{M: &m, Shape: shapeOf(again)}), nil
+}
+
+// document is the tree of data, a file of the kind, read within limits and charged to shared, when given.
+func document(data []byte, kind string, limits yamlread.Limits, shared *yamlread.Reader) (*yaml.Node, error) {
+	doc, err := yamlread.New(limits).Parse(data)
+	if err == nil && shared != nil {
+		err = shared.Walk(doc)
+	}
+	if err == nil {
+		err = yamlread.Header(doc, yamlread.APIVersion, kind)
+	}
+	return doc, err
 }
 
 // machinesRead holds the machines read so far by the bytes they were read of and the bounds they were read within: a
@@ -464,24 +454,11 @@ func (s shape) charge(r *yamlread.Reader) error {
 // emptyContentType says whether a resource writes contentType as an empty string, which reads as leaving it out:
 // the style's content type. The decoder cannot tell the two apart.
 func emptyContentType(doc *yaml.Node) bool {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "resources" {
-			continue
-		}
-		for _, r := range root.Content[i+1].Content {
-			for j := 0; j+1 < len(r.Content); j += 2 {
-				v := r.Content[j+1]
-				if r.Content[j].Value == "contentType" && v.Kind == yaml.ScalarNode && v.Tag == "!!str" && v.Value == "" {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	resources := yamlread.Below(doc, "resources")
+	return resources != nil && slices.ContainsFunc(resources.Content, func(r *yaml.Node) bool {
+		v := yamlread.Below(r, "contentType")
+		return v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!str" && v.Value == ""
+	})
 }
 
 func invalid(why string) error { return fmt.Errorf("%w: %s", ErrMachine, why) }
@@ -660,14 +637,8 @@ func (m *Oracle) items() error {
 		if _, ok := m.Styles[r.Style]; !ok {
 			return invalid("a resource of a style the machine does not have")
 		}
-		bodies := 0
-		for _, given := range []bool{r.Body.Kind != 0, r.Text != "", r.Collection != nil} {
-			if given {
-				bodies++
-			}
-		}
 		switch {
-		case bodies != 1 || r.Build != "" && r.Body.Kind == 0:
+		case given(r.Body.Kind != 0, r.Text != "", r.Collection != nil) != 1 || r.Build != "" && r.Body.Kind == 0:
 			return invalid("a resource with no body, or more than one")
 		case !resourcePathOK(r.Path) || r.Collection != nil && slices.ContainsFunc(r.Collection.Members, outside):
 			return invalid(badPath)
@@ -795,37 +766,42 @@ func together(a, b []string) bool {
 
 // Machine is the machine named name, read from its file.
 func (r *Roost) Machine(name string) (*Oracle, error) {
-	label := machines + "/" + name + ".yaml"
 	if !ValidID(name) {
 		return nil, refused(machines, yamlread.ErrMissing)
 	}
-	d, err := r.root.OpenRoot(machines)
+	return one(r, machines, name, maxMachineFile, ReadMachine)
+}
+
+// one is the file name of the roost's directory dir, of at most most bytes, read with read.
+func one[T any](r *Roost, dir, name string, most int, read func([]byte) (*T, error)) (*T, error) {
+	label := dir + "/" + name + ".yaml"
+	d, err := r.root.OpenRoot(dir)
 	if err != nil {
 		return nil, refused(label, yamlread.ErrMissing)
 	}
 	defer d.Close()
-	data, err := yamlread.New(yamlread.Limits{Bytes: maxMachineFile, Files: 1, Total: maxMachineFile}).File(d.FS(), name+".yaml")
+	data, err := yamlread.New(yamlread.Limits{Bytes: most, Files: 1, Total: most}).File(d.FS(), name+".yaml")
 	if err != nil {
 		return nil, refused(label, err)
 	}
-	m, err := ReadMachine(data)
+	v, err := read(data)
 	if err != nil {
 		return nil, refused(label, err)
 	}
-	return m, nil
+	return v, nil
 }
 
 // EachMachine reads the roost's machines one at a time, in name order, giving each to f, which may keep it or let it
 // go. Their files share the directory's limits, and their nodes one budget. A roost with no machines directory has
 // none; dotfiles are not read.
 func (r *Roost) EachMachine(f func(name string, m *Oracle) error) error {
-	return each(r, machines, maxMachines, maxMachineFile, maxMachineTotal, maxMachineRoostNodes, maxMachineWidth,
-		maxMachineDepth, readMachine, f)
+	return each(r, machines, maxMachines, maxMachineFile, maxMachineTotal,
+		nodeReader(maxMachineRoostNodes, maxMachineWidth, maxMachineDepth), readMachine, f)
 }
 
 // each reads the files of the roost's directory dir, at most most of them, one at a time in name order, with read, and
-// gives each to f. Their bytes share the limits, their nodes a budget of nodes, and each is read within width and depth.
-func each[T any](r *Roost, dir string, most, file, total, nodes, width, depth int,
+// gives each to f. Their bytes share the limits, and their nodes are charged to nodes. A directory that is not there has none.
+func each[T any](r *Roost, dir string, most, file, total int, nodes *yamlread.Reader,
 	read func([]byte, *yamlread.Reader) (*T, error), f func(name string, v *T) error) error {
 	ok, err := kind(r.root, dir, dir)
 	if err != nil || !ok {
@@ -840,7 +816,7 @@ func each[T any](r *Roost, dir string, most, file, total, nodes, width, depth in
 	if err != nil {
 		return err
 	}
-	return eachFile(d, dir, names, most, file, total, nodeReader(nodes, width, depth), read, f)
+	return eachFile(d, dir, names, most, file, total, nodes, read, f)
 }
 
 // nodeReader is a reader that charges what it parses to a budget of nodes, each file read within width and depth.
@@ -875,26 +851,16 @@ func yamlFiles(dir fs.FS, label string, most int) ([]string, error) {
 		return nil, refused(label, yamlread.ErrRead)
 	}
 	defer d.Close()
-	rd, ok := d.(fs.ReadDirFile)
-	if !ok {
-		return nil, refused(label, yamlread.ErrRead)
-	}
-	es, err := rd.ReadDir(most + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, refused(label, yamlread.ErrRead)
-	}
-	if len(es) > most {
-		return nil, refused(label, ErrTooMany)
+	es, err := listing(d, label, most)
+	if err != nil {
+		return nil, err
 	}
 	var names []string
 	for _, e := range es {
-		switch {
-		case strings.HasPrefix(e.Name(), "."):
-		case !fileName.MatchString(e.Name()):
+		if !fileName.MatchString(e.Name()) {
 			return nil, refused(label, fmt.Errorf("%w: an entry outside the layout", ErrLayout))
-		default:
-			names = append(names, e.Name())
 		}
+		names = append(names, e.Name())
 	}
 	slices.Sort(names)
 	return names, nil

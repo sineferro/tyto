@@ -4,6 +4,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -211,10 +212,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
-	var since time.Duration
-	if !d.Saved.IsZero() {
-		since = s.clk.Now().Sub(d.Saved)
+	now, saved := s.clk.Now(), d.Saved
+	if saved.IsZero() {
+		saved = now
 	}
+	since := now.Sub(saved)
 	accounts, next, err := s.restorableAccounts(s.table, d.Accounts, d.NextAccount, since)
 	if err != nil {
 		return Prepared{}, err
@@ -230,35 +232,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 			return Prepared{}, err
 		}
 	}
-	if err := s.reports.prepare(d.Reports); err != nil {
+	if err := cmp.Or(s.reports.prepare(d.Reports), s.apart.check(d.Moved), s.book.check(d.Logs), s.channel.check(d.Channel),
+		s.serial.check(d.SOL), s.sensors.check(d.Sensors)); err != nil {
 		return Prepared{}, err
 	}
-	if err := s.apart.check(d.Moved); err != nil {
-		return Prepared{}, err
-	}
-	if err := s.book.check(d.Logs); err != nil {
-		return Prepared{}, err
-	}
-	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) {
-		return Prepared{}, ErrDurable
-	}
-	if err := s.channel.check(d.Channel); err != nil {
-		return Prepared{}, err
-	}
-	if err := s.serial.check(d.SOL); err != nil {
-		return Prepared{}, err
-	}
-	if !s.takesLevels(d.Suites) {
-		return Prepared{}, ErrDurable
-	}
-	if err := s.sensors.check(d.Sensors); err != nil {
-		return Prepared{}, err
-	}
-	saved := d.Saved
-	if saved.IsZero() {
-		saved = s.clk.Now()
-	}
-	if !s.keeps(d.Boot, saved) {
+	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) || !s.takesLevels(d.Suites) || !s.keeps(d.Boot, saved) {
 		return Prepared{}, ErrDurable
 	}
 	var left time.Duration

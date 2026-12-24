@@ -5,7 +5,6 @@
 package node
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -116,22 +115,7 @@ func emuServed(t *testing.T, cfg rig, p *qemutest.Program) *emuNode {
 	if proof := p.Next(); proof.Alive() {
 		t.Error("the proof of the command line left its process")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	e := &emuNode{n: n, p: p, clk: clk}
-	stopped := false
-	e.stop = func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			if err := nodetest.Within(t, done); err != nil {
-				t.Errorf("Serve = %v", err)
-			}
-		}
-	}
-	t.Cleanup(e.stop)
-	return e
+	return &emuNode{n: n, p: p, clk: clk, stop: nodetest.Serving(t, n)}
 }
 
 // run is the next process of the emulator, once it has been told to run.
@@ -665,13 +649,7 @@ func emuReplicas(t *testing.T, cfg rig, p *qemutest.Program) []*Node {
 		p.Next() // each node's proof
 	}
 	for _, n := range nodes {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			nodetest.Within(t, done)
-		})
+		nodetest.Serving(t, n)
 	}
 	for range nodes {
 		f := p.Next()

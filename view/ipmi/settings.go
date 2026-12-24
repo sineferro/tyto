@@ -89,7 +89,7 @@ func newSettings(cfg Config) (settings, error) {
 		device:      cfg.Device,
 		repository:  newRepository(cfg.Records),
 		invalid:     InvalidSensor{Unavailable: true, Scanning: true},
-		mostRead:    cmp.Or(cfg.MostRead, DefaultMostRead),
+		mostRead:    cmp.Or(cfg.MostRead, defaultMostRead),
 		sol:         cfg.SOL,
 		oem:         cfg.OEM,
 		drops:       cfg.LogAddsDropped,
@@ -131,7 +131,7 @@ func newSettings(cfg Config) (settings, error) {
 		return s, refused("number of sessions")
 	case s.timeout < 0:
 		return s, refused("timeout")
-	case s.mostRead < 1 || s.mostRead > DefaultMostRead:
+	case s.mostRead < 1 || s.mostRead > defaultMostRead:
 		return s, refused("bytes of a read")
 	case cfg.Came != nil && cfg.Later == nil:
 		return s, refused("faults with nothing to hold a request back")

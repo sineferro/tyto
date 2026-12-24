@@ -138,7 +138,9 @@ type updating struct {
 	nextStop int
 }
 
-func newUpdating() *updating { return &updating{} }
+func newUpdating() *updating {
+	return &updating{flying: map[int]*flight{}, stops: map[int]context.CancelFunc{}}
+}
 
 // claim says whether the controller was free to begin the update of run, and holds it for run if it was.
 func (u *updating) claim(run int) (epoch int, ok bool) {
@@ -256,9 +258,6 @@ func (u *updating) hold(epoch int, stop context.CancelFunc) (release func()) {
 		stop()
 		return func() {}
 	}
-	if u.stops == nil {
-		u.stops = map[int]context.CancelFunc{}
-	}
 	u.nextStop++
 	id := u.nextStop
 	u.stops[id] = stop
@@ -342,7 +341,8 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 		err     error
 	)
 	if s.isFormURI(r.Path) {
-		sum, targets, err = formImage(body, firstValue(r.Header, "Content-Type"), u.MaxImage)
+		kind, _ := wire.Get(r.Header, "Content-Type")
+		sum, targets, err = formImage(body, kind, u.MaxImage)
 	} else {
 		sum, err = pushed(body, u.MaxImage)
 	}
@@ -668,9 +668,4 @@ func (s *Sim) fetchFailed(now time.Time) (Answer, func(*Run)) {
 		return s.updateRefusal(s.writeRules.Update.FetchFailed, profile.Refusal{}, PhaseTransfer, now)
 	}
 	return s.endedTask(transferFailed, now)
-}
-
-func firstValue(h []wire.Header, name string) string {
-	v, _ := wire.Get(h, name)
-	return v
 }

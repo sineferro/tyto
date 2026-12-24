@@ -192,7 +192,7 @@ type Backend struct {
 	Console        func(string) ([]byte, error)     // takes what was typed to a computer's console
 	Controller     func(id string, c Call) error    // a call on the controller id names
 	Desync         Desyncs                          // what the controllers hold out of step with the machine
-	Updates        Updates                          // the firmware updates the controllers took, and the images expected
+	Updates        *Updates                         // the firmware updates the controllers took, and the images expected
 	Surfaces       Surfaces                         // the life of each surface of the controllers
 	Attestation    Attestation                      // the symptoms armed on the parts the controllers attest
 	Snapshot       func() ([]byte, error)           // the node's snapshot
@@ -303,26 +303,23 @@ type Desyncs interface {
 	Report() []belief.Report
 }
 
-// Updates is the node's firmware updates as the operator states what its images are and reads what ran. Expect answers
-// ErrConflict for a node none of whose controllers takes updates, and for expectations it cannot hold more of or a digest
-// it already holds, and any other error for one it refuses. ClearExpect and ClearExpects answer ErrConflict for a node
-// none of whose controllers takes updates.
-type Updates interface {
-	Expect(e controller.Expectation) (int, error)
-	ClearExpect(id int) error
-	ClearExpects() error
-	// Refuse arms a refusal of the updates it names, and the others answer as the expectations do: ErrConflict for a node
-	// none of whose controllers takes updates, and for refusals it cannot hold more of.
-	Refuse(a controller.Arming) (int, error)
-	ClearRefuse(id int) error
-	ClearRefuses() error
-	// Stall arms a stall of the updates it names, and the others answer as the refusals do; ErrConflict also for a node
-	// none of whose controllers runs its updates in phases.
-	Stall(s controller.Stalling) (int, error)
-	ClearStall(id int) error
-	ClearStalls() error
-	Report() controller.UpdateReport
-	Counts() controller.UpdateCounts
+// Armed is a table of numbered entries that the operator arms and clears, by id or all of them. Each call answers
+// ErrConflict for a node none of whose controllers could use an entry, and an arm for an entry there is no room for; any
+// other error is a request refused.
+type Armed[A any] interface {
+	Arm(a A) (id int, err error)
+	Clear(id int) error
+	ClearAll() error
+}
+
+// Updates is the node's firmware updates as the operator states what its images are and reads what ran. An expectation of a
+// digest already held is a conflict, as is a stall where no controller runs its updates in phases.
+type Updates struct {
+	Expected Armed[controller.Expectation]
+	Refusals Armed[controller.Arming]
+	Stalls   Armed[controller.Stalling]
+	Report   func() controller.UpdateReport
+	Counts   func() controller.UpdateCounts
 }
 
 // Exposed reports whether a listener bound to a could be reached from outside this host.
@@ -339,17 +336,14 @@ func Exposed(a net.Addr) bool {
 // Present is v as status serves it, each empty row present and empty, not absent: the form a test report's header
 // carries too.
 func Present(v Validity) Validity {
-	if v.Source == nil {
-		v.Source = []Sourced{}
-	}
-	if v.Unvalidated == nil {
-		v.Unvalidated = []Unvalidated{}
-	}
-	if v.Warnings == nil {
-		v.Warnings = []string{}
-	}
-	if v.Pins == nil {
-		v.Pins = []pins.Pin{}
-	}
+	v.Source, v.Unvalidated, v.Warnings, v.Pins = some(v.Source), some(v.Unvalidated), some(v.Warnings), some(v.Pins)
 	return v
+}
+
+// some is rows, empty where there are none: the API lists nothing as [], never as null.
+func some[T any](rows []T) []T {
+	if rows == nil {
+		return []T{}
+	}
+	return rows
 }

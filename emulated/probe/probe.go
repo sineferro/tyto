@@ -300,17 +300,12 @@ type traceWatch struct {
 }
 
 func (w *traceWatch) check(c *emulated.Controller) error {
-	if w.path == "" || w.off {
-		return nil
-	}
 	if st, err := os.Stat(w.path); err != nil || st.Size() <= traceBytes {
 		return nil
 	}
+	err := w.stop(c)
 	w.off = true
-	if err := c.Untrace(); err != nil && !errors.Is(err, emulated.ErrIdle) {
-		return err
-	}
-	return nil
+	return err
 }
 
 // stop turns the trace off before the in-band interfaces are asked, keeping what it holds: the host's own starts on the

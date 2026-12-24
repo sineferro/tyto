@@ -174,16 +174,9 @@ func (mo *model) acOff() bool {
 	return v.Text == machine.ACOff
 }
 
-// holdControllers holds each controller of the life down, the BMC only where bmc is set, but a relayed one down after a
-// panic, and gives what releases them, booting them where by names the act that the reboot is by. A relayed controller
-// that panics while held stays down, its reports halted, until the operator resets it.
-func (n *Node) holdControllers(bmc bool) func(by string) {
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
-	return l.hold(bmc)
-}
-
+// hold holds each controller of the life down, the BMC only where bmc is set, but a relayed one down after a panic, and
+// gives what releases them, booting them where by names the act that the reboot is by. A relayed controller that panics
+// while held stays down, its reports halted, until the operator resets it.
 func (l *life) hold(bmc bool) func(by string) {
 	var releases []func(string)
 	for id, sim := range l.controllers() {
@@ -221,11 +214,8 @@ func (l *life) controllers() map[string]*controller.Sim {
 
 // Running is the places of the resources the node serves that show a controller's clock.
 func (n *Node) Running() []controller.Place {
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
 	var out []controller.Place
-	for _, sim := range l.controllers() {
+	for _, sim := range n.lifeNow().controllers() {
 		out = append(out, sim.Running()...)
 	}
 	return out
@@ -235,9 +225,7 @@ func (n *Node) Running() []controller.Place {
 // writes, so only it locks down; a reset brings a down relayed controller back composed anew.
 func (n *Node) call(id string, c operator.Call) error {
 	defer n.operated()()
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
+	l := n.lifeNow()
 	if e := n.behind; e != nil && id == string(e.id) {
 		if c != operator.CallReset && c != operator.CallFactoryDefault {
 			return errHMCEmulated
@@ -280,10 +268,7 @@ func (n *Node) call(id string, c operator.Call) error {
 // leaving them as the set says.
 func (n *Node) applyFails(id, message string) error {
 	defer n.operated()()
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
-	_, ok := l.controllers()[id]
+	_, ok := n.lifeNow().controllers()[id]
 	switch {
 	case !ok:
 		return errController
@@ -301,10 +286,7 @@ func (n *Node) applyFails(id, message string) error {
 // act with no cause.
 func (n *Node) appendLog(id, log, entry string) error {
 	defer n.operated()()
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
-	sim, ok := l.controllers()[id]
+	sim, ok := n.lifeNow().controllers()[id]
 	switch {
 	case !ok:
 		return errController
@@ -560,9 +542,7 @@ func readSnapshot(b []byte, limits map[string]bounds, believers map[answerer.ID]
 func (n *Node) restore(b []byte) error {
 	n.levelmu.Lock()
 	defer n.unlockLevel()
-	n.mu.Lock()
-	l := n.life
-	n.mu.Unlock()
+	l := n.lifeNow()
 	if err := n.restorable(l, b); err != nil {
 		return err
 	}
@@ -760,32 +740,27 @@ func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool)
 			return staged{}, errSnapshot
 		}
 	}
-	var (
-		ids      []string
-		prepared []controller.Prepared
-		dark     = map[string]darkState{}
-	)
+	st := staged{img: img, states: states, aside: aside, dark: map[string]darkState{}}
 	for _, id := range slices.Sorted(maps.Keys(ds)) {
 		d := ds[id]
 		// A controller's form states no instant of its own: it was saved with the machine. State held aside is stamped
 		// again at each install and never shifted, which holds because no controller that can go dark holds pending time.
 		d.Saved = img.Saved()
-		ds[id] = d
 		sim, ok := cs[id]
 		if !ok {
-			dark[id] = darkState{d: ds[id], lim: limits[id], desync: aside[id]}
+			st.dark[id] = darkState{d: d, lim: limits[id], desync: aside[id]}
 			continue
 		}
 		if moving {
-			ds[id] = sim.Fit(ds[id])
+			d = sim.Fit(d)
 		}
-		p, err := sim.Prepare(ds[id])
+		p, err := sim.Prepare(d)
 		if err != nil {
 			return staged{}, errors.Join(errSnapshot, err)
 		}
-		ids, prepared = append(ids, id), append(prepared, p)
+		st.ids, st.prepared = append(st.ids, id), append(st.prepared, p)
 	}
-	return staged{img: img, states: states, aside: aside, ids: ids, prepared: prepared, dark: dark}, nil
+	return st, nil
 }
 
 // desyncs is the node's controllers' desync, as the operator arms and reads it: at the node's level, each act waiting
@@ -875,9 +850,50 @@ func (d desyncs) Report() []belief.Report {
 	return reports
 }
 
-// updates is the node's firmware updates as the operator reads them: its ledger, which a level move keeps. An
-// expectation the ledger cannot take for want of room, or of a digest already held, is a conflict.
-type updates struct{ n *Node }
+// updates is the node's firmware updates as the operator reads them: its ledger, which a level move keeps.
+func (n *Node) updates() *operator.Updates {
+	takes := func() bool { return n.model.updates() }
+	phases := func() bool { return n.model.phased("") }
+	l, none, unphased := n.ledger, operator.Conflict("no-updates"), operator.Conflict("no-phases")
+	return &operator.Updates{
+		Expected: ledgerTable[controller.Expectation]{n, takes, none, n.expect, l.ClearExpect, l.ClearExpects},
+		Refusals: ledgerTable[controller.Arming]{n, takes, none, n.refuse, l.ClearRefuse, l.ClearRefuses},
+		Stalls:   ledgerTable[controller.Stalling]{n, phases, unphased, n.stall, l.ClearStall, l.ClearStalls},
+		Report:   l.Report, Counts: l.Counts,
+	}
+}
+
+// ledgerTable is a table of the node's ledger as the operator arms and clears it.
+type ledgerTable[A any] struct {
+	n     *Node
+	used  func() bool // whether a controller of the node could use an entry
+	none  error       // the conflict where none could
+	arm   func(A) (int, error)
+	clear func(id int) error
+	all   func()
+}
+
+// do is f, waiting for the operator's other acts, on a node a controller of which could use an entry; on any other, a
+// conflict.
+func (t ledgerTable[A]) do(f func() error) error {
+	t.n.opmu.Lock()
+	defer t.n.opmu.Unlock()
+	if !t.used() {
+		return t.none
+	}
+	return f()
+}
+
+func (t ledgerTable[A]) Arm(a A) (id int, err error) {
+	err = t.do(func() error { id, err = t.arm(a); return err })
+	return id, err
+}
+
+func (t ledgerTable[A]) Clear(id int) error {
+	return t.do(func() error { return notHeld(t.clear(id)) })
+}
+
+func (t ledgerTable[A]) ClearAll() error { return t.do(func() error { t.all(); return nil }) }
 
 // errNoRefusal is an expectation of a refusal no controller of the node states.
 var errNoRefusal = operator.Invalid("no-refusal", errors.New("node: a refusal no controller states"))
@@ -886,17 +902,12 @@ var errNoRefusal = operator.Invalid("no-refusal", errors.New("node: a refusal no
 var errComponent = operator.Invalid("no-component",
 	errors.New("node: no such component flashed by a controller that takes updates"))
 
-func (u updates) Expect(e controller.Expectation) (int, error) {
-	u.n.opmu.Lock()
-	defer u.n.opmu.Unlock()
-	mo := u.n.model
-	switch {
-	case !mo.updates():
-		return 0, operator.Conflict("no-updates")
-	case e.Refuse != "" && !mo.refuses(e.Refuse):
+// expect has the ledger hold e. One it cannot take for want of room, or of a digest already held, is a conflict.
+func (n *Node) expect(e controller.Expectation) (int, error) {
+	if e.Refuse != "" && !n.model.refusesAs("", e.Refuse) {
 		return 0, errNoRefusal
 	}
-	id, err := u.n.ledger.Expect(e)
+	id, err := n.ledger.Expect(e)
 	switch {
 	case errors.Is(err, controller.ErrExpectFull):
 		err = operator.Conflict("expectations-full", err)
@@ -906,18 +917,14 @@ func (u updates) Expect(e controller.Expectation) (int, error) {
 	return id, err
 }
 
-// Refuse arms the refusal a names, at the node's time. The form must be one a controller that takes updates states, and
+// refuse arms the refusal a names, at the node's time. The form must be one a controller that takes updates states, and
 // the controller and component, where given, ones of the node's, the component flashed by a controller the refusal may
 // apply to: any other is a bad request. A controller that takes no updates, and a node that holds all the refusals it can,
 // are conflicts.
-func (u updates) Refuse(a controller.Arming) (int, error) {
-	u.n.opmu.Lock()
-	defer u.n.opmu.Unlock()
-	mo := u.n.model
+func (n *Node) refuse(a controller.Arming) (int, error) {
+	mo := n.model
 	set, ok := mo.pl.Sets[a.Controller]
 	switch {
-	case !mo.updates():
-		return 0, operator.Conflict("no-updates")
 	case a.Controller != "" && !ok:
 		return 0, errController
 	case ok && set.Capabilities.FirmwareUpdate == nil:
@@ -927,32 +934,20 @@ func (u updates) Refuse(a controller.Arming) (int, error) {
 	case !mo.refusesAs(a.Controller, a.Form):
 		return 0, errNoRefusal
 	}
-	id, err := u.n.ledger.Refuse(a, u.n.clk.Now())
+	id, err := n.ledger.Refuse(a, n.clk.Now())
 	if errors.Is(err, controller.ErrArmFull) {
 		err = operator.Conflict("arms-full", err)
 	}
 	return id, err
 }
 
-func (u updates) ClearRefuse(id int) error {
-	return u.taking(func() error { return notHeld(u.n.ledger.ClearRefuse(id)) })
-}
-
-func (u updates) ClearRefuses() error {
-	return u.taking(func() error { u.n.ledger.ClearRefuses(); return nil })
-}
-
-// Stall arms the stall s names, at the node's time, as Refuse arms a refusal: the controller and component, where given,
+// stall arms the stall s names, at the node's time, as refuse arms a refusal: the controller and component, where given,
 // must be the node's, the component flashed by a controller the stall may apply to. A node no controller of which, of
 // those it may apply to, runs its updates in phases is a conflict.
-func (u updates) Stall(s controller.Stalling) (int, error) {
-	u.n.opmu.Lock()
-	defer u.n.opmu.Unlock()
-	mo := u.n.model
+func (n *Node) stall(s controller.Stalling) (int, error) {
+	mo := n.model
 	_, ok := mo.pl.Sets[s.Controller]
 	switch {
-	case !mo.phased(""):
-		return 0, operator.Conflict("no-phases")
 	case s.Controller != "" && !ok:
 		return 0, errController
 	case !mo.phased(s.Controller):
@@ -960,48 +955,9 @@ func (u updates) Stall(s controller.Stalling) (int, error) {
 	case s.Component != "" && !mo.flashes(s.Controller, s.Component):
 		return 0, errComponent
 	}
-	id, err := u.n.ledger.Stall(s, u.n.clk.Now())
+	id, err := n.ledger.Stall(s, n.clk.Now())
 	if errors.Is(err, controller.ErrArmFull) {
 		err = operator.Conflict("arms-full", err)
 	}
 	return id, err
 }
-
-func (u updates) ClearStall(id int) error {
-	return u.phasing(func() error { return notHeld(u.n.ledger.ClearStall(id)) })
-}
-
-func (u updates) ClearStalls() error {
-	return u.phasing(func() error { u.n.ledger.ClearStalls(); return nil })
-}
-
-// phasing is f, on a node one of whose controllers runs its updates in phases; on any other, a conflict.
-func (u updates) phasing(f func() error) error {
-	u.n.opmu.Lock()
-	defer u.n.opmu.Unlock()
-	if !u.n.model.phased("") {
-		return operator.Conflict("no-phases")
-	}
-	return f()
-}
-
-func (u updates) ClearExpect(id int) error {
-	return u.taking(func() error { return notHeld(u.n.ledger.ClearExpect(id)) })
-}
-
-func (u updates) ClearExpects() error {
-	return u.taking(func() error { u.n.ledger.ClearExpects(); return nil })
-}
-
-// taking is f, on a node one of whose controllers takes updates; on any other, a conflict.
-func (u updates) taking(f func() error) error {
-	u.n.opmu.Lock()
-	defer u.n.opmu.Unlock()
-	if !u.n.model.updates() {
-		return operator.Conflict("no-updates")
-	}
-	return f()
-}
-
-func (u updates) Report() controller.UpdateReport { return u.n.ledger.Report() }
-func (u updates) Counts() controller.UpdateCounts { return u.n.ledger.Counts() }

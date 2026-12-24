@@ -78,7 +78,9 @@ func TestPlaceSize(t *testing.T) {
 		s, _, _ := limitedServer(t, 1<<20, nil, io.Discard, nil)
 		sized := make(chan bool, 1)
 		OnWrite(func(int) {
-			it := s.q.current()
+			s.q.mu.Lock()
+			it := s.q.holding
+			s.q.mu.Unlock()
 			sized <- it.size == size(it.line)
 		})
 		t.Cleanup(func() { OnWrite(nil) })

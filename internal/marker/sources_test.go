@@ -118,7 +118,7 @@ func TestNoSpellings(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if pkg.ImportPath == root+"/internal/marker" || strings.HasPrefix(pkg.ImportPath, root+"/internal/marker/") {
+		if pkg.ImportPath == root+"/internal/marker" {
 			continue
 		}
 		for _, name := range slices.Concat(pkg.GoFiles, pkg.IgnoredGoFiles) {

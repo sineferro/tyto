@@ -617,7 +617,7 @@ func TestIPMIListener(t *testing.T) {
 	t.Parallel()
 	surface := levelRig(t, "surface")
 	// begun serves a node of the surface machine until the func it gives is called, which gives what Serve returned.
-	begun := func(t *testing.T, edit func(*Node)) (*replay, func() error) {
+	begun := func(t *testing.T, edit func(*Node)) (*replay, func()) {
 		t.Helper()
 		n, err := surface.New(t, clock.NewDriven(epoch))
 		testkit.Must(t, err)
@@ -626,21 +626,14 @@ func TestIPMIListener(t *testing.T) {
 			t.Fatal("the node has no address for IPMI")
 		}
 		edit(n)
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- n.Serve(ctx) }()
-		stop := func() error {
-			cancel()
-			return nodetest.Within(t, done)
-		}
-		t.Cleanup(cancel)
+		stop := nodetest.Serving(t, n)
 		return &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount}, stop
 	}
 	t.Run("a read that fails ends nothing", func(t *testing.T) {
 		r, stop := begun(t, func(n *Node) { n.ipmi = &failing{n.ipmi, 3} })
 		l := lanOf(t, r)
 		l.works("after three failed reads", l.in(replayAccount))
-		testkit.Must(t, stop())
+		stop()
 	})
 	t.Run("a node that ends lets go of its port, during traffic too", func(t *testing.T) {
 		r, stop := begun(t, func(*Node) {})
@@ -657,12 +650,9 @@ func TestIPMIListener(t *testing.T) {
 				_, _ = c.Write([]byte{6, 0, 0xff, 7})
 			}
 		}()
-		err := stop()
+		stop()
 		cancel()
 		<-sent
-		if err != nil {
-			t.Errorf("Serve = %v", err)
-		}
 		pc, err := net.ListenPacket("udp", at)
 		if err != nil {
 			t.Fatalf("the port is still bound: %v", err)

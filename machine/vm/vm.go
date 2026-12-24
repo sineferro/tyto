@@ -302,8 +302,8 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	}) {
 		return nil, ErrSettings
 	}
-	if err := s.sandbox(goos); err != nil {
-		return nil, err
+	if !s.NoSandbox && goos != "linux" { // it is seccomp's, which no other system's program has
+		return nil, ErrSandbox
 	}
 	if err := checkNetwork(c); err != nil {
 		return nil, err
@@ -327,14 +327,6 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	v.wait()
 	v.goroutine(v.teller)
 	return v, nil
-}
-
-// sandbox refuses the sandbox on a system other than Linux: it is seccomp's, which no other system's program has.
-func (s Settings) sandbox(goos string) error {
-	if !s.NoSandbox && goos != "linux" {
-		return ErrSandbox
-	}
-	return nil
 }
 
 // checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used or whose tap
@@ -937,13 +929,7 @@ func (v *VM) teller() {
 		}
 		v.queue = v.queue[1:]
 		seen := v.orders
-		v.telling = true
-		v.cond.Broadcast()
-		v.mu.Unlock()
-		r := v.cfg.Tell(t.act)
-		v.mu.Lock()
-		v.telling = false
-		v.cond.Broadcast()
+		r := v.tell(t.act)
 		if _, off := t.act.(machine.GuestOff); !off || r.Outcome != machine.Refused || r.Constraint != busy {
 			continue
 		}
@@ -968,13 +954,19 @@ func (v *VM) say1(t told) {
 		v.queue[0].text = t.text[n:]
 	}
 	v.held -= n
+	v.tell(machine.GuestWrote{Computer: v.cfg.Computer, Start: t.p.start, Text: text})
+}
+
+// tell tells the machine act, with the lock let go meanwhile.
+func (v *VM) tell(act machine.Act) machine.Result {
 	v.telling = true
 	v.cond.Broadcast()
 	v.mu.Unlock()
-	v.cfg.Tell(machine.GuestWrote{Computer: v.cfg.Computer, Start: t.p.start, Text: text})
+	r := v.cfg.Tell(act)
 	v.mu.Lock()
 	v.telling = false
 	v.cond.Broadcast()
+	return r
 }
 
 // Close ends the process and every goroutine of the VM but one that is in Tell, and unlocks the directory. It is safe to

@@ -67,6 +67,10 @@ type Place struct {
 	Apart bool
 }
 
+func byPlace(x, y Place) int {
+	return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
+}
+
 // Quantity is one physical quantity and every place the capture shows it.
 type Quantity struct {
 	Kind   Kind
@@ -224,9 +228,7 @@ func Aliases(rs []Resource, rules profile.Aliases) Table {
 	var t Table
 	for _, id := range slices.Sorted(maps.Keys(b.qs)) {
 		q := b.qs[id]
-		slices.SortFunc(q.Places[1:], func(x, y Place) int {
-			return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-		})
+		slices.SortFunc(q.Places[1:], byPlace)
 		t.Quantities = append(t.Quantities, *q)
 	}
 	return t
@@ -400,9 +402,7 @@ func (b *builder) states(bd *body) {
 func (b *builder) identities() {
 	for _, text := range slices.Sorted(maps.Keys(b.serials)) {
 		places := b.serials[text]
-		slices.SortFunc(places, func(x, y Place) int {
-			return cmp.Or(strings.Compare(x.Path, y.Path), strings.Compare(x.Pointer, y.Pointer))
-		})
+		slices.SortFunc(places, byPlace)
 		members := map[string]string{}
 		one := true
 		for _, p := range places {

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/platform"
 )
@@ -87,11 +88,7 @@ func (c *Controller) acceptLink(ln net.Listener, k int) {
 			return // by Close or by a failed Open
 		}
 		if err != nil {
-			t := c.cfg.Clock.NewTimer(acceptPause)
-			select {
-			case <-t.C():
-			case <-c.quitCtx.Done():
-				t.Stop()
+			if clock.Wait(c.quitCtx, c.cfg.Clock, acceptPause) != nil {
 				return
 			}
 			continue

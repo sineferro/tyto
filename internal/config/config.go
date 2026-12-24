@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -38,7 +35,7 @@ type Value struct {
 	Secret    bool
 }
 
-// String and MarshalJSON keep a secret out of any rendering, not only Dump.
+// String and MarshalJSON keep a secret out of any rendering.
 func (v Value) String() string {
 	if v.Secret {
 		return "[redacted] (" + v.From + ")"
@@ -60,10 +57,6 @@ func (v Value) Format(f fmt.State, _ rune) { fmt.Fprint(f, v.String()) }
 // Effective is the resolved configuration. A key nothing sets is absent.
 type Effective map[string]Value
 
-func usagef(format string, a ...any) error {
-	return &exit.Error{Kind: exit.Usage, Err: fmt.Errorf(format, a...)}
-}
-
 // Resolve returns exit.Usage errors for bad input and exit.Internal for a default given to a
 // secret.
 func Resolve(keys []Key, s Sources) (Effective, error) {
@@ -78,10 +71,10 @@ func Resolve(keys []Key, s Sources) (Effective, error) {
 	for name := range s.Flags {
 		k, ok := known[name]
 		if !ok {
-			return nil, usagef("unknown flag --%s", name)
+			return nil, exit.Usagef("unknown flag --%s", name)
 		}
 		if k.Secret {
-			return nil, usagef("--%s is a credential: set %s in the environment", name, k.Env)
+			return nil, exit.Usagef("--%s is a credential: set %s in the environment", name, k.Env)
 		}
 	}
 	file, err := parseFile(s.File, known)
@@ -133,47 +126,31 @@ func parseFile(data []byte, known map[string]Key) (map[string]string, error) {
 	case errors.Is(err, yamlread.ErrEmpty):
 		return out, nil
 	case errors.Is(err, yamlread.ErrDocuments):
-		return nil, usagef("config file: one YAML document only")
+		return nil, exit.Usagef("config file: one YAML document only")
 	case err != nil:
-		return nil, usagef("config file %v", err)
+		return nil, exit.Usagef("config file %v", err)
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		return nil, usagef("config file: line %d: want a mapping of flag names to values", root.Line)
+		return nil, exit.Usagef("config file: line %d: want a mapping of flag names to values", root.Line)
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, val := root.Content[i], root.Content[i+1]
 		k, ok := known[key.Value]
 		if !ok {
-			return nil, usagef("config file: line %d: an unknown key", key.Line)
+			return nil, exit.Usagef("config file: line %d: an unknown key", key.Line)
 		}
 		if k.Secret {
-			return nil, usagef("config file: line %d: %s is a credential: set %s in the environment", key.Line, k.Name,
+			return nil, exit.Usagef("config file: line %d: %s is a credential: set %s in the environment", key.Line, k.Name,
 				k.Env)
 		}
 		if val.Kind != yaml.ScalarNode {
-			return nil, usagef("config file: line %d: %s must be a single value", val.Line, k.Name)
+			return nil, exit.Usagef("config file: line %d: %s must be a single value", val.Line, k.Name)
 		}
 		if _, dup := out[k.Name]; dup {
-			return nil, usagef("config file: line %d: %s is set twice", key.Line, k.Name)
+			return nil, exit.Usagef("config file: line %d: %s is set twice", key.Line, k.Name)
 		}
 		out[k.Name] = val.Value
 	}
 	return out, nil
-}
-
-// Dump lists the effective config sorted by key, secrets left out.
-func (e Effective) Dump() string {
-	names := make([]string, 0, len(e))
-	for n, v := range e {
-		if !v.Secret {
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	for _, n := range names {
-		fmt.Fprintf(&b, "%s = %s (%s)\n", n, strconv.Quote(e[n].Val), e[n].From)
-	}
-	return b.String()
 }

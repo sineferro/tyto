@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"math"
 	"reflect"
 	"regexp"
@@ -26,6 +27,7 @@ import (
 // The kinds of refusal.
 var (
 	ErrMissing      = errors.New("is missing")
+	ErrEntries      = errors.New("holds more entries than allowed")
 	ErrRead         = errors.New("cannot be read")
 	ErrNotRegular   = errors.New("is not a regular file")
 	ErrBytes        = errors.New("is over the byte limit")
@@ -341,6 +343,38 @@ func (r *Reader) Count(kind yaml.Kind, held, depth int) error {
 	return nil
 }
 
+// Pairs are the keys and values of the mapping node n, in the order written.
+func Pairs(n *yaml.Node) iter.Seq2[*yaml.Node, *yaml.Node] {
+	return func(yield func(k, v *yaml.Node) bool) {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if !yield(n.Content[i], n.Content[i+1]) {
+				return
+			}
+		}
+	}
+}
+
+// Below is the value at the keys, each in the mapping that the one before it holds, or nil. n may be a document, whose
+// one value is read, or nil.
+func Below(n *yaml.Node, keys ...string) *yaml.Node {
+	if n != nil && n.Kind == yaml.DocumentNode && len(n.Content) > 0 {
+		n = n.Content[0]
+	}
+	for _, key := range keys {
+		if n == nil {
+			return nil
+		}
+		var v *yaml.Node
+		for k, held := range Pairs(n) {
+			if k.Value == key {
+				v = held
+			}
+		}
+		n = v
+	}
+	return n
+}
+
 // twice reports whether a mapping holds a key twice, compared as the decoder compares them.
 func twice(n *yaml.Node) bool {
 	if n.Kind != yaml.MappingNode {
@@ -577,39 +611,47 @@ func Numbers(t reflect.Type, n *yaml.Node, at string) error {
 		}
 		return nil
 	}
+	var err error
+	Parts(t, n, at, func(t reflect.Type, n *yaml.Node, at string) bool {
+		err = Numbers(t, n, at)
+		return err == nil
+	})
+	return err
+}
+
+// Parts gives f each node right below n, which a t is to be read from, with the type it is read as and its place under at,
+// until f says false: a list's items, a map's values, and what a struct has a field for, the fields inline in it as n itself.
+// It says whether n is what holds such parts of a t.
+func Parts(t reflect.Type, n *yaml.Node, at string, f func(t reflect.Type, n *yaml.Node, at string) bool) bool {
 	switch {
 	case t.Kind() == reflect.Slice && n.Kind == yaml.SequenceNode:
 		for i, c := range n.Content {
-			if err := Numbers(t.Elem(), c, at+"/"+strconv.Itoa(i)); err != nil {
-				return err
+			if !f(t.Elem(), c, at+"/"+strconv.Itoa(i)) {
+				return true
 			}
 		}
 	case t.Kind() == reflect.Map && n.Kind == yaml.MappingNode:
-		for i := 1; i < len(n.Content); i += 2 {
-			if err := Numbers(t.Elem(), n.Content[i], at); err != nil {
-				return err
+		for _, v := range Pairs(n) {
+			if !f(t.Elem(), v, at) {
+				return true
 			}
 		}
 	case t.Kind() == reflect.Struct && n.Kind == yaml.MappingNode:
 		for i := range t.NumField() {
-			f := t.Field(i)
-			key, options, _ := strings.Cut(f.Tag.Get("yaml"), ",")
-			if options == "inline" {
-				if err := Numbers(f.Type, n, at); err != nil {
-					return err
-				}
-				continue
+			field := t.Field(i)
+			key, options, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+			v, place := n, at
+			if options != "inline" {
+				v, place = Below(n, key), at+"/"+key
 			}
-			for k := 0; k+1 < len(n.Content); k += 2 {
-				if n.Content[k].Value == key {
-					if err := Numbers(f.Type, n.Content[k+1], at+"/"+key); err != nil {
-						return err
-					}
-				}
+			if v != nil && !f(field.Type, v, place) {
+				return true
 			}
 		}
+	default:
+		return false
 	}
-	return nil
+	return true
 }
 
 // APIVersion is the one version every file of a roost, and tyto's own rule files and baselines, are written at.
@@ -634,4 +676,34 @@ func Header(doc *yaml.Node, apiVersion, kind string) error {
 		return ErrKind
 	}
 	return nil
+}
+
+// maxDotfiles is the most dotfiles a listing reads past, beyond the entries it takes.
+const maxDotfiles = 4096
+
+// Entries is every entry of the directory d but its dotfiles, in no order, and at most most of them. More of them is
+// ErrEntries, as is a directory too full of dotfiles to read through; a d that does not list is ErrRead.
+func Entries(d fs.File, most int) ([]fs.DirEntry, error) {
+	rd, ok := d.(fs.ReadDirFile)
+	if !ok {
+		return nil, ErrRead
+	}
+	var out []fs.DirEntry
+	for read := 0; ; {
+		es, err := rd.ReadDir(256)
+		read += len(es)
+		for _, e := range es {
+			if !strings.HasPrefix(e.Name(), ".") {
+				out = append(out, e)
+			}
+		}
+		switch {
+		case err != nil && !errors.Is(err, io.EOF):
+			return nil, ErrRead
+		case len(out) > most || read > most+maxDotfiles:
+			return nil, ErrEntries
+		case err != nil:
+			return out, nil
+		}
+	}
 }

@@ -208,15 +208,7 @@ func (s *state) logout() (string, *stop, error) {
 	}
 	rep, st := s.do(s.final, call{phase: capdir.PhaseSession, method: "DELETE", target: s.session, creds: true, exempt: true,
 		unpaced: s.recovery > 0})
-	outcome, why := "ok", ""
-	switch {
-	case errors.Is(rep.err, wire.ErrTimeout):
-		outcome, why = "timeout", describe(rep.err, s.r.Limits.MaxBody)
-	case rep.resp == nil:
-		outcome, why = "failed", describe(rep.err, s.r.Limits.MaxBody)
-	case rep.resp.Status < 200 || rep.resp.Status > 299:
-		outcome, why = "failed", fmt.Sprintf("status %d", rep.resp.Status)
-	}
+	outcome, why := s.deleted(rep)
 	var err error
 	if why != "" {
 		err = fmt.Errorf("the session was not deleted: %s", why) // its path is the BMC's to name
@@ -310,17 +302,24 @@ func (s *state) hiddenPath(d capdir.Digest, id string) string {
 func (s *state) deleteOne(path string) (outcome, why string, st *stop) {
 	rep, st := s.do(s.final, call{phase: capdir.PhaseSession, method: "DELETE", target: path, creds: true, exempt: true,
 		stale: true})
+	outcome, why = s.deleted(rep)
+	if outcome == "failed" && rep.resp != nil && rep.resp.Status == http.StatusNotFound {
+		return "gone", "", st
+	}
+	return outcome, why, st
+}
+
+// deleted says how the DELETE of a session that rep answers went, and why not well.
+func (s *state) deleted(rep reply) (outcome, why string) {
 	switch {
 	case errors.Is(rep.err, wire.ErrTimeout):
-		return "timeout", "timeout", st
+		return "timeout", describe(rep.err, s.r.Limits.MaxBody)
 	case rep.resp == nil:
-		return "failed", describe(rep.err, s.r.Limits.MaxBody), st
-	case rep.resp.Status == http.StatusNotFound:
-		return "gone", "", st
-	case rep.resp.Status < 200 || rep.resp.Status > 299:
-		return "failed", fmt.Sprintf("status %d", rep.resp.Status), st
+		return "failed", describe(rep.err, s.r.Limits.MaxBody)
+	case rep.resp.Status/100 != 2:
+		return "failed", fmt.Sprintf("status %d", rep.resp.Status)
 	}
-	return "ok", "", st
+	return "ok", ""
 }
 
 // collection reads a collection, holding no more links than the crawl does: the count it reports,
@@ -356,28 +355,15 @@ func readBack(rep reply) bool {
 // 200, or past --max-body, counts nothing; a stop before one reads no snapshot.
 func (s *state) snapshot(ctx context.Context) (*capdir.SessionCount, *stop) {
 	rep, st := s.get(ctx, call{phase: capdir.PhaseSession, target: s.collection, keep: true})
-	switch {
-	case st != nil:
+	if st != nil {
 		return nil, st
-	case !readBack(rep):
-		return &capdir.SessionCount{}, nil
 	}
-	count, n, ids := collection(rep.resp.Body, s.r.Limits)
-	if count != nil {
-		n = *count
-	}
-	return &capdir.SessionCount{Count: n, Own: s.session != "" && slices.Contains(ids, s.session)}, nil
+	return s.snapshotOf(rep, []string{s.session}), nil
 }
 
 // members lists the members of the Systems collection, from done when an earlier run read it.
 func (s *state) members(ctx context.Context, done *reply) ([]string, *stop) {
-	var rep reply
-	var st *stop
-	if done != nil {
-		rep = *done
-	} else {
-		rep, st = s.get(ctx, call{phase: capdir.PhaseHost, target: s.systems, keep: true})
-	}
+	rep, st := s.hostRead(ctx, call{target: s.systems}, done)
 	if st != nil || !readBack(rep) {
 		return nil, st
 	}
@@ -386,6 +372,15 @@ func (s *state) members(ctx context.Context, done *reply) ([]string, *stop) {
 		ids = append(ids, "") // the members it holds no id for, one key with no state
 	}
 	return ids, nil
+}
+
+// hostRead is the answer to c, a read of the host's state, or done, the one an earlier run had.
+func (s *state) hostRead(ctx context.Context, c call, done *reply) (reply, *stop) {
+	if done != nil {
+		return *done, nil
+	}
+	c.phase, c.keep = capdir.PhaseHost, true
+	return s.get(ctx, c)
 }
 
 // maxSystems bounds the systems the host phase reads, far past the few a node holds.
@@ -409,14 +404,9 @@ func (s *state) powerStates(ctx context.Context, systems []string, done map[stri
 		if i >= maxSystems || !plainPath(id) {
 			continue
 		}
-		var rep reply
-		if l := done[id]; l != nil {
-			rep = *l
-		} else {
-			var st *stop
-			if rep, st = s.get(ctx, call{phase: capdir.PhaseHost, target: id, from: s.systems, keep: true}); st != nil {
-				return nil, nil, st
-			}
+		rep, st := s.hostRead(ctx, call{target: id, from: s.systems}, done[id])
+		if st != nil {
+			return nil, nil, st
 		}
 		if readBack(rep) {
 			states[id] = readStrict[struct{ PowerState string }](rep.resp.Body).PowerState // none leaves it empty

@@ -131,7 +131,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		if newestFirst(items) {
 			slices.Reverse(items)
 		}
-		g := &grown{EventLog: l, head: untagged(res.Header), shell: unlinked(res.Body), captured: items}
+		g := &grown{EventLog: l, head: untagged(res.Header), shell: withoutMember(res.Body, linkName), captured: items}
 		if svc, ok := s.src.Captured(l.Service); ok && svc.Status/100 == 2 {
 			if v, err := redfish.Locate(svc.Body, "/DateTime"); err == nil {
 				g.dated = svc.Body[v.Start:v.End]
@@ -654,11 +654,7 @@ func (b *logbook) named(name string) *grown {
 	if b == nil {
 		return nil
 	}
-	i := slices.IndexFunc(b.logs, func(g *grown) bool { return g.Name == name })
-	if i < 0 {
-		return nil
-	}
-	return b.logs[i]
+	return first(b.logs, func(g *grown) bool { return g.Name == name })
 }
 
 // commit makes ks, which check took, the logs, which then take the machine's events from those after its present, the

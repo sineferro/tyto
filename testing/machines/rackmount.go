@@ -56,10 +56,10 @@ resources:
 
 var versioned = regexp.MustCompile(`^#([A-Za-z0-9]+)\.(v[0-9]+_[0-9]+_[0-9]+)\.([A-Za-z0-9]+)$`)
 
-// Rackmount is the machine file of the mockup in dir: one resource for each index.json, in path order, and its
+// rackmount is the machine file of the mockup in dir: one resource for each index.json, in path order, and its
 // $metadata as text. A body that names a versioned schema is built as it; a message registry file is a document, so it
 // is not.
-func Rackmount(dir string) ([]byte, error) {
+func rackmount(dir string) ([]byte, error) {
 	files := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -224,7 +224,7 @@ func reap(dir string) error {
 // machine made of the mockup, every file and directory in it read-only. Ignored files are left out, since tyto treats
 // them as raw data; a raw capture directory or a marker the listing holds anyway is refused.
 func made(parent, roostDir, mockup string) (string, error) {
-	machine, err := Rackmount(mockup)
+	machine, err := rackmount(mockup)
 	if err != nil {
 		return "", err
 	}

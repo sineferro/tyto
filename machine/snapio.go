@@ -72,9 +72,7 @@ func (img *Image) Powered(computer string) bool {
 
 // poweredIn says whether a computer whose power region reads power, with sched pending, is on or about to change.
 func poweredIn(power string, sched []pending, computer string) bool {
-	return power == PowerOn || slices.ContainsFunc(sched, func(p pending) bool {
-		return p.Target == computer && slices.Contains(requestWords, p.Event)
-	})
+	return power == PowerOn || requestIn(sched, computer) >= 0
 }
 
 // Powered says whether computer is on now, or has a power or reset transition pending: what Image.Powered says of a
@@ -307,13 +305,6 @@ func (w *walker) misplaced(depth int) error {
 	return w.skip(depth)
 }
 
-func (w *walker) count() error {
-	if w.entries++; w.entries > w.limit {
-		return jsonwalk.ErrBound
-	}
-	return nil
-}
-
 func (w *walker) top() error {
 	seen := map[string]bool{}
 	return w.members(func(k string) error {
@@ -344,11 +335,8 @@ func (w *walker) top() error {
 			return err
 		case k == "sku" && kind == '"':
 			s, err := w.text()
-			if err != nil {
-				return err
-			}
 			w.sku = &s
-			return nil
+			return err
 		case k == "seed" && kind == '0':
 			n, err := w.number()
 			if err != nil {
@@ -384,8 +372,14 @@ func (w *walker) top() error {
 	})
 }
 
-// fields walks an object of string members, and returns the named ones; each may be there once.
+// fields walks a state entry or a transition, an object of string members, and returns the named ones; each may be there once.
 func (w *walker) fields(names ...string) (map[string]string, error) {
+	if w.entries++; w.entries > w.limit {
+		return nil, jsonwalk.ErrBound
+	}
+	if w.w.Kind() != '{' {
+		return nil, w.misplaced(3)
+	}
 	got := make(map[string]string, len(names))
 	err := w.members(func(k string) error {
 		_, dup := got[k]
@@ -403,18 +397,12 @@ func (w *walker) fields(names ...string) (map[string]string, error) {
 }
 
 func (w *walker) entry(k string) error {
-	if err := w.count(); err != nil {
-		return err
-	}
 	// Restore's check refuses any key the machine does not hold, which no text outside the grammar is.
 	key := Key(k)
 	if key.Class() == QuantityKey {
 		if w.qs++; w.qs > maxQuantities {
 			return jsonwalk.ErrBound
 		}
-	}
-	if w.w.Kind() != '{' {
-		return w.misplaced(3)
 	}
 	f, err := w.fields("text", "validity")
 	if err != nil || w.bad {
@@ -432,12 +420,6 @@ func (w *walker) entry(k string) error {
 }
 
 func (w *walker) transition() error {
-	if err := w.count(); err != nil {
-		return err
-	}
-	if w.w.Kind() != '{' {
-		return w.misplaced(3)
-	}
 	f, err := w.fields("due", "target", "event")
 	if err != nil || w.bad {
 		return err

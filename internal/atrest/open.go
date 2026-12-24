@@ -86,10 +86,6 @@ func Lock(clk clock.Clock, dir string, exclusive bool) (*os.File, error) {
 	}
 }
 
-// Kind is how a failure from the system is reported: one the operator can fix is a usage error, anything else
-// internal.
-func Kind(err error) exit.Kind { return kindOf(err) }
-
 // Dir is an output directory made by Open.
 type Dir struct {
 	Path string
@@ -99,10 +95,10 @@ func fail(kind exit.Kind, format string, a ...any) error {
 	return &exit.Error{Kind: kind, Err: fmt.Errorf(format, a...)}
 }
 
-// kindOf is how a failure from the system is reported: one the operator can fix (no permission, a read-only
+// Kind is how a failure from the system is reported: one the operator can fix (no permission, a read-only
 // filesystem, a full disk or quota, an immutable directory, a name too long, an entry in the way) is a usage
 // error, anything else internal.
-func kindOf(err error) exit.Kind {
+func Kind(err error) exit.Kind {
 	for _, errno := range []error{syscall.EACCES, syscall.EROFS, syscall.ENOSPC, syscall.EDQUOT, syscall.EPERM,
 		syscall.ENAMETOOLONG, syscall.EEXIST} {
 		if errors.Is(err, errno) {
@@ -134,7 +130,7 @@ func Open(base, out, label string, now time.Time) (Dir, error) {
 	}
 	wd, err := os.Getwd()
 	if err != nil {
-		return Dir{}, fail(kindOf(err), "working directory: %v", err)
+		return Dir{}, fail(Kind(err), "working directory: %v", err)
 	}
 	if out == "" {
 		root, err := rawRoot(base, wd)
@@ -155,10 +151,10 @@ func Open(base, out, label string, now time.Time) (Dir, error) {
 	full := filepath.Join(existing, filepath.Join(missing...))
 	root, err := os.OpenRoot(existing)
 	if err != nil {
-		return Dir{}, fail(kindOf(err), "%v", err)
+		return Dir{}, fail(Kind(err), "%v", err)
 	}
 	defer root.Close()
-	if tree := workTree(existing); tree != "" {
+	if tree := WorkTree(existing); tree != "" {
 		if err := checkIgnored(tree, full+"/"); err != nil {
 			return Dir{}, err
 		}
@@ -174,14 +170,14 @@ func Open(base, out, label string, now time.Time) (Dir, error) {
 func Retake(out string) (Dir, error) {
 	path, err := filepath.Abs(out)
 	if err != nil {
-		return Dir{}, fail(kindOf(err), "working directory: %v", err)
+		return Dir{}, fail(Kind(err), "working directory: %v", err)
 	}
 	if path, err = filepath.EvalSymlinks(path); err != nil {
-		return Dir{}, fail(kindOf(err), "%v", err)
+		return Dir{}, fail(Kind(err), "%v", err)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return Dir{}, fail(kindOf(err), "%v", err)
+		return Dir{}, fail(Kind(err), "%v", err)
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || info.Mode().Perm() != 0o700 || int(st.Uid) != os.Geteuid() {
@@ -213,7 +209,7 @@ func rawRoot(base, wd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if tree := workTree(root); tree != "" {
+	if tree := WorkTree(root); tree != "" {
 		root = tree
 	}
 	return root, nil
@@ -256,7 +252,7 @@ func mkdirs(root *os.Root, missing []string, full string) error {
 			return undo(fail(exit.Usage, "%s: %w", path, ErrExists))
 		}
 		if err != nil {
-			return undo(fail(kindOf(err), "%s: %v", path, errors.Unwrap(err)))
+			return undo(fail(Kind(err), "%s: %v", path, errors.Unwrap(err)))
 		}
 		if !info.IsDir() {
 			return undo(fail(exit.Usage, "%s: not a directory", path))
@@ -326,14 +322,14 @@ func resolve(path string) (existing string, missing []string, err error) {
 			}
 			missing = []string{elem}
 		case err != nil:
-			return refuse(kindOf(err), err.Error())
+			return refuse(Kind(err), err.Error())
 		case info.Mode()&fs.ModeSymlink != 0:
 			if links++; links > maxLinks {
 				return refuse(exit.Usage, "has too many links")
 			}
 			target, err := os.Readlink(next)
 			if err != nil {
-				return refuse(kindOf(err), err.Error())
+				return refuse(Kind(err), err.Error())
 			}
 			if filepath.IsAbs(target) {
 				cur = "/"
@@ -348,12 +344,9 @@ func resolve(path string) (existing string, missing []string, err error) {
 	return cur, missing, nil
 }
 
-// WorkTree is the nearest directory from dir upward that holds a .git entry, or "" for none.
-func WorkTree(dir string) string { return workTree(dir) }
-
-// workTree is the nearest directory from dir upward that holds a .git entry, or "" for none. An entry
+// WorkTree is the nearest directory from dir upward that holds a .git entry, or "" for none. An entry
 // that cannot be looked at is taken as one, so git is asked and fails rather than the check being skipped.
-func workTree(dir string) string {
+func WorkTree(dir string) string {
 	for d := dir; ; d = filepath.Dir(d) {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
 			return d
@@ -429,7 +422,7 @@ func checkIgnoredAt(path, suffix string) error {
 	if err != nil {
 		return err
 	}
-	if tree := workTree(existing); tree != "" {
+	if tree := WorkTree(existing); tree != "" {
 		return checkIgnored(tree, filepath.Join(existing, filepath.Join(missing...))+suffix)
 	}
 	return nil

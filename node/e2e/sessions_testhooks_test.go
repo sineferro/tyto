@@ -5,7 +5,6 @@
 package e2e_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,13 +17,14 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
-// wallNode serves a on the wall clock, returning the node and a stop that ends it and returns what Serve did.
-func wallNode(t *testing.T, a answers) (*node.Node, func() error) {
+// wallNode serves a on the wall clock, returning the node and a stop that ends it.
+func wallNode(t *testing.T, a answers) (*node.Node, func()) {
 	t.Helper()
 	cfg := rootCfg(t, testkit.Loopback())
 	cfg.Capture, cfg.Seed, cfg.Profiles = sessionStore(t, a), []byte("node-seed"), withRules(t, nil)
@@ -33,29 +33,7 @@ func wallNode(t *testing.T, a answers) (*node.Node, func() error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	stopped := false
-	var served error
-	stop := func() error {
-		if !stopped {
-			stopped = true
-			cancel()
-			select {
-			case served = <-done:
-			case <-time.After(failsafe):
-				served = errors.New("Serve did not return once its context ended")
-			}
-		}
-		return served
-	}
-	t.Cleanup(func() {
-		if err := stop(); err != nil {
-			t.Error(err)
-		}
-	})
-	return n, stop
+	return n, nodetest.Serving(t, n)
 }
 
 func TestSessionDeleteHang(t *testing.T) {
@@ -86,9 +64,7 @@ func TestSessionDeleteHang(t *testing.T) {
 			t.Errorf("%d sessions during the hang, want the one the DELETE named still live", got)
 		}
 		login(t, n)
-		if err := stop(); err != nil {
-			t.Fatal(err)
-		}
+		stop()
 		if err := hung.SetReadDeadline(time.Now().Add(failsafe)); err != nil {
 			t.Fatal(err)
 		}

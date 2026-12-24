@@ -70,7 +70,7 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 		if c.cfg.Recipe.KCS != 0 {
 			return c.kcs(ctx, r, body)
 		}
-		return c.ssifExchange(ctx, r, body)
+		return c.newSSIFHost(r).exchange(ctx, body)
 	})
 }
 

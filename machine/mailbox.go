@@ -138,11 +138,7 @@ func orderText(entries []string) string {
 // reorder writes a computer's boot order as its region has it, "" for none, for its next boot to be given.
 func (tx *txn) reorder(computer, text string) {
 	tx.ordered = append(tx.ordered, computer)
-	if text == "" {
-		tx.drop(Region(computer, BootEntries))
-		return
-	}
-	tx.put(Region(computer, BootEntries), text)
+	tx.putOrDrop(Region(computer, BootEntries), text)
 }
 
 // stagedText says whether v is a value a setting named name can stage: a boot order a list of entries, none empty,
@@ -159,13 +155,6 @@ func stagedText(name, v string) bool {
 }
 
 func (m *Core) boot(tx *txn, a Boot) {
-	set := func(item, text string) {
-		if text == "" {
-			tx.drop(Region(a.Computer, item))
-		} else {
-			tx.put(Region(a.Computer, item), text)
-		}
-	}
 	enabled := Once
 	switch {
 	case a.Disabled:
@@ -176,8 +165,8 @@ func (m *Core) boot(tx *txn, a Boot) {
 	if a.Target == "" {
 		a.Next, enabled = "", ""
 	}
-	set(BootTarget, a.Target)
-	set(BootMode, a.Mode)
-	set(BootNext, a.Next)
-	set(BootEnabled, enabled)
+	tx.putOrDrop(Region(a.Computer, BootTarget), a.Target)
+	tx.putOrDrop(Region(a.Computer, BootMode), a.Mode)
+	tx.putOrDrop(Region(a.Computer, BootNext), a.Next)
+	tx.putOrDrop(Region(a.Computer, BootEnabled), enabled)
 }

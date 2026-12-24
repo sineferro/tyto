@@ -21,11 +21,7 @@ func (a Media) do(m *Core, tx *txn, _ Source) Result {
 	if _, held := tx.get(key); a.Image != "" && !held && len(tx.keys(MediaKey, a.Computer)) >= maxMedia {
 		return invalid
 	}
-	if a.Image == "" {
-		tx.drop(key)
-	} else {
-		tx.put(key, a.Image)
-	}
+	tx.putOrDrop(key, a.Image)
 	m.told(tx, a.Computer, backend.Media)
 	return Result{}
 }

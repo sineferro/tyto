@@ -64,9 +64,6 @@ func New(x *roost.Expanded) (*Tree, error) {
 // PlatformID is the platform id a capture of the tree records.
 func (t *Tree) PlatformID() string { return t.m.PlatformID }
 
-// Ref is a reference to a resource.
-func Ref(p string) roost.Object { return roost.Object{{Name: "@odata.id", Value: p}} }
-
 // Shut is the tree with the host off: the dark controllers' resources gone, each that another controller's body links
 // answering in the host-off error form with body, and the host-off edits made to what still answers.
 func (t *Tree) Shut(body []byte) error {

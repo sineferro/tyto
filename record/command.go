@@ -46,9 +46,7 @@ var Flags = []config.Flag{
 type Env = config.Env
 
 // Main is tyto record, given the flags set, by name. Its error carries the run's exit code (exit.Code).
-func Main(ctx context.Context, env Env, set map[string]string) error { return execute(ctx, env, set) }
-
-func execute(ctx context.Context, env Env, set map[string]string) error {
+func Main(ctx context.Context, env Env, set map[string]string) error {
 	ctx, cut, abort, stop := signals(ctx)
 	defer stop()
 	p, err := configure(set)

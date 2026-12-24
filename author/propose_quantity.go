@@ -12,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -137,14 +138,13 @@ func (p *proposer) sharedRow(m measure, signal, shares string) {
 // ownSignal proposes a signal of its own for the measure of m, with the row that binds it, and the chassis the signals hang
 // on where the hardware file has none.
 func (p *proposer) ownSignal(m measure) {
-	rows := counterRows(p.now(m.hw))
+	patterns := counterPatterns(p.now(m.hw))
+	held := func(id string) bool {
+		return slices.ContainsFunc(patterns, func(pat string) bool { ok, _ := path.Match(pat, id); return ok })
+	}
 	counter := m.q.Kind == generate.Counter
 	id, free := signalName(m.q.ID(), func(id string) bool {
-		if p.signalHeld(m.hw, id) {
-			return true
-		}
-		_, held := heldBy(rows, id)
-		return !counter && held
+		return p.signalHeld(m.hw, id) || !counter && held(id)
 	})
 	if !free {
 		first, _ := signalName(m.q.ID(), func(string) bool { return false })
@@ -156,7 +156,7 @@ func (p *proposer) ownSignal(m measure) {
 	if counter {
 		sig.Value = Map{{"from", "counter(0)"}}
 		sig.Judgements = []string{"one capture shows no rate: give the counter the rate it counts at"}
-		if _, held := heldBy(rows, id); !held {
+		if !held(id) {
 			sig.Judgements = append(sig.Judgements,
 				"no row of the counter table holds it, so it never resets: add it to the row of what resets it")
 		}
@@ -316,33 +316,21 @@ func (p *proposer) shared(set, hw, place string) (string, string) {
 	return "", ""
 }
 
-// counterRows are the counter table's rows of a hardware file, each by name with its patterns.
-func counterRows(hw *yaml.Node) map[string][]string {
-	out := map[string][]string{}
+// counterPatterns are the patterns of the counter table's rows of a hardware file.
+func counterPatterns(hw *yaml.Node) []string {
+	var out []string
 	n := nodeAt(hw, "/counters")
 	if n == nil || n.Kind != yaml.MappingNode {
-		return out
+		return nil
 	}
-	for k, v := range pairs(n) {
+	for _, v := range yamlread.Pairs(n) {
 		if s := nodeAt(v, "/signals"); s != nil {
 			for _, x := range s.Content {
-				out[k.Value] = append(out[k.Value], x.Value)
+				out = append(out, x.Value)
 			}
 		}
 	}
 	return out
-}
-
-// heldBy is the row of the counter table that holds the signal id, and whether one does.
-func heldBy(rows map[string][]string, id string) (string, bool) {
-	for _, name := range slices.Sorted(maps.Keys(rows)) {
-		for _, pat := range rows[name] {
-			if ok, _ := path.Match(pat, id); ok {
-				return name, true
-			}
-		}
-	}
-	return "", false
 }
 
 func (p *proposer) states(g Gap) {

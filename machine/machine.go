@@ -48,6 +48,9 @@ const (
 	NotSampled Validity = "not-sampled"
 )
 
+// Validities are every validity a value may have.
+var Validities = []Validity{Valid, Unpowered, Absent, Failed, NotSampled}
+
 // Change is one key's new value, or its removal when Gone.
 type Change struct {
 	Key   Key

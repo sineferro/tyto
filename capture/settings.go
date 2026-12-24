@@ -69,14 +69,12 @@ var Exits = []exit.Row{
 // both, the log, standard error, and the sanitize phase's words, standard output.
 type Env = config.Env
 
-// Main is tyto capture, given the flags set, by name. Its error carries the run's exit code (exit.Code).
-func Main(ctx context.Context, env Env, set map[string]string) error { return execute(ctx, env, set) }
-
 func logger(env Env) *slog.Logger {
 	return logx.New(env.Stderr, clock.Real(), "capture", "local", "capture", redacted)
 }
 
-func execute(ctx context.Context, env Env, set map[string]string) error {
+// Main is tyto capture, given the flags set, by name. Its error carries the run's exit code (exit.Code).
+func Main(ctx context.Context, env Env, set map[string]string) error {
 	ctx, abandon, stop := signals(ctx)
 	defer stop()
 	log := logger(env)

@@ -76,9 +76,7 @@ func streamAnswer(conn io.Writer, method string, a controller.Answer) bool {
 	}
 	if method != http.MethodHead {
 		for _, p := range append([][]byte{a.Body}, a.Parts...) {
-			if _, err := w.Write(p); err != nil {
-				return false
-			}
+			_, _ = w.Write(p) // a write that fails fails the flush too
 		}
 	}
 	return w.Flush() == nil

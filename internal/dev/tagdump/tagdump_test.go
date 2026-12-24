@@ -471,6 +471,7 @@ func f() {
 	l.r.decode("x.yaml", "Beta", &v)
 	decodeJSON(name, "Gamma", &v)
 	header(name, "Delta", doc)
+	document(data, "Doc", limits, nil)
 	for _, f := range []struct{ name, kind string; v any }{{"a.yaml", "Eps", &x}, {"b.json", "Zeta", &y, false}} {
 	}
 }`,
@@ -488,7 +489,7 @@ func g() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Alpha", "Beta", "Delta", "Eps", "Gamma", "Zeta"}; !slices.Equal(got, want) {
+	if want := []string{"Alpha", "Beta", "Delta", "Doc", "Eps", "Gamma", "Zeta"}; !slices.Equal(got, want) {
 		t.Errorf("kinds %v, want %v", got, want)
 	}
 	t.Run("a novel kind is reported", func(t *testing.T) {

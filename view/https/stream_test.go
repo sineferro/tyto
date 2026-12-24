@@ -84,13 +84,13 @@ func hashing(got chan<- string) func(*controller.Request) controller.Answer {
 }
 
 // served runs s on a fault-capable listener with lim and gives its address and fault table.
-func served(t *testing.T, s *streamer, lim limits) (addr string, fs *fault.Table) {
+func served(t *testing.T, s *streamer, lim Limits) (addr string, fs *fault.Table) {
 	t.Helper()
 	return servedOn(t, s, listening(t), lim)
 }
 
 // servedOn is served on ln.
-func servedOn(t *testing.T, s *streamer, ln net.Listener, lim limits) (addr string, fs *fault.Table) {
+func servedOn(t *testing.T, s *streamer, ln net.Listener, lim Limits) (addr string, fs *fault.Table) {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
 	fs, err := fault.New(clk, []byte("seed"))
@@ -347,7 +347,7 @@ func TestStreamedBodies(t *testing.T) {
 					return controller.Answer{Unanswered: true}
 				}}
 				ln := watchingOn(t)
-				servedOn(t, s, ln, limits{conns: defaults.conns, guard: 50 * time.Millisecond})
+				servedOn(t, s, ln, Limits{Conns: defaults.Conns, Guard: 50 * time.Millisecond})
 				d := dialWatched(t, ln)
 				c := d.secure(t)
 				if !d.took(c, postHead(1000)+strings.Repeat("x", 100)) {
@@ -377,7 +377,7 @@ func TestStreamedBodies(t *testing.T) {
 			failed <- err
 			return controller.Answer{Unanswered: true}
 		}}
-		addr, _ := served(t, s, limits{conns: defaults.conns, guard: time.Hour})
+		addr, _ := served(t, s, Limits{Conns: defaults.Conns, Guard: time.Hour})
 		c := tlsDial(t, addr)
 		send(t, c, postHead(1000)+strings.Repeat("x", 10))
 		r := <-reading
@@ -402,7 +402,7 @@ func TestStreamedBodies(t *testing.T) {
 			}
 			return controller.Answer{Status: 200, Body: []byte("taken")}
 		}}
-		addr, _ := served(t, s, limits{conns: defaults.conns, guard: guard})
+		addr, _ := served(t, s, Limits{Conns: defaults.Conns, Guard: guard})
 		c := tlsDial(t, addr)
 		send(t, c, postHead(10))
 		<-late
@@ -608,7 +608,7 @@ func keepsMemoryFlat(t *testing.T) {
 		}
 		return controller.Answer{Status: 200, Body: []byte(strconv.FormatInt(n, 10))}
 	}}
-	addr, _ := served(t, s, limits{conns: defaults.conns, guard: time.Minute})
+	addr, _ := served(t, s, Limits{Conns: defaults.Conns, Guard: time.Minute})
 	c := tlsDial(t, addr)
 	br := bufio.NewReader(c)
 	go func() {

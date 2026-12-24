@@ -65,8 +65,6 @@ type split struct {
 
 type splits []split
 
-func (s *splits) String() string { return fmt.Sprint(*s) }
-
 func (s *splits) Set(v string) error {
 	pkg, n, ok := strings.Cut(v, "=")
 	k, err := strconv.Atoi(n)
@@ -85,8 +83,6 @@ type extra struct {
 
 type extras []extra
 
-func (e *extras) String() string { return fmt.Sprint(*e) }
-
 func (e *extras) Set(v string) error {
 	pkg, names, named := strings.Cut(v, "=")
 	x := extra{pkg: pkg}
@@ -103,8 +99,6 @@ func (e *extras) Set(v string) error {
 // pkgs is a repeated flag's packages.
 type pkgs []string
 
-func (p *pkgs) String() string { return fmt.Sprint(*p) }
-
 func (p *pkgs) Set(v string) error {
 	*p = append(*p, v)
 	return nil
@@ -112,8 +106,6 @@ func (p *pkgs) Set(v string) error {
 
 // part is a -part flag's K of N, counted from 1.
 type part struct{ k, n int }
-
-func (p *part) String() string { return fmt.Sprintf("%d/%d", p.k, p.n) }
 
 func (p *part) Set(v string) error {
 	ks, ns, ok := strings.Cut(v, "/")
@@ -143,52 +135,47 @@ func run(args []string, stdout, stderr io.Writer) int {
 	record := fs.Bool("record", false, "rewrite the times file from this run")
 	recordFrom := fs.String("record-from", "", "rewrite the times file from this go test -json run, and run nothing")
 	goBin := fs.String("go", "go", "the go command to run")
-	fs.Var(&only, "part", "K/N: run only part K of N balanced parts of the whole run")
-	fs.Var(&shards, "shard", "PACKAGE=COUNT: split a package's tests into COUNT processes")
+	fs.Func("part", "K/N: run only part K of N balanced parts of the whole run", only.Set)
+	fs.Func("shard", "PACKAGE=COUNT: split a package's tests into COUNT processes", shards.Set)
 	untagged := fs.String("untagged-only", "", "TAG: run only the tests that exist only without the tag")
 	needsGo := fs.Bool("race-needs-go", false,
 		"run only the packages whose test binary has a go statement of this module's code; -also or -skip names each e2e one")
-	fs.Var(&also, "also", "PACKAGE[=TEST,...]: keep a package, or add those tests of it, in a narrowed run")
-	fs.Var(&skip, "skip", "PACKAGE: leave a package out of the run")
-	fs.Var(&short, "short", "PACKAGE: run a package's tests with -short")
+	fs.Func("also", "PACKAGE[=TEST,...]: keep a package, or add those tests of it, in a narrowed run", also.Set)
+	fs.Func("skip", "PACKAGE: leave a package out of the run", skip.Set)
+	fs.Func("short", "PACKAGE: run a package's tests with -short", short.Set)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *asJSON && *jsonOut != "" {
-		fmt.Fprintln(stderr, "shard: -json-out is for a run printed as text, not -json")
-		return 2
+	fail := func(code int, why any) int {
+		fmt.Fprintln(stderr, "shard:", why)
+		return code
 	}
-	if (*record || *recordFrom != "") && *times == "" {
-		fmt.Fprintln(stderr, "shard: -record and -record-from need -times")
-		return 2
+	misuse := ""
+	switch {
+	case *asJSON && *jsonOut != "":
+		misuse = "-json-out is for a run printed as text, not -json"
+	case (*record || *recordFrom != "") && *times == "":
+		misuse = "-record and -record-from need -times"
+	case *record && *recordFrom != "":
+		misuse = "-record records this run, -record-from another: not both"
+	case len(also) > 0 && *untagged == "" && !*needsGo:
+		misuse = "-also needs -untagged-only or -race-needs-go"
+	case *untagged == "" && slices.ContainsFunc(also, func(x extra) bool { return x.tests != nil }):
+		misuse = "-also PACKAGE=TEST,... needs -untagged-only"
+	case *record && *untagged != "":
+		misuse = "-record needs every test, not -untagged-only"
+	case *record && only.n > 0:
+		misuse = "-record needs the whole run, not a -part"
 	}
-	if *record && *recordFrom != "" {
-		fmt.Fprintln(stderr, "shard: -record records this run, -record-from another: not both")
-		return 2
-	}
-	if len(also) > 0 && *untagged == "" && !*needsGo {
-		fmt.Fprintln(stderr, "shard: -also needs -untagged-only or -race-needs-go")
-		return 2
-	}
-	if *untagged == "" && slices.ContainsFunc(also, func(x extra) bool { return x.tests != nil }) {
-		fmt.Fprintln(stderr, "shard: -also PACKAGE=TEST,... needs -untagged-only")
-		return 2
-	}
-	if *record && *untagged != "" {
-		fmt.Fprintln(stderr, "shard: -record needs every test, not -untagged-only")
-		return 2
-	}
-	if *record && only.n > 0 {
-		fmt.Fprintln(stderr, "shard: -record needs the whole run, not a -part")
-		return 2
+	if misuse != "" {
+		return fail(2, misuse)
 	}
 	patterns := fs.Args()
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
 	if err := checkFlags(flags); err != nil {
-		fmt.Fprintf(stderr, "shard: %v\n", err)
-		return 2
+		return fail(2, err)
 	}
 	recorded := map[string]map[string]float64{}
 	if *times != "" {
@@ -198,23 +185,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 			f.Close()
 		}
 		if err != nil && (!*record && *recordFrom == "" || !errors.Is(err, os.ErrNotExist)) {
-			fmt.Fprintf(stderr, "shard: %v\n", err)
-			return 2
+			return fail(2, err)
 		}
+	}
+	save := func() int {
+		if err := os.WriteFile(*times, []byte(FormatTimes(recorded)), 0o600); err != nil {
+			return fail(1, err)
+		}
+		return 0
 	}
 	// More processes than CPUs only slow each other: every one already runs its tests in parallel.
 	r := &runner{goBin: *goBin, flags: flags, stderr: &lockedWriter{w: stderr}, whole: map[string]float64{},
 		slots: min(runtime.NumCPU(), runtime.GOMAXPROCS(0))}
 	if *recordFrom != "" {
 		if err := r.recordFrom(*recordFrom, shards, recorded); err != nil {
-			fmt.Fprintf(stderr, "shard: %v\n", err)
-			return 2
+			return fail(2, err)
 		}
-		if err := os.WriteFile(*times, []byte(FormatTimes(recorded)), 0o600); err != nil {
-			fmt.Fprintf(stderr, "shard: %v\n", err)
-			return 1
-		}
-		return 0
+		return save()
 	}
 	if *asJSON {
 		r.out = &jsonSink{w: stdout}
@@ -224,15 +211,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *jsonOut != "" {
 		f, err := os.Create(*jsonOut)
 		if err != nil {
-			fmt.Fprintf(stderr, "shard: %v\n", err)
-			return 2
+			return fail(2, err)
 		}
 		defer f.Close()
 		r.out = sinks{r.out, &jsonSink{w: f}}
 	}
 	if err := r.plan(patterns, shards, short, &only, recorded, scope{*untagged, *needsGo, skip, also}); err != nil {
-		fmt.Fprintf(stderr, "shard: %v\n", err)
-		return 2
+		return fail(2, err)
 	}
 	if len(r.untimed) > 0 && *times != "" && !*record {
 		fmt.Fprintf(stderr, "shard: no recorded time, so weighed by a guess, for %s\n", strings.Join(r.untimed, " "))
@@ -245,10 +230,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		for pkg, st := range r.states {
 			recorded[pkg] = st.elapsed
 		}
-		if err := os.WriteFile(*times, []byte(FormatTimes(recorded)), 0o600); err != nil {
-			fmt.Fprintf(stderr, "shard: %v\n", err)
-			return 1
-		}
+		return save()
 	}
 	if !ok {
 		return 1
@@ -323,13 +305,23 @@ func (r *runner) buildFlags() (out []string) {
 	return out
 }
 
-func (r *runner) importPaths(patterns ...string) ([]string, error) {
-	args := append([]string{"list", "-f", "{{.ImportPath}}"}, r.buildFlags()...)
+// list is what go list's format gives of each package of the patterns.
+func (r *runner) list(format string, patterns []string) ([]string, error) {
+	args := append([]string{"list", "-f", format}, r.buildFlags()...)
 	out, err := r.command(append(args, patterns...)...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("go list %s failed", strings.Join(patterns, " "))
 	}
-	return strings.Fields(string(out)), nil
+	return strings.FieldsFunc(string(out), func(c rune) bool { return c == '\n' }), nil
+}
+
+// onePackage is the import path of the one package pattern names.
+func (r *runner) onePackage(pattern string) (string, error) {
+	paths, err := r.list("{{.ImportPath}}", []string{pattern})
+	if err != nil || len(paths) != 1 {
+		return "", fmt.Errorf("%s is not one package", pattern)
+	}
+	return paths[0], nil
 }
 
 // scope narrows the packages of a run to those it can find something in.
@@ -345,23 +337,23 @@ type scope struct {
 func (r *runner) narrow(all, patterns []string, sc scope) (left []string, tests map[string][]string, whole map[string]bool,
 	err error) {
 	for _, p := range sc.skip {
-		paths, err := r.importPaths(p)
-		if err != nil || len(paths) != 1 {
-			return nil, nil, nil, fmt.Errorf("%s is not one package", p)
+		pkg, err := r.onePackage(p)
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		all = slices.DeleteFunc(all, func(q string) bool { return q == paths[0] })
+		all = slices.DeleteFunc(all, func(q string) bool { return q == pkg })
 	}
 	named := map[string][]string{}
 	whole = map[string]bool{}
 	for _, x := range sc.also {
-		paths, err := r.importPaths(x.pkg)
-		if err != nil || len(paths) != 1 || !slices.Contains(all, paths[0]) {
+		pkg, err := r.onePackage(x.pkg)
+		if err != nil || !slices.Contains(all, pkg) {
 			return nil, nil, nil, fmt.Errorf("%s is not one package of the run", x.pkg)
 		}
 		if x.tests == nil {
-			whole[paths[0]] = true
+			whole[pkg] = true
 		}
-		named[paths[0]] = append(named[paths[0]], x.tests...)
+		named[pkg] = append(named[pkg], x.tests...)
 	}
 	left = all
 	if sc.untaggedOnly != "" {
@@ -402,13 +394,7 @@ type item struct {
 func partition(items []item, n int) [][]item {
 	sorted := slices.Clone(items)
 	slices.SortFunc(sorted, func(a, b item) int {
-		if a.w != b.w {
-			if a.w > b.w {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.key, b.key)
+		return cmp.Or(cmp.Compare(b.w, a.w), strings.Compare(a.key, b.key))
 	})
 	parts := make([][]item, n)
 	load := make([]float64, n)
@@ -429,7 +415,7 @@ func partition(items []item, n int) [][]item {
 // heaviest first.
 func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, recorded map[string]map[string]float64,
 	sc scope) error {
-	all, err := r.importPaths(patterns...)
+	all, err := r.list("{{.ImportPath}}", patterns)
 	if err != nil {
 		return err
 	}
@@ -441,11 +427,11 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 	byName := func(pkg string) bool { return selected != nil && !whole[pkg] }
 	shorts := map[string]bool{}
 	for _, p := range short {
-		paths, err := r.importPaths(p)
-		if err != nil || len(paths) != 1 {
-			return fmt.Errorf("%s is not one package", p)
+		pkg, err := r.onePackage(p)
+		if err != nil {
+			return err
 		}
-		shorts[paths[0]] = true
+		shorts[pkg] = true
 	}
 	flagsFor := func(pkg string) []string {
 		f := append([]string{"test", "-json"}, r.flags...)
@@ -467,11 +453,10 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 	}
 	ks := map[string]int{}
 	for _, sh := range shards {
-		paths, err := r.importPaths(sh.pkg)
-		if err != nil || len(paths) != 1 {
-			return fmt.Errorf("%s is not one package", sh.pkg)
+		pkg, err := r.onePackage(sh.pkg)
+		if err != nil {
+			return err
 		}
-		pkg := paths[0]
 		if !slices.Contains(all, pkg) {
 			continue
 		}
@@ -554,11 +539,11 @@ func (r *runner) plan(patterns []string, shards splits, short pkgs, only *part, 
 func (r *runner) recordFrom(file string, shards splits, recorded map[string]map[string]float64) error {
 	sharded := map[string]bool{}
 	for _, sh := range shards {
-		paths, err := r.importPaths(sh.pkg)
-		if err != nil || len(paths) != 1 {
-			return fmt.Errorf("%s is not one package", sh.pkg)
+		pkg, err := r.onePackage(sh.pkg)
+		if err != nil {
+			return err
 		}
-		sharded[paths[0]] = true
+		sharded[pkg] = true
 	}
 	f, err := os.Open(file)
 	if err != nil {
@@ -603,24 +588,9 @@ func joined(items []item, slots int) []item {
 
 // wholeItems weighs each package by its recorded whole run, an unrecorded one at the median of the others or 1.
 func wholeItems(pkgs []string, recorded map[string]map[string]float64) []item {
-	var known []float64
-	for _, p := range pkgs {
-		if w, ok := recorded[p]["."]; ok {
-			known = append(known, w)
-		}
-	}
-	unknown := 1.0
-	if len(known) > 0 {
-		slices.Sort(known)
-		unknown = known[len(known)/2]
-	}
-	items := make([]item, len(pkgs))
-	for i, p := range pkgs {
-		w, ok := recorded[p]["."]
-		if !ok {
-			w = unknown
-		}
-		items[i] = item{w, p, p, nil}
+	items := weighed(pkgs, func(p string) (float64, bool) { w, ok := recorded[p]["."]; return w, ok })
+	for i := range items {
+		items[i].pkg = items[i].key
 	}
 	return items
 }

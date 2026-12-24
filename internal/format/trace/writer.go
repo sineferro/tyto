@@ -55,7 +55,7 @@ type Writer struct {
 // Create writes the marker into dir, which must be empty, then the trace with h as its first line. stored
 // bounds the bytes all sidecars hold together.
 func Create(dir string, h Header, stored int64) (*Writer, error) {
-	line, err := encodeHeader(h)
+	line, err := HeaderLine(h)
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +212,15 @@ func (w *Writer) Sidecar(file string, most int64) (*Sidecar, error) {
 	if _, _, _, ok := sidecarName(file); !ok {
 		return nil, bad("sidecar name")
 	}
+	f, err := w.create(file)
+	if err != nil {
+		return nil, err
+	}
+	return &Sidecar{w: w, f: f, name: file, most: most, h: sha256.New()}, nil
+}
+
+// create makes the body file named file, never over one there.
+func (w *Writer) create(file string) (*os.File, error) {
 	w.state.Lock()
 	defer w.state.Unlock()
 	if w.closed {
@@ -220,11 +229,7 @@ func (w *Writer) Sidecar(file string, most int64) (*Sidecar, error) {
 	if err := w.root.Mkdir("bodies", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	f, err := w.root.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	return &Sidecar{w: w, f: f, name: file, most: most, h: sha256.New()}, nil
+	return w.root.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
 
 // Put stores data whole as the sidecar named file before it returns, or refuses it whole: a tool that rewrites a
@@ -238,15 +243,7 @@ func (w *Writer) Put(file string, data []byte) (Body, error) {
 		w.give(got)
 		return Body{}, over("stored")
 	}
-	w.state.Lock()
-	var f *os.File
-	err := errClosed
-	if !w.closed {
-		if err = w.root.Mkdir("bodies", 0o700); err == nil || errors.Is(err, fs.ErrExist) {
-			f, err = w.root.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		}
-	}
-	w.state.Unlock()
+	f, err := w.create(file)
 	if err != nil {
 		w.give(n)
 		return Body{}, err

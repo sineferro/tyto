@@ -383,10 +383,11 @@ func check(files []File) (covered []string, err error) {
 	for _, f := range files {
 		own := map[key]Rule{}
 		for _, r := range f.Properties {
-			if total++; total > maxRules {
-				return nil, fmt.Errorf("rules: file %s %w", f.Name, ErrBound)
+			total++
+			if r.Suffix {
+				suffixes++
 			}
-			if suffixes += btoi(r.Suffix); suffixes > maxSuffixes {
+			if total > maxRules || suffixes > maxSuffixes {
 				return nil, fmt.Errorf("rules: file %s %w", f.Name, ErrBound)
 			}
 			k := keyOf(r)
@@ -426,11 +427,4 @@ func check(files []File) (covered []string, err error) {
 	}
 	slices.Sort(covered)
 	return slices.Compact(covered), nil
-}
-
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

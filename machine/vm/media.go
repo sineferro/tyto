@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -206,10 +207,7 @@ func (v *VM) drop(s *slot) {
 // dropAll lets go of every slot, as the end of a start does.
 func (v *VM) dropAll() {
 	v.mu.Lock()
-	all := make([]*slot, 0, len(v.slots))
-	for _, s := range v.slots {
-		all = append(all, s)
-	}
+	all := slices.Collect(maps.Values(v.slots))
 	v.mu.Unlock()
 	for _, s := range all {
 		v.drop(s)
@@ -418,10 +416,7 @@ func (v *VM) give(p *proc) {
 	}
 	v.links(p, c)
 	v.mu.Lock()
-	all := make([]*slot, 0, len(v.slots))
-	for _, s := range v.slots {
-		all = append(all, s)
-	}
+	all := slices.Collect(maps.Values(v.slots))
 	v.mu.Unlock()
 	slices.SortFunc(all, func(a, b *slot) int { return a.port - b.port })
 	for _, s := range all {
@@ -584,20 +579,4 @@ func (v *VM) mediaWords() []string {
 	}
 	slices.Sort(words)
 	return words
-}
-
-// sweepImages removes the files that images left in dir.
-func sweepImages(dir string) error {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		if e.Type().IsRegular() && leftover.MatchString(e.Name()) {
-			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

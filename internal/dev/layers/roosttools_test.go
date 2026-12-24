@@ -56,8 +56,8 @@ var toolUses = uses{
 		"internal/exit", "internal/format/capdir", "internal/logx", "internal/marker", "internal/redfish",
 		"internal/version", "internal/wire", "testing/stubbmc", "testing/testkit"),
 	{"sanitize", false}: pkgs("clock", "internal/atrest", "internal/config", "internal/credential", "internal/exit",
-		"internal/format/capdir", "internal/format/ipmi", "internal/format/trace", "internal/identity",
-		"internal/logx", "internal/marker", "internal/marker/unmark", "internal/redfish", "internal/rules",
+		"internal/format/capdir", "internal/format/trace", "internal/identity",
+		"internal/logx", "internal/marker", "internal/redfish", "internal/rules",
 		"internal/scan", "internal/version", "internal/yamlread"),
 	{"sanitize", true}: pkgs("clock", "internal/atrest", "internal/cli", "internal/config",
 		"internal/credential", "internal/exit", "internal/format/capdir", "internal/format/trace",
@@ -79,14 +79,12 @@ var toolUses = uses{
 // toolOnly are the packages that the trees need and the rest of the module should not, each with the packages of the rest that
 // still import it, test files included. A package that a code list names is none of those: it stands under the trees itself.
 var toolOnly = map[string]map[string]bool{
-	"internal/clone":         pkgs(),
-	"internal/credential":    pkgs(),
-	"internal/format/ipmi":   pkgs(),
-	"internal/format/trace":  pkgs("testing/fixtures"),
-	"internal/logx":          pkgs(),
-	"internal/marker/unmark": pkgs(),
-	"internal/rules":         pkgs("internal/dev/vocabgen"),
-	"internal/scan":          pkgs(),
+	"internal/clone":        pkgs(),
+	"internal/credential":   pkgs(),
+	"internal/format/trace": pkgs("testing/fixtures"),
+	"internal/logx":         pkgs(),
+	"internal/rules":        pkgs("internal/dev/vocabgen"),
+	"internal/scan":         pkgs(),
 }
 
 // edge is an import of one of the module's packages by a file of another.
