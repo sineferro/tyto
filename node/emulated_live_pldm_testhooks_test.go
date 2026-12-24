@@ -175,8 +175,8 @@ func TestPLDMJourneyParts(t *testing.T) {
 	})
 	t.Run("the journey's machine takes its version into the device's part, active at the part's reset", func(t *testing.T) {
 		r := modelServed(t, journeyRig(t))
-		recipe, ok := r.n.recipeOf()
-		if !ok || !slices.ContainsFunc(recipe.I2C, func(x platform.RecipeI2C) bool {
+		recipe, err := r.n.recipeFor(answerer.BMC)
+		if err != nil || !slices.ContainsFunc(recipe.I2C, func(x platform.RecipeI2C) bool {
 			return x.Kind == platform.PartPLDM && x.Of == "bios"
 		}) {
 			t.Fatal("the node's recipe has no device of the part")
@@ -300,7 +300,7 @@ func TestEmulatedLivePLDM(t *testing.T) {
 			return err == nil
 		})
 		had := software()
-		x, _ := n.recipeOf()
+		x, _ := n.recipeFor(answerer.BMC)
 		at := slices.IndexFunc(x.I2C, func(p platform.RecipeI2C) bool { return p.Kind == platform.PartPLDM })
 		device := devicePart{n: n, id: answerer.BMC, x: x.I2C[at]}
 		if got := device.State(); got.Active == journeyVersion || got.Pending != "" {

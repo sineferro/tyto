@@ -338,7 +338,7 @@ func TestEmulatedHMCHeldWrite(t *testing.T) {
 			nodetest.Within(t, done) // the clock stands, so the request's own bound never ends it
 			_, _ = c.Read(make([]byte, 1))
 			free := make(chan struct{})
-			go func() { defer close(free); e.n.serving().Pause()() }()
+			go func() { defer close(free); e.n.current().Pause()() }()
 			nodetest.Within(t, free) // the write has given the BMC's turn back
 		})
 	}

@@ -78,7 +78,7 @@ const (
 	maxBytes   = maxBody
 )
 
-var errFaultable = errors.New("redfish: faults need a controller that can take them")
+var errFaultable = errors.New("https: faults need a controller that can take them")
 
 // Clone is f with a body of its own.
 func (f Fault) Clone() fault.Fault {
@@ -276,8 +276,8 @@ type faulting struct {
 }
 
 var (
-	errFaulted   = errors.New("redfish: a fault ended the connection")
-	errTruncated = errors.New("redfish: a truncated answer ended the connection")
+	errFaulted   = errors.New("https: a fault ended the connection")
+	errTruncated = errors.New("https: a truncated answer ended the connection")
 )
 
 // reset closes the socket so that the client is sent a reset.
@@ -317,13 +317,16 @@ func (fl *faulting) hold(conn *tls.Conn, id int) error {
 	return errFaulted
 }
 
-// delayed waits d on the node clock before a request is answered. It reports false when ctx ends or the client goes
-// first; a client that sends its next request meanwhile is still there, and its request waits in br. Nothing is left
-// reading once it returns.
-func (fl *faulting) delayed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, d time.Duration) bool {
+// delayed waits d on the node clock before a request is answered. It gives the error that ends the connection when ctx
+// ends or the client goes first; a client that sends its next request meanwhile is still there, and its request waits
+// in br. Nothing is left reading once it returns.
+func (fl *faulting) delayed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, d time.Duration) error {
 	ctx, stop := watch(ctx, conn, br)
 	waited := life.Wait(ctx, fl.fs.Clock(), d)
-	return stop() && waited
+	if err := stop(); waited {
+		return err
+	}
+	return errFaulted
 }
 
 func isTimeout(err error) bool {

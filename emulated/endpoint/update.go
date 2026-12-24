@@ -357,10 +357,9 @@ func (e *Endpoint) data(code uint8, data []byte, now time.Time) {
 
 // write hands the version to the machine, on the way into APPLY.
 func (e *Endpoint) write(now time.Time) {
-	wanted := func() bool { return !e.cut.Load() && e.discards.Load() == e.discarded }
+	wanted := func() bool { return !e.cut.Load() }
 	if e.part == nil || !e.part.Flash(e.version, wanted) {
 		if !wanted() {
-			e.discard()
 			return
 		}
 		e.request(pldm.CmdApplyComplete, pldm.ApplyCompleteRequest(resultFailed, 0), resultFailed, now)
@@ -373,7 +372,6 @@ func (e *Endpoint) write(now time.Time) {
 
 // changed looks at the machine again, where the device waits for it.
 func (e *Endpoint) changed(now time.Time) {
-	e.discard()
 	s := e.look()
 	if !e.waiting || s.Gone || s.Applying {
 		return
@@ -389,7 +387,6 @@ func (e *Endpoint) changed(now time.Time) {
 
 // expire does what is due at now.
 func (e *Endpoint) expire(now time.Time) {
-	e.discard()
 	due := func(t time.Time) bool { return !t.IsZero() && !now.Before(t) }
 	if due(e.idleAt) {
 		why := e.state + 2

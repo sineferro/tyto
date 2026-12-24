@@ -55,23 +55,6 @@ func TestEmulatedDevicePart(t *testing.T) {
 				t.Errorf("the flash taken %t leaves %+v", took, got)
 			}
 		})
-		t.Run("a restore gives up the update under way", func(t *testing.T) {
-			e, _, d, got := deviceNode(t)
-			if eid := controlled(t, d, got, mctp.CmdSetEID, 0, 9); eid[1] != 9 {
-				t.Fatalf("the endpoint ID was not set: %x", eid)
-			}
-			// 4096 bytes at a time, one component, one request outstanding, the set's version "v".
-			begin := []byte{0, 0x10, 0, 0, 1, 0, 1, 0, 0, pldm.StringASCII, 1, 'v'}
-			if r := asked(t, d, got, pldm.CmdRequestUpdate, begin); r[0] != pldm.Success {
-				t.Fatalf("RequestUpdate = %x", r)
-			}
-			snap, err := e.n.snapshot()
-			testkit.Must(t, err)
-			testkit.Must(t, e.n.restore(snap))
-			if r := asked(t, d, got, pldm.CmdGetStatus, nil); r[0] != pldm.Success || r[1] != 0 {
-				t.Errorf("GetStatus after the restore = %x, want the state idle", r)
-			}
-		})
 		for _, row := range []struct {
 			name string
 			act  func(t *testing.T, e *emuNode, f *qemutest.Proc)

@@ -146,8 +146,14 @@ func (e *emulatedBMC) packet(in *datagram) {
 	}
 }
 
-// serve takes what comes on the gates, the Redfish one first, to the firmware until ctx ends.
-func (e *emulatedBMC) serve(ctx context.Context, gates []*gate) error {
+// The sockets of a node that emulates its BMC follow its firmware.
+func (e *emulatedBMC) surfaces() (redfish, ipmi func() *surf.Surface) {
+	now := func() *surf.Surface { return e.sf }
+	return now, now
+}
+
+// serve takes what comes on the gates to the firmware: the life serves nothing on these sockets.
+func (e *emulatedBMC) serve(ctx context.Context, _ *life, gates []*gate, _ https.Limits) error {
 	var (
 		wg      sync.WaitGroup
 		pktsErr error

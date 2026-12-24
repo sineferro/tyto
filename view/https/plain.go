@@ -33,18 +33,25 @@ func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn, c Controll
 		if err != nil || len(body) > maxBody {
 			return
 		}
-		path, query, _ := strings.Cut(req.Target, "?")
-		r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body}
-		switch req.Method {
-		case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
-			if sets, ok := rf.Sets(body); ok {
-				r.Write = &controller.Write{Props: sets}
-			}
-		}
-		if !streamAnswer(w, req.Method, c.Do(ctx, r)) || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) {
+		a := c.Do(ctx, request(req, body, true))
+		if !streamAnswer(w, req.Method, a) || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) {
 			return
 		}
 	}
+}
+
+// request is req as the controller is asked it, with body what was read of it. What a write sets is read from a whole
+// body alone: one left unread or streamed sets nothing known here.
+func request(req *wire.Request, body []byte, whole bool) *controller.Request {
+	path, query, _ := strings.Cut(req.Target, "?")
+	r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body}
+	switch req.Method {
+	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
+		if sets, ok := rf.Sets(body); ok && whole {
+			r.Write = &controller.Write{Props: sets}
+		}
+	}
+	return r
 }
 
 // streamAnswer writes a, and says whether the stream may carry another. An answer that goes on has no end to frame the

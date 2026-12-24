@@ -345,20 +345,20 @@ func TestBIOSAsk(t *testing.T) {
 }
 
 func TestGuestAsk(t *testing.T) {
-	e, b := biosRig(t, &bmcFirmware{})
+	_, b := biosRig(t, &bmcFirmware{})
 	b.ask = func(_ context.Context, r emulated.Request) (emulated.Reply, error) {
 		if r.NetFn != 6 || r.LUN != 2 || r.Cmd != 1 || len(r.Data) != 1 || r.Data[0] != 9 {
 			return emulated.Reply{Code: 0xc1}, nil
 		}
 		return emulated.Reply{Data: []byte{7, 8}}, nil
 	}
-	if code, data := e.n.guestAsk(context.Background(), 6, 2, 1, []byte{9}); code != 0 || !slices.Equal(data, []byte{7, 8}) {
+	if code, data := b.guestAsk(context.Background(), 6, 2, 1, []byte{9}); code != 0 || !slices.Equal(data, []byte{7, 8}) {
 		t.Errorf("the answer: %d, %v", code, data)
 	}
 	b.ask = func(context.Context, emulated.Request) (emulated.Reply, error) {
 		return emulated.Reply{Code: emulated.CodeTimeout, Data: []byte{1}}, emulated.ErrStalled
 	}
-	if code, data := e.n.guestAsk(context.Background(), 6, 0, 1, nil); code != emulated.CodeTimeout || len(data) != 0 {
+	if code, data := b.guestAsk(context.Background(), 6, 0, 1, nil); code != emulated.CodeTimeout || len(data) != 0 {
 		t.Errorf("a request that failed is answered %d, %v", code, data)
 	}
 }
@@ -411,31 +411,4 @@ func TestBIOSAcrossLevelMove(t *testing.T) {
 	case <-time.After(failsafe):
 		t.Fatal("the BIOS was not asked at a start after the move")
 	}
-}
-
-func TestBIOSAcrossRestore(t *testing.T) {
-	late := make(chan struct{})
-	var gets atomic.Int32
-	fw := &bmcFirmware{flags: []byte{0x80, 1 << 2, 0, 0, 0}, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-		if r.Cmd == cmdGetBootOptions && r.Data[0] == 5 && gets.Add(1) == 1 {
-			<-late
-		}
-		return emulated.Reply{}, nil, false
-	}}
-	e, _ := biosRig(t, fw)
-	powerHost(e)
-	<-fw.asked
-	snap, err := e.n.snapshot()
-	if err == nil {
-		err = e.n.restore(snap)
-	}
-	if err != nil {
-		t.Fatalf("the restore: %v", err)
-	}
-	until(t, e, "a host that starts with the answer to the restored hold", func(machine.Instant) bool {
-		target, _, p := requestAt(e)
-		return p != machine.BootNone && target == "Pxe"
-	})
-	close(late)
-	awaitLog(t, e.n.cfg.Log.(*guardedBuffer), "did not tell the host's BIOS")
 }

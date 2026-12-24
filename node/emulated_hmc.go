@@ -55,22 +55,22 @@ func (e *EmulationError) Unwrap() error { return e.Err }
 
 // around carries out act with each emulated controller of the node, and the BMC, down across it where its power goes.
 func (n *Node) around(cuts, cycles bool, act func() machine.Result) machine.Result {
-	if n.hmc == nil {
+	if n.behind == nil {
 		return n.bmc.around(cuts, cycles, act)
 	}
-	return n.hmc.around(cuts, cycles, func() machine.Result { return n.bmc.around(cuts, cycles, act) })
+	return n.behind.around(cuts, cycles, func() machine.Result { return n.bmc.around(cuts, cycles, act) })
 }
 
 func (n *Node) closeHMC() {
-	if n.hmc != nil {
-		n.hmc.close()
+	if n.behind != nil {
+		n.behind.close()
 	}
 }
 
 // emulatedOf is the emulated controller of id, nil for one that is simulated.
 func (n *Node) emulatedOf(id answerer.ID) *emulatedBMC {
-	if n.hmc != nil && id == n.hmc.id {
-		return n.hmc
+	if n.behind != nil && id == n.behind.id {
+		return n.behind
 	}
 	if e, ok := n.bmc.(*emulatedBMC); ok && id == e.id {
 		return e
@@ -132,7 +132,7 @@ func (p linkPeer) Do(ctx context.Context, r *controller.Request) (a controller.A
 		}
 	}()
 	if p.id == answerer.BMC {
-		return hooked{l.ctl, n.index, l.door, n.serving, l.surface, l.loads, n.clk}.Do(ctx, r)
+		return hooked{l.ctl, n.index, l.door, n.current, l.surface, l.loads, n.clk}.Do(ctx, r)
 	}
 	rl, ok := l.relays[p.id]
 	mo := n.modelNow()

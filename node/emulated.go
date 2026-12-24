@@ -74,10 +74,8 @@ type emulatedBMC struct {
 	i2c  []platform.RecipeI2C
 	// within is the recipe's bound for the service to answer.
 	within time.Duration
-	// given is what each of the i2c parts was last given. A configuration port's is under cpld, the rest the feed's alone.
-	given []image
-	cpld  sync.Mutex
-	lines map[string]platform.Line
+	given  []image // what each of the i2c parts was last given, the feed's alone
+	lines  map[string]platform.Line
 	// user and password are the account the BMC logs in to it with, where it is relayed to: none where user is empty.
 	user, password string
 	// stopFeed ends the goroutine that keeps the controller's parts at what the machine holds, and fed waits for it.
@@ -103,7 +101,7 @@ func (e *emulatedBMC) begin() {
 			e.fed.Go(func() { e.followConsole(ctx) })
 		}
 		// Only the BMC is wired to the host; else the host has no one to wait for.
-		if mo := e.n.modelNow(); e.id == answerer.BMC && mo != nil && mo.hosted && e.n.hostIPMI() != nil {
+		if mo := e.n.modelNow(); e.id == answerer.BMC && mo != nil && mo.hosted && e.hostIPMI() != nil {
 			_ = mo.m.AttachBIOS(mo.computer, e)
 		}
 	}
@@ -212,7 +210,7 @@ func (e *emulatedBMC) reset(factory bool) error {
 	return nil
 }
 
-func (e *emulatedBMC) addr() net.Addr { return e.n.redfish.Addr() }
+func (e *emulatedBMC) usbSockets() []string { return e.c.USBSockets() }
 
 func (e *emulatedBMC) close() {
 	if e.stopFeed != nil {
@@ -255,7 +253,7 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 		if id == answerer.BMC {
 			n.bmc = c
 		} else {
-			n.hmc = c
+			n.behind = c
 		}
 	}
 	return nil

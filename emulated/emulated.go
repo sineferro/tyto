@@ -157,8 +157,7 @@ type Controller struct {
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
 
-	read      map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
-	discarded map[int][sha256.Size]byte // of each held flash, what DiscardHeld found there; ReadHeld's too
+	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
 	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller

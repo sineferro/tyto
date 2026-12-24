@@ -43,9 +43,10 @@ func connectionLevel(f fault.Fault) bool {
 	return false
 }
 
-// refuseSimulated takes from b every call that reaches the simulated controller or its views, and the pins and deviations that
+// refuse takes from b every call that reaches the simulated controller or its views, and the pins, faults and deviations that
 // rewrite what the firmware serves, and has each refused by name; what is the machine's, or the node's own, it leaves.
-func refuseSimulated(b *operator.Backend, emulatedOf func(answerer.ID) *emulatedBMC) {
+func (e *emulatedBMC) refuse(b *operator.Backend) {
+	b.Faults = connectionFaults{b.Faults}
 	b.SessionTimeout = func(time.Duration) error { return errEmulatedSimulated }
 	b.Pin = func(pins.Pin) error { return errEmulatedRequest }
 	b.Unpin = func(pins.Target) error { return errEmulatedRequest }
@@ -63,7 +64,7 @@ func refuseSimulated(b *operator.Backend, emulatedOf func(answerer.ID) *emulated
 	}
 	if call := b.Controller; call != nil {
 		b.Controller = func(id string, c operator.Call) error {
-			if emulatedOf(answerer.ID(id)) == nil || c != operator.CallReset && c != operator.CallFactoryDefault {
+			if e.n.emulatedOf(answerer.ID(id)) == nil || c != operator.CallReset && c != operator.CallFactoryDefault {
 				return errEmulatedSimulated
 			}
 			return call(id, c)
@@ -73,6 +74,16 @@ func refuseSimulated(b *operator.Backend, emulatedOf func(answerer.ID) *emulated
 	b.Updates = refusedUpdates{b.Updates}
 	b.Surfaces = refusedSurfaces{b.Surfaces}
 	b.Attestation = refusedAttestation{b.Attestation}
+}
+
+// connectionFaults are the faults of a node whose BMC is a firmware's: only those that need no request read.
+type connectionFaults struct{ operator.FaultTable }
+
+func (t connectionFaults) Add(f fault.Fault) (fault.Listed, error) {
+	if !connectionLevel(f) {
+		return fault.Listed{}, errEmulatedRequest
+	}
+	return t.FaultTable.Add(f)
 }
 
 // refuseSimulatedHMC has b refuse by name the calls that would take, land or move a state of the simulated HMC, which an

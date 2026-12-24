@@ -17,7 +17,7 @@ import (
 )
 
 // errFed is the end of an answer whose body went on: nothing framed it, so the connection ends with it.
-var errFed = errors.New("redfish: a fed answer ended the connection")
+var errFed = errors.New("https: a fed answer ended the connection")
 
 // fed writes a, whose body goes on: its head with no length, its body, then each part its feed sends, as it comes, each
 // write under the guard, until the feed closes, the client goes or ctx ends.

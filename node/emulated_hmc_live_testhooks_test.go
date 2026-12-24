@@ -142,7 +142,7 @@ func TestLiveHMC(t *testing.T) {
 			env := liveEnv(t, liveQEMU, liveHMC)
 			e := liveNode(t, env[0], map[string]string{"hmc": liveRecipe(t, "gb200nvl.yaml", "")},
 				map[string]string{"hmc": env[1]})
-			firmwareUp(t, e, e.n.hmc)
+			firmwareUp(t, e, e.n.behind)
 			addr := e.n.RedfishAddr().String()
 			code, body := nodetest.GetWith(t, addr, hmcPath, nodetest.LoginAt(t, addr, replayAccount))
 			switch {
@@ -171,7 +171,7 @@ func TestLiveHMC(t *testing.T) {
 				e := liveNode(t, env[0], map[string]string{"bmc": liveRecipe(t, "catalina.yaml", "i2c"),
 					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
 				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))
-				firmwareUp(t, e, e.n.hmc)
+				firmwareUp(t, e, e.n.behind)
 				select {
 				case port := <-spliced:
 					if port != 80 {

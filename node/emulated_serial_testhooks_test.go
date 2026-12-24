@@ -121,7 +121,7 @@ func TestHostIPMIFollowsFirmware(t *testing.T) {
 			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 			cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 			e := emuServed(t, cfg, p)
-			got := e.n.hostIPMI()
+			got := e.n.bmc.hostIPMI()
 			if (got != nil) != c.want || got != nil && (got.Address != c.address || got.Ask == nil) {
 				t.Errorf("the host's interface is %+v", got)
 			}

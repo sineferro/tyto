@@ -16,6 +16,9 @@
 // on with. A restore of a snapshot is one step in the same way, through the same door, but the
 // life goes on: a request that waited for it is answered on the state restored, or on the old one where it fails.
 //
+// A node with an emulated BMC still composes its simulated life behind the firmware: that life answers the firmware's
+// links, keeps the clock the firmware reads and sets, and is what status reads of the BMC's controller.
+//
 // The Redfish socket outlives every life and suits the state of the surface it serves before whoever changed that state
 // goes on. While the surface is stuck the socket accepts nothing, so a client's connect completes and nothing reads
 // what it sends. While it is crashed or restarting the listener is closed and the port kept by a bound socket that does

@@ -14,7 +14,6 @@ import (
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -30,42 +29,23 @@ const (
 	clearWait = 15 * time.Second
 )
 
-// recipeOf is the recipe of the emulation file that holds for the node's BMC, where it has one.
-func (n *Node) recipeOf() (*platform.Recipe, bool) {
-	if n.model == nil {
-		return nil, false
-	}
-	file := n.model.pl.Emulation[string(answerer.BMC)]
-	if file == nil {
-		return nil, false
-	}
-	return file.For(n.model.pl.Bundle.Controllers[string(answerer.BMC)])
-}
-
 // hostIPMI is the interface that the host's VM has to the controller, which is the one the firmware has: a KCS port or an SMBus
-// device. A node that emulates no BMC, or whose recipe gives the host neither, gives it none.
-func (n *Node) hostIPMI() *vm.IPMI {
-	if n.cfg.Emulate == nil {
-		return nil
-	}
-	r, ok := n.recipeOf()
+// device. A recipe that gives the host neither gives it none.
+func (e *emulatedBMC) hostIPMI() *vm.IPMI {
+	r, err := e.n.recipeFor(answerer.BMC)
 	switch {
-	case !ok:
+	case err != nil:
 		return nil
 	case r.SSIF != nil:
-		return &vm.IPMI{Address: r.SSIF.Address, Ask: n.guestAsk}
+		return &vm.IPMI{Address: r.SSIF.Address, Ask: e.guestAsk}
 	case r.KCS != 0:
-		return &vm.IPMI{Ask: n.guestAsk}
+		return &vm.IPMI{Ask: e.guestAsk}
 	}
 	return nil
 }
 
 // guestAsk is the host's request to its controller.
-func (n *Node) guestAsk(ctx context.Context, netFn, lun, cmd uint8, data []byte) (uint8, []byte) {
-	e, ok := n.bmc.(*emulatedBMC)
-	if !ok {
-		return emulated.CodeUnavailable, nil
-	}
+func (e *emulatedBMC) guestAsk(ctx context.Context, netFn, lun, cmd uint8, data []byte) (uint8, []byte) {
 	r, err := e.ask(ctx, emulated.Request{NetFn: netFn, LUN: lun, Cmd: cmd, Data: data})
 	if err != nil {
 		return r.Code, nil

@@ -28,7 +28,7 @@ type fakePart struct {
 	noFlash bool
 	flashed []string
 	onFlash func(p *fakePart, version string)
-	before  func() // runs as a flash begins, as a restore that comes first does
+	before  func() // runs as a flash begins, as a loss of power that comes first does
 }
 
 func (p *fakePart) State() State        { return p.state }

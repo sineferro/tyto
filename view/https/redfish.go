@@ -26,7 +26,6 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/tlscert"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/view/fault"
@@ -262,7 +261,8 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		mu.Unlock()
 		go func() {
 			defer wg.Done()
-			answer(ctx, raw, tls.Server(raw, conf), c, fl, lv, lim.guard, crashed)
+			cn := &connection{raw: raw, conn: tls.Server(raw, conf), c: c, fl: fl, lv: lv, guard: lim.guard}
+			cn.answer(ctx, crashed)
 			mu.Lock()
 			defer mu.Unlock()
 			delete(open, raw)
@@ -315,7 +315,18 @@ func transient(err error) bool {
 	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
 }
 
-// answer serves one connection's requests in turn. Anything it cannot frame closes the connection unanswered,
+// connection is one connection the listener serves.
+type connection struct {
+	raw   net.Conn // the socket under conn
+	conn  *tls.Conn
+	br    *bufio.Reader // reads conn, once its handshake is done
+	c     Controller
+	fl    *faulting // nil for a listener with no faults
+	lv    lived
+	guard time.Duration
+}
+
+// answer serves the connection's requests in turn. Anything it cannot frame closes the connection unanswered,
 // including a client speaking plain HTTP, whose bytes fail the handshake; but a body a controller would stream that
 // declares no length is answered 411 first. Reads from the client run under a
 // wall-time socket guard, so a client that stalls cannot hold its connection; the guard is lifted while the
@@ -324,38 +335,39 @@ func transient(err error) bool {
 // the same guard, renewed for each part of an answer, so a client that stops reading cannot hold an answer, or what
 // it holds, for long. A panic is recovered here, and crashed called, before the connection closes, so whoever
 // supervises the listener hears of it before the client does.
-func answer(ctx context.Context, raw net.Conn, conn *tls.Conn, c Controller, fl *faulting, lv lived,
-	guard time.Duration, crashed func()) {
-	defer conn.Close()
+func (cn *connection) answer(ctx context.Context, crashed func()) {
+	defer cn.conn.Close()
 	defer func() {
 		if recover() != nil {
 			crashed()
 		}
 	}()
-	if lv.sf != nil && lv.waiting(ctx, raw) != nil {
+	if cn.lv.sf != nil && cn.waiting(ctx) != nil {
 		return
 	}
-	guarded := func() error { return conn.SetReadDeadline(time.Now().Add(guard)) }
-	if guarded() != nil || conn.HandshakeContext(ctx) != nil {
+	guarded := func() error { return cn.conn.SetReadDeadline(time.Now().Add(cn.guard)) }
+	if guarded() != nil || cn.conn.HandshakeContext(ctx) != nil {
 		return
 	}
-	br := bufio.NewReader(conn)
+	cn.br = bufio.NewReader(cn.conn)
 	for {
-		req, err := wire.ReadRequest(br)
+		req, err := wire.ReadRequest(cn.br)
 		limit, streamed := int64(0), false
 		if req != nil {
-			limit, streamed = streams(c, req)
+			limit, streamed = streams(cn.c, req)
 		}
 		if streamed && unframed(req, err) {
-			cutOff(raw, lengthRequired(conn, guard))
+			cn.cutOff(lengthRequired(cn.conn, cn.guard))
 			return
 		}
 		if err != nil {
 			return
 		}
 		if !streamed && req.Length > maxBody || streamed && req.Length > limit {
-			if conn.SetReadDeadline(time.Time{}) == nil {
-				cutOff(raw, respond(ctx, raw, conn, br, c, fl, lv, req, nil, nil, true, guard))
+			if cn.conn.SetReadDeadline(time.Time{}) == nil {
+				r := request(req, nil, false)
+				r.Unread = true
+				cn.cutOff(cn.respond(ctx, r))
 			}
 			return
 		}
@@ -364,20 +376,25 @@ func answer(ctx context.Context, raw net.Conn, conn *tls.Conn, c Controller, fl 
 			st   *stream
 		)
 		if streamed {
-			st = newStream(req.Body, conn, req.Length, guard, bodyTime(req.Length, guard), continuer(conn, req, guard))
-			if conn.SetReadDeadline(time.Time{}) != nil {
+			st = newStream(req.Body, cn.conn, req.Length, cn.guard, bodyTime(req.Length, cn.guard),
+				continuer(cn.conn, req, cn.guard))
+			if cn.conn.SetReadDeadline(time.Time{}) != nil {
 				return
 			}
 		} else {
 			if body, err = io.ReadAll(io.LimitReader(req.Body, maxBody+1)); err != nil || len(body) > maxBody ||
-				conn.SetReadDeadline(time.Time{}) != nil {
+				cn.conn.SetReadDeadline(time.Time{}) != nil {
 				return
 			}
 		}
-		err = respond(ctx, raw, conn, br, c, fl, lv, req, body, st, false, guard)
+		r := request(req, body, !streamed)
+		if streamed {
+			r.Stream, r.Length, r.Abort = st, req.Length, st.abort
+		}
+		err = cn.respond(ctx, r)
 		// A body left unread is never drained: it may be as long as the limit allows, and the connection is framed by it.
 		if err != nil || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) || st != nil && st.left > 0 {
-			cutOff(raw, err)
+			cn.cutOff(err)
 			return
 		}
 	}
@@ -426,15 +443,15 @@ func withholds(st life.Status, resumes bool) bool {
 // surface holds it, else the error that ends its connection, the socket reset where its process has died, before or
 // under the hold. It ends too where ctx does, and where it may not go on after the hold: what it holds is answered
 // already.
-func (lv lived) meet(ctx context.Context, raw net.Conn, st life.Status, resumes bool) error {
+func (cn *connection) meet(ctx context.Context, st life.Status, resumes bool) error {
 	held := false
-	for withholds(st, resumes) && !lv.gone(st) {
+	for withholds(st, resumes) && !cn.lv.gone(st) {
 		if !held {
-			connHeld(raw.LocalAddr())
+			connHeld(cn.raw.LocalAddr())
 		}
 		held = true
-		changed := lv.sf.Changed()
-		if st = lv.sf.Status(); !withholds(st, resumes) || lv.gone(st) {
+		changed := cn.lv.sf.Changed()
+		if st = cn.lv.sf.Status(); !withholds(st, resumes) || cn.lv.gone(st) {
 			break
 		}
 		select {
@@ -443,38 +460,34 @@ func (lv lived) meet(ctx context.Context, raw net.Conn, st life.Status, resumes 
 			return ctx.Err()
 		}
 	}
-	if lv.gone(st) || held && !resumes {
-		return reset(raw)
+	if cn.lv.gone(st) || held && !resumes {
+		return reset(cn.raw)
 	}
 	return nil
 }
 
-// heldAt is meet for a request read from conn, watching for the client to go while the request is held, except for a
-// request whose body is streamed, which the stream's own reads see to.
-func (lv lived) heldAt(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader, st life.Status, streamed,
-	resumes bool) error {
+// heldAt is meet for a request read from the connection, watching for the client to go while the request is held,
+// except for a request whose body is streamed, which the stream's own reads see to.
+func (cn *connection) heldAt(ctx context.Context, st life.Status, streamed, resumes bool) error {
 	if !withholds(st, resumes) || streamed {
-		return lv.meet(ctx, raw, st, resumes)
+		return cn.meet(ctx, st, resumes)
 	}
-	watched, stop := watch(ctx, conn, br)
-	err := lv.meet(watched, raw, st, resumes)
-	if !stop() && err == nil {
-		err = errFaulted
-	}
-	return err
+	watched, stop := watch(ctx, cn.conn, cn.br)
+	err := cn.meet(watched, st, resumes)
+	return cmp.Or(err, stop())
 }
 
 // waiting is meet for a connection before its handshake, which ends where its client hangs up while it is held: a
 // connection held long after its client has gone would count as load, and hold a slot of the cap.
-func (lv lived) waiting(ctx context.Context, raw net.Conn) error {
-	st := lv.sf.Status()
+func (cn *connection) waiting(ctx context.Context) error {
+	st := cn.lv.sf.Status()
 	if !withholds(st, true) {
-		return lv.meet(ctx, raw, st, true)
+		return cn.meet(ctx, st, true)
 	}
 	ctx, gone := context.WithCancel(ctx)
 	defer gone()
-	stop := hangups(raw, gone)
-	err := lv.meet(ctx, raw, st, true)
+	stop := hangups(cn.raw, gone)
+	err := cn.meet(ctx, st, true)
 	stop()
 	return err
 }
@@ -486,15 +499,14 @@ type wait func(ctx context.Context) bool
 // it is: a state that began meanwhile holds or ends the request as it would one just read. A client that goes while it
 // waits ends its connection, as does the death of the process that took it; one whose body is streamed is watched for
 // its hang-up, since its body waits unread.
-func (lv lived) slowed(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader, waits []wait,
-	streamed bool) error {
+func (cn *connection) slowed(ctx context.Context, waits []wait, streamed bool) error {
 	if len(waits) == 0 {
 		return nil
 	}
 	ctx, gone := context.WithCancel(ctx)
 	defer gone()
-	if lv.sf != nil {
-		dead := lv.died(ctx, gone)
+	if cn.lv.sf != nil {
+		dead := cn.lv.died(ctx, gone)
 		defer dead()
 	}
 	all := func(ctx context.Context) bool {
@@ -505,28 +517,30 @@ func (lv lived) slowed(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bu
 		}
 		return true
 	}
-	var ok bool
+	var (
+		ok  bool
+		err error
+	)
 	if streamed {
-		stop := hangups(raw, gone)
+		stop := hangups(cn.raw, gone)
 		ok = all(ctx)
 		stop()
-		if err := raw.SetReadDeadline(time.Time{}); err != nil {
-			return err
-		}
+		err = cn.raw.SetReadDeadline(time.Time{})
 	} else {
-		watched, stop := watch(ctx, conn, br)
+		watched, stop := watch(ctx, cn.conn, cn.br)
 		ok = all(watched)
-		if !stop() {
-			ok = false
-		}
+		err = stop()
+	}
+	if err != nil {
+		return err
 	}
 	if !ok {
 		return errFaulted
 	}
-	if lv.sf == nil {
+	if cn.lv.sf == nil {
 		return nil
 	}
-	return lv.heldAt(ctx, raw, conn, br, lv.sf.Status(), streamed, true)
+	return cn.heldAt(ctx, cn.lv.sf.Status(), streamed, true)
 }
 
 // died calls gone once the process that took the connection has died, until the stop it returns is called; stop waits
@@ -558,118 +572,51 @@ func (lv lived) died(ctx context.Context, gone func()) (stop func()) {
 // cutOff ends a connection whose answer failed, err being what respond returned. It closes under the TLS first: a
 // close_notify to a peer that is not reading waits out crypto/tls's own write deadline, holding the connection's slot.
 // A truncated answer is the one failure that ends with a close_notify, so a client sees the answer cut short.
-func cutOff(raw net.Conn, err error) {
+func (cn *connection) cutOff(err error) {
 	if err != nil && !errors.Is(err, errTruncated) {
-		raw.Close()
+		cn.raw.Close()
 	}
 }
 
-// respond has c answer req, whose body was read whole, and writes the answer, head and then each part of its body,
-// copying a body whole only to code it; a HEAD answer is its head alone, a coded one's stating the coded length. The
-// answer is done, and nothing holds it, once respond returns. A request read once ctx has ended is not answered: the
-// listener is closing.
-//
-// A protocol fault that matches req is applied here, where the request is read whole, the controller not yet asked
-// and the socket under the TLS in reach: a fault that answers in the controller's place never reaches it, and one
-// that breaks the connection does so beneath the protocol. A fault that ends the connection returns an error.
-func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader, c Controller, fl *faulting, lv lived,
-	req *wire.Request, body []byte, st *stream, unread bool, guard time.Duration) error {
+// respond has r answered and writes the answer, head and then each part of its body, copying a body whole only to code
+// it; a HEAD answer is its head alone, a coded one's stating the coded length. The answer is done, and nothing holds it,
+// once respond returns. A request read once ctx has ended is not answered: the listener is closing. An error ends the
+// connection.
+func (cn *connection) respond(ctx context.Context, r *controller.Request) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	path, query, _ := strings.Cut(req.Target, "?")
-	r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body,
-		Unread: unread}
-	if st != nil {
-		r.Stream, r.Length, r.Abort = st, req.Length, st.abort
-	}
+	streamed := r.Stream != nil
 	// Before any fault is matched, so that a surface that answers nothing uses none of a fault's count.
-	if lv.sf != nil {
+	if cn.lv.sf != nil {
 		// Counted and judged in one step: the sweep may not yet have reset the connection of a process that died, and
 		// the process up now, which never read its request, must not count it.
-		met := lv.sf.Request(lv.gen)
+		met := cn.lv.sf.Request(cn.lv.gen)
 		r.Lost = met.Lost // before any hold, under which a reset of the controller may kill the process that read it
-		if err := lv.heldAt(ctx, raw, conn, br, met, st != nil, true); err != nil {
+		if err := cn.heldAt(ctx, met, streamed, true); err != nil {
 			return err
 		}
 	}
 	var waits []wait
-	if lv.sf != nil {
-		if now := lv.sf.Status(); now.State == life.Slow {
-			waits = append(waits, func(ctx context.Context) bool { return lv.sf.Wait(ctx, now.Step.Delay) })
+	if cn.lv.sf != nil {
+		if now := cn.lv.sf.Status(); now.State == life.Slow {
+			waits = append(waits, func(ctx context.Context) bool { return cn.lv.sf.Wait(ctx, now.Step.Delay) })
 		}
 	}
-	if dl, ok := c.(Delayer); ok {
+	if dl, ok := cn.c.(Delayer); ok {
 		if d, on := dl.Delay(r); d > 0 {
 			waits = append(waits, func(ctx context.Context) bool { return life.Wait(ctx, on, d) })
 		}
 	}
-	if err := lv.slowed(ctx, raw, conn, br, waits, st != nil); err != nil {
+	if err := cn.slowed(ctx, waits, streamed); err != nil {
 		return err
 	}
-	if lv.sf != nil && lv.gone(lv.sf.Status()) {
-		return reset(raw)
+	if cn.lv.sf != nil && cn.lv.gone(cn.lv.sf.Status()) {
+		return reset(cn.raw)
 	}
-	switch req.Method {
-	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
-		if sets, ok := rf.Sets(body); ok && !unread && st == nil {
-			r.Write = &controller.Write{Props: sets}
-		}
-	}
-	var f applied
-	faulted := false
-	// A controller that is down answers nothing, so no fault answers or breaks in its place.
-	if fl != nil && !fl.c.Down() {
-		g, id, ok := fault.Match(fl.fs, func(f Fault) bool { return f.matches(r.Method, path) })
-		f, faulted = applied{g, id}, ok
-	}
-	var a controller.Answer
-	switch {
-	case !faulted:
-		a = asked(ctx, conn, br, c, r)
-	default:
-		r.Fault = string(f.Kind)
-		switch {
-		case f.Kind == Status:
-			a = override(fl.c, f.Fault, path)
-			switch {
-			case a.Unanswered: // a request the door refuses is no more logged than one it refuses through Do
-			case a.Standin:
-				// The fault sits on a relayed controller that cannot answer, so the request goes on as one no fault met.
-				// Its count is lent while the answer is made, since only asking shows a stand-in, a panic's included.
-				// A later fault matching the path stays unmet, as under first-match a request meets one fault at most.
-				if a.Done != nil {
-					a.Done()
-				}
-				fl.fs.Unapply(f.id)
-				r.Fault = ""
-				a = asked(ctx, conn, br, c, r)
-			default:
-				fl.c.Taken(r, a.Status)
-			}
-		case f.Kind == Reset:
-			fl.c.Taken(r, 0)
-			return reset(raw)
-		case f.Kind == TLS:
-			fl.c.Taken(r, 0)
-			return broken(raw, guard)
-		case f.Kind == Hang && f.Bytes < 0:
-			fl.c.Taken(r, 0)
-			return fl.hold(conn, f.id)
-		case f.Kind == Latency:
-			// Waited before the controller is asked, so the wait holds nothing of the controller's and the answer is
-			// made, and dated, when it is sent.
-			if !fl.delayed(ctx, conn, br, f.Delay) {
-				fl.c.Taken(r, 0)
-				return errFaulted
-			}
-			a = asked(ctx, conn, br, c, r)
-		case f.Kind == Expire:
-			fl.c.Expire(r)
-			a = asked(ctx, conn, br, c, r)
-		default:
-			a = asked(ctx, conn, br, c, r)
-		}
+	a, f, err := cn.faulted(ctx, r)
+	if err != nil {
+		return err
 	}
 	done := sync.OnceFunc(func() {
 		if a.Done != nil {
@@ -678,93 +625,153 @@ func respond(ctx context.Context, raw net.Conn, conn *tls.Conn, br *bufio.Reader
 	})
 	defer done()
 	if a.Unanswered {
-		return reset(raw)
+		return reset(cn.raw)
 	}
 	a = coded(a)
 	// What the controller took is done, whatever the surface does with the answer; what it lent the answer goes back
 	// before the answer is held, so that the door is let go once and a hold never keeps a move waiting.
-	if lv.sf != nil {
-		now := lv.sf.Status()
+	if cn.lv.sf != nil {
+		now := cn.lv.sf.Status()
 		if now.State == life.Stuck {
 			done()
 		}
-		if err := lv.heldAt(ctx, raw, conn, br, now, st != nil, false); err != nil {
+		if err := cn.heldAt(ctx, now, streamed, false); err != nil {
 			return err
 		}
 	}
-	if faulted && f.Kind == StaleETag {
-		a.Header = staled(fl.fs.Seed(), a.Header)
+	if f.Kind == StaleETag {
+		a.Header = staled(cn.fl.fs.Seed(), a.Header)
 	}
-	if err := conn.SetReadDeadline(time.Now().Add(guard)); err != nil {
+	if err := cn.conn.SetReadDeadline(time.Now().Add(cn.guard)); err != nil {
 		return err
 	}
-	if err := conn.SetWriteDeadline(time.Now().Add(guard)); err != nil {
+	if err := cn.conn.SetWriteDeadline(time.Now().Add(cn.guard)); err != nil {
 		return err
 	}
-	w := bufio.NewWriterSize(conn, 16<<10)
+	w := bufio.NewWriterSize(cn.conn, 16<<10)
 	parts := append([][]byte{a.Body}, a.Parts...)
-	if req.Method == http.MethodHead {
+	if r.Method == http.MethodHead {
 		parts = nil
 	}
-	if faulted && (f.Kind == Truncate || f.Kind == Hang) {
+	if f.Kind == Truncate || f.Kind == Hang {
 		if err := cut(w, framed(a), parts, f.Bytes); err != nil {
 			return err
 		}
 		if f.Kind == Hang {
 			// What the controller lent the answer goes back now: a hang holds the connection, never the controller.
 			done()
-			return fl.hold(conn, f.id)
+			return cn.fl.hold(cn.conn, f.id)
 		}
 		return errTruncated
 	}
-	if a.Feed != nil && req.Method == http.MethodGet {
-		return fed(ctx, conn, br, w, a, guard)
+	if a.Feed != nil && r.Method == http.MethodGet {
+		return fed(ctx, cn.conn, cn.br, w, a, cn.guard)
 	}
 	if err := wire.WriteHead(w, framed(a)); err != nil {
 		return err
 	}
 	for _, p := range parts {
-		if err := conn.SetWriteDeadline(time.Now().Add(guard)); err != nil {
+		if err := cn.conn.SetWriteDeadline(time.Now().Add(cn.guard)); err != nil {
 			return err
 		}
 		if _, err := w.Write(p); err != nil {
 			return err
 		}
 	}
-	if err := conn.SetWriteDeadline(time.Now().Add(guard)); err != nil {
+	if err := cn.conn.SetWriteDeadline(time.Now().Add(cn.guard)); err != nil {
 		return err
 	}
 	return w.Flush()
 }
 
-// asked is c's answer to r, asked with a context that also ends when the client goes: what the controller waits on,
-// node time or a fetch, never outlives the client, so a request whose client has left holds nothing waiting for it.
-func asked(ctx context.Context, conn *tls.Conn, br *bufio.Reader, c Controller, r *controller.Request) controller.Answer {
+// faulted is the answer to r with the protocol fault that matches it applied, and that fault, the zero one where none
+// does; or the error of a fault that ends the connection.
+//
+// A fault is applied here, where the request is read whole, the controller not yet asked and the socket under the TLS
+// in reach: one that answers in the controller's place never reaches it, and one that breaks the connection does so
+// beneath the protocol.
+func (cn *connection) faulted(ctx context.Context, r *controller.Request) (controller.Answer, applied, error) {
+	var (
+		none controller.Answer
+		f    applied
+	)
+	// A controller that is down answers nothing, so no fault answers or breaks in its place.
+	if cn.fl != nil && !cn.fl.c.Down() {
+		if g, id, ok := fault.Match(cn.fl.fs, func(f Fault) bool { return f.matches(r.Method, r.Path) }); ok {
+			f = applied{g, id}
+		}
+	}
+	r.Fault = string(f.Kind)
+	switch {
+	case f.Kind == Status:
+		a := override(cn.fl.c, f.Fault, r.Path)
+		switch {
+		case a.Unanswered: // a request the door refuses is no more logged than one it refuses through Do
+		case a.Standin:
+			// The fault sits on a relayed controller that cannot answer, so the request goes on as one no fault met.
+			// Its count is lent while the answer is made, since only asking shows a stand-in, a panic's included.
+			// A later fault matching the path stays unmet, as under first-match a request meets one fault at most.
+			if a.Done != nil {
+				a.Done()
+			}
+			cn.fl.fs.Unapply(f.id)
+			r.Fault = ""
+			return cn.asked(ctx, r), f, nil
+		default:
+			cn.fl.c.Taken(r, a.Status)
+		}
+		return a, f, nil
+	case f.Kind == Reset:
+		cn.fl.c.Taken(r, 0)
+		return none, f, reset(cn.raw)
+	case f.Kind == TLS:
+		cn.fl.c.Taken(r, 0)
+		return none, f, broken(cn.raw, cn.guard)
+	case f.Kind == Hang && f.Bytes < 0:
+		cn.fl.c.Taken(r, 0)
+		return none, f, cn.fl.hold(cn.conn, f.id)
+	case f.Kind == Latency:
+		// Waited before the controller is asked, so the wait holds nothing of the controller's and the answer is
+		// made, and dated, when it is sent.
+		if err := cn.fl.delayed(ctx, cn.conn, cn.br, f.Delay); err != nil {
+			cn.fl.c.Taken(r, 0)
+			return none, f, err
+		}
+	case f.Kind == Expire:
+		cn.fl.c.Expire(r)
+	}
+	return cn.asked(ctx, r), f, nil
+}
+
+// asked is the controller's answer to r, asked with a context that also ends when the client goes: what the controller
+// waits on, node time or a fetch, never outlives the client, so a request whose client has left holds nothing waiting
+// for it.
+func (cn *connection) asked(ctx context.Context, r *controller.Request) controller.Answer {
 	st, streamed := r.Stream.(*stream)
 	// An empty stream reads nothing from br, so the client is watched from the start.
 	if !streamed || r.Length == 0 {
-		ctx, stop := watch(ctx, conn, br)
-		defer stop()
-		return c.Do(ctx, r)
+		ctx, stop := watch(ctx, cn.conn, cn.br)
+		defer func() { _ = stop() }()
+		return cn.c.Do(ctx, r)
 	}
 	// The controller reads the body from br itself, so nothing else may until it has read the last byte: a client that
 	// goes before then fails its reads.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := func() bool { return true }
+	stop := func() error { return nil }
 	st.drained = func() {
 		var watched context.Context
-		watched, stop = watch(ctx, conn, br)
+		watched, stop = watch(ctx, cn.conn, cn.br)
 		context.AfterFunc(watched, cancel)
 	}
-	defer func() { stop() }()
-	return c.Do(ctx, r)
+	defer func() { _ = stop() }()
+	return cn.c.Do(ctx, r)
 }
 
 // watch is ctx, ended too when the client goes; a client that sends its next request meanwhile is still there, and
-// its request waits in br. What it returns ends the watch, leaving nothing reading, and reports whether the connection
-// reads on.
-func watch(ctx context.Context, conn *tls.Conn, br *bufio.Reader) (context.Context, func() bool) {
+// its request waits in br. What it returns ends the watch, leaving nothing reading, and returns the error of a
+// connection that does not read on.
+func watch(ctx context.Context, conn *tls.Conn, br *bufio.Reader) (context.Context, func() error) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -773,12 +780,12 @@ func watch(ctx context.Context, conn *tls.Conn, br *bufio.Reader) (context.Conte
 			cancel()
 		}
 	}()
-	return ctx, func() bool {
+	return ctx, func() error {
 		// A deadline already past wakes the watcher, which takes it for no news.
 		_ = conn.SetReadDeadline(time.Unix(1, 0))
 		<-done
 		cancel()
-		return conn.SetReadDeadline(time.Time{}) == nil
+		return conn.SetReadDeadline(time.Time{})
 	}
 }
 

@@ -16,7 +16,6 @@ import (
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 )
 
@@ -70,15 +69,7 @@ func (n *Node) Power(on bool) error {
 // HoldsPower says whether the firmware of an emulated BMC holds its power line, as it does until a forced off is done; false
 // for any other node, for a level line (asserted for as long as the computer is to be on), and where the emulator does not say.
 func (n *Node) HoldsPower() bool {
-	e, ok := n.bmc.(*emulatedBMC)
-	if !ok {
-		return false
-	}
-	if l, ok := e.lines["power-out"]; !ok || l.Mode == platform.LineLevel {
-		return false
-	}
-	on, err := e.c.LineLevel("power-out")
-	return err == nil && on
+	return n.bmc.holdsPower()
 }
 
 // notHeld is err, of a clear that fails only where the node holds nothing under the id or the target it was given, as the
@@ -127,9 +118,7 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
 		r := n.model.m.Do(c)
-		if e, ok := n.bmc.(*emulatedBMC); ok {
-			e.pressed(a)
-		}
+		n.bmc.pressed(a)
 		return r
 	}
 	return n.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
@@ -249,7 +238,7 @@ func (n *Node) call(id string, c operator.Call) error {
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
-	if e := n.hmc; e != nil && id == string(e.id) {
+	if e := n.behind; e != nil && id == string(e.id) {
 		if c != operator.CallReset && c != operator.CallFactoryDefault {
 			return errHMCEmulated
 		}
@@ -319,7 +308,7 @@ func (n *Node) appendLog(id, log, entry string) error {
 	switch {
 	case !ok:
 		return errController
-	case n.hmc != nil && id == string(n.hmc.id):
+	case n.emulatedOf(answerer.ID(id)) != nil:
 		return errHMCEmulated
 	}
 	err := sim.AppendLog(log, entry)
@@ -661,12 +650,7 @@ func (n *Node) restoreIn(l *life, b []byte) error {
 		return err
 	}
 	crashPoint(n.index, "restoring")
-	install := func() (map[string]darkState, error) { return n.model.install(n.index, l, b, bounded(l, dark), false) }
-	if e, ok := n.bmc.(*emulatedBMC); ok {
-		dark, err = e.restore(n.model, install)
-	} else {
-		dark, err = install()
-	}
+	dark, err = n.model.install(n.index, l, b, bounded(l, dark), false)
 	if err != nil {
 		return err
 	}

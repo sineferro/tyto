@@ -24,7 +24,7 @@ type HeldImage struct {
 }
 
 // ReadHeld reads the flashes that hold the firmware of the parts whose component of accepts, as each part would take its
-// image from them now, leaving out one that holds what DiscardHeld found there. It reads a bounded part of each, and
+// image from them now. It reads a bounded part of each, and
 // nothing guards it against the firmware writing: a flash written in part is what the part would read.
 func (c *Controller) ReadHeld(of func(component string) bool) []HeldImage {
 	var out []HeldImage
@@ -34,12 +34,6 @@ func (c *Controller) ReadHeld(of func(component string) bool) []HeldImage {
 			got := HeldImage{Component: h.Component, Firmware: h.Firmware}
 			path := filepath.Join(c.cfg.Directory, names[i])
 			sum, sumErr := digest(path, int64(s.Size)) // before the read, so that a write during it is seen the next time
-			if was, ok := c.discarded[i]; ok && sumErr == nil {
-				if was == sum {
-					continue
-				}
-				delete(c.discarded, i)
-			}
 			version, err := readHeld(path, s)
 			switch {
 			case sumErr != nil:
@@ -58,23 +52,6 @@ func (c *Controller) ReadHeld(of func(component string) bool) []HeldImage {
 		}
 	}
 	return out
-}
-
-// DiscardHeld takes what each held flash holds now as read, and as no image for a part to take: a flash written before
-// then does not take force, until it is written again. It must not run beside ReadHeld.
-func (c *Controller) DiscardHeld() {
-	c.discarded = map[int][sha256.Size]byte{}
-	for i, n := range storageNames(c.cfg.Recipe) {
-		s := c.cfg.Recipe.Storage[i]
-		if s.Holds == nil {
-			continue
-		}
-		path := filepath.Join(c.cfg.Directory, n)
-		if sum, err := digest(path, int64(s.Size)); err == nil {
-			c.keepRead(i, path, sum)
-			c.discarded[i] = sum
-		}
-	}
 }
 
 // sumSuffix names the file beside a held flash that keeps the digest of the flash as it was last read, so that a write

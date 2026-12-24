@@ -173,7 +173,7 @@ func TestEmulatedHMCClock(t *testing.T) {
 			a, b := rtcWords(e.clk.Now().Add(5*time.Second + ahead + by))
 			f.Monitor(fmt.Sprintf("000000001e781000: 0x%08x 0x%08x\r\n", a, b))
 			confirming := make(chan struct{}, 1)
-			e.n.hmc.c.OnConfirm(func() { confirming <- struct{}{} })
+			e.n.behind.c.OnConfirm(func() { confirming <- struct{}{} })
 			armed := e.clk.Armed(5 * time.Second)
 			e.clk.Advance(5 * time.Second)
 			for {

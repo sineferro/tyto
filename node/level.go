@@ -175,9 +175,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	served := old.serving
 	n.mu.Unlock()
 	n.dropPins()
-	if e, ok := n.bmc.(*emulatedBMC); ok {
-		e.rehome()
-	}
+	n.bmc.rehome()
 	old.stopSurfaces()
 	n.poke()
 	return was, served, nil

@@ -426,15 +426,16 @@ aborts what is left of it. Over SMBus a request that gets no answer is sent agai
 before the host is told it failed. A firmware that refuses to be read over SMBus, as one on the register set that takes writes
 alone does, is refused by name once, in the log, and each request of the host is then answered with an error.
 
-When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the answer as the
-host's boot request (a request that is not valid, or names no device, is none), and clears a request for one boot alone in the
-firmware once the machine has it. The host's start waits for the answer, for at most 10 seconds: POST does not begin and the
-host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves the host to start after
-the wait with no boot request, whatever one an earlier start left, and the node logs it once for the start. The clear has a
-bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a clear the firmware refuses
-is logged. A move to another level, a snapshot and a restore are refused on such a node, so none comes during the wait. Only a
-start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held, and
-neither is a reset of the host by itself.
+When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the
+answer as the host's boot request (a request that is not valid, or names no device, is none), and clears a request for one
+boot alone in the firmware once the machine has it. The host's start waits for the answer, for at most 10 seconds: POST does
+not begin and the host's virtual machine does not launch before. A firmware that answers late, refuses, or restarts leaves
+the host to start after the wait with no boot request, whatever one an earlier start left, and the node logs it once for the
+start. The clear has a bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a
+clear the firmware refuses is logged. The operator's level move, a snapshot and a restore are refused on such a node. Where
+the node moves itself to the level of new firmware during the wait, the start goes on waiting for the same answer. Only a
+start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held,
+and neither is a reset of the host by itself.
 
 What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it

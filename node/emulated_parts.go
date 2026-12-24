@@ -58,34 +58,6 @@ func (e *emulatedBMC) feed(ctx context.Context) {
 	}
 }
 
-// restore runs install, which makes a snapshot the state of the machine of mo, and gives the parts that state: what waits
-// in them belongs to the state left behind. Nothing of it takes force, and no CPLD configures itself anew. The snapshot
-// holds no flash of a part's, so a configuration port's is the design restored, and what a flash the BMC writes holds is
-// taken as read. It requires opmu held.
-func (e *emulatedBMC) restore(mo *model, install func() (map[string]darkState, error)) (map[string]darkState, error) {
-	// Held so that the feed neither acts on the restored state before the parts have it, nor gives a word of before after it.
-	e.cpld.Lock()
-	defer e.cpld.Unlock()
-	dark, err := install()
-	if err != nil {
-		return nil, err
-	}
-	e.owed.Store(false)
-	e.c.DiscardHeld()
-	view := mo.m.View()
-	for i, x := range e.i2c {
-		switch part := e.c.Parts()[i].(type) {
-		case *endpoint.Endpoint:
-			part.Discard()
-		case *i2c.CPLDConfig:
-			v, held := view.Value(machine.Slot(x.Of, x.Firmware, machine.Active))
-			load(part, v)
-			e.given[i].design, e.given[i].supplies = fmt.Sprint(v, held), supplies(view, x.Of)
-		}
-	}
-	return dark, nil
-}
-
 // load gives a CPLD the design of the slot's value v, in flash and in force.
 func load(part *i2c.CPLDConfig, v machine.Value) (usable bool) {
 	usercode, ok := usercodeOf(v.Text)
@@ -101,8 +73,6 @@ func supplies(view machine.Instant, of string) string {
 
 // report tells the machine of each CPLD whose design in force is not the one the machine holds.
 func (e *emulatedBMC) report(mo *model, fed []image) {
-	e.cpld.Lock()
-	defer e.cpld.Unlock()
 	for i, x := range e.i2c {
 		part, ok := e.c.Parts()[i].(*i2c.CPLDConfig)
 		if !ok {
@@ -150,13 +120,7 @@ func usercodeOf(version string) (uint32, bool) {
 // pushDesign gives a CPLD the design the machine holds where that changed and is not what the part runs, as when the node
 // starts or another writes the slot.
 func (e *emulatedBMC) pushDesign(part *i2c.CPLDConfig, x platform.RecipeI2C, view machine.Instant, was *image) {
-	gone := false
-	for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
-		if _, ok := view.Value(machine.Faulted(x.Of, fault)); ok {
-			gone = true
-		}
-	}
-	part.SetPresent(!gone)
+	part.SetPresent(!absentOrDark(view, x.Of))
 	v, held := view.Value(machine.Slot(x.Of, x.Firmware, machine.Active))
 	fact := fmt.Sprint(v, held)
 	if fact == was.design {
@@ -174,9 +138,7 @@ func (e *emulatedBMC) pushDesign(part *i2c.CPLDConfig, x platform.RecipeI2C, vie
 
 // pushCPLD gives the configuration port of a CPLD what the machine holds, and says whether the CPLD got its power back.
 func (e *emulatedBMC) pushCPLD(part *i2c.CPLDConfig, x platform.RecipeI2C, mo *model, was *image) bool {
-	e.cpld.Lock()
-	defer e.cpld.Unlock()
-	view := mo.m.View() // under the lock: one from before a restore would undo it
+	view := mo.m.View()
 	e.pushDesign(part, x, view, was)
 	now := supplies(view, x.Of)
 	if now == was.supplies {
@@ -284,15 +246,20 @@ func (e *emulatedBMC) pushFRU(ctx context.Context, mo *model, part *i2c.EEPROM, 
 	}
 }
 
+// absentOrDark says whether the machine holds the component as out, or without its light.
+func absentOrDark(view machine.Instant, component string) bool {
+	_, absent := view.Value(machine.Faulted(component, machine.FaultAbsent))
+	_, dark := view.Value(machine.Faulted(component, machine.FaultDark))
+	return absent || dark
+}
+
 // registerOf is the byte a register of a CPLD reads: of the part, its presence; of a part or computer, 1 where it has power; of
 // firmware, a number of its version.
 func registerOf(g platform.RecipeRegister, view machine.Instant) byte {
 	switch g.Reads {
 	case platform.ReadsPresence:
-		for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
-			if _, gone := view.Value(machine.Faulted(g.Of, fault)); gone {
-				return 0
-			}
+		if absentOrDark(view, g.Of) {
+			return 0
 		}
 		return 1
 	case platform.ReadsPower:

@@ -72,8 +72,8 @@ func hmcUp(t *testing.T, cfg rig, p *qemutest.Program, count int) (*emuNode, map
 		t.Fatal(err)
 	}
 	polls := make(chan struct{}, 1)
-	if n.hmc != nil {
-		n.hmc.c.OnPollWait(func() {
+	if n.behind != nil {
+		n.behind.c.OnPollWait(func() {
 			select {
 			case polls <- struct{}{}:
 			default: // one waiting is enough: the poll waits again only once it is taken
@@ -158,7 +158,7 @@ func hmcAnswers(t *testing.T, e *emuNode, root <-chan struct{}) {
 		case <-e.polls:
 			e.clk.Advance(tick)
 		case <-root:
-			for e.n.hmc.sf.Status().State != surf.Up {
+			for e.n.behind.sf.Status().State != surf.Up {
 				select {
 				case <-deadline:
 					t.Fatal("the HMC answered and the node did not take it")
@@ -176,9 +176,9 @@ func hmcAnswers(t *testing.T, e *emuNode, root <-chan struct{}) {
 // hmcReady has the HMC's firmware answer, as its controller tells when the service of the run the node started last does.
 func hmcReady(e *emuNode) {
 	e.n.opmu.Lock()
-	run := e.n.hmc.run
+	run := e.n.behind.run
 	e.n.opmu.Unlock()
-	e.n.hmc.word(emulated.Word{Kind: emulated.Ready, Run: run})
+	e.n.behind.word(emulated.Word{Kind: emulated.Ready, Run: run})
 }
 
 // dropping closes the first connection it accepts, as a firmware that is not yet serving does.
