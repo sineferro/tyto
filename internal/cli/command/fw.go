@@ -3,6 +3,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,11 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/probe"
+	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/platform"
@@ -82,12 +82,12 @@ file that puts it on an eMMC drive, after a blank boot flash of the board's flas
 a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
 and the report lists each by kind and place; the printed file still holds them.`
 
-func fwTool(environ []string) tool {
-	return tool{use: "fw", short: "Work with a controller's firmware image", long: fwLong, exits: fwExits,
-		sub: []tool{{use: "probe", short: "Boot a firmware image and report what it wanted", long: fwProbeLong,
-			exits: probeExits, flags: probeFlags,
-			run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-				return runProbe(cmd, environ, set)
+func fwTool() cli.Tool {
+	return cli.Tool{Use: "fw", Short: "Work with a controller's firmware image", Long: fwLong, Exits: fwExits,
+		Sub: []cli.Tool{{Use: "probe", Short: "Boot a firmware image and report what it wanted", Long: fwProbeLong,
+			Exits: probeExits, Flags: probeFlags,
+			Run: func(ctx context.Context, env config.Env, set map[string]string, _ []string) error {
+				return runProbe(ctx, env, set)
 			}}}}
 }
 
@@ -99,13 +99,13 @@ func probeSandbox(goos string, unsandboxed bool) error {
 	return nil
 }
 
-func probeConfig(cmd *cobra.Command, environ []string, set map[string]string) (probe.Config, string, error) {
-	eff, err := config.Settings(probeFlags, set, lookup(environ))
+func probeConfig(env config.Env, set map[string]string) (probe.Config, string, error) {
+	eff, err := config.Settings(probeFlags, set, env.Getenv)
 	if err != nil {
 		return probe.Config{}, "", err
 	}
 	cfg := probe.Config{QEMU: eff["emulator"].Val, Image: eff["image"].Val, Machine: eff["machine"].Val, Clock: clock.Real(),
-		Log: cmd.ErrOrStderr()}
+		Log: env.Stderr}
 	if cfg.Machine == "" || cfg.Image == "" {
 		return cfg, "", exit.Usagef("--machine and --image are required")
 	}
@@ -192,8 +192,8 @@ func probeFailed(err error) error {
 	return &exit.Error{Kind: exit.Internal, Err: err}
 }
 
-func runProbe(cmd *cobra.Command, environ []string, set map[string]string) (err error) {
-	cfg, out, err := probeConfig(cmd, environ, set)
+func runProbe(ctx context.Context, env config.Env, set map[string]string) (err error) {
+	cfg, out, err := probeConfig(env, set)
 	if err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func runProbe(cmd *cobra.Command, environ []string, set map[string]string) (err 
 		defer o.Close()
 		o.Attach(&cfg)
 	}
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	r, err := probeRun(ctx, cfg)
 	if err != nil {
@@ -217,7 +217,7 @@ func runProbe(cmd *cobra.Command, environ []string, set map[string]string) (err 
 		}
 		return probeFailed(err)
 	}
-	stdout := &written{w: cmd.OutOrStdout()}
+	stdout := &written{w: env.Stdout}
 	if r.Leave(stdout, o) != nil {
 		return stdout.or(&exit.Error{Kind: exit.Findings, Err: errors.New("--out: a file could not be written; " +
 			"the report is printed")})

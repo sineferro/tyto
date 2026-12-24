@@ -48,8 +48,14 @@ func crossing(from, to string) string {
 		return "the machine knows no protocol"
 	// roost compare serves a set as serve does, in-process, so that the node it captures is the one serve would start.
 	case within(to, "node") && !within(to, "node/nodetest") && from != "serve" && from != "compare" &&
-		from != "testing/roostrun" && !within(from, "node"):
-		return "only serve, roost compare and the scenario runner compose nodes"
+		from != "internal/roostcheck" && from != "testing/roostrun" && !within(from, "node"):
+		return "only serve, the roost's check and compare, and the scenario runner compose nodes"
+	case within(to, "serve") && !within(from, "serve") && !within(from, "internal/cli") && !within(from, "testing"):
+		return "serve is a command's wiring, which only the command line and the harness call"
+	case within(from, "testing/machines") && within(to, "machine"):
+		return "the machine oracle takes no fact from the simulator"
+	case (within(from, "view/https") || within(from, "view/ipmi")) && within(to, "platform"):
+		return "a listener is told its caps, and reads no platform data"
 	case within(from, "platform") && (within(to, "machine") || within(to, "controller") || within(to, "view") ||
 		within(to, "operator") || within(to, "node") || within(to, "ingest")):
 		return "platform data knows nothing that reads it"
@@ -69,6 +75,18 @@ func crossing(from, to string) string {
 		return "a roost is read by the scenario runner, which it never imports"
 	case within(from, "admission") && (within(to, "machine") || within(to, "ingest/generate")):
 		return "admission resolves what a node starts on, and knows no machine and no generator"
+	case within(from, "internal/format") && within(to, "internal/exit"):
+		return "a format holds words, and the command that writes them says how it exits"
+	case within(from, "admission") && within(to, "view"):
+		return "admission holds a start to the caps that platform data states, and knows no view"
+	case within(from, "author") && (to == "controller" || to == "machine"):
+		return "the authoring aids write roosts, and use no more of the simulator than its leaf words"
+	case within(from, "controller/literal") && within(to, "controller"):
+		return "the forms of a number are a leaf that knows no controller"
+	case within(from, "internal/ipmi") && within(to, "internal/rmcp"):
+		return "the IPMI vocabulary knows nothing of the wire that carries it"
+	case within(to, "internal/rmcp") && treeOf(from) != "":
+		return "the roost and what fills and reads it speak no RMCP+"
 	case within(from, "scenario") && (within(to, "testing") || within(to, "node") || within(to, "operator")):
 		return "the scenario runner knows no test code and no node"
 	}
@@ -129,6 +147,8 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"roost", "internal/redfish", "scenario.go", false},
 		{"scenario", "testing/clients", "scenario.go", true},
 		{"scenario", "testing/machines", "scenario_test.go", true},
+		{"testing/machines", "machine", "declared.go", true},
+		{"testing/machines", "machine/fw", "declared_test.go", true},
 		{"scenario", "node", "scenario.go", true},
 		{"scenario", "operator", "scenario.go", true},
 		{"scenario", "roost", "scenario.go", false},
@@ -144,9 +164,33 @@ func TestScenarioLayerRules(t *testing.T) {
 		{"testing/roostrun", "node", "engine.go", false},
 		{"compare", "node", "compare.go", false},
 		{"compare/sub", "node", "compare.go", true},
+		{"internal/roostcheck", "node", "check.go", false},
+		{"author", "serve", "propose.go", true},
+		{"author", "controller", "shape.go", true},
+		{"author", "machine", "shape.go", true},
+		{"author", "controller/literal", "shape.go", false},
+		{"author", "machine/signal", "shape.go", false},
+		{"controller/literal", "controller", "literal.go", true},
+		{"compare", "serve", "compare.go", true},
+		{"internal/cli/command", "serve", "serve.go", false},
 		{"testing/clients", "node", "replay.go", true},
 		{"admission", "machine", "resolve.go", true},
 		{"admission", "ingest/generate", "resolve.go", true},
+		{"admission", "view/https", "admit.go", true},
+		{"internal/ipmi", "internal/rmcp", "suite.go", true},
+		{"internal/ipmi/records", "internal/rmcp", "sdr_test.go", true},
+		{"internal/rmcp", "internal/ipmi", "setup.go", false},
+		{"roost", "internal/rmcp", "scenario_test.go", true},
+		{"platform/profile", "internal/rmcp", "ipmi.go", true},
+		{"capture", "internal/rmcp", "capture.go", true},
+		{"record", "internal/rmcp", "record.go", true},
+		{"sanitize", "internal/rmcp", "plan.go", true},
+		{"view/ipmi", "internal/rmcp", "setup.go", false},
+		{"view/ipmi", "platform", "settings.go", true},
+		{"view/https", "platform", "redfish.go", true},
+		{"internal/format/capdir", "internal/exit", "vocabulary.go", true},
+		{"capture", "internal/exit", "exit.go", false},
+		{"admission", "platform", "admit.go", false},
 		{"admission", "ingest/importer", "resolve.go", false},
 		{"internal/jsonwalk", "machine", "jsonwalk.go", true},
 		{"internal/jsonwalk", "internal/wire", "jsonwalk_test.go", true},
@@ -275,7 +319,7 @@ func TestExternalRules(t *testing.T) {
 		{"node", "github.com/bmc-toolbox/bmclib/v2/providers", "scenarios_test.go", true},
 		{"", "github.com/bmc-toolbox/common", "main.go", true},
 		{"testing/clients/goipmi", "github.com/bougou/go-ipmi/pkg/types", "main.go", false},
-		{"internal/ipmi", "github.com/bougou/go-ipmi/pkg/types", "goipmi_test.go", true},
+		{"internal/rmcp", "github.com/bougou/go-ipmi/pkg/types", "goipmi_test.go", true},
 	} {
 		if rule := external(c.from, c.imported, c.file); (rule != "") != c.broken {
 			t.Errorf("%s/%s importing %s breaks %q, want broken %v", c.from, c.file, c.imported, rule, c.broken)
@@ -284,12 +328,12 @@ func TestExternalRules(t *testing.T) {
 }
 
 // layers are the packages the walk must find, so that none goes unchecked.
-var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw", "machine/backend",
-	"controller", "controller/controllertest", "controller/pins", "controller/capability", "view/https", "view/ipmi", "operator",
-	"node", "platform", "platform/answerer", "platform/profile", "platform/registry", "clock", "serve",
-	"compare", "node/nodetest", "roost", "scenario", "admission", "testing/build", "testing/machines",
-	"internal/jsonwalk", "ingest/recorded", "ingest/replica", "machine/vm", "internal/qemu/qmp",
-	"machine/vm/efivars"}
+var layers = []string{"machine", "machine/null", "machine/machinetest", "machine/signal", "machine/fw",
+	"machine/backend", "controller", "controller/controllertest", "controller/pins", "controller/capability",
+	"controller/literal", "view/https", "view/ipmi", "operator", "node", "platform", "platform/answerer",
+	"platform/profile", "platform/registry", "clock", "serve", "compare", "internal/roostcheck", "node/nodetest",
+	"roost", "scenario", "admission", "testing/build", "testing/machines", "internal/jsonwalk", "ingest/recorded",
+	"ingest/replica", "machine/vm", "internal/qemu/qmp", "machine/vm/efivars", "internal/ipmi", "internal/rmcp"}
 
 // hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it
 // breaks none: only the package that runs one, and what composes a node, know it.

@@ -356,14 +356,15 @@ func FuzzIPMIStep(f *testing.F) {
 			if p := i.Privilege(); p < ipmi.PrivilegeCallback || p > ipmi.PrivilegeAdministrator {
 				t.Fatalf("the level %d", p)
 			}
-			m := ipmi.Message{NetFn: uint8(*i.NetFn), Command: uint8(*i.Command)} //nolint:gosec // judged by the read
+			netFn, command := uint8(*i.NetFn), uint8(*i.Command) //nolint:gosec // judged by the read
 			if text, ok := i.Data.V.(string); ok && !strings.Contains(text, "{") {
-				if m.Data, ok = roost.FillBytes(text, nil); !ok || len(m.Data) > roost.MaxIPMIData {
-					t.Fatalf("data of %d bytes, %v", len(m.Data), ok)
+				if data, ok := roost.FillBytes(text, nil); !ok || len(data) > roost.MaxIPMIData {
+					t.Fatalf("data of %d bytes, %v", len(data), ok)
 				}
 			}
-			if _, err := m.MarshalBinary(); err != nil || roost.Num(m.NetFn) != *i.NetFn || roost.Num(m.Command) != *i.Command {
-				t.Fatalf("a command that cannot be sent: %v", err)
+			// A network function has six bits.
+			if netFn > 0x3f || roost.Num(netFn) != *i.NetFn || roost.Num(command) != *i.Command {
+				t.Fatalf("a command that cannot be sent: %d, %d", *i.NetFn, *i.Command)
 			}
 		}
 	})

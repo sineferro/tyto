@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -98,9 +99,9 @@ func (r *serial) active(port uint16) (*ipmiclient.Session, *ipmiclient.SOL) {
 }
 
 // came checks the packets that came since it was last called.
-func (r *serial) came(p *ipmiclient.SOL, what string, want ...ipmi.SOL) {
+func (r *serial) came(p *ipmiclient.SOL, what string, want ...rmcp.SOL) {
 	r.t.Helper()
-	var got []ipmi.SOL
+	var got []rmcp.SOL
 	for {
 		m, err := p.Next(r.ctx)
 		if errors.Is(err, ipmiclient.ErrSilent) {
@@ -122,7 +123,7 @@ func (r *serial) came(p *ipmiclient.SOL, what string, want ...ipmi.SOL) {
 }
 
 // streamed has the engine send what is due after d, and checks what that is.
-func (r *serial) streamed(p *ipmiclient.SOL, what string, d time.Duration, want ...ipmi.SOL) {
+func (r *serial) streamed(p *ipmiclient.SOL, what string, d time.Duration, want ...rmcp.SOL) {
 	r.t.Helper()
 	r.clk.Advance(d)
 	r.engine.Stream()
@@ -130,7 +131,7 @@ func (r *serial) streamed(p *ipmiclient.SOL, what string, d time.Duration, want 
 }
 
 // sends sends a packet of the console's and checks what answers it.
-func (r *serial) sends(p *ipmiclient.SOL, what string, m ipmi.SOL, want ...ipmi.SOL) {
+func (r *serial) sends(p *ipmiclient.SOL, what string, m rmcp.SOL, want ...rmcp.SOL) {
 	r.t.Helper()
 	if err := p.Send(r.ctx, m); err != nil {
 		r.t.Fatal(err)
@@ -138,11 +139,11 @@ func (r *serial) sends(p *ipmiclient.SOL, what string, m ipmi.SOL, want ...ipmi.
 	r.came(p, what, want...)
 }
 
-func chars(sequence uint8, text string) ipmi.SOL {
-	return ipmi.SOL{Sequence: sequence, Data: []byte(text)}
+func chars(sequence uint8, text string) rmcp.SOL {
+	return rmcp.SOL{Sequence: sequence, Data: []byte(text)}
 }
 
-func taken(sequence, n uint8) ipmi.SOL { return ipmi.SOL{Acked: sequence, Accepted: n} }
+func taken(sequence, n uint8) rmcp.SOL { return rmcp.SOL{Acked: sequence, Accepted: n} }
 
 func (r *serial) lost(want uint64) {
 	r.t.Helper()
@@ -253,7 +254,7 @@ func TestSOLOutput(t *testing.T) {
 		"a refusal suspends it until it is resumed": func(r *serial, p *ipmiclient.SOL) {
 			r.host.writes("0123456789")
 			r.streamed(p, "the first", 0, chars(1, "0123456789"))
-			r.sends(p, "refused", ipmi.SOL{Acked: 1, Status: ipmi.SOLNACK})
+			r.sends(p, "refused", rmcp.SOL{Acked: 1, Status: rmcp.SOLNACK})
 			r.waits(time.Time{})
 			r.streamed(p, "suspended", time.Second)
 			r.sends(p, "resumed", taken(1, 0))
@@ -264,7 +265,7 @@ func TestSOLOutput(t *testing.T) {
 		"one that is suspended may be acknowledged": func(r *serial, p *ipmiclient.SOL) {
 			r.host.writes("0123456789")
 			r.streamed(p, "the first", 0, chars(1, "0123456789"))
-			r.sends(p, "refused", ipmi.SOL{Acked: 1, Status: ipmi.SOLNACK})
+			r.sends(p, "refused", rmcp.SOL{Acked: 1, Status: rmcp.SOLNACK})
 			r.sends(p, "acknowledged", taken(1, 10))
 			r.host.writes("abcdefghij")
 			r.streamed(p, "the next", 0, chars(2, "abcdefghij"))
@@ -294,7 +295,7 @@ func TestSOLOutput(t *testing.T) {
 			r.host.kept = "ab"
 			r.streamed(p, "fewer than the threshold", 0)
 			r.lost(4)
-			r.sends(p, "a flush", ipmi.SOL{Status: ipmi.SOLFlushOutbound})
+			r.sends(p, "a flush", rmcp.SOL{Status: rmcp.SOLFlushOutbound})
 			r.host.writes("cd")
 			r.streamed(p, "what came after", accumulates/2)
 			r.streamed(p, "nearly over", accumulates-tick)
@@ -304,7 +305,7 @@ func TestSOLOutput(t *testing.T) {
 			r.host.writes("0123456789")
 			r.streamed(p, "the first", 0, chars(1, "0123456789"))
 			r.host.writes("abcdefghij")
-			r.sends(p, "a flush", ipmi.SOL{Status: ipmi.SOLFlushOutbound})
+			r.sends(p, "a flush", rmcp.SOL{Status: rmcp.SOLFlushOutbound})
 			r.streamed(p, "flushed", time.Second)
 			r.host.writes("klmnopqrst")
 			r.streamed(p, "what came after", 0, chars(2, "klmnopqrst"))
@@ -314,7 +315,7 @@ func TestSOLOutput(t *testing.T) {
 			r.host.writes("lost0123456789")
 			r.host.kept = "0123456789"
 			late := chars(1, "0123456789")
-			late.Status = ipmi.SOLOverrun
+			late.Status = rmcp.SOLOverrun
 			r.streamed(p, "the rest", 0, late)
 			r.sends(p, "an acknowledgement", taken(1, 10))
 			r.host.writes("abcdefghij")
@@ -359,15 +360,15 @@ func TestSOLOutput(t *testing.T) {
 // A session is told that the host went off and came on, and what is typed between is refused until it is on.
 func TestSOLNotices(t *testing.T) {
 	t.Parallel()
-	const off = ipmi.SOLNACK | ipmi.SOLUnavailable
+	const off = rmcp.SOLNACK | rmcp.SOLUnavailable
 	r := serialOf(t, view.Config{SOLNotices: true})
 	_, p := r.active(1)
 	r.host.off = true
-	r.streamed(p, "off", 0, ipmi.SOL{Status: off})
+	r.streamed(p, "off", 0, rmcp.SOL{Status: off})
 	r.streamed(p, "still off", time.Second)
-	r.sends(p, "typed at one that is off", chars(1, "abc"), ipmi.SOL{Acked: 1, Status: off})
+	r.sends(p, "typed at one that is off", chars(1, "abc"), rmcp.SOL{Acked: 1, Status: off})
 	r.host.off = false
-	r.streamed(p, "on", 0, ipmi.SOL{Status: ipmi.SOLNACK})
+	r.streamed(p, "on", 0, rmcp.SOL{Status: rmcp.SOLNACK})
 	r.sends(p, "the same again", chars(1, "abc"), taken(1, 3))
 	r.sends(p, "and again", chars(1, "abc"), taken(1, 3))
 	if r.host.typed != "abc" {
@@ -405,11 +406,11 @@ func TestSOLWakes(t *testing.T) {
 func TestSOLInput(t *testing.T) {
 	t.Parallel()
 	// A packet of the number that types and acknowledges the output has none of it come again.
-	acknowledged := func(r *serial, p *ipmiclient.SOL, what string, number uint8, want ...ipmi.SOL) {
+	acknowledged := func(r *serial, p *ipmiclient.SOL, what string, number uint8, want ...rmcp.SOL) {
 		r.t.Helper()
 		r.host.writes("0123456789")
 		r.streamed(p, "the output", 0, chars(1, "0123456789"))
-		r.sends(p, what, ipmi.SOL{Sequence: number, Acked: 1, Accepted: 10, Data: []byte("abcdef")}, want...)
+		r.sends(p, what, rmcp.SOL{Sequence: number, Acked: 1, Accepted: 10, Data: []byte("abcdef")}, want...)
 		r.streamed(p, "acknowledged", time.Second)
 		r.lost(0)
 	}
@@ -424,8 +425,8 @@ func TestSOLInput(t *testing.T) {
 			r.dropped(view.Dropped{Sequence: 2})
 		},
 		"a packet is typed whole, once there is room for it": func(r *serial, p *ipmiclient.SOL) {
-			none := ipmi.SOL{Acked: 1, Status: ipmi.SOLNACK}
-			typed := ipmi.SOL{Sequence: 1, Status: ipmi.SOLFlushOutbound, Data: []byte("abcdef")}
+			none := rmcp.SOL{Acked: 1, Status: rmcp.SOLNACK}
+			typed := rmcp.SOL{Sequence: 1, Status: rmcp.SOLFlushOutbound, Data: []byte("abcdef")}
 			r.host.room = 5
 			r.sends(p, "over its room", typed, none)
 			r.sends(p, "the same again", typed, none)
@@ -435,24 +436,24 @@ func TestSOLInput(t *testing.T) {
 			r.streamed(p, "the output since the first, which it does not flush", 0, chars(1, "0123456789"))
 		},
 		"no more than one byte can say is typed": func(r *serial, p *ipmiclient.SOL) {
-			r.sends(p, "over a byte", chars(1, strings.Repeat("x", 256)), ipmi.SOL{Acked: 1, Status: ipmi.SOLNACK})
+			r.sends(p, "over a byte", chars(1, strings.Repeat("x", 256)), rmcp.SOL{Acked: 1, Status: rmcp.SOLNACK})
 			r.sends(p, "a byte", chars(2, strings.Repeat("x", 255)), taken(2, 255))
 			r.host.typed = strings.Replace(r.host.typed, strings.Repeat("x", 255), "abcdef", 1)
 		},
 		"nothing typed is acknowledged, and an acknowledgement is not": func(r *serial, p *ipmiclient.SOL) {
 			r.sends(p, "an empty packet", chars(1, ""), taken(1, 0))
-			r.sends(p, "an acknowledgement of nothing", ipmi.SOL{})
+			r.sends(p, "an acknowledgement of nothing", rmcp.SOL{})
 			r.dropped(view.Dropped{})
 			r.host.typed = "abcdef"
 		},
 		"a break and the lines change nothing": func(r *serial, p *ipmiclient.SOL) {
 			r.host.writes("0123456789")
-			r.sends(p, "all but the flush of the output", ipmi.SOL{Sequence: 1, Status: 0x3e, Data: []byte("abcdef")},
+			r.sends(p, "all but the flush of the output", rmcp.SOL{Sequence: 1, Status: 0x3e, Data: []byte("abcdef")},
 				taken(1, 6))
 			r.streamed(p, "the output", 0, chars(1, "0123456789"))
 		},
 		"a flush goes before the characters, and not again": func(r *serial, p *ipmiclient.SOL) {
-			flush := ipmi.SOL{Sequence: 1, Status: ipmi.SOLFlushOutbound, Data: []byte("abcdef")}
+			flush := rmcp.SOL{Sequence: 1, Status: rmcp.SOLFlushOutbound, Data: []byte("abcdef")}
 			r.host.writes("0123456789")
 			r.sends(p, "a flush", flush, taken(1, 6))
 			r.host.writes("abcdefghij")
@@ -506,7 +507,7 @@ func TestSOLDropped(t *testing.T) {
 			t.Parallel()
 			r := serialOf(t, view.Config{})
 			s, payload := c.sends(r)
-			if out := r.engine.Handle(address(2), sealed(s.Seal(ipmi.PayloadSOL, payload))); out != nil {
+			if out := r.engine.Handle(address(2), sealed(s.Seal(rmcp.PayloadSOL, payload))); out != nil {
 				t.Errorf("answered with %d bytes", len(out))
 			}
 			r.dropped(c.want)
@@ -522,7 +523,7 @@ func TestSOLDropped(t *testing.T) {
 // after a command of its own is for it the answer.
 func TestSOLEnds(t *testing.T) {
 	t.Parallel()
-	bye := ipmi.SOL{Status: ipmi.SOLNACK | ipmi.SOLDeactivating}
+	bye := rmcp.SOL{Status: rmcp.SOLNACK | rmcp.SOLDeactivating}
 	another := func(r *serial) *ipmiclient.Session {
 		return r.raised(r.console(2), as("root"), administrator)
 	}
@@ -533,7 +534,7 @@ func TestSOLEnds(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		end  func(r *serial, s *ipmiclient.Session, p *ipmiclient.SOL)
-		want []ipmi.SOL
+		want []rmcp.SOL
 	}{
 		"its own deactivation": {func(r *serial, _ *ipmiclient.Session, p *ipmiclient.SOL) {
 			noErr(r, p.Deactivate(r.ctx))
@@ -541,14 +542,14 @@ func TestSOLEnds(t *testing.T) {
 		"that of an administrator's session": {func(r *serial, _ *ipmiclient.Session, _ *ipmiclient.SOL) {
 			_, err := another(r).Command(r.ctx, app, deactivatePayload, 1, 1, 0, 0, 0, 0)
 			noErr(r, err)
-		}, []ipmi.SOL{bye}},
+		}, []rmcp.SOL{bye}},
 		"the close of its session": {func(r *serial, s *ipmiclient.Session, _ *ipmiclient.SOL) {
 			noErr(r, s.Close(r.ctx))
 		}, nil},
 		"its close by another": {func(r *serial, s *ipmiclient.Session, _ *ipmiclient.SOL) {
 			_, err := another(r).Command(r.ctx, app, closeSession, le32(s.ID)...)
 			noErr(r, err)
-		}, []ipmi.SOL{bye}},
+		}, []rmcp.SOL{bye}},
 		"its session's timeout": {func(r *serial, _ *ipmiclient.Session, _ *ipmiclient.SOL) {
 			r.clk.Advance(time.Minute)
 		}, nil},
@@ -673,7 +674,7 @@ func TestSOLKeepsSession(t *testing.T) {
 	r := serialOf(t, view.Config{})
 	_, p := r.active(1)
 	r.clk.Advance(59 * time.Second)
-	r.sends(p, "an acknowledgement of nothing", ipmi.SOL{})
+	r.sends(p, "an acknowledgement of nothing", rmcp.SOL{})
 	r.host.writes("0123456789")
 	r.streamed(p, "output", 59*time.Second, chars(1, "0123456789"))
 	r.streamed(p, "a retry after the timeout", time.Second)
@@ -686,7 +687,7 @@ func TestSOLMoves(t *testing.T) {
 	r := serialOf(t, view.Config{})
 	s, p := r.active(1)
 	moved := r.console(2)
-	if b := r.engine.Handle(address(2), sealed(s.Seal(ipmi.PayloadSOL, sealed(chars(1, "ab").MarshalBinary())))); b == nil {
+	if b := r.engine.Handle(address(2), sealed(s.Seal(rmcp.PayloadSOL, sealed(chars(1, "ab").MarshalBinary())))); b == nil {
 		t.Fatal("a packet from another port is not answered")
 	}
 	r.host.writes("0123456789")

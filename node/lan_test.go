@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -489,8 +490,8 @@ func TestIPMIRequestLog(t *testing.T) {
 	cfg.Accounts = append(cfg.Accounts, ipmiOperator)
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
-	l.wantRefused("a wrong password", named(ipmiOperator, "not-the-password"), proto.ErrIntegrity,
-		rakp(proto.PayloadRAKP4, proto.StatusInvalidCheckValue))
+	l.wantRefused("a wrong password", named(ipmiOperator, "not-the-password"), rmcp.ErrIntegrity,
+		rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 	s := l.in(ipmiOperator)
 	var rows []operator.IPMILogged
 	read := func(path string, into any) string {

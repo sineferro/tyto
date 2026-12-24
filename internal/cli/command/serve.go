@@ -3,8 +3,10 @@
 package command
 
 import (
-	"github.com/spf13/cobra"
+	"context"
 
+	"github.com/sineferro/tyto/internal/cli"
+	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/serve"
 )
@@ -96,12 +98,12 @@ var serveExits = []exit.Row{
 	{Kind: exit.Internal, Words: "internal error"},
 }
 
-func serveTool(environ []string) tool {
-	return tool{
-		use: "serve", short: "Serve a simulated node", long: serveLong, exits: serveExits, flags: serve.Flags,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			return serve.Main(cmd.Context(), serve.Env{Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
-				Getenv: lookup(environ)}, set)
+func serveTool() cli.Tool {
+	return cli.Tool{
+		Use: "serve", Short: "Serve a simulated node", Long: serveLong, Exits: serveExits, Flags: serve.Flags,
+		Run: func(ctx context.Context, env config.Env, set map[string]string, _ []string) error {
+			return serve.Main(ctx, serve.Env{Stdout: env.Stdout, Stderr: env.Stderr,
+				Getenv: env.Getenv}, set)
 		},
 	}
 }

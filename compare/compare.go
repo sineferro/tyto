@@ -32,11 +32,11 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/serve"
 )
 
 // The exits of a run past the shared ones.
@@ -97,7 +97,7 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 	// A signal ends the capture under way, so that its directory is removed on the way out.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if _, err := serve.CheckRoost(dir); err != nil {
+	if _, err := roostcheck.CheckRoost(dir); err != nil {
 		return err
 	}
 	r, err := roost.Open(dir)

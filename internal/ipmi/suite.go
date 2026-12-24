@@ -2,7 +2,7 @@
 
 package ipmi
 
-// The algorithms, by the numbers a session is proposed with. A value may hold a number this package does not speak.
+// The algorithms, by the numbers a session is proposed with. A value may hold a number that is not served.
 type (
 	Authentication  uint8
 	Integrity       uint8

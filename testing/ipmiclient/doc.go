@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package ipmiclient is a remote console of IPMI over LAN for tests: it opens RMCP+ sessions, runs commands in them and
-// outside them, and breaks the protocol where a test asks it to. It shares its codec, internal/ipmi, with the server it
+// outside them, and breaks the protocol where a test asks it to. It shares its codec, internal/rmcp, with the server it
 // tests, so testing/clients/goipmi holds it to a server that does not.
 //
 // Nothing is sent that a test did not ask for. A Login is the Open Session Request and RAKP Messages 1 and 3 alone, the

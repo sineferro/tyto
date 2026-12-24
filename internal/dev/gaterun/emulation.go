@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/serve"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
@@ -53,7 +53,7 @@ func emulationOf(parent, dir, setup string) (string, *roostrun.Emulated, error) 
 			return "", nil, errors.New("the roost and the files over it could not be copied together")
 		}
 	}
-	if _, err := serve.CheckRoost(out); err != nil {
+	if _, err := roostcheck.CheckRoost(out); err != nil {
 		_ = os.RemoveAll(out)
 		return "", nil, fmt.Errorf("the roost with the files over it: %w", err)
 	}

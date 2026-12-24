@@ -23,6 +23,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/testing/machines"
@@ -131,7 +132,7 @@ func (c *terminal) told(what string, want uint8) {
 func (c *terminal) types(what, text string, taken int) {
 	c.t.Helper()
 	if m, err := c.p.Type(c.ctx, text); err != nil || int(m.Accepted) != taken ||
-		m.Status&proto.SOLNACK != 0 != (taken < len(text)) {
+		m.Status&rmcp.SOLNACK != 0 != (taken < len(text)) {
 		c.t.Errorf("%s: %d characters taken with the status %02x, %v; want %d", what, m.Accepted, m.Status, err, taken)
 	}
 }
@@ -344,19 +345,19 @@ func serialBounded(t *testing.T) {
 		wrote, got strings.Builder
 		first      int
 		cut        []int
-		m          proto.SOL
+		m          rmcp.SOL
 	)
 	takes := func() {
 		var err error
 		m, err = c.p.Next(c.ctx)
 		testkit.Must(t, err)
-		if m.Status&proto.SOLOverrun != 0 {
+		if m.Status&rmcp.SOLOverrun != 0 {
 			first, cut = got.Len(), append(cut, got.Len())
 		}
 		got.Write(m.Data)
 	}
 	acks := func() {
-		testkit.Must(t, c.p.Send(c.ctx, proto.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}))
+		testkit.Must(t, c.p.Send(c.ctx, rmcp.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}))
 	}
 	c.waits(func() {
 		for i := range 2 * kept / line {
@@ -465,9 +466,9 @@ func TestIPMISerialPeer(t *testing.T) {
 		t.Helper()
 		conn := dialled(t, r.n)
 		t.Cleanup(func() { conn.Close() })
-		text, err := proto.SOL{Acked: 1}.MarshalBinary()
+		text, err := rmcp.SOL{Acked: 1}.MarshalBinary()
 		testkit.Must(t, err)
-		b, err := s.Seal(proto.PayloadSOL, text)
+		b, err := s.Seal(rmcp.PayloadSOL, text)
 		testkit.Must(t, err)
 		_, err = conn.Write(b)
 		testkit.Must(t, err)
@@ -512,7 +513,7 @@ func TestIPMISerialPeer(t *testing.T) {
 				testkit.Must(t, moved.SetReadDeadline(time.Now().Add(surfaceWait)))
 				got := make([]byte, 1024)
 				const kind = 5 // the place of the payload's type, beside two flags
-				if n, err := moved.Read(got); err != nil || n <= kind || got[kind]&0x3f != proto.PayloadSOL {
+				if n, err := moved.Read(got); err != nil || n <= kind || got[kind]&0x3f != rmcp.PayloadSOL {
 					t.Errorf("where it moved to %d bytes, %v, want the output", n, err)
 				}
 			}
@@ -547,9 +548,9 @@ func TestIPMISerialRestarted(t *testing.T) {
 	}()
 	nodetest.Within(t, a.sent)
 	beside.pings("as the activation waits")
-	text, err := proto.SOL{Acked: 1}.MarshalBinary()
+	text, err := rmcp.SOL{Acked: 1}.MarshalBinary()
 	testkit.Must(t, err)
-	b, err := a.s.Seal(proto.PayloadSOL, text)
+	b, err := a.s.Seal(rmcp.PayloadSOL, text)
 	testkit.Must(t, err)
 	_, err = old.Write(b) // the session moves to the address that the node streamed to before
 	testkit.Must(t, err)
@@ -561,7 +562,7 @@ func TestIPMISerialRestarted(t *testing.T) {
 	testkit.Must(t, old.SetReadDeadline(time.Now().Add(surfaceWait)))
 	got := make([]byte, 1024)
 	const kind = 5 // the place of the payload's type, beside two flags
-	if n, err := old.Read(got); err != nil || n <= kind || got[kind]&0x3f != proto.PayloadSOL {
+	if n, err := old.Read(got); err != nil || n <= kind || got[kind]&0x3f != rmcp.PayloadSOL {
 		t.Errorf("at the address of before the restart %d bytes, %v, want the output", n, err)
 	}
 }
@@ -599,15 +600,15 @@ func TestIPMISerialNotices(t *testing.T) {
 	c.types("to a host that is going off", "x", 1)
 	c.wantQuiet("as the host is going off")
 	advanced(t, r.n, "10s")
-	c.told("as the host goes off", proto.SOLNACK|proto.SOLUnavailable)
-	c.typed("to a host that is off", "x", 0, proto.SOLNACK|proto.SOLUnavailable)
+	c.told("as the host goes off", rmcp.SOLNACK|rmcp.SOLUnavailable)
+	c.typed("to a host that is off", "x", 0, rmcp.SOLNACK|rmcp.SOLUnavailable)
 	powered(t, r, "On")
 	advanced(t, r.n, "10s")
-	c.told("as the host comes on", proto.SOLNACK)
+	c.told("as the host comes on", rmcp.SOLNACK)
 	other := lanOf(t, r)
 	other.runs("a deactivation by another", other.as(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
 		1, 1, 0, 0, 0, 0)
-	c.told("as another ends it", proto.SOLNACK|proto.SOLDeactivating)
+	c.told("as another ends it", rmcp.SOLNACK|rmcp.SOLDeactivating)
 }
 
 // A stale surface shows the console as it was, and catches up. What is typed is the host's at once.
@@ -629,7 +630,7 @@ func TestIPMISerialStale(t *testing.T) {
 	hostWrites(t, r, " and more")
 	powered(t, r, "ForceOff")
 	advanced(t, r.n, "10s")
-	c.typed("to a host that has gone off since", "x", 0, proto.SOLNACK)
+	c.typed("to a host that has gone off since", "x", 0, rmcp.SOLNACK)
 	c.typed("nothing to it", "", 0, 0)
 	c.answers("a setting", c.s, 0, proto.NetFnTransport, setSerial, 1, 1, 0)
 	if got := c.answers("the setting", c.s, 0, proto.NetFnTransport, getSerial, 1, 1, 0, 0); len(got) != 2 || got[1] != 1 {
@@ -637,7 +638,7 @@ func TestIPMISerialStale(t *testing.T) {
 	}
 	c.wantQuiet("stale")
 	ipmiSet(t, r.n, "up", 204)
-	c.told("up again, whose host is off", proto.SOLNACK|proto.SOLUnavailable)
+	c.told("up again, whose host is off", rmcp.SOLNACK|rmcp.SOLUnavailable)
 	c.shows("up again, what was written before it was activated too", "after and more")
 	if got := c.answers("the setting", c.s, 0, proto.NetFnTransport, getSerial, 1, 1, 0, 0); len(got) != 2 || got[1] != 0 {
 		t.Errorf("up again: serial over LAN is %x, want it disabled", got)
@@ -646,12 +647,12 @@ func TestIPMISerialStale(t *testing.T) {
 	ipmiSet(t, r.n, "stale", 204)
 	powered(t, r, "On")
 	advanced(t, r.n, "10s")
-	c.typed("to a host that has come on since", "x", 1, proto.SOLUnavailable)
-	c.typed("nothing to it", "", 0, proto.SOLUnavailable)
+	c.typed("to a host that has come on since", "x", 1, rmcp.SOLUnavailable)
+	c.typed("nothing to it", "", 0, rmcp.SOLUnavailable)
 	wantTyped(t, r, "typed to a host that has come on since", "x")
 	c.wantQuiet("stale, as the host comes on")
 	ipmiSet(t, r.n, "up", 204)
-	c.told("up again, whose host is on", proto.SOLNACK)
+	c.told("up again, whose host is on", rmcp.SOLNACK)
 	ipmiSet(t, r.n, "stale", 204)
 	const kept = 64 << 10
 	text := strings.Repeat("0123456", kept/7+1)

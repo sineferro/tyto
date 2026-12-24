@@ -15,8 +15,8 @@ import (
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/serve"
 	"github.com/sineferro/tyto/testing/machines"
 )
 
@@ -293,7 +293,7 @@ func TestRoostExit(t *testing.T) {
 		{"a refusal of no known kind is internal", fmt.Errorf("roost: x %w", admission.Refuse("other", nil)), 5},
 		{"a directory the caller must fix is a usage error", fmt.Errorf("roost: %w", roost.ErrNoDir), 2},
 		{"anything else the roost refused is policy", errors.New("roost: a file is not valid"), 4},
-		{"a check that failed of itself is internal", fmt.Errorf("x: %w", serve.ErrInternal), 5},
+		{"a check that failed of itself is internal", fmt.Errorf("x: %w", roostcheck.ErrInternal), 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := exit.Code(roostExit(c.err)); got != c.want {

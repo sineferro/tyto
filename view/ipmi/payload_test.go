@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -326,7 +327,7 @@ func TestNoSOL(t *testing.T) {
 	if next, wakes := r.engine.Stream(); !next.IsZero() || wakes != [2]<-chan struct{}{} {
 		t.Error("it has something to wait for")
 	}
-	if b := r.engine.Handle(address(1), sealed(s.Seal(ipmi.PayloadSOL, sealed(chars(1, "ab").MarshalBinary())))); b != nil {
+	if b := r.engine.Handle(address(1), sealed(s.Seal(rmcp.PayloadSOL, sealed(chars(1, "ab").MarshalBinary())))); b != nil {
 		t.Errorf("a packet of it is answered with %d bytes", len(b))
 	}
 	r.dropped(view.Dropped{Unserved: 1})

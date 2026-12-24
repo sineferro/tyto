@@ -8,14 +8,14 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/sineferro/tyto/serve"
+	"github.com/sineferro/tyto/internal/roostcheck"
 )
 
 // A check that fails of itself ends the command as an internal error, in fixed words that quote nothing of the failure.
 func TestRoostCheckInternal(t *testing.T) {
 	was := checkRoost
 	t.Cleanup(func() { checkRoost = was })
-	checkRoost = func(string) ([]string, error) { return nil, serve.ErrInternal }
+	checkRoost = func(string) ([]string, error) { return nil, roostcheck.ErrInternal }
 	var out, errs bytes.Buffer
 	if code := Main([]string{"roost", "check", t.TempDir()}, &out, &errs); code != 5 || out.String() != "" ||
 		errs.String() != "tyto roost check: internal error\n" {

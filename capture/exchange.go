@@ -25,7 +25,6 @@ import (
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -171,11 +170,11 @@ func (s *state) do(ctx context.Context, c call) (reply, *stop) {
 			body = io.TeeReader(body, &kept)
 		}
 		if s.holding {
-			head = transport.Record(resp.Headers)
+			head = recordHeaders(resp.Headers)
 			_, werr = io.Copy(io.Discard, &ended{r: body, cut: &cut})
 		} else {
 			var past bool
-			if file, past, werr = s.bodyFile(seq, transport.Record(resp.Headers), body, &cut, coding != ""); file != nil {
+			if file, past, werr = s.bodyFile(seq, recordHeaders(resp.Headers), body, &cut, coding != ""); file != nil {
 				file.Coding = coding
 			}
 			if past {
@@ -360,7 +359,7 @@ func (s *state) record(c call, seq int, req *wire.Request, rep reply, ex wire.Ex
 }
 
 // recorded is headers as a line records them, with the run's secrets scrubbed from each name and value before
-// transport.Record redacts the credentials, so no redaction it writes is scrubbed again. A credential's value is
+// recordHeaders redacts the credentials, so no redaction it writes is scrubbed again. A credential's value is
 // redacted whole, and is not scrubbed first: its length is the value's own.
 func (s *state) recorded(headers []wire.Header) [][2]string {
 	raw := slices.Clone(headers)
@@ -372,7 +371,7 @@ func (s *state) recorded(headers []wire.Header) [][2]string {
 			raw[i].Value = s.scrub.String(h.Value)
 		}
 	}
-	out := transport.Record(raw)
+	out := recordHeaders(raw)
 	for i := range out {
 		out[i][0] = s.scrub.String(out[i][0])
 	}
@@ -490,7 +489,7 @@ func (s *state) commit() (*capdir.Body, bool) {
 func (s *state) writeFailed() {
 	kind := exit.Internal
 	if s.loggedIn {
-		kind = capdir.StopWriteError.Exit()
+		kind = exitOf(capdir.StopWriteError)
 	}
 	s.writeErr = &stop{capdir.StopWriteError, kind}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/platform/profile"
@@ -289,7 +290,7 @@ func refusedNode(err error, sandboxed bool) error {
 	}
 	var ref *admission.Refusal
 	if errors.As(err, &ref) {
-		return &exit.Error{Kind: ref.Kind.Exit(), Err: &refusedStart{ref: ref, text: describe(ref, "")}}
+		return &exit.Error{Kind: ref.Kind.Exit(), Err: roostcheck.Refused(ref)}
 	}
 	return err
 }

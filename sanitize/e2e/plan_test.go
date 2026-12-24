@@ -14,7 +14,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/atrest"
 	"github.com/sineferro/tyto/internal/cli"
-	tyto "github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/cli/roosttools"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/sanitize"
@@ -263,7 +263,8 @@ func TestNoInput(t *testing.T) {
 			args := []string{"--trace", filepath.Join(in, partTrace), "--trace-out", filepath.Join(t.TempDir(), "out"),
 				"--key", keyFile(t, testKey)}
 			var stdout, stderr bytes.Buffer
-			code := tyto.Run(context.Background(), append([]string{"capture", "sanitize"}, args...), nil, nil, &stdout, &stderr)
+			root := cli.New("", roosttools.Tools(), nil)
+			code := cli.Run(context.Background(), root, append([]string{"capture", "sanitize"}, args...), nil, &stdout, &stderr)
 			const want = "tyto capture sanitize: --in is required: " +
 				"a trace or metrics file alone is sanitized by tyto record sanitize\n"
 			if code != 2 || stderr.String() != want || !absent(t, args[3]) {

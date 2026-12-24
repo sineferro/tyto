@@ -67,3 +67,15 @@ func (a ChannelAccess) Valid() bool {
 	return a.Mode < 1<<6 && (mode == ModeDisabled || mode == ModeAlwaysAvailable) &&
 		a.Limit >= PrivilegeCallback && a.Limit <= PrivilegeOEM
 }
+
+// Privilege is a privilege level. Zero asks an Open Session Request for the highest its algorithms are offered at.
+type Privilege uint8
+
+// The privilege levels.
+const (
+	PrivilegeCallback      Privilege = 0x01
+	PrivilegeUser          Privilege = 0x02
+	PrivilegeOperator      Privilege = 0x03
+	PrivilegeAdministrator Privilege = 0x04
+	PrivilegeOEM           Privilege = 0x05
+)

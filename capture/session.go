@@ -16,7 +16,6 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -407,7 +406,7 @@ func (s *state) powerStates(ctx context.Context, systems []string, done map[stri
 	states = map[string]string{}
 	for i, id := range systems {
 		states[id] = ""
-		if i >= maxSystems || !transport.PlainPath(id) {
+		if i >= maxSystems || !plainPath(id) {
 			continue
 		}
 		var rep reply

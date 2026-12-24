@@ -12,7 +12,6 @@ import (
 
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -57,7 +56,7 @@ func (c *crawler) fetchable(path string) bool {
 // neither the session collection nor under it, segments compared without case. A plain path holds no
 // percent-encoding to undo.
 func (c *crawler) eligible(path string) bool {
-	if !transport.PlainPath(path) {
+	if !plainPath(path) {
 		return false
 	}
 	segments := strings.Split(path, "/")

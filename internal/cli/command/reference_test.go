@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 )
@@ -31,14 +32,14 @@ type documented struct {
 	flags []config.Flag
 }
 
-var documentedCommands = documentedIn("tyto", tools(nil))
+var documentedCommands = documentedIn("tyto", tools())
 
 // documentedIn is each command of tools, under the command at parent, in the order of their paths.
-func documentedIn(parent string, tools []tool) (out []documented) {
+func documentedIn(parent string, tools []cli.Tool) (out []documented) {
 	for _, t := range tools {
-		name, _, _ := strings.Cut(t.use, " ")
+		name, _, _ := strings.Cut(t.Use, " ")
 		path := parent + " " + name
-		out = append(append(out, documented{path, t.exits, t.flags}), documentedIn(path, t.sub)...)
+		out = append(append(out, documented{path, t.Exits, t.Flags}), documentedIn(path, t.Sub)...)
 	}
 	slices.SortFunc(out, func(a, b documented) int { return strings.Compare(a.path, b.path) })
 	return out

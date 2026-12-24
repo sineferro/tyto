@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // setup is a login that has begun. It is over at the first RAKP Message 3 that follows an accepted RAKP Message 1, and is
@@ -24,7 +25,7 @@ type setup struct {
 	over     bool
 	accepted bool // RAKP Message 1 was, and hand is what it said
 	fake     bool // it is of a user that is to pass for one with a wrong password
-	hand     ipmi.Handshake
+	hand     rmcp.Handshake
 	login    func(right bool) bool // of the user that RAKP Message 1 was answered for
 	open     exchange
 	rakp1    exchange
@@ -103,7 +104,7 @@ func (c *call) offers() []offered {
 
 // choose is the first suite offered that the request proposes, at the level it asks for, which the channel may keep it below.
 // Where it asks for none, it is the first of those that reach the highest level.
-func (c *call) choose(offers []offered, m ipmi.OpenRequest) (offered, ipmi.Privilege, bool) {
+func (c *call) choose(offers []offered, m rmcp.OpenRequest) (offered, ipmi.Privilege, bool) {
 	var best offered
 	var top ipmi.Privilege
 	for _, o := range offers {
@@ -122,7 +123,7 @@ func (c *call) choose(offers []offered, m ipmi.OpenRequest) (offered, ipmi.Privi
 
 // proposes says whether the request names each algorithm of the suite, or leaves it to the system. Suite 0 is a suite to ask
 // for, never one to fall into.
-func proposes(m ipmi.OpenRequest, s ipmi.Suite) bool {
+func proposes(m rmcp.OpenRequest, s ipmi.Suite) bool {
 	if s.ID == 0 && (len(m.Authentication) == 0 || len(m.Integrity) == 0 || len(m.Confidentiality) == 0) {
 		return false
 	}
@@ -134,7 +135,7 @@ func proposes(m ipmi.OpenRequest, s ipmi.Suite) bool {
 // answerOpen answers an Open Session Request, which begins a setup.
 func (c *call) answerOpen(payload []byte) []byte {
 	e := c.e
-	m, err := ipmi.ParseOpenRequest(payload)
+	m, err := rmcp.ParseOpenRequest(payload)
 	if err != nil {
 		return c.drop(&e.dropped.Malformed)
 	}
@@ -146,13 +147,13 @@ func (c *call) answerOpen(payload []byte) []byte {
 			}
 		}
 	}
-	refuse := func(st ipmi.Status) []byte {
-		return message(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Tag: m.Tag, Status: st, ConsoleID: m.ConsoleID})
+	refuse := func(st rmcp.Status) []byte {
+		return message(rmcp.PayloadOpenResponse, rmcp.OpenResponse{Tag: m.Tag, Status: st, ConsoleID: m.ConsoleID})
 	}
 	suite, level, found := c.choose(offers, m)
 	switch {
 	case m.ConsoleID == 0:
-		return refuse(ipmi.StatusInvalidSessionID) // no packet of a session can be addressed to it
+		return refuse(rmcp.StatusInvalidSessionID) // no packet of a session can be addressed to it
 	case m.Privilege > ipmi.PrivilegeOEM:
 		return refuse(e.cfg.status.Level)
 	case !found:
@@ -163,13 +164,13 @@ func (c *call) answerOpen(payload []byte) []byte {
 	s := &setup{from: c.from, created: c.now, console: m.ConsoleID, system: e.newID(), suite: suite.Suite,
 		reach: min(suite.limit, c.access.Limit)}
 	e.begin(s)
-	return s.open.keep(c.datagram, message(ipmi.PayloadOpenResponse, ipmi.OpenResponse{Tag: m.Tag, Privilege: level,
+	return s.open.keep(c.datagram, message(rmcp.PayloadOpenResponse, rmcp.OpenResponse{Tag: m.Tag, Privilege: level,
 		ConsoleID: s.console, SystemID: s.system, Authentication: suite.Authentication, Integrity: suite.Integrity,
 		Confidentiality: suite.Confidentiality}))
 }
 
 // account is the user that a name is looked up as at a level, or the status that refuses it. It lets go of the lock to ask.
-func (c *call) account(name string, role ipmi.Role) (User, ipmi.Status) {
+func (c *call) account(name string, role rmcp.Role) (User, rmcp.Status) {
 	var u User
 	var access Access
 	c.outside(func() { u, access = c.e.accounts.User(name) })
@@ -184,7 +185,7 @@ func (c *call) account(name string, role ipmi.Role) (User, ipmi.Status) {
 	case u.Limit == 0:
 		return u, st.Privilege
 	}
-	return u, ipmi.StatusOK
+	return u, rmcp.StatusOK
 }
 
 // tell tells a user's login of how it went, and says whether the user is let in. It tells nothing under a suite without
@@ -197,20 +198,20 @@ func (c *call) tell(s *setup, login func(right bool) bool, right bool) bool {
 }
 
 // refuseRAKP1 is the RAKP Message 2 that refuses a RAKP Message 1. The console is zero where there is no setup to know it by.
-func refuseRAKP1(m ipmi.RAKP1, st ipmi.Status, console uint32) []byte {
-	return message(ipmi.PayloadRAKP2, ipmi.RAKP2{Tag: m.Tag, Status: st, ConsoleID: console})
+func refuseRAKP1(m rmcp.RAKP1, st rmcp.Status, console uint32) []byte {
+	return message(rmcp.PayloadRAKP2, rmcp.RAKP2{Tag: m.Tag, Status: st, ConsoleID: console})
 }
 
 // answerRAKP1 answers RAKP Message 1, which says who is logging in. A message that is not the one the setup last took
 // replaces it.
 func (c *call) answerRAKP1(payload []byte) []byte {
 	e := c.e
-	m, err := ipmi.ParseRAKP1(payload)
-	badName := errors.Is(err, ipmi.ErrNameLength)
+	m, err := rmcp.ParseRAKP1(payload)
+	badName := errors.Is(err, rmcp.ErrNameLength)
 	if err != nil && !badName {
 		return c.drop(&e.dropped.Malformed)
 	}
-	gone := refuseRAKP1(m, ipmi.StatusInvalidSessionID, 0)
+	gone := refuseRAKP1(m, rmcp.StatusInvalidSessionID, 0)
 	s := e.setupOf(m.SystemID, c.from)
 	if s == nil {
 		return gone
@@ -222,7 +223,7 @@ func (c *call) answerRAKP1(payload []byte) []byte {
 		return gone
 	}
 	s.accepted = false
-	refuse := func(st ipmi.Status) []byte { return s.rakp1.keep(c.datagram, refuseRAKP1(m, st, s.console)) }
+	refuse := func(st rmcp.Status) []byte { return s.rakp1.keep(c.datagram, refuseRAKP1(m, st, s.console)) }
 	if badName {
 		return refuse(e.cfg.status.NameLength)
 	}
@@ -233,37 +234,37 @@ func (c *call) answerRAKP1(payload []byte) []byte {
 	if !e.kept(s) {
 		return gone
 	}
-	if s.fake = st != ipmi.StatusOK && e.cfg.hide; s.fake {
+	if s.fake = st != rmcp.StatusOK && e.cfg.hide; s.fake {
 		user.Key = e.rand.key()
-	} else if st != ipmi.StatusOK {
+	} else if st != rmcp.StatusOK {
 		return refuse(st)
 	}
-	s.hand = ipmi.Handshake{Suite: s.suite, ConsoleID: s.console, SystemID: s.system, ConsoleRandom: m.ConsoleRandom,
+	s.hand = rmcp.Handshake{Suite: s.suite, ConsoleID: s.console, SystemID: s.system, ConsoleRandom: m.ConsoleRandom,
 		SystemRandom: e.rand.block(), SystemGUID: e.cfg.guid, Role: m.Role, User: m.User}
 	code, _ := s.hand.RAKP2Code(user.Key) // which refuses only a suite or a name that were checked
 	s.accepted, s.login = true, user.Login
-	return s.rakp1.keep(c.datagram, message(ipmi.PayloadRAKP2, ipmi.RAKP2{Tag: m.Tag, ConsoleID: s.console,
+	return s.rakp1.keep(c.datagram, message(rmcp.PayloadRAKP2, rmcp.RAKP2{Tag: m.Tag, ConsoleID: s.console,
 		SystemRandom: s.hand.SystemRandom, SystemGUID: s.hand.SystemGUID, Code: code}))
 }
 
 // rakp4 is the RAKP Message 4 that answers m. The console is zero where there is no setup to know it by.
-func rakp4(m ipmi.RAKP3, st ipmi.Status, console uint32, code []byte) []byte {
-	return message(ipmi.PayloadRAKP4, ipmi.RAKP4{Tag: m.Tag, Status: st, ConsoleID: console, Code: code})
+func rakp4(m rmcp.RAKP3, st rmcp.Status, console uint32, code []byte) []byte {
+	return message(rmcp.PayloadRAKP4, rmcp.RAKP4{Tag: m.Tag, Status: st, ConsoleID: console, Code: code})
 }
 
 // goneRAKP4 answers a RAKP Message 3 of a setup that is not there, or is over.
-func goneRAKP4(m ipmi.RAKP3) []byte { return rakp4(m, ipmi.StatusInvalidSessionID, 0, nil) }
+func goneRAKP4(m rmcp.RAKP3) []byte { return rakp4(m, rmcp.StatusInvalidSessionID, 0, nil) }
 
 // answerRAKP3 answers RAKP Message 3, by which the console proves that it holds the password. One that reports an error is not
 // answered: it ends the setup.
 func (c *call) answerRAKP3(payload []byte) []byte {
 	e := c.e
-	m, err := ipmi.ParseRAKP3(payload)
+	m, err := rmcp.ParseRAKP3(payload)
 	if err != nil {
 		return c.drop(&e.dropped.Malformed)
 	}
 	s := e.setupOf(m.SystemID, c.from)
-	if m.Status != ipmi.StatusOK {
+	if m.Status != rmcp.StatusOK {
 		c.consoleRefuses(s)
 		return nil
 	}
@@ -295,9 +296,9 @@ func (c *call) consoleRefuses(s *setup) {
 
 // judge decides a RAKP Message 3 by the account as it is now. A login whose setup goes while the Accounts are asked, by End or
 // by the timeout, opens no session.
-func (c *call) judge(s *setup, m ipmi.RAKP3) []byte {
+func (c *call) judge(s *setup, m rmcp.RAKP3) []byte {
 	e := c.e
-	refuse := func(st ipmi.Status) []byte {
+	refuse := func(st rmcp.Status) []byte {
 		s.over = true
 		return s.rakp3.keep(c.datagram, rakp4(m, st, s.console, nil))
 	}
@@ -308,9 +309,9 @@ func (c *call) judge(s *setup, m ipmi.RAKP3) []byte {
 	switch {
 	case !e.kept(s):
 		return goneRAKP4(m)
-	case st != ipmi.StatusOK && e.cfg.hide:
+	case st != rmcp.StatusOK && e.cfg.hide:
 		return refuse(e.cfg.status.Integrity)
-	case st != ipmi.StatusOK:
+	case st != rmcp.StatusOK:
 		return refuse(st)
 	}
 	right := s.hand.VerifyRAKP3(m.Code, user.Key) == nil
@@ -331,16 +332,16 @@ func (c *call) judge(s *setup, m ipmi.RAKP3) []byte {
 }
 
 // establish opens the session of a login that holds, at the level of a user or lower where its limit is.
-func (c *call) establish(s *setup, m ipmi.RAKP3, u User) []byte {
+func (c *call) establish(s *setup, m rmcp.RAKP3, u User) []byte {
 	e := c.e
-	keys, _ := s.hand.Cipher(u.Key, ipmi.Key{}) // which refuses only a suite or a name that were checked
-	code, _ := s.hand.RAKP4Code(u.Key, ipmi.Key{})
+	keys, _ := s.hand.Cipher(u.Key, rmcp.Key{}) // which refuses only a suite or a name that were checked
+	code, _ := s.hand.RAKP4Code(u.Key, rmcp.Key{})
 	limit := min(s.hand.Role.Privilege(), u.Limit, s.reach)
 	e.sessions = append(e.sessions, &session{id: s.system, console: s.console, handle: e.freeHandle(), user: s.hand.User,
 		userID: u.ID, level: min(limit, ipmi.PrivilegeUser), limit: limit, from: c.from, last: c.now, cipher: keys,
 		standing: u.Standing})
 	s.over = true
-	answer := s.rakp3.keep(c.datagram, rakp4(m, ipmi.StatusOK, s.console, code))
+	answer := s.rakp3.keep(c.datagram, rakp4(m, rmcp.StatusOK, s.console, code))
 	if opened := e.cfg.opened; opened != nil {
 		answered, open := true, len(e.sessions)
 		c.outside(func() { answered = opened(open) })

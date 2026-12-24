@@ -3,23 +3,31 @@
 package clone_test
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/sineferro/tyto/internal/clone"
 	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
-// A copy of the test roost's families is deeply equal to the table it copies: the comparison tells a nil map or slice
+const family = `apiVersion: tyto/v1
+kind: Family
+baseline: dmtf
+roles: {image: /redfish/v1/Image, system: /redfish/v1/Systems/1, chassis: /redfish/v1/Chassis/1}
+key:
+  image: {role: image, pointer: /Version, pattern: '^IMG-(?P<version>L[0-9]+)$'}
+  model: {role: system, pointer: /Model}
+  board: {role: chassis, pointer: /Model}
+`
+
+// A copy of a table of families is deeply equal to the table it copies: the comparison tells a nil map or slice
 // from an empty one and compares unexported fields, and the table holds each of them.
 func TestOf(t *testing.T) {
 	t.Parallel()
-	table, err := profile.Families(os.DirFS(filepath.Join(machines.Own(t), "families")))
+	table, err := profile.Families(fstest.MapFS{"fam.yaml": {Data: []byte(family)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +60,7 @@ func TestOf(t *testing.T) {
 	walk(reflect.ValueOf(table))
 	for _, shape := range []string{"nil map", "nil slice", "empty slice", "unexported"} {
 		if !held[shape] {
-			t.Fatalf("the test roost's families hold no %s: the comparison below cannot tell it apart", shape)
+			t.Fatalf("the families hold no %s: the comparison below cannot tell it apart", shape)
 		}
 	}
 	if !reflect.DeepEqual(clone.Of(table), table) {

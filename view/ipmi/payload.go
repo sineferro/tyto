@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // Serial is how serial over LAN is served, as the payload commands and the SOL configuration parameters write and read it.
@@ -41,7 +42,7 @@ var solCommands = map[Command]entry{
 }
 
 // theInstance says whether a request names the one payload that can be activated, in the one instance of it.
-func theInstance(data []byte) bool { return data[0] == ipmi.PayloadSOL && data[1] == 1 }
+func theInstance(data []byte) bool { return data[0] == rmcp.PayloadSOL && data[1] == 1 }
 
 // activatePayload is Activate Payload. Every packet of a session is protected as its cipher suite says, so a request to do
 // without is refused. The test mode is not served, as the answer says.
@@ -87,8 +88,8 @@ func (c *call) activatePayload(s *session, data []byte) (uint8, []byte) {
 		port = e.cfg.sol.Port()
 	})
 	e.sol = p
-	out := binary.LittleEndian.AppendUint16(make([]byte, 4, 12), ipmi.MaxSOL)
-	out = binary.LittleEndian.AppendUint16(out, ipmi.MaxSOL)
+	out := binary.LittleEndian.AppendUint16(make([]byte, 4, 12), rmcp.MaxSOL)
+	out = binary.LittleEndian.AppendUint16(out, rmcp.MaxSOL)
 	out = binary.LittleEndian.AppendUint16(out, port)
 	const noVLAN = 0xffff
 	return 0, binary.LittleEndian.AppendUint16(out, noVLAN)
@@ -119,7 +120,7 @@ func (c *call) payloadStatus(_ *session, data []byte) (uint8, []byte) {
 	switch {
 	case len(data) != 1:
 		return c.e.cfg.codes.Length, nil
-	case data[0] != ipmi.PayloadSOL:
+	case data[0] != rmcp.PayloadSOL:
 		return c.e.cfg.codes.Field, nil
 	}
 	const instances = 1
@@ -146,7 +147,7 @@ func (c *call) payloadInstance(_ *session, data []byte) (uint8, []byte) {
 }
 
 // solAccess is the bit of serial over LAN among the payloads that a user may activate.
-const solAccess = 1 << ipmi.PayloadSOL
+const solAccess = 1 << rmcp.PayloadSOL
 
 // setUserPayloads is Set User Payload Access.
 func (c *call) setUserPayloads(s *session, data []byte) (uint8, []byte) {
@@ -194,7 +195,7 @@ func (c *call) payloadSupport(_ *session, data []byte) (uint8, []byte) {
 	case !c.e.onlyThisChannel(data[0]):
 		return c.e.cfg.codes.Field, nil
 	}
-	return 0, []byte{1<<ipmi.PayloadIPMI | solAccess, 0, 0x3f, 0, 0, 0, 0, 0}
+	return 0, []byte{1<<rmcp.PayloadIPMI | solAccess, 0, 0x3f, 0, 0, 0, 0, 0}
 }
 
 // payloadVersion is Get Channel Payload Version, which is 1.0 of each payload.
@@ -205,7 +206,7 @@ func (c *call) payloadVersion(_ *session, data []byte) (uint8, []byte) {
 	case !c.e.onlyThisChannel(data[0]):
 		return c.e.cfg.codes.Field, nil
 	}
-	if t := data[1]; t != ipmi.PayloadIPMI && t != ipmi.PayloadSOL && (t < ipmi.PayloadOpenRequest || t > ipmi.PayloadRAKP4) {
+	if t := data[1]; t != rmcp.PayloadIPMI && t != rmcp.PayloadSOL && (t < rmcp.PayloadOpenRequest || t > rmcp.PayloadRAKP4) {
 		return payloadUnserved, nil
 	}
 	return 0, []byte{0x10}

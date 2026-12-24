@@ -487,9 +487,6 @@ type loaded struct {
 // Platform is the platform tree at bundle. A tree is read for all its bundles at once and once, however many starts
 // name it, its bytes charged to the roost's budget as a check charges them.
 func (r *Roost) Platform(tree, bundle string) (*platform.Platform, error) {
-	if !ValidID(tree) {
-		return nil, refused(platforms, ErrNoTree)
-	}
 	l, err := r.tree(tree)
 	if err != nil {
 		return nil, err
@@ -557,9 +554,6 @@ func (r *Roost) captureSets(name string) ([]string, error) {
 
 // Owns are the sets of controller that hold a capture of their own, among those the bundles of the tree select.
 func (r *Roost) Owns(tree, controller string) ([]string, error) {
-	if !ValidID(tree) {
-		return nil, refused(platforms, ErrNoTree)
-	}
 	l, err := r.tree(tree)
 	if err != nil {
 		return nil, err
@@ -575,8 +569,11 @@ func (r *Roost) Owns(tree, controller string) ([]string, error) {
 }
 
 // tree is the platform tree name loaded for each of its bundles, its reads charged to the roost's, the first time it is
-// asked for.
+// asked for. A name that is no id is refused unread.
 func (r *Roost) tree(name string) (*loaded, error) {
+	if !ValidID(name) {
+		return nil, refused(platforms, ErrNoTree)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if t, ok := r.trees[name]; ok {
@@ -705,9 +702,6 @@ func PlatformBytes() int { return maxPlatformBytes }
 // selects, and the needs that derivedNeeds adds, sorted: read with the tree, once and charged to the roost's budget, as
 // its platforms are.
 func (r *Roost) Capabilities(name string) ([]string, error) {
-	if !ValidID(name) {
-		return nil, refused(platforms, ErrNoTree)
-	}
 	l, err := r.tree(name)
 	if err != nil {
 		return nil, err

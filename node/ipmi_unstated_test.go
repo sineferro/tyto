@@ -7,6 +7,7 @@ import (
 
 	"github.com/sineferro/tyto/controller"
 	proto "github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -25,11 +26,11 @@ func TestIPMIUnstated(t *testing.T) {
 		}
 	}
 	l := lanOf(t, r)
-	unknown := rakp(proto.PayloadRAKP2, proto.StatusUnauthorizedName)
+	unknown := rakp(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)
 	l.wantRefused("an unknown user", controller.Account{UserName: "stranger", Password: "stranger-pw-01"}, unknown, nil)
 	wrong := named(ipmiOperator, "not-the-password")
 	for range 3 {
-		l.wantRefused("a wrong password", wrong, proto.ErrIntegrity, rakp(proto.PayloadRAKP4, proto.StatusInvalidCheckValue))
+		l.wantRefused("a wrong password", wrong, rmcp.ErrIntegrity, rakp(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue))
 	}
 	if got := r.redfish(t, ipmiOperator); got != 200 {
 		t.Errorf("wrong passwords over IPMI leave Redfish answering %d, want 200", got)

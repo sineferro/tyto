@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/view/fault"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -100,10 +101,10 @@ func TestFaults(t *testing.T) {
 		f.on(four, view.Fault{Kind: view.FaultCode, Code: 0xc0})
 		f.on(uint8(administrator), view.Fault{Kind: view.FaultCode, Code: 0})
 		f.faults[view.Command{NetFn: app, Number: closeSession}] = view.Fault{Kind: view.FaultCode, Code: 0xc3}
-		for what, call := range map[string]func() (ipmi.Message, error){
-			"in a session": func() (ipmi.Message, error) { return s.Command(f.ctx, probes, four, 1) },
-			"outside one":  func() (ipmi.Message, error) { return c.Command(f.ctx, probes, four, 1) },
-			"of IPMI 1.5":  func() (ipmi.Message, error) { return c.LegacyCommand(f.ctx, probes, four, 1) },
+		for what, call := range map[string]func() (rmcp.Message, error){
+			"in a session": func() (rmcp.Message, error) { return s.Command(f.ctx, probes, four, 1) },
+			"outside one":  func() (rmcp.Message, error) { return c.Command(f.ctx, probes, four, 1) },
+			"of IPMI 1.5":  func() (rmcp.Message, error) { return c.LegacyCommand(f.ctx, probes, four, 1) },
 		} {
 			m, err := call()
 			wantErr(t, what, err, code(0xc0))
@@ -157,8 +158,8 @@ func TestFaults(t *testing.T) {
 		f.wantRan("over the level", 2, told(uint8(administrator), view.Ran{Code: 0xd4, Fault: view.FaultDrop}))
 		var sequence uint32
 		c.Incoming = func(b []byte) {
-			if d, err := ipmi.Decode(b, len(b)); err == nil {
-				if p, ok := d.(ipmi.Packet); ok {
+			if d, err := rmcp.Decode(b, len(b)); err == nil {
+				if p, ok := d.(rmcp.Packet); ok {
 					sequence = p.Sequence
 				}
 			}
@@ -175,9 +176,9 @@ func TestFaults(t *testing.T) {
 		s := f.login(c, as("root"))
 		for _, cut := range []struct{ bytes, left int }{{0, 0}, {1, 1}, {3, 3}, {4, 3}, {200, 3}} {
 			f.on(four, view.Fault{Kind: view.FaultTruncate, Bytes: cut.bytes})
-			for what, call := range map[string]func() (ipmi.Message, error){
-				"in a session": func() (ipmi.Message, error) { return s.Command(f.ctx, probes, four) },
-				"of IPMI 1.5":  func() (ipmi.Message, error) { return c.LegacyCommand(f.ctx, probes, four) },
+			for what, call := range map[string]func() (rmcp.Message, error){
+				"in a session": func() (rmcp.Message, error) { return s.Command(f.ctx, probes, four) },
+				"of IPMI 1.5":  func() (rmcp.Message, error) { return c.LegacyCommand(f.ctx, probes, four) },
 			} {
 				if m, err := call(); err != nil || !slices.Equal(m.Data, []byte{1, 2, 3, 4}[:cut.left]) {
 					t.Errorf("%s, cut after %d: %x, %v, want %d bytes", what, cut.bytes, m.Data, err, cut.left)
@@ -188,9 +189,9 @@ func TestFaults(t *testing.T) {
 		f.on(none, view.Fault{Kind: view.FaultTruncate, Bytes: 5})
 		_, err := s.Command(f.ctx, probes, none)
 		wantErr(t, "an answer without data", err, ipmi.ErrMalformed)
-		b := f.engine.Handle(address(2), sealed(ipmi.Encode(ipmi.Packet{Payload: message(probes, none)})))
+		b := f.engine.Handle(address(2), sealed(rmcp.Encode(rmcp.Packet{Payload: message(probes, none)})))
 		want := []byte{0x81, (probes | 1) << 2, 0xbb, 0x20, 0x14, none, 0x6b}
-		if got := payloadOf(t, ipmi.PayloadIPMI, b); !slices.Equal(got, want) {
+		if got := payloadOf(t, rmcp.PayloadIPMI, b); !slices.Equal(got, want) {
 			t.Errorf("an answer without data is cut to %x, want it whole but for its code", got)
 		}
 	})
@@ -245,7 +246,7 @@ type waiting struct {
 	link *link
 	held held
 	done chan error
-	m    ipmi.Message
+	m    rmcp.Message
 }
 
 // waits sends a command that a FaultLatency meets, on a console that waits for as long as it takes, in a session or, where
@@ -256,10 +257,10 @@ func (f *faulty) waits(user string, data ...byte) *waiting {
 	l := &link{engine: f.engine, from: address(9), came: make(chan []byte, 16), closed: make(chan struct{})}
 	c := ipmiclient.New(l, clock.NewDriven(time.Unix(0, 0)), []byte("waits"))
 	f.t.Cleanup(func() { c.Close() })
-	call := func() (ipmi.Message, error) { return c.Command(f.ctx, probes, four, data...) }
+	call := func() (rmcp.Message, error) { return c.Command(f.ctx, probes, four, data...) }
 	if user != "" {
 		s := f.login(c, as(user))
-		call = func() (ipmi.Message, error) { return s.Command(f.ctx, probes, four, data...) }
+		call = func() (rmcp.Message, error) { return s.Command(f.ctx, probes, four, data...) }
 	}
 	w := &waiting{f: f, link: l, done: make(chan error, 1)}
 	go func() {

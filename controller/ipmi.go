@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // The IPMI user ids given. 1 is by convention the null user's, and there is an id for each account a controller holds.
@@ -42,7 +43,7 @@ type IPMIUser struct {
 	Limit ipmi.Privilege // the highest level it may have over a LAN; zero for none
 	// Key is zero for an account that IPMI may not use: its password is over 20 bytes, or it has none, or a restore lost the
 	// key.
-	Key  ipmi.Key
+	Key  rmcp.Key
 	Shut bool // the account is disabled or locked, or may not use IPMI messaging
 	// was is what same knows the account by: a pointer, so that the digest it leads to shows in no print.
 	was *account
@@ -326,7 +327,7 @@ func (t *table) unchanged(was *account) *account {
 func (t *table) secretOf(password string) secret {
 	s := digested(password)
 	if t.ipmi && credential(password) {
-		s.key, _ = ipmi.NewKey([]byte(password)) // none for one that is too long
+		s.key, _ = rmcp.NewKey([]byte(password)) // none for one that is too long
 	}
 	return s
 }

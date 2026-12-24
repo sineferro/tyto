@@ -8,7 +8,7 @@ import (
 	"context"
 
 	"github.com/sineferro/tyto/emulated/probe"
-	"github.com/sineferro/tyto/serve"
+	"github.com/sineferro/tyto/internal/roostcheck"
 )
 
 // probeRun runs a probe.
@@ -17,4 +17,4 @@ func probeRun(ctx context.Context, cfg probe.Config) (*probe.Report, error) {
 }
 
 // checkRoost is the check roost check runs.
-func checkRoost(dir string) ([]string, error) { return serve.CheckRoost(dir) }
+func checkRoost(dir string) ([]string, error) { return roostcheck.CheckRoost(dir) }

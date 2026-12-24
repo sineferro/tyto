@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // SOL is what serial over LAN is served of: the serial console of a computer, which is the machine's. A session that activates
@@ -50,13 +51,13 @@ type payload struct {
 	number uint8 // of the last packet with output
 	// out is that packet until it is acknowledged, nil for none. It is sent again as it was: a console takes what it has of the
 	// same number for what it took already.
-	out     *ipmi.SOL
+	out     *rmcp.SOL
 	retries int       // how often it was sent again, but for once at the console's word
 	due     time.Time // when it is next, or else is given up
 	held    bool      // the console asked for it to wait
 
 	heard  uint8    // the number of the console's last packet, 0 before any
-	answer ipmi.SOL // to that
+	answer rmcp.SOL // to that
 	off    bool     // the console was last told that the host is off
 }
 
@@ -69,15 +70,15 @@ func (e *Engine) active() *payload {
 }
 
 // send sends a packet of the payload of s, with the lock let go.
-func (c *call) send(s *session, m ipmi.SOL) {
+func (c *call) send(s *session, m rmcp.SOL) {
 	b := c.e.sealed(s, m)
 	c.outside(func() { c.e.cfg.sol.Send(s.from, b) })
 }
 
 // sealed is the datagram of a packet of s. Neither step can fail, as its fields are in their bounds and it has no more than
 // MaxSOLData characters.
-func (e *Engine) sealed(s *session, m ipmi.SOL) []byte {
-	return e.seal(s, ipmi.PayloadSOL, bytesOf(m.MarshalBinary()))
+func (e *Engine) sealed(s *session, m rmcp.SOL) []byte {
+	return e.seal(s, rmcp.PayloadSOL, bytesOf(m.MarshalBinary()))
 }
 
 // deactivate ends the payload that is active. Its console is told where that is so configured, unless it is its own command that
@@ -86,14 +87,14 @@ func (c *call) deactivate() {
 	p := c.e.active()
 	c.e.sol = nil
 	if c.e.cfg.notices && p.s != c.by {
-		c.send(p.s, ipmi.SOL{Status: ipmi.SOLNACK | ipmi.SOLDeactivating})
+		c.send(p.s, rmcp.SOL{Status: rmcp.SOLNACK | rmcp.SOLDeactivating})
 	}
 }
 
 // serial takes a packet of the payload of s, and answers it unless it is one that no answer is for.
 func (c *call) serial(s *session, b []byte) []byte {
 	e := c.e
-	m, err := ipmi.ParseSOL(b)
+	m, err := rmcp.ParseSOL(b)
 	p := e.active()
 	switch {
 	case err != nil:
@@ -103,7 +104,7 @@ func (c *call) serial(s *session, b []byte) []byte {
 	}
 	p.acknowledged(m, c.now)
 	again := m.Sequence != 0 && m.Sequence == p.heard
-	if again && p.answer.Status&ipmi.SOLNACK == 0 {
+	if again && p.answer.Status&rmcp.SOLNACK == 0 {
 		return e.sealed(s, p.answer)
 	}
 	// Fifteen numbers go round, of which the half behind the last one heard are of packets that were late.
@@ -111,14 +112,14 @@ func (c *call) serial(s *session, b []byte) []byte {
 	if m.Sequence != 0 && p.heard != 0 && (m.Sequence+numbers-p.heard)%numbers > numbers/2 {
 		return c.drop(&e.dropped.Sequence)
 	}
-	if m.Status&ipmi.SOLFlushOutbound != 0 && !again {
+	if m.Status&rmcp.SOLFlushOutbound != 0 && !again {
 		p.out, p.since, p.overrun = nil, time.Time{}, false
 		c.outside(func() { _, p.next, _ = e.cfg.sol.Console().Output(math.MaxUint64) })
 	}
 	if m.Sequence == 0 {
 		return nil
 	}
-	p.heard, p.answer = m.Sequence, ipmi.SOL{Acked: m.Sequence}
+	p.heard, p.answer = m.Sequence, rmcp.SOL{Acked: m.Sequence}
 	c.outside(func() { p.answer.Accepted, p.answer.Status = e.typed(m.Data) })
 	return e.sealed(s, p.answer)
 }
@@ -134,22 +135,22 @@ func (e *Engine) typed(data []byte) (n, status uint8) {
 	}
 	if e.cfg.notices {
 		if on, _ := console.Running(); !on {
-			status = ipmi.SOLUnavailable
+			status = rmcp.SOLUnavailable
 		}
 	}
 	if took || len(data) == 0 || !running && !e.cfg.notices {
 		return uint8(len(data)), status //nolint:gosec // it fits a byte, or nothing took it
 	}
-	return 0, status | ipmi.SOLNACK
+	return 0, status | rmcp.SOLNACK
 }
 
 // acknowledged takes what m says of the packet that is out. One that it does not take whole goes out again at once.
-func (p *payload) acknowledged(m ipmi.SOL, now time.Time) {
+func (p *payload) acknowledged(m rmcp.SOL, now time.Time) {
 	if p.out == nil || m.Acked != p.out.Sequence || int(m.Accepted) > len(p.out.Data) {
 		return
 	}
 	switch {
-	case m.Status&ipmi.SOLNACK != 0:
+	case m.Status&rmcp.SOLNACK != 0:
 		p.held = true
 	case int(m.Accepted) == len(p.out.Data):
 		p.out = nil
@@ -199,9 +200,9 @@ func (e *Engine) Stream() (next time.Time, wakes [2]<-chan struct{}) {
 	}
 	if p.off == running {
 		p.off = !running
-		m := ipmi.SOL{Status: ipmi.SOLNACK}
+		m := rmcp.SOL{Status: rmcp.SOLNACK}
 		if p.off {
-			m.Status |= ipmi.SOLUnavailable
+			m.Status |= rmcp.SOLUnavailable
 		}
 		c.send(p.s, m)
 	}
@@ -216,7 +217,7 @@ func (e *Engine) Stream() (next time.Time, wakes [2]<-chan struct{}) {
 }
 
 // step is the next packet to send now, nil for none. It takes what it sends of waits, the output that is in no packet yet.
-func (p *payload) step(e *Engine, how ipmi.SOLSettings, waits *[]byte, now time.Time) *ipmi.SOL {
+func (p *payload) step(e *Engine, how ipmi.SOLSettings, waits *[]byte, now time.Time) *rmcp.SOL {
 	if len(*waits) > 0 && p.since.IsZero() {
 		p.since = now
 	}
@@ -232,14 +233,14 @@ func (p *payload) step(e *Engine, how ipmi.SOLSettings, waits *[]byte, now time.
 		e.lost += uint64(len(p.out.Data))
 		p.out = nil
 	}
-	if len(*waits) == 0 || len(*waits) < min(int(how.Threshold), ipmi.MaxSOLData) && now.Before(p.accumulated(how)) {
+	if len(*waits) == 0 || len(*waits) < min(int(how.Threshold), rmcp.MaxSOLData) && now.Before(p.accumulated(how)) {
 		return nil
 	}
-	n := min(len(*waits), ipmi.MaxSOLData)
+	n := min(len(*waits), rmcp.MaxSOLData)
 	p.number = p.number%15 + 1
-	p.out = &ipmi.SOL{Sequence: p.number, Data: (*waits)[:n:n]}
+	p.out = &rmcp.SOL{Sequence: p.number, Data: (*waits)[:n:n]}
 	if p.overrun {
-		p.out.Status = ipmi.SOLOverrun
+		p.out.Status = rmcp.SOLOverrun
 	}
 	p.next += uint64(n)
 	p.overrun, p.retries, p.held, p.since = false, 0, false, time.Time{}
@@ -265,7 +266,7 @@ func (p *payload) accumulated(how ipmi.SOLSettings) time.Time {
 
 // wake is what Stream gives once nothing is due. More output says nothing while a packet's worth waits for its turn.
 func (p *payload) wake(how ipmi.SOLSettings, waits []byte, wakes [2]<-chan struct{}) (time.Time, [2]<-chan struct{}) {
-	if len(waits) >= ipmi.MaxSOLData {
+	if len(waits) >= rmcp.MaxSOLData {
 		wakes[0] = nil
 	}
 	switch {

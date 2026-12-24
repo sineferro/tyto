@@ -575,6 +575,14 @@ type SurfaceTrigger struct {
 	For *time.Duration `yaml:"for,omitempty"`
 }
 
+// The caps of what a surface holds open where a profile gives none, connections of Redfish and sessions of IPMI, and the most
+// connections that a profile may raise the first to.
+const (
+	DefaultConns    = 256
+	MaxConns        = 1 << 16
+	DefaultSessions = 15
+)
+
 // SurfaceWhen is the load that fires a trigger: exactly one of Requests with Within, Connections or Sessions, each written and
 // not zero. Connections are Redfish's and Sessions IPMI's.
 type SurfaceWhen struct {

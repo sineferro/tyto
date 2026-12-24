@@ -2,6 +2,6 @@
 # One suite per line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; the packages are the module's, and the suite's cases run in
 # them and in no others. Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
 STUB ./testing/fixtures ./testing/stubbmc: T-STUB-001..007, T-STUB-200..212, T-STUB-214..218, T-STUB-220..222
-CAP ./capture ./capture/e2e ./internal/format/capdir ./internal/redfish ./internal/transport ./internal/version: T-CAP-001..006, T-CAP-010..023, T-CAP-030..037, T-CAP-040..056, T-CAP-060..064, T-CAP-070..081, T-CAP-200..273
+CAP ./capture ./capture/e2e ./internal/format/capdir ./internal/redfish ./internal/version: T-CAP-001..006, T-CAP-010..023, T-CAP-030..037, T-CAP-040..056, T-CAP-060..064, T-CAP-070..081, T-CAP-200..273
 SAN ./capture ./capture/e2e ./internal/identity ./internal/rules ./sanitize ./sanitize/e2e: T-SAN-001..012, T-SAN-020..023, T-SAN-030..036, T-SAN-040..051, T-SAN-060..064, T-SAN-066..067, T-SAN-208, T-SAN-210..245, T-SAN-247..292
-ROOSTKIT ./author ./author/e2e ./compare ./internal/cli/command ./internal/dev/gatecheck ./internal/dev/gaterun ./roost ./serve: T-ROOST-001..029, T-ROOST-031..145
+ROOSTKIT ./author ./author/e2e ./compare ./internal/cli/command ./internal/dev/gatecheck ./internal/dev/gaterun ./internal/roostcheck ./roost ./serve: T-ROOST-001..029, T-ROOST-031..145

@@ -5,6 +5,43 @@ How tyto is tested and built, for someone who wants to change it. The rules a ch
 [dev-workflow skill](../.claude/skills/dev-workflow/SKILL.md) the order to work in and the traps that cost a rerun. This
 page explains what the pieces are.
 
+## Packages
+
+The ones to meet first. Each package's own doc comment says more.
+
+Data tools:
+
+- `roost`: the layout of one site's characterization data, its families, platform trees and machines, and captures.
+- `capture`, `sanitize`, `record`: crawl a BMC read-only, make raw output safe to share, and record a client's traffic.
+- `platform`: loads and validates a platform tree.
+
+Simulator:
+
+- `node`: composes one node, its machine, controllers, views and operator listener; `serve` is `tyto serve` on top of it.
+- `controller`, `machine`: the simulated management controller, and what every machine offers its observers.
+- `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
+- `controller/literal`: writes a machine's numbers over the JSON literals that a capture shows in their place.
+- `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
+
+Commands:
+
+- `internal/cli`: a command line drawn from tables; `internal/cli/command` is the `tyto` command tree.
+- `internal/cli/roosttools`: the commands that need no node.
+- `internal/roostcheck`: holds a roost's starts to the start a node makes of each.
+
+Internal codecs and formats:
+
+- `internal/redfish`, `internal/wire`: a Redfish service's bodies as bytes, and HTTP/1.1 kept byte for byte.
+- `internal/ipmi`, `internal/rmcp`: what controller and surface say over IPMI, and the datagrams of IPMI over LAN.
+- `internal/format/capdir`, `internal/format/trace`: the capture directory and the recording proxy's trace.
+- `internal/yamlread`, `internal/atrest`: the bounded YAML reader, and at-rest protections for files.
+
+Test support:
+
+- `testing/testkit`, `testing/fixtures`: shared helpers, and synthetic captures with every value invented.
+- `testing/stubbmc`, `testing/ipmiclient`: a scripted BMC, and a remote console of IPMI over LAN.
+- `internal/dev`: the gate, scenario and generator programs, and the import rules in `internal/dev/layers`.
+
 ## Test layers
 
 - **Unit tests** sit beside the code, in each package. Most take no network and no files outside `t.TempDir()`.
@@ -27,7 +64,7 @@ page explains what the pieces are.
 - **The stub BMC**, `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules, and
   records what it was asked. Tests that need a BMC (capture, record, the client lanes) talk to it.
 - **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
-  and the client of a scenario's `ipmi` steps. It shares `internal/ipmi` with the server, so `testing/clients/goipmi`
+  and the client of a scenario's `ipmi` steps. It shares `internal/rmcp` with the server, so `testing/clients/goipmi`
   holds both to an independent library.
 - **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
   test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not

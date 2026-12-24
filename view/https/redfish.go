@@ -134,7 +134,8 @@ type limits struct {
 
 var defaults = limits{conns: DefaultConns, guard: 10 * time.Second}
 
-// DefaultConns is the connection cap where none is given, and MaxConns the most a profile may raise it to.
+// The connection cap where none is given, and the most one may be. They are platform data's own caps, which a view does not
+// know: a node's test holds the two pairs equal.
 const (
 	DefaultConns = 256
 	MaxConns     = 1 << 16

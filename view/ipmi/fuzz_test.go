@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -21,14 +21,14 @@ func frame(b []byte, seconds, port byte, datagram []byte) []byte {
 var fuzzed = view.Config{Sessions: 3, Timeout: 20 * time.Second, Suites: []view.Suite{{ID: 17}, {ID: 1}, {ID: 0}}}
 
 // asksNoAnswer says whether a datagram is one that is not answered and yet breaks no rule.
-func asksNoAnswer(d ipmi.Datagram) bool {
+func asksNoAnswer(d rmcp.Datagram) bool {
 	switch d := d.(type) {
-	case ipmi.Ping:
+	case rmcp.Ping:
 		return d.Tag == 0xff
-	case ipmi.Packet:
-		if d.SessionID == 0 && d.Type == ipmi.PayloadRAKP3 {
-			m, err := ipmi.ParseRAKP3(d.Payload)
-			return err == nil && m.Status != ipmi.StatusOK
+	case rmcp.Packet:
+		if d.SessionID == 0 && d.Type == rmcp.PayloadRAKP3 {
+			m, err := rmcp.ParseRAKP3(d.Payload)
+			return err == nil && m.Status != rmcp.StatusOK
 		}
 	}
 	return false
@@ -52,8 +52,8 @@ func FuzzHandle(f *testing.F) {
 	}
 	if u, err := con.Setup(as("root")); err == nil {
 		if _, err := u.Open(r.ctx); err == nil {
-			refusal := append([]byte{0, byte(ipmi.StatusInvalidCheckValue), 0, 0}, le32(u.Hand.SystemID)...)
-			sent.out = append(sent.out, sealed(ipmi.Encode(ipmi.Packet{Type: ipmi.PayloadRAKP3, Payload: refusal})))
+			refusal := append([]byte{0, byte(rmcp.StatusInvalidCheckValue), 0, 0}, le32(u.Hand.SystemID)...)
+			sent.out = append(sent.out, sealed(rmcp.Encode(rmcp.Packet{Type: rmcp.PayloadRAKP3, Payload: refusal})))
 		}
 	}
 	var all, late []byte
@@ -90,7 +90,7 @@ func FuzzHandle(f *testing.F) {
 			before := total(r.engine.Counts().Dropped)
 			answer := r.engine.Handle(address(port), b)
 			c := r.engine.Counts()
-			d, err := ipmi.Decode(b, 1024)
+			d, err := rmcp.Decode(b, 1024)
 			quiet := asksNoAnswer(d)
 			switch drops := total(c.Dropped) - before; {
 			case err != nil && answer != nil:
@@ -101,7 +101,7 @@ func FuzzHandle(f *testing.F) {
 				t.Fatalf("a datagram is given %d bytes and counted %d times", len(answer), drops)
 			}
 			if answer != nil {
-				if _, err := ipmi.Decode(answer, 1024); err != nil {
+				if _, err := rmcp.Decode(answer, 1024); err != nil {
 					t.Fatalf("the answer is no datagram: %v", err)
 				}
 			}

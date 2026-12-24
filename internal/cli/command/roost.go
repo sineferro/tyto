@@ -3,28 +3,23 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/compare"
+	"github.com/sineferro/tyto/internal/cli"
+	"github.com/sineferro/tyto/internal/cli/roosttools"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/serve"
 )
-
-var roostExits = []exit.Row{
-	{Kind: exit.OK, Words: "done"},
-	{Kind: exit.Usage, Words: "usage error: a bad flag or argument, or a directory that is not there or cannot be used"},
-	{Kind: exit.Policy, Words: "the roost is refused"},
-	{Kind: exit.Internal, Words: "internal error"},
-}
 
 const roostLong = `Make, check or compare a roost: a directory laid out to hold one site's characterization data beside its
 captures. capture and serve take one with --roost.
@@ -41,9 +36,6 @@ captures. capture and serve take one with --roost.
   scenarios/<name>.yaml a scenario: steps run against every machine that has what it needs
   tools/<name>.yaml     a tool under test: how it is built or found, run, and what it writes
   tools/<name>/         the sources a tool's build copies (optional)`
-
-const roostInitLong = `Make DIR a roost. DIR, absent or empty, gains roost.yaml, the .gitignore and the families and
-platforms directories; its parent must exist. init never runs git.`
 
 const roostCheckLong = `Check the roost at DIR, the working directory by default: roost.yaml, every family over its baseline,
 every platform tree for each of its bundles, each sanitizer rule file against base and each family's against the files
@@ -110,20 +102,15 @@ var compareFlags = []config.Flag{
 // checkFlags are tyto roost check's settings.
 var checkFlags = []config.Flag{serve.RevisionFlag}
 
-func roostTool(environ []string) tool {
-	return tool{use: "roost", short: "Make, check or compare a roost", long: roostLong, exits: roostExits, sub: []tool{
-		{use: "init DIR", short: "Make a directory a roost", long: roostInitLong, exits: roostExits, args: 1,
-			run: func(cmd *cobra.Command, _ map[string]string, args []string) error {
-				if len(args) == 0 {
-					return exit.Usagef("init takes one directory")
-				}
-				return roostExit(roost.Init(args[0]))
-			}},
-		{use: "check [DIR]", short: "Check a roost", long: roostCheckLong, exits: roostExits,
-			flags: checkFlags, args: 1,
-			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
+func roostTool() cli.Tool {
+	exits := roosttools.RoostExits
+	return cli.Tool{Use: "roost", Short: "Make, check or compare a roost", Long: roostLong, Exits: exits, Sub: []cli.Tool{
+		roosttools.Init(),
+		{Use: "check [DIR]", Short: "Check a roost", Long: roostCheckLong, Exits: exits,
+			Flags: checkFlags, Args: 1,
+			Run: func(_ context.Context, env config.Env, set map[string]string, args []string) error {
 				dir := dirArg(args)
-				eff, err := config.Settings(checkFlags, set, lookup(environ))
+				eff, err := config.Settings(checkFlags, set, env.Getenv)
 				if err != nil {
 					return err
 				}
@@ -136,7 +123,7 @@ func roostTool(environ []string) tool {
 				if err == nil {
 					digest, err = roost.DigestOf(dir)
 				}
-				out := &written{w: cmd.OutOrStdout()}
+				out := &written{w: env.Stdout}
 				if err == nil {
 					fmt.Fprintln(out, roost.Provenance(digest, revision))
 					for _, line := range report {
@@ -145,9 +132,9 @@ func roostTool(environ []string) tool {
 				}
 				return out.or(roostExit(err))
 			}},
-		{use: "compare [DIR]", short: "Prove that what tyto serves of a roost is what was captured", long: roostCompareLong,
-			exits: compare.Exits, flags: compareFlags, args: 1,
-			run: func(cmd *cobra.Command, set map[string]string, args []string) error {
+		{Use: "compare [DIR]", Short: "Prove that what tyto serves of a roost is what was captured", Long: roostCompareLong,
+			Exits: compare.Exits, Flags: compareFlags, Args: 1,
+			Run: func(ctx context.Context, env config.Env, set map[string]string, args []string) error {
 				dir := dirArg(args)
 				var names []string
 				if v, ok := set["set"]; ok {
@@ -155,29 +142,34 @@ func roostTool(environ []string) tool {
 						return exit.Usagef("--set names an empty set: name each <tree>/<controller>/<level>")
 					}
 				}
-				err := compare.Run(cmd.Context(), dir, names, cmd.OutOrStdout(), clock.Real())
+				err := compare.Run(ctx, dir, names, env.Stdout, clock.Real())
 				if _, own := errors.AsType[*exit.Error](err); own || err == nil {
 					return err
 				}
 				return roostExit(err)
 			}},
-		scaffoldTool(environ), gapsTool(environ),
+		scaffoldTool(), gapsTool(),
 	}}
 }
 
+// dirArg is the directory a command was given, else the working directory.
+func dirArg(args []string) string {
+	if len(args) == 0 {
+		return "."
+	}
+	return args[0]
+}
+
 // roostExit is err as the command's exit: a node's refusal takes its kind's, a check that failed of itself is internal,
-// whose words the report hides, a directory the caller must fix is a usage error, and anything else the roost refused.
+// whose words the report hides, and any other is as roosttools.RoostExit has it.
 func roostExit(err error) error {
-	kind := exit.Policy
-	switch k, refusal := admission.KindOf(err); {
-	case err == nil:
-		return nil
-	case errors.Is(err, serve.ErrInternal):
+	refusal, refused := admission.KindOf(err)
+	kind := refusal.Exit()
+	switch {
+	case errors.Is(err, roostcheck.ErrInternal):
 		kind = exit.Internal
-	case refusal:
-		kind = k.Exit()
-	case errors.Is(err, roost.ErrNoDir), errors.Is(err, roost.ErrNotEmpty), errors.Is(err, roost.ErrMake):
-		kind = exit.Usage
+	case !refused:
+		return roosttools.RoostExit(err)
 	}
 	return &exit.Error{Kind: kind, Err: errors.New(strings.TrimPrefix(err.Error(), "roost: "))}
 }

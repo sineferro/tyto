@@ -9,10 +9,10 @@ import (
 
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/serve"
 )
 
 // undeclarable is the judgement on a broken body at a path no set can declare.
@@ -179,7 +179,7 @@ func (p *proposer) startsOn(tree, holder string, e platform.Capture, with ...Fra
 		return "no bundle of the tree is at the levels the capture shows, with the set's captures: add one, or list it " +
 			"by hand"
 	}
-	if why := serve.Models(p.o.roost, admission.Request{Platform: tree, Bundle: bundle,
+	if why := roostcheck.Models(p.o.roost, admission.Request{Platform: tree, Bundle: bundle,
 		Capture: &admission.Capture{Sanitized: p.o.name}, Tree: fsys}); why != "" {
 		return "roost check would refuse the capture listed, at platforms/" + tree + "/bundles/" + bundle + ".yaml: " +
 			why + ": list it by hand once the tree models it"

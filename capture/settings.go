@@ -56,12 +56,12 @@ var Exits = []exit.Row{
 		Words: "target unreachable, a login answered with no 2xx, 401 or 403, or its leaf certificate not pinned or not trusted"},
 	{Kind: exit.Policy, Words: "refused by policy: the safety guard tripped, a bug; or a --roost that is no roost"},
 	{Kind: exit.Internal, Words: "internal error"},
-	{Kind: capdir.ExitPartial,
+	{Kind: ExitPartial,
 		Words: "partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, " +
 			"or a write error"},
-	{Kind: capdir.ExitAuth,
+	{Kind: ExitAuth,
 		Words: "authentication failed: the login answered 401 or 403, or a resource read before came to answer 401"},
-	{Kind: capdir.ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
+	{Kind: ExitLogout, Words: "complete, but the logout failed: a session may be left on the BMC"},
 	{Kind: ExitUnsanitized, Words: "complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize"},
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // settings are a Config with its defaults filled in and its rules checked, and what is built once from it.
@@ -65,6 +66,10 @@ func (s *settings) held(o offered) ipmi.Privilege {
 
 func refused(rule string) error { return fmt.Errorf("%w: %s", ErrConfig, rule) }
 
+// DefaultSessions is the most sessions open at once where none is given: platform data's own cap, which a node's test holds
+// equal to this.
+const DefaultSessions = 15
+
 func newSettings(cfg Config) (settings, error) {
 	s := settings{
 		guid:        cfg.GUID,
@@ -91,14 +96,14 @@ func newSettings(cfg Config) (settings, error) {
 		whole:       cfg.LogReadsWhole,
 		notices:     cfg.SOLNotices,
 		status: Statuses{
-			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, ipmi.StatusNoSuiteMatch),
-			NoResources: cmp.Or(cfg.Statuses.NoResources, ipmi.StatusNoResources),
-			Level:       cmp.Or(cfg.Statuses.Level, ipmi.StatusInvalidRole),
-			UnknownUser: cmp.Or(cfg.Statuses.UnknownUser, ipmi.StatusUnauthorizedName),
-			Disabled:    cmp.Or(cfg.Statuses.Disabled, ipmi.StatusUnauthorizedName),
-			NameLength:  cmp.Or(cfg.Statuses.NameLength, ipmi.StatusInvalidNameLength),
-			Privilege:   cmp.Or(cfg.Statuses.Privilege, ipmi.StatusUnauthorizedRole),
-			Integrity:   cmp.Or(cfg.Statuses.Integrity, ipmi.StatusInvalidCheckValue),
+			NoSuite:     cmp.Or(cfg.Statuses.NoSuite, rmcp.StatusNoSuiteMatch),
+			NoResources: cmp.Or(cfg.Statuses.NoResources, rmcp.StatusNoResources),
+			Level:       cmp.Or(cfg.Statuses.Level, rmcp.StatusInvalidRole),
+			UnknownUser: cmp.Or(cfg.Statuses.UnknownUser, rmcp.StatusUnauthorizedName),
+			Disabled:    cmp.Or(cfg.Statuses.Disabled, rmcp.StatusUnauthorizedName),
+			NameLength:  cmp.Or(cfg.Statuses.NameLength, rmcp.StatusInvalidNameLength),
+			Privilege:   cmp.Or(cfg.Statuses.Privilege, rmcp.StatusUnauthorizedRole),
+			Integrity:   cmp.Or(cfg.Statuses.Integrity, rmcp.StatusInvalidCheckValue),
 		},
 		codes: Codes{
 			Unserved:     cmp.Or(cfg.Codes.Unserved, 0xc1),

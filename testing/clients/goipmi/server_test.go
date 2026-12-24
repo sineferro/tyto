@@ -18,10 +18,11 @@ import (
 	"github.com/bougou/go-ipmi/pkg/types"
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
-// TestServer has testing/ipmiclient, and through it internal/ipmi, go through every message of a session with go-ipmi's own
+// TestServer has testing/ipmiclient, and through it internal/rmcp, go through every message of a session with go-ipmi's own
 // managed system, under each cipher suite that serves. It has no HMAC-MD5, so suites 6, 7 and 8 are checked as a console
 // by the committed exchanges alone.
 func TestServer(t *testing.T) {
@@ -96,7 +97,7 @@ func TestServer(t *testing.T) {
 					if _, err := u.Open(ctx); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := u.RAKP1(ctx); !errors.Is(err, ipmi.ErrIntegrity) {
+					if _, err := u.RAKP1(ctx); !errors.Is(err, rmcp.ErrIntegrity) {
 						t.Errorf("RAKP Message 2 under a wrong password: %v", err)
 					}
 					if a, err := u.RAKP3(ctx); !errors.As(err, new(ipmiclient.StatusError)) {

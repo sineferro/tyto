@@ -18,7 +18,6 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/version"
 	"github.com/sineferro/tyto/internal/wire"
 )
@@ -306,7 +305,7 @@ func (s *state) rehearse() error {
 	if p.members != nil {
 		// Read back alone, these send nothing.
 		ids, _ := s.members(context.Background(), p.members)
-		if !slices.ContainsFunc(ids, func(id string) bool { return transport.PlainPath(id) && p.startHost[id] == nil }) {
+		if !slices.ContainsFunc(ids, func(id string) bool { return plainPath(id) && p.startHost[id] == nil }) {
 			s.ids = ids
 			s.c.HostState.Start, s.relays, _ = s.powerStates(context.Background(), ids, p.startHost)
 		}

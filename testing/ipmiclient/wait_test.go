@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
@@ -120,14 +121,14 @@ func TestWaitOver(t *testing.T) {
 		w := &watched{Conn: near, reads: make(chan struct{}, 64)}
 		clk := clock.NewDriven(time.Unix(0, 0))
 		c := ipmiclient.New(instant{w, func(b []byte) {
-			d, err := ipmi.Decode(b, 99)
+			d, err := rmcp.Decode(b, 99)
 			if err != nil {
 				t.Error(err)
 				return
 			}
 			<-w.reads
 			for _, tag := range []uint8{1, 0} { // another's answer, then the right one
-				pong, err := ipmi.Encode(ipmi.Pong{Tag: d.(ipmi.Ping).Tag + tag})
+				pong, err := rmcp.Encode(rmcp.Pong{Tag: d.(rmcp.Ping).Tag + tag})
 				if err != nil {
 					t.Error(err)
 				}
@@ -231,7 +232,7 @@ func TestAnsweredTwiceOver(t *testing.T) {
 
 func ping(t *testing.T) []byte {
 	t.Helper()
-	b, err := ipmi.Encode(ipmi.Ping{})
+	b, err := rmcp.Encode(rmcp.Ping{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestFence(t *testing.T) {
 				p.sent++
 				return p.seal(p.sent, p.must(p.last.MarshalBinary()))
 			}
-			other := func([]byte) []byte { return p.must(ipmi.Encode(ipmi.Packet{Payload: []byte{1}})) }
+			other := func([]byte) []byte { return p.must(rmcp.Encode(rmcp.Packet{Payload: []byte{1}})) }
 			for _, tc := range []struct {
 				name string
 				gets func([]byte) [][]byte
@@ -309,7 +310,7 @@ func TestFence(t *testing.T) {
 				{"answered", func(a []byte) [][]byte { return [][]byte{a} }, nil},
 				{"dropped", func([]byte) [][]byte { return nil }, ipmiclient.ErrSilent},
 				{"answered twice", func(a []byte) [][]byte { return [][]byte{a, again(a)} }, ipmiclient.ErrAnswer},
-				{"repeated", func(a []byte) [][]byte { return [][]byte{a, a} }, ipmi.ErrSequence},
+				{"repeated", func(a []byte) [][]byte { return [][]byte{a, a} }, rmcp.ErrSequence},
 				{"another's", func(a []byte) [][]byte { return [][]byte{other(a)} }, ipmiclient.ErrAnswer},
 				{"between another's", func(a []byte) [][]byte { return [][]byte{other(a), a, other(a)} }, nil},
 				{"malformed first", func(a []byte) [][]byte { return [][]byte{{1}, a} }, ipmi.ErrMalformed},
@@ -332,7 +333,7 @@ func TestFence(t *testing.T) {
 			all := p.took(4)
 			pings := map[uint8]bool{}
 			for _, b := range all[1:] {
-				if d, ok := decoded(t, b).(ipmi.Ping); ok {
+				if d, ok := decoded(t, b).(rmcp.Ping); ok {
 					pings[d.Tag] = true
 				}
 			}
@@ -340,7 +341,7 @@ func TestFence(t *testing.T) {
 				t.Errorf("%d tags among three pings", len(pings))
 			}
 			c.Outgoing = func(b []byte) [][]byte {
-				if _, ok := decoded(t, b).(ipmi.Ping); ok {
+				if _, ok := decoded(t, b).(rmcp.Ping); ok {
 					t.Error("Outgoing is given the fence")
 				}
 				return nil
@@ -351,9 +352,9 @@ func TestFence(t *testing.T) {
 	}
 }
 
-func decodedPong(b []byte) (ipmi.Pong, bool) {
-	d, _ := ipmi.Decode(b, 1024)
-	pong, ok := d.(ipmi.Pong)
+func decodedPong(b []byte) (rmcp.Pong, bool) {
+	d, _ := rmcp.Decode(b, 1024)
+	pong, ok := d.(rmcp.Pong)
 	return pong, ok
 }
 
@@ -369,7 +370,7 @@ func TestFenceUnanswered(t *testing.T) {
 	}
 	p.alters(func(answer []byte) [][]byte {
 		if pong, ok := decodedPong(answer); ok { // the answer is handed over once another datagram has been read
-			return [][]byte{p.must(ipmi.Encode(ipmi.Pong{Tag: pong.Tag + 1}))}
+			return [][]byte{p.must(rmcp.Encode(rmcp.Pong{Tag: pong.Tag + 1}))}
 		}
 		return [][]byte{answer}
 	})

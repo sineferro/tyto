@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -162,7 +163,7 @@ func TestBootLevels(t *testing.T) {
 	d := deskOf()
 	r := tabled(t, d, view.Config{})
 	for level, want := range map[ipmi.Privilege]error{user: code(0xd4), operator: nil} {
-		s := r.raised(r.console(uint16(level)), asking(ipmi.Role(0x10|level), as("root")), level)
+		s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
 		_, err := s.Command(r.ctx, chassis, getBootOptions, 5, 0, 0)
 		wantErr(t, fmt.Sprintf("a read at level %d", level), err, want)
 		d.asked = nil

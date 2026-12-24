@@ -39,7 +39,7 @@ linters:
         linters: [gosec]
         text: G401|G505
       # RAKP and its session keys are defined over HMAC-MD5 and HMAC-SHA1, and a session must speak them to be answered.
-      - path: internal/ipmi/handshake\.go
+      - path: internal/rmcp/handshake\.go
         linters: [gosec]
         text: G401|G501|G505
       # The shard tool runs go on the arguments it is given: that is its job.

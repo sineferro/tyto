@@ -48,7 +48,6 @@ github.com/sineferro/tyto/capture/e2e TestBodiesKept 0.040
 github.com/sineferro/tyto/capture/e2e TestBounds 0.710
 github.com/sineferro/tyto/capture/e2e TestBuildVersion 0.210
 github.com/sineferro/tyto/capture/e2e TestCaps 0.220
-github.com/sineferro/tyto/capture/e2e TestCaptureIntoRoost 0.290
 github.com/sineferro/tyto/capture/e2e TestClockSkew 0.320
 github.com/sineferro/tyto/capture/e2e TestClockSkewEdges 0.340
 github.com/sineferro/tyto/capture/e2e TestCodedBodies 0.640
@@ -151,6 +150,7 @@ github.com/sineferro/tyto/controller/capability . 6.770
 github.com/sineferro/tyto/controller/controllertest . 0.031
 github.com/sineferro/tyto/controller/e2e . 2.784
 github.com/sineferro/tyto/controller/join . 0.127
+github.com/sineferro/tyto/controller/literal . 0.010
 github.com/sineferro/tyto/controller/pins . 0.428
 github.com/sineferro/tyto/ingest/generate . 15.607
 github.com/sineferro/tyto/ingest/importer . 46.686
@@ -181,11 +181,11 @@ github.com/sineferro/tyto/internal/logx . 0.011
 github.com/sineferro/tyto/internal/marker . 1.052
 github.com/sineferro/tyto/internal/marker/unmark . 0.607
 github.com/sineferro/tyto/internal/redfish . 3.134
+github.com/sineferro/tyto/internal/roostcheck . 5.232
 github.com/sineferro/tyto/internal/rules . 0.895
 github.com/sineferro/tyto/internal/scan . 0.025
 github.com/sineferro/tyto/internal/testca . 0.015
 github.com/sineferro/tyto/internal/tlscert . 0.000
-github.com/sineferro/tyto/internal/transport . 0.067
 github.com/sineferro/tyto/internal/version . 25.588
 github.com/sineferro/tyto/internal/wire . 0.624
 github.com/sineferro/tyto/internal/yamlread . 1.742
@@ -637,7 +637,7 @@ github.com/sineferro/tyto/sanitize/e2e TestVendorShapes 13.920
 github.com/sineferro/tyto/sanitize/e2e TestVerifyRules 0.790
 github.com/sineferro/tyto/sanitize/e2e TestVersionQuadReviewed 0.040
 github.com/sineferro/tyto/scenario . 6.939
-github.com/sineferro/tyto/serve . 32.688
+github.com/sineferro/tyto/serve . 27.456
 github.com/sineferro/tyto/testing/admitted . 0.000
 github.com/sineferro/tyto/testing/build . 0.357
 github.com/sineferro/tyto/testing/clients FuzzGofishWords 0.000

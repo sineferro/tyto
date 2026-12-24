@@ -15,6 +15,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -116,9 +117,9 @@ type rig struct {
 	links  map[netip.AddrPort]*link
 }
 
-func mustKey(t testing.TB, secret string) ipmi.Key {
+func mustKey(t testing.TB, secret string) rmcp.Key {
 	t.Helper()
-	k, err := ipmi.NewKey([]byte(secret))
+	k, err := rmcp.NewKey([]byte(secret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,8 +209,8 @@ func (l *link) Write(b []byte) (int, error) {
 		for i := range out {
 			out[i] = 0xff // it is the listener's to write over
 		}
-	} else if d, err := ipmi.Decode(b, len(b)); err == nil {
-		if p, ok := d.(ipmi.Ping); ok && p.Tag != 0xff {
+	} else if d, err := rmcp.Decode(b, len(b)); err == nil {
+		if p, ok := d.(rmcp.Ping); ok && p.Tag != 0xff {
 			return 0, errFence
 		}
 	}
@@ -256,7 +257,7 @@ func under(id uint8, l ipmiclient.Login) ipmiclient.Login {
 	return l
 }
 
-func asking(role ipmi.Role, l ipmiclient.Login) ipmiclient.Login {
+func asking(role rmcp.Role, l ipmiclient.Login) ipmiclient.Login {
 	l.Role = role
 	return l
 }
@@ -318,7 +319,7 @@ func wantErr(t testing.TB, what string, err, want error) {
 	}
 }
 
-func status(answer uint8, s ipmi.Status) error {
+func status(answer uint8, s rmcp.Status) error {
 	return ipmiclient.StatusError{Answer: answer, Status: s}
 }
 
@@ -355,14 +356,14 @@ func sealed(b []byte, err error) []byte {
 }
 
 func packet(kind uint8, m interface{ MarshalBinary() ([]byte, error) }) []byte {
-	return sealed(ipmi.Encode(ipmi.Packet{Type: kind, Payload: sealed(m.MarshalBinary())}))
+	return sealed(rmcp.Encode(rmcp.Packet{Type: kind, Payload: sealed(m.MarshalBinary())}))
 }
 
 // payloadOf is the payload of an answer outside a session, of the type.
 func payloadOf(t testing.TB, kind uint8, b []byte) []byte {
 	t.Helper()
-	d, err := ipmi.Decode(b, len(b))
-	p, ok := d.(ipmi.Packet)
+	d, err := rmcp.Decode(b, len(b))
+	p, ok := d.(rmcp.Packet)
 	if err != nil || !ok || p.Type != kind || p.SessionID != 0 {
 		t.Fatalf("%d bytes are no answer of payload type %#x: %v", len(b), kind, err)
 	}
@@ -370,19 +371,19 @@ func payloadOf(t testing.TB, kind uint8, b []byte) []byte {
 }
 
 // opens sends an Open Session Request of any proposals from a port.
-func (r *rig) opens(port uint16, m ipmi.OpenRequest) ipmi.OpenResponse {
+func (r *rig) opens(port uint16, m rmcp.OpenRequest) rmcp.OpenResponse {
 	r.t.Helper()
-	b := r.engine.Handle(address(port), packet(ipmi.PayloadOpenRequest, m))
-	a, err := ipmi.ParseOpenResponse(payloadOf(r.t, ipmi.PayloadOpenResponse, b))
+	b := r.engine.Handle(address(port), packet(rmcp.PayloadOpenRequest, m))
+	a, err := rmcp.ParseOpenResponse(payloadOf(r.t, rmcp.PayloadOpenResponse, b))
 	if err != nil || a.Tag != m.Tag || a.ConsoleID != m.ConsoleID {
 		r.t.Fatalf("Open Session Response %+v, %v", a, err)
 	}
 	return a
 }
 
-func proposing(id uint8) ipmi.OpenRequest {
+func proposing(id uint8) rmcp.OpenRequest {
 	s := suite(id)
-	return ipmi.OpenRequest{Tag: 9, ConsoleID: 0xa0a1a2a3, Authentication: []ipmi.Authentication{s.Authentication},
+	return rmcp.OpenRequest{Tag: 9, ConsoleID: 0xa0a1a2a3, Authentication: []ipmi.Authentication{s.Authentication},
 		Integrity: []ipmi.Integrity{s.Integrity}, Confidentiality: []ipmi.Confidentiality{s.Confidentiality}}
 }
 
@@ -398,8 +399,8 @@ func taped(c *ipmiclient.Client) *tape {
 		return [][]byte{b}
 	}
 	c.Incoming = func(b []byte) {
-		if d, err := ipmi.Decode(b, len(b)); err == nil {
-			if _, ok := d.(ipmi.Pong); ok {
+		if d, err := rmcp.Decode(b, len(b)); err == nil {
+			if _, ok := d.(rmcp.Pong); ok {
 				return
 			}
 		}

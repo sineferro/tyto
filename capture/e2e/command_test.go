@@ -27,7 +27,8 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/capture"
-	tyto "github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/tyto/internal/cli"
+	"github.com/sineferro/tyto/internal/cli/roosttools"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
@@ -169,7 +170,8 @@ type ran struct {
 // invoked runs tyto capture --raw with the command line argv, as the binary parses and reports it, on stdin and
 // stderr. Its error carries the exit code.
 func invoked(ctx context.Context, stdin io.Reader, stderr io.Writer, argv ...string) error {
-	if code := tyto.Run(ctx, append([]string{"capture", "--raw"}, argv...), os.Environ(), stdin, io.Discard, stderr); code != 0 {
+	root := cli.New("", roosttools.Tools(), os.Environ())
+	if code := cli.Run(ctx, root, append([]string{"capture", "--raw"}, argv...), stdin, io.Discard, stderr); code != 0 {
 		return exit.Child(code, nil)
 	}
 	return nil

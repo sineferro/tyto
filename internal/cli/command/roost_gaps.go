@@ -3,13 +3,14 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sineferro/tyto/author"
+	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 )
@@ -151,11 +152,11 @@ func noCaptures(all []author.Gaps) string {
 	return "the roost holds no captures to compare"
 }
 
-func gapsTool(environ []string) tool {
-	return tool{use: "gaps", short: "List what a capture shows that the roost does not say", long: roostGapsLong,
-		exits: gapsExits, flags: gapsFlags,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			req, err := authorRequest(environ, set, gapsFlags)
+func gapsTool() cli.Tool {
+	return cli.Tool{Use: "gaps", Short: "List what a capture shows that the roost does not say", Long: roostGapsLong,
+		Exits: gapsExits, Flags: gapsFlags,
+		Run: func(_ context.Context, env config.Env, set map[string]string, _ []string) error {
+			req, err := authorRequest(env, set, gapsFlags)
 			if err != nil {
 				return err
 			}
@@ -166,7 +167,7 @@ func gapsTool(environ []string) tool {
 				if set["json"] == "true" {
 					return exit.Usagef("--propose prints YAML, not JSON")
 				}
-				return propose(cmd, req)
+				return propose(env.Stdout, req)
 			}
 			all, err := author.Find(req)
 			if err != nil {
@@ -179,7 +180,7 @@ func gapsTool(environ []string) tool {
 					found++
 				}
 			}
-			out := &written{w: cmd.OutOrStdout()}
+			out := &written{w: env.Stdout}
 			if set["json"] == "true" {
 				if all == nil {
 					all = []author.Gaps{}
@@ -208,13 +209,13 @@ func gapsTool(environ []string) tool {
 }
 
 // propose prints the fragments that would close the gaps of the request's captures, and is a finding where it prints any.
-func propose(cmd *cobra.Command, req author.Request) error {
+func propose(stdout io.Writer, req author.Request) error {
 	all, err := author.Propose(req)
 	if err != nil {
 		return authorExit(err)
 	}
 	n := 0
-	out := &written{w: cmd.OutOrStdout()}
+	out := &written{w: stdout}
 	for _, p := range all {
 		n += len(p.Fragments) + p.More
 		fmt.Fprint(out, p.Text())

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -177,7 +178,7 @@ func TestChassisLevels(t *testing.T) {
 			d := deskOf()
 			r := chassisDesk(t, d, view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
 			for _, level := range []ipmi.Privilege{c.level - 1, c.level} {
-				s := r.raised(r.console(uint16(level)), asking(ipmi.Role(0x10|level), as("root")), level)
+				s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
 				d.asked = nil
 				_, err := s.Command(r.ctx, c.netFn, c.command, c.data...)
 				if level == c.level {

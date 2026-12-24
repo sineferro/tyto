@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/author/authortest"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/literal"
 	"github.com/sineferro/tyto/ingest/generate"
 	machinesignal "github.com/sineferro/tyto/machine/signal"
 	"github.com/sineferro/tyto/platform/answerer"
@@ -99,7 +99,7 @@ func FuzzSignalValue(f *testing.F) {
 			}
 			return
 		}
-		if back, ok := controller.Plain(text); strings.ContainsAny(text, "eE") && (!ok || back != got && text != got) {
+		if back, ok := literal.Plain(text); strings.ContainsAny(text, "eE") && (!ok || back != got && text != got) {
 			t.Fatalf("%q gives %q, which is not written back as captured", text, got)
 		}
 		if _, err := machinesignal.Compile(map[string]string{"chassis.x": got}); err != nil {

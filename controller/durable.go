@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/internal/ipmi"
 	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -76,7 +77,7 @@ type Created struct {
 	// User is the account's IPMI user id, 0 from a controller that gives none.
 	User uint8
 	// Key is the password as IPMI needs it. A snapshot keeps no more of it than HadKey, from which no key is ever made.
-	Key    ipmi.Key
+	Key    rmcp.Key
 	HadKey bool // it holds a key, or lost the one it had
 	// Size is the bytes, 16 or 20, that the password was given in over IPMI, 0 where it was not.
 	Size   uint8

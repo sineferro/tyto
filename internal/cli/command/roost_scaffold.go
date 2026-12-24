@@ -3,6 +3,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,10 +12,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sineferro/tyto/author"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/cli"
 	"github.com/sineferro/tyto/internal/config"
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/roost"
@@ -99,11 +99,11 @@ written into: if it, or any file to write, is there, nothing is written.
 A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
 roost check exits 0 on what is written.`
 
-func scaffoldTool(environ []string) tool {
-	return tool{use: "scaffold", short: "Write a platform tree from a sanitized capture", long: roostScaffoldLong,
-		exits: scaffoldExits, flags: scaffoldFlag,
-		run: func(cmd *cobra.Command, set map[string]string, _ []string) error {
-			req, err := authorRequest(environ, set, scaffoldFlag)
+func scaffoldTool() cli.Tool {
+	return cli.Tool{Use: "scaffold", Short: "Write a platform tree from a sanitized capture", Long: roostScaffoldLong,
+		Exits: scaffoldExits, Flags: scaffoldFlag,
+		Run: func(ctx context.Context, env config.Env, set map[string]string, _ []string) error {
+			req, err := authorRequest(env, set, scaffoldFlag)
 			if err != nil {
 				return err
 			}
@@ -111,13 +111,13 @@ func scaffoldTool(environ []string) tool {
 				return exit.Usagef("--capture and --platform are required")
 			}
 			// A signal ends the run between the steps of its read and plan, or between files, removing those written.
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			res, err := author.Scaffold(ctx, req)
 			if err != nil {
 				return scaffoldExit(err)
 			}
-			out := &written{w: cmd.OutOrStdout()}
+			out := &written{w: env.Stdout}
 			for _, f := range res.Files {
 				fmt.Fprintln(out, f)
 			}
@@ -126,11 +126,10 @@ func scaffoldTool(environ []string) tool {
 				if r.Dark {
 					how = "a stand-in level, as it answered nothing"
 				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s: relay %s at %s: %s\n", cmd.CommandPath(), r.ID, r.Level, how)
+				fmt.Fprintf(env.Stderr, "tyto roost scaffold: relay %s at %s: %s\n", r.ID, r.Level, how)
 			}
 			for _, d := range res.Declared {
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s: declared a body strict JSON refuses: %s %s\n", cmd.CommandPath(), d.At,
-					d.Breaks)
+				fmt.Fprintf(env.Stderr, "tyto roost scaffold: declared a body strict JSON refuses: %s %s\n", d.At, d.Breaks)
 			}
 			return out.or(nil)
 		}}
@@ -156,8 +155,8 @@ func scaffoldExit(err error) error {
 }
 
 // authorRequest is the request the flags set, the roost from --roost, TYTO_ROOST or the working directory.
-func authorRequest(environ []string, set map[string]string, flags []config.Flag) (author.Request, error) {
-	eff, err := config.Settings(flags, set, lookup(environ))
+func authorRequest(env config.Env, set map[string]string, flags []config.Flag) (author.Request, error) {
+	eff, err := config.Settings(flags, set, env.Getenv)
 	if err != nil {
 		return author.Request{}, err
 	}

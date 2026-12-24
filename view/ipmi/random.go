@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // stream is where every id, random number and initialization vector comes from: the same bytes for the same seed, and the
@@ -49,9 +49,9 @@ func (s *stream) uint32() uint32 {
 }
 
 // key is a password that nobody has, for the code of a user that is not to be told from one whose password is wrong.
-func (s *stream) key() ipmi.Key {
+func (s *stream) key() rmcp.Key {
 	var b [20]byte
 	s.fill(b[:])
-	k, _ := ipmi.NewKey(b[:]) // which refuses only a longer one
+	k, _ := rmcp.NewKey(b[:]) // which refuses only a longer one
 	return k
 }

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // ErrDeactivated is that the server told of the end of a serial over LAN payload.
@@ -20,7 +20,7 @@ const (
 )
 
 // solPayload names the one instance of serial over LAN, as the payload commands do.
-var solPayload = []byte{ipmi.PayloadSOL, 1}
+var solPayload = []byte{rmcp.PayloadSOL, 1}
 
 // SOL is a serial over LAN payload that a session activated. What comes of it during another call of the client waits for
 // Next.
@@ -31,7 +31,7 @@ type SOL struct {
 	Inbound, Outbound, Port uint16
 
 	s     *Session
-	came  []ipmi.SOL
+	came  []rmcp.SOL
 	heard uint8 // the number of the last output taken, 0 before any
 }
 
@@ -65,12 +65,12 @@ func (p *SOL) Deactivate(ctx context.Context) error {
 }
 
 // Send sends a packet as it is, through Client.Outgoing.
-func (p *SOL) Send(ctx context.Context, m ipmi.SOL) error {
+func (p *SOL) Send(ctx context.Context, m rmcp.SOL) error {
 	b, err := m.MarshalBinary()
 	if err != nil {
 		return err
 	}
-	if b, err = p.s.Seal(ipmi.PayloadSOL, b); err != nil {
+	if b, err = p.s.Seal(rmcp.PayloadSOL, b); err != nil {
 		return err
 	}
 	out := [][]byte{b}
@@ -87,18 +87,18 @@ func (p *SOL) Send(ctx context.Context, m ipmi.SOL) error {
 
 // Next is the next packet that comes, as it came. Where the client has a fence it is one that has come already, or else
 // ErrSilent.
-func (p *SOL) Next(ctx context.Context) (ipmi.SOL, error) {
-	return p.next(ctx, func(ipmi.SOL) bool { return true })
+func (p *SOL) Next(ctx context.Context) (rmcp.SOL, error) {
+	return p.next(ctx, func(rmcp.SOL) bool { return true })
 }
 
 // next is the first packet that take takes. The others stay.
-func (p *SOL) next(ctx context.Context, take func(ipmi.SOL) bool) (ipmi.SOL, error) {
+func (p *SOL) next(ctx context.Context, take func(rmcp.SOL) bool) (rmcp.SOL, error) {
 	c := p.s.c
 	w := wait{timer: c.clock.NewTimer(c.Wait)}
 	defer w.timer.Stop()
 	if c.Fence {
 		if err := c.fence(ctx, &w); err != nil {
-			return ipmi.SOL{}, err
+			return rmcp.SOL{}, err
 		}
 	}
 	for seen := 0; ; {
@@ -109,39 +109,39 @@ func (p *SOL) next(ctx context.Context, take func(ipmi.SOL) bool) (ipmi.SOL, err
 			}
 		}
 		if c.Fence {
-			return ipmi.SOL{}, ErrSilent
+			return rmcp.SOL{}, ErrSilent
 		}
 		if _, err := c.gather(ctx, &w); err != nil {
-			return ipmi.SOL{}, err
+			return rmcp.SOL{}, err
 		}
 	}
 }
 
 // Type sends the characters in one packet of the next number, and gives the packet that answers it, which says how many the
 // server took.
-func (p *SOL) Type(ctx context.Context, text string) (ipmi.SOL, error) {
+func (p *SOL) Type(ctx context.Context, text string) (rmcp.SOL, error) {
 	p.Sequence = p.Sequence%15 + 1
-	if err := p.Send(ctx, ipmi.SOL{Sequence: p.Sequence, Data: []byte(text)}); err != nil {
-		return ipmi.SOL{}, err
+	if err := p.Send(ctx, rmcp.SOL{Sequence: p.Sequence, Data: []byte(text)}); err != nil {
+		return rmcp.SOL{}, err
 	}
-	return p.next(ctx, func(m ipmi.SOL) bool { return m.Acked == p.Sequence })
+	return p.next(ctx, func(m rmcp.SOL) bool { return m.Acked == p.Sequence })
 }
 
 // Read gives the next output that comes, which it acknowledges. A packet that came again it acknowledges again, and takes no
 // output from it. It fails with ErrDeactivated once the server tells of that.
 func (p *SOL) Read(ctx context.Context) (string, error) {
 	for {
-		m, err := p.next(ctx, func(m ipmi.SOL) bool { return m.Sequence != 0 || m.Status&ipmi.SOLDeactivating != 0 })
+		m, err := p.next(ctx, func(m rmcp.SOL) bool { return m.Sequence != 0 || m.Status&rmcp.SOLDeactivating != 0 })
 		if err != nil {
 			return "", err
 		}
-		if m.Status&ipmi.SOLDeactivating != 0 {
+		if m.Status&rmcp.SOLDeactivating != 0 {
 			return "", ErrDeactivated
 		}
 		again := m.Sequence == p.heard
 		p.heard = m.Sequence
 		//nolint:gosec // a packet has no more characters than its length says
-		if err := p.Send(ctx, ipmi.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}); err != nil {
+		if err := p.Send(ctx, rmcp.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}); err != nil {
 			return "", err
 		}
 		if !again {
@@ -152,8 +152,8 @@ func (p *SOL) Read(ctx context.Context) (string, error) {
 
 // fence sends a ping and sets aside what comes before its pong.
 func (c *Client) fence(ctx context.Context, w *wait) error {
-	ping := ipmi.Ping{Tag: c.tag()}
-	b, err := ipmi.Encode(ping)
+	ping := rmcp.Ping{Tag: c.tag()}
+	b, err := rmcp.Encode(ping)
 	if err != nil {
 		return err
 	}
@@ -165,19 +165,19 @@ func (c *Client) fence(ctx context.Context, w *wait) error {
 		if err != nil {
 			return err
 		}
-		if p, ok := d.(ipmi.Pong); ok && p.Tag == ping.Tag {
+		if p, ok := d.(rmcp.Pong); ok && p.Tag == ping.Tag {
 			return nil
 		}
 	}
 }
 
 // gather gives the next datagram that comes, nil for one of serial over LAN, which it sets aside.
-func (c *Client) gather(ctx context.Context, w *wait) (ipmi.Datagram, error) {
+func (c *Client) gather(ctx context.Context, w *wait) (rmcp.Datagram, error) {
 	b, err := c.next(ctx, w)
 	if err != nil {
 		return nil, err
 	}
-	d, err := ipmi.Decode(b, len(b))
+	d, err := rmcp.Decode(b, len(b))
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +188,9 @@ func (c *Client) gather(ctx context.Context, w *wait) (ipmi.Datagram, error) {
 }
 
 // aside keeps a packet of a payload that a session activated for its Next, and says whether d is one.
-func (c *Client) aside(d ipmi.Datagram) (bool, error) {
-	packet, ok := d.(ipmi.Packet)
-	if !ok || packet.Type != ipmi.PayloadSOL || c.sol[packet.SessionID] == nil {
+func (c *Client) aside(d rmcp.Datagram) (bool, error) {
+	packet, ok := d.(rmcp.Packet)
+	if !ok || packet.Type != rmcp.PayloadSOL || c.sol[packet.SessionID] == nil {
 		return false, nil
 	}
 	p := c.sol[packet.SessionID]
@@ -198,7 +198,7 @@ func (c *Client) aside(d ipmi.Datagram) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	m, err := ipmi.ParseSOL(b)
+	m, err := rmcp.ParseSOL(b)
 	if err != nil {
 		return true, err
 	}

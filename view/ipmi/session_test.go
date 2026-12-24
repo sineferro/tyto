@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -45,9 +46,9 @@ func TestSessions(t *testing.T) {
 			name   string
 			cfg    view.Config
 			most   int
-			status ipmi.Status
+			status rmcp.Status
 		}{
-			{"default", view.Config{}, 15, ipmi.StatusNoResources},
+			{"default", view.Config{}, 15, rmcp.StatusNoResources},
 			{"stated", view.Config{Sessions: 2, Statuses: stated}, 2, stated.NoResources},
 		} {
 			t.Run(c.name, func(t *testing.T) {
@@ -66,7 +67,7 @@ func TestSessions(t *testing.T) {
 					counts(i + 1)
 				}
 				_, err := con.Login(r.ctx, as("root"))
-				wantErr(t, "one session more", err, status(ipmi.PayloadOpenResponse, c.status))
+				wantErr(t, "one session more", err, status(rmcp.PayloadOpenResponse, c.status))
 				counts(c.most)
 				if err := all[1].Close(r.ctx); err != nil {
 					t.Error(err)
@@ -122,16 +123,16 @@ func TestLastPlaceTaken(t *testing.T) {
 	guess.Password = "guess"
 	wrong := r.begun(con, guess, 1)
 	_, err := wrong.RAKP1(r.ctx)
-	wantErr(t, "RAKP Message 2", err, ipmi.ErrIntegrity)
+	wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
 	s := r.finished(first)
 	_, err = second.RAKP3(r.ctx)
-	wantErr(t, "the second login", err, status(ipmi.PayloadRAKP4, stated.NoResources))
+	wantErr(t, "the second login", err, status(rmcp.PayloadRAKP4, stated.NoResources))
 	r.holds(1, 1)
 	r.told("root true", "oper true")
 	r.works(s)
 	// A wrong password is told of as one, a place or none.
 	_, err = wrong.RAKP3(r.ctx)
-	wantErr(t, "a login with a wrong password", err, status(ipmi.PayloadRAKP4, stated.Integrity))
+	wantErr(t, "a login with a wrong password", err, status(rmcp.PayloadRAKP4, stated.Integrity))
 	r.told("root true", "oper true", "viewer false")
 }
 
@@ -141,7 +142,7 @@ func TestIdleUnderNoise(t *testing.T) {
 	r := serving(t, view.Config{})
 	s := r.login(r.console(1), as("root"))
 	r.works(s)
-	good := sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1)))
+	good := sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1)))
 	ask := message(app, getCapabilities, 0x8e, 4)
 	r.clk.Advance(time.Minute - 1)
 	for _, c := range []struct {
@@ -150,11 +151,11 @@ func TestIdleUnderNoise(t *testing.T) {
 		answered bool
 	}{
 		{"a packet of a wrong code", altered(good, -1, 1), false},
-		{"a packet of Serial over LAN", sealed(s.Seal(ipmi.PayloadSOL, []byte{1, 0, 0, 0})), false},
-		{"a ping", sealed(ipmi.Encode(ipmi.Ping{Tag: 1})), true},
-		{"a 1.5 command outside a session", sealed(ipmi.Encode(ipmi.Legacy{Payload: ask})), true},
-		{"a command outside a session", sealed(ipmi.Encode(ipmi.Packet{Payload: ask})), true},
-		{"an Open Session Request", packet(ipmi.PayloadOpenRequest, proposing(17)), true},
+		{"a packet of Serial over LAN", sealed(s.Seal(rmcp.PayloadSOL, []byte{1, 0, 0, 0})), false},
+		{"a ping", sealed(rmcp.Encode(rmcp.Ping{Tag: 1})), true},
+		{"a 1.5 command outside a session", sealed(rmcp.Encode(rmcp.Legacy{Payload: ask})), true},
+		{"a command outside a session", sealed(rmcp.Encode(rmcp.Packet{Payload: ask})), true},
+		{"an Open Session Request", packet(rmcp.PayloadOpenRequest, proposing(17)), true},
 	} {
 		if got := r.engine.Handle(address(1), c.datagram); (got != nil) != c.answered {
 			t.Errorf("%s is given %d bytes", c.name, len(got))
@@ -179,7 +180,7 @@ func TestOwnPacketsOfBadMessages(t *testing.T) {
 			s := r.login(r.console(1), as("root"))
 			r.clk.Advance(time.Minute - 1)
 			other := r.login(r.console(9), as("root"))
-			b := sealed(s.Seal(ipmi.PayloadIPMI, payload))
+			b := sealed(s.Seal(rmcp.PayloadIPMI, payload))
 			for range 2 {
 				if got := r.engine.Handle(address(2), b); got != nil {
 					t.Errorf("it is answered with %d bytes", len(got))
@@ -275,7 +276,7 @@ func TestConsoleMoves(t *testing.T) {
 			t.Errorf("Get Session Info is %x, want port %d", got, port)
 		}
 	}
-	good := sealed(s.Seal(ipmi.PayloadIPMI, message(probes, 1)))
+	good := sealed(s.Seal(rmcp.PayloadIPMI, message(probes, 1)))
 	if got := r.engine.Handle(address(3), altered(good, -1, 1)); got != nil {
 		t.Errorf("a packet of a wrong code is given %d bytes", len(got))
 	}
@@ -318,8 +319,8 @@ func TestCloseSession(t *testing.T) {
 				if level >= administrator {
 					others, code = oem, 0
 				}
-				other := r.raised(con, asking(0x10|ipmi.Role(others), as("root")), others)
-				s := r.raised(con, asking(0x10|ipmi.Role(level), as("root")), level)
+				other := r.raised(con, asking(0x10|rmcp.Role(others), as("root")), others)
+				s := r.raised(con, asking(0x10|rmcp.Role(level), as("root")), level)
 				name := func(x *ipmiclient.Session) []byte { return le32(x.ID) }
 				if byHandle {
 					// Read by another, since a session at callback level may not ask.
@@ -371,7 +372,7 @@ func TestEnd(t *testing.T) {
 	_, err := old.Command(r.ctx, probes, 1)
 	wantErr(t, "a command in a session that ended", err, ipmiclient.ErrSilent)
 	_, err = half.RAKP3(r.ctx)
-	wantErr(t, "a login that ended", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+	wantErr(t, "a login that ended", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 	r.dropped(view.Dropped{Malformed: 1, Session: 1})
 	next := r.login(con, as("root"))
 	r.works(next)
@@ -392,7 +393,7 @@ func TestEnded(t *testing.T) {
 	ended.Add(1)
 	r.holds(0, 0)
 	_, err := half.RAKP3(r.ctx)
-	wantErr(t, "a login that ended", err, status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID))
+	wantErr(t, "a login that ended", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 	old = r.login(con, as("root"))
 	ended.Add(2)
 	_, err = old.Command(r.ctx, probes, 1)
@@ -449,15 +450,15 @@ func TestSetupGoesMeanwhile(t *testing.T) {
 		told  []string
 	}{
 		{"User at RAKP Message 1", 1, func(a *roster) *func() { return &a.onUser }, rakp1,
-			status(ipmi.PayloadRAKP2, ipmi.StatusInvalidSessionID), nil},
+			status(rmcp.PayloadRAKP2, rmcp.StatusInvalidSessionID), nil},
 		{"User at RAKP Message 3", 2, func(a *roster) *func() { return &a.onUser }, rakp3,
-			status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID), nil},
+			status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID), nil},
 		{"Login at RAKP Message 3", 2, func(a *roster) *func() { return &a.onLogin }, rakp3,
-			status(ipmi.PayloadRAKP4, ipmi.StatusInvalidSessionID), []string{"root true"}},
+			status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID), []string{"root true"}},
 		{"Login at a console's refusal", 2, func(a *roster) *func() { return &a.onLogin },
 			func(r *rig, u *ipmiclient.Setup) error {
-				refusal := ipmi.RAKP3{Status: ipmi.StatusInvalidCheckValue, SystemID: u.Hand.SystemID}
-				if b := r.engine.Handle(address(1), packet(ipmi.PayloadRAKP3, refusal)); b != nil {
+				refusal := rmcp.RAKP3{Status: rmcp.StatusInvalidCheckValue, SystemID: u.Hand.SystemID}
+				if b := r.engine.Handle(address(1), packet(rmcp.PayloadRAKP3, refusal)); b != nil {
 					return fmt.Errorf("an answer of %d bytes", len(b))
 				}
 				return nil
@@ -582,7 +583,7 @@ func exchanged(t *testing.T, seed string) [][]byte {
 	wantErr(t, "a command in the idle session", err, ipmiclient.ErrSilent)
 	u := r.begun(two, as("nobody"), 1)
 	_, err = u.RAKP1(r.ctx)
-	wantErr(t, "an unknown user", err, ipmi.ErrIntegrity)
+	wantErr(t, "an unknown user", err, rmcp.ErrIntegrity)
 	r.works(r.login(two, as("root")))
 	if err := a.Close(r.ctx); err != nil {
 		t.Error(err)
@@ -617,11 +618,11 @@ func TestInitializationVectors(t *testing.T) {
 			r.works(s)
 		}
 		for _, b := range got.in {
-			d, err := ipmi.Decode(b, len(b))
+			d, err := rmcp.Decode(b, len(b))
 			if err != nil {
 				t.Fatal(err)
 			}
-			seen[string(d.(ipmi.Packet).Payload[:16])] = true
+			seen[string(d.(rmcp.Packet).Payload[:16])] = true
 		}
 	}
 	if len(seen) != 10 {

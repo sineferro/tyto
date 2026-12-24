@@ -29,7 +29,6 @@ import (
 	"github.com/sineferro/tyto/internal/exit"
 	"github.com/sineferro/tyto/internal/format/capdir"
 	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/internal/transport"
 	"github.com/sineferro/tyto/internal/wire"
 )
 
@@ -172,11 +171,11 @@ type stop struct {
 	kind   exit.Kind
 }
 
-// stopped is the stop for reason, with the exit code capdir gives it.
-func stopped(reason capdir.Stop) *stop { return &stop{reason, reason.Exit()} }
+// stopped is the stop for reason, with the exit code it gives.
+func stopped(reason capdir.Stop) *stop { return &stop{reason, exitOf(reason)} }
 
 // precedence orders the conditions a run can end with, most severe first.
-var precedence = []exit.Kind{exit.Internal, exit.Policy, capdir.ExitAuth, exit.Unreachable, capdir.ExitPartial, capdir.ExitLogout}
+var precedence = []exit.Kind{exit.Internal, exit.Policy, ExitAuth, exit.Unreachable, ExitPartial, ExitLogout}
 
 // state is one run under way.
 // maxBodies is the most bytes a capture's bodies total, over all its runs.
@@ -185,7 +184,7 @@ var maxBodies int64 = capdir.MaxBodies
 type state struct {
 	pacer
 	r  *Run
-	tc transport.Client
+	tc guardedClient
 	w  *capdir.Writer
 	c  capdir.Capture // capture.json as it will end
 
@@ -276,7 +275,7 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 		// A BMC's certificate is mostly self-signed: the pin holds it, or the operator takes it as it is.
 		conf.InsecureSkipVerify = true
 	}
-	s.tc = transport.Client{Guard: new(transport.Guard), Wire: &wire.Client{
+	s.tc = guardedClient{Guard: new(guard), Wire: &wire.Client{
 		Addr: net.JoinHostPort(r.Target.Hostname(), port(r.Target)), Dial: s.dial, Clock: r.Clock,
 		Timeout: r.Limits.Timeout, MaxBody: r.Limits.MaxBody, TLS: conf,
 	}}
@@ -330,7 +329,7 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 		s.dropped, s.undeleted = 0, s.undeleted[:min(len(s.undeleted), capdir.MaxSessions)]
 	}
 	if lerr != nil {
-		kinds = append(kinds, capdir.ExitLogout)
+		kinds = append(kinds, ExitLogout)
 	}
 	s.c.End, s.c.Logout, s.c.Stop = r.Clock.Now().UTC(), logout, reason
 	s.c.Exit = int(exit.Resolve(precedence, kinds...))
@@ -350,7 +349,7 @@ func (r *Run) Do(ctx context.Context) (Summary, error) {
 			return sum, err
 		}
 		sum.Stop, sum.Ended = capdir.StopWriteError, ends(reason, len(s.j.Runs))
-		sum.Exit = int(exit.Resolve(precedence, append(kinds, capdir.StopWriteError.Exit())...))
+		sum.Exit = int(exit.Resolve(precedence, append(kinds, exitOf(capdir.StopWriteError))...))
 		return sum, nil
 	}
 	if r.resume == nil && reason == capdir.StopPin && !s.trusted {
