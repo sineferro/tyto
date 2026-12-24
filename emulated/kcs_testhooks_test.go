@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -35,7 +35,7 @@ const (
 // answer to a request. A byte that stallAt names, counted from 1 over all the host writes, is taken by no one, once, until
 // catchUp; one that strayAt names is taken into the error state, as by a firmware that lost its place.
 type kcsBMC struct {
-	f      *vmtest.Proc
+	f      *qemutest.Proc
 	handle func(req []byte) []byte
 	stall  chan struct{} // gets a value as the firmware holds back what it does next
 	settle chan chan struct{}
@@ -61,7 +61,7 @@ type kcsBMC struct {
 	strayAt int
 }
 
-func (r *rig) playKCS(f *vmtest.Proc, handle func([]byte) []byte) *kcsBMC {
+func (r *rig) playKCS(f *qemutest.Proc, handle func([]byte) []byte) *kcsBMC {
 	b := &kcsBMC{f: f, handle: handle, stall: make(chan struct{}, 8), settle: make(chan chan struct{})}
 	go func() {
 		for {
@@ -153,7 +153,7 @@ func (b *kcsBMC) written() []byte {
 // say takes the byte the host wrote and gives odr in the firmware's state.
 func (b *kcsBMC) say(odr uint32) { b.f.LPCReply("3", true, b.state<<kcsStateOf, &odr) }
 
-func (b *kcsBMC) react(w vmtest.LPCWrite) {
+func (b *kcsBMC) react(w qemutest.LPCWrite) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.writes++
@@ -198,7 +198,7 @@ func (b *kcsBMC) give(held *bool, odr uint32) {
 	b.stall <- struct{}{}
 }
 
-func (b *kcsBMC) apply(w vmtest.LPCWrite) {
+func (b *kcsBMC) apply(w qemutest.LPCWrite) {
 	if b.giving {
 		if !w.Command && w.Byte == kcsRead {
 			b.early++
@@ -823,7 +823,7 @@ func TestAsk(t *testing.T) {
 	t.Run("a request while the emulator's monitor is still being brought up is refused, as of no run", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(withKCS())
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "greeting"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "greeting"})
 		armed := r.clk.Armed(monitorBound)
 		c.Start()
 		f := r.prog.Next()

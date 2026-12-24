@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -25,7 +25,7 @@ import (
 // once the emulator's side of the port listens.
 func consoleRig(t *testing.T, changes ...machines.Change) (*emuNode, net.Conn) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -112,7 +112,7 @@ func TestHostIPMIFollowsFirmware(t *testing.T) {
 		"SSIF": {"    ssif: {bus: aspeed.i2c.bus.11, address: 0x10}\n", true, 0x10},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := vmtest.NewProgram(t)
+			p := qemutest.NewProgram(t)
 			img := filepath.Join(t.TempDir(), "image")
 			testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 			sum := sha256.Sum256(emutest.Image())

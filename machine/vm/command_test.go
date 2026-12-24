@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 func TestCommandLine(t *testing.T) {
@@ -85,9 +85,9 @@ func TestCommandLine(t *testing.T) {
 		}
 	})
 	t.Run("the fake program finds the streams where the command line puts them", func(t *testing.T) {
-		if vmtest.MonitorFD != qmpFD || vmtest.ConsoleFD != consoleFD {
-			t.Errorf("the fake reads descriptors %d and %d, the command line gives %d and %d", vmtest.MonitorFD,
-				vmtest.ConsoleFD, qmpFD, consoleFD)
+		if qemutest.MonitorFD != qmpFD || qemutest.ConsoleFD != consoleFD {
+			t.Errorf("the fake reads descriptors %d and %d, the command line gives %d and %d", qemutest.MonitorFD,
+				qemutest.ConsoleFD, qmpFD, consoleFD)
 		}
 	})
 }

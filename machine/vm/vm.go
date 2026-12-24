@@ -98,9 +98,9 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/qmp"
 )
 
 var (

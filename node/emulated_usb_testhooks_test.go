@@ -15,14 +15,14 @@ import (
 
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // usbRig is emuRig whose emulation file exports two ports of the firmware's virtual hub.
-func usbRig(t *testing.T) (rig, *vmtest.Program) {
+func usbRig(t *testing.T) (rig, *qemutest.Program) {
 	t.Helper()
 	return emuRig(t, true, machines.Replace(emuFile, "    ready: {within: 3m}\n",
 		"    ready: {within: 3m}\n    usb: {hub: /machine/soc/vhub, driver: soc.vhub-hub, ports: 2}\n"))

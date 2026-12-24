@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
@@ -228,7 +228,7 @@ func TestEmulatedHMCLinkToBMC(t *testing.T) {
 	t.Run("an emulated HMC reaches its BMC", func(t *testing.T) {
 		t.Run("from an emulated HMC to the simulated BMC, which answers on the stream as any client, its login included",
 			func(t *testing.T) {
-				p := vmtest.NewProgram(t)
+				p := qemutest.NewProgram(t)
 				img := filepath.Join(t.TempDir(), "image")
 				testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 				sum := sha256.Sum256(emutest.Image())
@@ -262,7 +262,7 @@ func TestEmulatedHMCLinkToBMC(t *testing.T) {
 
 func TestEmulatedLinkPanic(t *testing.T) {
 	t.Run("a panic of the simulated BMC as it answers a link is its life's crash, and the node carries on", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
 		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 		sum := sha256.Sum256(emutest.Image())

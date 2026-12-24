@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/qmp"
 )
 
 const bootLine = "BdsDxe: starting Boot0001 \"UEFI disk\" from PciRoot(0x0)/Pci(0x4,0x0)/NVMe(0x1,00-00)\r\n"

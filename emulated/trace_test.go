@@ -11,7 +11,7 @@ import (
 
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -24,12 +24,13 @@ func TestTracesMissing(t *testing.T) {
 func TestTraceI2C(t *testing.T) {
 	for name, traced := range map[string]bool{"a controller asked to trace": true, "a node's controller": false} {
 		t.Run(name+" runs the emulator with the trace it is to", func(t *testing.T) {
-			p := vmtest.NewProgram(t)
+			p := qemutest.NewProgram(t)
 			img := filepath.Join(t.TempDir(), "image")
 			if err := os.WriteFile(img, emutest.Image(), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			c, err := Open(Config{QEMU: p.Path, NoSandbox: vmtest.NoSandbox, Directory: filepath.Join(p.Root, "bmc"), Image: img,
+			c, err := Open(Config{QEMU: p.Path, NoSandbox: qemutest.NoSandbox, Directory: filepath.Join(p.Root, "bmc"),
+				Image: img,
 				Recipe: &platform.Recipe{Machine: platform.RecipeMachine{Type: "ast2600-evb"},
 					Storage: []platform.RecipeStorage{{As: "flash", Index: indexed(0), Size: 32 << 10,
 						Pieces: []platform.RecipePiece{{}}}},

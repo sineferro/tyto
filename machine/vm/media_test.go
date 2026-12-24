@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/vm/efivars"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 // isoImage holds the signature of an ISO 9660 volume where it is read, and plainImage does not.
@@ -1060,7 +1060,7 @@ func TestMediaOrder(t *testing.T) {
 		if got := b.v.Unmet(); len(got) != 0 {
 			t.Errorf("Unmet = %q with the image in", got)
 		}
-		if order, next := b.order(), vmtest.Numbers(b.standing("BootNext")); len(order) == 0 || len(next) != 1 ||
+		if order, next := b.order(), qemutest.Numbers(b.standing("BootNext")); len(order) == 0 || len(next) != 1 ||
 			order[0] != next[0] {
 			t.Errorf("the order is %04x, want the CD's entry, %04x, first", order, next)
 		}

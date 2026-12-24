@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/platform"
 )
 

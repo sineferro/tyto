@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-package vmtest
+package qemutest
 
 import (
 	"errors"
@@ -55,7 +55,7 @@ func withLines(edit func(lines []string) []string) string {
 
 func committed(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", name))
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "machine", "vm", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}

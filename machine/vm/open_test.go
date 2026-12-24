@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 // tooHuge is more than a program's standard error may be kept of.
@@ -95,7 +95,7 @@ func TestOpen(t *testing.T) {
 		os.Rename(r.qemu, filepath.Join(bin, "fake"))
 		os.Rename(r.qemu+".json", filepath.Join(bin, "fake.json"))
 		r.qemu = filepath.Join(bin, "fake")
-		s := Settings{QEMU: r.qemu, NoSandbox: vmtest.NoSandbox}
+		s := Settings{QEMU: r.qemu, NoSandbox: qemutest.NoSandbox}
 		v, err := Open(s, r.config())
 		if err != nil {
 			t.Fatal(err)
@@ -206,7 +206,7 @@ func TestDirectory(t *testing.T) {
 		r := newRig(t)
 		v := r.open()
 		vars := filepath.Join(r.dir, varsFile)
-		if b, err := os.ReadFile(vars); err != nil || !bytes.Equal(b, vmtest.NVRAM()) {
+		if b, err := os.ReadFile(vars); err != nil || !bytes.Equal(b, qemutest.NVRAM()) {
 			t.Fatalf("%d bytes of variables, %v", len(b), err)
 		}
 		for path, want := range map[string]fs.FileMode{r.dir: 0o700, vars: 0o600} {
@@ -218,9 +218,9 @@ func TestDirectory(t *testing.T) {
 			t.Errorf("the directory holds %v", ents)
 		}
 		v.Close()
-		changed := vmtest.NVRAM(vmtest.Global("Lang", []byte("changed by a guest")))
+		changed := qemutest.NVRAM(qemutest.Global("Lang", []byte("changed by a guest")))
 		os.WriteFile(vars, changed, 0o600)
-		os.WriteFile(r.vars, vmtest.NVRAM(vmtest.Global("Lang", []byte("another template"))), 0o600)
+		os.WriteFile(r.vars, qemutest.NVRAM(qemutest.Global("Lang", []byte("another template"))), 0o600)
 		r.open()
 		if b, _ := os.ReadFile(vars); !bytes.Equal(b, changed) {
 			t.Error("the variables of a guest were replaced")

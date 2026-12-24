@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/stepclock"
 )
@@ -82,7 +82,7 @@ func (b *bench) restarted(c *emulated.Controller, n int) {
 // be called off the test's goroutine.
 func counted(t *testing.T, c *emulated.Controller, n int) {
 	t.Helper()
-	for deadline := time.Now().Add(vmtest.Failsafe); c.Restarts() != n; runtime.Gosched() {
+	for deadline := time.Now().Add(qemutest.Failsafe); c.Restarts() != n; runtime.Gosched() {
 		if time.Now().After(deadline) {
 			t.Errorf("restarts %d, want %d", c.Restarts(), n)
 			return
@@ -183,7 +183,7 @@ func TestInband(t *testing.T) {
 				}
 				return played(c, ctx, kcs, patience, rq)
 			}
-			conf := vmtest.Conf{Events: emulated.UnansweredEvent + "\n", RefusePin: "*", Refuse: "qom-set"}
+			conf := qemutest.Conf{Events: emulated.UnansweredEvent + "\n", RefusePin: "*", Refuse: "qom-set"}
 			if refused {
 				conf.Refuse = "trace-event-set-state"
 			}

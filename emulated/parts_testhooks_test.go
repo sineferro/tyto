@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/i2c"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -113,7 +113,7 @@ func TestParts(t *testing.T) {
 		cfg.TimeSet = func(at time.Time) { sets <- at }
 		c := r.openWith(cfg)
 		ln := r.listen(0)
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
 		f := r.start(c)
 		conn := accept(t, ln)
 		c.Reset()
@@ -146,7 +146,7 @@ func TestParts(t *testing.T) {
 		power.Set(i2c.PMBusState{Present: true, On: true, Value: [i2c.Readings]float64{i2c.VIN: 12},
 			Valid: [i2c.Readings]bool{i2c.VIN: true}})
 		ln, second := r.listen(0), r.listen(1)
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "system_reset"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
 		f := r.start(c)
 		conn, pconn := accept(t, ln), accept(t, second)
 		c.Reset()

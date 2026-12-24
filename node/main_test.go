@@ -6,10 +6,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 func TestMain(m *testing.M) {
-	vmtest.Main()
+	qemutest.Main()
 	os.Exit(m.Run())
 }

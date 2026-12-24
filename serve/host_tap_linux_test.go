@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 func TestHostTap(t *testing.T) {
@@ -27,7 +27,7 @@ func TestHostTap(t *testing.T) {
 		}
 	})
 	t.Run("more than one node on a tap whose name has no number is refused at the start", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		file := vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+
 			"\nnetwork: {tap: tytotap0}\n")
@@ -37,7 +37,7 @@ func TestHostTap(t *testing.T) {
 		}
 	})
 	t.Run("T-HOST-056", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		gone(t, p)
 		file := vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+
 			"\nnetwork: {tap: tytoabsent%n}\n")

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/fetch"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/qmp"
 )
 
 // MaxMedia is the most images a VM holds at once, each in a USB device of its own at a port of the controller that has the

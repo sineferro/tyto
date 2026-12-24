@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/machine/vm/qmp"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 // maxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.

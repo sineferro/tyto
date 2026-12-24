@@ -26,7 +26,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -42,9 +42,9 @@ const (
 
 // hmcRig is the relay machine with its relayed controller named hmc, emulated by the fake program, and where bmc is true
 // the BMC emulated too, with a link to it. The changes of more are made to the machine after those.
-func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *vmtest.Program) {
+func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *qemutest.Program) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -64,7 +64,7 @@ func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *vmtest.Progr
 }
 
 // hmcUp serves the node of cfg and gives the processes it runs, by the controller whose directory each was started in.
-func hmcUp(t *testing.T, cfg rig, p *vmtest.Program, count int) (*emuNode, map[string]*vmtest.Proc) {
+func hmcUp(t *testing.T, cfg rig, p *qemutest.Program, count int) (*emuNode, map[string]*qemutest.Proc) {
 	t.Helper()
 	clk := emutest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
@@ -98,9 +98,9 @@ func hmcUp(t *testing.T, cfg rig, p *vmtest.Program, count int) (*emuNode, map[s
 	return e, processes(t, e, count)
 }
 
-func processes(t *testing.T, e *emuNode, count int) map[string]*vmtest.Proc {
+func processes(t *testing.T, e *emuNode, count int) map[string]*qemutest.Proc {
 	t.Helper()
-	out := map[string]*vmtest.Proc{}
+	out := map[string]*qemutest.Proc{}
 	for range count {
 		f := e.run(t)
 		out[filepath.Base(f.Dir)] = f
@@ -370,7 +370,7 @@ func TestEmulatedHMCActs(t *testing.T) {
 }
 
 func TestEmulatedHMCLink(t *testing.T) {
-	linked := func(t *testing.T, p *vmtest.Program) (net.Conn, *bufio.Reader) {
+	linked := func(t *testing.T, p *qemutest.Program) (net.Conn, *bufio.Reader) {
 		t.Helper()
 		c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))
 		testkit.Must(t, err)

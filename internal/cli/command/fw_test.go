@@ -17,7 +17,7 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/probe"
 	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 // fwRun runs tyto with args and gives its exit and both streams.
@@ -203,7 +203,7 @@ func TestProbeCommand(t *testing.T) {
 					}
 					select {
 					case <-ctx.Done():
-					case <-time.After(vmtest.Failsafe):
+					case <-time.After(qemutest.Failsafe):
 						t.Errorf("%v did not stop the run", sig)
 					}
 					return &probe.Report{Reached: answered, Interrupted: ctx.Err() != nil}, nil

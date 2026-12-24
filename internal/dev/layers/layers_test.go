@@ -288,7 +288,7 @@ var layers = []string{"machine", "machine/null", "machine/machinetest", "machine
 	"controller", "controller/controllertest", "controller/pins", "controller/capability", "view/https", "view/ipmi", "operator",
 	"node", "platform", "platform/answerer", "platform/profile", "platform/registry", "clock", "serve",
 	"compare", "node/nodetest", "roost", "scenario", "admission", "testing/build", "testing/machines",
-	"internal/jsonwalk", "ingest/recorded", "ingest/replica", "machine/vm", "machine/vm/qmp",
+	"internal/jsonwalk", "ingest/recorded", "ingest/replica", "machine/vm", "internal/qemu/qmp",
 	"machine/vm/efivars"}
 
 // hostName names the rule a file breaks by holding the name of the program that runs a host, in any case, or "" when it

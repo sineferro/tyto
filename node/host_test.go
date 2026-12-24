@@ -9,23 +9,23 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // runnable is the levels machine's settings, its host run by the fake program.
-func runnable(t *testing.T) (rig, *vmtest.Program) {
+func runnable(t *testing.T) (rig, *qemutest.Program) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	cfg := levelsRig(t)
-	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: vmtest.NoSandbox},
+	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: qemutest.NoSandbox},
 		Directory: filepath.Join(p.Root, "vms")}
 	return cfg, p
 }
 
 // hostServed is a node that serves, its host's process running: the process, and what ends the node.
-func hostServed(t *testing.T, cfg rig, p *vmtest.Program) (n *Node, host *vmtest.Proc, serve context.CancelFunc,
+func hostServed(t *testing.T, cfg rig, p *qemutest.Program) (n *Node, host *qemutest.Proc, serve context.CancelFunc,
 	done chan error) {
 	t.Helper()
 	n, err := cfg.New(t, clock.NewDriven(epoch))

@@ -14,7 +14,7 @@ import (
 
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/gdbport"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -71,7 +71,7 @@ func newDated(t *testing.T, rec *platform.Recipe, change ...func(*Config)) *date
 }
 
 // ready starts the controller with its port listening, and has the service answer, so that no poll is armed after it.
-func (d *dated) ready() *vmtest.Proc {
+func (d *dated) ready() *qemutest.Proc {
 	d.t.Helper()
 	d.port = emutest.NewPort(d.t, filepath.Join(d.dir, "gdb.sock"))
 	f := d.start(d.c)
@@ -109,7 +109,7 @@ func (d *dated) idle() {
 }
 
 // poll has the registers hold what read says of the time of the next periodic read, and runs the clock to it.
-func (d *dated) poll(f *vmtest.Proc, read func(now time.Time) string) {
+func (d *dated) poll(f *qemutest.Proc, read func(now time.Time) string) {
 	d.t.Helper()
 	f.Sync()
 	f.Monitor(read(d.due))
@@ -118,7 +118,7 @@ func (d *dated) poll(f *vmtest.Proc, read func(now time.Time) string) {
 }
 
 // confirm has the registers hold what read says of the time of the second read, and runs the clock to it.
-func (d *dated) confirm(f *vmtest.Proc, armed int, read func(now time.Time) string) {
+func (d *dated) confirm(f *qemutest.Proc, armed int, read func(now time.Time) string) {
 	d.t.Helper()
 	d.clk.AwaitArms(d.t, dateConfirm, armed)
 	f.Sync()

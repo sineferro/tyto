@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 // said is what a guest's console has written, and what a test has read of it.
@@ -98,7 +98,7 @@ func TestReplayNMI(t *testing.T) {
 	if f.Mismatch() != "" {
 		t.Errorf("the VM sent what was not recorded: %s", f.Mismatch())
 	}
-	got, err := vmtest.ReadRecording(strings.NewReader(out.String()))
+	got, err := qemutest.ReadRecording(strings.NewReader(out.String()))
 	if err != nil {
 		t.Fatalf("what the tap wrote: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestTapHeadComesFirst(t *testing.T) {
 		t.Fatalf("the tap wrote %q before its head", out.String())
 	}
 	(&tapped{t: tap}).head([]byte(`{"version":{"qemu":{"major":11,"minor":1,"micro":3}}}`))
-	got, err := vmtest.ReadRecording(strings.NewReader(out.String()))
+	got, err := qemutest.ReadRecording(strings.NewReader(out.String()))
 	if err != nil || got.QEMU != "11.1.3" || got.Guest != "made up" || len(got.Steps) != 1 || got.Steps[0].Console != "early" {
 		t.Errorf("the tap wrote %q: %+v, %v", out.String(), got, err)
 	}

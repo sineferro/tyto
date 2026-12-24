@@ -24,14 +24,14 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
 var epoch = time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 
 const (
-	failsafe = vmtest.Failsafe
+	failsafe = qemutest.Failsafe
 	kib      = 1 << 10
 	macText  = "02:00:00:aa:bb:cc"
 )
@@ -103,7 +103,7 @@ type told struct {
 // the console's text as the controller took it.
 type rig struct {
 	t     *testing.T
-	prog  *vmtest.Program
+	prog  *qemutest.Program
 	clk   *emutest.Spy
 	svc   *service
 	dir   string
@@ -122,7 +122,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	r := &rig{t: t, prog: p, clk: emutest.NewSpy(epoch), svc: newService(t), dir: filepath.Join(p.Root, "bmc"),
 		words: make(chan told, 64), sig: make(chan struct{})}
 	r.image = filepath.Join(t.TempDir(), "image")
@@ -229,7 +229,7 @@ func (r *rig) openWith(cfg Config) *Controller {
 }
 
 // start starts the controller and returns the process it ran, once that has been given the order to run.
-func (r *rig) start(c *Controller) *vmtest.Proc {
+func (r *rig) start(c *Controller) *qemutest.Proc {
 	r.t.Helper()
 	c.Start()
 	f := r.prog.Next()
@@ -240,7 +240,7 @@ func (r *rig) start(c *Controller) *vmtest.Proc {
 
 // running is start, returned once the run has armed its poll, which it does once the monitor has answered its order to run:
 // an advance of the clock before then could time the answer out and end the run.
-func (r *rig) running(c *Controller) *vmtest.Proc {
+func (r *rig) running(c *Controller) *qemutest.Proc {
 	r.t.Helper()
 	f := r.start(c)
 	r.clk.AwaitArms(r.t, pollEvery, 1)

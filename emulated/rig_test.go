@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 var macOne = [6]byte{2, 0, 0, 0xaa, 0xbb, 0xcc}
@@ -18,7 +18,7 @@ var macOne = [6]byte{2, 0, 0, 0xaa, 0xbb, 0xcc}
 var children = map[string]func(){}
 
 func TestMain(m *testing.M) {
-	vmtest.Main()
+	qemutest.Main()
 	if run, ok := children[filepath.Base(os.Args[0])]; ok {
 		run()
 		return

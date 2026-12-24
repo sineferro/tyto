@@ -13,7 +13,7 @@ import (
 
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/endpoint"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/platform"
@@ -25,9 +25,9 @@ import (
 // An image that waits for its controller's reset becomes active as an emulated controller is reset, by the operator or by its
 // own firmware, as it does with a simulated one. One the part is still applying goes on: the part has its own power.
 func TestEmulatedResetRealises(t *testing.T) {
-	flashed := func(t *testing.T, rule string) (*emuNode, *vmtest.Proc, devicePart) {
+	flashed := func(t *testing.T, rule string) (*emuNode, *qemutest.Proc, devicePart) {
 		t.Helper()
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
 		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 		sum := sha256.Sum256(emutest.Image())
@@ -43,15 +43,15 @@ func TestEmulatedResetRealises(t *testing.T) {
 		}
 		return e, f, d
 	}
-	for name, reset := range map[string]func(*testing.T, *emuNode, *vmtest.Proc){
-		"the operator's reset": func(t *testing.T, e *emuNode, _ *vmtest.Proc) {
+	for name, reset := range map[string]func(*testing.T, *emuNode, *qemutest.Proc){
+		"the operator's reset": func(t *testing.T, e *emuNode, _ *qemutest.Proc) {
 			testkit.Must(t, e.n.call("bmc", operator.CallReset))
 		},
-		"the operator's reset to factory": func(t *testing.T, e *emuNode, _ *vmtest.Proc) {
+		"the operator's reset to factory": func(t *testing.T, e *emuNode, _ *qemutest.Proc) {
 			testkit.Must(t, e.n.call("bmc", operator.CallFactoryDefault))
 			e.run(t)
 		},
-		"the firmware's own reset": func(t *testing.T, _ *emuNode, f *vmtest.Proc) {
+		"the firmware's own reset": func(t *testing.T, _ *emuNode, f *qemutest.Proc) {
 			taken := make(chan struct{}, 1)
 			onRestartTaken(func() { taken <- struct{}{} })
 			defer onRestartTaken(nil)

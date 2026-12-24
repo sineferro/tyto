@@ -28,6 +28,10 @@ const MaxStderr = 8 << 10
 // that left the program's group, which nothing of ours ends.
 const stragglers = time.Second
 
+// Sandbox is what the program's -sandbox option is given to run it under seccomp, which only Linux's program has: no
+// obsolete system call, no new privilege, no child and no change of its own scheduling.
+const Sandbox = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
+
 // reaperWait bounds, on the wall clock, the wait of a kill for a reaper to end its program and itself, and then for a program
 // whose reaper did not to be taken by whoever adopted it. The reaper's own work is a kill and a wait, so the bound is what
 // the kernel may take to tear down a large guest on a loaded machine, with room to spare; past it the reaper is taken for

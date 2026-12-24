@@ -17,8 +17,8 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -31,7 +31,7 @@ const countedEmulation = "platforms/counted/emulation/bmc.yaml"
 // changes made, where any are given.
 func partsRig(t *testing.T, size string, changes ...machines.Change) (*emuNode, *emulated.Controller) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -272,7 +272,7 @@ func TestRegisterOf(t *testing.T) {
 
 func TestEmulatedClockChip(t *testing.T) {
 	t.Run("a node's clock chip", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
 		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 		sum := sha256.Sum256(emutest.Image())
@@ -329,7 +329,7 @@ func pmbusRig(t *testing.T) (*emuNode, i2c.Device) {
 	for _, r := range []string{"vin", "vout", "iout", "pin", "temp"} {
 		signals += "  card1." + r + "0: {from: \"noise(12.0, 0.0)\"}\n"
 	}
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())

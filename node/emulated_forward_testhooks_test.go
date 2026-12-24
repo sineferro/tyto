@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -72,7 +72,7 @@ func forwarding(t *testing.T) (*emuNode, *firmware) {
 
 // socketed serves a node that emulates its BMC and takes the process it runs, once Serve has made the node's sockets and had
 // them suit what the firmware does now.
-func socketed(t *testing.T) (*emuNode, *vmtest.Proc) {
+func socketed(t *testing.T) (*emuNode, *qemutest.Proc) {
 	t.Helper()
 	cfg, p := emuRig(t, true)
 	at := unitsAt(t, "sockets-made")
@@ -253,7 +253,7 @@ func TestEmulatedForward(t *testing.T) {
 			e, _ := socketed(t)
 			c := e.n.bmc.(*emulatedBMC).c
 			old := c.PacketAddr().String()
-			e.p.Configure(e.p.Path, vmtest.Conf{Dies: 1,
+			e.p.Configure(e.p.Path, qemutest.Conf{Dies: 1,
 				Die: "qemu-system-arm: -netdev user,id=n0: Could not set up host forwarding rule 'udp:" + old + "-:623'\n"})
 			operated(t, e.n, "ac-cycle", hostBody)
 			e.run(t)

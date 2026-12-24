@@ -20,8 +20,8 @@ import (
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -74,21 +74,21 @@ func TestEmulatedDevicePart(t *testing.T) {
 		})
 		for _, row := range []struct {
 			name string
-			act  func(t *testing.T, e *emuNode, f *vmtest.Proc)
+			act  func(t *testing.T, e *emuNode, f *qemutest.Proc)
 			eid  byte
 		}{
-			{"an AC loss takes the device's endpoint ID", func(t *testing.T, e *emuNode, f *vmtest.Proc) {
+			{"an AC loss takes the device's endpoint ID", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				operated(t, e.n, "ac-loss", feedA)
 				gone(t, f)
 				operated(t, e.n, "ac-restore", feedA)
 				e.run(t)
 			}, 0},
-			{"an AC cycle takes it", func(t *testing.T, e *emuNode, f *vmtest.Proc) {
+			{"an AC cycle takes it", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				operated(t, e.n, "ac-cycle", hostBody)
 				gone(t, f)
 				e.run(t)
 			}, 0},
-			{"a reset of the BMC leaves it", func(t *testing.T, e *emuNode, f *vmtest.Proc) {
+			{"a reset of the BMC leaves it", func(t *testing.T, e *emuNode, f *qemutest.Proc) {
 				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
 				f.Await("system_reset")
 			}, 9},
@@ -108,9 +108,9 @@ func TestEmulatedDevicePart(t *testing.T) {
 }
 
 // deviceNode is the counted machine with a firmware device of card1 on a bus of its BMC, and what the device writes.
-func deviceNode(t *testing.T) (*emuNode, *vmtest.Proc, i2c.Device, <-chan []byte) {
+func deviceNode(t *testing.T) (*emuNode, *qemutest.Proc, i2c.Device, <-chan []byte) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())

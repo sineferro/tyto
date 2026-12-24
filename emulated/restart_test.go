@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -186,7 +186,7 @@ func TestRestartOnAWipedEnvironment(t *testing.T) {
 	t.Run("an AC loss while the start over stops the process starts nothing", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(recipe(time.Minute))
-		r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "stop"})
+		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "stop"})
 		f := r.start(c)
 		r.overwrite(16*kib, erased)
 		f.FirmwareReset()
@@ -315,7 +315,7 @@ func TestFactory(t *testing.T) {
 		}
 		t.Run("a reset to factory while a start over stops the process is carried out", func(t *testing.T) {
 			r, c, rebuilt := opened(t, time.Minute)
-			r.prog.Configure(r.prog.Path, vmtest.Conf{Hang: "stop"})
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "stop"})
 			f := r.start(c)
 			r.overwrite(24*kib, []byte("the firmware's own"))
 			r.overwrite(16*kib, erased)

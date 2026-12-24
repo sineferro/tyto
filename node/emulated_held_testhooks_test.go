@@ -19,8 +19,8 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/ffs"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 )
@@ -34,9 +34,9 @@ func levelled(file string) string {
 
 // heldRig is linesRig on the machine whose BMC flashes a BIOS of a stated version, with a flash of the host's in its
 // emulation file, which edit may change, and the place of that flash.
-func heldRig(t *testing.T, edit func(string) string, changes ...machines.Change) (*emuNode, *vmtest.Proc, string) {
+func heldRig(t *testing.T, edit func(string) string, changes ...machines.Change) (*emuNode, *qemutest.Proc, string) {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
 	sum := sha256.Sum256(emutest.Image())
@@ -90,7 +90,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		}
 	}
 	// set sets the firmware's power line, and returns once it has been read: the first poll may end one begun before.
-	set := func(t *testing.T, e *emuNode, f *vmtest.Proc, level bool) {
+	set := func(t *testing.T, e *emuNode, f *qemutest.Proc, level bool) {
 		t.Helper()
 		f.SetPin(pinPowerOut, level)
 		for range 2 {
@@ -115,7 +115,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		until(t, e, "the host off", powerIs(machine.PowerOff))
 	}
 	// pressed has the firmware assert its power line and release it, and returns once the node has taken the press.
-	pressed := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+	pressed := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 		t.Helper()
 		before := words.count(emulated.PowerOut)
 		set(t, e, f, false)
@@ -308,7 +308,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 			e.n.modelNow().m.Takes(machine.Command{From: byOperator(), Act: press})
 		}
 		// raised has the level line raised and the computer on its way on.
-		raised := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+		raised := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 			t.Helper()
 			started(t, e, words)
 			set(t, e, f, false)
@@ -451,7 +451,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 		}
 		// unordered has the lines of f read and requires that the released power line told and ordered nothing more. The NMI
 		// line is read after the power line, so its word is taken after any that the power line told.
-		unordered := func(t *testing.T, e *emuNode, f *vmtest.Proc, words *lineLog) {
+		unordered := func(t *testing.T, e *emuNode, f *qemutest.Proc, words *lineLog) {
 			t.Helper()
 			f.SetPin(pinNMIOut, true)
 			for range 2 {

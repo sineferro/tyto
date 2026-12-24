@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 // cardMAC is the address of the card numbered n, the first being netMAC.
@@ -261,10 +261,10 @@ func TestCardBoot(t *testing.T) {
 			function byte
 			path     func(byte, [6]byte) []byte
 		}{
-			{netOption, 0, func(f byte, m [6]byte) []byte { return vmtest.PXEPathAt(0x10, f, m) }},
-			{netB, 1, func(f byte, m [6]byte) []byte { return vmtest.PXEPathAt(0x10, f, m) }},
-			{httpA, 0, func(f byte, m [6]byte) []byte { return vmtest.HTTPPathTo(0x10, f, m, "") }},
-			{httpB, 1, func(f byte, m [6]byte) []byte { return vmtest.HTTPPathTo(0x10, f, m, "") }},
+			{netOption, 0, func(f byte, m [6]byte) []byte { return qemutest.PXEPathAt(0x10, f, m) }},
+			{netB, 1, func(f byte, m [6]byte) []byte { return qemutest.PXEPathAt(0x10, f, m) }},
+			{httpA, 0, func(f byte, m [6]byte) []byte { return qemutest.HTTPPathTo(0x10, f, m, "") }},
+			{httpB, 1, func(f byte, m [6]byte) []byte { return qemutest.HTTPPathTo(0x10, f, m, "") }},
 		} {
 			r := rigOf(t, nil, nil)
 			r.begin(1, backend.Boot{Target: "UefiBootNext", Next: c.next})
@@ -282,8 +282,8 @@ func TestCardBoot(t *testing.T) {
 		}
 	})
 	t.Run("a request for the network or an HTTP boot is of the first card", func(t *testing.T) {
-		for target, path := range map[string][]byte{"Pxe": vmtest.PXEPathAt(0x10, 0, cardMAC(0)),
-			"UefiHttp": vmtest.HTTPPathTo(0x10, 0, cardMAC(0), "")} {
+		for target, path := range map[string][]byte{"Pxe": qemutest.PXEPathAt(0x10, 0, cardMAC(0)),
+			"UefiHttp": qemutest.HTTPPathTo(0x10, 0, cardMAC(0), "")} {
 			r := rigOf(t, nil, nil)
 			r.begin(1, backend.Boot{Target: target})
 			r.wantMade(target, 0, path)
@@ -302,13 +302,13 @@ func TestCardBoot(t *testing.T) {
 		}
 	})
 	t.Run("every card's entries are recognised, not those of another address or of a function none has", func(t *testing.T) {
-		img := vmtest.NVRAM(
-			vmtest.Global("Boot0001", vmtest.LoadOption("first", vmtest.PXEPathAt(0x10, 0, cardMAC(0)), 'a')),
-			vmtest.Global("Boot0002", vmtest.LoadOption("second", vmtest.PXEPathAt(0x10, 1, cardMAC(1)), 'a')),
-			vmtest.Global("Boot0003", vmtest.LoadOption("crossed", vmtest.PXEPathAt(0x10, 1, cardMAC(0)), 'a')),
-			vmtest.Global("Boot0004", vmtest.LoadOption("past", vmtest.PXEPathAt(0x10, 2, cardMAC(2)), 'a')),
-			vmtest.Global("Boot0005", vmtest.LoadOption("second's HTTP", vmtest.HTTPPathTo(0x10, 1, cardMAC(1), ""), 'a')),
-			vmtest.Global("BootOrder", vmtest.NVOrder(4, 3, 2, 1, 5)))
+		img := qemutest.NVRAM(
+			qemutest.Global("Boot0001", qemutest.LoadOption("first", qemutest.PXEPathAt(0x10, 0, cardMAC(0)), 'a')),
+			qemutest.Global("Boot0002", qemutest.LoadOption("second", qemutest.PXEPathAt(0x10, 1, cardMAC(1)), 'a')),
+			qemutest.Global("Boot0003", qemutest.LoadOption("crossed", qemutest.PXEPathAt(0x10, 1, cardMAC(0)), 'a')),
+			qemutest.Global("Boot0004", qemutest.LoadOption("past", qemutest.PXEPathAt(0x10, 2, cardMAC(2)), 'a')),
+			qemutest.Global("Boot0005", qemutest.LoadOption("second's HTTP", qemutest.HTTPPathTo(0x10, 1, cardMAC(1), ""), 'a')),
+			qemutest.Global("BootOrder", qemutest.NVOrder(4, 3, 2, 1, 5)))
 		for _, c := range []struct {
 			boot backend.Boot
 			want uint16
@@ -318,7 +318,7 @@ func TestCardBoot(t *testing.T) {
 		} {
 			r := rigOf(t, img, nil)
 			r.begin(1, c.boot)
-			if got := vmtest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{c.want}) {
+			if got := qemutest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{c.want}) {
 				t.Errorf("%+v: BootNext is %04x, want %04x", c.boot, got, c.want)
 			}
 		}
@@ -331,9 +331,9 @@ func TestCardBoot(t *testing.T) {
 		}{{netOption, 0}, {httpA, 0}, {httpB, 1}} {
 			r := rigOf(t, nil, &Network{HTTP: uri})
 			r.begin(1, backend.Boot{Target: "UefiBootNext", Next: c.next})
-			want := vmtest.PXEPathAt(0x10, c.function, cardMAC(c.function))
+			want := qemutest.PXEPathAt(0x10, c.function, cardMAC(c.function))
 			if c.next != netOption {
-				want = vmtest.HTTPPathTo(0x10, c.function, cardMAC(c.function), uri)
+				want = qemutest.HTTPPathTo(0x10, c.function, cardMAC(c.function), uri)
 			}
 			r.wantMade(c.next, 0, want)
 		}
@@ -341,20 +341,20 @@ func TestCardBoot(t *testing.T) {
 	t.Run("an HTTP boot takes only an entry with the address the network gives, or with none where it gives none",
 		func(t *testing.T) {
 			const uri = "http://192.0.2.1/boot.efi"
-			img := vmtest.NVRAM(
-				vmtest.Global("Boot0001", vmtest.LoadOption("bare", vmtest.HTTPPathTo(0x10, 0, cardMAC(0), ""), 'a')),
-				vmtest.Global("Boot0002", vmtest.LoadOption("other",
-					vmtest.HTTPPathTo(0x10, 0, cardMAC(0), "http://198.51.100.1"), 'a')),
-				vmtest.Global("Boot0003", vmtest.LoadOption("ours", vmtest.HTTPPathTo(0x10, 0, cardMAC(0), uri), 'a')),
-				vmtest.Global("BootOrder", vmtest.NVOrder(2, 1, 3)))
+			img := qemutest.NVRAM(
+				qemutest.Global("Boot0001", qemutest.LoadOption("bare", qemutest.HTTPPathTo(0x10, 0, cardMAC(0), ""), 'a')),
+				qemutest.Global("Boot0002", qemutest.LoadOption("other",
+					qemutest.HTTPPathTo(0x10, 0, cardMAC(0), "http://198.51.100.1"), 'a')),
+				qemutest.Global("Boot0003", qemutest.LoadOption("ours", qemutest.HTTPPathTo(0x10, 0, cardMAC(0), uri), 'a')),
+				qemutest.Global("BootOrder", qemutest.NVOrder(2, 1, 3)))
 			r := rigOf(t, img, &Network{HTTP: uri})
 			r.begin(1, backend.Boot{Target: "UefiHttp"})
-			if got := vmtest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{3}) {
+			if got := qemutest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{3}) {
 				t.Errorf("BootNext is %04x, want the entry that has the address", got)
 			}
 			r = rigOf(t, img, nil)
 			r.begin(1, backend.Boot{Target: "UefiHttp"})
-			if got := vmtest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{1}) {
+			if got := qemutest.Numbers(r.standing("BootNext")); !slices.Equal(got, []uint16{1}) {
 				t.Errorf("without an address BootNext is %04x, want the entry that has none", got)
 			}
 		})

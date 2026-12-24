@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm/efivars"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 func known(err error) bool {
@@ -20,31 +20,32 @@ func known(err error) bool {
 // laid is an image whose variables' area begins with b and whose queue of the firmware's writes begins with queue, which
 // spares the fuzzer the half megabyte of it that says nothing.
 func laid(b, queue []byte) []byte {
-	img := vmtest.NVRAM()
-	copy(img[vmtest.NVFirst:vmtest.NVEnd], b)
-	copy(img[vmtest.NVWork:], queue)
+	img := qemutest.NVRAM()
+	copy(img[qemutest.NVFirst:qemutest.NVEnd], b)
+	copy(img[qemutest.NVWork:], queue)
 	return img
 }
 
 // used is what of img the two arguments of laid hold.
 func used(img []byte) (vars, queue []byte) {
-	end := vmtest.NVEnd
-	for end > vmtest.NVFirst && img[end-1] == 0xff {
+	end := qemutest.NVEnd
+	for end > qemutest.NVFirst && img[end-1] == 0xff {
 		end--
 	}
-	return img[vmtest.NVFirst:end], img[vmtest.NVWork : vmtest.NVWork+0x80]
+	return img[qemutest.NVFirst:end], img[qemutest.NVWork : qemutest.NVWork+0x80]
 }
 
 // seeds are stores of the table's cases and the recorded ones.
 func seeds(f *testing.F) [][]byte {
-	dead := vmtest.Global("Key0000", []byte{1})
-	dead.State = vmtest.NVDeleted
-	twin := vmtest.Global("Timeout", []byte{1})
-	twin.State = vmtest.NVReplaced
-	small := vmtest.NVRAM(dead, twin, vmtest.Global("Timeout", []byte{2}), vmtest.Global("BootOrder", vmtest.NVOrder(1, 2)),
-		vmtest.Global("Boot0001", vmtest.LoadOption("a disk", vmtest.DiskPath(0x11, 0, 0))),
-		vmtest.Global("Boot0002", vmtest.LoadOption("an OS", vmtest.OSPath(), 1, 2)))
-	out := [][]byte{small, vmtest.NVPending(small, false), vmtest.NVPending(small, true), vmtest.NVRAM()}
+	dead := qemutest.Global("Key0000", []byte{1})
+	dead.State = qemutest.NVDeleted
+	twin := qemutest.Global("Timeout", []byte{1})
+	twin.State = qemutest.NVReplaced
+	small := qemutest.NVRAM(dead, twin, qemutest.Global("Timeout", []byte{2}), qemutest.Global("BootOrder",
+		qemutest.NVOrder(1, 2)),
+		qemutest.Global("Boot0001", qemutest.LoadOption("a disk", qemutest.DiskPath(0x11, 0, 0))),
+		qemutest.Global("Boot0002", qemutest.LoadOption("an OS", qemutest.OSPath(), 1, 2)))
+	out := [][]byte{small, qemutest.NVPending(small, false), qemutest.NVPending(small, true), qemutest.NVRAM()}
 	for _, img := range recorded(f) {
 		out = append(out, img)
 	}
@@ -55,16 +56,16 @@ func seeds(f *testing.F) [][]byte {
 // that reads the same and is written the same.
 func FuzzOpen(f *testing.F) {
 	for _, img := range seeds(f) {
-		head := slices.Clone(img[:vmtest.NVFirst])
+		head := slices.Clone(img[:qemutest.NVFirst])
 		vars, queue := used(img)
 		f.Add(head, vars, queue, 0)
 	}
 	f.Add([]byte{}, []byte{}, []byte{}, 1000)
 	f.Fuzz(func(t *testing.T, head, vars, queue []byte, cut int) {
 		img := laid(vars, queue)
-		copy(img[:vmtest.NVFirst], head)
+		copy(img[:qemutest.NVFirst], head)
 		if len(head) >= 0x48 {
-			vmtest.NVSum(img)
+			qemutest.NVSum(img)
 		}
 		if cut > 0 {
 			img = img[:len(img)-min(cut, len(img))]
@@ -92,9 +93,9 @@ func FuzzOpen(f *testing.F) {
 }
 
 func FuzzOption(f *testing.F) {
-	f.Add(vmtest.LoadOption("a disk", vmtest.DiskPath(0x11, 0, 0), 1))
-	f.Add(vmtest.LoadOption("", vmtest.OSPath()))
-	f.Add(vmtest.LoadOption("cut", vmtest.FilePath(true))[:20])
+	f.Add(qemutest.LoadOption("a disk", qemutest.DiskPath(0x11, 0, 0), 1))
+	f.Add(qemutest.LoadOption("", qemutest.OSPath()))
+	f.Add(qemutest.LoadOption("cut", qemutest.FilePath(true))[:20])
 	f.Add([]byte{1, 0, 0, 0, 0xff, 0xff, 0, 0xd8, 0, 0})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		o, err := efivars.ParseOption(b)
@@ -114,8 +115,9 @@ func FuzzOption(f *testing.F) {
 
 func FuzzPath(f *testing.F) {
 	mac := [6]byte{2, 0, 0, 0, 0, 1}
-	for _, p := range [][]byte{vmtest.DiskPath(0x11, 7, 1), vmtest.PXEPath(0x10, mac), vmtest.PXE6Path(0x10, mac),
-		vmtest.HTTPPath(0x10, mac), vmtest.USBPath(0x1d), vmtest.FilePath(true), vmtest.OSPath(), {1, 1, 0, 0}, {0x7f, 1, 4, 0}} {
+	for _, p := range [][]byte{qemutest.DiskPath(0x11, 7, 1), qemutest.PXEPath(0x10, mac), qemutest.PXE6Path(0x10, mac),
+		qemutest.HTTPPath(0x10, mac), qemutest.USBPath(0x1d), qemutest.FilePath(true), qemutest.OSPath(),
+		{1, 1, 0, 0}, {0x7f, 1, 4, 0}} {
 		f.Add(p)
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -139,10 +141,10 @@ func FuzzWriteThenRead(f *testing.F) {
 		f.Add(vars, uint16(0x1000), uint16(3), []byte{1, 0, 2, 0}, "Boot0001")
 		f.Add(vars, uint16(0), uint16(3), []byte{1, 0, 2, 0}, "none")
 	}
-	whole := vmtest.NVRAM()
+	whole := qemutest.NVRAM()
 	f.Fuzz(func(t *testing.T, vars []byte, room, next uint16, order []byte, gone string) {
-		img := vmtest.NVWithin(whole, len(vars)+int(room))
-		copy(img[vmtest.NVFirst:vmtest.NVAreaEnd(img)], vars)
+		img := qemutest.NVWithin(whole, len(vars)+int(room))
+		copy(img[qemutest.NVFirst:qemutest.NVAreaEnd(img)], vars)
 		s, err := efivars.Open(img)
 		if err != nil {
 			return
@@ -151,8 +153,8 @@ func FuzzWriteThenRead(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.Set(efivars.Global, "BootNext", 7, vmtest.NVOrder(next))
-		s.SetOrder(vmtest.Numbers(order))
+		s.Set(efivars.Global, "BootNext", 7, qemutest.NVOrder(next))
+		s.SetOrder(qemutest.Numbers(order))
 		s.Delete(efivars.Global, gone)
 		out, err := s.Bytes()
 		if err != nil {
@@ -163,8 +165,8 @@ func FuzzWriteThenRead(f *testing.F) {
 		}
 		rest := func(img []byte) []string {
 			var all []string
-			for _, v := range vmtest.ReadNVRAM(img) {
-				if v.GUID != vmtest.GlobalGUID || v.Name != "BootNext" && v.Name != "BootOrder" && v.Name != gone {
+			for _, v := range qemutest.ReadNVRAM(img) {
+				if v.GUID != qemutest.GlobalGUID || v.Name != "BootNext" && v.Name != "BootOrder" && v.Name != gone {
 					all = append(all, string(v.Raw))
 				}
 			}
@@ -176,14 +178,14 @@ func FuzzWriteThenRead(f *testing.F) {
 		if around(out) != around(img) || !erased(out) {
 			t.Fatal("something that is no variable changed")
 		}
-		if got := vmtest.NVStanding(out, "BootNext"); gone != "BootNext" && !bytes.Equal(got, vmtest.NVOrder(next)) {
+		if got := qemutest.NVStanding(out, "BootNext"); gone != "BootNext" && !bytes.Equal(got, qemutest.NVOrder(next)) {
 			t.Fatalf("BootNext is % x", got)
 		}
 		again, err := efivars.Open(out)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if gone != "BootOrder" && !slices.Equal(again.Order(), vmtest.Numbers(order)) {
+		if gone != "BootOrder" && !slices.Equal(again.Order(), qemutest.Numbers(order)) {
 			t.Fatalf("the order is %v", again.Order())
 		}
 	})

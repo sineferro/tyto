@@ -25,9 +25,9 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/guest/agent"
@@ -434,17 +434,17 @@ func (r *recorder) matches(path string, live []byte) {
 		return
 	}
 	defer f.Close()
-	want, err := vmtest.ReadRecording(f)
+	want, err := qemutest.ReadRecording(f)
 	if err != nil {
 		t.Errorf("the recording is unreadable: %v", err)
 		return
 	}
-	got, err := vmtest.ReadRecording(bytes.NewReader(live))
+	got, err := qemutest.ReadRecording(bytes.NewReader(live))
 	if err != nil {
 		t.Errorf("the run's recording is unreadable: %v", err)
 		return
 	}
-	if err := vmtest.Differ(want, got); err != nil {
+	if err := qemutest.Differ(want, got); err != nil {
 		t.Errorf("the run is not the recording %s: %v; make it again with TYTO_TEST_RECORD", filepath.Base(path), err)
 	}
 }

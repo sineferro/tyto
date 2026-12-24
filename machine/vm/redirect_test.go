@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/vm/efivars"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 )
 
 // redirected are the arguments of a process that joins exported USB ports, and the ones that are no part of them.
@@ -81,8 +81,9 @@ func TestRedirects(t *testing.T) {
 	})
 	t.Run("a drive at a redirected port is a boot target by its port", func(t *testing.T) {
 		const redirNo = 0x0a
-		img := edited(firmwareStore(), func(vars []vmtest.NVVar) []vmtest.NVVar {
-			return append(vars, vmtest.Global("Boot000A", vmtest.LoadOption("USB CDROM", vmtest.USBPath(redirectSlot), 'a')))
+		img := edited(firmwareStore(), func(vars []qemutest.NVVar) []qemutest.NVVar {
+			return append(vars, qemutest.Global("Boot000A",
+				qemutest.LoadOption("USB CDROM", qemutest.USBPath(redirectSlot), 'a')))
 		})
 		for _, target := range []string{"Cd", "UsbCd", "Usb"} {
 			t.Run(target, func(t *testing.T) {
@@ -93,7 +94,7 @@ func TestRedirects(t *testing.T) {
 				c.Redirects = []string{"/e/usb1.sock", "/e/usb2.sock"}
 				b := &bootRig{r, r.openWith(c)}
 				b.begin(1, backend.Boot{Target: target})
-				if got := vmtest.Numbers(b.standing("BootNext")); !slices.Equal(got, []uint16{redirNo}) {
+				if got := qemutest.Numbers(b.standing("BootNext")); !slices.Equal(got, []uint16{redirNo}) {
 					t.Errorf("BootNext is %04x, want %04x", got, redirNo)
 				}
 				if got := b.v.Unmet(); len(got) != 0 {

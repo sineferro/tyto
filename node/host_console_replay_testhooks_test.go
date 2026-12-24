@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -60,11 +60,11 @@ func (c *commandsGiven) reached(t *testing.T, name string, n int) {
 // own VM.
 func TestHostHangReplay(t *testing.T) {
 	t.Run("T-HOST-033", func(t *testing.T) {
-		p := vmtest.NewProgram(t)
+		p := qemutest.NewProgram(t)
 		cfg := levelRig(t, "counted", machines.Replace("machines/counted.yaml", `PowerState: "On"`, `PowerState: "Off"`))
-		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: vmtest.NoSandbox},
+		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: p.Path, Code: p.Code, Vars: p.Vars, NoSandbox: qemutest.NoSandbox},
 			Directory: filepath.Join(p.Root, "vms")}
-		p.Configure(p.Path, vmtest.Conf{Recording: untilNMI(t)})
+		p.Configure(p.Path, qemutest.Conf{Recording: untilNMI(t)})
 		var mu sync.Mutex
 		var said strings.Builder
 		more := make(chan struct{}, 1)

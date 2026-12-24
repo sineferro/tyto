@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package vmtest is the fake program that stands in for QEMU in tests of a VM: the test binary itself, linked under a
-// name and run again, which plays a monitor and a console from a script or a recording over the descriptors a VM
-// passes, and tells the test what it was asked. Processes are real, so that a start, a kill, a loss and a hang are too.
-// A test binary that uses it calls Main first in its TestMain.
-package vmtest
+// Package qemutest is the fake program that stands in for QEMU in tests of what runs it, a host's virtual machine or an
+// emulated controller: the test binary itself, linked under a name and run again, which plays a monitor and a console
+// from a script or a recording over the descriptors it is passed, and tells the test what it was asked. Processes are
+// real, so that a start, a kill, a loss and a hang are too. A test binary that uses it calls Main first in its TestMain.
+package qemutest
 
 import (
 	"bytes"

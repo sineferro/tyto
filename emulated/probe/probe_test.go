@@ -26,7 +26,7 @@ import (
 
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/machine/vm/vmtest"
+	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -35,7 +35,7 @@ var epoch = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 const within = 10 * time.Minute
 
 func TestMain(m *testing.M) {
-	vmtest.Main()
+	qemutest.Main()
 	os.Exit(m.Run())
 }
 
@@ -66,7 +66,7 @@ func (s *seenConsole) await(t *testing.T, text string) {
 		}
 		select {
 		case <-sig:
-		case <-time.After(vmtest.Failsafe):
+		case <-time.After(qemutest.Failsafe):
 			t.Fatalf("the console never held %q", text)
 		}
 	}
@@ -75,13 +75,13 @@ func (s *seenConsole) await(t *testing.T, text string) {
 // bench is a probe's surroundings, and the probe running on them.
 type bench struct {
 	t      *testing.T
-	prog   *vmtest.Program
+	prog   *qemutest.Program
 	clk    *emutest.Spy
 	status atomic.Int32
 	svc    *httptest.Server
 	seen   *seenConsole
 	cfg    Config
-	proc   *vmtest.Proc
+	proc   *qemutest.Proc
 	done   chan struct{}
 	report *Report
 	err    error
@@ -91,7 +91,7 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	p := vmtest.NewProgram(t)
+	p := qemutest.NewProgram(t)
 	b := &bench{t: t, prog: p, clk: emutest.NewSpy(epoch), seen: &seenConsole{sig: make(chan struct{})},
 		done: make(chan struct{})}
 	b.status.Store(http.StatusServiceUnavailable)
@@ -109,7 +109,7 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	b.cfg = Config{QEMU: p.Path, Image: image, Machine: "ast2600-evb", Within: within, Dir: out,
-		Clock: b.clk, Console: b.seen, NoSandbox: vmtest.NoSandbox}
+		Clock: b.clk, Console: b.seen, NoSandbox: qemutest.NoSandbox}
 	return b
 }
 
@@ -195,14 +195,14 @@ func (b *bench) expire() *Report {
 // the clock may move far. It refuses every write of a register too, so that the in-band interfaces it asks end at once.
 func (b *bench) noPins() {
 	b.t.Helper()
-	b.prog.Configure(b.prog.Path, vmtest.Conf{RefusePin: "*", Refuse: "qom-set"})
+	b.prog.Configure(b.prog.Path, qemutest.Conf{RefusePin: "*", Refuse: "qom-set"})
 }
 
 func (b *bench) wait() *Report {
 	b.t.Helper()
 	select {
 	case <-b.done:
-	case <-time.After(vmtest.Failsafe):
+	case <-time.After(qemutest.Failsafe):
 		b.t.Fatal("the probe did not end")
 	}
 	if b.err != nil {
@@ -499,7 +499,7 @@ func TestPins(t *testing.T) {
 	t.Run("T-EMUC-092", func(t *testing.T) {
 		t.Run("the pins that changed have their levels at rest and last, and a refused pin is passed over", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{RefusePin: "gpioA0"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{RefusePin: "gpioA0"})
 			b.cfg.Recipe = &platform.Recipe{Storage: []platform.RecipeStorage{{As: "flash", Size: 32 << 10,
 				Pieces: []platform.RecipePiece{{}}}}, Network: []platform.RecipePort{{Port: "eth0", Serves: true}},
 				Lines: map[string]platform.Line{"power-good": {Pin: "gpioC0", Active: "low"},
@@ -564,7 +564,7 @@ func TestPins(t *testing.T) {
 		})
 		t.Run("a monitor that stops answering a sweep leaves the pins not known", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{Hang: "qom-get"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{Hang: "qom-get"})
 			b.start()
 			timeouts := b.clk.Armed(10 * time.Second)
 			b.clk.Advance(pinsEvery)
@@ -631,7 +631,7 @@ func TestPins(t *testing.T) {
 				t.Errorf("the trace: %v", err)
 			}
 		})
-		unanswered := vmtest.Conf{Events: "i2c_recv\n" + emulated.UnansweredEvent + "\ni2c_send\n"}
+		unanswered := qemutest.Conf{Events: "i2c_recv\n" + emulated.UnansweredEvent + "\ni2c_send\n"}
 		asked := []string{"-trace", "i2c_start_unanswered,file=i2c.trace"}
 		for _, c := range []struct {
 			name   string
@@ -643,7 +643,7 @@ func TestPins(t *testing.T) {
 		} {
 			t.Run("an emulator that "+c.name+" is not asked to trace, and the list is not available", func(t *testing.T) {
 				b := newBench(t)
-				b.prog.Configure(b.prog.Path, vmtest.Conf{Events: c.events})
+				b.prog.Configure(b.prog.Path, qemutest.Conf{Events: c.events})
 				b.start()
 				if slices.Contains(b.proc.Args, "-trace") {
 					t.Errorf("args %q", b.proc.Args)
@@ -674,7 +674,7 @@ func TestPins(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the events were not asked for: %v", err)
 				}
-				if got := strings.Contains(string(help), `"-sandbox","on,`); got == vmtest.NoSandbox {
+				if got := strings.Contains(string(help), `"-sandbox","on,`); got == qemutest.NoSandbox {
 					t.Errorf("asked with %s", help)
 				}
 				if i := slices.Index(b.proc.Args, "-trace"); i < 0 || !slices.Equal(b.proc.Args[i:i+2], asked) {
@@ -687,7 +687,7 @@ func TestPins(t *testing.T) {
 			})
 		t.Run("an emulator that does not end its list is passed over at the bound", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{Events: unanswered.Events, Hang: "trace"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{Events: unanswered.Events, Hang: "trace"})
 			b.launch()
 			b.clk.AwaitArms(t, traceWait, 1)
 			b.clk.Advance(traceWait)
@@ -756,7 +756,7 @@ func TestPins(t *testing.T) {
 		})
 		t.Run("a trace the monitor will not turn off stops the run", func(t *testing.T) {
 			b := newBench(t)
-			b.prog.Configure(b.prog.Path, vmtest.Conf{Events: unanswered.Events, Refuse: "trace-event-set-state"})
+			b.prog.Configure(b.prog.Path, qemutest.Conf{Events: unanswered.Events, Refuse: "trace-event-set-state"})
 			b.start()
 			b.trace("")
 			if err := os.Truncate(filepath.Join(b.proc.Dir, emulated.TraceFile), traceBytes+1); err != nil {
@@ -1071,7 +1071,7 @@ func TestNotStarted(t *testing.T) {
 		}{
 			{"an emulator that is missing", func(b *bench) { b.cfg.QEMU += "-nothing" }, "cannot be run"},
 			{"an emulator that dies at once", func(b *bench) {
-				b.prog.Configure(b.prog.Path, vmtest.Conf{Die: "qemu: secret words\n"})
+				b.prog.Configure(b.prog.Path, qemutest.Conf{Die: "qemu: secret words\n"})
 			}, "did not start"},
 		} {
 			t.Run(c.name+" is the stage qemu, with a word and a file", func(t *testing.T) {
@@ -1106,15 +1106,15 @@ func TestNotStarted(t *testing.T) {
 					words       string
 					hint        bool
 				}{
-					{"built without one", vmtest.NoSandbox, "qemu: -sandbox on: not enabled\n", !vmtest.NoSandbox},
-					{"refused by the kernel", vmtest.NoSandbox, "qemu: seccomp filter not loaded\n", !vmtest.NoSandbox},
-					{"a flash too small", vmtest.NoSandbox, "qemu: secret words: requires 2 bytes, provides 1\n", false},
+					{"built without one", qemutest.NoSandbox, "qemu: -sandbox on: not enabled\n", !qemutest.NoSandbox},
+					{"refused by the kernel", qemutest.NoSandbox, "qemu: seccomp filter not loaded\n", !qemutest.NoSandbox},
+					{"a flash too small", qemutest.NoSandbox, "qemu: secret words: requires 2 bytes, provides 1\n", false},
 					{"run outside it", true, "qemu: -sandbox on: not enabled\n", false},
 				} {
 					b := newBench(t)
 					var log bytes.Buffer
 					b.cfg.Log, b.cfg.NoSandbox = &log, c.unsandboxed
-					b.prog.Configure(b.prog.Path, vmtest.Conf{Die: c.words})
+					b.prog.Configure(b.prog.Path, qemutest.Conf{Die: c.words})
 					r, err := Run(context.Background(), b.cfg)
 					if err != nil {
 						t.Fatalf("%s: Run: %v", c.name, err)
@@ -1173,7 +1173,7 @@ func TestNotStarted(t *testing.T) {
 }
 
 func TestDriversAtAddresses(t *testing.T) {
-	traced := vmtest.Conf{Events: emulated.UnansweredEvent + "\n"}
+	traced := qemutest.Conf{Events: emulated.UnansweredEvent + "\n"}
 	t.Run("T-EMUC-182", func(t *testing.T) {
 		t.Run("an unanswered address has the driver the console bound there, by the bus's number", func(t *testing.T) {
 			b := newBench(t)
