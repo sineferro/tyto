@@ -199,9 +199,13 @@ func TestRefusedNode(t *testing.T) {
 			t.Errorf("the exit is %v (%d)", err, exit.Code(err))
 		}
 	})
-	t.Run("a node that cannot bind keeps its usage exits", func(t *testing.T) {
-		if err := refusedNode(node.ErrListen, true); exit.Code(err) != 2 || !strings.Contains(err.Error(), "--addr") {
-			t.Errorf("the exit of a node that cannot listen is %v (%d), want a usage error naming --addr", err, exit.Code(err))
+	t.Run("a node that cannot bind names the flag at fault alone", func(t *testing.T) {
+		for listener, flag := range map[string]string{node.RedfishListener: "--addr", node.AdminListener: "--admin-addr",
+			node.IPMIListener: "--ipmi-addr"} {
+			err := refusedNode(&node.ListenError{Listener: listener}, true)
+			if exit.Code(err) != 2 || err.Error() != "cannot listen on "+flag {
+				t.Errorf("the exit of a node that cannot listen for %s is %v (%d)", listener, err, exit.Code(err))
+			}
 		}
 	})
 }

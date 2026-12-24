@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -395,6 +396,15 @@ func TestSurfacePort(t *testing.T) {
 				cfg.RedfishAddr = addr
 				r := modelServed(t, cfg)
 				port := strconv.Itoa(r.n.RedfishAddr().(*net.TCPAddr).Port)
+				// A connection that the listener took holds the port beside it, and is no reason to let go of it.
+				for _, h := range hosts {
+					c, err := net.Dial("tcp", net.JoinHostPort(h, port))
+					testkit.Must(t, err)
+					defer c.Close()
+				}
+				if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 { // on a later connection, so those are taken
+					t.Fatalf("GET /redfish/v1 = %d, want 200", got.Status)
+				}
 				wantSet(t, r.n, "crashed", "")
 				for _, h := range hosts {
 					wantRefused(t, net.JoinHostPort(h, port), "crashed")
@@ -420,6 +430,38 @@ func TestSurfacePort(t *testing.T) {
 					n.Close()
 				}
 				t.Errorf("a second node on the port of one %s = %v, want ErrListen", state, err)
+			}
+		}
+	})
+	t.Run("of nodes started at once on one port, one has it, and it alone can keep it", func(t *testing.T) {
+		cfg := rigs(plainLife)
+		for range 50 {
+			ln, err := net.Listen("tcp", testkit.Loopback())
+			testkit.Must(t, err)
+			cfg.RedfishAddr = ln.Addr().String()
+			testkit.Must(t, ln.Close())
+			nodes, errs := make([]*node.Node, 2), make([]error, 2)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range nodes {
+				wg.Go(func() {
+					<-start
+					nodes[i], errs[i] = cfg.New(t, clock.NewDriven(epoch))
+				})
+			}
+			close(start)
+			nodetest.Joined(t, &wg)
+			bound := 0
+			for i, n := range nodes {
+				if n != nil {
+					bound++
+					n.Close()
+				} else if e, ok := errors.AsType[*node.ListenError](errs[i]); !ok || e.Listener != node.RedfishListener {
+					t.Fatalf("the node refused = %v, want its Redfish listener's refusal", errs[i])
+				}
+			}
+			if bound != 1 {
+				t.Fatalf("%d nodes have the port, want 1", bound)
 			}
 		}
 	})

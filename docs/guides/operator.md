@@ -513,8 +513,7 @@ by `surface-set` or by its triggers. A stuck service keeps the socket open and a
 the kernel and a request waits, on the connection, until the service is up again. A crashed or restarting one refuses
 connections on Linux, as a closed port does, and keeps its port meanwhile: a second tyto, or any program that binds the
 port without sharing it, is refused it. Elsewhere, and wherever the port cannot be kept, a crashed service accepts each
-connection and resets it, and the node's log says so. Two runs started at the same instant on one named port can both
-bind it: the kernel offers no atomic guard against that. A request that waits counts among the connections the service
+connection and resets it, and the node's log says so. A request that waits counts among the connections the service
 is open to, so a stuck service can fill its cap. A request met while stuck or crashed uses none of a protocol fault's
 count. A reset of the controller, an AC cycle or loss, a restore, a move to another level, the node's own restart after
 a panic, and a `replace` that brings back the part holding the controller's own image after a flash left it dark each

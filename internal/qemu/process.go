@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 // MaxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.
@@ -32,19 +33,7 @@ const MaxStderr = 8 << 10
 const stragglers = time.Second
 
 // lastWords bounds the wait for the rest of a console whose program has ended.
-const lastWords = time.Second
-
-// LastWords waits for drained, which is to be closed once a program's console has been read to its end, and gives up after
-// a bound on clk: the end comes with the program's, unless a process it left elsewhere holds the console open. It is for a
-// program that has gone or been killed, before our end of the console is closed and what was not yet read is lost.
-func LastWords(clk clock.Clock, drained <-chan struct{}) {
-	t := clk.NewTimer(lastWords)
-	defer t.Stop()
-	select {
-	case <-drained:
-	case <-t.C():
-	}
-}
+const lastWords = 2 * time.Second
 
 // Sandbox is what the program's -sandbox option is given to run it under seccomp, which only Linux's program has: no
 // obsolete system call, no new privilege, no child and no change of its own scheduling.
@@ -74,23 +63,25 @@ type Process struct {
 
 	killing sync.Once
 	killed  chan struct{} // closed once its kill has been sent
+	drained chan struct{} // closed once its console has been read to its end
 }
 
-// New makes the streams and the command of a run of path, and the files that the child inherits, which Run closes: its ends of
-// the streams, and then more, from descriptor 5 on. One whose streams cannot be made fails as it is run, as one does that
-// cannot be started.
-func New(path string, args []string, stderr io.Writer, more ...*os.File) (*Process, []*os.File) {
+// New makes the streams and the command of a run of path. The child inherits its ends of the streams, and then more, from
+// descriptor 5 on: files that are the run's to close from here. One whose streams cannot be made fails as it is run, as one
+// does that cannot be started.
+func New(path string, args []string, stderr io.Writer, more ...*os.File) *Process {
 	return build(path, args, stderr, reaped, more...)
 }
 
-func build(path string, args []string, stderr io.Writer, reap bool, more ...*os.File) (*Process, []*os.File) {
+func build(path string, args []string, stderr io.Writer, reap bool, more ...*os.File) *Process {
 	cmd := exec.Command(path, args...) //nolint:gosec // the program is the one the user named
 	cmd.Stderr = stderr
 	// A shell set up for capture holds a BMC's credentials in these, which are no business of the program's.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TYTO_") })
 	cmd.SysProcAttr = attrs(reap)
 	cmd.WaitDelay = stragglers
-	p := &Process{Cmd: cmd, Started: make(chan struct{}), killed: make(chan struct{}), Exited: make(chan struct{})}
+	p := &Process{Cmd: cmd, Started: make(chan struct{}), killed: make(chan struct{}), drained: make(chan struct{}),
+		Exited: make(chan struct{})}
 	for _, ours := range []*net.Conn{&p.Monitor, &p.Console} {
 		conn, theirs, err := Pair()
 		if err != nil {
@@ -105,12 +96,15 @@ func build(path string, args []string, stderr io.Writer, reap bool, more ...*os.
 	if reap && p.Err == nil && cmd.Err == nil {
 		p.Err = p.reap()
 	}
-	return p, cmd.ExtraFiles
+	return p
 }
 
-// HangUp closes our ends of the streams, and of a reaper's pipes: all that a run that was never started holds. Of one that
-// was, it is called once Kill has returned.
+// HangUp closes the streams and a reaper's pipes: all that a run that was never started holds. Of one that was, it is
+// called once Kill has returned.
 func (p *Process) HangUp() {
+	for _, f := range p.Cmd.ExtraFiles {
+		f.Close()
+	}
 	for _, c := range []net.Conn{p.Monitor, p.Console} {
 		if c != nil {
 			c.Close()
@@ -146,12 +140,12 @@ func Pair() (net.Conn, *os.File, error) {
 // gone: the kernel ends a child with the thread that started it, and a goroutine that moved off its thread would take the
 // program with it. A program that ends by itself is waited for no sooner: until then its number, which is its group's, is no
 // other process's, so the kill reaches what is left of the group and nothing else.
-func (p *Process) Run(children []*os.File) {
+func (p *Process) Run() {
 	runtime.LockOSThread()
 	if p.Err == nil {
 		p.Err = p.Cmd.Start()
 	}
-	for _, f := range children {
+	for _, f := range p.Cmd.ExtraFiles {
 		if f != p.Theirs {
 			f.Close()
 		}
@@ -189,6 +183,35 @@ func (p *Process) Kill() {
 		p.killing.Do(p.kill)
 	}
 	<-p.Exited
+}
+
+// Drain runs read, which takes the console to its end. A program that started and is to be ended by Finish has it called once.
+func (p *Process) Drain(read func()) {
+	defer close(p.drained)
+	read()
+}
+
+// Finish ends the program and the client of its monitor, nil where it has none, and hangs up. It returns once the client has
+// given its handler the last event, so it is not for the handler to call, and once what the program wrote last to its console
+// has been read, or a bound on clk has passed: the console ends with the program, unless a process that it left elsewhere
+// holds it open. It is for any number of callers.
+func (p *Process) Finish(clk clock.Clock, client *qmp.Client) {
+	if client != nil {
+		client.Close()
+	}
+	p.Kill()
+	if client != nil {
+		<-client.Done()
+	}
+	if p.Err == nil {
+		t := clk.NewTimer(lastWords)
+		defer t.Stop()
+		select {
+		case <-p.drained:
+		case <-t.C():
+		}
+	}
+	p.HangUp()
 }
 
 func (p *Process) kill() {

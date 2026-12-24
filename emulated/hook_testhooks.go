@@ -19,7 +19,6 @@ type seams struct {
 	onClosing     func()       // Close has closed the controller and waits for its goroutines
 	onTellerGone  func()       // the teller has returned
 	onAwaitTeller func()       // Close has waited for every goroutine but the teller, and waits for the teller
-	onDraining    func()       // a loss has ended its process and waits for the console's end
 	onHeld        func()       // the lines' goroutine has taken the power line's hold reaching its limit
 	onTurn        func()       // a request of the host waits for its turn at the interface
 	onReset       func()       // a reset has been taken off the monitor and handed on
@@ -51,7 +50,6 @@ func (c *Controller) hookLosing()      { call(c.cfg.onLosing) }
 func (c *Controller) hookClosing()     { call(c.cfg.onClosing) }
 func (c *Controller) hookTellerGone()  { call(c.cfg.onTellerGone) }
 func (c *Controller) hookAwaitTeller() { call(c.cfg.onAwaitTeller) }
-func (c *Controller) hookDraining()    { call(c.cfg.onDraining) }
 func (c *Controller) hookHeld()        { call(c.cfg.onHeld) }
 func (c *Controller) hookTurn()        { call(c.cfg.onTurn) }
 func (c *Controller) hookReset()       { call(c.cfg.onReset) }

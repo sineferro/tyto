@@ -78,7 +78,7 @@ func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNo
 		changes = append(changes, machines.Write("platforms/relay/emulation/"+id+".yaml", file))
 	}
 	cfg := levelRig(t, "relay", changes...)
-	dir := filepath.Join(t.TempDir(), "e")
+	dir := filepath.Join(testkit.SocketDir(t), "e")
 	of := func(id string) *EmulatedBMC {
 		if images[id] == "" {
 			return nil

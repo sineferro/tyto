@@ -16,7 +16,7 @@ func TestReleaseRunsUnrecorded(t *testing.T) {
 	r := newRig(t)
 	v := r.open()
 	f := r.start(v, 1)
-	if v.cur.qmp != v.tapConn(v.cur) {
+	if v.cur.Monitor != v.tapConn(v.cur) {
 		t.Error("the monitor's stream is wrapped")
 	}
 	f.Tell(map[string]any{"console": "text"})

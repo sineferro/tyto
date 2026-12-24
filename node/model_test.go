@@ -131,9 +131,9 @@ func TestModelListeners(t *testing.T) {
 					return bind(network, addr)
 				}
 			}
-			was, wasShared := listen, listenShared
-			listen, listenShared = recorded(was), recorded(wasShared)
-			t.Cleanup(func() { listen, listenShared = was, wasShared })
+			was := listen
+			listen = recorded(was)
+			t.Cleanup(func() { listen = was })
 			cfg := modelledCfg(t, m, m.Bundles(t)[0])
 			modelServed(t, cfg)
 			mu.Lock()

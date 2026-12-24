@@ -98,7 +98,7 @@ func filled(t *testing.T, n int) string {
 func TestReadAccountsCap(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{maxAccountsFile, maxAccountsFile + 1, maxAccountsFile + 2, 4 * maxAccountsFile} {
-		got, _, err := readAccounts(filled(t, n))
+		got, err := readAccounts(filled(t, n))
 		if ok := err == nil && len(got) == 1; ok != (n <= maxAccountsFile) {
 			t.Errorf("a file of %d bytes = %v, %v; want it read only within %d bytes", n, got, err, maxAccountsFile)
 		}
@@ -126,9 +126,9 @@ func TestFilesNamedNoFIFO(t *testing.T) {
 	testkit.Must(t, os.WriteFile(file, []byte("a:pw-0123456:ReadOnly\n"), 0o640))
 	for name, read := range map[string]func(string) error{
 		"a credentials file": func(p string) error {
-			b, loose, err := readSecret(p)
-			if err == nil && (string(b) != "a:pw-0123456:ReadOnly\n" || !loose) {
-				t.Errorf("%s: read %q, loose %v; want the file and its group's access seen", p, b, loose)
+			got, err := readAccounts(p)
+			if err == nil && (len(got) != 1 || got[0].UserName != "a") {
+				t.Errorf("%s: read %v, want the one account", p, got)
 			}
 			return err
 		},

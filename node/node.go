@@ -31,6 +31,7 @@ import (
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
+	"github.com/sineferro/tyto/internal/unixsocket"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
@@ -96,6 +97,20 @@ var (
 	ErrTestCA = errors.New("node: a test CA for a node that attests nothing")
 	ErrPlaced = errors.New("node: a place for a node whose BMC runs its own firmware")
 )
+
+// The listeners of a node, as a ListenError names them.
+const (
+	RedfishListener = "redfish"
+	AdminListener   = "admin"
+	IPMIListener    = "ipmi"
+)
+
+// ListenError is ErrListen at a node's start, and which listener could not be bound.
+type ListenError struct{ Listener string }
+
+func (e *ListenError) Error() string { return ErrListen.Error() + ": " + e.Listener }
+
+func (e *ListenError) Unwrap() error { return ErrListen }
 
 // Node is one node, listening once New returns. Serve must be called to serve it and release its listeners.
 //
@@ -286,7 +301,7 @@ func (n *Node) bind(clk clock.Clock) error {
 		return err
 	}
 	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
-		return ErrListen
+		return &ListenError{AdminListener}
 	}
 	n.validity.Exposure = operator.Exposed(n.admin.Addr())
 	return nil
@@ -295,13 +310,13 @@ func (n *Node) bind(clk clock.Clock) error {
 // bindSurfaces binds the sockets of the surfaces the node serves: its Redfish one and, for a platform that serves IPMI, or
 // a node whose BMC is emulated and has an address for it, its IPMI one.
 func (n *Node) bindSurfaces() (err error) {
-	if n.redfish, err = bindRedfish(n.cfg.RedfishAddr); err != nil {
-		return ErrListen
+	if n.redfish, err = listen("tcp", n.cfg.RedfishAddr); err != nil {
+		return &ListenError{RedfishListener}
 	}
 	if wantsIPMI(n.res, n.cfg) {
 		pc, err := boundPackets(n.cfg.IPMIAddr)
 		if err != nil {
-			return ErrListen
+			return &ListenError{IPMIListener}
 		}
 		n.ipmi, n.unserved = packets{pc}, surf.New(n.clk, platform.Surface{}, nil, nil)
 		_ = n.unserved.Set(surf.Crashed, 0) // which is a state to set
@@ -359,7 +374,8 @@ func (n *Node) Close() {
 	n.bmc.Close()
 }
 
-// listenAdmin binds a TCP address or, given unix:<path>, a socket only its owner may open.
+// listenAdmin binds a TCP address or, given unix:<path>, a socket only its owner may open, in place of one there that a
+// program which was killed left.
 func listenAdmin(addr string) (net.Listener, error) {
 	path, ok := strings.CutPrefix(addr, "unix:")
 	if !ok {
@@ -371,7 +387,7 @@ func listenAdmin(addr string) (net.Listener, error) {
 	if strings.HasPrefix(path, "@") {
 		return nil, ErrListen // an abstract socket has no file and no mode, so any local user may connect to it
 	}
-	return listenSocket(path)
+	return unixsocket.Listen(path, listenSocket)
 }
 
 func (n *Node) log(format string, a ...any) {

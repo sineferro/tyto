@@ -55,7 +55,7 @@ func (c *Controller) restart() {
 	restarts := r.restarts
 	c.mu.Unlock()
 	if took {
-		r.finish()
+		c.finish(r)
 		c.launch(r.number, restarts, true, false)
 	}
 }

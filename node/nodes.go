@@ -62,15 +62,20 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 	for i := range cfgs {
 		c := cfg
 		c.Index = first + i
-		var err error
-		if c.RedfishAddr, err = nth(cfg.RedfishAddr, i+1); err == nil {
-			c.AdminAddr, err = nth(cfg.AdminAddr, i+1)
+		addrs := []struct {
+			of string
+			at *string
+		}{{RedfishListener, &c.RedfishAddr}, {AdminListener, &c.AdminAddr}, {IPMIListener, &c.IPMIAddr}}
+		if !wantsIPMI(r, cfg) {
+			addrs = addrs[:2]
 		}
-		if err == nil && wantsIPMI(r, cfg) {
-			c.IPMIAddr, err = nth(cfg.IPMIAddr, i+1)
-		}
-		if err != nil {
-			return nil, err
+		for _, a := range addrs {
+			var err error
+			if *a.at, err = nth(*a.at, i+1); errors.Is(err, ErrListen) {
+				return nil, &ListenError{a.of}
+			} else if err != nil {
+				return nil, err
+			}
 		}
 		if captured != nil {
 			c.view = captured.Under(views[i])

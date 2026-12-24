@@ -332,6 +332,9 @@ func TestConsoleRing(t *testing.T) {
 	})
 }
 
+// lastWords is how long the end of a process waits for its console's.
+const lastWords = 2 * time.Second
+
 func TestConsoleFile(t *testing.T) {
 	const within = 20 * time.Second // apart from a request's bound, which the clock's spy counts with it
 	t.Run("each start keeps its own console's text, and none of the start before", func(t *testing.T) {
@@ -376,19 +379,17 @@ func TestConsoleFile(t *testing.T) {
 			hold()
 		}
 		release := sync.OnceFunc(func() { close(held) })
-		cfg.onDraining = release
 		c := r.openWith(cfg)
 		t.Cleanup(release) // before the controller's Close, which waits for the reader it holds
-		f := r.start(c)
+		f := r.running(c)
 		f.Write("first words\n")
-		select {
-		case <-first:
-		case <-time.After(failsafe):
-			t.Fatal("the console was not read")
-		}
+		await(t, first, "the first words")
 		f.Write("last words\n")
 		f.Sync()
+		waits := r.clk.Armed(lastWords)
 		f.Die()
+		r.clk.AwaitArms(t, lastWords, waits+1)
+		release()
 		if w := r.word(); w.Kind != Lost {
 			t.Fatalf("told %+v", w.Word)
 		}
@@ -403,10 +404,10 @@ func TestConsoleFile(t *testing.T) {
 			r.prog.Configure(r.prog.Path, qemutest.Conf{})
 			f.Write("last words\n")
 			r.awaitConsole("last words")
-			polls := r.clk.Armed(time.Second)
+			waits := r.clk.Armed(lastWords)
 			f.Die()
-			r.clk.AwaitArms(t, time.Second, polls+1) // the bound on the wait, as long as the poll's own
-			r.clk.Advance(time.Second)
+			r.clk.AwaitArms(t, lastWords, waits+1)
+			r.clk.Advance(lastWords)
 			if w := r.word(); w.Kind != Lost {
 				t.Fatalf("told %+v", w.Word)
 			}
@@ -440,6 +441,34 @@ func TestConsoleFile(t *testing.T) {
 		if kept := r.consoleFile(); kept != nil {
 			t.Errorf("a stop kept %q", kept)
 		}
+	})
+	t.Run("a process that is stopped has its console read to its end", func(t *testing.T) {
+		r := newRig(t)
+		cfg := r.config(recipe(30 * time.Minute))
+		first, held := make(chan struct{}), make(chan struct{})
+		hold := sync.OnceFunc(func() {
+			close(first)
+			<-held
+		})
+		cfg.onConsole = func(b []byte) {
+			r.note(func() { r.console = b })
+			hold()
+		}
+		release := sync.OnceFunc(func() { close(held) })
+		c := r.openWith(cfg)
+		t.Cleanup(release)
+		f := r.running(c)
+		f.Write("first words\n")
+		await(t, first, "the first words")
+		f.Write("last words\n")
+		f.Sync()
+		waits := r.clk.Armed(lastWords)
+		c.Stop()
+		<-f.Gone
+		r.clk.AwaitArms(t, lastWords, waits+1)
+		release()
+		r.awaitConsole("last words")
+		r.quiet(c)
 	})
 }
 
@@ -819,7 +848,7 @@ func newGated(t *testing.T, atAwait func(*gated)) *gated {
 	if w := <-calls; w.Kind != Lost {
 		t.Fatalf("told %+v", w)
 	}
-	armed := r.clk.Armed(pollEvery) // the wait for the first's last words is as long as a poll's period
+	armed := r.clk.Armed(pollEvery)
 	second := r.start(g.c)
 	r.clk.AwaitArms(t, pollEvery, armed+1)
 	r.clk.Advance(within)

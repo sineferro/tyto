@@ -201,7 +201,7 @@ func (v *VM) hold(start uint64, stop bool) {
 func (v *VM) typeText(start uint64, text string) {
 	v.mu.Lock()
 	p := v.cur
-	ok := start == v.number && p != nil && !p.off && p.typed != nil
+	ok := start == v.number && p != nil && !p.off
 	v.mu.Unlock()
 	if ok {
 		p.typed.add(text)

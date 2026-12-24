@@ -229,6 +229,6 @@ func orphanMain() {
 		os.Exit(9)
 	}
 	v.Do(order(backend.Start, 1))
-	fmt.Println(v.cur.cmd.Process.Pid)
+	fmt.Println(v.cur.Cmd.Process.Pid)
 	select {}
 }

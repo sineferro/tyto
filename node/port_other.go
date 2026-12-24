@@ -10,7 +10,7 @@ import "net"
 // and resets each connection it takes, or drops each datagram.
 func shared(network, addr string) (net.Listener, error) { return listen(network, addr) }
 
-func holdPort(net.Addr) (*held, error) { return nil, errHold }
+func holdPort(net.Listener) (*held, error) { return nil, errHold }
 
 func deafened(*net.UDPConn) (*held, error) { return nil, errHold }
 
@@ -26,5 +26,3 @@ func boundPackets(addr string) (*net.UDPConn, error) {
 
 // Telling an answer the address to leave from is proved on Linux only too, so elsewhere the route chooses it.
 func fromAsked([]byte) []byte { return nil }
-
-func bindRedfish(addr string) (net.Listener, error) { return listen("tcp", addr) }

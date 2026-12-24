@@ -15,7 +15,6 @@ func (*Controller) hookLosing()       {}
 func (*Controller) hookClosing()      {}
 func (*Controller) hookTellerGone()   {}
 func (*Controller) hookAwaitTeller()  {}
-func (*Controller) hookDraining()     {}
 func (*Controller) hookHeld()         {}
 func (*Controller) hookTurn()         {}
 func (*Controller) hookReset()        {}

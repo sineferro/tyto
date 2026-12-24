@@ -5,9 +5,7 @@ package vm
 import (
 	"errors"
 	"io"
-	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -23,14 +21,10 @@ import (
 // maxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.
 const maxStderr = qemu.MaxStderr
 
-// proc is one run of the program, with the ends of its two streams that are ours. The fields below the line belong to
-// the VM's lock.
+// proc is one run of the program. The fields below the line belong to the VM's lock.
 type proc struct {
 	*qemu.Process
-	start   uint64
-	cmd     *exec.Cmd
-	qmp     net.Conn // like console, nil where the streams could not be made
-	console net.Conn
+	start uint64
 
 	offset  time.Duration // how far ahead of the node's time its RTC was started
 	resets  uint64        // how many resets the machine had ordered of the start when the boot that runs began
@@ -38,34 +32,34 @@ type proc struct {
 	turning chan struct{} // closed as the reset that was asked of the program happens; nil where none is under way
 
 	client  *qmp.Client
-	ours    bool          // the VM ended it, so its end is no loss
-	off     bool          // its guest is off, or it is gone
-	out     bool          // an order or Close took it out of the VM, so a word of it that Tell refused is owed no more
-	stopped bool          // the VM stopped its guest, which has not been let go
-	nothing bool          // its guest was given no devices and a copy of the variables, to find nothing to boot
-	asked   bool          // its boot was asked something in the variables, where it stands until the firmware takes it
-	taken   bool          // the firmware has been seen to start an entry
-	ungiven bool          // its boot could not be given its request, as the variables were unusable
-	noOrder bool          // nor the order written last
-	setup   bool          // its boot was asked to open the firmware's setup, which has not been told
-	look    lookout       // reads its console for the firmware's word on its boot
-	drained chan struct{} // closed once its console was read to its end; nil where it is not read
+	ours    bool    // the VM ended it, so its end is no loss
+	off     bool    // its guest is off, or it is gone
+	out     bool    // an order or Close took it out of the VM, so a word of it that Tell refused is owed no more
+	stopped bool    // the VM stopped its guest, which has not been let go
+	nothing bool    // its guest was given no devices and a copy of the variables, to find nothing to boot
+	asked   bool    // its boot was asked something in the variables, where it stands until the firmware takes it
+	taken   bool    // the firmware has been seen to start an entry
+	ungiven bool    // its boot could not be given its request, as the variables were unusable
+	noOrder bool    // nor the order written last
+	setup   bool    // its boot was asked to open the firmware's setup, which has not been told
+	look    lookout // reads its console for the firmware's word on its boot
 
 	report *report // the port that its guest reads the machine's state on; nil where it has none
 
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
 
-	rc      syscall.RawConn // our end of the console, for reading
+	rc      syscall.RawConn // our end of the console, for reading; nil where the streams could not be made
 	reading sync.Mutex      // held while a read of the console is taken, so that reads are taken in order
-	theirs  *os.File        // the program's end of the console, which we keep to take back what its guest has not read
 	typed   *typing         // what is typed at its console
 }
 
-// newProc makes the streams and the command of a run of path, and the files that the child inherits, which run closes: its ends
-// of the streams, and more. One whose streams cannot be made fails as it is run, as one does that cannot be started.
-func newProc(path string, args []string, stderr io.Writer, start uint64, more ...*os.File) (*proc, []*os.File) {
-	q, children := qemu.New(path, args, stderr, more...)
-	return &proc{Process: q, start: start, cmd: q.Cmd, qmp: q.Monitor, console: q.Console, theirs: q.Theirs}, children
+// newProc is a run of path that is yet to be started. One whose streams cannot be made fails as it is run.
+func newProc(path string, args []string, stderr io.Writer, start uint64, more ...*os.File) *proc {
+	p := &proc{Process: qemu.New(path, args, stderr, more...), start: start}
+	if p.Err == nil {
+		p.rc, p.Err = p.Console.(syscall.Conn).SyscallConn()
+	}
+	return p
 }
 
 // launch runs a process for start, let go once it has greeted unless it is to stay stopped.
@@ -137,7 +131,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = append(args, reportArgs()...)
 		port, inherited, unmade = newReport()
 	}
-	p, children := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start, inherited...)
+	p := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start, inherited...)
 	p.report = port
 	if unmade != nil {
 		p.Err = unmade
@@ -145,12 +139,13 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	p.offset = offset
 	p.resets, p.ordered = resets, resets
 	p.nothing, p.asked, p.setup, p.ungiven, p.noOrder = b.Nothing, g.asked, g.setup, g.ungiven, g.noOrder
+	if host {
+		p.look.arm()
+		p.typed = newTyping(p.Theirs, v.tapTyped)
+	}
 	v.mu.Lock()
 	if v.closed {
 		v.mu.Unlock()
-		for _, f := range children {
-			f.Close()
-		}
 		p.HangUp()
 		port.close()
 		return nil, errShut
@@ -159,7 +154,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.cur = p
 	}
 	v.mu.Unlock()
-	v.goroutine(func() { p.Run(children) })
+	v.goroutine(func() { p.Run() })
 	if port != nil {
 		v.goroutine(func() { <-p.Exited; port.close() })
 		if host {
@@ -167,7 +162,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			v.goroutine(port.drop)
 		}
 	}
-	fail := func() (*proc, error) {
+	fail := func(err error) (*proc, error) {
 		if host {
 			v.lose(p)
 		}
@@ -177,35 +172,18 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			v.cur = nil
 		}
 		v.mu.Unlock()
-		return nil, ErrStart
+		return nil, err
 	}
 	if <-p.Started; p.Err != nil {
-		return fail()
+		return fail(ErrNoQEMU)
 	}
-	rc, err := p.console.(syscall.Conn).SyscallConn()
-	if err != nil {
-		return fail()
-	}
-	v.mu.Lock()
-	p.rc = rc
-	if host {
-		p.look.arm()
-		p.typed = newTyping(p.theirs, v.tapTyped)
-		p.drained = make(chan struct{})
-	}
-	v.mu.Unlock()
 	if host {
 		v.goroutine(func() { v.typeTo(p) })
 	}
-	v.goroutine(func() {
-		v.read(p)
-		if host {
-			close(p.drained)
-		}
-	})
+	v.goroutine(func() { p.Drain(func() { v.read(p) }) })
 	c, err := qmp.New(v.tapConn(p), v.cfg.Clock, func(e qmp.Event) { v.event(p, e) })
 	if err != nil {
-		return fail()
+		return fail(ErrStart)
 	}
 	v.mu.Lock()
 	p.client = c
@@ -225,19 +203,14 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	return p, nil
 }
 
-// end ends a process that was ours to end, and returns once it and its monitor's handler are gone.
+// end ends a process that was ours to end, and returns once it and its monitor's handler are gone: a handler still in an event
+// may read the variables, which are another VM's once Close frees the directory.
 func (v *VM) end(p *proc) {
 	v.mu.Lock()
 	p.ours = true
 	c := p.client
 	v.mu.Unlock()
-	p.Kill()
-	if c != nil {
-		c.Close()
-		<-c.Done() // a handler still in an event may read the variables, which are another VM's once Close frees the directory
-	}
-	v.lastWordsOf(p)
-	p.HangUp()
+	p.Finish(v.cfg.Clock, c)
 	v.mu.Lock()
 	asked, taken := p.asked, p.taken
 	for _, s := range v.slots {
@@ -258,9 +231,7 @@ func (v *VM) end(p *proc) {
 // when the process goes, and when it stops answering, which leaves the process there to end.
 func (v *VM) watch(p *proc) {
 	<-p.client.Done()
-	p.Kill()
-	v.lastWordsOf(p)
-	p.console.Close()
+	p.Finish(v.cfg.Clock, p.client)
 	v.lose(p)
 }
 

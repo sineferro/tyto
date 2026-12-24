@@ -72,8 +72,8 @@ func isPipe(fd int) bool {
 
 // parent runs the program under a reaper, tells its processes, and waits to be killed.
 func parent() {
-	p, children := build(os.Args[0], []string{"program"}, io.Discard, true)
-	go p.Run(children)
+	p := build(os.Args[0], []string{"program"}, io.Discard, true)
+	go p.Run()
 	<-p.Started
 	line, err := bufio.NewReader(p.Monitor).ReadString('\n')
 	if p.Err != nil || err != nil {
@@ -156,10 +156,9 @@ func (l *lockedBuffer) String() string {
 func start(t *testing.T, mode string) *reapedRun {
 	t.Helper()
 	r := &reapedRun{stderr: &lockedBuffer{}}
-	var children []*os.File
-	r.Process, children = build(os.Args[0], []string{mode}, r.stderr, true)
+	r.Process = build(os.Args[0], []string{mode}, r.stderr, true)
 	r.monitor, r.console = bufio.NewReader(r.Monitor), bufio.NewReader(r.Console)
-	go r.Run(children)
+	go r.Run()
 	t.Cleanup(func() { killWithin(t, r.Process) })
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -286,9 +285,9 @@ func TestReaper(t *testing.T) {
 		}
 	})
 	t.Run("a program the reaper cannot start is a start that failed", func(t *testing.T) {
-		p, children := build(filepath.Join(t.TempDir(), "nothing"), nil, io.Discard, true)
-		guard := readEnd(t, children[len(children)-2])
-		go p.Run(children)
+		p := build(filepath.Join(t.TempDir(), "nothing"), nil, io.Discard, true)
+		guard := readEnd(t, p.Cmd.ExtraFiles[len(p.Cmd.ExtraFiles)-2])
+		go p.Run()
 		<-p.Started
 		t.Cleanup(func() { killWithin(t, p) })
 		if p.Err == nil {
@@ -305,11 +304,9 @@ func TestReaper(t *testing.T) {
 		}
 	})
 	t.Run("a run that is never started leaves neither pipe of the reaper open once hung up", func(t *testing.T) {
-		p, children := build(os.Args[0], []string{"program"}, io.Discard, true)
-		guard, tell := readEnd(t, children[len(children)-2]), readEnd(t, children[len(children)-1])
-		for _, f := range children {
-			f.Close()
-		}
+		p := build(os.Args[0], []string{"program"}, io.Discard, true)
+		pipes := p.Cmd.ExtraFiles[len(p.Cmd.ExtraFiles)-2:]
+		guard, tell := readEnd(t, pipes[0]), readEnd(t, pipes[1])
 		p.HangUp()
 		if n, err := syscall.Read(guard, make([]byte, 1)); n != 0 || err != nil {
 			t.Errorf("the guard read %d, %v; want its end", n, err)
@@ -427,11 +424,8 @@ func must(t *testing.T, err error) {
 func TestEnvironment(t *testing.T) {
 	t.Setenv("TYTO_PASSWORD", "fake-pass")
 	t.Setenv("QEMU_TEST_KEPT", "1")
-	p, children := New(os.Args[0], []string{"idle"}, io.Discard)
+	p := New(os.Args[0], []string{"idle"}, io.Discard)
 	t.Cleanup(p.HangUp)
-	for _, f := range children {
-		f.Close()
-	}
 	env := strings.Join(p.Cmd.Environ(), "\n") + "\n"
 	if strings.Contains(env, "TYTO_") {
 		t.Error("the program inherits a TYTO_ variable")

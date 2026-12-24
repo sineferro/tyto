@@ -3,13 +3,16 @@
 package serve
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/node"
 )
@@ -91,6 +94,37 @@ func TestEmulationHMCAccount(t *testing.T) {
 			t.Errorf("an account in a file of no emulation: %v", err)
 		}
 	})
+}
+
+func TestEmulationFileLoose(t *testing.T) {
+	const held, none = "emulator: /bin/true\ndirectory: d\nhmc-user: relay\nhmc-password: s3cret\n",
+		"emulator: /bin/true\ndirectory: d\n"
+	for _, c := range []struct {
+		name, file string
+		mode       os.FileMode
+		warned     bool
+	}{
+		{"its owner's alone", held, 0o600, false},
+		{"readable by its group", held, 0o640, true},
+		{"readable by others", held, 0o604, true},
+		{"readable by others, with no password in it", none, 0o644, false},
+	} {
+		t.Run("a settings file "+c.name, func(t *testing.T) {
+			path := vmFile(t, c.file)
+			testkit.Must(t, os.Chmod(path, c.mode))
+			var errs bytes.Buffer
+			eff := config.Effective{"emulate": {Val: "hmc", From: "flag"}, "image": {Val: "hmc=h", From: "flag"},
+				"vm": {Val: path, From: "flag"}, "platform": {Val: "p", From: "flag"}, "no-sandbox": {Val: "true", From: "flag"}}
+			testkit.Must(t, guestSettings(Env{Stderr: &errs}, &node.Config{}, eff, 1))
+			want := ""
+			if c.warned {
+				want = "tyto serve: the --vm file, which holds hmc-password, is readable by its group or others\n"
+			}
+			if errs.String() != want {
+				t.Errorf("stderr %q, want %q", errs.String(), want)
+			}
+		})
+	}
 }
 
 func TestEmulatedRefusedNamesController(t *testing.T) {

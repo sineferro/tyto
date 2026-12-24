@@ -56,7 +56,6 @@ type run struct {
 	proc     *qemu.Process
 	refused  *refusal
 	ring     *ring
-	drained  chan struct{} // closed once its console has been read to its end; nil where it is not read
 	client   *qmp.Client
 	reset    chan struct{} // sent to at each reset, for the run's keeper
 	rebooted chan struct{} // sent to at each reset too, for the run's poll
@@ -178,18 +177,14 @@ func (c *Controller) end() {
 	}
 	c.mu.Unlock()
 	if r != nil {
-		r.finish()
+		c.finish(r)
 	}
 }
 
 // finish ends the process of r and what reads it, and returns once it is gone.
-func (r *run) finish() {
+func (c *Controller) finish(r *run) {
 	r.cancel()
-	if r.client != nil {
-		r.client.Close()
-	}
-	r.proc.Kill()
-	r.proc.HangUp()
+	r.proc.Finish(c.cfg.Clock, r.client)
 }
 
 // lose ends r and tells that it is lost, unless it was ours to end or has been told. The run is taken off the controller at
@@ -206,14 +201,10 @@ func (c *Controller) lose(r *run) {
 	}
 	c.mu.Unlock()
 	c.hookLosing()
-	r.cancel()
-	r.proc.Kill()
-	if r.drained != nil {
-		c.hookDraining()
-		qemu.LastWords(c.cfg.Clock, r.drained) // past the bound, finish hangs the console up, which ends its reader
+	c.finish(r)
+	if r.proc.Err == nil {
 		c.keepConsole(r)
 	}
-	r.finish()
 	c.tell(Word{Kind: Lost, Run: r.number})
 }
 
@@ -244,7 +235,7 @@ func (c *Controller) freshConsole() error {
 // from the moment it exists; the caller ends it where an error comes back.
 func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	refused := &refusal{}
-	proc, children := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
+	proc := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
 	proc.Cmd.Dir = c.cfg.Directory
 	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number,
 		reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
@@ -252,9 +243,6 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		for _, f := range children {
-			f.Close()
-		}
 		proc.HangUp()
 		r.cancel()
 		return nil, ErrStart
@@ -263,18 +251,12 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 		c.cur, c.last, c.gone = r, r, false
 	}
 	c.mu.Unlock()
-	c.goroutine(r, func() { proc.Run(children) })
+	c.goroutine(r, func() { proc.Run() })
 	<-proc.Started
 	if proc.Err != nil {
 		return r, ErrStart
 	}
-	if console {
-		r.drained = make(chan struct{})
-		c.goroutine(r, func() {
-			defer close(r.drained)
-			c.drain(proc, r.ring)
-		})
-	}
+	c.goroutine(r, func() { proc.Drain(func() { c.drain(proc, r.ring) }) })
 	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) }, resetName)
 	if err != nil {
 		return r, ErrStart
@@ -306,7 +288,7 @@ func (c *Controller) forwarded(console bool, number uint64) (*run, error) {
 		}
 		refused = append(refused, c.packets.Port)
 		c.mu.Unlock()
-		r.finish()
+		c.finish(r)
 		r.gs.Wait() // as a launch waits for the run before it
 		if !c.repick || c.movePackets(refused) != nil || tries == forwardTries {
 			return nil, ErrForward
@@ -390,15 +372,7 @@ func (c *Controller) proof() error {
 	if r == nil {
 		return ErrStart
 	}
-	r.finish()
-	if err != nil {
-		return c.classify(r, err)
-	}
-	return nil
-}
-
-// classify is the failure of a launch: a program that could not be run, or one that ran and did not greet.
-func (c *Controller) classify(r *run, err error) error {
+	c.finish(r)
 	if r.proc.Err != nil {
 		return ErrNoQEMU
 	}

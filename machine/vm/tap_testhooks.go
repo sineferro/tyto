@@ -33,9 +33,9 @@ type seams struct{ Tap *Tap }
 
 func (v *VM) tapConn(p *proc) net.Conn {
 	if v.cfg.Tap == nil || p.start == proofStart {
-		return p.qmp
+		return p.Monitor
 	}
-	return &tapped{Conn: p.qmp, t: v.cfg.Tap}
+	return &tapped{Conn: p.Monitor, t: v.cfg.Tap}
 }
 
 func (v *VM) tapConsole(p *proc, b []byte) {
@@ -140,7 +140,7 @@ func (v *VM) Type(text string) error {
 	if p == nil {
 		return ErrStart
 	}
-	_, err := p.console.Write([]byte(text))
+	_, err := p.Console.Write([]byte(text))
 	return err
 }
 

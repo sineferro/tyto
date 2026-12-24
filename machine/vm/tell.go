@@ -31,7 +31,7 @@ func (v *VM) event(p *proc, e qmp.Event) {
 	if p.start == proofStart {
 		return
 	}
-	if p.rc == nil || e.Name != "RESET" && e.Name != "SHUTDOWN" {
+	if e.Name != "RESET" && e.Name != "SHUTDOWN" {
 		v.handle(p, e)
 		return
 	}

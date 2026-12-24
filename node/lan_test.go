@@ -234,16 +234,17 @@ func TestIPMIAddress(t *testing.T) {
 		}
 		n.Close()
 		free("closed")
-		for what, taken := range map[string]func(*Config){
-			"the IPMI port taken":     func(c *Config) { c.IPMIAddr = other.IPMIAddr().String() },
-			"the operator port taken": func(c *Config) { c.AdminAddr = other.AdminAddr().String() },
+		for listener, taken := range map[string]func(*Config){
+			IPMIListener:  func(c *Config) { c.IPMIAddr = other.IPMIAddr().String() },
+			AdminListener: func(c *Config) { c.AdminAddr = other.AdminAddr().String() },
 		} {
+			what := "the port taken of the listener " + listener
 			_, err := starts(t, surface, func(c *Config) {
 				c.RedfishAddr, c.IPMIAddr = redfish, ipmi
 				taken(c)
 			})
-			if !errors.Is(err, ErrListen) {
-				t.Errorf("%s: %v, want ErrListen", what, err)
+			if e, ok := errors.AsType[*ListenError](err); !ok || e.Listener != listener || !errors.Is(err, ErrListen) {
+				t.Errorf("%s: %v, want ErrListen of it", what, err)
 			}
 			free(what)
 		}

@@ -14,8 +14,8 @@ import (
 // On Linux the kernel ends a program with the thread that started it, so a program is this process's own child, with no
 // reaper between.
 func TestNoReaperOnLinux(t *testing.T) {
-	p, children := New(os.Args[0], []string{"program"}, io.Discard)
-	go p.Run(children)
+	p := New(os.Args[0], []string{"program"}, io.Discard)
+	go p.Run()
 	<-p.Started
 	t.Cleanup(p.Kill)
 	if p.Err != nil {

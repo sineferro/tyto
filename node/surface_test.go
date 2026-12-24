@@ -8,7 +8,6 @@ import (
 	"net"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -44,9 +43,9 @@ func TestSurfaceCrashedServed(t *testing.T) {
 			wantReset(t, err, "an idle connection of a crashed surface")
 		})
 		t.Run("a node that cannot keep its port resets the connections it takes, and says so", func(t *testing.T) {
-			was := listenShared
-			listenShared = net.Listen // a socket that does not share its port leaves none to keep it with
-			t.Cleanup(func() { listenShared = was })
+			was := holdListener
+			holdListener = func(net.Listener) (*held, error) { return nil, errHold }
+			t.Cleanup(func() { holdListener = was })
 			log := &guardedBuffer{}
 			cfg := rigs(plainLife)
 			cfg.Log = log
@@ -92,39 +91,6 @@ func TestSurfaceCrashedServed(t *testing.T) {
 						t.Errorf("failures %+v, want the one of the listener", f)
 					}
 				})
-		}
-	})
-}
-
-func TestBindRedfish(t *testing.T) {
-	t.Parallel()
-	t.Run("sockets bound at once to a port the kernel picks are each given a port of their own", func(t *testing.T) {
-		for range 16 {
-			lns := make([]net.Listener, 256)
-			var wg sync.WaitGroup
-			for i := range lns {
-				wg.Go(func() {
-					ln, err := bindRedfish(testkit.Loopback())
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					lns[i] = ln
-				})
-			}
-			nodetest.Joined(t, &wg)
-			seen := map[string]bool{}
-			for _, ln := range lns {
-				if ln == nil {
-					continue
-				}
-				at := ln.Addr().String()
-				ln.Close()
-				if seen[at] {
-					t.Fatalf("two sockets were bound to %s", at)
-				}
-				seen[at] = true
-			}
 		}
 	})
 }

@@ -321,7 +321,7 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	if err != nil {
 		v.endBase()
 		v.lock.Close()
-		return nil, ErrStart
+		return nil, err
 	}
 	v.end(p)
 	v.wait()

@@ -58,7 +58,7 @@ type accepted struct {
 
 func newGate(ln net.Listener, index int, surface func() *surf.Surface, failed, unheld func()) *gate {
 	return (&gate{surface: surface, failed: failed, unheld: unheld, index: index,
-		hold:  func(ln net.Listener) (*held, error) { return holdPort(ln.Addr()) },
+		hold:  func(ln net.Listener) (*held, error) { return holdListener(ln) },
 		again: func(addr net.Addr) (net.Listener, error) { return listenShared("tcp", addr.String()) }}).open(ln)
 }
 

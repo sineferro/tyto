@@ -3,9 +3,7 @@
 package vm
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"math"
 	"net"
 	"net/url"
@@ -14,9 +12,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/internal/unixsocket"
 )
 
 // Card is a network card of the guest: the resource that the machine shows it as, and its MAC address.
@@ -118,22 +116,11 @@ func (n Network) open() error {
 		return openTap(n.Tap)
 	case n.Socket != "":
 		dir, err := os.Stat(filepath.Dir(n.Socket))
-		at, no := os.Lstat(n.Socket)
-		if err != nil || !dir.IsDir() || no == nil && (at.Mode().Type() != os.ModeSocket || !abandoned(n.Socket)) {
+		if err != nil || !dir.IsDir() || !unixsocket.Free(n.Socket) {
 			return &SocketError{n.Socket}
 		}
 	}
 	return nil
-}
-
-// abandoned says whether no program has the socket at path open. Connecting to it sends its owner nothing, and is refused so
-// only where there is none: a socket that takes one peer alone, or is of another type, refuses otherwise.
-func abandoned(path string) bool {
-	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
-	if err == nil {
-		c.Close()
-	}
-	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist)
 }
 
 // For is n as the node numbered index has it: "%n" in the tap's name and the sockets' paths is the number.

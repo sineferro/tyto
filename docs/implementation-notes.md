@@ -142,7 +142,8 @@ and the operator's act must have taken effect when it answers, or a test races i
 
 **Trap.** Holding a port without listening is proved on Linux only. Elsewhere the node accepts each connection and
 resets it, and logs that it does; tests of the refusal skip there. Closing the listener without holding the port would
-let another process take it.
+let another process take it. The listener shares its port (`SO_REUSEPORT`) only while the held socket is bound beside it, or
+while it takes the port back: one that shared it from the start would let a second node started on the port in as well.
 
 ## Stale surfaces
 

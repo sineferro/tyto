@@ -29,7 +29,7 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
 - **Served authentication.** A served node answers a GET of `/redfish`, `/redfish/v1`, `/redfish/v1/$metadata` and
   `/redfish/v1/odata` without credentials, and a session create; everything else needs an account. Accounts come from
   the file `--accounts` names, or the settings file's `accounts` key. A file readable by its group or others is
-  accepted with a warning, so keep it at mode 0600. With none given, tyto generates one Administrator and writes its
+  accepted with a warning, so keep it at mode 0600, and the `--vm` file too where it holds `hmc-password`. With none given, tyto generates one Administrator and writes its
   password nowhere but the `--inventory` file. No account ships with tyto. A node keeps the digest of a password a client
   sets, and where a bundle of its platform serves IPMI, whose logins need it, the password itself: in memory only, never in a
   log, the status or a snapshot.

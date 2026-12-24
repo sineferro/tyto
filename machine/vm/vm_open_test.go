@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
@@ -29,6 +30,10 @@ func TestOpen(t *testing.T) {
 			"a directory": func(r *rig, s *Settings) { s.QEMU = r.root },
 			"not a program": func(r *rig, s *Settings) {
 				s.QEMU = r.code
+			},
+			"a program of no kind the system runs": func(r *rig, s *Settings) {
+				s.QEMU = filepath.Join(r.root, "odd")
+				testkit.Must(t, os.WriteFile(s.QEMU, []byte("#!/nonexistent/interpreter\n"), 0o700))
 			},
 		} {
 			t.Run(name, func(t *testing.T) {

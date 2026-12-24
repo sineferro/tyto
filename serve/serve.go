@@ -177,7 +177,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	cfg.Level = admission.LevelOf(r, req)
 	// Before a node runs a host, whose process a signal that ended this one would leave running where the system does not
 	// end a child with its parent.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, ending()...)
 	defer stop()
 	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
 	if err != nil {
@@ -222,6 +222,16 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		return err
 	}
 	return node.ServeAll(ctx, nodes)
+}
+
+// ending are the signals that end a run in order. A hangup is none where the run was started to outlast its terminal, as
+// nohup starts it: asking for the signal would undo that. SIGQUIT is left to Go, which dumps the goroutines.
+func ending() []os.Signal {
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return sigs
 }
 
 // announce tells each node's addresses and then the drawn token, if there is one: on standard output alone, so that no
@@ -271,6 +281,10 @@ type replicaSettings struct {
 // maxCount is the most nodes of a deployment, and so the last one's number.
 const maxCount, maxSeed = 64, 64
 
+// listenerFlags are the flags that give the addresses of a node's listeners.
+var listenerFlags = map[string]string{node.RedfishListener: "--addr", node.AdminListener: "--admin-addr",
+	node.IPMIListener: "--ipmi-addr"}
+
 // refusedNode is the exit a node that cannot start takes: a refusal as its kind's, a bind failure as a usage error. A program
 // that did not start is told of --no-sandbox where it ran sandboxed.
 func refusedNode(err error, sandboxed bool) error {
@@ -280,8 +294,6 @@ func refusedNode(err error, sandboxed bool) error {
 			"--node-number")
 	case errors.Is(err, node.ErrPlaced):
 		return exit.Usagef("--place: a bmc that --emulate runs from its own firmware shows no place given")
-	case errors.Is(err, node.ErrListen):
-		return exit.Usagef("cannot listen on --addr, --admin-addr or --ipmi-addr")
 	case errors.Is(err, node.ErrPort):
 		return exit.Usagef("--count runs a node's ports past 65535")
 	case errors.Is(err, node.ErrAddr):
@@ -307,6 +319,9 @@ func refusedNode(err error, sandboxed bool) error {
 		return emulatedRefused(controllerOf(err), err, sandboxed)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
+	}
+	if e, ok := errors.AsType[*node.ListenError](err); ok {
+		return exit.Usagef("cannot listen on %s", listenerFlags[e.Listener])
 	}
 	if e, ok := errors.AsType[*placement.ValueError](err); ok {
 		return exit.Usagef("--place %s: %v", e.Name, e)
@@ -356,7 +371,7 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	if cfg, many, err = nodeSettings(env, eff); err != nil {
 		return cfg, req, "", many, err
 	}
-	if err := guestSettings(&cfg, eff, many.Count); err != nil {
+	if err := guestSettings(env, &cfg, eff, many.Count); err != nil {
 		return cfg, req, "", many, err
 	}
 	replay := eff["replay"].Val
@@ -486,7 +501,7 @@ func placesOf(v config.Value) (map[string]string, error) {
 
 // guestSettings adds to cfg the host and the emulated controllers that --vm, --host-program and --emulate give each of count
 // nodes.
-func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error) {
+func guestSettings(env Env, cfg *node.Config, eff config.Effective, count int) (err error) {
 	replay, platformName := eff["replay"].Val, eff["platform"].Val
 	unsandboxed, perr := strconv.ParseBool(eff["no-sandbox"].Val)
 	switch {
@@ -501,6 +516,9 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 		modelled := replay == "" || platformName != ""
 		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return err
+		}
+		if cfg.EmulateHMC != nil && cfg.EmulateHMC.Password != "" && loose(f.Val) {
+			warnLoose(env, "--vm file, which holds hmc-password,")
 		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
@@ -630,17 +648,22 @@ func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
 	if v.Val == "" {
 		return nil, false, exit.Usagef("%s is empty: name a file of one user:password:role per line", from)
 	}
-	got, loose, err := readAccounts(v.Val)
+	got, err := readAccounts(v.Val)
 	switch {
 	case errors.Is(err, errCRLF):
 		return nil, false, exit.Usagef("%s ends its lines in CR LF: write them with LF alone", from)
 	case err != nil:
 		return nil, false, exit.Usagef("%s names no file of one user:password:role per line, each role "+
 			"Administrator, Operator or ReadOnly", from)
-	case loose:
-		fmt.Fprintln(env.Stderr, "tyto serve: the accounts file is readable by its group or others")
+	case loose(v.Val):
+		warnLoose(env, "accounts file")
 	}
 	return got, false, nil
+}
+
+// warnLoose tells of a file of credentials, what, that loose says others may read.
+func warnLoose(env Env, what string) {
+	fmt.Fprintf(env.Stderr, "tyto serve: the %s is readable by its group or others\n", what)
 }
 
 // families are the built-in baselines and the families of the roost the setting names, if any.

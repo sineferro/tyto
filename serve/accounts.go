@@ -70,26 +70,19 @@ func credential(s string) bool {
 		!strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
-// readAccounts reads the accounts file at path, no further than its cap, and reports whether its group or others
-// may read it.
-func readAccounts(path string) (accounts []controller.Account, loose bool, err error) {
-	b, loose, err := readSecret(path)
+// readAccounts reads the accounts file at path, no further than its cap, and a regular file alone, never waiting on a FIFO.
+func readAccounts(path string) ([]controller.Account, error) {
+	b, err := yamlread.ReadFile(path, maxAccountsFile)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	accounts, err = parseAccounts(b)
-	return accounts, loose, err
+	return parseAccounts(b)
 }
 
-// readSecret reads a file of credentials, regular and within its cap, and reports whether its group or
-// others may read it.
-func readSecret(path string) ([]byte, bool, error) {
+// loose says whether the file at path, which holds credentials, may be read by its group or others.
+func loose(path string) bool {
 	info, err := os.Stat(path)
-	if err != nil {
-		return nil, false, err
-	}
-	b, err := yamlread.ReadFile(path, maxAccountsFile) // a regular file alone, never waiting on a FIFO
-	return b, info.Mode().Perm()&0o044 != 0, err
+	return err == nil && info.Mode().Perm()&0o044 != 0
 }
 
 // generatedUser is the account serve makes when none is given.

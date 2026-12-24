@@ -73,9 +73,9 @@ func TestNew(t *testing.T) {
 				return c, nil
 			}
 		}
-		was, wasShared := listen, listenShared
-		listen, listenShared = kept(was), kept(wasShared)
-		t.Cleanup(func() { listen, listenShared = was, wasShared })
+		was := listen
+		listen = kept(was)
+		t.Cleanup(func() { listen = was })
 		if _, err := rootCfg(t, "nonsense").New(t, clock.NewDriven(epoch)); err == nil {
 			t.Fatal("New with a bad admin address succeeded")
 		}

@@ -214,7 +214,7 @@ ends the program with the node.
 Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
 is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
 announced. The program and the guest end when the node does. On Linux that is so whichever way it ends; elsewhere a tyto that
-crashes, or is ended by any signal but SIGINT and SIGTERM, leaves the program running, to be ended by hand. A host that vanishes without the
+crashes, or is ended by any signal but SIGINT, SIGTERM and SIGHUP, leaves the program running, to be ended by hand. A host that vanishes without the
 node's say (the program killed from outside, or crashing) is a power loss to the computer: it turns off, and `failures`
 lists it with kind `host` and the computer's id, a marker the log names too. The operator's `snapshot` and `restore`
 answer 409 while the computer is on or changing its power, and a restore does for a snapshot that holds it so: a process is
@@ -417,7 +417,8 @@ gets the BMC's own not-ready answer.
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
 it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
 Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
-login, and answers only what its firmware serves without one. Its flash and its reset to factory are as the BMC's.
+login, and answers only what its firmware serves without one. Keep a file that holds the password at mode 0600: one that its
+group or others can read is taken with a warning. Its flash and its reset to factory are as the BMC's.
 
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
@@ -682,13 +683,15 @@ curl -s --unix-socket /tmp/tyto-admin.sock -H "Authorization: Bearer $TYTO_ADMIN
     http://localhost/admin/v1/status
 ```
 
-The socket is made at mode 0600 and removed when the node stops. The operator API changes what the node answers, so keep it
+The socket is made at mode 0600 and removed when the node stops. One that a killed run left at the path is replaced; a socket
+that a program has open, or anything else there, is not, and the start is refused. The operator API changes what the node answers, so keep it
 off any network the tool under test can reach: the loopback default or a socket. `status` reports `exposure` when it is
 anywhere else. It speaks plain HTTP, not TLS. On a replay the machine and controller routes, `snapshot` and `restore` answer
 404; see [operator.md](operator.md). The Redfish address defaults to `:8443`, every interface; give `--addr 127.0.0.1:8443`
 if the tool under test runs on the same host.
 
-Stop the node with SIGINT (Ctrl-C) or SIGTERM. It exits 0. One sent while the node starts waits for the start: the node
+Stop the node with SIGINT (Ctrl-C), SIGTERM or SIGHUP, which a closed terminal sends and a run under `nohup` ignores. It
+exits 0. One sent while the node starts waits for the start: the node
 then ends, with 0, or with the exit of a start that failed. From a script, stop the process you started, by its PID:
 
 ```
