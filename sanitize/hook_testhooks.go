@@ -102,7 +102,7 @@ func counted(name string, n int) {
 }
 
 // WorkDone is the steps counted under name since the last ResetWork: "decoded" counts the bytes inflated from coded
-// bodies.
+// bodies, "offsets" those read of the strings that hold JSON to tell where in one a value stands.
 func WorkDone(name string) int64 {
 	workMu.Lock()
 	defer workMu.Unlock()

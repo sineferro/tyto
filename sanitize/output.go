@@ -465,8 +465,9 @@ func (p *plan) held(text string, depth int) ([]leftover, bool) {
 			deeper, _ := p.held(v, depth+1)
 			left = append(left, deeper...)
 		}
+		in := offsets{raw: raw}
 		for _, l := range left {
-			l.at = s.Start + rawAt(raw, l.at)
+			l.at = s.Start + in.of(l.at)
 			out = append(out, l)
 		}
 		return nil
@@ -474,25 +475,35 @@ func (p *plan) held(text string, depth int) ([]leftover, bool) {
 	return out, err == nil
 }
 
-// rawAt is the offset in raw, a JSON string with its quotes, of what stands n bytes into the string it reads as.
-func rawAt(raw []byte, n int) int {
-	at := 1
-	for n > 0 && at < len(raw)-1 {
+// offsets gives where in raw, a JSON string with its quotes, what stands n bytes into the string it reads as is. It goes on
+// from the last place asked for, so asking for each in turn reads raw once.
+type offsets struct {
+	raw   []byte
+	at, n int
+}
+
+func (o *offsets) of(n int) int {
+	if o.at == 0 || n < o.n {
+		o.at, o.n = 1, 0
+	}
+	from := o.at
+	for o.n < n && o.at < len(o.raw)-1 {
 		size, read := 1, 1
-		if raw[at] == '\\' {
+		if o.raw[o.at] == '\\' {
 			size = 2
-			if raw[at+1] == 'u' {
+			if o.raw[o.at+1] == 'u' {
 				size = 6
-				if r, err := strconv.ParseUint(string(raw[at+2:at+6]), 16, 32); err == nil && r >= 0xd800 && r < 0xdc00 &&
-					bytes.HasPrefix(raw[at+6:], []byte(`\u`)) {
+				if r, err := strconv.ParseUint(string(o.raw[o.at+2:o.at+6]), 16, 32); err == nil && r >= 0xd800 && r < 0xdc00 &&
+					bytes.HasPrefix(o.raw[o.at+6:], []byte(`\u`)) {
 					size = 12
 				}
-				read = len(rules.Unquote(slices.Concat([]byte{'"'}, raw[at:at+size], []byte{'"'})))
+				read = len(rules.Unquote(slices.Concat([]byte{'"'}, o.raw[o.at:o.at+size], []byte{'"'})))
 			}
 		}
-		at, n = at+size, n-read
+		o.at, o.n = o.at+size, o.n+read
 	}
-	return at
+	counted("offsets", o.at-from)
+	return o.at
 }
 
 // withoutETags is doc with each @odata.etag member, by its name read and case aside, that drop takes left out, in

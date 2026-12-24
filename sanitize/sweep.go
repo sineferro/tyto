@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/credential"
 	"github.com/sineferro/tyto/internal/identity"
@@ -635,16 +634,16 @@ const minGluedSecret = 6
 
 // oneKind says whether text is all letters or all digits.
 func oneKind(text string) bool {
-	return strings.Trim(text, "0123456789") == "" || strings.IndexFunc(text, func(r rune) bool {
-		return r >= utf8.RuneSelf || !isLetter(byte(r))
-	}) < 0
+	return strings.Trim(text, "0123456789") == "" ||
+		!slices.ContainsFunc([]byte(text), func(c byte) bool { return !isLetter(c) })
 }
 
-// distinct says whether an original is unlikely to stand inside other text by chance: one an echoed credential
-// could be, or an identifier of twelve hex digits or more. A short name part, a domain or a word is none.
+// distinct says whether an original is unlikely to stand inside other text by chance: one of letters and digits, or of
+// many digits, by its characters alone, as a serial that reads as a number is no less one; or an identifier of twelve
+// hex digits or more. A short name part, a domain or a word is none.
 func distinct(text, class string) bool {
 	c := identity.Class(class)
-	return echoed(text, noVocabulary) || (sweeps[c] == sweepHex || c == identity.Cert) && len(identity.Hex(text)) >= 12
+	return mixed(text) || longDigits(text) || (sweeps[c] == sweepHex || c == identity.Cert) && len(identity.Hex(text)) >= 12
 }
 
 // hexBeside says whether a hex digit stands right before or after [i, j) of t, which makes an address there part
@@ -652,9 +651,6 @@ func distinct(text, class string) bool {
 func hexBeside(t string, i, j int) bool {
 	return i > 0 && isHexDigit(t[i-1]) || j < len(t) && isHexDigit(t[j])
 }
-
-// noVocabulary is the vocabulary distinct reads by: an original equal to a word of it was never collected.
-var noVocabulary = &rules.Vocabulary{}
 
 // masks are the spans of t that a report showing t hides: each original where the sweep would take it, and each
 // one glued that it reports.

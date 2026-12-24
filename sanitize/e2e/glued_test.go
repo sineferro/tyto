@@ -166,3 +166,32 @@ func TestGluedInManyNumbers(t *testing.T) {
 		t.Errorf("exit %d with %d findings, want 1 and 65", r.code, n)
 	}
 }
+
+// A serial of digits, an e and digits reads as a number and is one of letters and digits all the same: glued, it is reported
+// from eight characters on.
+func TestGluedExponentSerial(t *testing.T) {
+	for _, c := range []struct {
+		serial, value string
+		at            []int
+	}{
+		{"12345E67", `"x12345E67y"`, []int{1}},
+		{"12345E67", `912345e678`, []int{1}},
+		{"1234E56", `"x1234E56y"`, nil},
+		{"1234E56", `91234e567`, nil},
+	} {
+		t.Run(c.serial+" in "+c.value, func(t *testing.T) {
+			out, r := sanitized(t, small(t, nil, jsonAt(sys, classify("SerialNumber", c.serial)),
+				jsonAt(sys+"/b", `{"Reading":`+c.value+`}`)), testKey)
+			var at []int
+			for _, f := range reportOf(t, out).Findings {
+				if f.Pointer != "/Reading" || f.Matcher != "kept-serial" {
+					t.Errorf("finding %+v, want only a kept serial of the reading", f)
+				}
+				at = append(at, f.Offset)
+			}
+			if !slices.Equal(at, c.at) || (r.code == 1) != (len(c.at) > 0) {
+				t.Errorf("exit %d with findings at %v, want them at %v", r.code, at, c.at)
+			}
+		})
+	}
+}

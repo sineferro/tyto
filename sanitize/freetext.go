@@ -499,8 +499,12 @@ func partValue(text string, kind int) string {
 // strong says whether a value read from a URL is swept beyond its URL too: eight characters or more, a letter and
 // a digit, no number and no word of the vocabulary.
 func strong(v string, vocab *rules.Vocabulary) bool {
-	return utf8.RuneCountInString(v) >= 8 && strings.ContainsAny(v, "0123456789") &&
-		strings.ContainsFunc(v, unicode.IsLetter) && !number.MatchString(v) && !vocab.HasFold(v)
+	return mixed(v) && !number.MatchString(v) && !vocab.HasFold(v)
+}
+
+// mixed says whether v is of eight characters or more, a letter and a digit among them.
+func mixed(v string) bool {
+	return utf8.RuneCountInString(v) >= 8 && strings.ContainsAny(v, "0123456789") && strings.ContainsFunc(v, unicode.IsLetter)
 }
 
 // looksSecret says whether a value could be taken for a secret wherever it stands: eight characters or more, two or more
@@ -536,8 +540,11 @@ const minDigits = 16
 // echoed says whether a credential value is swept wherever it appears, not only redacted where it stands: a strong
 // one, or one of digits alone, at least minDigits of them.
 func echoed(v string, vocab *rules.Vocabulary) bool {
-	return strong(v, vocab) || len(v) >= minDigits && strings.Trim(v, "0123456789") == ""
+	return strong(v, vocab) || longDigits(v)
 }
+
+// longDigits says whether v is of digits alone, at least minDigits of them.
+func longDigits(v string) bool { return len(v) >= minDigits && strings.Trim(v, "0123456789") == "" }
 
 // embeddedJSON is the document a string holds, if it is one: an object or an array, any white space before it.
 func embeddedJSON(v string) ([]byte, bool) {

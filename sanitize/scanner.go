@@ -801,12 +801,12 @@ func (j *jsonScan) embedded(w where, outer rules.Leaf, v string, depth int, at f
 		if js.Number {
 			return j.numberAt(w, js, string(raw), beside[start], at(start))
 		}
-		in := rules.Unquote(raw)
+		in, inner := rules.Unquote(raw), offsets{raw: raw}
 		found, err := j.credentialAt(w, js, in, beside[start], at(start+1))
 		if err != nil || found {
 			return err
 		}
-		return j.embedded(w, js, in, depth+1, func(n int) int { return at(start + rawAt(raw, n)) })
+		return j.embedded(w, js, in, depth+1, func(n int) int { return at(start + inner.of(n)) })
 	})
 	return err
 }

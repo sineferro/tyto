@@ -176,16 +176,17 @@ follow. The stage that fills a member is in parentheses. Every member is always 
   digits inside a host label, a password written against other text), is left as it stands and is a `kept` finding,
   matcher `kept-<class>`, at the string and the offset where it starts, the class as the sweep collected it
   (`kept-serial`, `kept-mac`, `kept-secret` and so on). One inside a longer JSON number is reported by the same rule.
-  An identifier is reported where it is unlikely to stand there by chance: one a credential could echo, or one of
-  twelve hex digits or more. A secret is reported unless it is an ordinary word, or shorter than 6 characters and of
-  letters alone or of digits alone (`root`, `12`); `public`, `123456` and `pa55` are reported. At each offset the
-  longest is reported, and none inside another that is. An address that a further hex digit continues is none. The
-  same masking hides a glued original in `drops`, `droppedETags` and `counts.types`. An original glued in a TLS
-  subject or issuer is reported at `capture.json` `/tls/subject` or `/tls/issuer`. Of one original, the first 64
-  places (`maxKeptOf`) are each a finding. The 65th is one finding that counts the rest, its context `and more places
-  of the same original, counted in this finding`; the places after it are not listed. A waiver names a kept finding
-  as any other: its `file`, `pointer`, `offset` and `matcher` (`kept-<class>`), and a waiver of the counted finding
-  waives every place it counts.
+  An identifier is reported where it is unlikely to stand there by chance: one of 8 characters or more, a letter and
+  a digit among them, one of 16 digits or more, or a MAC, UUID or certificate fingerprint of 12 hex digits or more. A
+  secret is reported unless it is an ordinary word, or shorter than 6 characters and of letters alone or of digits
+  alone (`root`, `12`); `public`, `123456` and `pa55` are reported. At each offset the longest is reported, and none
+  inside another that is. An address that a further hex digit continues is none. The same masking hides a glued
+  original in `drops`, `droppedETags` and `counts.types`. An original glued in a TLS subject or issuer is reported at
+  `capture.json` `/tls/subject` or `/tls/issuer`. Of one original, the first 64 places (`maxKeptOf`) are each a
+  finding. The 65th is one finding that counts the rest, its context `and more places of the same original, counted
+  in this finding`; the places after it are not listed. A waiver names a kept finding as any other: its `file`,
+  `pointer`, `offset` and `matcher` (`kept-<class>`), and a waiver of the counted finding waives every place it
+  counts.
 - `findings[].sha256`: the SHA-256 of the place (file, pointer, offset, matcher and kind, joined by NUL bytes). It
   names the finding. It is never a hash of the value.
 - `findings[].context`: up to 32 bytes (`window`) on each side of the match. The match, and every identifier shape,
