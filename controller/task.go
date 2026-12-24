@@ -100,7 +100,7 @@ func (s *Sim) taskAnswer(r *Request, snap machine.Instant) (Answer, bool) {
 			return Answer{Status: 200, Header: head, Body: t.view(r.Path, u.Type)}, true
 		}
 	}
-	return s.notFound(r.Path), true
+	return s.missing(r.Path, snap.Now()), true
 }
 
 // accepted is the answer to an update that made a Task: 202, naming the Task and holding it.

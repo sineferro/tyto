@@ -963,3 +963,28 @@ func TestSimpleUpdateImage(t *testing.T) {
 		}
 	})
 }
+
+// handover is a relay that keeps whether the request it was handed carried a stream.
+type handover struct {
+	relaySpy
+	streamed *bool
+}
+
+func (h handover) Relay(_ context.Context, r *controller.Request, _ machine.Instant) controller.Answer {
+	*h.streamed = r.Stream != nil
+	return controller.Answer{Status: 200}
+}
+
+// A POST a view hands over both read and streamed reaches a relay that owns its path as read alone.
+func TestRelayIsHandedNoStreamOfAReadBody(t *testing.T) {
+	streamed := false
+	owns := func(p string) bool { return p == simpleURI }
+	w := updateRig(t, families[0], updated(), relaying(owns, handover{streamed: &streamed}))
+	body := `{"ImageURI":""}`
+	w.sim.Do(context.Background(), &controller.Request{Method: "POST", Path: simpleURI, Body: []byte(body),
+		Write: handed(t, body), Stream: strings.NewReader(body), Length: int64(len(body)),
+		Header: []wire.Header{basicFor(admin)}})
+	if streamed {
+		t.Error("the relay was handed a stream, which only a view's own reading of it may make")
+	}
+}

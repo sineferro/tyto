@@ -272,6 +272,17 @@ func (b *logbook) rebooted(until time.Time) {
 	b.up(b.clk.Now())
 }
 
+// boots has the logs be of a controller that is booting until until, as one already under way.
+func (b *logbook) boots(until time.Time) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.booting, b.until = true, until
+	b.mu.Unlock()
+	b.wakeAt(until)
+}
+
 // wakeAt has the logs look at the machine once the node clock reaches at, so that a controller that comes up then
 // sends what it appends without waiting for the machine to move.
 func (b *logbook) wakeAt(at time.Time) {

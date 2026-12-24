@@ -781,9 +781,7 @@ func (t *table) unauthorised(s *Sim, path string, now time.Time) Answer {
 // not found is the controller's own.
 func (s *Sim) form(a Answer, path string, now time.Time) Answer {
 	if a.Status == 0 {
-		nf := s.notFound(path)
-		nf.Header = s.dated(nf.Header, now)
-		return nf
+		return s.missing(path, now)
 	}
 	h := slices.Clone(a.Header)
 	for i, x := range h {

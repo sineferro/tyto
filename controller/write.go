@@ -356,9 +356,7 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 		s.record(r.Method, r.Path, "")
 		return s.reply(f.Unsupported.V, now, "", action(r.Path)), true
 	case s.acts(r.Path) && !s.advertised(r.Path):
-		a := s.notFound(r.Path)
-		a.Header = s.dated(a.Header, now)
-		return a, true
+		return s.missing(r.Path, now), true
 	case r.Method != http.MethodPatch:
 		if res, ok := s.src.Captured(r.Path); ok && res.Status/100 == 2 {
 			s.record(r.Method, r.Path, "")

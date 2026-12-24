@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/wire"
 )
 
 func TestUpdateShownEndedHoldsNothing(t *testing.T) {
@@ -103,6 +104,34 @@ func TestUpdateShownEndedHoldsNothing(t *testing.T) {
 				answered = &a
 			}
 			taskOf(t, *answered)
+		})
+	}
+}
+
+// An image handed over read, with no stream, takes the writer's turn once, as a streamed one does.
+func TestUpdateOfAReadBody(t *testing.T) {
+	for _, path := range []string{pushURI, multiURI} {
+		t.Run(path, func(t *testing.T) {
+			cfg := updated()
+			w := updateRig(t, families[0], cfg)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var waited atomic.Bool
+			defer controller.OnWriteWait(func() {
+				waited.Store(true)
+				cancel() // it would wait for itself
+			})()
+			body, header := imgGood, []wire.Header{basicFor(admin)}
+			if path == multiURI {
+				var ct wire.Header
+				body, ct = mpart(filePart(imgGood))
+				header = append(header, ct)
+			}
+			a := w.sim.Do(ctx, &controller.Request{Method: "POST", Path: path, Body: body, Header: header})
+			if waited.Load() {
+				t.Fatal("the push waited for a turn")
+			}
+			taskOf(t, a)
 		})
 	}
 }

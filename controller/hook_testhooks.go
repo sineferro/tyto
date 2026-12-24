@@ -89,6 +89,21 @@ func OnUnland(f func()) func() {
 	return func() { taking.Store(nil) }
 }
 
+// looking is what looked calls.
+var looking atomic.Pointer[func()]
+
+func looked() {
+	if f := looking.Load(); f != nil {
+		(*f)()
+	}
+}
+
+// onLook has f called for each report entry a refresh looks at, until the returned func is called.
+func onLook(f func()) func() {
+	looking.Store(&f)
+	return func() { looking.Store(nil) }
+}
+
 // writeWaiting is what writeWaits calls.
 var writeWaiting atomic.Pointer[func()]
 

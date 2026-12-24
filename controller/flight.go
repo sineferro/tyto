@@ -107,11 +107,13 @@ func (s *Sim) phased(id int, digest string, writes []machine.WriteSlot, now time
 	u.Ledger.move(id, func(run *Run) {
 		run.SHA256, run.Phase, run.Sets, run.Task = digest, PhaseTransfer, slotVersions(writes), taskPath(u.Collection, f.task)
 	})
-	s.updates.mu.Lock()
-	if !s.stalls(s.updates, f, PhaseTransfer) {
-		s.verify(s.updates, f)
-	}
-	s.updates.mu.Unlock()
+	func() {
+		s.updates.mu.Lock()
+		defer s.updates.mu.Unlock() // a node that recovers a panic here saves the updates next
+		if !s.stalls(s.updates, f, PhaseTransfer) {
+			s.verify(s.updates, f)
+		}
+	}()
 	return s.accepted(s.updates.current(t), now)
 }
 

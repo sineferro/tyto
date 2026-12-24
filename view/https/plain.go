@@ -4,6 +4,7 @@ package https
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -33,7 +34,12 @@ func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn, c Controll
 		if err != nil || len(body) > maxBody {
 			return
 		}
-		a := c.Do(ctx, request(req, body, true))
+		r := request(req, body, true)
+		// An update is taken from a stream alone, and this view cannot ask whether the path is one of its.
+		if req.Method == http.MethodPost {
+			r.Stream, r.Length = bytes.NewReader(body), int64(len(body))
+		}
+		a := c.Do(ctx, r)
 		if !streamAnswer(w, req.Method, a) || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) {
 			return
 		}

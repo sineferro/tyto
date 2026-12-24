@@ -43,7 +43,8 @@ type Request struct {
 	Unread                 bool
 	Fault                  string // the protocol fault the view applies to it, which the log marks; "" for none
 	// Stream is the body of a request the controller reads itself, exactly Length bytes: Body, Write and Unread are
-	// then not set. A body left unread closes the connection once the request is answered.
+	// then not set, but by a view that had read the body before it knew how it would be taken. A body left unread closes
+	// the connection once the request is answered.
 	Stream io.Reader
 	Length int64
 	// Abort ends the reads of Stream at once, as a client that went away would, so that nothing waits on a slow one.
@@ -476,8 +477,15 @@ func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 	if s.Down() {
 		return s.booting(r)
 	}
-	// An image takes its turn once it is read, which may be long.
-	if writes[r.Method] && r.Stream == nil {
+	// An image takes its turn once it is read, which may be long, and so does what else is streamed here. A SimpleUpdate
+	// handed over with no stream is an ordinary write.
+	_, own := s.Streams(r.Method, r.Path)
+	if !own && r.Body != nil && r.Stream != nil {
+		read := *r // a relayed controller is handed what the view read, as it is over HTTPS
+		read.Stream, read.Length = nil, 0
+		r = &read
+	}
+	if writes[r.Method] && (!own || r.Stream == nil && s.fetches(r.Path)) {
 		if !s.writer.take(ctx, writeWaits) {
 			return Answer{Unanswered: true}
 		}
@@ -776,6 +784,13 @@ func (s *Sim) notFound(path string) Answer {
 		}
 	}
 	return s.absent(form, path)
+}
+
+// missing is notFound dated at now on the reference.
+func (s *Sim) missing(path string, now time.Time) Answer {
+	a := s.notFound(path)
+	a.Header = s.dated(a.Header, now)
+	return a
 }
 
 // absent is the 404 of a path the capture holds none of, in form.

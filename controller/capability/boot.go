@@ -385,8 +385,9 @@ func (m *mirror) check(p controller.Property) controller.Verdict {
 	return controller.Unjudged
 }
 
-// act stages the mode and the entries to the next POST: the entries asked for first, the rest after them as held,
-// and, where entries name boot options, the system's order with the options they name first.
+// act stages the mode and the entries to the next POST: the entries asked for first, the rest after them as shown,
+// and, where entries name boot options, the system's order with the options they name first, naming every option an
+// entry does in the entries' order.
 func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.Act {
 	settings := map[string]string{}
 	for _, p := range props {
@@ -397,7 +398,7 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 			var asked []string
 			_ = json.Unmarshal(p.Value, &asked)
 			fixed := append([]string{}, asked...)
-			for _, e := range m.held(snap) {
+			for _, e := range m.shownOrder(snap) {
 				if !slices.Contains(asked, e) {
 					fixed = append(fixed, e)
 				}
@@ -407,16 +408,25 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 			if m.after == "" {
 				continue
 			}
-			var first []string
-			for _, e := range asked {
-				if o := m.optionOf(e); o != "" && !slices.Contains(first, o) {
-					first = append(first, o)
-				}
-			}
-			order := first
+			first := m.optionsNamed(asked)
+			order := slices.Clone(first)
 			for _, o := range m.orderNow(snap) {
 				if !slices.Contains(first, o) {
 					order = append(order, o)
+				}
+			}
+			// An order that lacks an option an entry names would not show the entries as asked.
+			if len(first) > 0 {
+				named := m.optionsNamed(fixed)
+				for _, o := range named {
+					if !slices.Contains(order, o) {
+						order = append(order, o)
+					}
+				}
+				for i, k := 0, 0; i < len(order); i++ {
+					if slices.Contains(named, order[i]) {
+						order[i], k = named[k], k+1
+					}
 				}
 			}
 			if len(order) > 0 {
@@ -426,6 +436,17 @@ func (m *mirror) act(props []controller.Property, snap machine.Instant) machine.
 		}
 	}
 	return machine.Stage{Computer: m.computer, Settings: settings}
+}
+
+// optionsNamed are the boot options entries name, each once, in their order.
+func (m *mirror) optionsNamed(entries []string) []string {
+	var out []string
+	for _, e := range entries {
+		if o := m.optionOf(e); o != "" && !slices.Contains(out, o) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // orderNow is the boot order the firmware reads now: the machine's, else the captured one.

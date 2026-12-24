@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/platform"
 )
 
@@ -222,4 +223,28 @@ func TestPushWallBound(t *testing.T) {
 			t.Errorf("the push ended after %v of wall time, want %v", waited, pushWall)
 		}
 	})
+}
+
+// A GET of a path that is not the event service's is left to the controller without its logs being looked at.
+func TestEventReadLooksAtItsOwnPathsAlone(t *testing.T) {
+	looked := &lookedAt{history: history{whole: true}}
+	s := &Sim{src: collections{}, book: &logbook{m: looked, clk: clock.NewDriven(time.Unix(0, 0)),
+		sent: &sender{svc: &Events{Subscriptions: "/subscriptions", Stream: "/stream"}}}}
+	for path, want := range map[string]int{"/elsewhere": 0, "/subscriptions/9": 1} {
+		looked.events = 0
+		s.eventRead(&Request{Method: "GET", Path: path}, seqAt(0))
+		if looked.events != want {
+			t.Errorf("%s: the logs looked %d times, want %d", path, looked.events, want)
+		}
+	}
+}
+
+type lookedAt struct {
+	history
+	events int
+}
+
+func (c *lookedAt) Events(after uint64) ([]machine.Batch, <-chan struct{}, bool) {
+	c.events++
+	return c.history.Events(after)
 }

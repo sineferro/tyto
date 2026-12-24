@@ -3,10 +3,13 @@
 package e2e_test
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/platform"
 )
 
 // TestResetReachesTheMachine pins that a controller's own reset is the machine's BMC reset for that controller, so
@@ -77,6 +80,44 @@ func TestResetOfAnUnwiredController(t *testing.T) {
 				}
 			}()
 			w.sim.Reset()
+		})
+	}
+}
+
+// A controller moved to another level while it boots goes on booting there, though the level it left grew no log: its
+// logs take nothing the machine does meanwhile, and log its reset as the boot ends.
+func TestBootCarriedToAGrownLog(t *testing.T) {
+	const svc = "/redfish/v1/Systems/S/LogServices/L"
+	f := families[0]
+	tree := writeTree()
+	tree[svc] = allowing("GET", `{"@odata.id":"`+svc+`","Entries":{"@odata.id":"`+svc+`/Entries"}}`)
+	tree[svc+"/Entries"] = allowing("GET", `{"@odata.id":"`+svc+`/Entries","Members":[],"Members@odata.count":0}`)
+	entry := func(message string, on platform.LogTrigger) platform.LogEntry {
+		return platform.LogEntry{EntryType: "Event", Severity: "OK", Message: message, On: []platform.LogTrigger{on}}
+	}
+	logs := []controller.EventLog{{Name: "sel", Service: svc, Entries: svc + "/Entries", Model: platform.LogModel{
+		Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
+			"up":  entry("the reset", platform.LogTrigger{Event: "controller-reset"}),
+			"fan": entry("the fan", platform.LogTrigger{Key: "fan.power"})}}}}
+	level := func(logged bool) *wrig {
+		w := withReset(writesWith(f.forms, nil))
+		if logged {
+			w.Logs = logs
+		}
+		return writeRigOn(t, f, tree, controller.WithWrites(w))
+	}
+	for name, logged := range map[string]bool{"from a level with a log": true, "from a level with none": false} {
+		t.Run(name, func(t *testing.T) {
+			from, to := level(logged), level(true)
+			from.sim.Reset()
+			to.sim.Continue(from.sim)
+			to.m.Publish(machine.Command{}, machine.Change{Key: "fan.power", Value: ok("On")})
+			to.after(time.Hour)
+			list := string(to.do("GET", svc+"/Entries", "", basicFor(admin)).Body)
+			first := string(to.do("GET", svc+"/Entries/1", "", basicFor(admin)).Body)
+			if !strings.Contains(list, `"Members@odata.count":1`) || !strings.Contains(first, "the reset") {
+				t.Errorf("the log holds %s, the first %s; want the reset's entry alone", list, first)
+			}
 		})
 	}
 }

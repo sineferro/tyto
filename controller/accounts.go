@@ -292,9 +292,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 	defer t.mu.Unlock()
 	a := t.byID(id)
 	if a == nil {
-		nf := s.notFound(r.Path)
-		nf.Header = s.dated(nf.Header, now)
-		return nf, true
+		return s.missing(r.Path, now), true
 	}
 	f := s.writeRules.Forms
 	switch r.Method {

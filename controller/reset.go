@@ -110,6 +110,9 @@ func (s *Sim) Continue(from *Sim) {
 		return
 	}
 	s.reports.pause(until)
+	if from.book == nil {
+		s.book.boots(until) // there was no log to carry the boot from
+	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.downUntil = until

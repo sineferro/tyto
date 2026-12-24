@@ -475,6 +475,9 @@ func colonHex(b []byte) string {
 func (a *attest) shown(path string, snap machine.Instant) []controller.Property {
 	at := map[string]any{}
 	for _, m := range a.parts {
+		if path != m.integrity && path != m.cert && !slices.ContainsFunc(m.shows, func(f form) bool { return f.path == path }) {
+			continue
+		}
 		r := a.read(m, snap)
 		if path == m.integrity && !r.asCaptured {
 			ms, sum := m.digests(r)
