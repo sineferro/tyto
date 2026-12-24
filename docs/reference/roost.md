@@ -366,7 +366,7 @@ A refusal is a fixed answer. Its status is 200 to 599.
 | Key | Holds |
 |---|---|
 | `conns` | the most open connections, over 0; the listener's default where left out. A zero or a negative cap is refused |
-| `guard` | how long a socket may wait on its client, over 0; the listener's default where left out. A zero is refused |
+| `guard` | how long a socket may wait on its client, over 0; the listener's default, 10 s, where left out. A zero is refused. It is renewed for each part of an answer, but an answer that a level move or a restore waits for has one in all |
 
 The `dmtf` baseline gives every write form but `precondition` and `annotated`, the standard Base messages, as
 `provisional`, and the run's status lists them as such. A family gives a form only to differ from them, and one it gives

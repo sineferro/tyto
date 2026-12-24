@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/sineferro/tyto/emulated/endpoint"
@@ -24,8 +23,7 @@ const (
 	// redialEvery is how long a part waits before it connects again, whatever made it let go: the emulator's socket is not yet
 	// there, or it cut the connection off. It is the bound on how often a part meets an emulator that accepts and closes.
 	redialEvery = 100 * time.Millisecond
-	// maxSocket is the longest path a unix socket has on this system, its end not counted.
-	maxSocket = len(syscall.RawSockaddrUnix{}.Path) - 1
+	maxSocket   = qemu.MaxSocket
 )
 
 // newParts are the parts of r, each as its kind says, in the order of the recipe. A clock chip tells what now says and gives

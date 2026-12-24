@@ -553,10 +553,10 @@ func readSnapshot(b []byte, limits map[string]bounds, believers map[answerer.ID]
 //
 // A restore is one step to the node's clients, as a move to another level is: the requests under way end before the
 // state is taken, and those that come meanwhile wait, answered on the state restored, or on the old one where the
-// restore fails. A body still streaming in, a firmware upload's, is cut, so that a slow client never holds it up; a
-// snapshot the node would refuse is refused before that, and leaves the requests under way alone. The operator's acts
-// are held off only while the state is checked and taken. A panic while it is taken may leave the machine restored and
-// the controllers not; the crash then restarts them with the state they held.
+// restore fails. A body still streaming in, a firmware upload's, is cut, and an answer not read within one guard is too,
+// so that a slow client never holds it up; a snapshot the node would refuse is refused before that, and leaves the
+// requests under way alone. The operator's acts are held off only while the state is checked and taken. A panic while it
+// is taken may leave the machine restored and the controllers not; the crash then restarts them with the state they held.
 func (n *Node) restore(b []byte) error {
 	n.levelmu.Lock()
 	defer n.unlockLevel()
@@ -579,7 +579,7 @@ func (n *Node) restore(b []byte) error {
 		// Ended before the door opens, as a request let in reads the surface's copy, which until then is the state
 		// before; and with the operator's acts held off, so that a set of the surface made since the state was taken
 		// stands.
-		for _, s := range l.surfaces() {
+		for _, s := range l.loaded() {
 			s.Reset()
 		}
 		if l.ipmi != nil {

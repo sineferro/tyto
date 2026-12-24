@@ -365,24 +365,31 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				t.Errorf("%d orders to power off on the new machine, want the one owed", n)
 			}
 		})
-		t.Run("a reset of the firmware drops the order that its line was owed", func(t *testing.T) {
-			e, f, _ := heldRig(t, levelled)
-			words := logLines(t)
-			raised(t, e, f, words)
-			took := countTaken(e)
-			set(t, e, f, true)
-			words.awaitPast(t, emulated.PowerDropped, 1)
-			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
-			through(t, e)
-			until(t, e, "the host on", powerIs(machine.PowerOn))
-			// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
-			for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
-				fedAfter(t, e, machine.Condition{Component: "board", Health: health})
-			}
-			if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
-				t.Errorf("%d orders to power off were taken, want none", n)
-			}
-		})
+		for name, reset := range map[string]func(*testing.T, *emuNode, *qemutest.Proc){
+			"the operator's reset of the firmware": func(t *testing.T, e *emuNode, _ *qemutest.Proc) {
+				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
+			},
+			"the firmware's own reset": ownReset,
+		} {
+			t.Run(name+" drops the order that its line was owed", func(t *testing.T) {
+				e, f, _ := heldRig(t, levelled)
+				words := logLines(t)
+				raised(t, e, f, words)
+				took := countTaken(e)
+				set(t, e, f, true)
+				words.awaitPast(t, emulated.PowerDropped, 1)
+				reset(t, e, f)
+				through(t, e)
+				until(t, e, "the host on", powerIs(machine.PowerOn))
+				// Two pushes of the feed's, each after a batch of the test's, so that one began after the power on had ended.
+				for _, health := range []string{machine.HealthWarning, machine.HealthCritical} {
+					fedAfter(t, e, machine.Condition{Component: "board", Health: health})
+				}
+				if n := took.of(machine.Power{Computer: "host", Op: machine.Off}); n != 0 {
+					t.Errorf("%d orders to power off were taken, want none", n)
+				}
+			})
+		}
 		// running has the computer of a level line on while the line stands released, as a firmware that is up may leave it.
 		running := func(t *testing.T, e *emuNode, words *lineLog) {
 			t.Helper()

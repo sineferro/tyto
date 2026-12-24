@@ -177,12 +177,7 @@ const readPause = 5 * time.Millisecond
 // answerIPMI answers the datagrams that come while l is served, one at a time, until ctx ends or the socket is lost. A panic
 // in it is l's crash.
 func (n *Node) answerIPMI(ctx context.Context, g *gate, l *life) (err error) {
-	defer func() {
-		if recover() != nil {
-			n.crash(l, ipmiSurface)
-			err = nil
-		}
-	}()
+	defer caught(func() { n.crash(l, ipmiSurface); err = nil })
 	d := g.door(n.index).(*door)
 	defer context.AfterFunc(ctx, func() { d.Close() })()
 	l.ipmi.serving = ctx

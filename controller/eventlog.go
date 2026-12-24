@@ -263,13 +263,13 @@ func (b *logbook) rebooted(until time.Time) {
 		return
 	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.sync()
 	b.booting, b.until = true, until
 	b.halt()
 	// Woken before it looks, so that an until that passes between the two is not missed.
 	b.wakeAt(until)
 	b.up(b.clk.Now())
-	b.mu.Unlock()
 }
 
 // wakeAt has the logs look at the machine once the node clock reaches at, so that a controller that comes up then
@@ -727,22 +727,21 @@ func (s *Sim) Follow(ctx context.Context) {
 		s.book.sent.start(ctx, !s.book.down())
 	}
 	s.book.mu.Unlock()
-	go func() {
+	look := func() <-chan struct{} {
+		s.book.mu.Lock()
+		defer s.book.mu.Unlock()
+		return s.book.sync()
+	}
+	go s.guard(func() {
 		defer cancel()
-		for {
-			s.book.mu.Lock()
-			more := s.book.sync()
-			s.book.mu.Unlock()
-			if more == nil {
-				return
-			}
+		for more := look(); more != nil; more = look() {
 			select {
 			case <-more:
 			case <-ctx.Done():
 				return
 			}
 		}
-	}()
+	})
 }
 
 // Stop ends what follows the machine for the controller, its pushes and its streams, as its crash does: it is down for

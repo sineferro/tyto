@@ -15,6 +15,18 @@ import (
 	"github.com/sineferro/tyto/platform"
 )
 
+// watch runs the self-levelling until ctx ends. A panic in it is the crash of the life the node is in, and it goes on from
+// where the node then stands: paced as the lives are, where it panics again and again.
+func (n *Node) watch(ctx context.Context) {
+	run := func() {
+		defer caught(func() { n.crashNow("watch") })
+		n.selfLevelling(ctx)
+	}
+	for quick := 0; pause(ctx, livesClock(), restartPause(quick)) && ctx.Err() == nil; quick++ {
+		run()
+	}
+}
+
 // selfLevelling follows the machine's batches and, whenever a firmware slot becomes active, takes the node to the one
 // bundle of its tree whose stated versions are the machine's, as a firmware image that takes effect leaves it. It follows
 // the machine of each level in turn, takes again a move a crash failed once the controllers restart, and ends with ctx.

@@ -328,13 +328,14 @@ type connection struct {
 
 // answer serves the connection's requests in turn. Anything it cannot frame closes the connection unanswered,
 // including a client speaking plain HTTP, whose bytes fail the handshake; but a body a controller would stream that
-// declares no length is answered 411 first. Reads from the client run under a
-// wall-time socket guard, so a client that stalls cannot hold its connection; the guard is lifted while the
-// controller answers, which may take as long as the node clock says. One guard covers the handshake and the first
-// request, head and body; the one armed for the next head is set once the controller has answered. Writes run under
-// the same guard, renewed for each part of an answer, so a client that stops reading cannot hold an answer, or what
-// it holds, for long. A panic is recovered here, and crashed called, before the connection closes, so whoever
-// supervises the listener hears of it before the client does.
+// declares no length is answered 411 first. Reads from the client run under a wall-time socket guard, so a client that
+// stalls cannot hold its connection; the guard is lifted while the controller answers, which may take as long as the
+// node clock says. One guard covers the handshake and the first request, head and body; the one armed for the next
+// head is set once the controller has answered. Writes run under the same guard, renewed for each part of an answer,
+// so a client that stops reading cannot hold an answer, or what it holds, for long; once a move or a restore waits for
+// the answer, the rest of it has one guard in all, so a client that reads slowly cannot hold that either. A panic is
+// recovered here, and crashed called, before the connection closes, so whoever supervises the listener hears of it
+// before the client does.
 func (cn *connection) answer(ctx context.Context, crashed func()) {
 	defer cn.conn.Close()
 	defer func() {
@@ -645,8 +646,12 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 	if err := cn.conn.SetReadDeadline(time.Now().Add(cn.guard)); err != nil {
 		return err
 	}
-	if err := cn.conn.SetWriteDeadline(time.Now().Add(cn.guard)); err != nil {
+	wr := &writing{conn: cn.conn, guard: cn.guard}
+	if err := wr.renew(); err != nil {
 		return err
+	}
+	if a.Waited != nil {
+		a.Waited(wr.hurry)
 	}
 	w := bufio.NewWriterSize(cn.conn, 16<<10)
 	parts := append([][]byte{a.Body}, a.Parts...)
@@ -671,14 +676,14 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 		return err
 	}
 	for _, p := range parts {
-		if err := cn.conn.SetWriteDeadline(time.Now().Add(cn.guard)); err != nil {
+		if err := wr.renew(); err != nil {
 			return err
 		}
 		if _, err := w.Write(p); err != nil {
 			return err
 		}
 	}
-	if err := cn.conn.SetWriteDeadline(time.Now().Add(cn.guard)); err != nil {
+	if err := wr.renew(); err != nil {
 		return err
 	}
 	return w.Flush()

@@ -79,7 +79,8 @@
 // Tell may take as long as it likes: it is called from one goroutine of the VM's own, never from Do, and what waits for it
 // is bounded, a guest's resets going first. Close does not wait for a call of Tell in progress, since the caller of Close
 // may be what Tell waits on; it returns once the process and every other goroutine of the VM has ended, and the goroutine
-// in Tell ends once that call returns, telling nothing more. A second Close returns once that too has happened.
+// in Tell ends once that call returns, telling nothing more. A second Close returns as the first does, without waiting for
+// that call.
 package vm
 
 import (
@@ -994,6 +995,7 @@ func (v *VM) Close() {
 	v.once.Do(func() {
 		v.dropAll()
 		_ = os.Remove(filepath.Join(v.cfg.Directory, noneFile))
+		_ = os.Remove(filepath.Join(v.cfg.Directory, ipmiSocket))
 		v.lock.Close()
 	})
 }

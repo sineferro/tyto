@@ -148,6 +148,7 @@ type Controller struct {
 	packets *net.UDPAddr // nil for no UDP forward
 	words   []Word
 	closed  bool
+	gone    bool                       // the last run was lost, and no start or stop has been ordered since
 	streams map[int]context.CancelFunc // of the links' streams, by link
 	wake    chan struct{}              // an order is waiting
 	tellers chan struct{}              // a word is waiting
@@ -242,6 +243,7 @@ func Open(cfg Config) (*Controller, error) {
 		c.quitStop()
 		c.closeLinks()
 		c.wg.Wait()
+		c.removeSockets()
 		lock.Close()
 		return nil, err
 	}
@@ -362,6 +364,13 @@ func (c *Controller) Stop() {
 // Reset is the operator's reset of the running emulator. It returns at once.
 func (c *Controller) Reset() { c.order(reset) }
 
+// Lost says whether the emulator was lost and has not been started since: a Reset or a Factory would then start nothing.
+func (c *Controller) Lost() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gone
+}
+
 // Addr is where the firmware's HTTPS service is forwarded from: a socket that only the node's relay and the controller's
 // own readiness poll reach, which no other program can take from under the emulator as it could a loopback port.
 func (c *Controller) Addr() net.Addr { return c.addr }
@@ -401,6 +410,22 @@ func (c *Controller) Dial(ctx context.Context, port int) (net.Conn, error) {
 	return dialBacklog(ctx, c.cfg.Clock, at.Name)
 }
 
+// removeSockets takes away the sockets the emulator listened at, which a kill left in the directory. A link's is ours,
+// and went with its listener.
+func (c *Controller) removeSockets() {
+	dir := c.cfg.Directory
+	paths := append(c.USBSockets(), c.addr.Name, portPath(dir), filepath.Join(dir, uartSocket), filepath.Join(dir, ssifSocket))
+	for _, a := range c.forwards {
+		paths = append(paths, a.Name)
+	}
+	for i := range wired(c.cfg.Recipe) {
+		paths = append(paths, socketPath(dir, i), controllerPath(dir, i))
+	}
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+}
+
 // Unlisted says the image is none that the recipe lists.
 func (c *Controller) Unlisted() bool { return c.unlisted }
 
@@ -421,5 +446,8 @@ func (c *Controller) Close() {
 	c.wg.Wait()
 	c.hookAwaitTeller()
 	<-c.tellerDone
-	c.once.Do(func() { c.lock.Close() })
+	c.once.Do(func() {
+		c.removeSockets()
+		c.lock.Close()
+	})
 }

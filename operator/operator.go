@@ -47,7 +47,7 @@ type Validity struct {
 // panic held, which may be a client's bytes.
 type Failure struct {
 	Kind   string    `json:"kind"`   // what failed: "panic", "listen" where a socket could not be listened on again, or "host"
-	Unit   string    `json:"unit"`   // where: "redfish", "admin", "accept", "restart", a controller's id, or a host's computer
+	Unit   string    `json:"unit"`   // where: a unit of the node's such as "redfish", a controller's id, or a host's computer
 	Marker string    `json:"marker"` // the marker of the log line that tells of it
 	At     time.Time `json:"at"`     // on the node clock
 }

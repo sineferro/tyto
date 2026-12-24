@@ -26,9 +26,7 @@ func Remarks(r *admission.Resolved) ([]Remark, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n.model != nil {
-		defer n.model.m.Stop()
-	}
+	defer n.Close()
 	if _, _, _, err = n.compose(n.res, n.tree, n.model, 0); err != nil || n.model == nil {
 		return nil, err
 	}

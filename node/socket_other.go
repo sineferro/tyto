@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/sineferro/tyto/internal/qemu"
 )
 
-// sunPath is the most bytes a socket's path may hold here, its closing NUL left out.
-const sunPath = 103
+// sunPath is the most bytes a socket's path may hold here.
+const sunPath = qemu.MaxSocket
 
 // tempSocket is what the place a socket is bound in adds to its directory: a separator, a directory MkdirTemp names
 // with at most ten digits, and the socket's own name.

@@ -93,8 +93,11 @@ type Answer struct {
 	Parts  [][]byte // a body built in parts, written after Body
 	// Feed is a body that goes on: each part sent on it is written as it comes, after Body and Parts and with no length,
 	// until it is closed, the client goes or the life of the answer's controller ends.
-	Feed   <-chan []byte
-	Done   func() // when set, called once the answer is written or dropped
+	Feed <-chan []byte
+	Done func() // when set, called once the answer is written or dropped
+	// Waited, when set, is called by a listener as it begins to write the answer. It has hurry called when a move or a
+	// restore begins to wait for the answer to be written, at once where one does already.
+	Waited func(hurry func())
 	Pinned bool   // an operator's pin changed it, or it set one
 	Coding string // the content coding the view sends the body in, gzip or deflate; empty for none
 	// Unanswered is no answer at all: the controller is down, and the view drops the connection.
@@ -272,6 +275,7 @@ type Sim struct {
 	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own        []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
 	rebooted   func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
+	guard      func(f func())  // runs each of its goroutines
 	clk        clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
 	store      []Kept
 	served     *Served // the certificate and key its service presents in place of the node's own; nil for none
@@ -301,6 +305,7 @@ type settings struct {
 	acCycle   func(computer string)
 	tagSeed   []byte
 	clockOf   string
+	guard     func(f func())
 }
 
 // WithBootTime makes the controller the machine's controller id: after each reset it boots for boot, answering nothing
@@ -366,6 +371,11 @@ func WithTagSeed(seed []byte) Option { return func(s *settings) { s.tagSeed = sl
 // WithSessions has the controller authenticate its clients and keep their sessions and a log of their requests.
 func WithSessions(ss Sessions) Option { return func(s *settings) { s.sessions = &ss } }
 
+// WithGuard has guard run what the controller runs of itself, off any request: each of its goroutines, and each function its
+// clock runs. guard runs f once and takes a panic in it, by when f holds no lock of the controller's. Without it, such a
+// panic ends the process.
+func WithGuard(guard func(f func())) Option { return func(s *settings) { s.guard = guard } }
+
 // New returns a controller answering from src, in the error forms errs, whose sessions and boot run on clk, the
 // node's clock, which m shares, as does the controller's own clock until it is set. It refuses no clock, sessions whose cap or
 // timeout is not positive, and writes with a form it cannot answer.
@@ -373,7 +383,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	if clk == nil {
 		return nil, errClock
 	}
-	var set settings
+	set := settings{guard: func(f func()) { f() }}
 	for _, o := range opts {
 		o(&set)
 	}
@@ -387,7 +397,8 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	src = Opaque(src)
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, reads: set.reads, binding: set.binding,
 		tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes, reports: set.reports,
-		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted, clk: clk,
+		priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
+		guard: set.guard, clk: clock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
 	s.reports.goBy(s.clock)
 	if set.binding != nil {

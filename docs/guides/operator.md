@@ -222,12 +222,14 @@ $ power
 "PowerState":"Off"
 ```
 
-A restore is one instant to the node's clients: the requests under way are answered first, on the state before it,
-and those that come while it waits for them wait too, then are answered on the state it restored, or on the old one
-where it is refused. The one exception is a request whose body is still streaming in, such as a firmware upload: it is
-cut, as at a move, so that a slow client never holds the restore up. A snapshot the node refuses is refused before
-that: it waits for nothing and cuts nothing. The operator API stays open meanwhile, so a request waiting on the node
-clock can be let through with a `clock/advance`.
+A restore is one instant to the node's clients: the requests under way are answered first, on the state before it, and
+those that come while it waits for them wait too, then are answered on the state it restored, or on the old one where
+it is refused. A slow client never holds the restore up, nor a move. A request whose body is still streaming in, such
+as a firmware upload, is cut at once. An answer being sent is cut where its client has not read it within one
+[`guard`](../reference/roost.md#profiles-defaults-and-imagesprofile), 10 s unless the profile says otherwise, of when
+the restore began to wait; one still being made then is waited for, and has one guard from when it begins to be sent.
+A snapshot the node refuses is refused before that: it waits for nothing and cuts nothing. The operator API stays open
+meanwhile, so a request waiting on the node clock can be let through with a `clock/advance`.
 
 A restore gives the machine as it was at the snapshot, resumed at the node's own now, which may be earlier or later
 than the snapshot's: a node started afresh, or another run, takes it all the same. What was pending keeps what was left
@@ -260,11 +262,12 @@ $ curl -s -H "$AUTH" -d '{"bundle": "b2"}' $O/level -w '%{http_code}\n'
 ```
 
 The move is one step to the Redfish clients. The requests under way when the call comes are answered first, at the old
-bundle, and the state is taken after them. A request that comes during the move waits for it: once the node has moved,
-its connection is closed unanswered, and the client reconnects to the new bundle; where the move fails, it is answered at
-the old bundle in its session. A call that names the bundle the node is at answers 204 and changes nothing. Where the
-tree has a `firmware-steps.yaml`, a bundle it does not let follow the one the node is at answers 409 and changes
-nothing; the node's start is not judged.
+bundle, and the state is taken after them; a body still streaming in, and an answer that its client does not read
+within one guard, are cut, as [at a restore](#take-a-snapshot-and-restore-it). A request that comes during the move
+waits for it: once the node has moved, its connection is closed unanswered, and the client reconnects to the new
+bundle; where the move fails, it is answered at the old bundle in its session. A call that names the bundle the node
+is at answers 204 and changes nothing. Where the tree has a `firmware-steps.yaml`, a bundle it does not let follow the
+one the node is at answers 409 and changes nothing; the node's start is not judged.
 
 The move leaves the active slots of each firmware the new bundle's `components` state holding the versions it states, as
 a node started at that bundle holds them.
@@ -560,7 +563,8 @@ from the seed of the node's life, so a restart after a panic or a move to anothe
 where the service restarts at once, the request that reached it dropped, its connections reset and its sessions ended, and
 the controller restarts with it and answers once it has booted; or stuck, where its Redfish service answers
 nothing until an act the ladder names ends it: a manager reset through the service, while the service still answers, a
-reset of the controller, or an AC cycle. Any reset of the controller before the restart is made stands for it, and a `surface-set` before it cancels it. A stuck
+reset of the controller, or an AC cycle. Any reset of the controller before the restart is made stands for it, and a `surface-set` before it cancels it.
+A restore ends whatever each controller's load reached, a relayed one's too, and cancels a restart not yet made. A stuck
 state scoped to the surface also ends with a reset of the controller, while one scoped to the controller does not. A
 relayed controller with a ladder counts the requests relayed to it. While it is slow, a request the BMC relays to it
 waits out its delay before the BMC takes anything for it, and then meets the BMC's service as one just read; a request
@@ -829,6 +833,7 @@ The reasons a client can meet:
 | `arms-full` | 409 | The node holds all the refusals or stalls it can |
 | `no-phases` | 409 | No controller of the node, or not the one named, runs its updates in phases |
 | `surface-absent` | 409 | The controller has no such surface at the node's level |
+| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost: a reset, or a reset to factory, would start nothing, and an AC cycle starts it again |
 | `controller-dark` | 409 | The part that holds the controller's own image is dark |
 | `schedule-full` | 409 | 256 schedule entries are pending |
 | `not-pending` | 409 | The schedule entry has fired, failed or been cancelled, or is firing |

@@ -22,6 +22,16 @@ import (
 	"github.com/sineferro/tyto/testing/testkit"
 )
 
+// ownReset has the firmware f reset the board of its own, and waits until the node has taken it.
+func ownReset(t *testing.T, _ *emuNode, f *qemutest.Proc) {
+	t.Helper()
+	taken := make(chan struct{}, 1)
+	onRestartTaken(func() { taken <- struct{}{} })
+	defer onRestartTaken(nil)
+	f.FirmwareReset()
+	nodetest.Within(t, taken)
+}
+
 // An image that waits for its controller's reset becomes active as an emulated controller is reset, by the operator or by its
 // own firmware, as it does with a simulated one. One the part is still applying goes on: the part has its own power.
 func TestEmulatedResetRealises(t *testing.T) {
@@ -51,13 +61,7 @@ func TestEmulatedResetRealises(t *testing.T) {
 			testkit.Must(t, e.n.call("bmc", operator.CallFactoryDefault))
 			e.run(t)
 		},
-		"the firmware's own reset": func(t *testing.T, _ *emuNode, f *qemutest.Proc) {
-			taken := make(chan struct{}, 1)
-			onRestartTaken(func() { taken <- struct{}{} })
-			defer onRestartTaken(nil)
-			f.FirmwareReset()
-			nodetest.Within(t, taken)
-		},
+		"the firmware's own reset": ownReset,
 	} {
 		for _, c := range []struct {
 			what, rule  string

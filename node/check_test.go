@@ -5,6 +5,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"runtime"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
@@ -225,6 +227,45 @@ func TestCheckCaptured(t *testing.T) {
 			t.Errorf("%d goroutines left running by 10 checks", left)
 		}
 	})
+}
+
+// A modelled node that New refuses late, its machine made and its first life begun or not, leaves nothing running.
+func TestNewRefusedStops(t *testing.T) {
+	taken, err := net.Listen("tcp", testkit.Loopback())
+	testkit.Must(t, err)
+	defer taken.Close()
+	ca, err := testca.New("deploy-a")
+	testkit.Must(t, err)
+	m := machines.Named(t, "uplevels")
+	for name, c := range map[string]struct {
+		edit func(*Config)
+		want error
+	}{
+		"a test CA for a node that attests nothing": {func(c *Config) { c.TestCA = ca }, ErrTestCA},
+		"a Redfish address that is taken":           {func(c *Config) { c.RedfishAddr = taken.Addr().String() }, ErrListen},
+		"an admin address that is taken":            {func(c *Config) { c.AdminAddr = taken.Addr().String() }, ErrListen},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := modelledCfg(t, m, m.Bundles(t)[0])
+			res, err := r.resolved(t)
+			testkit.Must(t, err)
+			cfg := r.config()
+			c.edit(&cfg)
+			before := runtime.NumGoroutine()
+			for range 10 {
+				if n, err := New(res, cfg, clock.NewDriven(epoch)); n != nil || !errors.Is(err, c.want) {
+					t.Fatalf("New = %v, %v; want %v", n, err, c.want)
+				}
+			}
+			for late := time.After(failsafe); runtime.NumGoroutine() > before; runtime.Gosched() {
+				select {
+				case <-late:
+					t.Fatalf("%d goroutines left running by 10 refused nodes", runtime.NumGoroutine()-before)
+				default:
+				}
+			}
+		})
+	}
 }
 
 // A capture the relayed controller's head tells from the BMC's, a family whose relays are missing, and a model that

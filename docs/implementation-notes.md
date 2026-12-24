@@ -106,6 +106,10 @@ Sessions and pins are lost; what carries across is listed in
 **Why.** A client must never read an answer of one level on a connection of the other. Counting a request done when
 its handler returned, rather than when its answer was out, let a move cut an answer mid-write.
 
+**Trap.** A client that takes one part of a long answer within each guard would hold the move for the parts times the
+guard. So the door, as it closes, hurries every answer being written: what is left of it has one guard in all, and a
+client that has not read it by then is cut.
+
 **Trap.** The operator API stays open while a move drains, because a draining request may wait on node time that only
 `clock/advance` moves; holding the operator lock through the drain deadlocks. It is held only while the state is taken
 and handed over.

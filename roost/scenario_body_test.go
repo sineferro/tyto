@@ -80,7 +80,8 @@ func TestScenarioNullBody(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			inSession := strings.Replace(c.request, "login: admin, ", "", 1)
 			// A null list item is dropped as the file is decoded, so the steps after it move up.
-			s, err := roost.ReadScenario([]byte(scHead + "steps:\n  - ~\n  - request: " + c.request + "\n  - session: {login: admin, requests: [~, " + inSession + "]}\n"))
+			s, err := roost.ReadScenario([]byte(scHead + "steps:\n  - ~\n  - request: " + c.request +
+				"\n  - session: {login: admin, requests: [~, " + inSession + "]}\n"))
 			if err != nil {
 				t.Fatalf("ReadScenario = %v", err)
 			}
@@ -92,13 +93,15 @@ func TestScenarioNullBody(t *testing.T) {
 		})
 	}
 	for _, c := range []struct{ name, step, why string }{
-		{"on a GET", "request: {login: admin, method: GET, path: /redfish/v1, body: null}", "a body on a request that takes none"},
+		{"on a GET", "request: {login: admin, method: GET, path: /redfish/v1, body: null}",
+			"a body on a request that takes none"},
 		{"on a DELETE", "session: {login: admin, requests: [{method: DELETE, path: /redfish/v1, body: null}]}",
 			"a body on a request that takes none"},
 		{"on a wait's read", "wait: {request: {method: GET, path: /redfish/v1, body: null}, every: 1s, polls: 1, " +
 			"expect: {outcome: ok}}", "a wait's request that is not a plain read"},
 		{"on a read before the steps", "request: {login: admin, method: GET, path: /redfish/v1}\nrequire:\n" +
-			"  - request: {login: admin, method: GET, path: /redfish/v1, body: null, expect: {status: 200}}", "a body on a request that takes none"},
+			"  - request: {login: admin, method: GET, path: /redfish/v1, body: null, expect: {status: 200}}",
+			"a body on a request that takes none"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := roost.ReadScenario([]byte(scHead + "steps:\n  - " + c.step + "\n"))

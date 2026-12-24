@@ -229,23 +229,28 @@ func (s *Sim) refuseAfter(f *flight, d time.Duration, applying bool) {
 
 // refusing moves the refused update f on: into the apply it shows without flashing, or to its exception.
 func (s *Sim) refusing(f *flight, applying bool) {
-	u := s.updates
-	u.mu.Lock()
-	if u.flying[f.run] != f {
-		u.mu.Unlock()
-		return
-	}
-	if applying {
-		u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
-		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
-		u.mu.Unlock()
+	if s.showsApply(f, applying) {
 		moved()
 		s.refuseAfter(f, f.applyFor, false)
-		return
+	}
+}
+
+// showsApply has the refused update f show its apply, where applying, or end in its exception, and says whether it applies.
+func (s *Sim) showsApply(f *flight, applying bool) bool {
+	u := s.updates
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch {
+	case u.flying[f.run] != f:
+		return false
+	case applying:
+		u.edit(f.task, func(t *task) { t.messages, t.percent = append(t.messages, f.cfg.Phases.Apply.Messages...), 50 })
+		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
+		return true
 	}
 	u.edit(f.task, func(t *task) { t.messages = append(t.messages, f.refusal.Messages...) })
 	s.finish(u, f, RunRefused, f.refusal.Phase, nil)
-	u.mu.Unlock()
+	return false
 }
 
 // begin holds the flight f and its Task t; one past its transfer counts among the flights.
@@ -440,40 +445,37 @@ func (f *flight) judge() {
 // goWatch has a watcher follow f.
 func (s *Sim) goWatch(u *updating, f *flight) {
 	done := watching()
-	go func() {
+	go s.guard(func() {
 		defer done()
-		s.watch(u, f)
-	}()
+		for more := s.watch(u, f); more != nil; more = s.watch(u, f) {
+			<-more
+		}
+	})
 }
 
-// watch follows the machine's batches for f until the update ends. Where the machine dropped batches it never read, it
-// reads the machine as it stands.
-func (s *Sim) watch(u *updating, f *flight) {
-	for {
-		u.mu.Lock()
-		if u.flying[f.run] != f {
-			u.mu.Unlock()
-			return
-		}
-		batches, more, whole := s.m.Events(f.seq)
-		if whole {
-			for _, b := range batches {
-				f.take(b)
-			}
-		} else {
-			f.follow(s.m.View())
-		}
-		done := s.step(u, f)
-		if !done && more == nil {
-			s.finish(u, f, RunAbandoned, f.phase, nil)
-			done = true
-		}
-		u.mu.Unlock()
-		if done {
-			return
-		}
-		<-more
+// watch takes the machine's batches for f so far, and gives the channel the machine closes once it has more, nil once the
+// update has ended. Where the machine dropped batches it never read, it reads the machine as it stands.
+func (s *Sim) watch(u *updating, f *flight) <-chan struct{} {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.flying[f.run] != f {
+		return nil
 	}
+	batches, more, whole := s.m.Events(f.seq)
+	if whole {
+		for _, b := range batches {
+			f.take(b)
+		}
+	} else {
+		f.follow(s.m.View())
+	}
+	if s.step(u, f) {
+		return nil
+	}
+	if more == nil {
+		s.finish(u, f, RunAbandoned, f.phase, nil)
+	}
+	return more
 }
 
 // step moves f on as far as its images have come, and says whether the update has ended or is no longer this

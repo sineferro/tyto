@@ -77,6 +77,7 @@ func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
 		c.orders = append(c.orders, o)
+		c.gone = c.gone && o != start && o != stop
 		if o == start || o == factory {
 			c.starts++
 		}
@@ -195,7 +196,7 @@ func (c *Controller) lose(r *run) {
 	}
 	r.lost = true
 	if c.cur == r {
-		c.cur = nil
+		c.cur, c.gone = nil, true
 	}
 	c.mu.Unlock()
 	c.hookLosing()
@@ -253,7 +254,7 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 		return nil, ErrStart
 	}
 	if console {
-		c.cur, c.last = r, r
+		c.cur, c.last, c.gone = r, r, false
 	}
 	c.mu.Unlock()
 	c.goroutine(r, func() { proc.Run(children) })
@@ -424,6 +425,9 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	}
 	r, err := c.forwarded(true, number)
 	if errors.Is(err, ErrForward) {
+		c.mu.Lock()
+		c.gone = true
+		c.mu.Unlock()
 		c.logLine("the emulator could not set up the forward of the UDP service, on any port it was given")
 		c.tell(Word{Kind: Lost, Run: number})
 		return

@@ -198,11 +198,16 @@ type life struct {
 	door       *barrier      // every request of the life passes it
 }
 
-func (l *life) begin(number, index int) *life {
-	l.number = number
-	l.stopped = make(chan struct{})
-	l.door = &barrier{index: index}
+// newLife is a life of node index with no controllers yet. What its controllers do before it begins may crash it.
+func newLife(index int) *life {
+	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1),
+		stopped: make(chan struct{}), door: &barrier{index: index}}
 	l.ctx, l.end = context.WithCancel(context.Background())
+	return l
+}
+
+func (l *life) begin(number int) *life {
+	l.number = number
 	for _, sim := range l.controllers() {
 		sim.Follow(l.ctx)
 	}
@@ -230,30 +235,26 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (*Node, error) {
-		if n.model != nil {
-			n.model.m.Stop()
-		}
-		n.closeHost()
-		n.closeHMC()
-		n.bmc.close()
-		return nil, err
-	}
-	// The controller first: the host's machine joins the sockets that its emulator listens at.
-	if err := n.openEmulated(clk); err != nil {
-		return fail(err)
-	}
-	if err := n.openHost(); err != nil {
-		return fail(err)
-	}
-	if err := n.bind(clk); err != nil {
-		return fail(err)
-	}
-	if err := n.attachHost(); err != nil {
+	if err := n.open(clk); err != nil {
 		n.Close()
 		return nil, err
 	}
 	return n, nil
+}
+
+// open starts what the node runs outside its model and binds its listeners. Close releases what one that failed made.
+func (n *Node) open(clk clock.Clock) error {
+	// The controller first: the host's machine joins the sockets that its emulator listens at.
+	if err := n.openEmulated(clk); err != nil {
+		return err
+	}
+	if err := n.openHost(); err != nil {
+		return err
+	}
+	if err := n.bind(clk); err != nil {
+		return err
+	}
+	return n.attachHost()
 }
 
 // made says whether r is a start that Resolve made, which a zero one is not.
@@ -288,6 +289,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		n.att.start = n.model.att.start
 	}
 	if cfg.TestCA != nil && !n.attestsAny() {
+		n.Close()
 		return nil, ErrTestCA
 	}
 	return n, nil
@@ -304,7 +306,7 @@ func (n *Node) bind(clk clock.Clock) error {
 		return err
 	}
 	n.captures = capturesWith(nil, c)
-	n.life, n.limits, n.validity = l.begin(0, n.index), lim, v
+	n.life, n.limits, n.validity = l.begin(0), lim, v
 	n.levelled, n.retry = sync.NewCond(&n.mu), make(chan struct{}, 1)
 	if n.levels = n.model != nil && n.cfg.Level != nil && n.cfg.view == nil; n.levels {
 		n.seen = n.model.actives()
@@ -319,7 +321,6 @@ func (n *Node) bind(clk clock.Clock) error {
 		return err
 	}
 	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
-		n.closeSurfaces()
 		return ErrListen
 	}
 	n.validity.Exposure = operator.Exposed(n.admin.Addr())
@@ -335,7 +336,6 @@ func (n *Node) bindSurfaces() (err error) {
 	if wantsIPMI(n.res, n.cfg) {
 		pc, err := boundPackets(n.cfg.IPMIAddr)
 		if err != nil {
-			n.redfish.Close()
 			return ErrListen
 		}
 		n.ipmi, n.unserved = packets{pc}, surf.New(n.clk, platform.Surface{}, nil, nil)
@@ -347,16 +347,6 @@ func (n *Node) bindSurfaces() (err error) {
 // wantsIPMI says whether a node of the start r and cfg listens for IPMI.
 func wantsIPMI(r *admission.Resolved, cfg Config) bool {
 	return servesIPMI(r) || cfg.Emulate != nil && cfg.IPMIAddr != ""
-}
-
-// closeSurfaces closes the sockets bindSurfaces bound.
-func (n *Node) closeSurfaces() {
-	if n.redfish != nil {
-		n.redfish.Close()
-	}
-	if n.ipmi != nil {
-		n.ipmi.Close()
-	}
 }
 
 // compose builds the controllers of the node's life number, of the start res, its capture as t serves it, and its model
@@ -397,11 +387,14 @@ func seedOf(seed []byte, words ...string) []byte {
 	return h.Sum(nil)
 }
 
-// Close releases a node that will not be served.
+// Close releases a node that will not be served, one that New could not finish among them.
 func (n *Node) Close() {
 	n.sched.stop()
-	n.closeSurfaces()
-	n.admin.Close()
+	for _, ln := range []net.Listener{n.redfish, n.ipmi, n.admin} {
+		if ln != nil {
+			ln.Close()
+		}
+	}
 	if mo := n.modelNow(); mo != nil {
 		mo.m.Stop()
 	}
@@ -537,7 +530,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 			BadPasswords: p.IPMI.BadPasswords.V, Suites: suiteIDs(p.IPMI),
 			SEL: mo.ipmiSEL(), SOL: mo.sol(), OEM: oem, Revision: p.IPMI.Versions()}),
 		pinned}
-	l := &life{relays: map[answerer.ID]*relay{}, pending: map[answerer.ID]bool{}, recovering: make(chan struct{}, 1)}
+	l := newLife(max(cfg.Index, 1))
+	clk = clock.Guarded(clk, n.guard(l, "surface")) // the controllers guard their own
 	held := map[answerer.ID][]string{}
 	for _, r := range t.Store().Resources() {
 		held[t.Owner(r.Path)] = append(held[t.Owner(r.Path)], r.Path)
@@ -547,7 +541,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		if err != nil {
 			return nil, https.Limits{}, v, err
 		}
-		opts = append(opts, controller.WithReports(reps[answerer.BMC]),
+		opts = append(opts, controller.WithReports(reps[answerer.BMC]), controller.WithGuard(n.guard(l, string(answerer.BMC))),
 			controller.WithBootTime(string(answerer.BMC), mo.bootTime(answerer.BMC)), mo.image(answerer.BMC), w,
 			controller.WithACCycle(n.cycle), controller.WithClockOf(mo.computer))
 		sourced = append(sourced, rows...)
@@ -579,8 +573,16 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		var builds atomic.Int64
 		build := func() (*controller.Sim, error) {
 			seed := seedOf(cfg.Seed, "etag", string(id), strconv.FormatInt(builds.Add(1)-1, 10))
-			rc, err := controller.New(t.Source(id), rl.Errors, mo.machineFor(id, m), clk,
-				append(slices.Clip(relayOpts), controller.WithTagSeed(seed))...)
+			var (
+				rc  *controller.Sim
+				err error
+			)
+			guard := func(f func()) {
+				defer caught(func() { r.crashed(rc) })
+				f()
+			}
+			rc, err = controller.New(t.Source(id), rl.Errors, mo.machineFor(id, m), clk,
+				append(slices.Clip(relayOpts), controller.WithTagSeed(seed), controller.WithGuard(guard))...)
 			return rc, mo.built(err)
 		}
 		if r.rc, err = build(); err != nil {
@@ -838,7 +840,7 @@ func (n *Node) Serve(ctx context.Context) error {
 		n.mu.Lock()
 		n.served = ctx
 		n.mu.Unlock()
-		wg.Go(func() { n.selfLevelling(ctx) })
+		wg.Go(func() { n.watch(ctx) })
 	}
 	rfErr := n.lives(ctx, gates)
 	cancel()
@@ -936,12 +938,7 @@ func pause(ctx context.Context, clk clock.Clock, d time.Duration) bool {
 // serveLife serves the BMC of l on gates, the Redfish one first, until ctx ends or a socket is lost; a panic in its accept
 // loop is l's crash.
 func (n *Node) serveLife(ctx context.Context, gates []*gate, l *life, lim https.Limits) (err error) {
-	defer func() {
-		if recover() != nil {
-			n.crash(l, "accept")
-			err = nil
-		}
-	}()
+	defer caught(func() { n.crash(l, "accept"); err = nil })
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
@@ -950,6 +947,30 @@ func (n *Node) serveLife(ctx context.Context, gates []*gate, l *life, lim https.
 	}()
 	wg.Go(func() { n.recoveries(ctx, l) })
 	return n.bmc.serve(ctx, l, gates, lim)
+}
+
+// caught has told tell of a panic in the function that defers it, which ends there. Each unit of the node defers it at its
+// boundary.
+func caught(tell func()) {
+	if recover() != nil {
+		tell()
+	}
+}
+
+// guard runs what l runs of itself, off any request: a panic in it is l's crash in unit.
+func (n *Node) guard(l *life, unit string) func(func()) {
+	return func(f func()) {
+		defer caught(func() { n.crash(l, unit) })
+		f()
+	}
+}
+
+// crashNow is the crash, in a unit of the node's own, of the life it is in.
+func (n *Node) crashNow(unit string) {
+	n.mu.Lock()
+	l := n.life
+	n.mu.Unlock()
+	n.crash(l, unit)
 }
 
 // crash lists a panic in unit during l, writes its crash marker to the log, and ends l.
@@ -999,12 +1020,10 @@ func (n *Node) log(format string, a ...any) {
 // relive starts the node's next life: its controllers composed again from the capture, as after their reset, each
 // taking the durable state the one it replaces held. A panic composing them is listed, and the node stops.
 func (n *Node) relive() (err error) {
-	defer func() {
-		if recover() != nil {
-			n.log("%s: a panic in its restart; it serves no more", n.failed("restart"))
-			err = errRestart
-		}
-	}()
+	defer caught(func() {
+		n.log("%s: a panic in its restart; it serves no more", n.failed("restart"))
+		err = errRestart
+	})
 	crashPoint(n.index, "restart")
 	n.opmu.Lock()
 	defer n.opmu.Unlock()
@@ -1057,7 +1076,7 @@ func (n *Node) relive() (err error) {
 		}
 	}
 	n.life.stopSurfaces()
-	n.life, n.carried, n.unlisted = l.begin(number, n.index), carried, over
+	n.life, n.carried, n.unlisted = l.begin(number), carried, over
 	n.dropped, n.ipmiDropped = dropped, ipmiDropped
 	n.restarted()
 	for _, g := range n.gates {
@@ -1079,12 +1098,10 @@ type handed struct {
 // where taking it panicked, which is listed. A controller whose life crashed may be torn, and a replacement that starts
 // as composed, its writes and log entries lost, is no reason to end the node.
 func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok bool) {
-	defer func() {
-		if recover() != nil {
-			n.log("%s: a panic taking the state of %s; it starts as composed", n.failed(id), id)
-			h, ok = handed{}, false
-		}
-	}()
+	defer caught(func() {
+		n.log("%s: a panic taking the state of %s; it starts as composed", n.failed(id), id)
+		h, ok = handed{}, false
+	})
 	if durable {
 		crashPoint(n.index, "keeping")
 		h.kept = sim.Save()
@@ -1099,11 +1116,7 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 // end ends the updates sim, the controller id being replaced, held, as its reset does; a panic doing so is listed, and
 // the restart goes on, as one taking a torn controller's state does.
 func (n *Node) end(id string, sim *controller.Sim) {
-	defer func() {
-		if recover() != nil {
-			n.log("%s: a panic ending the updates of %s", n.failed(id), id)
-		}
-	}()
+	defer caught(func() { n.log("%s: a panic ending the updates of %s", n.failed(id), id) })
 	crashPoint(n.index, "ending")
 	sim.Crashed()
 }
@@ -1142,15 +1155,7 @@ func (n *Node) setTimeout(d time.Duration) error {
 // guarded is h with a panic in it recovered as the node's crash, and the request it was serving aborted.
 func (n *Node) guarded(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if recover() != nil {
-				n.mu.Lock()
-				l := n.life
-				n.mu.Unlock()
-				n.crash(l, "admin")
-				panic(http.ErrAbortHandler)
-			}
-		}()
+		defer caught(func() { n.crashNow("admin"); panic(http.ErrAbortHandler) })
 		crashPoint(n.index, "admin")
 		h.ServeHTTP(w, r)
 	})
@@ -1225,12 +1230,7 @@ func (h hooked) Do(ctx context.Context, r *controller.Request) controller.Answer
 // answered in the controller's place, which counts on the ladder. A controller that is down answers as it does while
 // down: a ladder state that outlives its reboot answers nothing for it.
 func (h hooked) refuse(ctx context.Context, r *controller.Request, st *platform.LadderStep) controller.Answer {
-	leave, ok := h.door.enter(nil)
-	if !ok {
-		return controller.Answer{Unanswered: true}
-	}
-	return h.through(leave, func() controller.Answer {
-		crashPoint(h.index, "redfish")
+	return h.answered(nil, func() {}, func() controller.Answer {
 		if h.Down() {
 			return h.Sim.Do(ctx, r)
 		}
@@ -1259,26 +1259,30 @@ func (h hooked) do(ctx context.Context, r *controller.Request) controller.Answer
 		ctx, cancel = context.WithCancel(ctx)
 		abort, done = func() { r.Abort(); cancel() }, cancel
 	}
-	leave, ok := h.door.enter(abort)
+	return h.answered(abort, done, func() controller.Answer { return h.Sim.Do(ctx, r) })
+}
+
+// answered is the answer of a request that passes the door, or none where the node has moved: abort is as enter takes
+// it, and left is called once the request has left or was refused. A move that waits for the answer to be written
+// hurries it.
+func (h hooked) answered(abort, left func(), answer func() controller.Answer) controller.Answer {
+	id, ok := h.door.pass(abort)
 	if !ok {
-		done()
+		left()
 		return controller.Answer{Unanswered: true}
 	}
-	return h.through(func() { done(); leave() }, func() controller.Answer {
+	a := h.through(func() { left(); h.door.leave(id) }, func() controller.Answer {
 		crashPoint(h.index, "redfish")
-		return h.Sim.Do(ctx, r)
+		return answer()
 	})
+	if a.Feed == nil {
+		a.Waited = func(hurry func()) { h.door.waited(id, hurry) }
+	}
+	return a
 }
 
 func (h hooked) Failure(path string, status int) controller.Answer {
-	leave, ok := h.door.enter(nil)
-	if !ok {
-		return controller.Answer{Unanswered: true}
-	}
-	return h.through(leave, func() controller.Answer {
-		crashPoint(h.index, "redfish")
-		return h.Sim.Failure(path, status)
-	})
+	return h.answered(nil, func() {}, func() controller.Answer { return h.Sim.Failure(path, status) })
 }
 
 // Taken records r as a fault took it in the controller's place, in the log of the level the node is at.

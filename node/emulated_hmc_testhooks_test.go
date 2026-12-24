@@ -28,6 +28,7 @@ import (
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
@@ -292,6 +293,43 @@ func TestEmulatedHMCRelay(t *testing.T) {
 			t.Errorf("with the HMC lost = %d %q, want the BMC's own %d", code, body, shut)
 		}
 	})
+}
+
+// An emulated controller that is lost runs nothing to reset: whoever asks is refused, and power brings it back.
+func TestEmulatedLostReset(t *testing.T) {
+	for id, bmc := range map[string]bool{"bmc": true, "hmc": false} {
+		t.Run(id, func(t *testing.T) {
+			body, count := `{"controller":"`+id+`"}`, 1
+			cfg, p := hmcRig(t, bmc)
+			if bmc {
+				count = 2
+			}
+			e, procs := hmcUp(t, cfg, p, count)
+			procs[id].Die()
+			awaitFailures(t, e.n, 1)
+			seq := e.n.Machine().View().Seq()
+			for _, act := range []string{"reset", "factory-default"} {
+				adminWant(t, e.n, 409, "POST", "/admin/v1/controller/"+act, body, "controller-lost")
+				adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add",
+					`{"after":"0s","act":"controller-`+act+`","body":`+body+`}`)
+				rows := e.n.sched.List().Entries
+				if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "controller-lost" {
+					t.Errorf("the scheduled %s is %s for %q, want failed for controller-lost", act, last.State, last.Reason)
+				}
+			}
+			if now := e.n.Machine().View().Seq(); now != seq {
+				t.Error("a reset refused changed the machine")
+			}
+			operated(t, e.n, "ac-cycle", hostBody)
+			for range count {
+				if f := e.run(t); filepath.Base(f.Dir) == id {
+					procs[id] = f
+				}
+			}
+			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", body)
+			procs[id].Await("system_reset")
+		})
+	}
 }
 
 func TestEmulatedHMCActs(t *testing.T) {

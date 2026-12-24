@@ -195,6 +195,9 @@ func (e *emulatedBMC) realise() {
 }
 
 func (e *emulatedBMC) reset(factory bool) error {
+	if e.c.Lost() {
+		return errLost
+	}
 	e.realise() // before the firmware starts again and asks its parts what they run
 	if factory {
 		e.late = 0
@@ -385,6 +388,7 @@ func (e *emulatedBMC) word(w emulated.Word) {
 			n.failedAs(operator.KindController, string(e.id)), e.name())
 	case emulated.Restarted:
 		if w.Run == e.run {
+			e.owed.Store(false) // as drop does: the firmware that starts holds no line yet
 			e.realise()
 		}
 		restartTaken()

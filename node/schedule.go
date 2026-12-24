@@ -207,7 +207,10 @@ func (s *schedule) after(now time.Time) (time.Time, bool) {
 // wake is what the clock calls when an entry falls due of itself: by the base clock reaching it.
 func (s *schedule) wake() {
 	if s.advancing.Load() == 0 {
-		go s.fire()
+		go func() {
+			defer caught(func() { s.n.crashNow("schedule") })
+			s.fire()
+		}()
 	}
 }
 
@@ -325,11 +328,7 @@ func (s *schedule) stop() {
 // make is the status the node's own operator API answers act with body with, and the reason it gives where it refuses
 // with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
 func (n *Node) make(act string, body []byte) (status int, reason string) {
-	defer func() {
-		if recover() != nil {
-			status, reason = http.StatusInternalServerError, ""
-		}
-	}()
+	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
 	status, reason, err := operator.Do(n.handler(), n.token, act, body)
 	if err != nil {
 		return http.StatusInternalServerError, ""

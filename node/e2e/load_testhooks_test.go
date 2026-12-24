@@ -562,6 +562,53 @@ func TestLoadUnserved(t *testing.T) {
 	})
 }
 
+// A restore leaves no load on a relayed controller, as on the BMC: neither its last state nor a recovery drawn before it.
+func TestLoadRelayedRestored(t *testing.T) {
+	for name, recovers := range map[string]string{"a last state that stays ends": "0",
+		"a recovery not yet made is dropped": "1"} {
+		t.Run(name, func(t *testing.T) {
+			m, cfg := laddered(t, map[string]string{
+				"satellite": "{last: {when: {requests: 1, within: 1h}, recovers: " + recovers + "}}"})
+			relayed := m.Relayed(0)
+			recovering, let, over := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(let) })
+			t.Cleanup(release)
+			var recovered atomic.Bool
+			faulting(t, func(_ int, unit string) {
+				switch unit {
+				case "recovering":
+					close(recovering)
+					<-let
+				case "recovered":
+					recovered.Store(true)
+				case "recovery over":
+					close(over)
+				}
+			})
+			r := modelServed(t, cfg)
+			snap := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
+			answeredAtOnce(t, r, relayed, 200)
+			r.fetch(t, "GET", relayed)
+			state := "stuck"
+			if recovers == "1" {
+				nodetest.Within(t, recovering)
+				state = "restarting"
+			}
+			wantLoad(t, r, "satellite", state, "before the restore")
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+			wantLoad(t, r, "satellite", "up", "after the restore")
+			if recovers == "1" {
+				release()
+				nodetest.Within(t, over)
+			}
+			if recovered.Load() {
+				t.Error("the recovery drawn before the restore rebooted the controller restored")
+			}
+			answeredAtOnce(t, r, relayed, 200)
+		})
+	}
+}
+
 func TestLoadRelayed(t *testing.T) {
 	t.Run("T-LOAD-004", func(t *testing.T) {
 		const (

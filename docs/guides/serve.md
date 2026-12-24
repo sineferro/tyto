@@ -329,6 +329,12 @@ firmware's console is never in the log: when it is not ready in time, at first o
 console's last text (64 KiB at most) is written to `console.log` in the controller's
 directory, and the log says where. Each start removes the file of the start before.
 
+A controller that is lost, its process ended or its monitor broken, stays so until an AC cycle, or AC lost and restored, starts
+it again. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
+`controller-factory-default`, made by a scenario or the schedule too, are refused with 409 and the reason `controller-lost`. A
+lost BMC refuses each Redfish connection and answers no IPMI datagram. What a client asks of a lost HMC through a simulated BMC
+gets the BMC's own not-ready answer.
+
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
 it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
 Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no

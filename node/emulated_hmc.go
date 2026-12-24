@@ -125,12 +125,7 @@ func (p linkPeer) Do(ctx context.Context, r *controller.Request) (a controller.A
 	n.mu.Lock()
 	l := n.life
 	n.mu.Unlock()
-	defer func() {
-		if recover() != nil {
-			n.crash(l, "redfish")
-			a = controller.Answer{Unanswered: true}
-		}
-	}()
+	defer caught(func() { n.crash(l, "redfish"); a = controller.Answer{Unanswered: true} })
 	if p.id == answerer.BMC {
 		return hooked{l.ctl, n.index, l.door, n.current, l.surface, l.loads, n.clk}.Do(ctx, r)
 	}

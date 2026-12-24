@@ -70,11 +70,7 @@ func (l *life) ladder(of *platform.Ladder, seed []byte, id answerer.ID) *surf.La
 // recoveries restarts each controller of l whose load drew a recovery, until ctx ends. A panic restarting one is l's
 // crash, which ends them.
 func (n *Node) recoveries(ctx context.Context, l *life) {
-	defer func() {
-		if recover() != nil {
-			n.crash(l, "recovery")
-		}
-	}()
+	defer caught(func() { n.crash(l, "recovery") })
 	for {
 		select {
 		case <-l.recovering:
@@ -122,14 +118,20 @@ func (n *Node) recover(l *life, id answerer.ID) {
 
 // stopSurfaces stops the timers of every surface of l, which no listener follows once l has ended.
 func (l *life) stopSurfaces() {
-	for _, s := range l.surfaces() {
+	for _, s := range l.loaded() {
 		s.Stop()
 	}
+}
+
+// loaded are the surfaces that l serves and the load of each controller it relays to.
+func (l *life) loaded() []*surf.Surface {
+	out := l.surfaces()
 	for _, r := range l.relays {
 		if r.load != nil {
-			r.load.Stop()
+			out = append(out, r.load)
 		}
 	}
+	return out
 }
 
 // surfaces are the surfaces that l serves.

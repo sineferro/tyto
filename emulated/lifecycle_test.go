@@ -544,6 +544,21 @@ func TestLoss(t *testing.T) {
 				}
 				r.quiet(c)
 			})
+		t.Run("the controller is lost from then until a start or a stop is ordered", func(t *testing.T) {
+			for name, order := range map[string]func(*Controller){"a start": func(c *Controller) { c.Start() },
+				"a stop": (*Controller).Stop} {
+				r, c, _, release := lostAndHeld(t, nil)
+				if !c.Lost() {
+					t.Error("the controller is not lost as its run ends")
+				}
+				order(c)
+				if c.Lost() {
+					t.Errorf("the controller is lost after %s", name)
+				}
+				release()
+				r.word()
+			}
+		})
 		t.Run("a reset to factory while a lost run is still being ended builds the storage again only once the run is gone",
 			func(t *testing.T) {
 				rebuilt := make(chan struct{}, 1)
@@ -804,8 +819,9 @@ func newGated(t *testing.T, atAwait func(*gated)) *gated {
 	if w := <-calls; w.Kind != Lost {
 		t.Fatalf("told %+v", w)
 	}
+	armed := r.clk.Armed(pollEvery) // the wait for the first's last words is as long as a poll's period
 	second := r.start(g.c)
-	r.clk.AwaitArms(t, pollEvery, 2)
+	r.clk.AwaitArms(t, pollEvery, armed+1)
 	r.clk.Advance(within)
 	r.awaitQueued(2)
 	second.Die()
@@ -972,7 +988,7 @@ func TestTakenPacketPort(t *testing.T) {
 		c := r.openWith(withPackets(r))
 		r.prog.Configure(r.prog.Path, qemutest.Conf{Die: refusedRule})
 		c.Start()
-		if w := r.word(); w.Kind != Lost {
+		if w := r.word(); w.Kind != Lost || !c.Lost() {
 			t.Fatalf("told %+v", w.Word)
 		}
 		died := r.diedPorts()

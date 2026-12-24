@@ -57,10 +57,11 @@ const pushWall = 5 * time.Minute
 type sender struct {
 	svc      *Events
 	clk      clock.Clock
-	shell    []byte   // the subscription collection as captured
-	listed   [][]byte // its members as captured
-	captured [][]byte // those of them the controller still holds, which it lists, serves as captured and never pushes to
-	gone     []string // the paths of those captured, at any level, that a client deleted or whose id one of its own took
+	guard    func(f func()) // runs each worker
+	shell    []byte         // the subscription collection as captured
+	listed   [][]byte       // its members as captured
+	captured [][]byte       // those of them the controller still holds, which it lists, serves as captured and never pushes to
+	gone     []string       // the paths of those captured, at any level, that a client deleted or whose id one of its own took
 	client   *http.Client
 	ctx      context.Context // what ends the workers; nil until the controller follows its machine
 	subs     []*subscription
@@ -92,7 +93,7 @@ type stream struct {
 }
 
 func newSender(s *Sim, e *Events) *sender {
-	snd := &sender{svc: e, clk: s.clk, nextSub: 1, nextID: 1}
+	snd := &sender{svc: e, clk: s.clk, guard: s.guard, nextSub: 1, nextID: 1}
 	if res, ok := s.src.Captured(e.Subscriptions); ok && res.Status/100 == 2 && wholeObject(res.Body) {
 		snd.shell, snd.listed = unlinked(res.Body), memberItems(res.Body)
 		snd.captured = slices.Clone(snd.listed)
@@ -139,7 +140,8 @@ func (snd *sender) run(sub *subscription) {
 	}
 	ctx, stop := context.WithCancel(snd.ctx)
 	sub.w = &worker{stop: stop, done: make(chan struct{})}
-	go snd.push(ctx, sub, sub.w.done)
+	done := sub.w.done
+	go snd.guard(func() { snd.push(ctx, sub, done) })
 }
 
 // idle ends sub's worker and waits for it, so that what it held is sub's again.
