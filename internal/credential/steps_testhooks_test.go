@@ -7,6 +7,7 @@ package credential
 import (
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 )
@@ -108,5 +109,47 @@ func TestAgainLinear(t *testing.T) {
 		t.Errorf("%d redactions read again took %d steps whole, %d a byte at a time, and twice the body %d; want in "+
 			"step, and from two to five times the recalled forms' %d bytes a redaction", marks, whole, bytewise, twice,
 			forms)
+	}
+}
+
+// A key is stretched when first needed, and once: a run that never needs it does not pay for it.
+func TestKeyStretchedOnce(t *testing.T) {
+	made := func(what string, want int64, f func()) {
+		t.Helper()
+		before := Keys()
+		f()
+		if n := Keys() - before; n != want {
+			t.Errorf("%s stretched %d keys, want %d", what, n, want)
+		}
+	}
+	var key Key
+	var ds []Digest
+	made("a new key", 0, func() { key = NewKey("fake-pass", []byte("salt")) })
+	made("recalling nothing", 0, func() { new(Scrub).Recall(key, nil) })
+	made("the first uses, at once", 1, func() {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(key.Make)
+		}
+		wg.Wait()
+		ds = key.Digests("tokPlain4f8e2a0000")
+	})
+	made("recalling digests", 1, func() { new(Scrub).Recall(NewKey("fake-pass", []byte("salt")), ds) })
+}
+
+// A key that cannot be made ends each use of it: a digest under no key would check a guess at the secret.
+func TestKeyNotMade(t *testing.T) {
+	defer func(n int) { scryptCost = n }(scryptCost)
+	scryptCost = 3 // no power of two, which scrypt refuses
+	key := NewKey("fake-pass", []byte("salt"))
+	for i := range 2 {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("use %d of a key that cannot be made gave a digest", i+1)
+				}
+			}()
+			key.Digest("tokPlain4f8e2a0000")
+		}()
 	}
 }

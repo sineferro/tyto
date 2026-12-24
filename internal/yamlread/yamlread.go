@@ -301,22 +301,8 @@ func (r *Reader) Walk(doc *yaml.Node) error {
 	for stack := []at{{doc, 0}}; len(stack) > 0; {
 		n, depth := stack[len(stack)-1].n, stack[len(stack)-1].depth
 		stack = stack[:len(stack)-1]
-		if r.nodes++; r.nodes > r.Nodes {
-			return ErrNodes
-		}
-		if depth > r.Depth {
-			return ErrDepth
-		}
-		w := len(n.Content)
-		if n.Kind == yaml.MappingNode {
-			w /= 2
-			r.keyWork += Work(w)
-		}
-		if w > r.Width {
-			return ErrWidth
-		}
-		if r.keyWork > r.KeyWork {
-			return ErrKeyWork
+		if err := r.Count(n.Kind, len(n.Content), depth); err != nil {
+			return err
 		}
 		if twice(n) {
 			return ErrDuplicate
@@ -332,6 +318,27 @@ func (r *Reader) Walk(doc *yaml.Node) error {
 		}
 	}
 	return later
+}
+
+// Count counts one node against the limits and budgets, of kind, holding held nodes, at depth, as Walk counts each.
+func (r *Reader) Count(kind yaml.Kind, held, depth int) error {
+	if r.nodes++; r.nodes > r.Nodes {
+		return ErrNodes
+	}
+	if depth > r.Depth {
+		return ErrDepth
+	}
+	if kind == yaml.MappingNode {
+		held /= 2
+		r.keyWork += Work(held)
+	}
+	if held > r.Width {
+		return ErrWidth
+	}
+	if r.keyWork > r.KeyWork {
+		return ErrKeyWork
+	}
+	return nil
 }
 
 // twice reports whether a mapping holds a key twice, compared as the decoder compares them.

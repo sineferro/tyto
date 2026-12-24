@@ -341,6 +341,7 @@ func base64Runs(v string, path bool, drawn drawnFunc, add func(int, string, stri
 		}
 		test(i, j)
 	}
+	paths := newRedfishPaths(v)
 	for i := 0; i < len(v); {
 		if !in(v[i], !path) {
 			i++
@@ -351,7 +352,7 @@ func base64Runs(v string, path bool, drawn drawnFunc, add func(int, string, stri
 			j++
 		}
 		// A run in a token that holds a Redfish path is read as a path: each of its segments is tested alone.
-		if path || !inPath(v, i, j) {
+		if path || !paths.holds(i, j) {
 			segment(i, j)
 		} else {
 			for k := i; k < j; {
@@ -397,22 +398,37 @@ func nextUnderscore(v string, i int) int {
 	return -1
 }
 
-// inPath says whether v[i:j] is part of a Redfish path: path characters alone join it to a /redfish/v1/ before it.
-func inPath(v string, i, j int) bool {
-	k := i
-	for k > 0 && pathByte(v[k-1]) {
-		k--
-	}
-	at := strings.Index(v[k:j], "/redfish/v1/")
-	if at < 0 {
-		return false
-	}
-	for _, c := range []byte(v[k+at : j]) {
-		if !pathByte(c) {
-			return false
+const redfishRoot = "/redfish/v1/"
+
+// redfishPaths says of runs taken left to right whether each is part of a Redfish path. It reads the text once
+// however many the runs: looking back from each takes quadratic time.
+type redfishPaths struct {
+	v string
+	// from is where the path bytes that end at at start, and next the first redfishRoot at or after from.
+	at, from, next int
+	read           int // the bytes read, which a test holds to the text's length
+}
+
+func newRedfishPaths(v string) *redfishPaths { return &redfishPaths{v: v, next: -1} }
+
+// holds says whether path characters alone join v[i:j] to a redfishRoot before it or in it.
+func (p *redfishPaths) holds(i, j int) bool {
+	for ; p.at < i; p.at++ {
+		p.read++
+		if !pathByte(p.v[p.at]) {
+			p.from = p.at + 1
 		}
 	}
-	return true
+	if p.next < p.from {
+		k := strings.Index(p.v[p.from:], redfishRoot)
+		if k < 0 {
+			k = len(p.v) - p.from
+		}
+		p.next = p.from + k
+		p.read += k
+	}
+	// Of the bytes a run holds, + and = alone are none of a path's.
+	return p.next+len(redfishRoot) <= j && !strings.ContainsAny(p.v[max(p.next, i):j], "+=")
 }
 
 // pathByte says whether a byte is one a Redfish path is written in; + and =, which base64 holds, are not.

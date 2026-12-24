@@ -476,7 +476,7 @@ func relays(p profile.Profile, rules profile.CaptureRules, s *importer.Store, pl
 		return nil, refuse(KindRelays, "", nil)
 	}
 	answered := map[string]bool{}
-	for _, r := range s.Resources() {
+	for r := range s.Lent() {
 		if c := cmp.Or(r.Controller, answerer.BMC); c != answerer.BMC {
 			if _, ok := p.Relays[string(c)]; !ok {
 				return nil, refuse(KindRelays, "", nil)

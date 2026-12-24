@@ -68,7 +68,9 @@ func decodes(body []byte, opts ...jsontext.Options) bool {
 // those names are what it keeps: it reads the body a token at a time and builds no tree of its members, so it holds
 // at most the bound's names and one token, whatever the body's shape. A number past any float is no refusal.
 func Refused(body []byte) bool {
-	if !jsonv1.Valid(body) {
+	// Most bodies are strict, which the decoder tells at a fraction of the cost. It bounds no names itself, but each has a
+	// colon, so a body with fewer colons than the bound cannot make it hold more.
+	if bytes.Count(body, []byte{':'}) < maxNamesHeld && decodes(body) || !jsonv1.Valid(body) {
 		return false
 	}
 	d := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true))

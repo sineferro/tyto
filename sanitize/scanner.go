@@ -50,6 +50,7 @@ func foldRune(r rune) rune {
 func fold(s string) (out string, off []int32) {
 	b := make([]byte, 0, len(s))
 	for i, r := range s {
+		n := len(b) // RuneLen does not say what is appended for a byte that is not UTF-8
 		f, size := r, utf8.RuneLen(r)
 		if r == utf8.RuneError && !strings.HasPrefix(s[i:], string(utf8.RuneError)) {
 			b, size = append(b, s[i]), 1
@@ -59,7 +60,7 @@ func fold(s string) (out string, off []int32) {
 		}
 		if off == nil && (utf8.RuneLen(f) != size || len(b) != i+size) {
 			off = make([]int32, 0, len(s)+1)
-			for k := range len(b) - utf8.RuneLen(f) {
+			for k := range n {
 				off = append(off, i32(k))
 			}
 		}
@@ -865,7 +866,9 @@ func unread(v string, depth int) string {
 	if !startsJSON(v) {
 		return ""
 	}
-	n := depthOf([]byte(v))
+	// One copy for the whole document: a conversion for each of its strings takes quadratic time.
+	b := []byte(v)
+	n := depthOf(b)
 	if n < 0 {
 		return "the string starts as JSON but is not JSON: swept as text"
 	}
@@ -873,9 +876,9 @@ func unread(v string, depth int) string {
 		return "the string holds JSON deeper than is read: swept as text"
 	}
 	note := ""
-	_ = eachJSONString([]byte(v), func(s rules.Leaf) error {
+	_ = eachJSONString(b, func(s rules.Leaf) error {
 		if note == "" && !s.Name && !s.Number {
-			note = unread(rules.Unquote([]byte(v)[s.Start:s.End]), depth+1)
+			note = unread(rules.Unquote(b[s.Start:s.End]), depth+1)
 		}
 		return nil
 	})

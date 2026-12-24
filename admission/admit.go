@@ -27,7 +27,7 @@ func (r *Resolved) admit(rt *roost.Roost, tree, exposing string, set *platform.S
 	pl, s := r.pl, r.store
 	bad := func(k Kind) error { return refuse(k, "", nil) }
 	answered := map[string]bool{}
-	for _, res := range s.Resources() {
+	for res := range s.Lent() {
 		answered[string(cmp.Or(res.Controller, answerer.BMC))] = true
 	}
 	if set == nil {

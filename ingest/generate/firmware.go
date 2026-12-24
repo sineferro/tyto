@@ -38,6 +38,9 @@ const (
 func entries(rs []Resource) []entry {
 	var out []entry
 	for _, r := range rs {
+		if !mayHold(r.Body, "#SoftwareInventory.") {
+			continue
+		}
 		f, err := redfish.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
 		typ, v, rel := f["/@odata.type"], f[versionAt], f[related0]
 		if err != nil || !strings.HasPrefix(typ.Text, "#SoftwareInventory.") || !v.IsText || v.Count != 1 ||

@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/testing/admitted"
 	"github.com/sineferro/tyto/testing/machines"
@@ -372,5 +373,28 @@ func TestControllerFailureIsNoRefusal(t *testing.T) {
 	}
 	if err := started(controller.MaxAccounts + 1); err == nil || refusalKind(err) != "other" {
 		t.Errorf("New with %d accounts = %v, want an error that is no refusal", controller.MaxAccounts+1, err)
+	}
+}
+
+// A model reads the bodies the capture holds, not copies of them, so that a start of a large capture holds it once.
+func TestInputsShareTheCapture(t *testing.T) {
+	t.Parallel()
+	m := machines.Named(t, "relay")
+	res, err := modelledCfg(t, m, m.Bundles(t)[0]).resolved(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]*byte{}
+	for r := range res.Store().Lent() {
+		held[r.Path] = &r.Body[0]
+	}
+	in := inputsOf(res, recorded.New(res.Store())).Resources
+	if len(in) == 0 {
+		t.Fatal("the model reads nothing: the case below tests nothing")
+	}
+	for _, r := range in {
+		if &r.Body[0] != held[r.Path] {
+			t.Errorf("%s: the model reads a copy of the body", r.Path)
+		}
 	}
 }

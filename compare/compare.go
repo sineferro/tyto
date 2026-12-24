@@ -258,7 +258,7 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 	defer os.RemoveAll(tmp)
 	target := &url.URL{Scheme: "https", Host: n.RedfishAddr().String()}
 	auth := capture.Auth{Basic: true, User: account.UserName, Password: password}
-	lim := limitsFor(res.Report().Crawl, len(res.Store().Resources())+len(res.Store().Failures()))
+	lim := limitsFor(res.Report().Crawl, len(slices.Collect(res.Store().Lent()))+len(res.Store().Failures()))
 	d, err := recaptured(ctx, target, auth, res, lim, filepath.Join(tmp, "capture"), clk)
 	if err != nil {
 		return nil, err
@@ -426,7 +426,7 @@ func shown(s string) string {
 // entry as captured until its next refresh.
 func heldAt(start time.Time, s *importer.Store) time.Time {
 	at := start
-	for _, r := range s.Resources() {
+	for r := range s.Lent() {
 		var report struct {
 			MetricValues []struct{ Timestamp string }
 		}

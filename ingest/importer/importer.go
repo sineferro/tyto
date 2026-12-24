@@ -46,7 +46,7 @@ const (
 // Neither is decoded, so that each names the answer as the wire carried it.
 func Split(target string) (path, query string, queried bool) { return strings.Cut(target, "?") }
 
-// Resource is one answer as captured. What a store hands out is a copy.
+// Resource is one answer as captured. What a store hands out is a copy, but for what it lends.
 type Resource struct {
 	Path    string
 	Query   string // the exact query string after "?" of a query's answer

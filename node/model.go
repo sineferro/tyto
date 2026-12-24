@@ -99,7 +99,7 @@ type model struct {
 // inputsOf is what a start r, its capture as t serves it, gives a modelled node to derive its machine from.
 func inputsOf(r *admission.Resolved, t *recorded.Tree) generate.Inputs {
 	var rs []generate.Resource
-	for _, r := range t.Store().Resources() {
+	for r := range t.Store().Lent() {
 		if r.Defect != "" {
 			continue
 		}

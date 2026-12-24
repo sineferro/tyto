@@ -126,8 +126,11 @@ var (
 )
 
 func kept(p []byte) bool {
-	return ruled[string(p[bytes.LastIndexByte(p, '/')+1:])] || topRuled[string(p)] || memberRef.Match(p) ||
-		wildcardValue.Match(p) || partSerial.Match(p)
+	name := p[bytes.LastIndexByte(p, '/')+1:]
+	// Each pattern is tried only at a pointer that can match it, as this is asked of every scalar of a capture.
+	return ruled[string(name)] || topRuled[string(p)] || string(name) == "@odata.id" && memberRef.Match(p) ||
+		string(name) == "SerialNumber" && partSerial.Match(p) ||
+		bytes.HasPrefix(p, []byte("/Wildcards/")) && wildcardValue.Match(p)
 }
 
 // literal is one scalar of a body: its kind as jsontext names it, and its text, a string's unquoted.

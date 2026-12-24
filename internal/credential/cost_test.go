@@ -18,10 +18,10 @@ func TestKeyCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := NewKey("fake-pass", salt).mac; !bytes.Equal(got, want) {
+	if got := NewKey("fake-pass", salt).mac(); !bytes.Equal(got, want) {
 		t.Error("the key is not scrypt's at N = 2^15, r = 8, p = 1")
 	}
-	if NewKey("fake-pass", []byte("another salt")).mac == nil || bytes.Equal(NewKey("other-pass", salt).mac, want) {
+	if NewKey("fake-pass", []byte("another salt")).mac() == nil || bytes.Equal(NewKey("other-pass", salt).mac(), want) {
 		t.Error("the key does not depend on the password")
 	}
 }

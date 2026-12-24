@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"fmt"
+	"iter"
 	"reflect"
 	"slices"
 	"strings"
@@ -263,6 +264,9 @@ func TestReplicaSweep(t *testing.T) {
 			t.Errorf("sweep(%s) = %s, want %s", c.in, got, c.want)
 		}
 	}
+	if _, off := decoded([]byte("not escaped"), true); off != nil {
+		t.Errorf("a string with nothing escaped has offsets %v made for it, want none", off)
+	}
 	body := []byte(`{"A":"nothing here"}`)
 	if got := r.sweep(body); &got[0] != &body[0] {
 		t.Error("a body with nothing to swap was copied")
@@ -279,6 +283,7 @@ func (e everywhere) one() importer.Resource {
 }
 func (everywhere) Defects() map[string]redfish.Fault                { return nil }
 func (e everywhere) Resources() []importer.Resource                 { return []importer.Resource{e.one()} }
+func (e everywhere) Lent() iter.Seq[importer.Resource]              { return slices.Values(e.Resources()) }
 func (e everywhere) Resource(string) (importer.Resource, bool)      { return e.one(), true }
 func (e everywhere) Failures() []importer.Resource                  { return []importer.Resource{e.one()} }
 func (e everywhere) Failure(string) (importer.Resource, bool)       { return e.one(), true }
@@ -299,6 +304,9 @@ func TestReplicaServed(t *testing.T) {
 		}
 	}
 	check("Resources", s.Resources()[0])
+	for r := range s.Lent() {
+		check("Lent", r)
+	}
 	check("Failures", s.Failures()[0])
 	check("Queries", s.Queries()[0])
 	check("Probes", *s.Probes()[0].Answer)

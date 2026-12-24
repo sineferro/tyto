@@ -119,7 +119,7 @@ func Families(fsys ...fs.FS) (Table, error) {
 
 // families holds the tables decoded so far by what they were decoded of: a roost opened again, or another with the same
 // families, decodes none of them.
-var families = &clone.Memo[Table]{Most: 4, Bytes: 32 << 20}
+var families = &clone.Memo[Table]{Most: 32, Bytes: 32 << 20}
 
 // familyDir is the family files of a directory as read, in name order, and the refusal that stopped the reading.
 type familyDir struct {

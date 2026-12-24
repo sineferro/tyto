@@ -5,3 +5,5 @@
 package credential
 
 func step(int) {}
+
+func stretched() {}

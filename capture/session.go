@@ -78,6 +78,8 @@ func readable(id string) bool {
 // with none the run can take, one that cannot be read, none before a signal, or none at all to a
 // login written whole, may have left one, which is reported.
 func (s *state) login(ctx context.Context) *stop {
+	// Before there is a session: without the key no resume could know its token
+	s.key.Make()
 	body, _ := json.Marshal(map[string]string{"UserName": s.r.Auth.User, "Password": s.r.Auth.Password}) // strings always encode
 	rep, st := s.do(ctx, call{phase: capdir.PhaseSession, method: "POST", target: s.collection, body: body,
 		once: true})

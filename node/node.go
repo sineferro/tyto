@@ -532,12 +532,8 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		pinned}
 	l := newLife(max(cfg.Index, 1))
 	clk = clock.Guarded(clk, n.guard(l, "surface")) // the controllers guard their own
-	held := map[answerer.ID][]string{}
-	for _, r := range t.Store().Resources() {
-		held[t.Owner(r.Path)] = append(held[t.Owner(r.Path)], r.Path)
-	}
 	if mo != nil {
-		w, rows, err := mo.writes(own, held[answerer.BMC], p)
+		w, rows, err := mo.writes(own, t.Held(answerer.BMC), p)
 		if err != nil {
 			return nil, https.Limits{}, v, err
 		}
@@ -554,7 +550,7 @@ func compose(res *admission.Resolved, cfg Config, t *recorded.Tree, mo *model, c
 		if mo != nil {
 			relayOpts = append(relayOpts, controller.WithBootTime(string(id), mo.bootTime(id)), controller.WithReports(reps[id]),
 				mo.image(id), controller.WithClockOf(mo.computer))
-			w, rows, err := mo.relayWrites(id, t.Source(id), held[id], p)
+			w, rows, err := mo.relayWrites(id, t.Source(id), t.Held(id), p)
 			if err != nil {
 				return nil, https.Limits{}, v, err
 			}

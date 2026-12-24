@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -280,7 +279,7 @@ func readMachine(data []byte, shared *yamlread.Reader) (*Oracle, error) {
 	key := machineKey(data)
 	if k, ok := machinesRead.Get(key); ok {
 		if shared != nil {
-			if err := shared.Walk(k.Shape.doc()); err != nil {
+			if err := k.Shape.charge(shared); err != nil {
 				return nil, err
 			}
 		}
@@ -408,7 +407,7 @@ type keptMachine struct {
 	Shape shape
 }
 
-// shape is a document's nodes, each its kind and how many nodes it holds, in the order doc rebuilds them.
+// shape is a document's nodes, each its kind and how many nodes it holds, each before those it holds, in the order written.
 type shape []shaped
 
 type shaped struct {
@@ -438,24 +437,28 @@ func shapeOf(doc *yaml.Node) shape {
 	return s
 }
 
-// doc is a document of the shape, which a budget walks as it walked the document the shape was taken of: the same nodes
-// in the same places, and a mapping's keys told apart as that document's were.
-func (s shape) doc() *yaml.Node {
-	nodes, i := make([]yaml.Node, len(s)), 0
-	var build func() *yaml.Node
-	build = func() *yaml.Node {
-		n := &nodes[i]
-		n.Kind, n.Content = s[i].Kind, make([]*yaml.Node, s[i].N)
-		i++
-		for c := range n.Content {
-			n.Content[c] = build()
-			if n.Kind == yaml.MappingNode && c%2 == 0 {
-				n.Content[c].Value = strconv.Itoa(c)
-			}
+// charge counts the shape against r as r.Walk counted the document it was taken of, node by node in the same order, so
+// that the same limit is the first passed. No tree is built for it, which would take many times the shape.
+func (s shape) charge(r *yamlread.Reader) error {
+	size := make([]int, len(s)) // the nodes of each node's tree
+	for i := len(s) - 1; i >= 0; i-- {
+		size[i] = 1
+		for range s[i].N {
+			size[i] += size[i+size[i]]
 		}
-		return n
 	}
-	return build()
+	type at struct{ i, depth int }
+	for stack := []at{{0, 0}}; len(stack) > 0; {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if err := r.Count(s[n.i].Kind, s[n.i].N, n.depth); err != nil {
+			return err
+		}
+		for c, k := n.i+1, 0; k < s[n.i].N; c, k = c+size[c], k+1 {
+			stack = append(stack, at{c, n.depth + 1})
+		}
+	}
+	return nil
 }
 
 // emptyContentType says whether a resource writes contentType as an empty string, which reads as leaving it out:

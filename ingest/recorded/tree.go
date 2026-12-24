@@ -19,19 +19,22 @@ import (
 // Tree is a capture as a node's controllers answer from it, each record owned by one controller.
 type Tree struct {
 	store    Store
-	owners   map[string]answerer.ID // each 2xx resource's controller, by its path without a trailing slash
-	depth    int                    // the most segments of any of those paths
-	forms    map[string][]string    // the captured paths, resources and failures, by their path without a slash
-	failedBy map[string]answerer.ID // the failures whose head names the controller that answered
-	examples []importer.Resource    // the probes' answers, then the failures
+	owners   map[string]answerer.ID        // each 2xx resource's controller, by its path without a trailing slash
+	depth    int                           // the most segments of any of those paths
+	forms    map[string][]string           // the captured paths, resources and failures, by their path without a slash
+	failedBy map[string]answerer.ID        // the failures whose head names the controller that answered
+	examples []importer.Resource           // the probes' answers, then the failures
+	held     map[answerer.ID][]string      // the resources each controller answers for
+	heads    map[answerer.ID][]wire.Header // of the first JSON resource each controller answers for
 	queried  queries
 }
 
 // New is the tree of the capture s.
 func New(s Store) *Tree {
 	t := &Tree{store: s, owners: map[string]answerer.ID{}, forms: map[string][]string{},
-		failedBy: map[string]answerer.ID{}}
-	for _, r := range s.Resources() {
+		failedBy: map[string]answerer.ID{}, held: map[answerer.ID][]string{}, heads: map[answerer.ID][]wire.Header{}}
+	resources := slices.Collect(s.Lent()) // once: a replica's store rewrites every body at each call
+	for _, r := range resources {
 		c := cmp.Or(r.Controller, answerer.BMC)
 		key := strings.TrimSuffix(r.Path, "/")
 		if _, ok := t.owners[key]; !ok {
@@ -51,6 +54,13 @@ func New(s Store) *Tree {
 		t.forms[key] = append(t.forms[key], f.Path)
 		if f.Controller != answerer.Unknown {
 			t.failedBy[f.Path] = f.Controller
+		}
+	}
+	for _, r := range resources {
+		c := t.Owner(r.Path)
+		t.held[c] = append(t.held[c], r.Path)
+		if _, ok := t.heads[c]; !ok && isJSON(r.Headers) {
+			t.heads[c] = generate.General(generate.Headers(r.Headers))
 		}
 	}
 	return t
@@ -110,11 +120,12 @@ func (t *Tree) walk(path string) (answerer.ID, int) {
 	return answerer.BMC, steps
 }
 
+// Held is the paths of the resources the controller c answers for, in the store's order.
+func (t *Tree) Held(c answerer.ID) []string { return slices.Clone(t.held[c]) }
+
 // Source is the capture the controller c answers from.
 func (t *Tree) Source(c answerer.ID) controller.Recorded {
-	s := &source{t: t, c: c}
-	s.head = s.ownHead()
-	return s
+	return &source{t: t, c: c, head: slices.Clone(t.heads[c])}
 }
 
 type source struct {
@@ -170,18 +181,9 @@ func (s *source) Example(f profile.Form) (controller.Resource, bool) {
 	return controller.Resource{}, false
 }
 
+// Head is the head of the first JSON resource this controller answered, by path, without the headers that describe
+// that resource alone.
 func (s *source) Head() []wire.Header { return s.head }
-
-// ownHead is the head of the first JSON resource this controller answered, by path, without the headers that
-// describe that resource alone.
-func (s *source) ownHead() []wire.Header {
-	for _, r := range s.t.store.Resources() {
-		if s.t.Owner(r.Path) == s.c && isJSON(r.Headers) {
-			return generate.General(generate.Headers(r.Headers))
-		}
-	}
-	return nil
-}
 
 func isJSON(hs []importer.Header) bool {
 	for _, h := range hs {

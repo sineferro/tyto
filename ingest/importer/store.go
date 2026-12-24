@@ -4,6 +4,7 @@ package importer
 
 import (
 	"bytes"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -59,6 +60,10 @@ func find(list []Resource, path string) (Resource, bool) {
 
 // Resources are the 2xx answers kept, by path.
 func (s *Store) Resources() []Resource { return copies(s.resources) }
+
+// Lent are the 2xx answers kept, by path, not copied: each shares its headers, body and timing with the store, for a
+// caller that changes none of them, so that reading a whole capture does not hold it twice.
+func (s *Store) Lent() iter.Seq[Resource] { return slices.Values(s.resources) }
 
 // Resource is the resource kept at path. A bare path captured in no form of its own, as an answer, a failure or an
 // alias, finds its slashed form when only that one was captured, since a service answers both alike.

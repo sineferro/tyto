@@ -477,3 +477,33 @@ func TestRescrub(t *testing.T) {
 		}
 	})
 }
+
+// A body is read into the room its record says it takes, and no more is spent on the way there.
+func TestBodyReadOnce(t *testing.T) {
+	dir, w := started(t)
+	const size = 8 << 20
+	b, err := w.Body(1, nil, strings.NewReader(strings.Repeat("x", size)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := padded(1, 0)
+	r.Status, r.Body = 200, b
+	if err := errors.Join(w.Add(r), w.Close(startCapture())); err != nil {
+		t.Fatal(err)
+	}
+	d, err := capdir.OpenCapture(dir, capdir.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := d.Body(r)
+	runtime.ReadMemStats(&after)
+	if err != nil || len(got) != size {
+		t.Fatalf("Body = %d bytes, %v", len(got), err)
+	}
+	if spent := after.TotalAlloc - before.TotalAlloc; spent > size+size/4 {
+		t.Errorf("reading a body of %d bytes allocated %d", size, spent)
+	}
+}

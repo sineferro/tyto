@@ -309,13 +309,14 @@ func treeLines(dir, prefix string, skip func(name string) bool) ([]string, error
 		return nil, err
 	}
 	var lines []string
+	buf := make([]byte, 32<<10)
 	for _, name := range names {
 		f, err := root.Open(name)
 		if err != nil {
 			return nil, err
 		}
 		h := sha256.New()
-		_, err = io.Copy(h, f)
+		_, err = io.CopyBuffer(h, struct{ io.Reader }{f}, buf) // the file alone would make a buffer of its own
 		f.Close()
 		if err != nil {
 			return nil, err

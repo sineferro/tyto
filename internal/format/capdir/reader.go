@@ -355,11 +355,17 @@ func readBody(root *os.Root, b Body) ([]byte, error) {
 	if info, err := f.Stat(); err != nil || info.Size() != int64(b.Len) {
 		return nil, errors.Join(errBodyRecord, err, f.Close())
 	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(b.Len)+1))
+	// The file is as long as its record says, so the record's length is no more than there is to read.
+	data := make([]byte, b.Len)
+	n, err := io.ReadFull(f, data)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		err = nil // a file cut since it was measured differs from its record
+	}
+	past, _ := f.Read(make([]byte, 1))
 	if err = errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	if sum := sha256.Sum256(data); !b.matches(int64(len(data)), sum[:]) {
+	if sum := sha256.Sum256(data); !b.matches(int64(n+past), sum[:]) {
 		return nil, errBodyRecord
 	}
 	return data, nil

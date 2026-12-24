@@ -3,6 +3,7 @@
 package generate
 
 import (
+	"bytes"
 	"cmp"
 	"maps"
 	"regexp"
@@ -235,6 +236,9 @@ func intervals(rs []Resource) map[string]time.Duration {
 	}
 	out := map[string]time.Duration{}
 	for _, r := range rs {
+		if !mayHold(r.Body, "#MetricReport.") {
+			continue
+		}
 		f, err := redfish.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
 		typ, def := f["/@odata.type"], f["/MetricReportDefinition/@odata.id"]
 		if err != nil || !typ.IsText || !strings.HasPrefix(typ.Text, "#MetricReport.") || !def.IsText {
@@ -246,6 +250,12 @@ func intervals(rs []Resource) map[string]time.Duration {
 		}
 	}
 	return out
+}
+
+// mayHold says whether a string of the JSON body may hold text, of ASCII and no slash, quote or backslash: it does only as
+// written or behind a \u escape. It spares the bodies of every other type a walk.
+func mayHold(body []byte, text string) bool {
+	return bytes.Contains(body, []byte(text)) || bytes.Contains(body, []byte(`\u`))
 }
 
 // maxInterval bounds an interval, well within what a duration holds.

@@ -215,18 +215,17 @@ func (bl *builder) steps() []func() {
 
 // handler serves what the steps registered, and the document that describes it.
 func (bl *builder) handler(token string) http.Handler {
-	doc := bl.document()
 	path := apiPrefix + "openapi.json"
 	bl.mux.HandleFunc(http.MethodGet+" "+path, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(doc)
+		_, _ = w.Write(bl.document())
 	})
 	bl.table[path] = route{method: http.MethodGet}
 	return bearer(token, statusOnly(gate(bl.table, bl.mux)))
 }
 
-// documents holds the document of each set of routes described so far, by the routes: it is made of them alone, and
-// describing them costs more than building the rest of the API.
+// documents holds the document of each set of routes asked for so far, by the routes, each a func() []byte that makes it
+// once: it is made of them alone, and describing them costs more than building the rest of the API.
 var documents sync.Map
 
 // document is the document that describes what the steps registered.
@@ -237,16 +236,14 @@ func (bl *builder) document() []byte {
 	}
 	slices.Sort(key)
 	k := strings.Join(key, "\n")
-	if doc, ok := documents.Load(k); ok {
-		return doc.([]byte)
-	}
-	doc, err := bl.api.OpenAPI().MarshalJSON()
-	if err != nil {
-		panic("operator: the API cannot be described")
-	}
-	doc = append(doc, '\n')
-	documents.Store(k, doc)
-	return doc
+	doc, _ := documents.LoadOrStore(k, sync.OnceValue(func() []byte {
+		doc, err := bl.api.OpenAPI().MarshalJSON()
+		if err != nil {
+			panic("operator: the API cannot be described")
+		}
+		return append(doc, '\n')
+	}))
+	return doc.(func() []byte)()
 }
 
 // capturesOf is the captures served, none where the node names none.
