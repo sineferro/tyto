@@ -1,10 +1,11 @@
 # Gate cases of the emulated controller that only the live tests carry: real firmware booted in the project's QEMU. A suite
-# for each journey, so that each is judged where its image is. Judged by make emulation, which needs QEMU; it is not in the
-# unit workflow's gate.
+# for each journey, and for each part of one that runs apart, so that each is judged where it runs. Judged by make emulation,
+# which needs QEMU; it is not in the unit workflow's gate.
 # A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
 # A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-SDK ./emulated ./emulated/probe ./node: T-EMUC-010, T-EMUC-013, T-EMUC-021, T-EMUC-022, T-EMUC-024, T-EMUC-030..032, T-EMUC-040..043, T-EMUC-050, T-EMUC-052, T-EMUC-053, T-EMUC-060, T-EMUC-095
+SDK-EMULATED ./emulated ./emulated/probe: T-EMUC-010, T-EMUC-013, T-EMUC-053, T-EMUC-060, T-EMUC-095
+SDK-NODE ./node: T-EMUC-021, T-EMUC-022, T-EMUC-024, T-EMUC-030..032, T-EMUC-040..043, T-EMUC-050, T-EMUC-052
 CATALINA ./node: T-EMUC-027, T-EMUC-036, T-EMUC-055, T-EMUC-058, T-EMUC-122
 ROMULUS ./node: T-EMUC-101..103
 GB200NVL ./node: T-EMUC-130

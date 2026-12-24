@@ -23,7 +23,7 @@ Beside this guide you will want:
   `catalina-bmc` or `gb200nvl-bmc`. tyto ships none and never fetches one.
   [Unpack it](#unpack-the-image) before you give it to tyto.
 - QEMU for Arm, `bin/qemu-system-arm` of the project's
-  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-3` or later, whose patch queue
+  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-4` or later, whose patch queue
   adds what emulating a BMC needs that upstream QEMU lacks. `.github/workflows/emulation.yml` shows the release CI pins
   and the libraries it needs. Stock QEMU is not enough for most boards.
 - A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.

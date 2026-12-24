@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/tyto/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/scenario"
 )
@@ -72,9 +73,12 @@ func standIn(t *testing.T, password string) *booted {
 		if _, driven := clk.(*clock.Driven); driven {
 			t.Error("an emulated node runs on a driven clock")
 		}
+		// The machine takes seconds to power a computer: they pass faster than the run's own waits.
+		fast := nodeclock.NewScaled(clk)
+		testkit.Must(t, fast.SetScale(100))
 		cfg.Emulate = nil
 		cfg.Accounts = []controller.Account{{UserName: "root", Password: password, RoleID: "Administrator"}}
-		n, err := was(rs, cfg, clk)
+		n, err := was(rs, cfg, fast)
 		if err == nil {
 			b.nodes = append(b.nodes, n)
 			if b.on != nil {
@@ -112,7 +116,7 @@ const (
 	stops = "steps:\n  - session: {login: admin, requests: [{method: POST, " +
 		"path: \"{system}/Actions/ComputerSystem.Reset\", body: {ResetType: ForceOff}, expect: {outcome: ok}}]}\n" +
 		"  - wait: {request: {method: GET, path: \"{system}\"}, expect: {at: {/PowerState: \"Off\"}}, " +
-		"polls: 30, every: 1s}\n"
+		"polls: 300, every: 100ms}\n"
 	runs = "steps:\n  - wait: {request: {method: GET, path: \"{system}\"}, expect: {at: {/PowerState: \"On\"}}, polls: 1}\n"
 )
 

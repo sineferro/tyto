@@ -2,10 +2,10 @@
 
 // Command gatecheck fails unless every case in a gate list passed.
 //
-//	go test -json ./... | gatecheck [-suite NAME] [-scenarios RESULTS] GATES-FILE
-//	gatecheck -external -scenarios RESULTS [-suite NAME] GATES-FILE
+//	go test -json ./... | gatecheck [-suite NAME]... [-scenarios RESULTS] GATES-FILE
+//	gatecheck -external -scenarios RESULTS [-suite NAME]... GATES-FILE
 //	gatecheck -survey -roost DIR -scenarios RESULTS GATES-FILE...
-//	gatecheck -packages GATES-FILE...
+//	gatecheck -packages [-suite NAME]... GATES-FILE...
 //	gatecheck -names GATES-FILE...
 //
 // A gates file has two kinds of line. A package line names, for a suite, the packages its cases run in as Go subtests:
@@ -37,6 +37,8 @@
 // roost lacks, and a line "unnamed\tSCENARIO" for each scenario of the roost that no gates file names, so that no case
 // judges it. A roost without a scenarios directory holds none. It judges nothing: the exit is 0, or 2 for usage and 1
 // for results that are not a scenario run.
+//
+// With -suite, given once for each, only the suites it names are checked, or their packages printed.
 //
 // With -packages it prints the sorted union of the package directories of the files, on one line, for go test. With
 // -names it prints the sorted union of the scenario names of their case lines.
@@ -84,7 +86,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string) {
 	fs := flag.NewFlagSet("gatecheck", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	suite := fs.String("suite", "", "check only this suite")
+	var only []string
+	fs.Func("suite", "check only this suite, and each other that another -suite names", func(name string) error {
+		only = append(only, name)
+		return nil
+	})
 	results := fs.String("scenarios", "", "the scenario runner's -json results, which judge the cases scenarios carry")
 	external := fs.Bool("external", false, "judge a real roost's results alone: pending does not fail")
 	surveyMode := fs.Bool("survey", false, "list what a run found of a roost: passed, lacked and unnamed scenarios")
@@ -93,10 +99,10 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 	packages := fs.Bool("packages", false, "print the package directories of the gates files, for go test")
 	failedMode := fs.Bool("failed", false, "list every test and package the run failed, gate case or not")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: go test -json ./... | gatecheck [-suite NAME] [-scenarios RESULTS] GATES-FILE")
-		fmt.Fprintln(stderr, "       gatecheck -external -scenarios RESULTS [-suite NAME] GATES-FILE")
+		fmt.Fprintln(stderr, "usage: go test -json ./... | gatecheck [-suite NAME]... [-scenarios RESULTS] GATES-FILE")
+		fmt.Fprintln(stderr, "       gatecheck -external -scenarios RESULTS [-suite NAME]... GATES-FILE")
 		fmt.Fprintln(stderr, "       gatecheck -survey -roost DIR -scenarios RESULTS GATES-FILE...")
-		fmt.Fprintln(stderr, "       gatecheck -packages GATES-FILE...")
+		fmt.Fprintln(stderr, "       gatecheck -packages [-suite NAME]... GATES-FILE...")
 		fmt.Fprintln(stderr, "       gatecheck -names GATES-FILE...")
 		fmt.Fprintln(stderr, "       go test -json ./... | gatecheck -failed")
 	}
@@ -113,18 +119,18 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 	}
 	switch {
 	case *failedMode:
-		if *packages || *names || *surveyMode || *external || *suite != "" || *results != "" || *roost != "" ||
+		if *packages || *names || *surveyMode || *external || len(only) > 0 || *results != "" || *roost != "" ||
 			fs.NArg() != 0 {
 			return misuse()
 		}
 		return listFailed(stdin, stdout, stderr)
 	case *packages || *names:
-		if *packages && *names || *suite != "" || *results != "" || *external || fs.NArg() == 0 {
+		if *names && (*packages || len(only) > 0) || *results != "" || *external || fs.NArg() == 0 {
 			return misuse()
 		}
-		return list(*names, fs.Args(), stdout, stderr)
+		return list(*names, only, fs.Args(), stdout, stderr)
 	case *surveyMode:
-		if *external || *suite != "" || *packages || *names || *roost == "" || *results == "" || fs.NArg() == 0 {
+		if *external || len(only) > 0 || *packages || *names || *roost == "" || *results == "" || fs.NArg() == 0 {
 			return misuse()
 		}
 		f, err := os.Open(*results)
@@ -145,18 +151,11 @@ func gate(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, string
 	case *roost != "" || fs.NArg() != 1 || *external && *results == "":
 		return misuse()
 	}
-	g, err := loadGates(fs.Arg(0))
+	g, err := loadGates(fs.Arg(0), only)
 	if err != nil {
 		return refuse(err)
 	}
 	suites := g.suites
-	if *suite != "" {
-		listed, ok := suites[*suite]
-		if !ok {
-			return refuse(fmt.Sprintf("unknown suite %q", *suite))
-		}
-		suites = map[string]Suite{*suite: listed}
-	}
 	order := slices.Sorted(maps.Keys(suites))
 	carried := func(name string) bool { return len(suites[name].Cases) > 0 }
 	if *results == "" && slices.ContainsFunc(order, carried) {
@@ -269,12 +268,12 @@ func report(verdicts []Verdict, total, notRun int, external bool, stdout io.Writ
 	return code, summary
 }
 
-// list prints what the gates files name, sorted, once each: their package directories, or with names the scenarios of
-// their case lines, on one line.
-func list(names bool, files []string, stdout, stderr io.Writer) (int, string) {
+// list prints what the gates files name, sorted, once each, on one line: the package directories of their suites, or of
+// those only names, or with names the scenarios of their case lines.
+func list(names bool, only, files []string, stdout, stderr io.Writer) (int, string) {
 	var words []string
 	for _, f := range files {
-		g, err := loadGates(f)
+		g, err := loadGates(f, only)
 		if err != nil {
 			fmt.Fprintf(stderr, "gatecheck: %v\n", err)
 			return 2, usageSummary
@@ -308,7 +307,8 @@ type gates struct {
 	root, module string
 }
 
-func loadGates(path string) (gates, error) {
+// loadGates reads the gates file at path, narrowed to the suites only names, where it names any.
+func loadGates(path string, only []string) (gates, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return gates{}, err
@@ -318,6 +318,12 @@ func loadGates(path string) (gates, error) {
 	if err != nil {
 		return gates{}, fmt.Errorf("%s: %w", path, err)
 	}
+	for _, name := range only {
+		if _, ok := suites[name]; !ok {
+			return gates{}, fmt.Errorf("%s: unknown suite %q", path, name)
+		}
+	}
+	maps.DeleteFunc(suites, func(name string, _ Suite) bool { return len(only) > 0 && !slices.Contains(only, name) })
 	if !slices.ContainsFunc(slices.Collect(maps.Values(suites)), func(s Suite) bool { return len(s.Dirs) > 0 }) {
 		return gates{suites: suites}, nil
 	}

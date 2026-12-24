@@ -423,6 +423,7 @@ func TestToolFile(t *testing.T) {
 }
 
 func TestToolBuildWithGo(t *testing.T) {
+	t.Setenv("GOWORK", "off") // the tool is a module of its own, in no workspace this one is worked on in
 	src := map[string]string{
 		"go.mod":  "module built\n\ngo 1.27\n",
 		"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"built by go\") }\n",

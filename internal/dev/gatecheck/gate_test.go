@@ -325,19 +325,19 @@ func TestParseGates(t *testing.T) {
 		for name, s := range map[string]struct {
 			ids, dirs []string
 		}{
-			"SDK": {ids("T-EMUC", 10, 13, 21, 22, 24, 30, 31, 32, 40, 41, 42, 43, 50, 52, 53, 60, 95),
-				[]string{"./emulated", "./emulated/probe", "./node"}},
-			"CATALINA": {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
-			"ROMULUS":  {ids("T-EMUC", 101, 102, 103), []string{"./node"}},
-			"GB200NVL": {ids("T-EMUC", 130), []string{"./node"}},
-			"CPLD":     {ids("T-EMUC", 168), []string{"./node"}},
+			"SDK-EMULATED": {ids("T-EMUC", 10, 13, 53, 60, 95), []string{"./emulated", "./emulated/probe"}},
+			"SDK-NODE":     {ids("T-EMUC", 21, 22, 24, 30, 31, 32, 40, 41, 42, 43, 50, 52), []string{"./node"}},
+			"CATALINA":     {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
+			"ROMULUS":      {ids("T-EMUC", 101, 102, 103), []string{"./node"}},
+			"GB200NVL":     {ids("T-EMUC", 130), []string{"./node"}},
+			"CPLD":         {ids("T-EMUC", 168), []string{"./node"}},
 		} {
 			if got := live[name]; !slices.Equal(got.IDs, s.ids) || !slices.Equal(got.Dirs, s.dirs) || len(got.Cases) != 0 {
 				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)
 			}
 		}
-		if len(live) != 5 {
-			t.Errorf("%d suites of live cases, want one for each journey that has a case", len(live))
+		if len(live) != 6 {
+			t.Errorf("%d suites of live cases, want one for each journey or part of one that has a case", len(live))
 		}
 	})
 	t.Run("invalid files are refused", func(t *testing.T) {

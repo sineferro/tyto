@@ -57,7 +57,7 @@ func survey(roost string, run ScenarioRun, files []string, stdout io.Writer) (in
 	}
 	var lacks []lack
 	for _, f := range files {
-		g, err := loadGates(f)
+		g, err := loadGates(f, nil)
 		if err != nil {
 			return 2, usageSummary, err
 		}

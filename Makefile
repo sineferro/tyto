@@ -76,21 +76,35 @@ EMUTIMEOUT  ?= 75m
 # The gate cases that only the live tests of the emulated controller carry.
 LIVEGATES    = testing/gates/emulated-live.txt
 # The variables that name the images each journey of the live tests boots. Without JOURNEY, those of LIVEJOURNEYS run.
-IMAGE.sdk      = TYTO_TEST_BMC_IMAGE
-IMAGE.catalina = TYTO_TEST_CATALINA_IMAGE
-IMAGE.romulus  = TYTO_TEST_ROMULUS_IMAGE
-IMAGE.gb200nvl = TYTO_TEST_GB200NVL_IMAGE
-IMAGE.cpld     = TYTO_TEST_CATALINA_CPLD_IMAGE
+IMAGE.sdk           = TYTO_TEST_BMC_IMAGE
+IMAGE.sdk-emulated  = $(IMAGE.sdk)
+IMAGE.sdk-node      = $(IMAGE.sdk)
+IMAGE.sdk-scenarios = $(IMAGE.sdk)
+IMAGE.catalina      = TYTO_TEST_CATALINA_IMAGE
+IMAGE.romulus       = TYTO_TEST_ROMULUS_IMAGE
+IMAGE.gb200nvl      = TYTO_TEST_GB200NVL_IMAGE
+IMAGE.cpld          = TYTO_TEST_CATALINA_CPLD_IMAGE
 LIVEJOURNEYS = sdk catalina romulus gb200nvl cpld
+# The parts of the journey sdk, each a JOURNEY too: together they are the whole of it, and CI runs them side by side.
+SDKPARTS     = sdk-emulated sdk-node sdk-scenarios
+# The suites of LIVEGATES each journey runs the packages of and judges; sdk-scenarios runs no Go test.
+SUITES.sdk          = $(foreach p,$(SDKPARTS),$(SUITES.$p))
+SUITES.sdk-emulated = SDK-EMULATED
+SUITES.sdk-node     = SDK-NODE
+SUITES.catalina     = CATALINA
+SUITES.romulus      = ROMULUS
+SUITES.gb200nvl     = GB200NVL
+SUITES.cpld         = CPLD
+LIVESUITES   = $(addprefix -suite ,$(SUITES.$(JOURNEY)))
 LIVEIMAGES   = $(if $(JOURNEY),$(IMAGE.$(JOURNEY)),$(foreach j,$(LIVEJOURNEYS),$(IMAGE.$j)))
 # The images hidden from a run of one journey, as a live test runs wherever its image is named.
 OTHERIMAGES  = $(if $(JOURNEY),$(filter-out $(LIVEIMAGES),$(foreach j,$(LIVEJOURNEYS),$(IMAGE.$j))))
-# Set where the SDK image's journeys run: they boot a guest beside it, and the scenarios follow them.
-WITHSDK      = $(filter sdk,$(or $(JOURNEY),sdk))
+# Set where the scenarios run: on the SDK image, after its live tests.
+WITHSCENARIOS = $(filter sdk sdk-scenarios,$(or $(JOURNEY),sdk))
 # How long the live tests of one package may take: the bound that catches a hung package, not the sum of its waits' own
 # bounds. A whole journey took some 29m on the SDK image and 10m on the second board's on a loaded machine; each bound is
 # well above that and below the job's own.
-LIVETIMEOUT ?= $(if $(JOURNEY),$(if $(filter sdk,$(JOURNEY)),40m,20m),90m)
+LIVETIMEOUT ?= $(if $(JOURNEY),$(if $(filter sdk%,$(JOURNEY)),40m,20m),90m)
 # The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
 GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
 # The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build
@@ -277,30 +291,29 @@ journeys:
 
 ## emulation: the live tests of the emulated controller, which boot firmware in the ARM program TYTO_TEST_QEMU_ARM names,
 ## one package at a time, judged against testing/gates/emulated-live.txt, then the EMULATED scenarios. JOURNEY=sdk runs the
-## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, JOURNEY=catalina those of the second board's image
-## (TYTO_TEST_CATALINA_IMAGE), JOURNEY=romulus the update of a host's flash (TYTO_TEST_ROMULUS_IMAGE), JOURNEY=gb200nvl
-## that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE), JOURNEY=cpld that of a CPLD, on a later image of the second board
-## (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all, which needs those five images. A journey judges the suite of its name,
-## and one the gates file has none of is refused. The live tests are those named TestLive* or TestEmulatedLive*, and
-## each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there. The one that waits for the second
-## board's firmware to ask its peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
+## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, and JOURNEY=sdk-emulated, sdk-node and sdk-scenarios
+## its parts: the emulator's own packages, the node's, and the scenarios. JOURNEY=catalina runs those of the second board's
+## image (TYTO_TEST_CATALINA_IMAGE), JOURNEY=romulus the update of a host's flash (TYTO_TEST_ROMULUS_IMAGE),
+## JOURNEY=gb200nvl that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE), JOURNEY=cpld that of a CPLD, on a later image of
+## the second board (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all, which needs those five images. A journey runs the
+## packages of its own suites of the gates file, and judges those alone. The live tests are those named TestLive* or
+## TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there. The one that
+## waits for the second board's firmware to ask its peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
 emulation:
-	@test -n '$(LIVEIMAGES)' || { echo 'emulation: JOURNEY is one of $(LIVEJOURNEYS), or none'; exit 2; }
+	@test -n '$(LIVEIMAGES)' || { echo 'emulation: JOURNEY is one of $(LIVEJOURNEYS) $(SDKPARTS), or none'; exit 2; }
 	@scripts/quiet-host.sh emulation
 	@test -f "$$TYTO_TEST_QEMU_ARM" -a -x "$$TYTO_TEST_QEMU_ARM" || \
 		{ echo 'emulation: TYTO_TEST_QEMU_ARM must name the QEMU program'; exit 2; }
-	@suite=$$(echo '$(JOURNEY)' | tr a-z A-Z); test -z "$$suite" || grep -q "^$$suite " $(LIVEGATES) || \
-		{ echo 'emulation: $(LIVEGATES) names no case of the journey $(JOURNEY)'; exit 2; }
 	@for v in $(LIVEIMAGES); do test -f "$${!v}" || { echo "emulation: $$v must name the journey's image"; exit 2; }; done
-	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/emulation.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
-	suite=$$(echo '$(JOURNEY)' | tr a-z A-Z); \
-	pkgs=$$($(GATECHECK) -packages $(LIVEGATES)) || exit 2; \
-	$(if $(OTHERIMAGES),unset $(OTHERIMAGES);) $(if $(WITHSDK),$(GUESTKERNEL)) \
-	{ $(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '^Test(Emulated)?Live' $$pkgs \
-		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
-	$(GATECHECK) $${suite:+-suite $$suite} $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
+	@test '$(JOURNEY)' != sdk-scenarios || exit 0; \
+	tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/emulation.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
+	pkgs=$$($(GATECHECK) -packages $(LIVESUITES) $(LIVEGATES)) || exit 2; \
+	$(if $(OTHERIMAGES),unset $(OTHERIMAGES);) \
+	$(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '^Test(Emulated)?Live' $$pkgs \
+		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; \
+	$(GATECHECK) $(LIVESUITES) $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
 	exit $$rc
-	$(if $(WITHSDK),$(MAKE) scenarios EMULATE=bmc)
+	$(if $(WITHSCENARIOS),$(MAKE) scenarios EMULATE=bmc)
 
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact

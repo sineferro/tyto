@@ -73,7 +73,8 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   fails `go test ./internal/dev/gatecheck`. `host-vm.txt` holds the cases only the host journeys carry, which need QEMU;
   `make journeys` judges it, and the unit workflow does not. `emulated.txt` holds the cases of a controller that runs
   its own firmware which need no emulator, and the unit workflow judges it too; `emulated-live.txt` holds those only the
-  live tests carry, a suite for each journey, which need QEMU and the public images and which `make emulation` judges.
+  live tests carry, a suite for each journey or part of one, which need QEMU and the public images and which
+  `make emulation` judges.
 - `$PKGS` is each changed package `$t` (its import path) and every package that depends on it, directly or not, tests
   included:
 
@@ -131,8 +132,8 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 - No test passes on a stub's zero values.
 - No tautological test: a test pins behaviour a reader or client relies on, not the code's shape or incidental values.
 - A gate case is a subtest named by its case id, `t.Run("T-CAP-042", ...)`, or a case line naming the scenarios that
-  carry it, and is listed in a `testing/gates/` file. Case ids appear only there and in pull request descriptions. A new
-  case takes the next free number in its suite.
+  carry it, and is listed in a `testing/gates/` file; `go test ./internal/dev/gatecheck` fails for one that is not. Case
+  ids appear only there and in pull request descriptions. A new case takes the next free number in its suite.
 - A case whose fixture is missing is written anyway and reports pending (a skip whose message starts `PENDING`); it is
   never silently skipped.
 - Tests run with `-tags testhooks`. Hooks never reach the release build.

@@ -37,6 +37,7 @@ func withProbe(m *testing.M) int {
 	probeBin = filepath.Join(dir, "probe")
 	build := exec.Command("go", "build", "-o", probeBin, ".")
 	build.Dir = filepath.Join("testdata", "toolprobe")
+	build.Env = append(os.Environ(), "GOWORK=off") // it is a module of its own, in no workspace this one is worked on in
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "the fixture tool does not build: %v\n%s", err, out)
 		return 1

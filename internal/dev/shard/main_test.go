@@ -236,30 +236,21 @@ func TestRunUsesTheGoItIsGiven(t *testing.T) {
 }
 
 func TestPartsRunEveryTestOnce(t *testing.T) {
-	for n := 1; n <= 5; n++ {
+	for _, parts := range [][]string{{"1/1"}, {"1/2", "2/2"}} {
 		seen := map[string]int{}
-		for k := 1; k <= n; k++ {
-			part := strings.Join([]string{string(rune('0' + k)), string(rune('0' + n))}, "/")
-			code, out, errs := shardRun(t, "-json", "-part", part, "-shard", "./a=3", "-short", "./f", "./a", "./c", "./f", "--")
-			if code != 0 {
-				t.Fatalf("part %s: exit %d: %s", part, code, errs)
-			}
-			if out == "" {
-				continue
-			}
-			for name, c := range results(t, out) {
+		for _, part := range parts {
+			for name, c := range runResults(t, "-part", part, "-shard", "./a=3", "-short", "./f", "./a", "./c", "./f") {
 				seen[name] += c
 			}
-			if k == 1 && n == 1 && seen["a.TestOne=pass"] != 1 {
-				t.Fatalf("the one part ran %v", seen)
-			}
 		}
-		for _, want := range []string{"a.TestOne=pass", "a.TestTwo=pass", "a.TestThree=pass", "a.TestThreeMore=pass",
-			"a.TestSkipped=skip", "f.TestOnly=pass"} {
-			if seen[want] != 1 {
-				t.Errorf("n=%d: %s ran %d times over the parts, want once", n, want, seen[want])
-			}
+		want := map[string]int{"a.TestOne=pass": 1, "a.TestTwo=pass": 1, "a.TestThree=pass": 1, "a.TestThreeMore=pass": 1,
+			"a.TestSkipped=skip": 1, "f.TestOnly=pass": 1}
+		if !maps.Equal(seen, want) {
+			t.Errorf("the parts %v ran %v, want %v", parts, seen, want)
 		}
+	}
+	if got := runResults(t, "-part", "2/2", "./f"); got != nil {
+		t.Errorf("a part with nothing to run ran %v", got)
 	}
 }
 

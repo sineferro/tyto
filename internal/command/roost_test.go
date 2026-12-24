@@ -134,7 +134,8 @@ func TestRoostCheckScenarios(t *testing.T) {
 		{"a scenario with a field tyto does not know", head + step + "HUNTER2: x\n",
 			"tyto roost check: scenarios/s1.yaml has an unknown field\n"},
 		{"a scenario with an act that is no operation id", head + "  - operator: {act: HUNTER2, body: {}}\n",
-			"tyto roost check: scenarios/s1.yaml is not a valid scenario: /steps/0/operator/act: an act that is not an operation id\n"},
+			"tyto roost check: scenarios/s1.yaml is not a valid scenario: " +
+				"/steps/0/operator/act: an act that is not an operation id\n"},
 		{"a scenario no machine runs, with an act the operator API lacks",
 			head + "  - operator: {act: no-such-act, body: {a: HUNTER2}}\n",
 			"tyto roost check: scenarios/s1.yaml step 0 is refused: names an act the operator API does not have, " +

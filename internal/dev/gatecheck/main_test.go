@@ -100,6 +100,11 @@ func TestRun(t *testing.T) {
 		if code, _, _ := runGate([]string{"-suite", "GCY", g}, passing); code != 1 {
 			t.Fatalf("-suite GCY: exit %d, want 1", code)
 		}
+		g = gatesFile(t, "GCX ./p: T-GCX-001\nGCY ./p: T-GCX-002\nGCZ ./p: T-GCZ-001\n")
+		code, out, _ := runGate([]string{"-suite", "GCX", "-suite", "GCY", g}, passing)
+		if code != 0 || out != wantSummary(2, 2) {
+			t.Fatalf("two suites of three: exit %d, stdout %q; want 0 and the cases of both", code, out)
+		}
 	})
 	t.Run("a failed case is listed with the errors its tests reported, so the gate keeps why", func(t *testing.T) {
 		out := func(test, typ, line string) string {

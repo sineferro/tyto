@@ -187,11 +187,16 @@ func TestPackagesFlag(t *testing.T) {
 			t.Errorf("exit %d, stdout %q", code, out)
 		}
 	})
+	t.Run("the dirs of the suites named alone", func(t *testing.T) {
+		if code, out, _ := runGate([]string{"-packages", "-suite", "GCX", a}, ""); code != 0 || out != "./a ./b\n" {
+			t.Errorf("exit %d, stdout %q; want 0 and the dirs of GCX", code, out)
+		}
+	})
 	for name, args := range map[string][]string{
 		"an invalid file": {"-packages", a, gatesFile(t, "GCX: T-GCX-001\n")},
 		"no module":       {"-packages", bareGates(t)},
 		"no file":         {"-packages"},
-		"with -suite":     {"-packages", "-suite", "GCX", a},
+		"unknown suite":   {"-packages", "-suite", "GCX", a, b},
 	} {
 		t.Run(name+" is a usage error", func(t *testing.T) {
 			if code, out, _ := runGate(args, ""); code != 2 || strings.Contains(out, "./") {
@@ -448,6 +453,79 @@ func TestRepoEmulatedScenarios(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range emulatedProblems(string(list), "../../../testing/roost/scenarios") {
+		t.Error(p)
+	}
+}
+
+// liveProblems are the disagreements between the suites of the live tests' gates file, the suites that the Makefile gives
+// each journey, and the journeys that the jobs of CI's workflow run: each suite is judged by one job, and one runs the
+// scenarios.
+func liveProblems(suites map[string]Suite, makefile, workflow string) []string {
+	given := map[string][]string{}
+	for _, m := range regexp.MustCompile(`(?m)^SUITES\.(\S+) += ([A-Z0-9 -]+)$`).FindAllStringSubmatch(makefile, -1) {
+		given[m[1]] = strings.Fields(m[2])
+	}
+	var jobs, scenarios []string
+	if m := regexp.MustCompile(`(?m)^ +journey: \[([a-z0-9, -]+)\]$`).FindStringSubmatch(workflow); m != nil {
+		jobs = strings.Split(m[1], ", ")
+	}
+	if m := regexp.MustCompile(`(?m)^WITHSCENARIOS += \$\(filter ([^,]+),`).FindStringSubmatch(makefile); m != nil {
+		scenarios = strings.Fields(m[1])
+	}
+	var out []string
+	judged, runs := map[string]int{}, 0
+	for _, j := range jobs {
+		for _, s := range given[j] {
+			judged[s]++
+		}
+		if slices.Contains(scenarios, j) {
+			runs++
+		} else if len(given[j]) == 0 {
+			out = append(out, "the job "+j+" judges no suite and runs no scenario")
+		}
+	}
+	for _, s := range slices.Sorted(maps.Keys(suites)) {
+		if judged[s] != 1 {
+			out = append(out, fmt.Sprintf("the suite %s is judged by %d jobs, want one", s, judged[s]))
+		}
+	}
+	if runs != 1 {
+		out = append(out, fmt.Sprintf("%d jobs run the scenarios, want one", runs))
+	}
+	return out
+}
+
+func TestLiveProblems(t *testing.T) {
+	const makefile = "SUITES.x-a = XA\nSUITES.y   = Y\nWITHSCENARIOS = $(filter x x-s,$(JOURNEY))\n"
+	for name, c := range map[string]struct{ jobs, suites, want string }{
+		"each suite and the scenarios once": {"x-a, x-s, y", "XA Y", ""},
+		"a suite no journey is given":       {"x-a, x-s, y", "XA XB Y", "the suite XB is judged by 0 jobs, want one"},
+		"a part no job runs":                {"x-s, y", "XA Y", "the suite XA is judged by 0 jobs, want one"},
+		"a part two jobs run":               {"x-a, x-a, x-s, y", "XA Y", "the suite XA is judged by 2 jobs, want one"},
+		"no job of the scenarios":           {"x-a, y", "XA Y", "0 jobs run the scenarios, want one"},
+		"a job of nothing":                  {"x-a, x-s, y, z", "XA Y", "the job z judges no suite and runs no scenario"},
+	} {
+		suites := map[string]Suite{}
+		for _, s := range strings.Fields(c.suites) {
+			suites[s] = Suite{}
+		}
+		if got := liveProblems(suites, makefile, "        journey: ["+c.jobs+"]\n"); strings.Join(got, "\n") != c.want {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// Every case of the live tests is judged by a job of CI's, however its journeys are split.
+func TestRepoLiveSuitesAreRun(t *testing.T) {
+	var texts []string
+	for _, p := range []string{"Makefile", ".github/workflows/emulation.yml"} {
+		b, err := os.ReadFile("../../../" + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, string(b))
+	}
+	for _, p := range liveProblems(repoSuites(t, "emulated-live.txt"), texts[0], texts[1]) {
 		t.Error(p)
 	}
 }

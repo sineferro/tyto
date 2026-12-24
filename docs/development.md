@@ -82,7 +82,9 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
   still runs the scenarios; it needs `python3` and the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
   on that roost's scenarios of those names: a case it lacks scenarios for is pending, the Go cases are not run, and
   only a failure fails. After editing a gates file, run `go test ./internal/dev/gatecheck`, which pins what the files
-  say, among them that every scenario of the test roost is named by a case line. That run also holds every scenario to a
+  say, among them that every scenario of the test roost is named by a case line, and that every test named by a case id is
+  in one of the files, or in that package's short list of those left out, with why: nothing else tells when a test that no
+  file lists skips in every run. That run also holds every scenario to a
   line of `testing/gates/emulated-scenarios.list`: its name alone where `make scenarios EMULATE=bmc` runs it, and its
   name and why where it is left off.
 - **The test roost**, `testing/roost/`, is a small roost of artificial machines, families and scenarios. Behaviour is
