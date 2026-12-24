@@ -5,7 +5,9 @@
 package e2e_test
 
 import (
+	"bytes"
 	"io"
+	"net"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +22,7 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -391,8 +394,12 @@ func TestHostFailJourney(t *testing.T) {
 	t.Run("T-HOST-082", func(t *testing.T) {
 		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace("platforms/counted/hardware.yaml",
 			"noBoot: "+noBootState+"}", "noBoot: "+noBootState+", consolePort: ttyS1}"))
+		site := testkit.SocketDir(t)
+		cfg.Host.Cards = map[string]vm.Network{"2": {Socket: filepath.Join(site, "near"), Peer: filepath.Join(site, "far"),
+			Speed: 25000}}
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		h.booted()
+		leg(t, "T-HOST-086", func(t *testing.T) { h.cabled(t, filepath.Join(site, "far")) })
 		leg(t, "killed guest", h.killedGuest)
 		leg(t, "T-HOST-036", h.secondPortConsole)
 		leg(t, "T-HOST-048", h.nothingToBoot)
@@ -451,4 +458,28 @@ func TestHostLevelJourney(t *testing.T) {
 			t.Errorf("Redfish shows %s after the guest turned itself off, want Off", got)
 		}
 	})
+}
+
+// cabled takes the far end of the cable of the guest's second card, which nobody had until then: a frame that the guest sends
+// comes there, from the card's own address. The guest sends some of its own accord as the card's carrier comes.
+func (h *hosted) cabled(t *testing.T, far string) {
+	h.use(t)
+	end, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: far, Net: "unixgram"})
+	testkit.Must(t, err)
+	defer end.Close()
+	mac, err := net.ParseMAC(h.shown(h.system+"/EthernetInterfaces/2", "MACAddress")[0])
+	testkit.Must(t, err)
+	h.act("cable", `{"computer":"host","port":"2","out":true}`)
+	h.act("cable", `{"computer":"host","port":"2","out":false}`)
+	testkit.Must(t, end.SetReadDeadline(time.Now().Add(failsafe)))
+	frame := make([]byte, 1<<16)
+	for {
+		n, err := end.Read(frame)
+		if err != nil {
+			t.Fatalf("no frame of the card's came: %v", err)
+		}
+		if n >= 14 && bytes.Equal(frame[6:12], mac) {
+			return
+		}
+	}
 }

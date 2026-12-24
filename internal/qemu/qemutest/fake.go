@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
@@ -28,6 +30,7 @@ import (
 const (
 	MonitorFD = 3
 	ConsoleFD = 4
+	StateFD   = 5
 )
 
 // Conf says how the fake program behaves. The file is read afresh by each process, so a test may change it between starts.
@@ -198,6 +201,8 @@ type fakeProc struct {
 	ctl net.Conn
 	qmp *os.File
 	con *os.File
+	// state is the port's stream, once the test asked for it.
+	state *os.File
 	// goOn lets a recording's console go on past a reset.
 	goOn chan struct{}
 	mu   sync.Mutex // the writes to the monitor, which the control's events share with the answers
@@ -276,6 +281,9 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			Ping           bool
 			Listen         bool
 			GoOn           bool
+			ReadPort       bool
+			WritePort      string
+			AwaitPort      bool
 			Pin            string
 			Level          *bool
 			Reset          bool
@@ -318,6 +326,12 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			os.Exit(*m.Die)
 		case m.Listen:
 			go f.typed()
+		case m.ReadPort:
+			go f.told()
+		case m.AwaitPort:
+			f.filled()
+		case m.WritePort != "":
+			_, _ = f.port().WriteString(m.WritePort)
 		case m.GoOn:
 			f.goOn <- struct{}{}
 		case m.Pin != "" && m.Level != nil:
@@ -352,6 +366,39 @@ func (f *fakeProc) control(r *bufio.Reader) {
 		case m.Ping:
 			f.say(map[string]any{"pong": true})
 		}
+	}
+}
+
+// port is the program's end of the stream of the port that a host reads its machine's state on.
+func (f *fakeProc) port() *os.File {
+	f.gm.Lock()
+	defer f.gm.Unlock()
+	if f.state == nil {
+		_ = syscall.SetNonblock(StateFD, true) // where there is no port, its use fails
+		f.state = os.NewFile(StateFD, "state")
+	}
+	return f.state
+}
+
+// filled returns once something waits to be read from the port, and leaves it there.
+func (f *fakeProc) filled() {
+	if rc, err := f.port().SyscallConn(); err == nil {
+		_ = rc.Read(func(fd uintptr) bool {
+			n, _, _ := unix.Recvfrom(int(fd), make([]byte, 1), unix.MSG_PEEK|unix.MSG_DONTWAIT) //nolint:gosec // a descriptor
+			return n > 0
+		})
+	}
+}
+
+// told tells the test each line that the port gives, from now on.
+func (f *fakeProc) told() {
+	r := bufio.NewReader(f.port())
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		f.say(map[string]any{"told": line})
 	}
 }
 

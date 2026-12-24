@@ -180,6 +180,8 @@ The file is YAML, and an unknown key is refused:
 | `disk` | MiB of each disk file the node makes, 1024 by default; at most 1048576 |
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
+| `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
+| `state-port` | `true` for a port on which the guest reads the state of its machine ([below](#the-state-of-the-machine-in-the-guest)); left out, there is none |
 
 A relative path in the file is the file's own directory's, a program named without a directory excepted. Node *i* of
 `--count` uses `directory/node-i`, made if it is not there, with mode 0700 and locked while the node runs: a second node,
@@ -276,6 +278,74 @@ read:
 
 `network: {}` is the program's own network alone, with outside access. An address of the machine that runs the node is reached
 from the guest as `10.0.2.2`.
+
+#### Each card of its own
+
+`cards`, in place of `network`, says it of any card, by the `Id` of the card's EthernetInterface, which is the port that
+`machine-cable` takes too. A program that cables many machines writes one entry for each end of a cable:
+
+```yaml
+qemu: /opt/qemu/bin/qemu-system-x86_64
+directory: vms
+cards:
+  NIC.1: {socket: /run/site/n1-nic1, peer: /run/site/sw1-port1, speed: 25000}
+  NIC.2: {socket: /run/site/n1-nic2, peer: /run/site/sw2-port1, speed: 25000}
+  NIC.3: {outside: true}
+```
+
+| key | |
+| --- | --- |
+| `socket` and `peer` | the two ends of a cable, both given: the unix datagram socket that this card has, which the node's program makes, and the one of the card at the other end, whose file has the two the other way round. Each Ethernet frame is one datagram. The other end need not be there: what is sent then is lost, and it may come and go. The directory of `socket` has to be there, a socket that an earlier run left in its place is replaced, and anything else in its place, a socket that a program still has open too, ends the start with exit 2 |
+| `tap`, `tftp`, `bootfile`, `http` | as in `network` |
+| `outside` | `true` for the program's own network alone, as `network: {}` is |
+| `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
+
+An entry that says nowhere to lead, as `{speed: 25000}`, leaves the card leading nowhere, and so does a card with no entry. A
+path may be relative to the file's directory, may have `%n` for the node's number, which more than one node needs in `socket`,
+and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refused with exit 2 are an entry that mixes `socket`, `tap` and
+the user network, a tap or `socket` that two cards have, however its path is written, and an `Id` that is empty or that no card
+has. The card that a machine without an EthernetInterface has cannot be named.
+
+The sockets carry frames and no state of the link: a cable that is pulled, or whose other end has lost its power, is told to
+each node by `machine-cable`. An HTTP boot of a card has the address of the card's own entry.
+
+### The state of the machine, in the guest
+
+On a real server the operating system sees the machine that it runs on: a hot card, a link that has lost lanes, a part that is
+gone. With `state-port: true` a program in the guest can read it, over a virtio-serial port that needs no network and no
+controller that answers. The port is named `tyto.state`: Linux has it as `/dev/virtio-ports/tyto.state` where udev runs, and else
+as the device in `/sys/class/virtio-ports` whose `name` is that. Its controller is a device of the guest's own at PCI `0x1b.0`; no
+other device moves for it, and without the setting there is none.
+
+What comes over it is lines, each one JSON object, in UTF-8:
+
+```
+{"format":1,"all":{"card1.power":"on","host.power":"on","node.power":"main","q:card1.serial":"SYN-CRD-0001","q:card1.temp0":"40.7"}}
+{"format":1,"set":{"q:card1.temp0":"41.2"}}
+{"format":1,"set":{"f:card1.absent":"","q:card1.temp0":null}}
+```
+
+- **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go wrong; pass
+  over a member or a key that you do not know.
+- **`all`** is the whole state, and is sent each time that the port is opened. **`set`** is what is another since the line
+  before, with `null` for a key that is no more. A later `all` takes the place of everything.
+- **Begin at the first `all`.** The port may still hold the end of what an earlier reader left, which is a part of a line, or
+  changes to a state that you have not seen; QEMU tells of openings at most once a second, so `all` can take that long. An empty
+  line comes before each `all` and means nothing.
+- **The keys** are those of `machine` in the [operator API](operator.md#follow-the-machine), and each value is the text that it has
+  there: `q:` and a signal's name, or a part's serial number (`q:card1.serial`); the `power`, `health` and `link-width` of a part;
+  the version of a firmware that is active (`bios.fw.active`); and a fault of a part, which is there while it stands, whatever its
+  value: `f:card1.absent` (out), `.misseat`, `.dark` (dead after a flash) and `.fallback` (on its other image).
+- **What cannot be read is left out**, as the temperature of a part with no power. The serial number of a part that is out stays.
+- **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
+  line is being read are one line after it.
+
+It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may be
+passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in a
+Redfish body, and that a fault or a hold was put on a signal or on the host by a test.
+
+A guest that does not read, or stops, holds up nothing: the node keeps one line for it and no more. The port goes one way: what the
+guest writes to it is read and dropped.
 
 ### Cables and virtual media
 

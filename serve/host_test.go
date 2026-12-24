@@ -39,14 +39,14 @@ func TestHostSettings(t *testing.T) {
 		got, err := hostSettings(path)
 		want := &node.HostVM{Settings: vm.Settings{QEMU: filepath.Join(dir, "bin/qemu"), Code: filepath.Join(dir, "fw/code.fd"),
 			Vars: filepath.Join(dir, "fw/vars.fd"), Memory: 512, Processors: 3, Disk: 64}, Directory: filepath.Join(dir, "vms")}
-		if err != nil || *got != *want {
+		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("settings %+v, %v; want %+v", got, err, want)
 		}
 	})
 	t.Run("absolute paths stay, a bare program name is left to the path, and the rest default", func(t *testing.T) {
 		got, err := hostSettings(vmFile(t, "qemu: qemu-system-x86_64\ndirectory: /var/lib/vms\n"))
 		want := &node.HostVM{Settings: vm.Settings{QEMU: "qemu-system-x86_64"}, Directory: "/var/lib/vms"}
-		if err != nil || *got != *want {
+		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("settings %+v, %v; want %+v", got, err, want)
 		}
 	})
@@ -68,6 +68,41 @@ func TestHostSettings(t *testing.T) {
 		}
 		if got, err = hostSettings(vmFile(t, "qemu: q\ndirectory: d\n")); err != nil || got.Network != nil {
 			t.Errorf("network %+v, %v; want none", got.Network, err)
+		}
+	})
+	t.Run("T-HOST-085", func(t *testing.T) {
+		path := vmFile(t, "qemu: q\ndirectory: d\ncards:\n"+
+			"  \"1\": {socket: run/a%n, peer: /site/b, speed: 25000}\n"+
+			"  eth.2: {outside: true}\n"+
+			"  eth.3: {speed: 1000}\n"+
+			"  eth.4: {}\n"+
+			"  eth.5: {tftp: ., bootfile: boot.efi, http: \"http://192.0.2.1/x\", speed: 100}\n")
+		dir := filepath.Dir(path)
+		got, err := hostSettings(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]vm.Network{"1": {Socket: filepath.Join(dir, "run/a%n"), Peer: "/site/b", Speed: 25000}, "eth.2": {},
+			"eth.3": {Nowhere: true, Speed: 1000}, "eth.4": {Nowhere: true},
+			"eth.5": {TFTP: dir, Bootfile: "boot.efi", HTTP: "http://192.0.2.1/x", Speed: 100}}
+		if !reflect.DeepEqual(got.Cards, want) || got.Network != nil {
+			t.Errorf("cards %+v and network %+v, want %+v", got.Cards, got.Network, want)
+		}
+	})
+	t.Run("the guest has the port of its machine's state only where the file gives it", func(t *testing.T) {
+		for text, want := range map[string]bool{"": false, "state-port: false\n": false, "state-port: true\n": true} {
+			if got, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\n"+text)); err != nil || got.StatePort != want {
+				t.Errorf("%q: settings %+v, %v", text, got, err)
+			}
+		}
+	})
+	t.Run("a file has room for eight cards with all that a card on sockets has", func(t *testing.T) {
+		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
+		for i := range vm.MaxCards {
+			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n", i, i, i)
+		}
+		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards {
+			t.Errorf("settings %+v, %v", got, err)
 		}
 	})
 	t.Run("a path is the file's own directory's, whichever directory the command runs in", func(t *testing.T) {
@@ -111,10 +146,32 @@ func TestHostSettings(t *testing.T) {
 		"an http address of no host":  "qemu: q\ndirectory: d\nnetwork: {http: /x}\n",
 		"a tap beside an address":     "qemu: q\ndirectory: d\nnetwork: {tap: tap0, http: \"http://192.0.2.1/x\"}\n",
 		"a tap beside a directory":    "qemu: q\ndirectory: d\nnetwork: {tap: tap0, tftp: .}\n",
+		"a state port that is a word": "qemu: q\ndirectory: d\nstate-port: here\n",
+		"cards that are nothing":      "qemu: q\ndirectory: d\ncards:\n",
+		"cards that are none":         "qemu: q\ndirectory: d\ncards: {}\n",
+		"cards that are a list":       "qemu: q\ndirectory: d\ncards: [{speed: 3}]\n",
+		"a card that is nothing":      "qemu: q\ndirectory: d\ncards: {a: }\n",
+		"a key a card lacks":          "qemu: q\ndirectory: d\ncards: {a: {mac: 3}}\n",
+		"cards beside a network":      "qemu: q\ndirectory: d\nnetwork: {}\ncards: {a: {}}\n",
+		"a socket without a peer":     "qemu: q\ndirectory: d\ncards: {a: {socket: x}}\n",
+		"a peer without a socket":     "qemu: q\ndirectory: d\ncards: {a: {peer: x}}\n",
+		"a socket and the outside":    "qemu: q\ndirectory: d\ncards: {a: {socket: x, peer: y, outside: true}}\n",
+		"a speed that is a word":      "qemu: q\ndirectory: d\ncards: {a: {speed: fast}}\n",
+		"a card of no name":           "qemu: q\ndirectory: d\ncards: {\"\": {}, a: {}}\n",
+		"a state port that is empty":  "qemu: q\ndirectory: d\nstate-port:\n",
 	} {
 		t.Run(name+" is refused", func(t *testing.T) {
 			if got, err := hostSettings(vmFile(t, text)); err == nil {
 				t.Errorf("settings %+v, want a usage error", got)
+			}
+		})
+	}
+	for name, speed := range map[string]string{"a fractional speed": "2.5", "a speed with a separator": "25_000",
+		"a negative speed": "-1"} {
+		t.Run(name+" is refused by its name", func(t *testing.T) {
+			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\ncards: {a: {speed: "+speed+"}}\n"))
+			if err == nil || !strings.Contains(err.Error(), "a card's speed") {
+				t.Errorf("the refusal is %v", err)
 			}
 		})
 	}
@@ -293,6 +350,23 @@ func TestHostRefused(t *testing.T) {
 		err := hostRefused(errors.Join(node.ErrHost, &vm.TapError{Name: "tytotap9"}), true)
 		if err == nil || !strings.Contains(err.Error(), `"tytotap9"`) {
 			t.Errorf("the refusal is %v", err)
+		}
+	})
+	t.Run("a socket and a card that cannot be had are named, and two cards on one are told", func(t *testing.T) {
+		for want, err := range map[string]error{`"/site/a"`: &vm.SocketError{Path: "/site/a"},
+			`"eth.9"`: &node.CardError{Port: "eth.9"}, "two cards": vm.ErrShared} {
+			got := hostRefused(errors.Join(node.ErrHost, err), true)
+			if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
+				t.Errorf("the refusal is %v, want %s in it", got, want)
+			}
+		}
+	})
+	t.Run("several nodes do not share a socket", func(t *testing.T) {
+		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
+			h := &node.HostVM{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}}
+			if got := shares(h); got != want {
+				t.Errorf("%s is shared = %v, want %v", socket, got, want)
+			}
 		}
 	})
 	t.Run("a sandbox the system's program does not have is refused, naming the flag that turns it off", func(t *testing.T) {

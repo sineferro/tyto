@@ -76,13 +76,14 @@ type Process struct {
 	killed  chan struct{} // closed once its kill has been sent
 }
 
-// New makes the streams and the command of a run of path, and the child's ends of the streams, which Run closes. One whose
-// streams cannot be made fails as it is run, as one does that cannot be started.
-func New(path string, args []string, stderr io.Writer) (*Process, []*os.File) {
-	return build(path, args, stderr, reaped)
+// New makes the streams and the command of a run of path, and the files that the child inherits, which Run closes: its ends of
+// the streams, and then more, from descriptor 5 on. One whose streams cannot be made fails as it is run, as one does that
+// cannot be started.
+func New(path string, args []string, stderr io.Writer, more ...*os.File) (*Process, []*os.File) {
+	return build(path, args, stderr, reaped, more...)
 }
 
-func build(path string, args []string, stderr io.Writer, reap bool) (*Process, []*os.File) {
+func build(path string, args []string, stderr io.Writer, reap bool, more ...*os.File) (*Process, []*os.File) {
 	cmd := exec.Command(path, args...) //nolint:gosec // the program is the one the user named
 	cmd.Stderr = stderr
 	// A shell set up for capture holds a BMC's credentials in these, which are no business of the program's.
@@ -100,6 +101,7 @@ func build(path string, args []string, stderr io.Writer, reap bool) (*Process, [
 		cmd.ExtraFiles = append(cmd.ExtraFiles, theirs)
 		p.Theirs = theirs
 	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, more...)
 	if reap && p.Err == nil && cmd.Err == nil {
 		p.Err = p.reap()
 	}

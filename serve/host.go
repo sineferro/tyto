@@ -32,6 +32,27 @@ type hostFile struct {
 	HMCPassword string `yaml:"hmc-password"`
 	// Network is where the first card leads: left out, nowhere; present, outside, or to a tap, or served by TFTP.
 	Network *networkFile `yaml:"network"`
+	// Cards is where cards lead, each by the Id of its EthernetInterface; it excludes network.
+	Cards map[string]*cardFile `yaml:"cards"`
+	// StatePort gives the guest the port on which it reads the state of its machine.
+	StatePort *bool `yaml:"state-port"`
+}
+
+// cardFile is the mapping of one card in the mapping cards of the settings file.
+type cardFile struct {
+	networkFile `yaml:",inline"`
+	Outside     bool   `yaml:"outside"`
+	Socket      string `yaml:"socket"`
+	Peer        string `yaml:"peer"`
+	Speed       int    `yaml:"speed"`
+}
+
+// network is where the card leads: nowhere, unless something in the mapping says where.
+func (c cardFile) network(at func(string) string) vm.Network {
+	n := c.networkFile.network(at)
+	n.Nowhere = !c.Outside && n == vm.Network{} && c.Socket == "" && c.Peer == ""
+	n.Socket, n.Peer, n.Speed = at(c.Socket), at(c.Peer), c.Speed
+	return n
 }
 
 // networkFile is the mapping network of the settings file.
@@ -40,6 +61,10 @@ type networkFile struct {
 	TFTP     string `yaml:"tftp"`
 	Bootfile string `yaml:"bootfile"`
 	HTTP     string `yaml:"http"`
+}
+
+func (n networkFile) network(at func(string) string) vm.Network {
+	return vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
 }
 
 var hostLimits = yamlread.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 4, KeyWork: 1 << 10}
@@ -61,7 +86,7 @@ func settingsFile(path string) (f hostFile, at func(string) string, doc *yaml.No
 	doc = root.Content[0]
 	switch err := yamlread.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
 	case err != nil:
-		return bad("memory, processors and disk are whole numbers")
+		return bad("memory, processors, disk and a card's speed are whole numbers, written in digits alone")
 	case yamlread.Decode(doc, &f) != nil:
 		return bad("the file holds a key it does not take, or a value of the wrong kind")
 	}
@@ -122,10 +147,10 @@ func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
 	}
 	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
-		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network"} {
+		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "state-port"} {
 			if keyed(doc, k) {
-				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk and network are the host's, " +
-					"which runs only where qemu is given")
+				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards and state-port are " +
+					"the host's, which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
@@ -143,16 +168,53 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	if f.Network == nil && keyed(doc, "network") {
 		return bad("network is a mapping")
 	}
+	if f.StatePort == nil && keyed(doc, "state-port") {
+		return bad("state-port is true or false")
+	}
 	h := &node.HostVM{Settings: vm.Settings{QEMU: program(f.QEMU, at), Code: at(f.Code), Vars: at(f.Vars), Memory: f.Memory,
-		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory)}
+		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory), StatePort: f.StatePort != nil && *f.StatePort}
 	if n := f.Network; n != nil {
-		h.Network = &vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
-		if h.Network.Check() != nil {
-			return bad("network cannot be used: a tap excludes the rest and exists, a boot file needs a directory, a directory " +
-				"is there, and an address is of http or https and holds no login")
+		first := n.network(at)
+		h.Network = &first
+		if first.Check() != nil {
+			return bad("network cannot be used: " + networkRules)
+		}
+	}
+	if keyed(doc, "cards") {
+		if f.Network != nil || len(f.Cards) == 0 {
+			return bad("cards is a mapping with a mapping for each card, in place of network")
+		}
+		h.Cards = map[string]vm.Network{}
+		for port, c := range f.Cards {
+			if port == "" {
+				return bad("cards names each card by the Id of its EthernetInterface, which is not empty")
+			}
+			if c == nil {
+				return bad("cards is a mapping with a mapping for each card, in place of network")
+			}
+			n := c.network(at)
+			if n.Check() != nil || c.Outside && n.Tap+n.Socket+n.Peer != "" {
+				return bad("a card in cards cannot be used: socket and peer are two paths, given both, and exclude the " +
+					"rest, a speed is in Mb/s, " + networkRules)
+			}
+			h.Cards[port] = n
 		}
 	}
 	return h, nil
+}
+
+const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
+	"is of http or https and holds no login"
+
+// shares says whether several nodes would have one tap or one socket, as a name of either lacks the node's number.
+func shares(h *node.HostVM) bool {
+	one := func(s string) bool { return s != "" && !strings.Contains(filepath.Clean(s), "%n") }
+	for _, n := range h.Cards {
+		if one(n.Tap) || one(n.Socket) {
+			return true
+		}
+	}
+	return h.Network != nil && one(h.Network.Tap)
 }
 
 // keyed says whether the mapping m has the key.
@@ -187,7 +249,16 @@ func hostRefused(err error, sandboxed bool) error {
 	if tap, ok := errors.AsType[*vm.TapError](err); ok {
 		return exit.Usagef("--vm: the tap %q cannot be opened: it must be there, made for this user, with no script", tap.Name)
 	}
+	if socket, ok := errors.AsType[*vm.SocketError](err); ok {
+		return exit.Usagef("--vm: the socket %q cannot be made: its directory must be there, and nothing in its "+
+			"place but a socket that no program has open", socket.Path)
+	}
+	if card, ok := errors.AsType[*node.CardError](err); ok {
+		return exit.Usagef("--vm: cards names %q, which is the Id of no EthernetInterface that the computer has a "+
+			"network card for", card.Port)
+	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
+		{vm.ErrShared, "two cards have one tap or one socket"},
 		{vm.ErrNoQEMU, "the program in qemu is not found or cannot be run"},
 		{vm.ErrFirmware, "the firmware files in code and vars, or beside the program, are not readable"},
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},

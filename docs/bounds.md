@@ -171,6 +171,8 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   taken ahead of an event (`vm.maxSettle`). Text typed that the guest has not read: 4 KiB (`vm.maxTyped`). A line the
   console is watched for: 2 KiB (`vm.maxLine`); a longer one is dropped whole.
 - What the program writes to its standard error: the first 8 KiB of each run (`vm.maxStderr`).
+- The port on which a guest reads its machine's state: one line waits for a guest that does not read, and what changes
+  meanwhile is one line after it. What the guest writes to it is read a buffer at a time and dropped.
 - The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB
   (`efivars.maxName`), and 32 nodes a boot option's path (`efivars.maxNodes`).
 

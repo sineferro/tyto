@@ -48,7 +48,7 @@
 // Each order of a start, reset, media or cable carries what is attached. A cable that is out is the link of the card of that
 // port, set down in the process, and a process that is new has the links as they are before its guest runs. Each image is
 // fetched, on a goroutine of its own, to a file in the directory, within bounds of size, silence and time, and plugged as a
-// read-only USB device on the controller at usbSlot, for a guest that runs and, before it is let go, for a new process; at most
+// read-only USB device on the controller mediaUSB, for a guest that runs and, before it is let go, for a new process; at most
 // MaxMedia are held, a slot past them taking the first port that frees, and each that could not be is a word of Unmet for the
 // slot, never quoting the address. No order waits for a fetch. A boot request that names media which is not there while an
 // image is on its way makes the launch wait for the fetches, within a bound of the VM's clock, which a kill, a newer start or
@@ -59,10 +59,11 @@
 //
 // The guest's network cards are Config.Cards, at most MaxCards, each a virtio device at its own function of one slot with its
 // own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another has.
-// Config.Network sends the first card somewhere: a tap that the user made, which Open must be able to open, or the program's
-// own network, unrestricted, serving a directory by TFTP and a boot file, and with an address for an HTTP boot that the entry
-// made for it holds. The k-th network option and the k-th HTTP option stand for the k-th card. The cards past the room are listed
-// among Unmet for as long as the VM lives.
+// Config.Network sends the first card somewhere, and Card.Network any card: a tap that the user made, which Open must be able to
+// open, a pair of unix sockets, or the program's own network, unrestricted, serving a directory by TFTP and a boot file, and
+// with an address for an HTTP boot that the entry made for it holds. A pair of sockets carries frames and no state of a link:
+// each end takes its own card's link down. The k-th network option and the k-th HTTP option stand for the k-th card. The cards
+// past the room are listed among Unmet for as long as the VM lives.
 //
 // What the guest does of its own accord is told through Config.Tell, one word at a time and in the order it came: its
 // shutdown or reset when it is the guest's own, and, when the process goes without any order of ours, that the host is
@@ -70,6 +71,10 @@
 // so is a start that fails. A guest's shutdown followed by the process's end is one off, not a loss. An off that Tell
 // refused because the computer was in a transition is told again after the next order is carried out, if the guest is then
 // still off, which is not so after a reset; any other refusal ends the matter.
+//
+// Where Config.State is set the guest has a virtio-serial port named StatePort, on which it reads the state of its machine:
+// lines of JSON, all of it each time that the port is opened and then each change. A guest that does not read holds nothing
+// up: what changes meanwhile is told as one change once it reads. What the guest writes to the port is read and dropped.
 //
 // Where Config.RTC is set the process starts with its RTC at the time that gives, the clock of the host, or, where a
 // reset launches it again within a start, at what the guest of that start last set. A change of the RTC that the guest
@@ -117,6 +122,8 @@ var (
 	ErrInUse = errors.New("vm: directory in use")
 	// ErrDisks is the refusal of more disks than the VM has room for.
 	ErrDisks = errors.New("vm: more disks than the machine holds")
+	// ErrShared is the refusal of two cards on one tap or with one socket.
+	ErrShared = errors.New("vm: one tap or socket for two cards")
 	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
@@ -157,10 +164,14 @@ type Config struct {
 	// Cards are the guest's network cards in order, each with an address of its own. The first MaxCards are given, and Unmet says
 	// of the rest. A guest with none has no network.
 	Cards []Card
-	// Network is where the first card leads; nil leaves each card on a network that leads nowhere.
+	// Network is where the first card leads, unless the card says; nil leaves it on a network that leads nowhere, as every card
+	// is that says nothing. The entry made for an HTTP boot of any card that says nothing holds its address.
 	Network *Network
 	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
 	IPMI *IPMI
+	// State reads what the guest is told of its machine, a text by each key, and gives a channel that closes once that may be
+	// another; it is called on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
+	State func() (state map[string]string, changed <-chan struct{})
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// guest has the console's port alone.
 	SecondPort bool
@@ -329,8 +340,8 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	return v, nil
 }
 
-// checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used or whose tap
-// cannot be opened.
+// checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used, whose tap cannot
+// be opened or whose socket cannot be made, or that has the tap or the socket of another card.
 func checkNetwork(c Config) error {
 	seen := map[[6]byte]bool{}
 	for _, card := range c.Cards {
@@ -339,14 +350,33 @@ func checkNetwork(c Config) error {
 		}
 		seen[card.MAC] = true
 	}
-	if c.Network == nil {
-		return nil
+	if c.Network != nil {
+		if err := c.Network.Check(); err != nil {
+			return err
+		}
 	}
-	if err := c.Network.Check(); err != nil {
-		return err
-	}
-	if c.Network.Tap != "" && len(c.Cards) > 0 {
-		return openTap(c.Network.Tap)
+	held := map[string]bool{}
+	for i, card := range c.Cards[:min(len(c.Cards), MaxCards)] {
+		n := networkOf(i, card, c.Network)
+		if n == nil {
+			continue
+		}
+		if err := n.Check(); err != nil {
+			return err
+		}
+		own := n.Tap // a path has a slash, which a tap's name has not
+		if n.Socket != "" {
+			own = filepath.Clean(n.Socket)
+		}
+		if own != "" {
+			if held[own] {
+				return ErrShared
+			}
+			held[own] = true
+		}
+		if err := n.open(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -675,7 +705,18 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.mu.Unlock()
 		args = append(args, rtcArgs(at, offset)...)
 	}
-	p, children := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start)
+	var port *report
+	var inherited []*os.File
+	var unmade error
+	if v.cfg.State != nil {
+		args = append(args, reportArgs()...)
+		port, inherited, unmade = newReport()
+	}
+	p, children := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start, inherited...)
+	p.report = port
+	if unmade != nil {
+		p.Err = unmade
+	}
 	p.offset = offset
 	p.resets, p.ordered = resets, resets
 	p.nothing, p.asked, p.setup, p.ungiven, p.noOrder = b.Nothing, g.asked, g.setup, g.ungiven, g.noOrder
@@ -686,6 +727,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			f.Close()
 		}
 		p.HangUp()
+		port.close()
 		return nil, errShut
 	}
 	if host {
@@ -693,6 +735,13 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	}
 	v.mu.Unlock()
 	v.goroutine(func() { p.Run(children) })
+	if port != nil {
+		v.goroutine(func() { <-p.Exited; port.close() })
+		if host {
+			v.goroutine(func() { port.tell(v.cfg.State, p.Exited) })
+			v.goroutine(port.drop)
+		}
+	}
 	fail := func() (*proc, error) {
 		if host {
 			v.lose(p)
@@ -839,6 +888,9 @@ func (v *VM) handle(p *proc, e qmp.Event) {
 		return
 	case "DEVICE_DELETED":
 		v.deletedEvent(e.Data)
+		return
+	case "VSERPORT_CHANGE":
+		p.report.event(e.Data)
 		return
 	}
 	var data struct{ Guest bool }

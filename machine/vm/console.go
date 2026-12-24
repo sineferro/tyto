@@ -61,20 +61,27 @@ func (t *typing) clear() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.text = nil
-	t.ends(func(fd int) {
-		buf := make([]byte, readBuffer)
-		for {
-			n, _, err := unix.Recvfrom(fd, buf, unix.MSG_DONTWAIT)
-			if err != unix.EINTR && (err != nil || n == 0) {
-				return
-			}
+	t.ends(takeBack)
+}
+
+// takeBack takes from the program's end of a stream what the program has not read.
+func takeBack(fd int) {
+	buf := make([]byte, readBuffer)
+	for {
+		n, _, err := unix.Recvfrom(fd, buf, unix.MSG_DONTWAIT)
+		if err != unix.EINTR && (err != nil || n == 0) {
+			return
 		}
-	})
+	}
 }
 
 // ends runs f on the program's end of the stream, unless that is closed, as it is once the process has gone.
 func (t *typing) ends(f func(fd int)) {
-	if rc, err := t.end.SyscallConn(); err == nil {
+	onEnd(t.end, f)
+}
+
+func onEnd(end *os.File, f func(fd int)) {
+	if rc, err := end.SyscallConn(); err == nil {
 		_ = rc.Control(func(fd uintptr) { f(int(fd)) }) //nolint:gosec // a descriptor of ours
 	}
 }

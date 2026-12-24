@@ -4,12 +4,9 @@ package vm
 
 import "strconv"
 
-const (
-	// redirectSlot is the PCI slot of the controller of the redirected ports, which no other device has.
-	redirectSlot = 0x1c
-	// redirectPorts is how many ports it has, whatever is joined, so that a port keeps its place in the guest.
-	redirectPorts = "7"
-)
+// redirectPorts is how many ports the controller of the redirected ports has, whatever is joined, so that a port keeps its place
+// in the guest.
+const redirectPorts = "7"
 
 // redirectArgs give the guest a USB controller of its own for the ports another program exports, and join the port i+1 of it
 // to the socket socks[i], connecting again for as long as the process runs: the other side going is the device pulled out.
@@ -19,7 +16,7 @@ func redirectArgs(socks []string, join bool) []string {
 	if len(socks) == 0 {
 		return nil
 	}
-	args := []string{"-device", "qemu-xhci,id=redir,addr=0x" + strconv.FormatInt(redirectSlot, 16) +
+	args := []string{"-device", "qemu-xhci,id=redir" + guestPCI.option(redirectUSB, 0) +
 		",p2=" + redirectPorts + ",p3=" + redirectPorts}
 	for i, path := range socks {
 		port := strconv.Itoa(i + 1)

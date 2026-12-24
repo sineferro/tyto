@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package vm
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sineferro/tyto/machine/backend"
+)
+
+// facts are a machine's state that a test changes, and tell of each time that it is read.
+type facts struct {
+	mu   sync.Mutex
+	held map[string]string
+	more chan struct{}
+	read chan struct{}
+}
+
+func newFacts(held map[string]string) *facts {
+	return &facts{held: held, more: make(chan struct{}), read: make(chan struct{}, 1<<16)}
+}
+
+func (f *facts) state() (map[string]string, <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.read <- struct{}{}
+	return maps.Clone(f.held), f.more
+}
+
+// set gives a key a value, or takes it away with none.
+func (f *facts) set(key, value string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held[key] = value; value == "" {
+		delete(f.held, key)
+	}
+	close(f.more)
+	f.more = make(chan struct{})
+}
+
+func (r *rig) openPort(f *facts) *VM {
+	r.t.Helper()
+	c := r.config()
+	c.State = f.state
+	return r.openWith(c)
+}
+
+func got[T any](t *testing.T, what string, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(failsafe):
+		t.Fatalf("%s did not come", what)
+		panic("unreachable")
+	}
+}
+
+func lineRead(t *testing.T, f *fake) string { t.Helper(); return got(t, "a line of the port", f.Told) }
+
+func TestStatePort(t *testing.T) {
+	t.Run("T-HOST-087", func(t *testing.T) {
+		r, m := newRig(t), newFacts(map[string]string{"host.power": "on", "q:card1.temp0": "41.5"})
+		f := r.start(r.openPort(m), 1)
+		f.PortOpen(true)
+		f.ReadPort()
+		wantAll := `{"format":1,"all":{"host.power":"on","q:card1.temp0":"41.5"}}` + "\n"
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != wantAll {
+			t.Fatalf("an opening is told %q, %q", a, b)
+		}
+		m.set("q:card1.temp0", "42")
+		if l := lineRead(t, f); l != `{"format":1,"set":{"q:card1.temp0":"42"}}`+"\n" {
+			t.Errorf("a change is told as %q", l)
+		}
+		m.set("host.power", "on") // no change, of which nothing is told
+		m.set("q:card1.temp0", "")
+		if l := lineRead(t, f); l != `{"format":1,"set":{"q:card1.temp0":null}}`+"\n" {
+			t.Errorf("a value that is no more is told as %q", l)
+		}
+		m.set("f:card1.absent", "")
+		// The program may leave out that the port was closed in between.
+		f.PortOpen(true)
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{"host.power":"on"}}`+"\n" {
+			t.Errorf("another opening is told %q, %q", a, b)
+		}
+	})
+	t.Run("a machine of which nothing is known is told as that", func(t *testing.T) {
+		r := newRig(t)
+		f := r.start(r.openPort(newFacts(map[string]string{})), 1)
+		f.PortOpen(true)
+		f.ReadPort()
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{}}`+"\n" {
+			t.Errorf("told %q, %q", a, b)
+		}
+	})
+	t.Run("nothing is read of the machine while no guest has the port open", func(t *testing.T) {
+		r, m := newRig(t), newFacts(map[string]string{})
+		v := r.openPort(m)
+		f := r.start(v, 1)
+		f.PortOpen(false)
+		m.set("host.power", "on")
+		f.GuestReset() // told after the events before it
+		got(t, "the reset", r.told)
+		if n := len(m.read); n != 0 {
+			t.Errorf("the state was read %d times", n)
+		}
+	})
+	t.Run("an opening of another port, or a word of none, is no opening", func(t *testing.T) {
+		p, theirs, err := newReport()
+		must(t, err)
+		defer p.close()
+		defer theirs[0].Close()
+		for _, data := range []string{`{"id":"another","open":true}`, `"none"`, `{"open":true}`} {
+			p.event(json.RawMessage(data))
+			if open, n := p.now(); open || n != 0 {
+				t.Errorf("%s: open %v after %d openings", data, open, n)
+			}
+		}
+	})
+	t.Run("T-HOST-088", func(t *testing.T) {
+		big := map[string]string{}
+		for i := range 1 << 15 {
+			big[fmt.Sprintf("q:part%d.serial", i)] = strings.Repeat("a", 32)
+		}
+		r, m := newRig(t), newFacts(big)
+		v := r.openPort(m)
+		f := r.start(v, 1)
+		f.PortOpen(true)
+		f.AwaitPort()
+		got(t, "the reading of the state", m.read)
+		within(t, "a machine that goes on, and orders", func() {
+			for i := range 1000 {
+				m.set("q:card1.temp0", fmt.Sprint(i))
+			}
+			v.Do(order(backend.Pause, 1))
+			v.Do(order(backend.Resume, 1))
+		})
+		if n := len(m.read); n > 1 {
+			t.Errorf("the state was read %d times for a guest that reads none", n)
+		}
+		// The next guest to open the port has the state as it is now, and nothing of what the one before it left.
+		f.PortOpen(false)
+		f.PortOpen(true)
+		got(t, "the reading of the state for the next", m.read)
+		f.ReadPort()
+		if l := lineRead(t, f); l != "\n" {
+			t.Fatalf("the next reader is told first %.80q", l)
+		}
+		l := lineRead(t, f)
+		var all struct{ All map[string]string }
+		if err := json.Unmarshal([]byte(l), &all); err != nil || all.All["q:card1.temp0"] != "999" || len(all.All) != 1<<15+1 {
+			t.Errorf("the next reader has %d keys, %v, and the last temperature %q", len(all.All), err, all.All["q:card1.temp0"])
+		}
+	})
+	t.Run("a guest that reads none holds up neither a kill nor the end of the VM", func(t *testing.T) {
+		r := newRig(t)
+		m := newFacts(map[string]string{"q:card1.serial": strings.Repeat("a", 4<<20)})
+		v := r.openPort(m)
+		for n := range uint64(2) {
+			f := r.start(v, n+1)
+			f.PortOpen(true)
+			f.AwaitPort()
+			if n == 0 {
+				within(t, "a kill", func() { v.Do(order(backend.Kill, 1)) })
+			}
+		}
+		within(t, "the end of the VM", v.Close)
+	})
+	t.Run("what the guest writes is taken and changes nothing", func(t *testing.T) {
+		r, m := newRig(t), newFacts(map[string]string{"host.power": "on"})
+		v := r.openPort(m)
+		f := r.start(v, 1)
+		for range 64 {
+			f.WritePort(strings.Repeat(`{"format":1,"set":{"host.power":"off"}}`+"\n", 1<<10))
+		}
+		f.PortOpen(true)
+		f.ReadPort()
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{"host.power":"on"}}`+"\n" {
+			t.Errorf("told %q, %q", a, b)
+		}
+		r.none(v)
+	})
+}
+
+// The port is a device of its own, at the end of the command line and at an address that was free: whoever has none is run as
+// before, and each process of a guest that has it is given it.
+func TestStatePortArguments(t *testing.T) {
+	launched := func(with bool) [][]string {
+		r := newRig(t)
+		c := r.disked("S-1")
+		if with {
+			c.State = newFacts(nil).state
+		}
+		v, err := Open(r.settings(), c)
+		must(t, err)
+		t.Cleanup(v.Close)
+		out := [][]string{r.next().Args}
+		for _, o := range []backend.Order{{Op: backend.Start, Start: 1},
+			{Op: backend.Reset, Start: 1, Resets: 1, Boot: backend.Boot{Nothing: true}}} {
+			v.Do(o)
+			out = append(out, r.next().Args)
+		}
+		for _, args := range out {
+			for i := range args {
+				args[i] = strings.ReplaceAll(args[i], r.root, "/root")
+			}
+		}
+		return out
+	}
+	without, with := launched(false), launched(true)
+	for i, args := range with {
+		want := append(slices.Clone(without[i]), "-chardev", "socket,id=state0,fd=5",
+			"-device", "virtio-serial-pci,id=ports,addr=0x1b",
+			"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id=state,name=tyto.state")
+		if !slices.Equal(args, want) {
+			t.Errorf("process %d:\ngot  %q\nwant %q", i, args, want)
+		}
+	}
+}

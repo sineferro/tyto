@@ -4,7 +4,9 @@ package node
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -23,6 +25,18 @@ type HostVM struct {
 	// Network is where the first of the host's cards leads, with the number of the node in the tap's name where it has "%n"; nil
 	// leaves every card on a network that leads nowhere.
 	Network *vm.Network
+	// Cards is where cards lead by the Id of the EthernetInterface that each stands for, with the node's number as in Network,
+	// which it excludes; a card that it lacks leads nowhere.
+	Cards map[string]vm.Network
+	// StatePort gives the guest a port on which it reads the state of its machine.
+	StatePort bool
+}
+
+// CardError is a card in the settings that the computer does not have. The port is the user's own setting.
+type CardError struct{ Port string }
+
+func (e *CardError) Error() string {
+	return "node: no network card stands for the port " + strconv.Quote(e.Port)
 }
 
 var (
@@ -53,11 +67,19 @@ func (n *Node) openHost() error {
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
+	cards, err := h.cards(hostCards(n.tree, n.model.made.System(), n.index), n.index)
+	if err != nil {
+		return errors.Join(ErrHost, err)
+	}
 	options, order := hostOptions(n.tree, n.model.made.System())
+	var state func() (map[string]string, <-chan struct{})
+	if h.StatePort {
+		state = n.hostState
+	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
-		Cards: hostCards(n.tree, n.model.made.System(), n.index), Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
+		Cards: cards, Network: h.network(n.index),
+		Options: options, Order: order, RTC: n.rtc, State: state, Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)
@@ -73,6 +95,19 @@ func (h *HostVM) network(index int) *vm.Network {
 	}
 	n := h.Network.For(index)
 	return &n
+}
+
+// cards are the cards of node index's VM, each with where the settings have it lead.
+func (h *HostVM) cards(cards []vm.Card, index int) ([]vm.Card, error) {
+	for _, port := range slices.Sorted(maps.Keys(h.Cards)) {
+		i := slices.IndexFunc(cards, func(c vm.Card) bool { return c.ID == port })
+		if i < 0 {
+			return nil, &CardError{port}
+		}
+		n := h.Cards[port].For(index)
+		cards[i].Network = &n
+	}
+	return cards, nil
 }
 
 // attachHost has the VM run the host, once the node is bound.

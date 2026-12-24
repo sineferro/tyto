@@ -6,12 +6,14 @@ package node
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine/vm"
@@ -175,6 +177,40 @@ func TestHostNetwork(t *testing.T) {
 		cfg.Host.Network = &vm.Network{TFTP: "/srv", Bootfile: "b.efi", HTTP: "http://192.0.2.1/b"}
 		if got := openedWith(t, cfg).Network; got == nil || *got != *cfg.Host.Network {
 			t.Errorf("network %+v, want %+v", got, cfg.Host.Network)
+		}
+	})
+}
+
+// The settings say where a card leads by the Id of the interface that it stands for, whatever its place among the cards.
+func TestHostCardNetworks(t *testing.T) {
+	two := func(t *testing.T) rig {
+		return cardedRig(t, nic{"b", `, MACAddress: "02:00:5E:00:10:02"`}, nic{"a", `, MACAddress: "02:00:5E:00:10:01"`})
+	}
+	t.Run("T-HOST-084", func(t *testing.T) {
+		cfg := two(t)
+		cfg.Host.Cards = map[string]vm.Network{"a": {Socket: "/r/n%n-a", Peer: "/r/sw-%n", Speed: 25000}}
+		fs := hostsFaked(t)
+		replicasOf(t, cfg, "lab")
+		got := fs.opened()
+		if len(got) != 2 {
+			t.Fatalf("opened %d hosts", len(got))
+		}
+		for i, f := range got {
+			n := strconv.Itoa(i + 1)
+			cards := f.cfg.Cards
+			if len(cards) != 2 || cards[0].ID != "b" || cards[0].Network != nil || cards[1].Network == nil ||
+				*cards[1].Network != (vm.Network{Socket: "/r/n" + n + "-a", Peer: "/r/sw-" + n, Speed: 25000}) {
+				t.Errorf("node %s: cards %+v", n, cards)
+			}
+		}
+	})
+	t.Run("a card that the computer does not have refuses the start, named", func(t *testing.T) {
+		cfg := two(t)
+		cfg.Host.Cards = map[string]vm.Network{"a": {}, "c": {}}
+		hostsFaked(t)
+		_, err := cfg.New(t, clock.NewDriven(epoch))
+		if bad, ok := errors.AsType[*CardError](err); !ok || bad.Port != "c" || !errors.Is(err, ErrHost) {
+			t.Errorf("the start: %v", err)
 		}
 	})
 }

@@ -41,6 +41,9 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   redirected to, to those who may steer the node. On any other address the token must be set.
 - **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`). Keep it off any network the
   tool under test can reach; the run's status reports exposure when it is not.
+- **The state that a guest reads.** With `state-port` a host's virtual machine reads its machine's state over a port of its own.
+  What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
+  is among them. What the guest writes to the port is dropped.
 - **Raw input is refused.** An `UNSANITIZED` file marks raw output, and serve refuses what carries one
   ([data-path.md](data-path.md#the-marker)). Output files are created readable by their owner alone.
 - **SimpleUpdate fetch.** A served node's SimpleUpdate makes the simulator GET the URL the client names, from the

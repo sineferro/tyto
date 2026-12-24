@@ -66,10 +66,12 @@ var Flags = []config.Flag{
 		"code and vars (the firmware's code and variables template, both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
-		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password " +
-		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, " +
-		"never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware " +
-		"serves without one); only with a modelled node whose " +
+		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each " +
+		"card leads, by its Id: these, a pair of unix sockets, or nowhere, and the speed it shows), state-port (true for " +
+		"a port on which the guest reads the state of its machine), and hmc-user and hmc-password " +
+		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
+		"relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its " +
+		"firmware serves without one); only with a modelled node whose " +
 		"BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising " +
 		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
 	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program and the --emulate " +
@@ -463,8 +465,9 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 	}
 	if cfg.Host != nil {
 		cfg.Host.NoSandbox = unsandboxed
-		if n := cfg.Host.Network; n != nil && count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
-			return exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several")
+		if count > 1 && shares(cfg.Host) {
+			return exit.Usagef("--vm: a tap or a socket is one node's: put %%n in its name, for the node's number, to run " +
+				"several")
 		}
 	}
 	return nil

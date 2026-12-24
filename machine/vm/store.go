@@ -89,7 +89,7 @@ type store struct {
 	path      string
 	disks     int
 	cards     []Card
-	http      string            // the address that an HTTP boot's entry holds, "" for none
+	http      string            // the address that an HTTP boot's entry holds of a card that says none, "" for none
 	dev       map[string]device // of the options of the machine that have one
 	shown     []string          // the order that the machine shows before one is known
 	known     string            // the order of the options last told or given, a JSON list; "" before there is one
@@ -389,6 +389,14 @@ func (s *store) entry(st *efivars.Store, d device, idle bool) (uint16, bool) {
 	return n, true
 }
 
+// address is what an HTTP boot's entry for the card of that index holds.
+func (s *store) address(card int) string {
+	if n := s.cards[card].Network; n != nil {
+		return n.HTTP
+	}
+	return s.http
+}
+
 // stated says whether an entry for d holds the address that the network gives an HTTP boot, or none where it gives none: an
 // entry made for another address goes there.
 func (s *store) stated(p efivars.Path, d device) bool {
@@ -396,7 +404,7 @@ func (s *store) stated(p efivars.Path, d device) bool {
 		return true
 	}
 	nodes, err := p.Nodes()
-	return err == nil && len(nodes) == 5 && string(nodes[4].Data) == s.http
+	return err == nil && len(nodes) == 5 && string(nodes[4].Data) == s.address(d.index)
 }
 
 func bootName(n uint16) string { return fmt.Sprintf("Boot%04X", n) }

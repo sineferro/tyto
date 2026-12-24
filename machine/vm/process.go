@@ -46,6 +46,8 @@ type proc struct {
 	look    lookout       // reads its console for the firmware's word on its boot
 	drained chan struct{} // closed once its console was read to its end; nil where it is not read
 
+	report *report // the port that its guest reads the machine's state on; nil where it has none
+
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
 
 	rc      syscall.RawConn // our end of the console, for reading
@@ -54,9 +56,9 @@ type proc struct {
 	typed   *typing         // what is typed at its console
 }
 
-// newProc makes the streams and the command of a run of path, and the child's ends of the streams, which run closes. One
-// whose streams cannot be made fails as it is run, as one does that cannot be started.
-func newProc(path string, args []string, stderr io.Writer, start uint64) (*proc, []*os.File) {
-	q, children := qemu.New(path, args, stderr)
+// newProc makes the streams and the command of a run of path, and the files that the child inherits, which run closes: its ends
+// of the streams, and more. One whose streams cannot be made fails as it is run, as one does that cannot be started.
+func newProc(path string, args []string, stderr io.Writer, start uint64, more ...*os.File) (*proc, []*os.File) {
+	q, children := qemu.New(path, args, stderr, more...)
 	return &proc{Process: q, start: start, cmd: q.Cmd, qmp: q.Monitor, console: q.Console, theirs: q.Theirs}, children
 }

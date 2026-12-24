@@ -4,12 +4,15 @@ package vm
 
 import (
 	"errors"
+	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -92,10 +95,117 @@ func TestNetworkArguments(t *testing.T) {
 	})
 }
 
+// Where each card leads is the card's own to say, and what one says is no other's.
+func TestCardNetworks(t *testing.T) {
+	t.Run("T-HOST-083", func(t *testing.T) {
+		cs := cards(5)
+		cs[0].Network = &Network{Socket: "/r/a,1", Peer: "/r/b", Speed: 25000}
+		cs[1].Network = &Network{Tap: "tap3"}
+		cs[2].Network = &Network{Speed: 1000, Nowhere: true}
+		cs[4].Network = &Network{TFTP: "/srv"}
+		want := []string{
+			"-netdev", "dgram,id=net0,local.type=unix,local.path=/r/a,,1,remote.type=unix,remote.path=/r/b", "-device",
+			"virtio-net-pci,netdev=net0,id=nic0,mac=52:54:00:12:34:56,speed=25000,duplex=full,addr=0x10.0,multifunction=on",
+			"-netdev", "tap,id=net1,ifname=tap3,script=no,downscript=no", "-device",
+			"virtio-net-pci,netdev=net1,id=nic1,mac=52:54:00:12:34:57,addr=0x10.1,multifunction=on",
+			"-netdev", "user,id=net2,ipv6=off,restrict=on", "-device",
+			"virtio-net-pci,netdev=net2,id=nic2,mac=52:54:00:12:34:58,speed=1000,duplex=full,addr=0x10.2,multifunction=on",
+			"-netdev", "user,id=net3,ipv6=off,restrict=on", "-device",
+			"virtio-net-pci,netdev=net3,id=nic3,mac=52:54:00:12:34:59,addr=0x10.3,multifunction=on",
+			"-netdev", "user,id=net4,ipv6=off,tftp=/srv", "-device",
+			"virtio-net-pci,netdev=net4,id=nic4,mac=52:54:00:12:34:5a,addr=0x10.4,multifunction=on"}
+		if got := networkArgs(cs, nil); !slices.Equal(got, want) {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	})
+	opened := func(t *testing.T, cs ...Card) error {
+		t.Helper()
+		r := newRig(t)
+		c := r.config()
+		c.Cards = cs
+		v, err := Open(r.settings(), c)
+		if err == nil {
+			v.Close()
+		}
+		return err
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	must(t, os.WriteFile(file, []byte("kept"), 0o600))
+	on := func(i byte, socket string) Card {
+		return Card{MAC: cardMAC(i), Network: &Network{Socket: socket, Peer: filepath.Join(dir, "far")}}
+	}
+	t.Run("two cards do not have one socket", func(t *testing.T) {
+		a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+		if err := opened(t, on(0, a), on(1, b)); err != nil {
+			t.Errorf("a socket each: %v", err)
+		}
+		for _, again := range []string{a, dir + "/../" + filepath.Base(dir) + "/a"} {
+			if err := opened(t, on(0, a), on(1, again)); !errors.Is(err, ErrShared) {
+				t.Errorf("%s and %s for two: %v", a, again, err)
+			}
+		}
+	})
+	t.Run("a socket that cannot be made is refused and named, and a file in its place is left", func(t *testing.T) {
+		for _, path := range []string{file, filepath.Join(dir, "absent", "a"), filepath.Join(file, "a")} {
+			err := opened(t, on(0, path))
+			if bad, ok := errors.AsType[*SocketError](err); !ok || bad.Path != path {
+				t.Errorf("%s: %v", path, err)
+			}
+		}
+		if b, err := os.ReadFile(file); err != nil || string(b) != "kept" {
+			t.Errorf("the file is %q, %v", b, err)
+		}
+	})
+	t.Run("a socket that a program that was killed has left is no hindrance", func(t *testing.T) {
+		path := filepath.Join(newRig(t).root, "left")
+		l, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
+		must(t, err)
+		must(t, l.Close()) // which leaves the file
+		if err := opened(t, on(0, path)); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("a socket that a program has open is refused and named, and its owner is not disturbed", func(t *testing.T) {
+		root := newRig(t).root
+		at := func(name string) *net.UnixAddr {
+			return &net.UnixAddr{Name: filepath.Join(root, name), Net: "unixgram"}
+		}
+		far, err := net.ListenUnixgram("unixgram", at("far"))
+		must(t, err)
+		defer far.Close()
+		near, err := net.DialUnix("unixgram", at("near"), at("far")) // takes frames of its one peer alone
+		must(t, err)
+		defer near.Close()
+		stream, err := net.Listen("unix", at("stream").Name)
+		must(t, err)
+		defer stream.Close()
+		for _, name := range []string{"far", "near", "stream"} {
+			path := at(name).Name
+			if bad, ok := errors.AsType[*SocketError](opened(t, on(0, path))); !ok || bad.Path != path {
+				t.Errorf("%s was not refused", name)
+			}
+		}
+		_, err = near.Write([]byte("frame"))
+		must(t, err)
+		got := make([]byte, 8)
+		if n, err := far.Read(got); err != nil || string(got[:n]) != "frame" {
+			t.Errorf("the owner reads %q first, %v", got[:n], err)
+		}
+	})
+	t.Run("a card that cannot be used refuses the settings, whichever it is", func(t *testing.T) {
+		bad := Card{MAC: cardMAC(1), Network: &Network{Bootfile: "b"}}
+		if err := opened(t, on(0, filepath.Join(dir, "a")), bad); !errors.Is(err, ErrSettings) {
+			t.Errorf("Open = %v", err)
+		}
+	})
+}
+
 func TestNetworkCheck(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file")
 	must(t, os.WriteFile(file, nil, 0o600))
+	longest := "/" + strings.Repeat("a", qemu.MaxSocket-1)
 	for _, c := range []struct {
 		name string
 		n    Network
@@ -127,6 +237,22 @@ func TestNetworkCheck(t *testing.T) {
 		{"a tap beside a directory", Network{Tap: "tap0", TFTP: dir}, false},
 		{"a tap beside a boot file", Network{Tap: "tap0", Bootfile: "x"}, false},
 		{"a tap beside an address", Network{Tap: "tap0", HTTP: "http://192.0.2.1/x"}, false},
+		{"a pair of sockets", Network{Socket: "/r/a", Peer: "/r/b"}, true},
+		{"a socket without its peer", Network{Socket: "/r/a"}, false},
+		{"a peer without a socket", Network{Peer: "/r/b"}, false},
+		{"a socket that is its own peer", Network{Socket: "/r/a", Peer: "/r/a"}, false},
+		{"a socket that is its own peer, written otherwise", Network{Socket: "/r/../r/a", Peer: "/r/a"}, false},
+		{"a socket by no whole path", Network{Socket: "a", Peer: "/r/b"}, false},
+		{"a socket's path of as many characters as there may be", Network{Socket: longest, Peer: "/r/b"}, true},
+		{"a socket's path that is too long", Network{Socket: longest + "a", Peer: "/r/b"}, false},
+		{"a socket's path that the number makes too long", Network{Socket: longest[1:] + "%n", Peer: "/r/b"}, false},
+		{"a peer's path that is too long", Network{Socket: "/r/a", Peer: longest + "a"}, false},
+		{"sockets beside a tap", Network{Socket: "/r/a", Peer: "/r/b", Tap: "tap0"}, false},
+		{"sockets beside a directory", Network{Socket: "/r/a", Peer: "/r/b", TFTP: dir}, false},
+		{"sockets of a card that leads nowhere", Network{Socket: "/r/a", Peer: "/r/b", Nowhere: true}, false},
+		{"a speed", Network{Speed: math.MaxInt32}, true},
+		{"a speed past what the program takes", Network{Speed: math.MaxInt32 + 1}, false},
+		{"a negative speed", Network{Speed: -1}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.n.Check(); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrSettings) {
@@ -336,6 +462,20 @@ func TestCardBoot(t *testing.T) {
 				want = qemutest.HTTPPathTo(0x10, c.function, cardMAC(c.function), uri)
 			}
 			r.wantMade(c.next, 0, want)
+		}
+	})
+	t.Run("an HTTP boot goes to the address of its own card, and the card's alone", func(t *testing.T) {
+		const uri = "http://192.0.2.1:8080/second.efi"
+		for next, want := range map[string][]byte{httpA: qemutest.HTTPPathTo(0x10, 0, cardMAC(0), ""),
+			httpB: qemutest.HTTPPathTo(0x10, 1, cardMAC(1), uri)} {
+			r := newRig(t)
+			c := r.bootConfig()
+			c.Cards = cards(2)
+			c.Cards[1].Network = &Network{HTTP: uri}
+			c.Options = append(c.Options, BootOption{httpA, DeviceHTTP}, BootOption{httpB, DeviceHTTP})
+			b := &bootRig{r, r.openWith(c)}
+			b.begin(1, backend.Boot{Target: "UefiBootNext", Next: next})
+			b.wantMade(next, 0, want)
 		}
 	})
 	t.Run("an HTTP boot takes only an entry with the address the network gives, or with none where it gives none",
