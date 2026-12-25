@@ -91,7 +91,7 @@ func (r *Runner) Take(run int, j Judgement, now time.Time) (Task, machine.Result
 	if res.Outcome != machine.Applied {
 		return r.untaken(run, j, res)
 	}
-	t := r.FinishedTask(false, nil, now)
+	t := r.FinishedTask(run, false, nil, now)
 	r.End(run, func(run *Run) {
 		run.SHA256, run.State, run.Phase, run.Sets = j.SHA256, RunCompleted, PhaseDone, versions(j.Writes)
 		run.Unmapped, run.Task = !j.Named, r.cfg.TaskPath(t.ID)
@@ -173,7 +173,7 @@ func (r *Runner) open(run int, now time.Time, quit context.CancelFunc) (*flight,
 	if c.Phases != nil {
 		t.Messages = slices.Clone(c.Phases.Transfer)
 	}
-	r.hold(f, t)
+	t = r.hold(f, t)
 	c.Ledger.move(run, func(run *Run) { run.Task = c.TaskPath(f.task) })
 	return f, t
 }
@@ -204,7 +204,7 @@ func (f *flight) load(j Judgement) {
 func (r *Runner) RefuseInPhases(run int, j Judgement, now time.Time) Task {
 	c, end := r.cfg, r.cfg.Refusals[j.Refusal].Task
 	if end.Phase == PhaseTransfer {
-		t := r.FinishedTask(true, slices.Concat(c.Phases.Transfer, end.Messages), now)
+		t := r.FinishedTask(run, true, slices.Concat(c.Phases.Transfer, end.Messages), now)
 		r.End(run, func(run *Run) {
 			run.SHA256, run.State, run.Phase, run.By = j.SHA256, RunRefused, PhaseTransfer, j.By
 			run.Task = c.TaskPath(t.ID)

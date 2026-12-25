@@ -116,7 +116,7 @@ func TestUpdateArgumentBound(t *testing.T) {
 	now := wording("ServiceDisabled").V
 	s.writeRules.Update = &update.Config{Refusals: map[string]update.Refusal{"x": {Now: &now,
 		Args: []string{strings.Repeat("a", 256) + "b"}}}}
-	a, _ := s.updateRefusal("x", now, s.clk.Now())
+	a, _ := s.updateRefusal(0, "x", now, s.clk.Now())
 	if whole := strings.Repeat("a", 256); !bytes.Contains(a.Body, []byte(whole)) || bytes.Contains(a.Body, []byte(whole+"b")) {
 		t.Errorf("the refusal is %s, want its argument cut to 256 bytes", a.Body)
 	}

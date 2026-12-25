@@ -99,7 +99,7 @@ func TestRunnerTasks(t *testing.T) {
 			r := New(Controller{}, nil)
 			var want []int
 			for id := range most + 1 {
-				r.add(Task{ID: id + 1, Running: c.running(id + 1)})
+				r.add(0, Task{ID: id + 1, Running: c.running(id + 1)})
 				if id == most-1 && len(r.Tasks()) != most {
 					t.Fatalf("it holds %d Tasks of %d", len(r.Tasks()), most)
 				}
@@ -170,3 +170,21 @@ func TestRunnerGuard(t *testing.T) {
 
 // shown is the time of a controller whose clock is the node's.
 func shown(at time.Time) time.Time { return at }
+
+// A request is kept for the Task of its update alone: no longer than until there is one, or the update ends with none.
+func TestRequestKeptForItsTask(t *testing.T) {
+	r := New(Controller{ID: "bmc", Clock: clock.NewDriven(time.Unix(0, 0)), Tell: shown}, &Config{Ledger: NewLedger()})
+	p := PayloadOf("POST", "/push", nil, "")
+	for _, refused := range []bool{false, true} {
+		run := r.Begin("push", time.Unix(0, 0))
+		r.Show(run, p)
+		if refused {
+			r.End(run, func(*Run) {})
+		} else if got := r.FinishedTask(run, false, nil, time.Unix(0, 0)); got.Payload != p {
+			t.Errorf("the Task holds %v, want the request", got.Payload)
+		}
+		if len(r.asked) != 0 {
+			t.Errorf("refused %t: %d requests are kept", refused, len(r.asked))
+		}
+	}
+}

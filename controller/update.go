@@ -126,6 +126,7 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	}
 	now := snap.Now()
 	id := s.updates.Begin(target, now)
+	s.updates.Show(id, update.PayloadOf(r.Method, r.Path, r.Header, ""))
 	body, n := r.Stream, r.Length
 	if body == nil {
 		body, n = bytes.NewReader(r.Body), int64(len(r.Body))
@@ -133,7 +134,7 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	limit, _ := s.Streams(http.MethodPost, r.Path)
 	switch {
 	case r.Unread || n > limit:
-		a, task := s.updateRefusal(u.TooLarge, s.writeRules.Forms.Malformed.V, now)
+		a, task := s.updateRefusal(id, u.TooLarge, s.writeRules.Forms.Malformed.V, now)
 		return s.endRefused(id, a, update.PhaseTransfer, task)
 	case n == 0:
 		return s.endRefused(id, s.reply(s.writeRules.Forms.Malformed.V, now, ""), update.PhaseTransfer, nil)
@@ -161,7 +162,7 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	case errors.Is(err, update.ErrTransfer):
 		return s.endAbandoned(id)
 	case errors.Is(err, update.ErrTooLarge):
-		a, task := s.updateRefusal(u.TooLarge, s.writeRules.Forms.Malformed.V, now)
+		a, task := s.updateRefusal(id, u.TooLarge, s.writeRules.Forms.Malformed.V, now)
 		return s.endRefused(id, a, update.PhaseTransfer, task)
 	case err != nil:
 		return s.endRefused(id, s.reply(s.writeRules.Forms.Malformed.V, now, ""), update.PhaseTransfer, nil)
@@ -224,7 +225,7 @@ func (s *Sim) slotAt(path string) (update.Slot, bool) {
 // untargeted is the answer to an update whose targets name firmware the controller does not flash, refused before its
 // image is judged.
 func (s *Sim) untargeted(id int, now time.Time) Answer {
-	a, task := s.updateRefusal(s.writeRules.Update.Targets, s.writeRules.Forms.Unsupported.V, now)
+	a, task := s.updateRefusal(id, s.writeRules.Update.Targets, s.writeRules.Forms.Unsupported.V, now)
 	return s.endRefused(id, a, update.PhaseTransfer, task)
 }
 
@@ -251,7 +252,7 @@ func (s *Sim) unmet(id int, r *Request, now time.Time) (Answer, bool) {
 	view := s.m.View()
 	for _, q := range s.writeRules.Update.Requires {
 		if !machine.Met(view.Value, q.That) {
-			a, task := s.updateRefusal(q.Refusal, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
+			a, task := s.updateRefusal(id, q.Refusal, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
 			return s.endRefused(id, a, update.PhaseTransfer, task), true
 		}
 	}
@@ -260,7 +261,7 @@ func (s *Sim) unmet(id int, r *Request, now time.Time) (Answer, bool) {
 
 // busy is the answer to an update begun while another holds the controller.
 func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
-	a, task := s.updateRefusal(s.writeRules.Update.Busy, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
+	a, task := s.updateRefusal(id, s.writeRules.Update.Busy, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
 	return s.endRefused(id, a, update.PhaseTransfer, task)
 }
 
@@ -324,6 +325,7 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 		}
 		return s.endRefused(id, s.reply(form, now, bad.Property, bad.Value, bad.Property), update.PhaseTransfer, nil)
 	}
+	s.updates.Show(id, update.PayloadOf(r.Method, r.Path, r.Header, update.SimpleShown(body)))
 	named, ok := s.targeted(targets)
 	if !ok {
 		return s.untargeted(id, now)
@@ -351,7 +353,7 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 	case fetching.Err() != nil:
 		return s.endAbandoned(id)
 	case err != nil:
-		a, task := s.fetchFailed(s.clk.Now())
+		a, task := s.fetchFailed(id, s.clk.Now())
 		return s.endRefused(id, a, update.PhaseTransfer, task)
 	}
 	return s.judgedInTurn(ctx, r, id, epoch, sum, named, s.clk.Now())
@@ -383,7 +385,7 @@ func (s *Sim) judged(id int, sum update.Digest, named map[update.Slot]bool, now 
 	case u.Phases != nil && u.Refusals[j.Refusal].Task != nil:
 		return s.accepted(s.updates.RefuseInPhases(id, j, now), now)
 	}
-	a, task := s.updateRefusal(j.Refusal, s.writeRules.Forms.Unsupported.V, now, act)
+	a, task := s.updateRefusal(id, j.Refusal, s.writeRules.Forms.Unsupported.V, now, act)
 	return s.endRefused(id, a, update.PhaseVerify, func(run *update.Run) {
 		run.SHA256, run.By = j.SHA256, j.By
 		if task != nil {
@@ -392,10 +394,11 @@ func (s *Sim) judged(id int, sum update.Digest, named map[update.Slot]bool, now 
 	})
 }
 
-// updateRefusal is the answer to an update refused by the form name, or by the family's own where it names none, with
+// updateRefusal is the answer to the update id refused by the form name, or by the family's own where it names none, with
 // args: an immediate answer, or a Task that ends in an exception in the phase the roost states. It gives what to set
 // on the run of a Task made.
-func (s *Sim) updateRefusal(name string, family profile.Refusal, now time.Time, args ...string) (Answer, func(*update.Run)) {
+func (s *Sim) updateRefusal(id int, name string, family profile.Refusal, now time.Time,
+	args ...string) (Answer, func(*update.Run)) {
 	u := s.writeRules.Update
 	r, stated := u.Refusals[name]
 	switch {
@@ -404,24 +407,24 @@ func (s *Sim) updateRefusal(name string, family profile.Refusal, now time.Time, 
 	case r.Now != nil:
 		return s.reply(*r.Now, now, "", r.Args...), nil
 	}
-	return s.endedTask(*r.Task, now)
+	return s.endedTask(id, *r.Task, now)
 }
 
-// endedTask is the answer to an update whose Task ends in an exception as end says, and what to set on its run.
-func (s *Sim) endedTask(end update.TaskEnd, now time.Time) (Answer, func(*update.Run)) {
+// endedTask is the answer to the update id, whose Task ends in an exception as end says, and what to set on its run.
+func (s *Sim) endedTask(id int, end update.TaskEnd, now time.Time) (Answer, func(*update.Run)) {
 	u := s.writeRules.Update
-	t := s.updates.FinishedTask(true, end.Messages, now)
+	t := s.updates.FinishedTask(id, true, end.Messages, now)
 	return s.accepted(t, now), func(run *update.Run) {
 		run.Phase, run.Task = end.Phase, u.TaskPath(t.ID)
 	}
 }
 
-// fetchFailed is the answer to an update whose image could not be fetched, which never says why.
-func (s *Sim) fetchFailed(now time.Time) (Answer, func(*update.Run)) {
+// fetchFailed is the answer to the update id, whose image could not be fetched, which never says why.
+func (s *Sim) fetchFailed(id int, now time.Time) (Answer, func(*update.Run)) {
 	if _, stated := s.writeRules.Update.Refusals[s.writeRules.Update.FetchFailed]; stated {
-		return s.updateRefusal(s.writeRules.Update.FetchFailed, profile.Refusal{}, now)
+		return s.updateRefusal(id, s.writeRules.Update.FetchFailed, profile.Refusal{}, now)
 	}
-	return s.endedTask(update.TransferFailed, now)
+	return s.endedTask(id, update.TransferFailed, now)
 }
 
 func (s *Sim) upload(path string) bool {

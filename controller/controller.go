@@ -258,6 +258,9 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		case r.Method == http.MethodPost && s.fetches(r.Path) && (r.Stream != nil || r.Unread):
 			return s.simple(ctx, r, view.Machine)
 		case r.Method == http.MethodGet:
+			if a, ok := s.monitorAnswer(r, view); ok { // ahead of the Tasks, as it may be below its own
+				return a
+			}
 			if a, ok := s.taskAnswer(r, view); ok {
 				return s.queried(ctx, r, a, view)
 			}

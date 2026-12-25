@@ -23,6 +23,8 @@ func FuzzSimpleRequest(f *testing.F) {
 		`{"ImageURI":"https://192.0.2.1/fw.bin","@Redfish.OperationApplyTime":"OnReset"}`,
 		`{"ImageURI":"https://192.0.2.1/fw.bin","@Redfish.OperationApplyTime":"Never"}`,
 		`{"ImageURI":"https://user:pw@192.0.2.1/fw.bin"}`,
+		`{"ImageURI":"https://192.0.2.1/x","TransferProtocol":"a@b"}`,
+		`{"ImageURI":"https://192.0.2.1/fw.bin?sig=x","Targets":["u:pw@x"],"@Redfish.OperationApplyTime":"OnReset"}`,
 		`{"ImageURI":"user:p/w@192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
 		`{"ImageURI":"//192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
 		`{"ImageURI":"http://192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
@@ -51,6 +53,9 @@ func FuzzSimpleRequest(f *testing.F) {
 	protocols := []string{"HTTP", "HTTPS"}
 	f.Fuzz(func(t *testing.T, body string) {
 		u, targets, bad := SimpleRequest([]byte(body), protocols)
+		if shown := SimpleShown([]byte(body)); bad == nil && strings.Contains(strings.Replace(shown, `"@Redfish.`, "", 1), "@") {
+			t.Fatalf("%q is shown as %s, which may hold a login", body, shown)
+		}
 		if len(targets) > maxTargets || slices.ContainsFunc(targets, func(t string) bool { return len(t) > maxTargetLen }) {
 			t.Fatalf("%q names %d targets, one past its bound", body, len(targets))
 		}

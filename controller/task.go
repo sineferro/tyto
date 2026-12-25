@@ -5,10 +5,12 @@ package controller
 import (
 	"cmp"
 	"encoding/json"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
@@ -46,19 +48,30 @@ func (s *Sim) taskView(t update.Task, path string) []byte {
 	for i, m := range t.Messages {
 		msgs[i] = taskMessage{m, s.says(m).Text, s.says(m).Args, severity}
 	}
+	var hides *bool
+	var payload *update.Payload
+	if rule := s.writeRules.Update.Payload; rule != "" {
+		if rule == platform.PayloadShown {
+			payload = t.Payload
+		}
+		hides = new(rule == platform.PayloadHidden)
+	}
 	b, _ := json.Marshal(struct {
-		ODataID         string        `json:"@odata.id"`
-		ODataType       string        `json:"@odata.type"`
-		ID              string        `json:"Id"`
-		Name            string        `json:"Name"`
-		TaskState       string        `json:"TaskState"`
-		TaskStatus      string        `json:"TaskStatus"`
-		PercentComplete int           `json:"PercentComplete"`
-		StartTime       string        `json:"StartTime"`
-		EndTime         string        `json:"EndTime,omitempty"`
-		Messages        []taskMessage `json:"Messages"`
+		ODataID         string          `json:"@odata.id"`
+		ODataType       string          `json:"@odata.type"`
+		ID              string          `json:"Id"`
+		Name            string          `json:"Name"`
+		TaskState       string          `json:"TaskState"`
+		TaskStatus      string          `json:"TaskStatus"`
+		PercentComplete int             `json:"PercentComplete"`
+		StartTime       string          `json:"StartTime"`
+		EndTime         string          `json:"EndTime,omitempty"`
+		Messages        []taskMessage   `json:"Messages"`
+		TaskMonitor     string          `json:"TaskMonitor,omitempty"`
+		HidePayload     *bool           `json:"HidePayload,omitempty"`
+		Payload         *update.Payload `json:"Payload,omitempty"`
 	}{path, s.writeRules.Update.Type, strconv.Itoa(t.ID), "Update Task " + strconv.Itoa(t.ID), state, status, percent,
-		t.Start.UTC().Format(time.RFC3339), ended(t), msgs})
+		t.Start.UTC().Format(time.RFC3339), ended(t), msgs, s.writeRules.Update.Monitors.Path(t.ID), hides, payload})
 	return b
 }
 
@@ -95,10 +108,7 @@ func (s *Sim) taskAt(path string, view View) (body []byte, held, mine bool) {
 	if !below || rest != "" && !strings.HasPrefix(rest, "/") {
 		return nil, false, false
 	}
-	tasks := s.updates.Tasks()
-	if m := s.remembered(view); m != nil {
-		tasks = m.tasks
-	}
+	tasks := s.tasksAsOf(view)
 	if rest == "" {
 		members := make([]map[string]string, len(tasks))
 		for i, t := range tasks {
@@ -114,6 +124,36 @@ func (s *Sim) taskAt(path string, view View) (body []byte, held, mine bool) {
 		}
 	}
 	return nil, false, true
+}
+
+func (s *Sim) tasksAsOf(view View) []update.Task {
+	if m := s.remembered(view); m != nil {
+		return m.tasks
+	}
+	return s.updates.Tasks()
+}
+
+// monitorAnswer answers a GET of the monitor of a Task, in either slash form, as of view: as the update was answered while the
+// Task runs, and then with what it came to. It reports false for a path of no monitor.
+func (s *Sim) monitorAnswer(r *Request, view View) (Answer, bool) {
+	monitors, now := s.writeRules.Update.Monitors, view.Machine.Now()
+	path := strings.TrimSuffix(r.Path, "/")
+	if !monitors.Hold(path) {
+		return Answer{}, false
+	}
+	for _, t := range s.tasksAsOf(view) {
+		switch {
+		case monitors.Path(t.ID) != path:
+		case t.Running:
+			return s.accepted(t, now), true
+		case t.Exception:
+			return s.reply(profile.Refusal{Status: http.StatusInternalServerError, Form: profile.Redfish,
+				Message: "GeneralError"}, now, ""), true
+		default:
+			return s.reply(s.writeRules.Forms.Done.V, now, ""), true
+		}
+	}
+	return s.missing(r.Path, now), true
 }
 
 // accepted is the answer to an update that made a Task: 202, naming the Task and holding it.

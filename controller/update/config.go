@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sineferro/roost/platform"
@@ -24,7 +25,11 @@ type Config struct {
 	MaxImage   int64 // the most bytes of an image
 	Collection string
 	Type       string
-	Catalogue  map[[32]byte]Image
+	// Payload is what the Tasks say of the requests that made them, a word of the platform's, and Monitors where their
+	// monitors are.
+	Payload   string
+	Monitors  Monitors
+	Catalogue map[[32]byte]Image
 	// Says is what is known of the messages that the Tasks show, by their ids.
 	Says map[string]Said
 	// Refusals are the forms an update is refused in, by name. Mismatch, Busy and TooLarge name those for an image no
@@ -227,6 +232,22 @@ func (c *Config) catalogued(sum Digest) (Image, bool) {
 
 // TaskPath is the path of Task id.
 func (c *Config) TaskPath(id int) string { return c.Collection + "/" + strconv.Itoa(id) }
+
+// Monitors are the paths of the Tasks' monitors, as what each has before the id of its Task and after it; the zero is none.
+type Monitors struct{ Before, After string }
+
+// Path is the path of the monitor of Task id, "" where Tasks have none.
+func (m Monitors) Path(id int) string {
+	if m.Before == "" {
+		return ""
+	}
+	return m.Before + strconv.Itoa(id) + m.After
+}
+
+// Hold says whether path is of a monitor, there or not.
+func (m Monitors) Hold(path string) bool {
+	return m.Before != "" && strings.HasPrefix(path, m.Before) && strings.HasSuffix(path, m.After)
+}
 
 // Slot names one firmware of one component.
 type Slot struct{ Component, Firmware string }

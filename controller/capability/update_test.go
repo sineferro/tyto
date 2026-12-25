@@ -153,6 +153,21 @@ func TestFirmwareUpdate(t *testing.T) {
 			u.Type != capability.DefaultTaskType {
 			t.Errorf("the update is %d bytes into %s of %s, want the defaults", u.MaxImage, u.Collection, u.Type)
 		}
+		if u.Payload != "" || u.Monitors != (update.Monitors{}) {
+			t.Errorf("its Tasks show the request as %q and monitors at %q, want neither", u.Payload, u.Monitors)
+		}
+	})
+	t.Run("a set that states what its Tasks show gives it", func(t *testing.T) {
+		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
+		s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{
+			Task: platform.UpdateTask{Payload: platform.PayloadHidden, Monitors: "/redfish/v1/M/{id}/X"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u := s.Writes(controller.Writes{}).Update; u.Payload != platform.PayloadHidden ||
+			u.Monitors != (update.Monitors{Before: "/redfish/v1/M/", After: "/X"}) {
+			t.Errorf("its Tasks show the request as %q and monitors at %q, want those stated", u.Payload, u.Monitors)
+		}
 	})
 	t.Run("a set that states phases gives them and the rule of each firmware", func(t *testing.T) {
 		hw := &platform.Hardware{

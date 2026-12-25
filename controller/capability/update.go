@@ -37,8 +37,10 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	u := &update.Config{Ledger: ctx.Ledger, MaxImage: cmp.Or(p.MaxImage, defaultMaxImage),
 		Collection: cmp.Or(p.Task.Collection, defaultTaskCollection), Type: cmp.Or(p.Task.Type, defaultTaskType),
+		Payload:  p.Task.Payload,
 		Mismatch: p.Mismatch, Busy: p.Busy, TooLarge: p.TooLarge, Targets: p.Targets,
 		Refusals: map[string]update.Refusal{}, Catalogue: map[[32]byte]update.Image{}}
+	u.Monitors.Before, u.Monitors.After = p.Task.Monitor()
 	if p.Fetch != nil {
 		u.Fetch = &update.Fetch{Protocols: slices.Clone(p.Fetch.Protocols), MaxImage: p.Fetch.MaxImage,
 			Limit: cmp.Or(p.Fetch.Limit, defaultFetchLimit), Background: p.Fetch.Background}

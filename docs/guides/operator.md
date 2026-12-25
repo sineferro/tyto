@@ -682,6 +682,11 @@ the whole image as sent, the one `sha256sum` prints for your file, and so is the
 of the text is kept or logged. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in
 `status` are of every update the node has run, those that `updates` no longer lists included.
 
+Where the set's `task` states `payload`, the task holds the request that made it as `Payload`: its method, path, headers that
+name no login, and of a `SimpleUpdate` the parameters tyto reads, with no user name, password, token or query of an address; or
+it says `HidePayload` alone. Where it states `monitors`, the task links a `TaskMonitor`, which answers a GET with 202 and the
+task while that runs, and with its result once it has ended.
+
 A set that also states `fetch` takes a `SimpleUpdate` too. Its `ImageURI` is fetched over the protocols `fetch` lists,
 among `HTTP` and `HTTPS`, and the fetch is done before the answer, so the image is judged as a pushed one is and the 202
 comes after it. An address with no scheme, such as `192.0.2.1/fw.bin`, is fetched over the `TransferProtocol` the request

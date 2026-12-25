@@ -50,6 +50,7 @@ type Runner struct {
 	// reset overtook holds nothing.
 	claimed, claimedIn int
 	tasks              []Task
+	asked              map[int]*Payload // what the Task of a run is to show of its request, by the run, until there is one
 	// stops end the fetches under way, by the order they began in.
 	stops    map[int]context.CancelFunc
 	nextStop int
@@ -65,6 +66,7 @@ type Task struct {
 	Messages   []string
 	State      string    // the TaskState while it runs, "" for Running
 	Start, End time.Time // on the controller's clock as it then was
+	Payload    *Payload  // the request that made it
 }
 
 // maxTasks is the most Tasks a controller holds, the oldest finished dropped first.
@@ -72,7 +74,8 @@ const maxTasks = 16
 
 // New is a Runner of c's updates as cfg says, which may be nil for one that only takes on another's.
 func New(c Controller, cfg *Config) *Runner {
-	return &Runner{c: c, cfg: cfg, flying: map[int]*flight{}, stops: map[int]context.CancelFunc{}}
+	return &Runner{c: c, cfg: cfg, flying: map[int]*flight{}, stops: map[int]context.CancelFunc{},
+		asked: map[int]*Payload{}}
 }
 
 // Begin opens the run of an update asked for at now, in its transfer, and gives its id.
@@ -80,10 +83,20 @@ func (r *Runner) Begin(target string, now time.Time) (run int) {
 	return r.cfg.Ledger.begin(r.c.ID, target, now)
 }
 
+// Show has the Task that the update of run comes to hold p.
+func (r *Runner) Show(run int, p *Payload) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asked[run] = p
+}
+
 // End ends a run as set says, once the controller has let go of any claim it holds, so that one who sees it ended may begin
 // another update at once.
 func (r *Runner) End(run int, set func(*Run)) {
-	r.Release(run)
+	r.mu.Lock()
+	r.letGo(run)
+	delete(r.asked, run)
+	r.mu.Unlock()
 	r.cfg.Ledger.end(run, r.c.Clock.Now(), set)
 }
 
@@ -296,14 +309,13 @@ func (r *Runner) Tasks() []Task {
 	return slices.Clone(r.tasks)
 }
 
-// FinishedTask makes a Task of an update that began at start on the node's clock and ends now, and holds it.
-func (r *Runner) FinishedTask(exception bool, messages []string, start time.Time) Task {
+// FinishedTask makes the Task of the update run, which began at start on the node's clock and ends now, and holds it.
+func (r *Runner) FinishedTask(run int, exception bool, messages []string, start time.Time) Task {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	t := Task{ID: r.cfg.Ledger.task(r.c.ID), Percent: 100, Exception: exception, Messages: slices.Clone(messages),
 		Start: r.c.Tell(start), End: r.c.Tell(r.c.Clock.Now())}
-	r.add(t)
-	return t
+	return r.add(run, t)
 }
 
 // current is the Task as the controller holds it now, or t where it holds none.
@@ -321,13 +333,17 @@ func (r *Runner) held(t Task) Task {
 	return t
 }
 
-// add holds t, and drops the oldest Task that has ended, or the oldest, past the most held.
-func (r *Runner) add(t Task) {
+// add holds t, the Task of run, with its request, as it gives it, and drops the oldest Task that has ended, or the oldest, past
+// the most held.
+func (r *Runner) add(run int, t Task) Task {
+	t.Payload = r.asked[run]
+	delete(r.asked, run)
 	r.tasks = append(r.tasks, t)
 	if len(r.tasks) > maxTasks {
 		i := slices.IndexFunc(r.tasks, func(t Task) bool { return !t.Running })
 		r.tasks = slices.Delete(r.tasks, max(i, 0), max(i, 0)+1)
 	}
+	return t
 }
 
 // edit changes Task id where the controller holds it and it runs: one that ended before its update did stays as it is. r.mu is
@@ -356,13 +372,13 @@ func (r *Runner) begin(f *flight, t Task) {
 	r.hold(f, t)
 }
 
-// hold is begin with r.mu held.
-func (r *Runner) hold(f *flight, t Task) {
+// hold is begin with r.mu held, and gives t as it is held.
+func (r *Runner) hold(f *flight, t Task) Task {
 	r.flying[f.run], f.life = f, r.epoch
 	if f.phase != PhaseTransfer {
 		r.flights++
 	}
-	r.add(t)
+	return r.add(f.run, t)
 }
 
 // arm has the flight stopped, with its timer, when a reset or a move ends its verify.
