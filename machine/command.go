@@ -113,7 +113,8 @@ type Tick struct{}
 func (Tick) form(*Core, Source) (scope, bool) { return scope{}, false }
 func (Tick) do(*Core, *txn, Source) Result    { return invalid }
 
-// InTransition is the constraint that refuses a power request of a computer whose own is still under way.
+// InTransition is the constraint that refuses a power request of a computer with another under way, unless it asks for the
+// same or turns the power off under a start or a reset.
 const InTransition = "transition"
 
 // Moved is the constraint that refuses an order DoSeen was given from a power of the computer's that it has left.
