@@ -73,14 +73,14 @@ you made without a script; %n stands for the node's number) or else the user net
 directory to serve), bootfile (the name in it that a network boot fetches) and http (an http or https address that an
 HTTP boot fetches from); network: {} is the user network alone. The mapping cards takes its place and says it of each
 card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as above, outside: true for the user network
-alone, socket and peer for a cable (the unix datagram socket of this end and that of the other), and speed, in Mb/s,
-that the guest reads of the card; a card that it leaves out leads nowhere. The mapping slots says what is in the guest's
-PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device; the
-node connects at each start of the virtual machine, and the host does not start where nobody listens; on Linux alone.
-With state-port: true the guest has a virtio-serial port, tyto.state, on which it reads the state of its machine as
-lines of JSON. The snapshot and restore of the operator API answer 409 while the computer is on or changing its power. A
-host that vanishes unbidden turns the computer off and is listed in status's failures. The flag needs a modelled node
-whose computer has a host.
+alone, socket and peer for a cable (the unix datagram socket of this end and that of the other), speed, in Mb/s, that
+the guest reads of the card, and model, virtio by default or e1000e, an Intel card on PCI itself, of 1000 Mb/s alone; a
+card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
+vfio-user, the unix socket on which another program serves a PCI device; the node connects at each start of
+the virtual machine, and the host does not start where nobody listens; on Linux alone. With state-port: true the guest
+has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. The snapshot and
+restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
+turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
 --host-program names a program that a modelled node runs as the software of that host instead: what an operating system
 and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no

@@ -28,8 +28,8 @@ type Card struct {
 // ValidMAC says whether mac is an address that a card may have: a unicast one, and not all zeros.
 func ValidMAC(mac [6]byte) bool { return mac[0]&1 == 0 && mac != [6]byte{} }
 
-// Network is where a card of the guest leads: with none of the fields but Speed, the program's own network, which reaches
-// what the machine that runs it reaches.
+// Network is where a card of the guest leads: with none of the fields but Model and Speed, the program's own network,
+// which reaches what the machine that runs it reaches.
 type Network struct {
 	// Tap names a tap that the card is on, which exists already, made for the user, and takes no script. "%n" in it is the
 	// node's number once a node has it. It excludes the rest.
@@ -44,9 +44,20 @@ type Network struct {
 	Socket, Peer string
 	// Nowhere leaves the card on a network that leads nowhere. It excludes the rest.
 	Nowhere bool
+	// Model is what the card is, ModelVirtio where it is empty.
+	Model string
 	// Speed is the speed that the guest reads of the card, in Mb/s, and slows nothing; 0 has it read none.
+	// ModelE1000E has the one speed, 1000, whether or not it is given.
 	Speed int
 }
+
+// The models of a card.
+const (
+	ModelVirtio = "virtio" // its interface is below a virtio device, itself below the PCI one
+	ModelE1000E = "e1000e" // an Intel 82574L, whose interface is on the PCI device itself
+)
+
+const speedE1000E = 1000
 
 const (
 	maxURL   = 1024
@@ -93,6 +104,13 @@ func (n Network) Check() error {
 		ok = ok && socketPath(last.Socket) && socketPath(last.Peer) && filepath.Clean(last.Socket) != filepath.Clean(last.Peer)
 	case n.Bootfile != "":
 		ok = ok && n.TFTP != "" && fileName.MatchString(n.Bootfile)
+	}
+	switch n.Model {
+	case "", ModelVirtio:
+	case ModelE1000E:
+		ok = ok && (n.Speed == 0 || n.Speed == speedE1000E)
+	default:
+		ok = false
 	}
 	if n.TFTP != "" {
 		fi, err := os.Stat(n.TFTP)
@@ -159,17 +177,19 @@ func networkArgs(cards []Card, first *Network) []string {
 	var args []string
 	for i, c := range cards {
 		dev := "net" + strconv.Itoa(i)
-		back, speed := "user,id="+dev+",ipv6=off,restrict=on", ""
+		back, driver, speed := "user,id="+dev+",ipv6=off,restrict=on", "virtio-net-pci", ""
 		if n := networkOf(i, c, first); n != nil {
 			if !n.Nowhere {
 				back = n.backend(dev)
 			}
-			if n.Speed != 0 {
+			if n.Model == ModelE1000E {
+				driver = "e1000e"
+			} else if n.Speed != 0 {
 				speed = ",speed=" + strconv.Itoa(n.Speed) + ",duplex=full"
 			}
 		}
 		args = append(args, "-netdev", back, "-device",
-			fmt.Sprintf("virtio-net-pci,netdev=%s,id=nic%d,mac=%s", dev, i, net.HardwareAddr(c.MAC[:]))+speed+
+			fmt.Sprintf("%s,netdev=%s,id=nic%d,mac=%s", driver, dev, i, net.HardwareAddr(c.MAC[:]))+speed+
 				guestPCI.option(netCard, i))
 	}
 	return args

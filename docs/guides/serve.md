@@ -263,12 +263,13 @@ drives change. A `disk.raw` left by an earlier tyto is no longer attached, and i
 
 ### The guest's network
 
-The guest has one virtio network card for each EthernetInterface of the system that the served tree holds, in the order of the
-collection, at the PCI addresses `0x10.0` to `0x10.7`. A card's address is the interface's `MACAddress`, or else its
-`PermanentMACAddress`; an interface that is `Absent`, or has no unicast address of its own, or repeats one that an earlier has,
-is no card, and each replica of `--count` has the addresses its own tree serves. A machine that shows no card has one, with the
-address `52:54:00:12:34:55` plus the node's number. At most eight cards are given: the rest are listed among the run's divergences,
-as `host-boot`, with the words "network cards with no room", for as long as the guest lives.
+The guest has one network card, virtio unless [`cards`](#each-card-of-its-own) gives it another model, for each
+EthernetInterface of the system that the served tree holds, in the order of the collection, at the PCI addresses `0x10.0` to
+`0x10.7`. A card's address is the interface's `MACAddress`, or else its `PermanentMACAddress`; an interface that is `Absent`,
+or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
+addresses its own tree serves. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's
+number. At most eight cards are given: the rest are listed among the run's divergences, as `host-boot`, with the words "network
+cards with no room", for as long as the guest lives.
 
 The boot options of the system stand for the cards in order: the first network option for the first card, the second for the
 second, and so for the options of an HTTP boot. A request for `Pxe` or `UefiHttp` is of the first card.
@@ -307,12 +308,14 @@ cards:
 | `tap`, `tftp`, `bootfile`, `http` | as in `network` |
 | `outside` | `true` for the program's own network alone, as `network: {}` is |
 | `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
+| `model` | `virtio`, which is meant where it is left out, or `e1000e`, QEMU's Intel 82574L, whose interface Linux has on the PCI device itself, and whose driver the guest needs. It is at the same PCI address and has the same MAC, and the firmware of QEMU 11.1 boots from it by network and by HTTP as from a virtio card. It shows 1000 Mb/s, and its `speed` can be no other |
 
 An entry that says nowhere to lead, as `{speed: 25000}`, leaves the card leading nowhere, and so does a card with no entry. A
 path may be relative to the file's directory, may have `%n` for the node's number, which more than one node needs in `socket`,
-and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refused with exit 2 are an entry that mixes `socket`, `tap` and
-the user network, a tap or `socket` that two cards have, however its path is written, and an `Id` that is empty or that no card
-has. The card that a machine without an EthernetInterface has cannot be named.
+and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refused with exit 2 are an entry that mixes
+`socket`, `tap` and the user network, a tap or `socket` that two cards have, however its path is written, a `model` of any
+other name, and an `Id` that is empty or that no card has. The card that a machine without an EthernetInterface has cannot be
+named.
 
 The sockets carry frames and no state of the link, which each node is told: that a cable is pulled by `machine-cable`, and that
 the other end has no power by `machine-link` or `machine-links`, so that neither undoes the other. An HTTP

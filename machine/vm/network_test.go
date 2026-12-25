@@ -99,7 +99,7 @@ func TestNetworkArguments(t *testing.T) {
 func TestCardNetworks(t *testing.T) {
 	t.Run("T-HOST-083", func(t *testing.T) {
 		cs := cards(5)
-		cs[0].Network = &Network{Socket: "/r/a,1", Peer: "/r/b", Speed: 25000}
+		cs[0].Network = &Network{Socket: "/r/a,1", Peer: "/r/b", Model: ModelVirtio, Speed: 25000}
 		cs[1].Network = &Network{Tap: "tap3"}
 		cs[2].Network = &Network{Speed: 1000, Nowhere: true}
 		cs[4].Network = &Network{TFTP: "/srv"}
@@ -115,6 +115,22 @@ func TestCardNetworks(t *testing.T) {
 			"-netdev", "user,id=net4,ipv6=off,tftp=/srv", "-device",
 			"virtio-net-pci,netdev=net4,id=nic4,mac=52:54:00:12:34:5a,addr=0x10.4,multifunction=on"}
 		if got := networkArgs(cs, nil); !slices.Equal(got, want) {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	})
+	t.Run("a card of the model e1000e differs from a virtio one in its device alone, wherever it leads", func(t *testing.T) {
+		networks := []Network{{Socket: "/r/a", Peer: "/r/b"}, {Tap: "tap3"}, {Nowhere: true}, {TFTP: "/srv"}}
+		virtio, e1000e := cards(len(networks)), cards(len(networks))
+		for i, n := range networks {
+			other := n
+			n.Model, other.Model, other.Speed = ModelVirtio, ModelE1000E, 1000*(i%2)
+			virtio[i].Network, e1000e[i].Network = &n, &other
+		}
+		want := networkArgs(virtio, nil)
+		for i, a := range want {
+			want[i] = strings.Replace(a, "virtio-net-pci,", "e1000e,", 1)
+		}
+		if got := networkArgs(e1000e, nil); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})
@@ -253,6 +269,13 @@ func TestNetworkCheck(t *testing.T) {
 		{"a speed", Network{Speed: math.MaxInt32}, true},
 		{"a speed past what the program takes", Network{Speed: math.MaxInt32 + 1}, false},
 		{"a negative speed", Network{Speed: -1}, false},
+		{"the model virtio with a speed", Network{Model: ModelVirtio, Speed: 25000}, true},
+		{"the model e1000e", Network{Model: ModelE1000E}, true},
+		{"the model e1000e with its own speed", Network{Model: ModelE1000E, Speed: 1000}, true},
+		{"the model e1000e with a lower speed", Network{Model: ModelE1000E, Speed: 100}, false},
+		{"the model e1000e with a higher speed", Network{Model: ModelE1000E, Speed: 25000}, false},
+		{"the model e1000e with a socket without its peer", Network{Model: ModelE1000E, Socket: "/r/a"}, false},
+		{"a model that is none", Network{Model: "e1000"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.n.Check(); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrSettings) {

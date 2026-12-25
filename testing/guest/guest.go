@@ -73,7 +73,7 @@ const (
 // What the guest loads now, or soon; a name that is built into the kernel needs no file. Those it must have are
 // refused when absent; the others are for what the program watches, and a kernel without them still serves.
 var (
-	required = []string{"virtio_net", "nvme", "xhci_pci", "usb_storage", "sd_mod", "sr_mod"}
+	required = []string{"virtio_net", "e1000e", "nvme", "xhci_pci", "usb_storage", "sd_mod", "sr_mod"}
 	optional = []string{"button", "evdev"}
 )
 
@@ -184,8 +184,10 @@ func compile(t *tools, out string) error {
 		programPackage)
 	cmd.Dir = filepath.Dir(file)
 	// The module's own toolchain, fetched where the go installed is another, which may be the same release built otherwise:
-	// its program would differ in its bytes, and so make another guest than the recordings were made of.
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64", "GOTOOLCHAIN="+toolchain)
+	// its program would differ in its bytes, and so make another guest than the recordings were made of. So would what the
+	// environment says of how other programs are built.
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64", "GOTOOLCHAIN="+toolchain,
+		"GOAMD64=v1", "GOEXPERIMENT=", "GOFIPS140=off", "GOFLAGS=", "GOWORK=off")
 	cmd.Stdout, cmd.Stderr = t.log, t.log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%w: go build", ErrBuild)

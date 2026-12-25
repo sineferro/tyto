@@ -77,6 +77,8 @@ func TestHostSettings(t *testing.T) {
 			"  eth.2: {outside: true}\n"+
 			"  eth.3: {speed: 1000}\n"+
 			"  eth.4: {}\n"+
+			"  eth.6: {outside: true, model: e1000e}\n"+
+			"  eth.7: {model: e1000e, speed: 1000}\n"+
 			"  eth.5: {tftp: ., bootfile: boot.efi, http: \"http://192.0.2.1/x\", speed: 100}\n")
 		dir := filepath.Dir(path)
 		got, err := hostSettings(path)
@@ -85,6 +87,7 @@ func TestHostSettings(t *testing.T) {
 		}
 		want := map[string]vm.Network{"1": {Socket: filepath.Join(dir, "run/a%n"), Peer: "/site/b", Speed: 25000}, "eth.2": {},
 			"eth.3": {Nowhere: true, Speed: 1000}, "eth.4": {Nowhere: true},
+			"eth.6": {Model: vm.ModelE1000E}, "eth.7": {Nowhere: true, Model: vm.ModelE1000E, Speed: 1000},
 			"eth.5": {TFTP: dir, Bootfile: "boot.efi", HTTP: "http://192.0.2.1/x", Speed: 100}}
 		if !reflect.DeepEqual(got.Cards, want) || got.Network != nil {
 			t.Errorf("cards %+v and network %+v, want %+v", got.Cards, got.Network, want)
@@ -111,7 +114,8 @@ func TestHostSettings(t *testing.T) {
 	t.Run("a file has room for eight cards with all that a card on sockets has, and eight slots", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
-			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n", i, i, i)
+			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n"+
+				"    model: virtio\n", i, i, i)
 		}
 		slots := 0
 		if runtime.GOOS == "linux" {
@@ -177,6 +181,7 @@ func TestHostSettings(t *testing.T) {
 		"a peer without a socket":     "qemu: q\ndirectory: d\ncards: {a: {peer: x}}\n",
 		"a socket and the outside":    "qemu: q\ndirectory: d\ncards: {a: {socket: x, peer: y, outside: true}}\n",
 		"a speed that is a word":      "qemu: q\ndirectory: d\ncards: {a: {speed: fast}}\n",
+		"a network with a model":      "qemu: q\ndirectory: d\nnetwork: {model: virtio}\n",
 		"a card of no name":           "qemu: q\ndirectory: d\ncards: {\"\": {}, a: {}}\n",
 		"a key a slot lacks":          "qemu: q\ndirectory: d\nslots: {1: {vfio-user: x, socket: y}}\n",
 		"a state port that is empty":  "qemu: q\ndirectory: d\nstate-port:\n",
@@ -203,6 +208,16 @@ func TestHostSettings(t *testing.T) {
 		t.Run(name+" is refused by its name", func(t *testing.T) {
 			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\ncards: {a: {speed: "+speed+"}}\n"))
 			if err == nil || !strings.Contains(err.Error(), "a card's speed") {
+				t.Errorf("the refusal is %v", err)
+			}
+		})
+	}
+	for name, card := range map[string]string{"a model of another name": "{model: igb}",
+		"a model that is empty":                `{model: ""}`,
+		"a speed that the model does not have": "{model: e1000e, speed: 25000}"} {
+		t.Run(name+" is refused, with what the models are", func(t *testing.T) {
+			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\ncards: {a: "+card+"}\n"))
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "a model is virtio or e1000e, whose speed is 1000") {
 				t.Errorf("the refusal is %v", err)
 			}
 		})

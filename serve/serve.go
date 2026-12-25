@@ -82,7 +82,8 @@ var Flags = []config.Flag{
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
 		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each " +
-		"card leads, by its Id: these, a pair of unix sockets, or nowhere, and the speed it shows), slots (by number, 1 to 8, " +
+		"card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or " +
+		"e1000e), slots (by number, 1 to 8, " +
 		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true " +
 		"for a port on which the guest reads the state of its machine), and hmc-user and hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +

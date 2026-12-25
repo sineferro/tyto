@@ -313,13 +313,16 @@ func leg(t *testing.T, id string, f func(*testing.T)) {
 
 // A first boot by network, as it was asked for once, whose POST hangs, of a guest that writes to its disk and turns itself
 // off; the next boot is from that disk, which holds what was written. The console over LAN, open across the power-on, shows
-// the firmware's text and then the guest's. Identity and disks are what the model shows. The host is off at the start.
+// the firmware's text and then the guest's. Identity and disks are what the model shows. The host is off at the start. Its cards
+// are of the model e1000e, those of the other journeys virtio.
 func TestHostProvisionJourney(t *testing.T) {
 	qemu, img := realHost(t)
 	t.Run("T-HOST-080", func(t *testing.T) {
 		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
 		cfg.Host.Disk = extraDisk
-		cfg.Host.Network = netBooted(t, img, "")
+		first := *netBooted(t, img, "")
+		first.Model = vm.ModelE1000E
+		cfg.Host.Cards = map[string]vm.Network{"1": first, "2": {Nowhere: true, Model: vm.ModelE1000E}}
 		h := serveHostOn(t, cfg, img, "hang.rec", journeyClock())
 		h.use(t)
 		h.act("host-fault", `{"computer":"host","fault":"post-hang","state":"`+memInit+`"}`)
@@ -358,6 +361,7 @@ func TestHostRunJourney(t *testing.T) {
 		cfg.Host.Network = netBooted(t, img, filepath.Base(img.Boot))
 		h := serveHostOn(t, cfg, img, "boot.rec", journeyClock())
 		h.booted()
+		leg(t, "the cards have the model's MACs", h.macs)
 		leg(t, "continuous boot", h.continuousBoot)
 		leg(t, "ignored boot", h.ignoredBoot)
 		leg(t, "boot over http", h.httpBoot)

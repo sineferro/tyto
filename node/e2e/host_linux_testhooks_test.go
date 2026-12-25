@@ -440,7 +440,11 @@ func (r *recorder) matches(path string, live []byte) {
 		return
 	}
 	if err := qemutest.Differ(want, got); err != nil {
-		t.Errorf("the run is not the recording %s: %v; make it again with TYTO_TEST_RECORD", filepath.Base(path), err)
+		again := "make it again with TYTO_TEST_RECORD"
+		if os.Getenv("TYTO_TEST_KERNEL") == "" {
+			again = "the guest has this system's kernel, and the recording's has the one that make journeys gives it"
+		}
+		t.Errorf("the run is not the recording %s: %v; %s", filepath.Base(path), err, again)
 	}
 }
 

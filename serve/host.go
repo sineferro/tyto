@@ -48,6 +48,8 @@ type cardFile struct {
 	Socket      string `yaml:"socket"`
 	Peer        string `yaml:"peer"`
 	Speed       int    `yaml:"speed"`
+	// Model is nil where the file has none: an empty one is no model.
+	Model *string `yaml:"model"`
 }
 
 // network is where the card leads: nowhere, unless something in the mapping says where.
@@ -55,6 +57,9 @@ func (c cardFile) network(at func(string) string) vm.Network {
 	n := c.networkFile.network(at)
 	n.Nowhere = !c.Outside && n == vm.Network{} && c.Socket == "" && c.Peer == ""
 	n.Socket, n.Peer, n.Speed = at(c.Socket), at(c.Peer), c.Speed
+	if c.Model != nil {
+		n.Model = *c.Model
+	}
 	return n
 }
 
@@ -201,9 +206,9 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 				return bad("cards is a mapping with a mapping for each card, in place of network")
 			}
 			n := c.network(at)
-			if n.Check() != nil || c.Outside && n.Tap+n.Socket+n.Peer != "" {
+			if n.Check() != nil || c.Outside && n.Tap+n.Socket+n.Peer != "" || c.Model != nil && n.Model == "" {
 				return bad("a card in cards cannot be used: socket and peer are two paths, given both, and exclude the " +
-					"rest, a speed is in Mb/s, " + networkRules)
+					"rest, a speed is in Mb/s, a model is virtio or e1000e, whose speed is 1000, " + networkRules)
 			}
 			h.Cards[port] = n
 		}

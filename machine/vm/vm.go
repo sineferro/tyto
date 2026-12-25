@@ -57,8 +57,9 @@
 // order of the boot options that names media whose image is not in is put in at the first launch that has it, and Unmet says
 // so until then. A kill and Close drop every image, file and word.
 //
-// The guest's network cards are Config.Cards, at most MaxCards, each a virtio device at its own function of one slot with its
-// own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another has.
+// The guest's network cards are Config.Cards, at most MaxCards, each a device of its own model at its own function of one slot
+// with its own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another
+// has.
 // Config.Network sends the first card somewhere, and Card.Network any card: a tap that the user made, which Open must be able to
 // open, a pair of unix sockets, or the program's own network, unrestricted, serving a directory by TFTP and a boot file, and
 // with an address for an HTTP boot that the entry made for it holds. A pair of sockets carries frames and no state of a link:

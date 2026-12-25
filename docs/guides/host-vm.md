@@ -97,8 +97,8 @@ rate, so the operator's `clock-advance` and `clock-scale` are refused with 409, 
 
 ## Network
 
-Each card is a virtio network card with the MAC of the model's EthernetInterface, at most eight. Where the first card leads is
-the `network` mapping:
+Each card is a virtio network card, unless the file says otherwise, with the MAC of the model's EthernetInterface, at most
+eight. Where the first card leads is the `network` mapping:
 
 - left out: nowhere. A guest that boots by network finds no server.
 - `tftp` and `bootfile`: the program's own network serves that directory by TFTP, and a network boot fetches the file. `http`
@@ -109,6 +109,11 @@ the `network` mapping:
 `cards`, in place of `network`, says where each card leads, by the `Id` of its EthernetInterface, and the speed that the guest
 reads of it. Beside the choices above a card can be one end of a cable to another machine's: a pair of unix sockets, `socket` and
 `peer`, with no root and no bridge. See [each card of its own](serve.md#each-card-of-its-own).
+
+A card in `cards` can also be of another model: `eth0: {outside: true, model: e1000e}` is QEMU's Intel 82574L. Choose it for a
+tool that looks for the server's cards on PCI: Linux has its interface on the PCI device itself, as a real card's is, and a
+virtio card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
+emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
 
 The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's
 `machine-cable` pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come
