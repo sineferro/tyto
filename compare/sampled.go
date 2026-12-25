@@ -59,11 +59,18 @@ func samplingOf(res *admission.Resolved, clk clock.Clock) (*sampling, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &sampling{signals: stilled(signals, g, start), apart: map[string]map[string]bool{}}
+	// The start holds a text for a signal that no place of the capture shows, too: what the capture shows is what was bound.
+	captured := func(k statekey.Key) string {
+		if _, shown := mo.Binding.State[k]; !shown {
+			return ""
+		}
+		return textOf(start, k)
+	}
+	s := &sampling{signals: stilled(signals, g, captured), apart: map[string]map[string]bool{}}
 	floored := map[statekey.Key]bool{}
 	for _, r := range mo.Binding.Rows {
 		k, _ := r.Source.Key()
-		if r.Apart || r.Surface == profile.Report && k.Class() == statekey.QuantityKey && !shows(r.Held, textOf(start, k)) {
+		if r.Apart || r.Surface == profile.Report && k.Class() == statekey.QuantityKey && !shows(r.Held, captured(k)) {
 			if s.apart[r.Path] == nil {
 				s.apart[r.Path] = map[string]bool{}
 			}
@@ -73,7 +80,7 @@ func samplingOf(res *admission.Resolved, clk clock.Clock) (*sampling, error) {
 			floored[k] = true
 		}
 	}
-	s.outside, err = outside(signals, g, start, floored)
+	s.outside, err = outside(signals, g, start, captured, floored)
 	return s, err
 }
 
@@ -103,15 +110,15 @@ func (s *sampling) live(l Live) Live {
 	}
 }
 
-// stilled is signals, compiled as g, with what only time or a draw moves held as start holds it.
-func stilled(signals map[string]platform.Signal, g *signal.Graph, start machine.Instant) map[string]platform.Signal {
+// stilled is signals, compiled as g, with what only time or a draw moves held as captured.
+func stilled(signals map[string]platform.Signal, g *signal.Graph, captured func(statekey.Key) string) map[string]platform.Signal {
 	out, order := maps.Clone(signals), g.Order()
 	for _, i := range g.Moving() {
-		from := defined(textOf(start, statekey.Quantity(order[i])))
+		from := defined(captured(statekey.Quantity(order[i])))
 		if _, counter := g.Zero(order[i]); counter {
 			from = "counter(0)"
 		}
-		// A captured number that no definition can hold leaves its signal moving.
+		// A captured number that no definition can hold leaves its signal moving, as does none.
 		if _, err := signal.Compile(map[string]string{order[i]: from}); err == nil {
 			out[order[i]] = platform.Signal{From: from}
 		}
@@ -120,10 +127,11 @@ func stilled(signals map[string]platform.Signal, g *signal.Graph, start machine.
 }
 
 // outside are the ids, sorted, of those of signals, compiled as g, that draw, or read one that draws, from a range that
-// cannot give what start holds, as the decimals of that show it; floored are the quantities a place shows floored. A
-// count, and a signal that reads one, has no range: one capture does not show how far it had counted.
-func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.Instant, floored map[statekey.Key]bool) (
-	[]string, error) {
+// cannot give what was captured, as the decimals of that show it, with the regions as start holds them; floored are the
+// quantities a place shows floored. A count, and a signal that reads one, has no range: one capture does not show how far
+// it had counted.
+func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.Instant, captured func(statekey.Key) string,
+	floored map[statekey.Key]bool) ([]string, error) {
 	order := g.Order()
 	var ends [2]map[string]string
 	for i, sign := range []string{"-", ""} {
@@ -151,7 +159,7 @@ func outside(signals map[string]platform.Signal, g *signal.Graph, start machine.
 	var out []string
 	for _, i := range g.Moving() {
 		k := statekey.Quantity(order[i])
-		if !reaches(ends[0][order[i]], ends[1][order[i]], textOf(start, k), floored[k]) {
+		if !reaches(ends[0][order[i]], ends[1][order[i]], captured(k), floored[k]) {
 			out = append(out, order[i])
 		}
 	}

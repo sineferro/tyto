@@ -120,6 +120,138 @@ func wantReading(t testing.TB, s machine.Instant, key statekey.Key, re *regexp.R
 	return n
 }
 
+// startHardware is the signal rig with a count of whole numbers and one of decimals, and a PSU signal that reads the first.
+func startHardware() *platform.Hardware {
+	hw := inputHardware()
+	hw.Signals["fan1.turns"] = platform.Signal{From: "counter(3)"}
+	hw.Signals["fan1.energy"] = platform.Signal{From: "counter(1.25)"}
+	hw.Signals["psu1.turns"] = platform.Signal{From: "fan1.turns"}
+	return hw
+}
+
+// A machine starts with every signal read that a tick could read: as the state holds it, and else as the model gives it from
+// what the state holds, with no count begun.
+func TestSignalsAtStart(t *testing.T) {
+	q := statekey.Quantity
+	unread := func(text string, v machine.Validity) machine.Value { return machine.Value{Text: text, Validity: v} }
+	for name, c := range map[string]struct {
+		state map[statekey.Key]machine.Value
+		gone  []statekey.Key // what the state lacks
+		want  map[statekey.Key]machine.Value
+	}{
+		"constants, and what a region decides": {sigOn(), []statekey.Key{psuRating, psuIn},
+			map[statekey.Key]machine.Value{psuRating: valid("3000"), psuIn: valid("300"), psuAux: valid("5")}},
+		"with the computer off": {sigOff(), []statekey.Key{psuIn, hostCPU}, map[statekey.Key]machine.Value{psuIn: valid("40"),
+			psuAux: valid("0"), hostCPU: unread("", machine.Unpowered), gpuTemp: unread("40", machine.Unpowered)}},
+		"what reads a signal that the state holds": {with(sigOn(), gpuTemp, "47"), []statekey.Key{gpuMargin},
+			map[statekey.Key]machine.Value{gpuTemp: valid("47"), gpuMargin: valid("-38")}},
+		"one that the state holds, of one that it lacks": {with(sigOn(), psuDraw, "7"), []statekey.Key{gpuTemp},
+			map[statekey.Key]machine.Value{psuDraw: valid("7")}},
+		"what reads one that the state holds at no number": {with(sigOn(), gpuLoad, "odd"), nil,
+			map[statekey.Key]machine.Value{gpuLoad: valid("odd"), gpuTotal: valid("300.0")}},
+		"counts": {sigOn(), nil, map[statekey.Key]machine.Value{q("fan1.turns"): valid("0"), q("fan1.energy"): valid("0.00"),
+			q("psu1.turns"): valid("0")}},
+		"a count that the state holds": {with(sigOn(), q("fan1.turns"), "100"), nil,
+			map[statekey.Key]machine.Value{q("fan1.turns"): valid("100"), q("psu1.turns"): valid("100")}},
+		"an input, given and not": {with(sigOn(), gpuLoadInput, "310.5"), nil,
+			map[statekey.Key]machine.Value{gpuLoad: valid("310.5"), gpuTotal: valid("360.5")}},
+		"an input given nothing": {sigOn(), nil, map[statekey.Key]machine.Value{gpuLoad: valid("250.0")}},
+		"a hold and an offset": {with(with(with(sigOn(), statekey.Held("fan1.turns"), "9"), statekey.Biased("psu1.rating"), "5"),
+			statekey.Held("gpu1.temp"), "44"), []statekey.Key{psuRating, gpuTemp}, map[statekey.Key]machine.Value{
+			q("fan1.turns"): valid("9"), psuRating: valid("3005"), gpuTemp: valid("44")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := maps.Clone(c.state)
+			for _, k := range c.gone {
+				delete(state, k)
+			}
+			m, _ := driven(t, rigOpts{hw: startHardware(), state: state})
+			if got := read(m.View(), slices.Collect(maps.Keys(c.want))...); !maps.Equal(got, c.want) {
+				t.Errorf("it starts at %+v, want %+v", got, c.want)
+			}
+			nothingPublished(t, m, 0, "the start")
+		})
+	}
+	t.Run("a signal reads as the tick of the second that it starts in has it", func(t *testing.T) {
+		state := sigOn()
+		delete(state, psuOut)
+		for seed := range uint64(4) {
+			clk := clock.NewDriven(epoch.Add(-time.Second))
+			ran := build(t, rigOpts{clk: clk, hw: sigHardware(), state: state, seed: seed})
+			clk.Advance(time.Second)
+			for _, into := range []time.Duration{0, time.Second - 1} {
+				m := build(t, rigOpts{clk: clock.NewDriven(epoch.Add(into)), hw: sigHardware(), state: state, seed: seed})
+				if got, want := read(m.View(), psuOut), read(ran.View(), psuOut); !maps.Equal(got, want) {
+					t.Errorf("%v into the second it starts at %+v, want %+v", into, got, want)
+				}
+			}
+		}
+	})
+	t.Run("the first tick counts one second on from it", func(t *testing.T) {
+		m, clk := driven(t, rigOpts{hw: startHardware(), state: with(sigOn(), q("fan1.energy"), "10.00")})
+		clk.Advance(time.Second)
+		wantTexts(t, m, "at the first tick", map[statekey.Key]string{q("fan1.turns"): "3", q("fan1.energy"): "11.25"})
+	})
+	for rate, set := range map[string]func(*platform.Hardware, map[statekey.Key]machine.Value){
+		"captured": func(_ *platform.Hardware, state map[statekey.Key]machine.Value) { state[q("fan1.rate")] = valid("3") },
+		"absent":   func(*platform.Hardware, map[statekey.Key]machine.Value) {},
+		"constant": func(hw *platform.Hardware, _ map[statekey.Key]machine.Value) {
+			hw.Signals["fan1.turns"] = platform.Signal{From: "counter(3)"}
+		},
+	} {
+		none := unread("", machine.NotSampled)
+		for text, want := range map[string]struct{ read, turns, readNext machine.Value }{
+			"odd":                  {none, valid("odd"), none},
+			"1e3":                  {none, valid("1e3"), none},
+			"99999999999999999999": {none, valid("99999999999999999999"), none},
+			"007":                  {valid("7"), valid("10"), valid("10")},
+		} {
+			t.Run("a count captured at "+text+", its rate "+rate, func(t *testing.T) {
+				hw, state := startHardware(), with(sigOn(), q("fan1.turns"), text)
+				hw.Signals["fan1.rate"] = platform.Signal{From: "3"}
+				hw.Signals["fan1.turns"] = platform.Signal{From: "counter(fan1.rate)"}
+				set(hw, state)
+				m, clk := driven(t, rigOpts{hw: hw, state: state})
+				wants := func(when string, turns, reads machine.Value) {
+					t.Helper()
+					got := read(m.View(), q("fan1.turns"), q("psu1.turns"))
+					if !maps.Equal(got, map[statekey.Key]machine.Value{q("fan1.turns"): turns, q("psu1.turns"): reads}) {
+						t.Errorf("at the %s they are %+v, want the count %+v and its reader %+v", when, got, turns, reads)
+					}
+				}
+				wants("start", valid(text), want.read)
+				clk.Advance(time.Second)
+				wants("first tick", want.turns, want.readNext)
+			})
+		}
+	}
+	t.Run("a guard on a signal holds, or not, before the first tick", func(t *testing.T) {
+		for guard, want := range map[string]machine.Outcome{"mirror(q:gpu1.load) == 250.0": machine.Applied,
+			"mirror(q:gpu1.load) != 250.0": machine.Refused} {
+			hw := startHardware()
+			c := hw.Statechart["host"]
+			c.Guards = map[string]string{"power-off": guard}
+			hw.Statechart["host"] = c
+			m, _ := driven(t, rigOpts{hw: hw, state: sigOn()})
+			mustDo(t, m, cmd(bmc, machine.Power{Computer: "host", Op: machine.Off}), want)
+		}
+	})
+	t.Run("a restore has what the snapshot holds, read or not, until a tick", func(t *testing.T) {
+		m, clk := driven(t, rigOpts{hw: startHardware(), state: sigOn()})
+		blob := mutate(t, saved(t, m), func(v map[string]any) {
+			stateOf(v)[psuRating.String()] = map[string]any{"text": "", "validity": "not-sampled"}
+			entry(v, psuIn)["text"] = "12"
+		})
+		mustRestore(t, m, blob)
+		want := map[statekey.Key]machine.Value{psuRating: unread("", machine.NotSampled), psuIn: valid("12")}
+		if got := read(m.View(), psuRating, psuIn); !maps.Equal(got, want) {
+			t.Errorf("restored it holds %+v, want %+v", got, want)
+		}
+		clk.Advance(time.Second)
+		wantTexts(t, m, "at the next tick", map[statekey.Key]string{psuRating: "3000", psuIn: "300"})
+	})
+}
+
 func TestSignalGraph(t *testing.T) {
 	t.Run("T-MODEL-040", func(t *testing.T) {
 		t.Run("over a period the readings move within their modelled ranges, derived from one another", func(t *testing.T) {
@@ -297,20 +429,6 @@ func TestSignalGraph(t *testing.T) {
 			if v, _ := fresh.View().Value(gpuTemp); v != want {
 				t.Errorf("restored with its part off, the sensor reads %+v; want %+v", v, want)
 			}
-		})
-		t.Run("a signal the initial state lacks is not sampled until the first tick", func(t *testing.T) {
-			state := sigOn()
-			delete(state, psuOut)
-			m, clk := sigRig(t, rigOpts{state: state})
-			if v, ok := m.View().Value(psuOut); !ok || v.Validity != machine.NotSampled {
-				t.Fatalf("%s = %+v, %v before the first tick; want held and not sampled", psuOut, v, ok)
-			}
-			clk.Advance(999 * time.Millisecond)
-			if v, _ := m.View().Value(psuOut); v.Validity != machine.NotSampled {
-				t.Fatalf("%s = %+v short of the first tick; want not sampled", psuOut, v)
-			}
-			clk.Advance(time.Millisecond)
-			wantReading(t, m.View(), psuOut, centivolts, 11.75, 12.25)
 		})
 		t.Run("a machine with no signals and no samples arms no tick and publishes nothing over time", func(t *testing.T) {
 			m, clk := driven(t, rigOpts{})

@@ -141,7 +141,7 @@ func TestFreeze(t *testing.T) {
 		}
 	})
 	t.Run("a freeze of a signal the machine lacks, or of one never read, is invalid", func(t *testing.T) {
-		unread := sigOn()
+		unread := sigOff()
 		delete(unread, gpuTemp)
 		m, _ := sigRig(t, rigOpts{state: unread})
 		refusedAll(t, m, machine.Invalid, cmd(operator, machine.Freeze{Quantity: "gpu9.temp"}), freeze)

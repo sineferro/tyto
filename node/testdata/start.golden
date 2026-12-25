@@ -71,7 +71,7 @@ state: {
  "host.boot-progress": {"text":"SystemHardwareInitializationComplete","validity":"valid"}
  "host.power": {"text":"on","validity":"valid"}
  "node.power": {"text":"main","validity":"valid"}
- "q:card.asserted": {"text":"","validity":"not-sampled"}
+ "q:card.asserted": {"text":"0","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -1136,7 +1136,7 @@ state: {
  "q:/redfish/v1/Systems/Far_0/Processors/Cpu_1#/SerialNumber": {"text":"PAIR-CPU-0002","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0#/PowerState": {"text":"On","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber": {"text":"PAIR-CPU-0001","validity":"valid"}
- "q:chassis.power0": {"text":"","validity":"not-sampled"}
+ "q:chassis.power0": {"text":"900","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -1226,7 +1226,7 @@ state: {
  "q:/redfish/v1/Systems/1#/SerialNumber": {"text":"PAIR-SYS-0001","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0#/PowerState": {"text":"On","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber": {"text":"PAIR-CPU-0001","validity":"valid"}
- "q:chassis.power0": {"text":"","validity":"not-sampled"}
+ "q:chassis.power0": {"text":"900","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -1409,7 +1409,7 @@ state: {
  "q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1#/LinkStatus": {"text":"LinkUp","validity":"valid"}
  "q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2#/LinkStatus": {"text":"LinkUp","validity":"valid"}
  "q:accel1.serial": {"text":"RELAY-ACC-0001","validity":"valid"}
- "q:accel1.temp0": {"text":"","validity":"not-sampled"}
+ "q:accel1.temp0": {"text":"42.4","validity":"valid"}
  "q:chassis.exhaust0": {"text":"30.0","validity":"valid"}
  "q:chassis.inlet0": {"text":"24.5","validity":"valid"}
  "q:chassis.power0": {"text":"900","validity":"valid"}

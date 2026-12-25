@@ -40,6 +40,7 @@ func Settle(cfg Config, acts []Command) (map[statekey.Key]Value, []statekey.Key,
 		return nil, nil, err
 	}
 	for _, c := range acts {
+		m.tick(clk.now, clk.now) // no time goes by between the acts, and a guard may read a signal of what the last one powered
 		if r := m.apply(owned(c)); r.Outcome != Applied {
 			return nil, nil, ErrSettle
 		}

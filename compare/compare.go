@@ -221,9 +221,9 @@ func setsOf(r *roostdir.Roost) ([]set, error) {
 }
 
 // compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.
-// The node's time stands at the first instant past the one the capture shows at which its machine samples its signals: a
-// node that has sampled none answers as captured, whatever its tree states, and one whose time ran on would sample them
-// anew while the crawl read them.
+// The node's time stands at the first instant past the one the capture shows at which its machine samples every signal: up to
+// it a node answers as captured, whatever its tree states, and one whose time ran on would sample them anew while the crawl
+// read them.
 func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([]Difference, error) {
 	res, err := admission.Resolve(r, admission.Request{Platform: s.tree, Bundle: s.bundle})
 	if err != nil {

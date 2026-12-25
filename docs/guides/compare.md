@@ -16,8 +16,9 @@ transport's, which any client reads either way, so it is not compared; the body 
 answer framed both ways, are not the transport's, and are compared. The other captures a set lists are not compared: no
 start serves them.
 
-On that second the model has sampled each signal of `hardware.yaml` once, so what the tree states is held to the capture
-too: `from: "36.5"` for a sensor captured at 35.5 is a difference. What only a draw or the time moves is none:
+On that second the model samples every signal of `hardware.yaml`, so what the tree states is held to the capture too:
+`from: "36.5"` for a sensor captured at 35.5 is a difference. A signal that no place of the capture shows is held to
+nothing. What only a draw or the time moves is no difference:
 
 - A signal that draws, as `noise(35, 1)`, or that reads one that does, is taken to read as captured where its range
   reaches the captured value. A range that cannot give it, as `noise(33, 1)` for a sensor captured at 35.5, is a

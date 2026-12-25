@@ -49,12 +49,12 @@ var maxLinksDown = 64
 // The most the event stream keeps, whatever the history Config asks for: events, and bytes of keys and texts.
 var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 
-// Config is what a machine is built from. State holds the statechart's regions, and any firmware slot or
-// quantity; no region starts in a transitional power state, and a region it lacks starts at its chart's
-// default; a signal it lacks starts not sampled. Delays are each computer's power and reset times, zero when
-// the profile gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no
-// OS. History is how many batches the event stream keeps. Supplied are the components whose own power coming back is
-// counted, at their Supplies region.
+// Config is what a machine is built from. State holds the statechart's regions, and any firmware slot or quantity; no
+// region starts in a transitional power state, and a region it lacks starts at its chart's default; a signal it lacks is
+// sampled as the machine starts, a count at zero. Delays are each computer's power and reset times, zero when the profile
+// gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no OS. History is how
+// many batches the event stream keeps. Supplied are the components whose own power coming back is counted, at their
+// Supplies region.
 type Config struct {
 	SKU      string
 	Hardware *platform.Hardware

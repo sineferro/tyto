@@ -84,6 +84,20 @@ func TestCardMode(t *testing.T) {
 	shows("taken back", `"Smart"`, `"Smart"`, `"On"`, booted)
 }
 
+// A node takes what a guard on a signal lets by from its first instant on, before any second of its clock has gone by.
+func TestCardGuardAtStart(t *testing.T) {
+	t.Parallel()
+	const file, given = "platforms/card/hardware.yaml", `card.asserted: {from: "0"`
+	for from, want := range map[string]int{"0": 5, "1": 2} {
+		r := firstModelled(t, machines.CraftedNamed(t, "card", machines.Replace(file, given,
+			`card.asserted: {from: "`+from+`"`)))
+		got := r.Fetch(t, "POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", `{"ResetType":"PowerCycle"}`)
+		if got.Status/100 != want {
+			t.Errorf("a power cycle with the signal at %s = %d %s, want %dxx", from, got.Status, got.Body, want)
+		}
+	}
+}
+
 // A node starts with the mode that its capture shows, and a snapshot's goes before that.
 func TestCardStart(t *testing.T) {
 	t.Parallel()
