@@ -134,10 +134,17 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.mu.Unlock()
 		args = append(args, rtcArgs(at, offset)...)
 	}
+	if v.cfg.State != nil {
+		args = append(args, reportArgs()...)
+	}
+	if !host {
+		args = append(args, v.layout.args(nil)...)
+	} else if !b.Nothing { // last, as the program puts a device that names no bus on the root that it was given last
+		args = append(args, v.layout.args(v.cfg.Fitted)...)
+	}
 	var port *report
 	var inherited []*os.File
 	if v.cfg.State != nil {
-		args = append(args, reportArgs()...)
 		var err error
 		port, inherited, err = newReport()
 		unmade = errors.Join(unmade, err)

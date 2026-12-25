@@ -80,6 +80,13 @@
 // the guest runs leaves it a device that fails until the next launch; QEMU may end at a reset of that guest, which is a loss,
 // and has the slot named the same way.
 //
+// Where Config.PCI is given the guest is shown the layout beside its own devices, none of which moves: the root buses, the
+// ports and the switches, and for each endpoint a stand-in with its numbers, which has nothing behind them. What the program
+// cannot show is left out, and Unmet counts it by reason. The guest has one PCI domain, so a root bus of another is shown at a
+// bus number that has room, and so is one that cannot have its own, which Unmet counts. On a root bus that takes no stand-in an
+// empty port is in the place of a function 0 that has ports beside it, which Unmet counts too. The settings are proved a second
+// time with all of it.
+//
 // Where Config.State is set the guest has a virtio-serial port named StatePort, on which it reads the state of its machine:
 // lines of JSON, all of it each time that the port is opened and then each change. A guest that does not read holds nothing
 // up: what changes meanwhile is told as one change once it reads. What the guest writes to the port is read and dropped.
@@ -110,6 +117,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -131,6 +139,10 @@ var (
 	ErrShared = errors.New("vm: one tap or socket for two devices")
 	// ErrNoSlots is the refusal of slots by a program that has no vfio-user device.
 	ErrNoSlots = errors.New("vm: program without vfio-user")
+	// ErrNoLayout is the refusal of a PCI layout of which nothing can be shown.
+	ErrNoLayout = errors.New("vm: nothing of the PCI layout can be shown")
+	// ErrNoPCI is the refusal of a PCI layout by a program that lacks a device it takes.
+	ErrNoPCI = errors.New("vm: program without a device of the PCI layout")
 	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
@@ -188,6 +200,11 @@ type Config struct {
 	// of their own, the first at port 1.
 	Redirects []string
 	Slots     Slots
+	// PCI is the layout of the computer's PCI functions, which the guest is shown as far as the program can; nil shows none.
+	PCI []platform.PCIFunction
+	// Fitted says whether a part of the machine is there and has power, as a process that runs the host starts: the functions of
+	// one that is not are left out with all below them. It must not wait for the machine. Nil has every part there.
+	Fitted func(part string) bool
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
 	Options []BootOption
@@ -220,8 +237,10 @@ type VM struct {
 	disks []drive // the guest's disks, made
 	cards []Card  // the guest's cards, at most MaxCards
 	short bool    // more cards were given than the VM holds
-	lock  *os.File
-	once  sync.Once // ends the lock
+	// layout is what is shown of Config.PCI, none until the program has been asked whether it has the devices.
+	layout pciLayout
+	lock   *os.File
+	once   sync.Once // ends the lock
 
 	ord   chan struct{} // one order at a time, which a launch that waited for its images takes too
 	logMu sync.Mutex
@@ -322,6 +341,11 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	if err := checkNetwork(c); err != nil {
 		return nil, err
 	}
+	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots,
+		redirects: len(c.Redirects) != 0, state: c.State != nil})
+	if c.PCI != nil && len(layout.devices) == 0 {
+		return nil, ErrNoLayout
+	}
 	v := &VM{set: s, cfg: c, cards: c.Cards[:min(len(c.Cards), MaxCards)], short: len(c.Cards) > MaxCards,
 		ord: make(chan struct{}, 1), lim: defaultLimits, slots: map[string]*slot{}, deleted: map[string]chan struct{}{}}
 	v.base, v.endBase = context.WithCancel(context.Background())
@@ -331,13 +355,10 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 		return nil, err
 	}
 	v.st = newStore(v.vars, c.Options, c.Order, len(v.disks), v.cards, httpOf(c.Network), len(c.Redirects))
-	p, err := v.spawn(proofStart, 0, backend.Boot{})
-	if err == nil {
-		if len(c.Slots) != 0 && !p.hasSlots() {
-			err = ErrNoSlots
-		}
-		v.end(p)
-		v.wait()
+	err = v.prove()
+	if err == nil && c.PCI != nil { // apart, as the program ends at a device that it lacks
+		v.layout = layout
+		err = v.prove()
 	}
 	if err != nil {
 		v.endBase()
@@ -346,6 +367,23 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	}
 	v.goroutine(v.teller)
 	return v, nil
+}
+
+// prove runs the program once as the settings have it, and asks it for the devices that not every program has.
+func (v *VM) prove() error {
+	p, err := v.spawn(proofStart, 0, backend.Boot{})
+	if err != nil {
+		return err
+	}
+	if len(v.cfg.Slots) != 0 && !p.has(slotDevice) {
+		err = ErrNoSlots
+	}
+	if v.cfg.PCI != nil && slices.ContainsFunc(layoutDevices, func(d string) bool { return !p.has(d) }) {
+		err = ErrNoPCI
+	}
+	v.end(p)
+	v.wait()
+	return err
 }
 
 // opens says whether path is a regular file that opens by flag, for reading alone or for writing too.

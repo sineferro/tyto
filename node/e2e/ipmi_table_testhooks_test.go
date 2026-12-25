@@ -28,10 +28,10 @@ import (
 // slow is a machine's hook that holds up each command until free is closed.
 type slow struct{ taken, free chan struct{} }
 
-func (s slow) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
+func (s slow) Take([]machine.Asked, time.Time) ([]int, func()) {
 	s.taken <- struct{}{}
 	<-s.free
-	return true
+	return nil, nil
 }
 
 func (slow) Took(machine.Command, time.Time, []statekey.Key, machine.Instant, func(machine.Command) machine.Result) {

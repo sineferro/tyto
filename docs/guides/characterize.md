@@ -101,7 +101,8 @@ readings, is written as a stand-in, and a served node lists each as provisional.
 file holds.
 
 A server's PCI functions are in no Redfish capture. `tyto roost pci` writes them into the tree from what `lspci` or sysfs lists
-on the server: [the PCI layout][roost: PCI layout] of roost's guide has the commands. tyto does not serve them yet.
+on the server: [the PCI layout][roost: PCI layout] of roost's guide has the commands. With `pci-layout: true` a
+host that is run as a virtual machine [shows them to its guest](serve.md#the-pci-layout-in-the-guest).
 
 ## 6. List what the roost does not yet say
 

@@ -33,6 +33,8 @@ type HostVM struct {
 	Slots vm.Slots
 	// StatePort gives the guest a port on which it reads the state of its machine.
 	StatePort bool
+	// PCILayout shows the guest the PCI layout that the platform tree has for the computer at the node's bundle.
+	PCILayout bool
 }
 
 // CardError is a card in the settings that the computer does not have. The port is the user's own setting.
@@ -51,6 +53,9 @@ var (
 	ErrHost = errors.New("node: the host's virtual machine or program did not open")
 	// ErrStorage is a computer whose storage links more than the node follows to find its drives.
 	ErrStorage = errors.New("node: the computer's storage links more than is followed")
+
+	// ErrNoPCILayout is a node told to show a PCI layout where its platform tree has none for the computer at its bundle.
+	ErrNoPCILayout = errors.New("node: no PCI layout for the computer at this bundle")
 
 	errHostRuns = errors.New("node: the host runs or is changing its power")
 	errHostTime = errors.New("node: the host's RTC is the machine clock, which no scale or advance of the node's moves")
@@ -89,10 +94,19 @@ func (n *Node) openHost() error {
 	if h.StatePort {
 		state = n.hostState
 	}
+	var functions []platform.PCIFunction
+	if h.PCILayout {
+		layout := n.model.pl.PCI[n.model.computer]
+		if layout == nil {
+			return errors.Join(ErrHost, ErrNoPCILayout)
+		}
+		functions = layout.Functions
+	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: cards, Network: h.network(n.index),
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
+		PCI: functions, Fitted: n.fitted,
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {

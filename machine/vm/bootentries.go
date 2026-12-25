@@ -54,12 +54,15 @@ type device struct {
 
 func is(n efivars.Node, typ, sub byte) bool { return n.Type == typ && n.Sub == sub }
 
+// rootNode is the root bus that every device of ours is on, by its number in the last four bytes.
+var rootNode = []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}
+
 // deviceOf is the device that a boot entry's path stands for: the root, a PCI function, and one NVMe node for a disk, or a
 // card's MAC and an IPv4 node, with a URI node for HTTP. Any other path is known to no controller.
 func (s *store) deviceOf(p efivars.Path) (device, bool) {
 	nodes, err := p.Nodes()
-	if err != nil || len(nodes) < 3 || len(nodes) > 5 || !is(nodes[0], typeACPI, subACPI) || !is(nodes[1], typePCI, subPCI) ||
-		len(nodes[1].Data) != 2 {
+	if err != nil || len(nodes) < 3 || len(nodes) > 5 || !is(nodes[0], typeACPI, subACPI) ||
+		!bytes.Equal(nodes[0].Data, rootNode) || !is(nodes[1], typePCI, subPCI) || len(nodes[1].Data) != 2 {
 		return device{}, false
 	}
 	at, ok := guestPCI.places[pciAddress{rootBus, int(nodes[1].Data[1]), int(nodes[1].Data[0])}]
@@ -125,7 +128,7 @@ func (s *store) redirected(st *efivars.Store) (device, bool) {
 // pathOf is the path of a boot entry that the firmware would start the device by, with a disk's namespace identifier zero and
 // an HTTP boot's address where the network states one. An image that the VM does not have has none.
 func (s *store) pathOf(d device) (efivars.Path, bool) {
-	root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}}
+	root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: rootNode}
 	pci := func(on pciDevice, index int) efivars.Node {
 		a := guestPCI.at(on, index)
 		return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{byte(a.function), byte(a.slot)}} //nolint:gosec // ours

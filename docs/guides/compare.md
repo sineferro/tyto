@@ -14,7 +14,9 @@ session and account collections' members, a metric report's times, and the ETag 
 framing of an answer either side gave chunked alone, `Transfer-Encoding: chunked` and `Content-Length`, is the
 transport's, which any client reads either way, so it is not compared; the body is. Another transfer coding, and an
 answer framed both ways, are not the transport's, and are compared. The other captures a set lists are not compared: no
-start serves them.
+start serves them. A machine beside a sanitized capture is looked through for one fault, a collection cut short: it lists
+fewer members than its own count or its link to a next page says, and the capture lists more. That is a difference of the
+class `cut`, which names the machine's file.
 
 On that second the model samples every signal of `hardware.yaml`, so what the tree states is held to the capture too:
 `from: "36.5"` for a sensor captured at 35.5 is a difference. A signal that no place of the capture shows is held to

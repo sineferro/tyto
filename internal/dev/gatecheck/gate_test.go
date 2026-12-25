@@ -283,7 +283,7 @@ func TestParseGates(t *testing.T) {
 			"T-HOST-049", "T-HOST-050", "T-HOST-051", "T-HOST-055", "T-HOST-056", "T-HOST-060", "T-HOST-061", "T-HOST-062",
 			"T-HOST-072", "T-HOST-083", "T-HOST-084", "T-HOST-085", "T-HOST-087", "T-HOST-088", "T-HOST-089",
 			"T-HOST-090", "T-HOST-091", "T-HOST-092", "T-HOST-093", "T-HOST-094", "T-HOST-095", "T-HOST-096",
-			"T-HOST-097", "T-HOST-070", "T-HOST-071"}
+			"T-HOST-097", "T-HOST-101", "T-HOST-070", "T-HOST-071"}
 		dirs := []string{"./internal/dev/layers", "./machine", "./machine/vm", "./machine/vm/efivars", "./node", "./serve",
 			"./testing/roostrun"}
 		journeys := []string{"host-provision", "host-run", "client-power", "client-reset-force-on",
@@ -301,7 +301,7 @@ func TestParseGates(t *testing.T) {
 		ids = []string{"T-HOST-010", "T-HOST-011", "T-HOST-013", "T-HOST-014", "T-HOST-017", "T-HOST-020", "T-HOST-021",
 			"T-HOST-030", "T-HOST-036", "T-HOST-041", "T-HOST-044", "T-HOST-045", "T-HOST-046", "T-HOST-048", "T-HOST-052",
 			"T-HOST-053", "T-HOST-054", "T-HOST-080", "T-HOST-081", "T-HOST-082", "T-HOST-086",
-			"T-HOST-098", "T-HOST-099"}
+			"T-HOST-098", "T-HOST-099", "T-HOST-100"}
 		if h := vm["HOST"]; len(vm) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, []string{"./node/e2e"}) ||
 			len(h.Cases) != 0 {
 			t.Errorf("suites %+v, want HOST alone, of %v in ./node/e2e, with no case lines", vm, ids)

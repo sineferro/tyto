@@ -77,6 +77,7 @@ var (
 // exposing controller takes its templates from it, at the levels the primary shows; none where no bundle serves it.
 type set struct {
 	name, tree, bundle string
+	beside             []platform.Capture // the machines it lists after a primary that is a sanitized capture
 }
 
 // stopped is a capture of the served node that stopped before it completed, for the reason its stop names.
@@ -89,7 +90,8 @@ func (s *stopped) Error() string {
 }
 
 // Run compares the sets of the roost at dir that names lists, or every set that lists captures where it lists none, and
-// writes what it found to out. Only a set's primary capture is compared: the others it lists are those no start serves.
+// writes what it found to out. Only a set's primary capture is compared: the others it lists are those no start serves. A
+// machine among them is held to list whole each collection that the primary does.
 // A roost that roost check refuses is refused, with the check's error, before any set is served. Its error carries the
 // exit code (exit.Code); one that carries none is the roost's refusal, as roost check's is.
 func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clock.Clock) error {
@@ -122,7 +124,7 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 			if i < 0 {
 				return errUnknownSet
 			}
-			if !slices.Contains(chosen, all[i]) {
+			if !slices.ContainsFunc(chosen, func(s set) bool { return s.name == n }) {
 				chosen = append(chosen, all[i])
 			}
 		}
@@ -215,6 +217,10 @@ func setsOf(r *roostdir.Roost) ([]set, error) {
 		i := slices.IndexFunc(out, func(have set) bool { return have.name == l.Tree+"/"+s.CaptureSet })
 		if i >= 0 && out[i].bundle == "" && s.Primary().StartsAt(&p.Bundle) {
 			out[i].tree, out[i].bundle = l.Tree, l.Bundle
+			if s.Primary().Machine == "" {
+				out[i].beside = slices.DeleteFunc(slices.Clone(s.Captures),
+					func(c platform.Capture) bool { return c.Machine == "" })
+			}
 		}
 	}
 	return out, nil
@@ -284,7 +290,23 @@ func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([
 		diffs = append(diffs, Difference{Path: "platforms/" + s.tree + "/hardware.yaml", Where: "/signals/" + id + "/from",
 			Class: Outside})
 	}
-	return diffs, nil
+	cuts, err := cutBeside(r, s, res.Store())
+	return append(diffs, cuts...), err
+}
+
+// cutBeside is a difference for each collection that a machine beside s's primary holds cut short of it.
+func cutBeside(r *roostdir.Roost, s set, primary *importer.Store) ([]Difference, error) {
+	var out []Difference
+	for _, m := range s.beside {
+		res, err := admission.Resolve(r, admission.Request{Capture: &admission.Capture{Machine: m.Machine, On: m.On}})
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range importer.CutBeside(res.Store(), primary) {
+			out = append(out, Difference{Path: path, Where: "machines/" + m.Machine + ".yaml", Class: Cut})
+		}
+	}
+	return out, nil
 }
 
 // maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.

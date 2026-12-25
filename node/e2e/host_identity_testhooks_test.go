@@ -6,6 +6,7 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,8 +166,8 @@ func markOffset(d diskOf) int64 { return d.size - 4096 }
 // writeMarks has the guest write each mark to the disk with its serial.
 func (h *hosted) writeMarks(t *testing.T, marks map[string]string) {
 	h.use(t)
-	for s, m := range marks {
-		d := h.disks()[s]
+	for _, s := range slices.Sorted(maps.Keys(marks)) {
+		d, m := h.disks()[s], marks[s]
 		testkit.Must(t, h.n.Host().Type("diskwrite "+d.name+" "+strconv.FormatInt(markOffset(d), 10)+" "+m+"\n"))
 		if got := h.console.wait("diskwrote"); len(got) != 2 || got[0] != d.name {
 			t.Fatalf("the guest reported the write as %q", got)
@@ -177,8 +178,8 @@ func (h *hosted) writeMarks(t *testing.T, marks map[string]string) {
 // readMarks has the guest read back each mark that it wrote, in a boot after the one that wrote it.
 func (h *hosted) readMarks(t *testing.T, marks map[string]string) {
 	h.use(t)
-	for s, m := range marks {
-		d := h.disks()[s]
+	for _, s := range slices.Sorted(maps.Keys(marks)) {
+		d, m := h.disks()[s], marks[s]
 		at := strconv.FormatInt(markOffset(d), 10)
 		testkit.Must(t, h.n.Host().Type("diskread "+d.name+" "+at+" "+strconv.Itoa(len(m))+"\n"))
 		if got := h.console.wait("diskread"); len(got) != 3 || got[2] != m {

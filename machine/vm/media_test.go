@@ -995,8 +995,9 @@ func TestMediaBootTargets(t *testing.T) {
 				t.Errorf("%+v with no image has the path % x, %v; want none", d, []byte(p), ok)
 			}
 		}
-		// A port that no image holds, a function that is not the first and a wrong interface are no device of ours.
+		// A port that no image holds, another root, a function that is not the first and a wrong interface are no device of ours.
 		root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}}
+		another := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0x40, 0, 0, 0}}
 		pci := func(fn byte) efivars.Node { return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{fn, 0x1d}} }
 		usb := func(port, iface byte) efivars.Node {
 			return efivars.Node{Type: typeMessage, Sub: subUSB, Data: []byte{port, iface}}
@@ -1020,6 +1021,7 @@ func TestMediaBootTargets(t *testing.T) {
 		}
 		for name, p := range map[string]efivars.Path{
 			"no image":       efivars.PathOf(root, pci(0), usb(5, 0)),
+			"another root":   efivars.PathOf(another, pci(0), usb(0, 0)),
 			"another number": efivars.PathOf(root, pci(1), usb(0, 0)),
 			"an interface":   efivars.PathOf(root, pci(0), usb(0, 1)),
 		} {

@@ -246,8 +246,8 @@ func TestClockAt(t *testing.T) {
 // twiceSet is a hook that sets the RTC again in the step of the set it is told of.
 type twiceSet struct{ first, then machine.Command }
 
-func (*twiceSet) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
-func (*twiceSet) Shown()                                                                 {}
+func (*twiceSet) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
+func (*twiceSet) Shown()                                          {}
 
 func (h *twiceSet) Took(c machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	apply func(machine.Command) machine.Result) {

@@ -29,7 +29,8 @@ $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.y
 ```
 
 `memory`, `processors`, `disk` and `code` and `vars` have defaults, `network` or `cards` says where the network cards
-lead, and `slots` what is in the [PCIe slots](#devices-in-pcie-slots).
+lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), and `pci-layout` whether the guest is shown the computer's
+[PCI layout](#the-pci-layout).
 [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
 
 Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
@@ -71,10 +72,10 @@ firmware's next boot, in place of one the guest asked for.
 
 The POST walks its states by the node's clock to the last one before boot complete, and waits there. The boot is complete when
 the firmware hands over to a disk, a network entry or a medium. A guest with nothing to boot leaves the host at the platform's
-no-boot state, where it names one. What the guest could not be given is listed among the run's divergences as `host-boot`,
-in fixed words: a target or an option with no device, variables that could not be read, a card with no room, or an image that
-could not be given. A boot that finds no server on the network took about a minute to give up on the project's QEMU build.
-That is as observed, not a bound the node keeps.
+no-boot state, where it names one. What the guest could not be given is listed among the run's divergences as `host-boot`, in
+fixed words: a target or an option with no device, variables that could not be read, a card with no room, functions of the PCI
+layout that are left out, or an image that could not be given. A boot that finds no server on the network took about a minute to
+give up on the project's QEMU build. That is as observed, not a bound the node keeps.
 
 The guest's variable store is `vars.fd` in the node's directory. A guest killed while its firmware rearranges a full store can
 leave one that nothing can read; the next start is then refused. Remove `vars.fd` and start again.
@@ -143,6 +144,24 @@ is shared with it.
 
 A snapshot is refused while the host is on, as ever, and one taken while it is off holds nothing of the device: what the device
 keeps is for its own program to save. See [the guest's PCIe slots](serve.md#the-guests-pcie-slots) for the rules.
+
+## The PCI layout
+
+With `pci-layout: true` in the settings file the guest is shown the PCI layout that the platform tree has for the computer at the
+node's bundle: the root buses, the ports, the switches, and for each endpoint a stand-in with the numbers and the link of the
+layout. A stand-in is present and does not work. Use it for a tool that lists PCI devices or reads how near they are to each
+other, not for one that asks a driver: a driver may be loaded for a stand-in, and fails. It needs a QEMU that has
+`pcie-placeholder`, as the project's does.
+
+The guest has one PCI domain. On a server whose root ports each have a domain of their own the guest shows them as root buses of
+that one, at other numbers, in the same order and with the same tree below; the run's divergences count them. So compare the tree
+and the device numbers with the real machine, and not the addresses.
+
+The guest's own disks and cards stay as they are beside it, so a tool that counts network cards counts the stand-ins too. A part
+that the layout names is gone from the guest at the power-on after it is pulled. What cannot be shown is counted by reason in the
+run's divergences. A boot takes longer with a layout, a minute or more with some of over a hundred ports: how long depends on the
+number of ports, on that of root buses and on the shape of the tree. See [the PCI layout, in the
+guest](serve.md#the-pci-layout-in-the-guest) for the rules.
 
 ## The state of the machine
 

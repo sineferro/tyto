@@ -23,6 +23,8 @@ type fakeSystem struct {
 	nics    []NIC
 	nicErr  error
 	diskErr error
+	pci     []PCIFunction
+	pciErr  error
 	media   map[string][]byte
 	wrote   []string
 	rtc     time.Time
@@ -63,8 +65,9 @@ func (f *fakeSystem) DMI(field string) (string, error) {
 	}
 	return v, nil
 }
-func (f *fakeSystem) Disks() ([]Disk, error) { return f.disks, f.diskErr }
-func (f *fakeSystem) NICs() ([]NIC, error)   { return f.nics, f.nicErr }
+func (f *fakeSystem) Disks() ([]Disk, error)      { return f.disks, f.diskErr }
+func (f *fakeSystem) NICs() ([]NIC, error)        { return f.nics, f.nicErr }
+func (f *fakeSystem) PCI() ([]PCIFunction, error) { return f.pci, f.pciErr }
 func (f *fakeSystem) DiskRead(dev string, off int64, n int) ([]byte, error) {
 	b, ok := f.media[dev]
 	if !ok || off < 0 || off > int64(len(b)) {
@@ -244,6 +247,17 @@ func TestParseNMI(t *testing.T) {
 	}
 }
 
+func TestParsePlace(t *testing.T) {
+	for path, want := range map[string]string{
+		"../../../devices/pci0000:00/0000:00:1f.0":                           "0000:00/1f.0",
+		"../../../devices/pci0000:40/0000:40:01.0/0000:41:00.0/0000:42:0a.3": "0000:40/01.0/00.0/0a.3",
+	} {
+		if got := ParsePlace(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	for _, s := range []string{"@@guest ready abc", "x@@guest ", "@@guest  a  b", "", "@@guest"} {
 		f.Add(s)
@@ -301,6 +315,18 @@ func TestIdentityCommands(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 		if got, want := serve(t, &fakeSystem{nicErr: errors.New("x")}, "macs\n"), "@@guest macs unavailable\n"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("pci reports each function's place, numbers and links, in one line, and says when it cannot", func(t *testing.T) {
+		sys := &fakeSystem{pci: []PCIFunction{{"0000:00/1f.0", "aaaa:0001", "060100", "0000:0000", "02", "", ""},
+			{"0000:40/01.0/00.0", "bbbb:0002", "030200", "bbbb:0003", "a1", "16.0x8", "32.0x16"}}}
+		want := "@@guest pci 0000:00/1f.0=aaaa:0001,060100,0000:0000,02,, " +
+			"0000:40/01.0/00.0=bbbb:0002,030200,bbbb:0003,a1,16.0x8,32.0x16\n"
+		if got := serve(t, sys, "pci\n"); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		if got, want := serve(t, &fakeSystem{pciErr: errors.New("x")}, "pci\n"), "@@guest pci unavailable\n"; got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})

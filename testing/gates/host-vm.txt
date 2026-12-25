@@ -5,4 +5,4 @@
 # A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
 # A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-HOST ./node/e2e: T-HOST-010, T-HOST-011, T-HOST-013, T-HOST-014, T-HOST-017, T-HOST-020, T-HOST-021, T-HOST-030, T-HOST-036, T-HOST-041, T-HOST-044..046, T-HOST-048, T-HOST-052..054, T-HOST-080..082, T-HOST-086, T-HOST-098, T-HOST-099
+HOST ./node/e2e: T-HOST-010, T-HOST-011, T-HOST-013, T-HOST-014, T-HOST-017, T-HOST-020, T-HOST-021, T-HOST-030, T-HOST-036, T-HOST-041, T-HOST-044..046, T-HOST-048, T-HOST-052..054, T-HOST-080..082, T-HOST-086, T-HOST-098..100

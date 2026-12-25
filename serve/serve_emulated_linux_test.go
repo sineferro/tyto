@@ -198,6 +198,10 @@ func TestServeEmulate(t *testing.T) {
 				return e.line("--emulate", "bmc", "--image", "bmc="+e.image, "--vm", vmFile(t, "emulator: "+e.prog.Path+
 					"\ndirectory: "+filepath.Join(e.prog.Root, "emu")+"\nstate-port: true\n"))
 			}, "are the host's"},
+			"a settings file without qemu that gives the host's PCI layout": {func(e emuSetup) []string {
+				return e.line("--emulate", "bmc", "--image", "bmc="+e.image, "--vm", vmFile(t, "emulator: "+e.prog.Path+
+					"\ndirectory: "+filepath.Join(e.prog.Root, "emu")+"\npci-layout: true\n"))
+			}, "are the host's"},
 			"a level that no recipe holds for": {func(e emuSetup) []string {
 				return append([]string{"--roost", e.roost, "--platform", "levels", "--bundle", "b2", "--addr", testkit.Loopback(),
 					"--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback()}, e.emulates()...)

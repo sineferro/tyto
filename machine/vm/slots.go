@@ -87,9 +87,9 @@ func (s Slots) absent() []int {
 // slotWithout is what Unmet says of a slot at whose socket no program is as the host starts, or is lost.
 func slotWithout(n int) string { return fmt.Sprintf("slot %d with no program at its socket", n) }
 
-// hasSlots says whether the program that p runs has the device that a slot takes.
-func (p *proc) hasSlots() bool {
-	types, _, _ := p.client.Query("qom-list-types", map[string]string{"implements": slotDevice}, "")
+// has says whether the program that p runs has the type of device.
+func (p *proc) has(device string) bool {
+	types, _, _ := p.client.Query("qom-list-types", map[string]string{"implements": device}, "")
 	var found []json.RawMessage
 	return json.Unmarshal(types, &found) == nil && len(found) > 0
 }

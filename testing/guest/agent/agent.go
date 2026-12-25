@@ -15,6 +15,10 @@
 //	smbios     reports "smbios" and the values of DMIFields in order, each quoted, an unreadable one as ""
 //	disks      reports "disks" and, for each NVMe namespace, its name and serial quoted and its size in bytes
 //	macs       reports "macs" and, for each Ethernet interface, its name and its address quoted, in the order of its index
+//	pci        reports "pci" and, for each PCI function in the order of its address,
+//	           PLACE=ID,CLASS,SUBSYSTEM,REVISION,LINK,MAXLINK: the place is its root bus and the device and function at each
+//	           step down from there, as 0000:40/01.0/00.0, which holds no bus number that the firmware chose, and a link is its
+//	           speed in GT/s and its width, as 32.0x16
 //	diskwrite DEV OFFSET WORD   writes WORD at the offset of the namespace and flushes it; reports "diskwrote DEV OFFSET"
 //	diskread DEV OFFSET LEN     reports "diskread DEV OFFSET" and the LEN bytes there, quoted
 //	boots      reports "boots" and NUMBER=PATH, the device path in hexadecimal, for the boot entry that the firmware took and
@@ -59,6 +63,8 @@ type System interface {
 	Disks() ([]Disk, error)
 	// NICs are the Ethernet interfaces, by their index.
 	NICs() ([]NIC, error)
+	// PCI are the functions on the PCI buses, by their address.
+	PCI() ([]PCIFunction, error)
 	DiskRead(dev string, off int64, n int) ([]byte, error)
 	DiskWrite(dev string, off int64, b []byte) error
 	RTC() (time.Time, error)
@@ -76,6 +82,10 @@ type Disk struct {
 
 // NIC is an Ethernet interface the guest sees: its name and its address, in the kernel's lower-case form.
 type NIC struct{ Name, MAC string }
+
+// PCIFunction is a PCI function the guest sees: its place, its numbers in hexadecimal digits, and its link as it is and as it
+// can be, each empty where the kernel shows none.
+type PCIFunction struct{ Place, ID, Class, Subsystem, Revision, Link, MaxLink string }
 
 // DMIFields are the fields smbios reports, in order: the system's, then the chassis'.
 var DMIFields = []string{"sys_vendor", "product_name", "product_serial", "product_uuid", "product_sku", "chassis_vendor",
@@ -110,6 +120,7 @@ var commands = map[string]func(a *Agent, args []string){
 	},
 	"disks":     func(a *Agent, _ []string) { a.disks() },
 	"macs":      func(a *Agent, _ []string) { a.macs() },
+	"pci":       func(a *Agent, _ []string) { a.pci() },
 	"diskwrite": func(a *Agent, args []string) { a.diskWrite(args) },
 	"diskread":  func(a *Agent, args []string) { a.diskRead(args) },
 	"poweroff":  func(a *Agent, _ []string) { a.Say("poweroff"); a.sys.PowerOff() },
@@ -170,6 +181,19 @@ func (a *Agent) macs() {
 		vals = append(vals, strconv.Quote(n.Name), strconv.Quote(n.MAC))
 	}
 	a.Say("macs", vals...)
+}
+
+func (a *Agent) pci() {
+	fs, err := a.sys.PCI()
+	if err != nil {
+		a.Say("pci", "unavailable")
+		return
+	}
+	var vals []any
+	for _, f := range fs {
+		vals = append(vals, f.Place+"="+strings.Join([]string{f.ID, f.Class, f.Subsystem, f.Revision, f.Link, f.MaxLink}, ","))
+	}
+	a.Say("pci", vals...)
 }
 
 // diskArgs reads a device name, which is an NVMe namespace's alone, and a non-negative offset, from the first two arguments.
@@ -387,6 +411,16 @@ func ParseNMI(interrupts string) (uint64, bool) {
 		return sum, found
 	}
 	return 0, false
+}
+
+// ParsePlace is the place of a function by where the kernel has it among its devices: a root bus, then an address at each step.
+func ParsePlace(devpath string) string {
+	_, after, _ := strings.Cut(devpath, "/pci")
+	root, steps, _ := strings.Cut(after, "/")
+	for step := range strings.SplitSeq(steps, "/") {
+		root += "/" + step[strings.LastIndexByte(step, ':')+1:]
+	}
+	return root
 }
 
 // Uevent is what a kernel event of the device kind says, of the members this package reads.

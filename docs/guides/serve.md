@@ -205,6 +205,7 @@ The file is YAML, and an unknown key is refused:
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
 | `slots` | what is in the guest's PCIe slots, a mapping by number ([below](#the-guests-pcie-slots)); left out, there is no slot |
 | `state-port` | `true` for a port on which the guest reads the state of its machine ([below](#the-state-of-the-machine-in-the-guest)); left out, there is none |
+| `pci-layout` | `true` to show the guest the PCI layout that the platform tree has for the computer ([below](#the-pci-layout-in-the-guest)); left out, it has its own devices alone |
 
 A relative path in the file is the file's own directory's, a program named without a directory excepted. Node *i* of
 `--count` uses `directory/node-i`, made if it is not there, with mode 0700 and locked while the node runs: a second node,
@@ -378,6 +379,101 @@ are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
 
 The state of the device is the other program's. A `snapshot` of the node is refused while the host is on, with slots as without,
 and one taken while it is off says nothing of the device.
+
+### The PCI layout, in the guest
+
+With `pci-layout: true` the guest is shown the PCI functions of the computer as well, from the file that the platform tree has
+under `pci/` for the computer at the node's bundle: its root buses, the ports and switches on them, and what is behind those.
+
+```yaml
+qemu: /opt/qemu/bin/qemu-system-x86_64
+directory: vms
+pci-layout: true
+```
+
+**An endpoint is a stand-in: it is present, and it does not work.** It has the vendor, device, class, subsystem, revision and link
+of the layout, and no memory, no interrupt and nothing behind them. It is there for what reads the list of PCI devices and how
+they hang together. An OS may load the driver that its numbers call for, which then finds no device to drive and fails; so may a
+driver that a cluster installs because it saw the numbers.
+
+- **The guest's own devices** stay where they are on bus 00, with the key as without: its disks, cards, slots and controllers. So
+  a tool that counts network cards counts those that work and the stand-ins of the layout's too. The bus behind a slot's port can
+  be another. The firmware numbers the buses behind the ports of bus 00 in the order of their device numbers, so those behind a
+  port of the layout at a lower one than the slot's come first, and those at a higher one move nothing. With slot 1, which is at
+  `0x08`, and ports of the layout at `00:02.0` and `00:14.0` that have endpoints behind them, the device in the slot is at
+  `02:00.0`, and at `01:00.0` without the layout.
+- **What is as in the layout.** The device and function number of all that is shown, and what it is behind; the number of a root
+  bus of domain `0000`, where that has room; the numbers of a stand-in; and links, by the greatest speed and width that QEMU has
+  and the layout's reaches.
+- **What is not.** The guest has one PCI domain, `0000`, and [root buses of others](#root-buses-of-other-domains) have other
+  numbers. The buses below a root are numbered by the guest's firmware. A bridge has the vendor, device and other numbers of
+  QEMU's own port or switch. Each further root bus is a device on bus 00 too: the first sixteen from `0x19.0` to `0x1a.7`, and any
+  after them from `0x06.0` to `0x07.7`. There is no slot number, no hotplug and no NUMA node.
+- **Places on bus 00.** A function of the layout's bus 00 is shown where the guest has no device of its own at that device number.
+  `0x00`, `0x1d`, `0x1e` and `0x1f` are never free. By the settings and the machine `0x08` to `0x0f` go to slots 1 to 8, each only
+  where it is given; `0x10` to the network cards; `0x11` to `0x18` to the disks, eight at each; `0x1b` to the state port; and
+  `0x1c` to a USB controller that a BMC run by `--emulate` can have. So another slot or disk can take a function of the layout out
+  of the guest. The layout's own further roots take `0x19`, and with more than 8, 16 or 24 of them `0x1a`, `0x06` and `0x07`.
+- **Ports beside a function 0 that is no port.** A guest looks for the other functions of a device only where it has a function 0.
+  On bus 00 that is a stand-in as any other. On a further root bus QEMU takes ports alone, so an empty port stands there in its
+  place, which the layout does not have: it takes a bus, and the `divergences` count it by words of its own, "PCI functions shown
+  as an empty port, for the ports beside them: 2".
+- **Links.** Where the layout says nothing of what a link can be, it is told as the least there is, 2.5 GT/s and one lane, or as
+  what the link is where that is said. A stand-in whose link as it is is unsaid reads as trained at the best it can be, and one
+  whose link is down as trained at the least, as QEMU has none that is down. A port reads the link of what is behind it, and one
+  with nothing behind it, or a switch, as trained at the best it can be. A stand-in on bus 00 itself shows no link. A subsystem or
+  a revision that is unsaid is 0.
+- **Parts that are out.** A function of which the layout names the `part` is there while that part is, and has power. Pull the
+  part, or cut its power, and the function is gone with all that is below it when QEMU is next started for the host: at a
+  power-on, at the end of a power cycle, and at a reset that gives the boot a target or the like. Until then the guest keeps it.
+  A function with no `part` is always there, so a layout made without the parts never changes. Where function 0 of a device is
+  out, the whole device is, with what is below it, as a guest does not find the others without it.
+- **A move to another level** leaves the layout as it was opened. A boot that finds nothing to boot has none.
+
+What QEMU cannot show is left out with all that is below it, and the run's `divergences` list each reason as `host-boot`, with the
+number of functions, as in "PCI functions left out, behind no port: 12":
+
+| words | the functions |
+| --- | --- |
+| with an unsaid parent | that the layout has behind a bridge it does not know |
+| behind no port | endpoints on a further root bus, or on the bus inside a switch |
+| at a place on bus 00 that is not free | functions of bus 00 at a device number where the guest has a device of its own, or a further root |
+| of storage or USB | endpoints of class `01` or `0c03`, whose drivers go by the class: the firmware's would wait for them at each boot |
+| behind a port by another device number than 0 | among them many virtual functions |
+| of a device whose function 0 is not shown | which no guest looks for, such as root ports beside a function 0 that the layout lacks, or that is storage on bus 00 |
+| of a bridge that is no port, or below one | a bridge to conventional PCI by its programming interface, `01`; a semi-transparent bridge, of class `0609`; or one behind a port with no port behind itself |
+| on a root bus with no room | on a root bus for which there are not enough numbers in a row left of the 256, or past the 32 further roots that a guest can have; those that keep their own number come first |
+
+The start is refused with exit 2 where the platform tree has no layout for the computer at the bundle, where nothing of it can be
+shown, and where QEMU lacks a device that it takes: `pcie-placeholder`, the stand-in, is in the project's build and not in QEMU's
+own. The node runs the program twice to prove the settings, the second time with the layout.
+
+A guest boots more slowly the more ports it has, as its firmware numbers them anew at each boot: with QEMU 11.1 under KVM one that
+was up in 2 seconds took 4 with 20 ports, 11 with 80, 55 with 152 and 85 with 192. Those are of one layout each. The time depends
+on the number of root buses and the shape of the tree too, so another layout with as many ports may take more or less: one with 41
+ports and switches on 21 root buses added 2 or 3 seconds.
+
+#### Root buses of other domains
+
+On many servers each root port has a PCI domain of its own, often with its bus `00`. The guest has one domain, so there those
+root buses are further ones of domain `0000`, and the `divergences` say how many, "PCI root buses shown at another address than
+their own: 12".
+
+- **Which.** Every root bus of another domain. Of domain `0000`, bus 00 where it has a port at device `00`, which is the place of
+  the guest's own host bridge; and a root bus that would run into the next one's number, or into the buses that the slots and the
+  ports of bus 00 take.
+- **The number.** In the order of domain and bus, each takes the first bus number from which there is room for it and for a bus
+  for each of its ports. They start at `09`, past the buses of eight slots, whether or not there are any, and past one more for
+  each port that is shown on or below bus 00. A layout with the root buses `0001:00`, `0002:00` and `0002:80`, of two ports each,
+  is shown as `0000:09`, `0000:0c` and `0000:0f`.
+- **What a reader loses.** Every tool in the guest prints domain `0000`, and an address of the layout, such as `0002:80:00.0`,
+  is not that of the guest. Do not look a device up by the address that it has on the real machine, nor tell by the domain which
+  processor or root port it belongs to. Two functions are on one root bus in the guest where they are on one in the layout, and
+  the device and function numbers on the way are the layout's, so that what is near what still reads right. To find a root bus
+  again, count: where they all are moved and none is left out, `lspci -t` has them in the order of the layout.
+
+A bus 00 with a host bridge at `00:00.0`, as a PC has, is the guest's bus 00, and what collides there is left out. It is not moved,
+because on a further root bus only ports can be shown, and its endpoints would all be gone.
 
 ### The state of the machine, in the guest
 

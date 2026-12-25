@@ -134,7 +134,12 @@ func (c *console) wait(kind string) []string {
 	for {
 		c.mu.Lock()
 		for i := range c.reports {
-			if r := &c.reports[i]; !r.taken && r.kind == kind {
+			r := &c.reports[i]
+			if r.kind == "probe" && !r.taken {
+				r.taken = true
+				c.t.Errorf("the guest could not have its drivers take the devices in order: %q", r.args)
+			}
+			if !r.taken && r.kind == kind {
 				r.taken = true
 				c.mu.Unlock()
 				return r.args
@@ -222,8 +227,7 @@ func hostRig(t *testing.T, qemu string, img guest.Image, changes ...machines.Cha
 // past it, which the model's first drive gives it.
 func withHost(t *testing.T, cfg rig, qemu string, img guest.Image) rig {
 	t.Helper()
-	// Not under the test's own directory, whose name a recording would hold.
-	dir, err := os.MkdirTemp("", "host-")
+	dir, err := os.MkdirTemp("", "host-") // short, for it holds the names of sockets
 	testkit.Must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	disk := filepath.Join(dir, "node-1")
@@ -272,7 +276,7 @@ func serveHostOn(t *testing.T, cfg rig, img guest.Image, name string, clk clock.
 	// as well where TYTO_TEST_RECORD asks for it.
 	h.rec = &recorder{t: t, name: name}
 	t.Cleanup(h.rec.finish)
-	tap.Out = io.MultiWriter(h.head, &reported{to: h.rec})
+	tap.Out = io.MultiWriter(h.head, &reported{to: h.rec, dir: cfg.Host.Directory})
 	node.TapHosts(func(int) *vm.Tap { return tap })
 	t.Cleanup(func() { node.TapHosts(nil) })
 	t.Cleanup(func() {
@@ -449,16 +453,47 @@ func (r *recorder) matches(path string, live []byte) {
 }
 
 // reported writes the lines the tap gives to a recording, the console's cut to the lines the guest reports and the firmware's
-// word that it starts a boot entry: its other text is the program's and the kernel's, which a recording does not hold.
+// word that it starts a boot entry: its other text is the program's and the kernel's, which a recording does not hold. The
+// run's directory dir, which is of the machine that made the recording, is written as recordedDir.
 type reported struct {
 	to      io.Writer
+	dir     string
 	partial string
 }
+
+// A recording does not say where its run was: its files are in one directory, whatever the run's was.
+func TestRecordingsNameNoPlace(t *testing.T) {
+	var out strings.Builder
+	r := &reported{to: &out, dir: "/made up/a&b"}
+	_, err := r.Write([]byte(`{"to":{"filename":"/made up/a\u0026b/node-1/media1.img"}}`))
+	if want := `{"to":{"filename":"/vms/node-1/media1.img"}}`; err != nil || out.String() != want {
+		t.Errorf("recorded %s, %v; want %s", out.String(), err, want)
+	}
+	recordings, err := filepath.Glob("../../machine/vm/testdata/*.rec")
+	if err != nil || len(recordings) == 0 {
+		t.Fatalf("no recordings: %v", err)
+	}
+	for _, path := range recordings {
+		b, err := os.ReadFile(path)
+		testkit.Must(t, err)
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, s := range strings.Split(line, `"`) { // the program's own objects are below /machine
+				if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, recordedDir+"/") && !strings.HasPrefix(s, "/machine/") {
+					t.Errorf("%s:%d holds a path of the machine that made it", filepath.Base(path), i+1)
+				}
+			}
+		}
+	}
+}
+
+// recordedDir is where a recording has the files of its run.
+const recordedDir = "/vms"
 
 func (r *reported) Write(b []byte) (int, error) {
 	var line struct{ Console *string }
 	if json.Unmarshal(b, &line) != nil || line.Console == nil {
-		return len(b), write(r.to, b)
+		dir, _ := json.Marshal(r.dir)
+		return len(b), write(r.to, bytes.ReplaceAll(b, append(bytes.Trim(dir, `"`), '/'), []byte(recordedDir+"/")))
 	}
 	r.partial += *line.Console
 	for {

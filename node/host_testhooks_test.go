@@ -114,6 +114,59 @@ func TestHostOpens(t *testing.T) {
 			t.Errorf("the start = %v, want ErrHost naming the firmware", err)
 		}
 	})
+	t.Run("the VM is given the PCI layout that is for the bundle, where the settings ask for it", func(t *testing.T) {
+		cfg := levelRig(t, "counted", machines.Write("platforms/counted/pci/host/invented.yaml", countedPCI))
+		cfg.Host = hostCfg(t).Host
+		if got := openedWith(t, cfg); got.PCI != nil {
+			t.Errorf("unasked, the VM is given %v", got.PCI)
+		}
+		cfg.Host.PCILayout = true
+		if got := openedWith(t, cfg).PCI; len(got) != 2 || got[1].Part != "card1" {
+			t.Errorf("the VM is given %v", got)
+		}
+		cfg = hostCfg(t)
+		cfg.Host.PCILayout = true
+		if _, err := cfg.New(t, clock.NewDriven(epoch)); !errors.Is(err, ErrHost) || !errors.Is(err, ErrNoPCILayout) {
+			t.Errorf("without a layout the start = %v, want %v", err, ErrNoPCILayout)
+		}
+	})
+	t.Run("a part is fitted while it is there and the nearest power up from it is on", func(t *testing.T) {
+		cfg := levelRig(t, "counted", machines.Replace("platforms/counted/hardware.yaml", "  chassis: {kind: chassis}\n",
+			"  chassis: {kind: chassis}\n  chip1: {kind: chip, board: card1}\n"+
+				"  chip2: {kind: chip, board: card1}\n"),
+			machines.Replace("platforms/counted/hardware.yaml", "hosts:\n", "  chip2: {parent: card1, regions: [power], "+
+				"parentEvents: {ac-loss: propagate, power-on: propagate, power-off: propagate}}\nhosts:\n"))
+		cfg.Host = hostCfg(t).Host
+		fs := hostsFaked(t)
+		n := modelServed(t, cfg).n
+		fitted := fs.opened()[0].cfg.Fitted
+		is := func(what string, card, chip, chassis bool) {
+			t.Helper()
+			if a, b, c := fitted("card1"), fitted("chip1"), fitted("chassis"); a != card || b != chip || c != chassis {
+				t.Errorf("%s: card %t, its chip %t, the chassis %t", what, a, b, c)
+			}
+		}
+		is("on", true, true, true)
+		absent := func(target string, back bool) {
+			t.Helper()
+			a := machine.Fault{Target: target, Name: statekey.FaultAbsent, Clear: back}
+			if r := n.Machine().Do(machine.Command{From: byOperator(), Act: a}); r.Outcome != machine.Applied {
+				t.Fatalf("%s: %+v", target, r)
+			}
+		}
+		absent("chip1", false)
+		is("the chip out", true, false, true)
+		absent("card1", false)
+		if fitted("chip2") {
+			t.Error("a chip with a power of its own is fitted on a card that is out")
+		}
+		absent("card1", true)
+		absent("chassis", false)
+		is("the chassis out", true, false, false)
+		absent("chip1", true)
+		n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a"}})
+		is("no AC", false, false, false)
+	})
 	t.Run("a Check opens none", func(t *testing.T) {
 		fs := hostsFaked(t)
 		if err := hostCfg(t).Check(t); err != nil {
@@ -124,6 +177,19 @@ func TestHostOpens(t *testing.T) {
 		}
 	})
 }
+
+// countedPCI is a PCI layout of the counted machine's computer: a port, and its card behind it.
+const countedPCI = `apiVersion: roost/v1
+kind: PCILayout
+source:
+  from: an invented computer
+  listings: [{form: functions, sha256: 0000000000000000000000000000000000000000000000000000000000000000}]
+functions:
+  - {address: "0000:40:01.0", root: "0000:40", bus: "41", id: "aaaa:0001", class: "060400",
+     unsaid: [subsystem, revision, numa, link, maxLink]}
+  - {address: "0000:41:00.0", parent: "0000:40:01.0", id: "bbbb:0002", class: "030200", part: card1,
+     unsaid: [subsystem, revision, numa, link, maxLink]}
+`
 
 func directories(hs []*fakeHost) []string {
 	var out []string

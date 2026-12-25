@@ -18,6 +18,7 @@ const (
 	rngDevice                    // the source of random numbers
 	slotPort                     // the root ports of the slots, each with a slot of the bus to itself
 	statePort                    // the controller of the port that the guest reads its machine's state on
+	layoutRoot                   // the root buses of the PCI layout, each a device on this one
 	pciDevices                   // how many kinds there are
 )
 
@@ -26,6 +27,8 @@ const (
 	MaxCards = 8
 	// MaxDisks is the most disks a VM holds.
 	MaxDisks = 64
+	// maxRoots is the most root buses of a PCI layout that a VM shows beside its own.
+	maxRoots = 32
 )
 
 // pciRow gives count devices of a kind the consecutive functions from first on, the next slot's after a slot's last. Where a kind
@@ -48,6 +51,8 @@ var guestPCI = func() pciTable {
 	rows := []pciRow{
 		{netCard, pciAddress{rootBus, 0x10, 0}, MaxCards},
 		{diskDevice, pciAddress{rootBus, 0x11, 0}, MaxDisks},
+		{layoutRoot, pciAddress{rootBus, 0x19, 0}, 16},
+		{layoutRoot, pciAddress{rootBus, 0x06, 0}, maxRoots - 16}, // the layout's own places, so for those past the others alone
 		{statePort, pciAddress{rootBus, 0x1b, 0}, 1},
 		{redirectUSB, pciAddress{rootBus, 0x1c, 0}, 1},
 		{mediaUSB, pciAddress{rootBus, 0x1d, 0}, 1},
@@ -128,6 +133,16 @@ func (t pciTable) whole() error {
 		}
 	}
 	return nil
+}
+
+// free says whether neither the machine type nor a device of ours that the guest has takes a function of the root bus's slot.
+func (t pciTable) free(slot int, has func(pciPlace) bool) bool {
+	for f := range slotFunctions {
+		if p, ours := t.places[pciAddress{rootBus, slot, f}]; ours && has(p) {
+			return false
+		}
+	}
+	return !machineSlots[slot]
 }
 
 // at is the address of the device. One that the table does not give is a mistake of ours, and never the address zero.

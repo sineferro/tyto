@@ -174,14 +174,19 @@ func TestTogether(t *testing.T) {
 			t.Errorf("%+v, want it refused", got)
 		}
 		nothingPublished(t, m, seq, "an act with no room")
+		if len(h.asked) != 3 || len(h.commits) != 0 {
+			t.Errorf("the hook was asked of %d commands and its answer committed %d times, want 3 and none", len(h.asked),
+				len(h.commits))
+		}
 	})
 	t.Run("a hook declines one and not the others", func(t *testing.T) {
 		m, _ := driven(t, rigOpts{hw: choosingHardware("dc-cycle")})
 		h := &recorder{decline: func(c machine.Command) bool { _, ok := c.Act.(machine.Boot); return ok }}
 		m.Hook("bmc", h)
 		applied(t, m, all(boots, mode))
-		if len(h.asked) != 2 || len(h.told) != 1 {
-			t.Errorf("the hook was asked of %d commands and told of %d, want 2 and 1", len(h.asked), len(h.told))
+		if len(h.asked) != 2 || len(h.told) != 1 || !slices.Equal(h.commits, []int{0}) {
+			t.Errorf("the hook was asked of %d commands and told of %d, its answer committed with %v told; want 2, 1 and once, "+
+				"before it is told", len(h.asked), len(h.told), h.commits)
 		}
 		got := read(m.View(), target, modeStaged)
 		if got[target].Text != "" || got[modeStaged].Text != "Plain" {

@@ -85,7 +85,8 @@ var Flags = []config.Flag{
 		"card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or " +
 		"e1000e), slots (by number, 1 to 8, " +
 		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true " +
-		"for a port on which the guest reads the state of its machine), and hmc-user and hmc-password " +
+		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +
+		"the platform tree has of the computer), and hmc-user and hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
 		"relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its " +
 		"firmware serves without one); only with a modelled node whose " +

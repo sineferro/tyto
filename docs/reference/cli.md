@@ -204,7 +204,8 @@ if given, must name the same files in the same order. The run exits 2, naming th
 or a file's digest is not the one the report lists. Without the report it says so, holds no file to a digest,
 and says that it cannot vouch for the output and what it checked: the exit code is the scan's alone. A MAC address in the form of
 a pseudonym is a finding when the report does not list it among those the run wrote; with no list verify says that it cannot
-tell. TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.
+tell, but one in a schema or a registry, which no rule reads, is a finding then too. TYTO_ROOST names the roost whose sanitizer
+directory holds them, as --roost does.
 
 Exit codes:
   0   clean
@@ -509,7 +510,8 @@ a HEAD, a session's create or its logout that was answered 2xx in a trace declar
 stamped output of a trace, a clean scan removes the marker; the directory must hold only what the trace names, as
 its stamp hashed it. Of a trace with no stamp verify says that it cannot vouch for it and what it checked, and the marker
 stays; the exit code is the scan's. A MAC address in the form of a pseudonym is then a finding, unless the report beside the
-trace, <trace directory>.sanitize-report.json, lists it among those the run wrote.
+trace, <trace directory>.sanitize-report.json, lists it among those the run wrote. In a registry or a JSON
+schema it is so of a trace with a stamp too.
 
 Exit codes:
   0   clean
@@ -560,7 +562,7 @@ Available Commands:
   compare     Prove that what tyto serves of a roost is what was captured
   gaps        List what a capture shows that the roost does not say
   init        Make a directory a roost
-  pci         Write a platform's PCI layout from listings of its functions
+  pci         Write a platform's PCI layout from listings, or compare them with it
   scaffold    Write a platform tree from a sanitized capture
 
 Flags:
@@ -620,19 +622,20 @@ the tree states, so one that the capture shows and whose definition reads other 
 signal that draws with noise, or reads one that does, is taken to read as captured where its range reaches that; a
 range that cannot give what was captured is a difference. A counter goes on from what was captured, so its rate is not
 compared. A reading captured at another value than the sensor it repeats, as one read a moment later is, is held to
-neither. The other captures a set lists are not compared, since no start serves them. tyto's own capture crawls the
-served node into a private directory it removes, under the crawl caps the capture records (a capture that records no
-member cap followed every member), from the family's seeds and each path the capture holds that none of its answers
-links, which a seed its family named when it was taken reached, and what it read is held to the capture the node was
-built from: every answer as captured, but for what is live state: its Date, a DateTime that shows the controller's
-clock, where both are dates of one form, the session and account collections' members, a metric report's times, and the
-ETag and length that move with them. A read with a query, such as a page of a collection, is held to the capture's
-answer to that same query, in any spelling serve answers alike. A body that came content-coded is held decoded, as
-tyto's capture writes it, and its coding as its Content-Encoding header; its length, which coding it again moves, is
-not compared. Nor is the framing of an answer either side gave chunked alone, a Transfer-Encoding of chunked and the
-Content-Length: they are the transport's, which a client reads either way, and a node frames every answer by its
-length. Another transfer coding, and an answer framed both ways, are not the transport's, and are compared. A set is
-named <tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
+neither. The other captures a set lists are not compared, since no start serves them, but a machine beside a sanitized
+capture is looked through for collections that it holds cut short. tyto's own capture crawls the served node into a
+private directory it removes, under the crawl caps the capture records (a capture that records no member cap followed
+every member), from the family's seeds and each path the capture holds that none of its answers links, which a seed
+its family named when it was taken reached, and what it read is held to the capture the node was built from: every
+answer as captured, but for what is live state: its Date, a DateTime that shows the controller's clock, where both are
+dates of one form, the session and account collections' members, a metric report's times, and the ETag and length that
+move with them. A read with a query, such as a page of a collection, is held to the capture's answer to that same
+query, in any spelling serve answers alike. A body that came content-coded is held decoded, as tyto's capture writes
+it, and its coding as its Content-Encoding header; its length, which coding it again moves, is not compared. Nor is
+the framing of an answer either side gave chunked alone, a Transfer-Encoding of chunked and the Content-Length: they
+are the transport's, which a client reads either way, and a node frames every answer by its length. Another transfer
+coding, and an answer framed both ways, are not the transport's, and are compared. A set is named
+<tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
 --roost or TYTO_ROOST may name the roost in place of DIR.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
@@ -655,6 +658,8 @@ of either side is shown.
   form       the bodies' bytes differ where their JSON does not, or one of them is no JSON
   outside    what was captured lies outside the range a signal of the tree draws from: the line names the tree's
              hardware.yaml, and the pointer to the signal's definition in it
+  cut        a machine that the set lists beside its sanitized capture lists fewer members of the collection than belong to
+             it by its own count or next page, and the capture lists more: the line names the machine's file
 
 It proves that served equals captured, and nothing of the hardware the capture was taken from.
 
@@ -839,20 +844,55 @@ gives them: platforms/<platform>/pci/<computer>/<name>.yaml.
 
 Each LISTING is a file in one of three forms, known by its first line:
 
-  functions  a line for each function, as "0000:01:00.0 vendor=0x1234 device=0xabcd class=0x060400 numa=0 root=pci0000:00", the
-             values as sysfs has them; numa and root may be left out, numa may be empty, and any other key is
-             passed over
+  functions  a line for each function, as "0000:01:00.0 vendor=0x1234 device=0xabcd class=0x060400 numa_node=0", a key for
+             each file that sysfs has of it and the value as it is there. Read besides are subsystem_vendor and
+             subsystem_device, revision, secondary_bus_number, current_link_speed and current_link_width, max_link_speed
+             and max_link_width, and root, as root=pci0000:00, the root's directory. All but the first three may be left
+             out or, root aside, be empty; numa is another name of numa_node, and any other key is passed over
   paths      the path of each function below /sys/devices, one to a line, or all that find /sys/devices prints
   lspci      the output of lspci -nn -vv, or with more v
 
 All are of one computer, and are read together: each gives the facts it has, and two that disagree are refused. At least
 one gives the ids and class of every function. A function's parent is written only where a listing proves it: a path, or the
-bus that lspci says a bridge has on its far side. What lspci read as all ones, of a function that had dropped off the bus,
+bus that a bridge is said to have on its far side. What lspci read as all ones, of a function that had dropped off the bus,
 is not known: another listing has to give its class. What no listing says is named in the function's unsaid. No serial number,
 network address or other mark of one unit is read or written, but --from is written as given: name no site and no host.
 
 The layout is for the firmware that --firmware names, or, without it, for every bundle, and is then the computer's only one.
 A layout that roost check would refuse is not written, and one that is there is replaced only with --replace.
+
+With --against nothing is written: the listings are compared with the layout of that name. They are of the computer itself at
+another time, where everything counts, or with --guest of a guest that is shown the layout. What counts is where a function is,
+not its address, as buses are numbered anew when another card is in, or in a guest. Root buses are matched first: each with
+the one of its own number where the two agree in some function, and the others in their order, or all in their order where
+more functions agree so. Of roots in their order as many functions as can be agree, and the first of several that are alike
+are taken. On a root that matches none, every function of the layout is missing and every one listed is extra. Below two that
+match, a function is the one that the same device and function numbers lead to, and, for virtual functions past the bus of
+their card, that is as many buses past it. The listings have to say where each bridge is, but for one with the address and the
+id of a bridge in the layout.
+
+The file is named, then how many functions the layout has and how many of them were found, and "same" or the number of
+differences in each class. Then each difference has a line, at most 20 of a class:
+
+  missing    a function of the layout that is not there
+  extra      one that is there and not in the layout
+  moved      one that is missing at its place where one of its id is extra at another; not a bridge
+  root       a root bus that has another number
+  id, class, subsystem, revision, link, maxLink
+             a number of a function that is found, moved or not
+
+The last two have the layout's first, then what is there.
+
+With --guest two things are told and are no difference. The guest's own devices have a line each that starts with "own", at most
+20: what is on bus 0000:00 or below it and is not in the layout, or is there in place of a function of the layout, which is
+missing then; and an empty port on another root bus that stands for a function 0. And one line counts, by their class, what
+a guest shows otherwise whatever the layout has: the numbers of its root buses; the id, the subsystem, the revision and the
+link of its bridges, which are its hypervisor's, though not their maxLink; and the link of a function that is down on either
+side, as a guest has none that is, and shows none on bus 0000:00.
+What a guest cannot be shown is missing, as what is lost is.
+
+The last line counts what was not compared: a fact that one side alone says, and the place where a side does not say it, for
+which a function is found by its address or its id. The NUMA node is never compared.
 
 Exit codes:
   0   done
@@ -860,18 +900,21 @@ Exit codes:
       cannot be used
   4   a listing, the layout or the roost is refused, or the layout is there already
   5   internal error
+  10  with --against, the listings differ from the layout
 
 Usage:
   tyto roost pci LISTING... [flags]
 
 Flags:
+      --against string         the name of a layout to compare the listings with, in place of writing one; with no flag but --roost, --platform, --computer and --guest
       --computer string        the computer of its hardware that was listed; required
       --firmware string        the firmware the listings were taken at, as <kind>[/<class>].<firmware>=<version>, with commas between
-      --from string            where the listings were taken, in words that the file keeps; required
+      --from string            where the listings were taken, in words that the file keeps; required, but with --against
+      --guest[=true|false]     the listings to compare are of a guest that is shown the layout
   -h, --help[=true|false]      help for pci
-      --name string            the name of the layout, as that of the firmware level; required
+      --name string            the name of the layout, as that of the firmware level; required, but with --against
       --parts string           the components that functions are of, as <address>=<component>, with commas between
-      --platform string        the platform tree to write into; required
+      --platform string        the platform tree to write into, or that has the layout; required
       --replace[=true|false]   write in place of a layout of that name
       --roost string           the roost; the working directory by default (default ".")
 ```
@@ -908,8 +951,10 @@ a capture that lacks it. What is written, as new files under platforms/<platform
 
 With --machine, machines/<machine>.yaml too: one style for each controller that answered, drawn from the head of its first
 answer, and each answered resource as plain data under its style. Its set lists the capture first, which compare holds
-the tree to, and the machine beside it, which scenarios start. The
-file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
+the tree to, and the machine beside it, which scenarios start. A collection that came in pages is written whole, with no
+link to a next page, since the family says how it is paged. One the capture does not hold all of, for a page it lacks, is
+written with the members it has, and is said on standard error, as is one whose count is higher than what its pages
+give. The file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
 characteriser. A capture too large for a machine file, or one the roost's machines have no room left for, is refused.
 
 Each relayed controller written is said on standard error, "relay <id> at <level>:", and whether its level is the one
@@ -998,10 +1043,11 @@ process of QEMU that the node starts at the computer's power-on and ends at its 
 OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
 or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
 both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
-each disk file made, 1024 by default), directory (required), network or cards, slots, and state-port. An unknown key is
-refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while it runs, and
-the program is run once to prove the settings before the node listens; a program, firmware or directory that cannot be
-used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the address it gave
+each disk file made, 1024 by default), directory (required), network or cards, slots, state-port and pci-layout. An
+unknown key is refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while
+it runs, and the program is run once to prove the settings before the node listens; a program, firmware or directory
+that cannot be used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the
+address it gave
 (bounds in the serve guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the
 node serves it. The guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node
 makes them in its directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it
@@ -1017,8 +1063,10 @@ the guest reads of the card, and model, virtio by default or e1000e, an Intel ca
 card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
 vfio-user, the unix socket on which another program serves a PCI device; the node connects at each start of
 the virtual machine, and the host does not start where nobody listens; on Linux alone. With state-port: true the guest
-has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. The snapshot and
-restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
+has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
+it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
+an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
+and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
 turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
 --host-program names a program that a modelled node runs as the software of that host instead: what an operating system
@@ -1104,5 +1152,5 @@ Flags:
       --scenario string           the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
       --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
-      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true for a port on which the guest reads the state of its machine), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
 ```
