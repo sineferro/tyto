@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -34,6 +35,8 @@ type hostFile struct {
 	Network *networkFile `yaml:"network"`
 	// Cards is where cards lead, each by the Id of its EthernetInterface; it excludes network.
 	Cards map[string]*cardFile `yaml:"cards"`
+	// Slots is what is in the guest's PCIe slots, each by its number.
+	Slots map[string]*slotFile `yaml:"slots"`
 	// StatePort gives the guest the port on which it reads the state of its machine.
 	StatePort *bool `yaml:"state-port"`
 }
@@ -53,6 +56,11 @@ func (c cardFile) network(at func(string) string) vm.Network {
 	n.Nowhere = !c.Outside && n == vm.Network{} && c.Socket == "" && c.Peer == ""
 	n.Socket, n.Peer, n.Speed = at(c.Socket), at(c.Peer), c.Speed
 	return n
+}
+
+// slotFile is the mapping of one slot in the mapping slots of the settings file.
+type slotFile struct {
+	VFIOUser string `yaml:"vfio-user"`
 }
 
 // networkFile is the mapping network of the settings file.
@@ -147,10 +155,10 @@ func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
 	}
 	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
-		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "state-port"} {
+		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "slots", "state-port"} {
 			if keyed(doc, k) {
-				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards and state-port are " +
-					"the host's, which runs only where qemu is given")
+				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards, slots and state-port " +
+					"are the host's, which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
@@ -200,8 +208,24 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 			h.Cards[port] = n
 		}
 	}
+	if keyed(doc, "slots") {
+		h.Slots = vm.Slots{}
+		for number, s := range f.Slots {
+			n, _ := strconv.Atoi(number) // what is no number does not come back as it was written
+			if strconv.Itoa(n) != number || s == nil {
+				return bad(slotRules)
+			}
+			h.Slots[n] = at(s.VFIOUser)
+		}
+		if len(h.Slots) == 0 || h.Slots.Check() != nil {
+			return bad(slotRules)
+		}
+	}
 	return h, nil
 }
+
+const slotRules = "slots gives slots of the guest by number, 1 to 8, each a mapping with vfio-user: the path, no longer " +
+	"than a unix socket's may be, at which another program serves the slot's device. Slots are for Linux"
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
 	"is of http or https and holds no login"
@@ -211,6 +235,11 @@ func shares(h *node.HostVM) bool {
 	one := func(s string) bool { return s != "" && !strings.Contains(filepath.Clean(s), "%n") }
 	for _, n := range h.Cards {
 		if one(n.Tap) || one(n.Socket) {
+			return true
+		}
+	}
+	for _, socket := range h.Slots {
+		if one(socket) {
 			return true
 		}
 	}
@@ -258,7 +287,8 @@ func hostRefused(err error, sandboxed bool) error {
 			"network card for", card.Port)
 	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
-		{vm.ErrShared, "two cards have one tap or one socket"},
+		{vm.ErrShared, "two cards, or a card and a slot, or two slots, have one tap or one socket"},
+		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
 		{vm.ErrNoQEMU, "the program in qemu is not found or cannot be run"},
 		{vm.ErrFirmware, "the firmware files in code and vars, or beside the program, are not readable"},
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},

@@ -4,6 +4,7 @@ package vm
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -89,6 +90,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	host := start != proofStart
 	var args []string
 	var g given
+	var unmade error // what the program is not run for
 	switch {
 	case host && b.Nothing:
 		// A copy, since the firmware strips the entries of devices that are not there from the variables it runs on. Where the
@@ -107,6 +109,14 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			!v.set.NoSandbox),
 			networkArgs(v.cards, v.cfg.Network)...)
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
+		args = append(args, v.cfg.Slots.args(v.set.Memory, host)...)
+		if host {
+			v.st.mu.Lock()
+			if !v.slotsServed() {
+				unmade = errUnserved
+			}
+			v.st.mu.Unlock()
+		}
 	}
 	if v.cfg.SecondPort {
 		// The program numbers the ports in the order they are given.
@@ -126,10 +136,11 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	}
 	var port *report
 	var inherited []*os.File
-	var unmade error
 	if v.cfg.State != nil {
 		args = append(args, reportArgs()...)
-		port, inherited, unmade = newReport()
+		var err error
+		port, inherited, err = newReport()
+		unmade = errors.Join(unmade, err)
 	}
 	p := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start, inherited...)
 	p.report = port
@@ -164,6 +175,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	}
 	fail := func(err error) (*proc, error) {
 		if host {
+			if unmade == nil {
+				v.nameSlots(p)
+			}
 			v.lose(p)
 		}
 		v.end(p)
@@ -203,6 +217,34 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	return p, nil
 }
 
+// slotsServed says whether a program listens at the socket of every slot, the store's lock held. Unmet and the log name each slot
+// that has none: QEMU ends for it, and says so only in words of its own.
+func (v *VM) slotsServed() bool {
+	absent := v.cfg.Slots.absent()
+	v.logMu.Lock()
+	defer v.logMu.Unlock()
+	for _, n := range absent {
+		v.st.unmet = append(v.st.unmet, slotWithout(n))
+		fmt.Fprintf(v.cfg.Log, "the host of %s: slot %d: no program listens at %q\n", v.cfg.Computer, n, v.cfg.Slots[n])
+	}
+	return len(absent) == 0
+}
+
+// nameSlots names the slots without a program where p, which had them, is about to be told lost. The store's lock is held from
+// before p is looked at, so that no word comes after the next start has cleared them.
+func (v *VM) nameSlots(p *proc) {
+	v.st.mu.Lock()
+	defer v.st.mu.Unlock()
+	v.mu.Lock()
+	lost := !p.ours && !p.off && !p.nothing
+	v.mu.Unlock()
+	if lost {
+		v.slotsServed()
+	}
+}
+
+var errUnserved = errors.New("vm: no program at a slot's socket")
+
 // end ends a process that was ours to end, and returns once it and its monitor's handler are gone: a handler still in an event
 // may read the variables, which are another VM's once Close frees the directory.
 func (v *VM) end(p *proc) {
@@ -232,6 +274,7 @@ func (v *VM) end(p *proc) {
 func (v *VM) watch(p *proc) {
 	<-p.client.Done()
 	p.Finish(v.cfg.Clock, p.client)
+	v.nameSlots(p)
 	v.lose(p)
 }
 

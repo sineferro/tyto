@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,12 +97,31 @@ func TestHostSettings(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a file has room for eight cards with all that a card on sockets has", func(t *testing.T) {
+	t.Run("T-HOST-096", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("slots are for Linux")
+		}
+		path := vmFile(t, "qemu: q\ndirectory: d\nslots:\n  1: {vfio-user: run/card}\n  \"8\": {vfio-user: /site/card-%n}\n")
+		got, err := hostSettings(path)
+		want := vm.Slots{1: filepath.Join(filepath.Dir(path), "run/card"), 8: "/site/card-%n"}
+		if err != nil || !reflect.DeepEqual(got.Slots, want) {
+			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
+		}
+	})
+	t.Run("a file has room for eight cards with all that a card on sockets has, and eight slots", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
 			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n", i, i, i)
 		}
-		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards {
+		slots := 0
+		if runtime.GOOS == "linux" {
+			slots = vm.MaxSlots
+			text += "slots:\n"
+		}
+		for i := range slots {
+			text += fmt.Sprintf("  %d:\n    vfio-user: /site/c%d\n", i+1, i)
+		}
+		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots {
 			t.Errorf("settings %+v, %v", got, err)
 		}
 	})
@@ -158,11 +178,23 @@ func TestHostSettings(t *testing.T) {
 		"a socket and the outside":    "qemu: q\ndirectory: d\ncards: {a: {socket: x, peer: y, outside: true}}\n",
 		"a speed that is a word":      "qemu: q\ndirectory: d\ncards: {a: {speed: fast}}\n",
 		"a card of no name":           "qemu: q\ndirectory: d\ncards: {\"\": {}, a: {}}\n",
+		"a key a slot lacks":          "qemu: q\ndirectory: d\nslots: {1: {vfio-user: x, socket: y}}\n",
 		"a state port that is empty":  "qemu: q\ndirectory: d\nstate-port:\n",
 	} {
 		t.Run(name+" is refused", func(t *testing.T) {
 			if got, err := hostSettings(vmFile(t, text)); err == nil {
 				t.Errorf("settings %+v, want a usage error", got)
+			}
+		})
+	}
+	for name, slots := range map[string]string{"slots that are nothing": "", "slots that are none": "{}",
+		"a slot that is nothing": "{1: }", "a slot with no socket": "{1: {}}", "a slot of no number": "{a: {vfio-user: x}}",
+		"a slot past the last": "{9: {vfio-user: x}}", "a slot written with a zero": "{1: {vfio-user: x}, 01: {vfio-user: y}}",
+		"a socket that is too long": "{1: {vfio-user: " + strings.Repeat("x", 200) + "}}"} {
+		t.Run(name+" is refused, with what a slot is", func(t *testing.T) {
+			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nslots: "+slots+"\n"))
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "slots gives slots of the guest by number, 1 to 8") {
+				t.Errorf("the refusal is %v", err)
 			}
 		})
 	}
@@ -361,11 +393,18 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a program without the device of a slot is told of as that", func(t *testing.T) {
+		if err := hostRefused(errors.Join(node.ErrHost, vm.ErrNoSlots), true); !strings.Contains(err.Error(), "vfio-user-pci") {
+			t.Errorf("the refusal is %v", err)
+		}
+	})
 	t.Run("several nodes do not share a socket", func(t *testing.T) {
 		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
-			h := &node.HostVM{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}}
-			if got := shares(h); got != want {
-				t.Errorf("%s is shared = %v, want %v", socket, got, want)
+			for _, h := range []*node.HostVM{{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}},
+				{Slots: vm.Slots{1: socket}}} {
+				if got := shares(h); got != want {
+					t.Errorf("%s of %+v is shared = %v, want %v", socket, h, got, want)
+				}
 			}
 		}
 	})

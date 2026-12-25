@@ -426,6 +426,24 @@ func TestHostFailJourney(t *testing.T) {
 	})
 }
 
+// A host with a slot that nobody serves: its settings are proved all the same, and the power-on is a loss that names the slot.
+func TestHostSlotUnserved(t *testing.T) {
+	qemu, img := realHost(t)
+	t.Run("T-HOST-098", func(t *testing.T) {
+		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
+		cfg.Host.Slots = vm.Slots{1: filepath.Join(testkit.SocketDir(t), "card")}
+		h := serveHostOn(t, cfg, img, "", journeyClock())
+		named := operator.Divergence{Kind: operator.HostBoot, Where: hostComputer, What: "slot 1 with no program at its socket"}
+		names := func(machine.Instant) bool { return slices.Contains(h.n.Validity().Divergences, named) }
+		if names(h.n.Machine().View()) {
+			t.Error("the slot is named before the power-on")
+		}
+		h.reset("On")
+		h.await("the slot named", names)
+		h.powered("Off")
+	})
+}
+
 // A level move carries the guest over: it runs on with its console, and what it does after is the new machine's to see.
 func TestHostLevelJourney(t *testing.T) {
 	qemu, img := realHost(t)

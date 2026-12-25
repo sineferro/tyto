@@ -49,6 +49,8 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
 - **The state that a guest reads.** With `state-port` a host's virtual machine reads its machine's state over a port of its own.
   What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
   is among them. What the guest writes to the port is dropped.
+- **A device in a guest's slot.** The program at a socket that `slots` names shares the memory of the host's virtual machine, all
+  of it, to read and to write. Name the sockets of programs that you trust with it.
 - **Raw input is refused.** An `UNSANITIZED` file marks raw output, and serve refuses what carries one
   ([data-path.md](data-path.md#the-marker)). Output files are created readable by their owner alone.
 - **SimpleUpdate fetch.** A served node's SimpleUpdate makes the simulator GET the URL the client names, from the

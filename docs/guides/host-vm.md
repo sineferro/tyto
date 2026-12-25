@@ -28,8 +28,8 @@ directory: vms
 $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
 ```
 
-`memory`, `processors`, `disk` and `code` and `vars` have defaults, and `network` or `cards` says where the network cards
-lead.
+`memory`, `processors`, `disk` and `code` and `vars` have defaults, `network` or `cards` says where the network cards
+lead, and `slots` what is in the [PCIe slots](#devices-in-pcie-slots).
 [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
 
 Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
@@ -114,6 +114,27 @@ The user network is unrestricted: the guest reaches what the machine that runs t
 `machine-cable` pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come
 back when it is put back. `machine-link` does the same for a port whose other end is down, and a port is up only where
 neither holds. See [the network](serve.md#the-guests-network) for the rules.
+
+## Devices in PCIe slots
+
+To test a driver or a tool with a PCI device that QEMU does not have, let another program serve the device by vfio-user, and give
+its unix socket in the settings file. The guest finds the device behind a root port of its own. Linux only, with a QEMU that has
+`vfio-user-pci`:
+
+```yaml
+slots:
+  1: {vfio-user: run/card}
+  2: {vfio-user: run/card-%n}
+```
+
+The number is the slot's, 1 to 8, and `%n` in a path the node's number. The two programs may start in either order, but the other
+one has to listen when the computer is powered on, or the host does not start and the run's divergences name the slot. It has to
+take a new connection at each power-on, as a power-off ends the last. If it dies while the guest runs, the device is dead to the
+guest until the next power-on, and a reset may end the host, which the divergences then put down to the slot. The guest's memory
+is shared with it.
+
+A snapshot is refused while the host is on, as ever, and one taken while it is off holds nothing of the device: what the device
+keeps is for its own program to save. See [the guest's PCIe slots](serve.md#the-guests-pcie-slots) for the rules.
 
 ## The state of the machine
 

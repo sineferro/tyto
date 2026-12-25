@@ -32,12 +32,15 @@ func TestPCITable(t *testing.T) {
 	}
 }
 
-// Every function of a slot that the table shares out says that the slot has several, and a device with a slot to itself does not.
+// Every function of a slot that the table shares out says that the slot has several, and a device with a slot to itself does
+// not. A kind's second row goes on where its first ended.
 func TestPCIOption(t *testing.T) {
-	table, err := newPCITable([]pciRow{{diskDevice, pciAddress{rootBus, 3, 0}, 2}, {rngDevice, pciAddress{rootBus, 4, 0}, 1}})
+	table, err := newPCITable([]pciRow{{diskDevice, pciAddress{rootBus, 3, 0}, 2}, {rngDevice, pciAddress{rootBus, 4, 0}, 1},
+		{slotPort, pciAddress{rootBus, 5, 0}, 1}, {slotPort, pciAddress{rootBus, 6, 0}, 1}})
 	must(t, err)
 	for want, p := range map[string]pciPlace{",addr=0x3.0,multifunction=on": {diskDevice, 0},
-		",addr=0x3.1,multifunction=on": {diskDevice, 1}, ",addr=0x4": {rngDevice, 0}} {
+		",addr=0x3.1,multifunction=on": {diskDevice, 1}, ",addr=0x4": {rngDevice, 0}, ",addr=0x5": {slotPort, 0},
+		",addr=0x6": {slotPort, 1}} {
 		if got := table.option(p.device, p.index); got != want {
 			t.Errorf("%+v: %q, want %q", p, got, want)
 		}

@@ -49,6 +49,7 @@ type Conf struct {
 	Keep       bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
 	Refuse     string // the command it answers with an error
 	RefusePin  string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
+	NoTypes    bool   // it has none of the device types that it is asked for
 	Events     string // the trace events it lists when asked for them, in place of running, one to a line
 }
 
@@ -500,6 +501,14 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 			if onLPC {
 				f.lpcRegister(c.Execute, c.ID, c.Arguments)
+				continue
+			}
+			if c.Execute == "qom-list-types" {
+				types := `{"name": "asked for"}`
+				if conf.NoTypes {
+					types = ""
+				}
+				f.write(f.qmp, fmt.Sprintf(`{"return": [%s], "id": %d}`+"\r\n", types, c.ID))
 				continue
 			}
 			f.done(c.ID)

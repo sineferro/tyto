@@ -125,10 +125,11 @@ func (n Network) open() error {
 
 // For is n as the node numbered index has it: "%n" in the tap's name and the sockets' paths is the number.
 func (n Network) For(index int) Network {
-	number := func(s string) string { return strings.ReplaceAll(s, "%n", strconv.Itoa(index)) }
-	n.Tap, n.Socket, n.Peer = number(n.Tap), number(n.Socket), number(n.Peer)
+	n.Tap, n.Socket, n.Peer = withNumber(n.Tap, index), withNumber(n.Socket, index), withNumber(n.Peer, index)
 	return n
 }
+
+func withNumber(s string, index int) string { return strings.ReplaceAll(s, "%n", strconv.Itoa(index)) }
 
 // validURL says whether s is an http or https address that names a host and holds no login, in printable ASCII.
 func validURL(s string) bool {
@@ -194,7 +195,8 @@ func (n Network) backend(id string) string {
 }
 
 // checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used, whose tap cannot
-// be opened or whose socket cannot be made, or that has the tap or the socket of another card.
+// be opened or whose socket cannot be made, or that has the tap or the socket of another card. It refuses slots that cannot be
+// used, or that have the socket of another slot or of a card.
 func checkNetwork(c Config) error {
 	seen := map[[6]byte]bool{}
 	for _, card := range c.Cards {
@@ -230,6 +232,15 @@ func checkNetwork(c Config) error {
 		if err := n.open(); err != nil {
 			return err
 		}
+	}
+	if err := c.Slots.Check(); err != nil {
+		return err
+	}
+	for _, path := range c.Slots {
+		if held[filepath.Clean(path)] {
+			return ErrShared
+		}
+		held[filepath.Clean(path)] = true
 	}
 	return nil
 }
