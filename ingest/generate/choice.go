@@ -67,7 +67,8 @@ func (d Derived) Choosing(rs []quantity.Resource, places []capability.ChoicePlac
 	}
 	hw := &d.pl.Hardware
 	for _, x := range b.readings {
-		if ch, ok := choiceAt(hw, x.key); ok && x.text != "" && !slices.Contains(ch.Values, x.text) {
+		ch, ok := choiceAt(hw, x.key)
+		if value, _ := x.word(); ok && x.text != "" && !slices.Contains(ch.Values, value) {
 			return Derived{}, d.stated.Refused(b.refused(x, quantity.ErrWord))
 		}
 	}

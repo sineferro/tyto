@@ -58,6 +58,7 @@ func TestStatedWords(t *testing.T) {
 		at := func(pointer string, words map[string]string) platform.StatedRow {
 			r := stated(sys+"#"+pointer, "host.power")
 			r.Words = words
+			r.Guard, r.Else = platform.Guard{Key: "host.boot-progress", Word: "None"}, words["off"]
 			return r
 		}
 		swapped := map[string]string{"off": "On", "on": "Off"}
@@ -87,7 +88,8 @@ func TestStatedWords(t *testing.T) {
 			}
 			for _, x := range b.Bounds(profile.Profile{})[sys] {
 				i := slices.IndexFunc(c.rows, func(r platform.StatedRow) bool { return r.At == sys+"#"+x.Pointer })
-				if x.Kind != controller.Text || !maps.Equal(x.Words, c.rows[i].Words) {
+				if x.Kind != controller.Text || !maps.Equal(x.Words, c.rows[i].Words) || x.While != c.rows[i].Guard ||
+					x.Else != c.rows[i].Else {
 					t.Errorf("%s: %s is bound as %+v, want text in the row's words", c.name, x.Pointer, x)
 				}
 			}

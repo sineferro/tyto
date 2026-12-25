@@ -121,3 +121,14 @@ func TestUpdateArgumentBound(t *testing.T) {
 		t.Errorf("the refusal is %s, want its argument cut to 256 bytes", a.Body)
 	}
 }
+
+func TestCompleteWritesTask(t *testing.T) {
+	w := Writes{Forms: writeForms(), Certificates: []CertificateCollection{{Path: "/a"}, {Path: "/b", Most: 1}}}
+	if !w.complete() {
+		t.Error("collections with no Task and no update service: refused, want them taken")
+	}
+	w.Certificates[1].Task = true
+	if w.complete() {
+		t.Error("a collection with a Task and no update service: taken, want it refused")
+	}
+}

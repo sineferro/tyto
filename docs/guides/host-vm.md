@@ -79,6 +79,9 @@ That is as observed, not a bound the node keeps.
 The guest's variable store is `vars.fd` in the node's directory. A guest killed while its firmware rearranges a full store can
 leave one that nothing can read; the next start is then refused. Remove `vars.fd` and start again.
 
+A client's Secure Boot settings and certificates do not reach the guest. Its firmware checks no signature for them, whatever the
+node shows.
+
 ## The console
 
 Serial over LAN, and the operator's console, carry what the guest writes to the serial port the platform gives serial over

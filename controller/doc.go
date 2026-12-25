@@ -27,6 +27,7 @@
 //   - an update and its Tasks: update.go, task.go; an event: eventlog.go, subscribe.go; a metric report: report.go
 //   - reset.go: the controller's own resets, factory default and lockdown, as an operator or a client asks them
 //   - durable.go and durable_form.go: what outlives a restart, saved and restored; certificate.go: the service certificate
+//   - certificates.go: the collections that clients post certificates to
 //   - ipmi.go: what it holds for IPMI, and ipmi_table.go, the table the surface reads and writes; each other ipmi_ file is one
 //     kind of its records or commands
 //

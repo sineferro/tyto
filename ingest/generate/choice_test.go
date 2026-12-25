@@ -43,10 +43,10 @@ func chosen(t *testing.T, pl *platform.Platform, live, staged string, places ...
 	}
 	rs := resources(bodies, nil)
 	d, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		d, err = d.Choosing(rs, places)
 	}
-	if d, err = d.Choosing(rs, places); err != nil {
+	if err != nil {
 		return nil, d, err
 	}
 	return choicesOf(d), d, nil
@@ -73,6 +73,8 @@ func TestChoosing(t *testing.T) {
 	both, at, shared := mode(live, settings), mode(live, none), mode(settings, settings)
 	link := capability.ChoicePlace{Component: "card", Choice: "link", Active: controller.Place{Path: cardAt, Pointer: "/Link"}}
 	row, stagedRow := stated(cardAt+"#/Mode", "card.mode.active"), stated(cardSettings+"#/Mode", "card.mode.pending")
+	worded := row
+	worded.Words = map[string]string{"Smart": "Fancy"}
 	type want = map[string]string
 	for _, c := range []struct {
 		name         string
@@ -101,6 +103,12 @@ func TestChoosing(t *testing.T) {
 			want{"mode.active": "Plain"}, nil},
 		{"an empty place beside a row", []platform.StatedRow{row}, `"Plain"`, `""`,
 			[]capability.ChoicePlace{mode(settings, none)}, want{"mode.active": "Plain"}, nil},
+		{"a row's own words for it", []platform.StatedRow{worded}, `"Fancy"`, "", nil, want{"mode.active": "Smart"}, nil},
+		{"a value that a row leaves as it is", []platform.StatedRow{worded}, `"Plain"`, "", nil,
+			want{"mode.active": "Plain"}, nil},
+		{"a value that a row has another word for", []platform.StatedRow{worded}, `"Smart"`, "", nil, nil, quantity.ErrWord},
+		{"an empty row of words", []platform.StatedRow{worded}, `""`, "", nil, want{}, nil},
+		{"no value of it beside a row's words", []platform.StatedRow{worded}, `"zq9"`, "", nil, nil, quantity.ErrWord},
 		{"no place", nil, `"Plain"`, `"Plain"`, nil, want{}, nil},
 		{"no value of it", nil, `"zq9"`, "", []capability.ChoicePlace{at}, nil, quantity.ErrWord},
 		{"none staged that it has", nil, `"Smart"`, `"zq9"`, []capability.ChoicePlace{both}, nil, quantity.ErrWord},

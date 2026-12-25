@@ -248,6 +248,9 @@ processor of 2025, which was busy with other work.
   known, and the message is served without it.
 - A replacement certificate: its chain and key at most 16 KiB of PEM (`controller.maxServed`), as given and as kept; an
   RSA key of 2048 to 8192 bits. Past either, the family's refusal, which quotes none of it.
+- A certificate that a client posts to a collection: 4 KiB of PEM (`controller.maxValue`) in a body of 8 KiB
+  (`controller.maxCertificateBody`), and as many as the collection's `most`, at most 16. Past any, the family's refusal, which
+  quotes none of it.
 
 ## Event logs and the event service
 

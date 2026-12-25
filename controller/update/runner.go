@@ -51,6 +51,7 @@ type Runner struct {
 	claimed, claimedIn int
 	tasks              []Task
 	asked              map[int]*Payload // what the Task of a run is to show of its request, by the run, until there is one
+	waits              map[awaited]*wait
 	// stops end the fetches under way, by the order they began in.
 	stops    map[int]context.CancelFunc
 	nextStop int
@@ -60,6 +61,7 @@ type Runner struct {
 // its phases.
 type Task struct {
 	ID         int
+	Name       string // what it is of, "" for an update
 	Running    bool
 	Percent    int
 	Exception  bool
@@ -74,8 +76,8 @@ const maxTasks = 16
 
 // New is a Runner of c's updates as cfg says, which may be nil for one that only takes on another's.
 func New(c Controller, cfg *Config) *Runner {
-	return &Runner{c: c, cfg: cfg, flying: map[int]*flight{}, stops: map[int]context.CancelFunc{},
-		asked: map[int]*Payload{}}
+	return &Runner{c: c, cfg: cfg, flying: map[int]*flight{}, asked: map[int]*Payload{}, waits: map[awaited]*wait{},
+		stops: map[int]context.CancelFunc{}}
 }
 
 // Begin opens the run of an update asked for at now, in its transfer, and gives its id.
@@ -182,10 +184,13 @@ func (r *Runner) lost() []*flight {
 	return out
 }
 
-// forget ends a life of the controller: its Tasks, and the fetches under way; r.mu is held.
+// forget ends a life of the controller: its Tasks with what they wait for, and the fetches under way; r.mu is held.
 func (r *Runner) forget() {
 	r.epoch++
 	r.tasks = nil
+	for _, w := range r.waits {
+		r.drop(w)
+	}
 	for _, stop := range r.stops {
 		stop()
 	}
@@ -244,11 +249,19 @@ func (r *Runner) abandon(fs []*flight) {
 	}
 }
 
-// Carry has the controller go on with the updates of from, whose controller it replaces: its Tasks, and the updates that
-// were applying or awaiting their activation, which are the machine's and which it follows on its own machine from the
-// state the move carried over. Those that were verifying are abandoned, with their Tasks.
+// Carry has the controller go on with the updates of from, whose controller it replaces: its Tasks, what they wait for, and the
+// updates that were applying or awaiting their activation, which are the machine's and which it follows on its own machine from
+// the state the move carried over. Those that were verifying are abandoned, with their Tasks.
 func (r *Runner) Carry(from *Runner) {
 	from.mu.Lock()
+	var waiting []*wait
+	for _, w := range from.waits {
+		w.catchUp(from.c.Machine)
+		if !from.settled(w) {
+			from.drop(w)
+			waiting = append(waiting, w)
+		}
+	}
 	tasks, epoch := slices.Clone(from.tasks), from.epoch
 	abandoned := from.unlanded()
 	var going []*flight
@@ -274,6 +287,9 @@ func (r *Runner) Carry(from *Runner) {
 	}
 	r.mu.Lock()
 	r.tasks, r.epoch = tasks, epoch
+	for _, w := range waiting {
+		r.wait(w.awaited, w.task)
+	}
 	var next []*flight
 	for _, f := range going {
 		// A stall is the memory of the controller left, which the next does not hold.

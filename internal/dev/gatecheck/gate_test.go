@@ -175,7 +175,7 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 254 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 255 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") ||
@@ -190,9 +190,9 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
 			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") ||
-			!slices.Contains(m, "T-MODEL-465") || !slices.Contains(m, "T-MODEL-468") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 254 cases from T-MODEL-001 to "+
-				"T-MODEL-468 without T-MODEL-012", model)
+			!slices.Contains(m, "T-MODEL-465") || !slices.Contains(m, "T-MODEL-469") {
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 255 cases from T-MODEL-001 to "+
+				"T-MODEL-469 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003", "T-SETTING-004"}) {
 			t.Errorf("SETTING = %v, want T-SETTING-001 to T-SETTING-004", s)
@@ -201,7 +201,7 @@ func TestParseGates(t *testing.T) {
 			t.Errorf("ATTEST = %v, want T-ATTEST-001 to T-ATTEST-003", a)
 		}
 		cases := repoSuites(t, "model.txt")["MODEL"].Cases
-		if len(cases) != 37 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
+		if len(cases) != 38 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
 			!slices.Equal(cases["T-MODEL-295"], []string{"client-ac-loss"}) ||
 			!slices.Equal(cases["T-MODEL-300"], []string{"tool-golden"}) || cases["T-MODEL-303"] != nil ||
 			!slices.Equal(cases["T-MODEL-387"], []string{"desync-boot-order"}) ||
@@ -219,8 +219,9 @@ func TestParseGates(t *testing.T) {
 			!slices.Equal(cases["T-MODEL-462"], []string{"own-account-deleted"}) ||
 			!slices.Equal(cases["T-MODEL-466"], []string{"card-mode"}) ||
 			!slices.Equal(cases["T-MODEL-467"], []string{"os-install"}) ||
-			!slices.Equal(cases["T-MODEL-468"], []string{"card-boot"}) {
-			t.Errorf("MODEL case lines %v, want 37 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
+			!slices.Equal(cases["T-MODEL-468"], []string{"card-boot"}) ||
+			!slices.Equal(cases["T-MODEL-469"], []string{"secure-boot"}) {
+			t.Errorf("MODEL case lines %v, want 38 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
 		}
 	})
 	t.Run("the repository's telemetry gates file parses", func(t *testing.T) {

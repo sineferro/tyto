@@ -45,7 +45,8 @@ func (s *Sim) Recover() {
 	s.reboot(false, false, ByRecovery)
 }
 
-// FactoryDefault is a reset that also clears the lockdown, empties the configuration store and takes a boot override away.
+// FactoryDefault is a reset that also clears the lockdown, empties the configuration store but for the certificates that clients
+// posted, and takes a boot override away.
 // The unmodelled writes stay listed: they describe the run, not the controller. It must not be called from within a
 // request, which resets by reboot.
 func (s *Sim) FactoryDefault() {
@@ -175,7 +176,9 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	}
 	s.wmu.Lock()
 	if factory {
-		s.store, s.locked, s.ipmi.boot.aside, s.ipmi.params.levels = nil, false, nil, nil
+		// The certificates are the computer's, as is what holding them made of its parts.
+		s.store = slices.DeleteFunc(s.store, func(k StoredValue) bool { c, _ := s.collected(k.Path); return c == nil })
+		s.locked, s.ipmi.boot.aside, s.ipmi.params.levels = false, nil, nil
 		s.present(nil)
 	}
 	s.wmu.Unlock()

@@ -49,6 +49,7 @@ resources:
     body:
       "@Redfish.Settings": {SettingsObject: {"@odata.id": /redfish/v1/Systems/1/Settings}}
       Name: Card
+      SecureBoot: {"@odata.id": /redfish/v1/Systems/1/SecureBoot}
       PowerState: "On"
       Boot: {BootSourceOverrideEnabled: Disabled, BootSourceOverrideTarget: None, BootSourceOverrideMode: UEFI,
         "BootSourceOverrideTarget@Redfish.AllowableValues": [None, Pxe, UefiHttp]}
@@ -62,6 +63,48 @@ resources:
     build: ComputerSystem
     version: v1_29_0
     body: {Name: Card Settings, Oem: {Synthetic: {Mode: Smart, Link: false}}}
+  - path: /redfish/v1/Systems/1/SecureBoot
+    style: bmc
+    allow: GET, PATCH
+    build: SecureBoot
+    version: v1_1_0
+    body:
+      Name: Secure Boot
+      SecureBootEnable: false
+      SecureBootCurrentBoot: Disabled
+      SecureBootMode: SetupMode
+      SecureBootDatabases: {"@odata.id": /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases}
+  - path: /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases
+    style: bmc
+    allow: GET
+    collection: {type: SecureBootDatabaseCollection, name: Secure Boot Databases,
+      members: [/redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/PK, /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/db]}
+  - path: /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/PK
+    style: bmc
+    allow: GET
+    build: SecureBootDatabase
+    version: v1_0_1
+    body:
+      Name: Platform Key
+      DatabaseId: PK
+      Certificates: {"@odata.id": /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/PK/Certificates}
+  - path: /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/PK/Certificates
+    style: bmc
+    allow: GET, POST
+    collection: {type: CertificateCollection, name: Platform Key}
+  - path: /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/db
+    style: bmc
+    allow: GET
+    build: SecureBootDatabase
+    version: v1_0_1
+    body:
+      Name: Allowed Signatures
+      DatabaseId: db
+      Certificates: {"@odata.id": /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/db/Certificates}
+  - path: /redfish/v1/Systems/1/SecureBoot/SecureBootDatabases/db/Certificates
+    style: bmc
+    allow: GET, POST
+    collection: {type: CertificateCollection, name: Allowed Signatures}
   - path: /redfish/v1/UpdateService
     style: bmc
     allow: GET

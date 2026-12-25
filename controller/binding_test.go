@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -56,6 +57,28 @@ func TestWrittenWords(t *testing.T) {
 		}}}
 		if got := string(s.withReadings("/x", []byte(body), Live(m.View()), nil)); got != want {
 			t.Errorf("with the power %s, written %s, want %s", power, got, want)
+		}
+	}
+}
+
+// A place shows its other text while its guard does not hold, whatever the machine holds at its key.
+func TestWrittenWhile(t *testing.T) {
+	for key, want := range map[string]string{"true": `{"Now":"Enabled","On":true}`, "false": `{"Now":"Disabled","On":false}`,
+		"": `{"Now":"Disabled","On":false}`} {
+		values := map[statekey.Key]machine.Value{"part.boot.active": {Text: "true", Validity: machine.Valid}}
+		if key != "" {
+			values["part.key.active"] = machine.Value{Text: key, Validity: machine.Valid}
+		}
+		holds := platform.Guard{Key: "part.key.active", Equal: true, Word: "true"}
+		words := map[string]string{"true": "Enabled", "false": "Disabled"}
+		m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), values)
+		s := &Sim{binding: &Binding{At: func(string) []BoundProperty {
+			return []BoundProperty{
+				{Pointer: "/Now", Key: "part.boot.active", Kind: Text, Words: words, While: holds, Else: "Disabled"},
+				{Pointer: "/On", Key: "part.boot.active", Kind: Bool, While: holds, Else: "false"}}
+		}}}
+		if got := string(s.withReadings("/x", []byte(`{"Now":"x","On":true}`), Live(m.View()), nil)); got != want {
+			t.Errorf("where the guard's key holds %q, written %s, want %s", key, got, want)
 		}
 	}
 }

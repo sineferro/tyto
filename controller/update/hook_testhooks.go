@@ -44,7 +44,8 @@ func watching() func() {
 // is done call no hook of the next.
 func Unwatched() { watchers.Wait() }
 
-// OnMove has f called each time an update moves on in its phases or ends, until the returned func is called.
+// OnMove has f called each time an update moves on in its phases or ends, and a Task that waits for a choice ends, until the
+// returned func is called.
 func OnMove(f func()) func() { return moving.on(f) }
 
 // OnEnd has f called each time the ledger shows a run ended, until the returned func is called. An update that ends in

@@ -54,7 +54,7 @@ func (s *Sim) taskView(t update.Task, path string) []byte {
 		if rule == platform.PayloadShown {
 			payload = t.Payload
 		}
-		hides = new(rule == platform.PayloadHidden)
+		hides = new(payload == nil)
 	}
 	b, _ := json.Marshal(struct {
 		ODataID         string          `json:"@odata.id"`
@@ -70,8 +70,9 @@ func (s *Sim) taskView(t update.Task, path string) []byte {
 		TaskMonitor     string          `json:"TaskMonitor,omitempty"`
 		HidePayload     *bool           `json:"HidePayload,omitempty"`
 		Payload         *update.Payload `json:"Payload,omitempty"`
-	}{path, s.writeRules.Update.Type, strconv.Itoa(t.ID), "Update Task " + strconv.Itoa(t.ID), state, status, percent,
-		t.Start.UTC().Format(time.RFC3339), ended(t), msgs, s.writeRules.Update.Monitors.Path(t.ID), hides, payload})
+	}{path, s.writeRules.Update.Type, strconv.Itoa(t.ID), cmp.Or(t.Name, "Update Task") + " " + strconv.Itoa(t.ID), state,
+		status, percent, t.Start.UTC().Format(time.RFC3339), ended(t), msgs, s.writeRules.Update.Monitors.Path(t.ID), hides,
+		payload})
 	return b
 }
 

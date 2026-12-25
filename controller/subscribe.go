@@ -287,27 +287,37 @@ func (snd *sender) post(ctx context.Context, destination string, ev []byte) bool
 	return resp.StatusCode/100 == 2 && !late.Load()
 }
 
-// subscribed is the destination and context a subscription's body names, or the verdict that refuses it and the
-// property it refuses: a body that is no object, or past its bound, is malformed; one with no destination misses it;
-// one of the three not a string is of the wrong type; a destination that is not an http or https URL with a host and no
-// credentials, or longer than its bound, or a context longer than its, is not in the format; and a protocol but
-// Redfish is not in the list. Any other property is the client's own, which a subscription does not hold.
-func subscribed(body []byte) (destination, ctx string, v Verdict, prop string) {
+// textsOf are the texts that body gives the properties named, by name, or the verdict that refuses it: Malformed for one that
+// is no object, or of more than most bytes, and TypeError for a property, prop, that is no text.
+func textsOf(body []byte, most int, names ...string) (got map[string]string, v Verdict, prop string) {
 	var b map[string]jsontext.Value
-	if len(body) > maxSubscribe || !wholeObject(body) || jsonv2.Unmarshal(body, &b) != nil {
-		return "", "", Malformed, ""
+	if len(body) > most || !wholeObject(body) || jsonv2.Unmarshal(body, &b) != nil {
+		return nil, Malformed, ""
 	}
-	got := map[string]string{}
-	for _, name := range []string{"Destination", "Protocol", "Context"} {
+	got = map[string]string{}
+	for _, name := range names {
 		raw, ok := b[name]
 		if !ok {
 			continue
 		}
 		var text string
 		if raw.Kind() != '"' || jsonv2.Unmarshal(raw, &text) != nil {
-			return "", "", TypeError, name
+			return nil, TypeError, name
 		}
 		got[name] = text
+	}
+	return got, Passed, ""
+}
+
+// subscribed is the destination and context a subscription's body names, or the verdict that refuses it and the
+// property it refuses: a body that is no object, or past its bound, is malformed; one with no destination misses it;
+// one of the three not a string is of the wrong type; a destination that is not an http or https URL with a host and no
+// credentials, or longer than its bound, or a context longer than its, is not in the format; and a protocol but
+// Redfish is not in the list. Any other property is the client's own, which a subscription does not hold.
+func subscribed(body []byte) (destination, ctx string, v Verdict, prop string) {
+	got, v, prop := textsOf(body, maxSubscribe, "Destination", "Protocol", "Context")
+	if v != Passed {
+		return "", "", v, prop
 	}
 	dest, ok := got["Destination"]
 	switch p, named := got["Protocol"]; {

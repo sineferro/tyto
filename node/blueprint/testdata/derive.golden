@@ -12,11 +12,15 @@ row {Path:/redfish/v1/Systems/1 Pointer:/BootProgress/LastState Controller:bmc R
 row {Path:/redfish/v1/Systems/1 Pointer:/Oem/Synthetic/Mode Controller:bmc Rule:stated Source:card.mode.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1 Pointer:/Oem/Synthetic/State Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/SecureBoot Pointer:/SecureBootCurrentBoot Controller:bmc Rule:stated Source:card.secure-boot.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/SecureBoot Pointer:/SecureBootMode Controller:bmc Rule:stated Source:card.platform-key.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/UpdateService/FirmwareInventory/Card Pointer:/Version Controller:bmc Rule:stated Source:card.nic.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/UpdateService/FirmwareInventory/Loader Pointer:/Version Controller:bmc Rule:stated Source:disk.loader.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/UpdateService/FirmwareInventory/OS Pointer:/Version Controller:bmc Rule:stated Source:disk.os.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value card.mode.active = "Smart"
 value card.nic.active = "40.1"
+value card.platform-key.active = "false"
+value card.secure-boot.active = "false"
 value disk.loader.active = "7"
 value disk.os.active = "2.0"
 value host.boot-progress = "SystemHardwareInitializationComplete"

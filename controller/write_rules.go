@@ -5,6 +5,7 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/update"
@@ -139,6 +140,8 @@ type Writes struct {
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
 	Logs   []EventLog
 	Events *Events
+	// Certificates are the collections that clients post certificates to.
+	Certificates []CertificateCollection
 }
 
 // ErrWrites is a write path missing a form a write the controller answers needs.
@@ -147,7 +150,8 @@ var ErrWrites = errors.New("controller: writes need every form, each one a contr
 // complete says whether w has every form in a Base message that its arguments fill or empty, with a status, and an update
 // service that can run.
 func (w *Writes) complete() bool {
-	if w.Update != nil && !answersUpdates(w.Update) {
+	if w.Update != nil && !answersUpdates(w.Update) || w.Update == nil &&
+		slices.ContainsFunc(w.Certificates, func(c CertificateCollection) bool { return c.Task }) {
 		return false
 	}
 	for _, f := range w.Forms.Forms() {

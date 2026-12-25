@@ -4,8 +4,8 @@
 // switches on by name and parameterises; platform.CapabilityNames lists them. A set of them is the controller's behaviour.
 //
 // Not every capability's behaviour is here. Firmware update, the event log, the event service, a replaced certificate's
-// presentation and the two session switches run in package controller, and this package only turns their parameters
-// into controller.Writes. A few run elsewhere and build nothing here.
+// presentation, the certificates that clients post and the two session switches run in package controller, and this
+// package only turns their parameters into controller.Writes. A few run elsewhere and build nothing here.
 package capability
 
 import (
@@ -71,6 +71,8 @@ type Set struct {
 	events *controller.Events
 	// certificate is the place that reads back the certificate the service presents; zero where none is replaced.
 	certificate controller.Place
+	// certificates are the collections that clients post certificates to.
+	certificates []controller.CertificateCollection
 	// keepSessions leaves an account's sessions in place when its password changes.
 	keepSessions bool
 	// resetKeeps leaves the sessions in place across a clean reset of the controller.
@@ -130,6 +132,7 @@ var builders = map[string]builder{
 	"certificate-replace": {"certified", buildCertified},
 	"machine-acts":        {"acts", buildMachineActs},
 	"choices":             {"choices", buildChoices},
+	"certificates":        {"certificates", buildCertificates},
 	"desync":              {"desync", func(*Set, *building, platform.Capabilities) error { return nil }},
 	// surface-life and load run in the surfaces' own lives, not in what a controller shows or judges.
 	"surface-life": {"life", func(*Set, *building, platform.Capabilities) error { return nil }},
@@ -338,7 +341,7 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
 	w.ResetKeepsSessions, w.BootTargetStays, w.BootSettings = s.resetKeeps, s.bootTargetStays, s.bootSettings
-	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
+	w.Logs, w.Events, w.Certificate, w.Certificates = s.logs, s.events, s.certificate, s.certificates
 	for _, p := range s.parts {
 		if _, keeps := p.(*stored); !keeps {
 			w.Claimed = append(w.Claimed, p.claims()...)

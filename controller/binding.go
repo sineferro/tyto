@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/literal"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
@@ -44,6 +45,9 @@ type BoundProperty struct {
 	Apart bool
 	// Words are what the place shows for words of the machine, in place of the ones they are shown as elsewhere.
 	Words map[string]string
+	// Else is what the place shows while While does not hold, whatever the machine holds at Key; "" for a place of no guard.
+	While platform.Guard
+	Else  string
 }
 
 // Kind is what a bound place shows.
@@ -515,6 +519,9 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 	shown, worded := b.Words[v.Text]
 	if !worded {
 		shown = statekey.Rendered(b.Key, v.Text)
+	}
+	if b.Else != "" && !machine.Met(view.Machine.Value, b.While) {
+		shown = b.Else
 	}
 	switch b.Kind {
 	case Bool:

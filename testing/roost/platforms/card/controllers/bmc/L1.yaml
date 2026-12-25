@@ -8,6 +8,14 @@ capabilities:
     places:
       - {choice: card.mode, at: "{system}/Settings#/Oem/Synthetic/Mode", pending: "{system}/Settings#/Oem/Synthetic/Mode"}
       - {choice: card.link, at: "{system}/Settings#/Oem/Synthetic/Link"}
+      - {choice: card.secure-boot, at: "{system}/SecureBoot#/SecureBootEnable", pending: "{system}/SecureBoot#/SecureBootEnable"}
+  certificates:
+    collections:
+      - collection: "{system}/SecureBoot/SecureBootDatabases/PK/Certificates"
+        most: 1
+        choice: card.platform-key
+        answer: task
+      - {collection: "{system}/SecureBoot/SecureBootDatabases/db/Certificates", most: 4}
   machine-acts:
     acts:
       - {path: "{system}/Oem/Synthetic/Cycle", method: POST, act: dc-cycle-forced}
@@ -35,6 +43,11 @@ stated:
   - {at: "/redfish/v1/Systems/1#/Oem/Synthetic/State", source: host.power, words: {"off": Paused}}
   - {at: "/redfish/v1/Systems/1#/BootProgress/LastState", source: host.boot-progress}
   - {at: "/redfish/v1/Systems/1#/Oem/Synthetic/Mode", source: card.mode.active}
+  - {at: "/redfish/v1/Systems/1/SecureBoot#/SecureBootMode", source: card.platform-key.active,
+     words: {"false": SetupMode, "true": UserMode}}
+  # No boot is a secure one without a platform key, whatever is enabled.
+  - {at: "/redfish/v1/Systems/1/SecureBoot#/SecureBootCurrentBoot", source: card.secure-boot.active,
+     words: {"false": Disabled, "true": Enabled}, while: "mirror(card.platform-key.active) == true", else: Disabled}
   - {at: "/redfish/v1/UpdateService/FirmwareInventory/OS#/Version", source: disk.os.active}
   - {at: "/redfish/v1/UpdateService/FirmwareInventory/Loader#/Version", source: disk.loader.active}
   - {at: "/redfish/v1/UpdateService/FirmwareInventory/Card#/Version", source: card.nic.active}

@@ -99,6 +99,7 @@ relay-status-fault: needs a relay
 relay-validity: needs a relay
 relevel-fresh: levels the simulated controller
 relevel: writes firmware the simulated controller levels to
+secure-boot: enrolls certificates that the simulated controller keeps
 self-level: writes firmware the simulated controller levels to
 sessions-kept: resets the simulated controller and expects its sessions kept
 standin-bios-registry: judges the stand-in settings registry of the simulated controller

@@ -142,8 +142,8 @@ func lookup(ks []StoredValue) func(Place) (json.RawMessage, bool) {
 	}
 }
 
-// Storable is how many places the controller's write rules let it keep in its configuration store: none for a
-// controller that judges no writes.
+// Storable is how many places the controller's write rules, and its collections of certificates, let it keep in its
+// configuration store: none for a controller that judges no writes.
 func (s *Sim) Storable() int {
 	if s.writeRules == nil {
 		return 0
@@ -159,6 +159,10 @@ func (s *Sim) Storable() int {
 		if r := s.rule(pl, s.setting(pl)); (r.Class == WriteStored || r.Class == WriteActed) && !r.ReadOnly {
 			n++
 		}
+	}
+	for i := range s.writeRules.Certificates {
+		captured, _ := s.members(&s.writeRules.Certificates[i], nil)
+		n += len(captured) + s.writeRules.Certificates[i].Most + 1 // the last id that it gave
 	}
 	return n
 }

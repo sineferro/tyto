@@ -66,6 +66,8 @@ state: {
  "card.link.active": {"text":"false","validity":"valid"}
  "card.mode.active": {"text":"Smart","validity":"valid"}
  "card.nic.active": {"text":"40.1","validity":"valid"}
+ "card.platform-key.active": {"text":"false","validity":"valid"}
+ "card.secure-boot.active": {"text":"false","validity":"valid"}
  "disk.loader.active": {"text":"7","validity":"valid"}
  "disk.os.active": {"text":"2.0","validity":"valid"}
  "host.boot-progress": {"text":"SystemHardwareInitializationComplete","validity":"valid"}

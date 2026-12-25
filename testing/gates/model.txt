@@ -40,6 +40,7 @@ MODEL T-MODEL-462: own-account-deleted
 MODEL T-MODEL-466: card-mode
 MODEL T-MODEL-467: os-install
 MODEL T-MODEL-468: card-boot
+MODEL T-MODEL-469: secure-boot
 ACCT ./controller/e2e: T-ACCT-001, T-ACCT-002
 ATTEST ./node/e2e: T-ATTEST-001..003
 SETTING ./node/e2e: T-SETTING-001..004

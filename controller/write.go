@@ -95,6 +95,9 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	if a, ok := s.subscriptions(r, now); ok {
 		return a, true
 	}
+	if a, ok := s.certificates(r, now); ok {
+		return a, true
+	}
 	if a, ok := s.stated(r, snap); ok {
 		return a, true
 	}

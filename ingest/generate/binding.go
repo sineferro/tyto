@@ -45,7 +45,7 @@ type Binding struct {
 	readings []reading
 	held     map[string]string
 	unstaged map[statekey.Key]statekey.Key // the active value of each choice, by its staged one
-	words    map[string]map[string]string  // what a stated row shows for words of the machine, by the row's place
+	stated   map[string]platform.StatedRow // the stated row at each place
 }
 
 // reading is one place of a body that gives a machine key its value.
@@ -77,11 +77,9 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 		return Binding{}, err
 	}
 	b := Binding{Table: quantity.Aliases(rs, aliases), State: map[statekey.Key]string{}, keys: map[string]quantity.Source{},
-		every: intervals(rs), entries: entries(rs), words: map[string]map[string]string{}}
+		every: intervals(rs), entries: entries(rs), stated: map[string]platform.StatedRow{}}
 	for at, s := range over {
-		if w := stated[s.Index].Words; w != nil {
-			b.words[at] = w
-		}
+		b.stated[at] = stated[s.Index]
 	}
 	unmarked := map[quantity.Source]int{} // by name, the rows naming a quantity's authoritative place that are not marked shared
 	for _, q := range b.Table.Quantities {
@@ -105,7 +103,7 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 			continue
 		}
 		if err := b.read(reading{key: k, path: q.Places[0].Path, pointer: q.Places[0].Pointer, text: q.Value,
-			decimal: measured(q.Kind), index: index, words: b.words[q.ID()]}); err != nil {
+			decimal: measured(q.Kind), index: index, words: b.stated[q.ID()].Words}); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -144,7 +142,8 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 			map[byte]quantity.Kind{'"': quantity.Enum, 't': quantity.Bool, 'f': quantity.Bool}[s.Captured.Kind], quantity.Gauge)
 		// Whether a computer is halted the machine finds as it starts, whatever its capture shows.
 		if k, isKey := s.Source.Key(); isKey && k.Class() != statekey.QuantityKey && !halt(k) && s.Captured.Kind != 'n' {
-			x := reading{key: k, path: s.Path, pointer: s.Pointer, text: s.Captured.Text, index: s.Index, words: b.words[place]}
+			x := reading{key: k, path: s.Path, pointer: s.Pointer, text: s.Captured.Text, index: s.Index,
+				words: b.stated[place].Words}
 			if err := b.read(x); err != nil {
 				return Binding{}, err
 			}
@@ -220,7 +219,11 @@ func (x reading) word() (string, error) {
 	if x.words == nil {
 		return statekey.MachineWord(x.key, x.text)
 	}
-	for _, w := range statekey.States(x.key) {
+	states := statekey.States(x.key)
+	if states == nil { // a choice, whose own values Choosing holds what is read to
+		states = append(slices.Collect(maps.Keys(x.words)), x.text)
+	}
+	for _, w := range states {
 		text, ok := x.words[w]
 		if !ok {
 			text = statekey.Rendered(x.key, w)
@@ -411,7 +414,7 @@ func (b Binding) Bounds(p profile.Profile) map[string][]controller.BoundProperty
 		n := map[quantity.Form]profile.Number{quantity.AsCaptured: profile.AsCaptured, quantity.Shortest: profile.Shortest,
 			quantity.IntString: profile.IntString, quantity.BySurface: bodies.Numbers[r.Surface].V}[r.Form]
 		x := controller.BoundProperty{Pointer: r.Pointer, Number: n, Floor: r.Transform == quantity.Floor,
-			Words: b.words[r.Place()]}
+			Words: b.stated[r.Place()].Words, While: b.stated[r.Place()].Guard, Else: b.stated[r.Place()].Else}
 		if part, ok := r.Source.Part(); ok {
 			x.Part = part
 		} else {

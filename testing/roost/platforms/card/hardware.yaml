@@ -10,6 +10,8 @@ components:
     choices:
       mode: {values: [Smart, Plain], realisedBy: [host-reset, host-reset, dc-cycle]}
       link: {values: ["false", "true"], realisedBy: none}
+      platform-key: {values: ["false", "true"], realisedBy: host-reset}
+      secure-boot: {values: ["false", "true"], realisedBy: [host-reset, host-reset]}
   disk: {kind: disk, firmware: [os, loader]}
 power:
   sources: {feed-a: {external: true}}
