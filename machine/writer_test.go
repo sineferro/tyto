@@ -363,8 +363,8 @@ func TestSeededRuns(t *testing.T) {
 		seeds, steps int
 		want         string
 	}{
-		{"plain", stepper, 20, 100, "1091b8a81d877f7a7bac64d7660550138aab2efd7b91744eab23396cdcce1b78"},
-		{"hooked", hooked, 30, 150, "5f7251ef8a348f4523e1c43f81a57ec29b9382eb8c787bfc398c6d4cad76690f"},
+		{"plain", stepper, 20, 100, "df40cfdf8ab67eaa78cc955175be1332b12db6ac150f8ada7e67b6334cb9c6e4"},
+		{"hooked", hooked, 30, 150, "f978a0297e90aacc316dad0a8796fd37e859e098b0dbb0d243105f457f6463e1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := sha256.New()

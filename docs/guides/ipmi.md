@@ -514,10 +514,13 @@ Where the kept setting was disabled too, only a factory default or a restore of 
 **Chassis Control** does to the machine what a Redfish reset of the same act does, in the same time. The set says which
 act each control is, and the status lists them. The code 00h means that the machine took it, not that it is done. A
 control with nothing to do changes nothing and answers 00h: power up when it is on, and power down, a hard reset, a
-diagnostic interrupt or a soft shutdown when it is off. These are refused:
+diagnostic interrupt or a soft shutdown when it is off, and one that asks for what is under way already, as a second power
+down within the time of the first. A power down also ends a start or a reset that is under way, and the machine stays off.
+These are refused:
 
-- a power cycle when it is off, whatever act the set has it do, with the code for `state`;
-- a control that a power constraint or a transition under way does not let, with the code for `state`;
+- a power cycle when it is off, whatever act the set has it do, with the code for `state`; a cycle that is under way has it
+  off for its time too;
+- a control that a power constraint or another transition under way does not let, with the code for `state`;
 - one under an update that locks the controller's writes, with the code for `busy`.
 
 Lockdown leaves every control open, as it does a Redfish reset of the system.

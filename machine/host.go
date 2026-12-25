@@ -46,7 +46,7 @@ const (
 )
 
 // quiet drops what a computer's host has in hand, but for the transitions of kept: power going away ends POST and the OS with
-// it. No power transition of the computer is pending when it is called. A flash is the part's, not its host's: a reset that
+// it, and a start or a reset that it cuts. A flash is the part's, not its host's: a reset that
 // does not take the part's power leaves it running.
 func (tx *txn) quiet(computer string, kept ...string) {
 	tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool {
