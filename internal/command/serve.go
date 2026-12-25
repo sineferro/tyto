@@ -59,10 +59,11 @@ process of QEMU that the node starts at the computer's power-on and ends at its 
 OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
 or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
 both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
-each disk file made, 1024 by default), directory (required), network or cards, slots, and state-port. An unknown key is
-refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while it runs, and
-the program is run once to prove the settings before the node listens; a program, firmware or directory that cannot be
-used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the address it gave
+each disk file made, 1024 by default), directory (required), network or cards, slots, state-port and pci-layout. An
+unknown key is refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while
+it runs, and the program is run once to prove the settings before the node listens; a program, firmware or directory
+that cannot be used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the
+address it gave
 (bounds in the serve guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the
 node serves it. The guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node
 makes them in its directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it
@@ -78,8 +79,10 @@ the guest reads of the card, and model, virtio by default or e1000e, an Intel ca
 card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
 vfio-user, the unix socket on which another program serves a PCI device; the node connects at each start of
 the virtual machine, and the host does not start where nobody listens; on Linux alone. With state-port: true the guest
-has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. The snapshot and
-restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
+has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
+it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
+an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
+and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
 turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
 --host-program names a program that a modelled node runs as the software of that host instead: what an operating system

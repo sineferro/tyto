@@ -63,18 +63,23 @@ func testedCases(root string, skip ...string) (map[string]string, error) {
 	return ids, err
 }
 
-// caseProblems are the tested case ids that are neither gated nor left out with a reason, and the ones left out that are
-// gated after all or name no test.
-func caseProblems(tested map[string]string, gated map[string]bool, left map[string]string) []string {
+// caseProblems are the tested case ids that are neither gated nor left out with a reason, the ones that are in more than
+// one gates file, and the ones left out that are gated after all or name no test. Of gated it is in how many each is.
+func caseProblems(tested map[string]string, gated map[string]int, left map[string]string) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(tested)) {
-		if !gated[id] && left[id] == "" {
+		if gated[id] == 0 && left[id] == "" {
 			out = append(out, id+" in "+tested[id]+" is in no gates file, so nothing says when it skips")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(gated)) {
+		if gated[id] > 1 {
+			out = append(out, id+" is in more than one gates file, as if it were two cases")
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(left)) {
 		switch {
-		case gated[id]:
+		case gated[id] > 0:
 			out = append(out, id+" is left out of the gates files and in one")
 		case tested[id] == "":
 			out = append(out, id+" is left out of the gates files and names no test")
@@ -106,16 +111,18 @@ func TestCaseProblems(t *testing.T) {
 	if err != nil || !maps.Equal(tested, want) {
 		t.Fatalf("the cases are %v, %v; want %v", tested, err, want)
 	}
-	all := map[string]bool{"T-GCX-001": true, "T-GCX-002": true, "T-GCX-A-003": true}
+	all := map[string]int{"T-GCX-001": 1, "T-GCX-002": 1, "T-GCX-A-003": 1}
 	for name, c := range map[string]struct {
-		gated map[string]bool
+		gated map[string]int
 		left  map[string]string
 		want  []string
 	}{
 		"every case gated": {all, nil, nil},
-		"one left out": {map[string]bool{"T-GCX-001": true, "T-GCX-A-003": true},
+		"one left out": {map[string]int{"T-GCX-001": 1, "T-GCX-A-003": 1},
 			map[string]string{"T-GCX-002": "pending"}, nil},
-		"one in no gates file": {map[string]bool{"T-GCX-001": true, "T-GCX-A-003": true}, nil,
+		"one in two gates files": {map[string]int{"T-GCX-001": 1, "T-GCX-002": 2, "T-GCX-A-003": 1}, nil,
+			[]string{"T-GCX-002 is in more than one gates file, as if it were two cases"}},
+		"one in no gates file": {map[string]int{"T-GCX-001": 1, "T-GCX-A-003": 1}, nil,
 			[]string{"T-GCX-002 in a/a_test.go is in no gates file, so nothing says when it skips"}},
 		"one left out and gated": {all, map[string]string{"T-GCX-001": "pending"},
 			[]string{"T-GCX-001 is left out of the gates files and in one"}},
@@ -134,11 +141,11 @@ func TestRepoCasesAreGated(t *testing.T) {
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no gates files: %v", err)
 	}
-	gated := map[string]bool{}
+	gated := map[string]int{}
 	for _, p := range paths {
 		for _, s := range repoSuites(t, filepath.Base(p)) {
 			for _, id := range s.IDs {
-				gated[id] = true
+				gated[id]++
 			}
 		}
 	}

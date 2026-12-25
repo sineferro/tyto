@@ -147,6 +147,9 @@ func (m *machine) report(kind string) []string {
 		if ok && k == "module" {
 			m.t.Fatalf("the guest could not load a module: %q", args)
 		}
+		if ok && k == "probe" {
+			m.t.Fatalf("the guest could not have its drivers take the devices in order: %q", args)
+		}
 		if ok && k == kind {
 			return args
 		}

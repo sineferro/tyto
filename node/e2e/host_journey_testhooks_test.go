@@ -295,6 +295,7 @@ func (h *hosted) nmi(t *testing.T) {
 	}
 	before, pid, resets := count(), h.pid(), h.resets()
 	h.reset("Nmi")
+	h.issued("inject-nmi", 1) // the answer to the reset does not wait for it
 	if got := count(); got != before+1 {
 		t.Errorf("the guest counts %d NMIs after one was sent, want %d", got, before+1)
 	}

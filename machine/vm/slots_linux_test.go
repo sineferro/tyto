@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -107,7 +108,7 @@ func TestSlots(t *testing.T) {
 	})
 	t.Run("a program without the device refuses the settings, and is not asked where there is no slot", func(t *testing.T) {
 		r := newRig(t)
-		r.configure(fakeConf{NoTypes: true})
+		r.configure(fakeConf{NoType: "vfio-user-pci"})
 		c := r.config()
 		v, err := Open(r.settings(), c)
 		must(t, err)
@@ -277,4 +278,27 @@ func TestSlotsRefused(t *testing.T) {
 			t.Errorf("%s: Open = %v, want %v", c.name, err, c.want)
 		}
 	}
+}
+
+// Each of the guest's own devices has its place before a PCI layout has any, and each slot its bus.
+func TestLayoutBesideOwnDevices(t *testing.T) {
+	r := newRig(t)
+	c := r.disked("S-1")
+	c.PCI = invented(t, "02:01.0 root 060400", "00:08.0 root 088000", "00:09.0 root 088000", "00:10.0 root 088000",
+		"00:11.0 root 088000", "00:12.0 root 088000", "00:1b.0 root 088000", "00:1c.0 root 088000")
+	shows := func(want string, root uint8) {
+		t.Helper()
+		v, err := Open(r.settings(), c)
+		must(t, err)
+		defer v.Close()
+		if got := v.layout.kinds(); got != want || v.layout.numbers[pci.Bus{Number: 2}] != root {
+			t.Errorf("shows %s with the root at %02x, want %s and %02x", got, v.layout.numbers[pci.Bus{Number: 2}], want, root)
+		}
+	}
+	c.Slots = Slots{1: "/r/a"}
+	shows("00:09.0 end, 00:12.0 end, 00:1b.0 end, 00:1c.0 end, 02:01.0 root", 0x02)
+	c.Slots[2] = "/r/b"
+	c.Redirects = []string{"/e/usb1.sock"}
+	c.State = func() (map[string]string, <-chan struct{}) { return nil, nil }
+	shows("00:12.0 end, 02:01.0 root", 0x09)
 }

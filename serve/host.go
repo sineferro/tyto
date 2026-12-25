@@ -39,6 +39,8 @@ type hostFile struct {
 	Slots map[string]*slotFile `yaml:"slots"`
 	// StatePort gives the guest the port on which it reads the state of its machine.
 	StatePort *bool `yaml:"state-port"`
+	// PCILayout shows the guest the PCI layout of the computer.
+	PCILayout *bool `yaml:"pci-layout"`
 }
 
 // cardFile is the mapping of one card in the mapping cards of the settings file.
@@ -160,10 +162,11 @@ func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
 	}
 	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
-		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "slots", "state-port"} {
+		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "slots", "state-port",
+			"pci-layout"} {
 			if keyed(doc, k) {
-				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards, slots and state-port " +
-					"are the host's, which runs only where qemu is given")
+				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards, slots, state-port " +
+					"and pci-layout are the host's, which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
@@ -184,8 +187,12 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	if f.StatePort == nil && keyed(doc, "state-port") {
 		return bad("state-port is true or false")
 	}
+	if f.PCILayout == nil && keyed(doc, "pci-layout") {
+		return bad("pci-layout is true or false")
+	}
 	h := &node.HostVM{Settings: vm.Settings{QEMU: program(f.QEMU, at), Code: at(f.Code), Vars: at(f.Vars), Memory: f.Memory,
-		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory), StatePort: f.StatePort != nil && *f.StatePort}
+		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory), StatePort: f.StatePort != nil && *f.StatePort,
+		PCILayout: f.PCILayout != nil && *f.PCILayout}
 	if n := f.Network; n != nil {
 		first := n.network(at)
 		h.Network = &first
@@ -297,6 +304,9 @@ func hostRefused(err error, sandboxed bool) error {
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
 		{vm.ErrShared, "two cards, or a card and a slot, or two slots, have one tap or one socket"},
 		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
+		{node.ErrNoPCILayout, "pci-layout is given, and the platform tree has no PCI layout for the computer at this bundle"},
+		{vm.ErrNoLayout, "pci-layout is given, and nothing of the computer's PCI layout can be shown"},
+		{vm.ErrNoPCI, "the program in qemu lacks a device that pci-layout needs, such as pcie-placeholder"},
 		{vm.ErrNoQEMU, "the program in qemu is not found or cannot be run"},
 		{vm.ErrFirmware, "the firmware files in code and vars, or beside the program, are not readable"},
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},

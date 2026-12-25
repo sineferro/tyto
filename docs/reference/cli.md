@@ -1040,10 +1040,11 @@ process of QEMU that the node starts at the computer's power-on and ends at its 
 OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
 or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
 both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
-each disk file made, 1024 by default), directory (required), network or cards, slots, and state-port. An unknown key is
-refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while it runs, and
-the program is run once to prove the settings before the node listens; a program, firmware or directory that cannot be
-used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the address it gave
+each disk file made, 1024 by default), directory (required), network or cards, slots, state-port and pci-layout. An
+unknown key is refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while
+it runs, and the program is run once to prove the settings before the node listens; a program, firmware or directory
+that cannot be used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the
+address it gave
 (bounds in the serve guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the
 node serves it. The guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node
 makes them in its directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it
@@ -1059,8 +1060,10 @@ the guest reads of the card, and model, virtio by default or e1000e, an Intel ca
 card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
 vfio-user, the unix socket on which another program serves a PCI device; the node connects at each start of
 the virtual machine, and the host does not start where nobody listens; on Linux alone. With state-port: true the guest
-has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. The snapshot and
-restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
+has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
+it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
+an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
+and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
 turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
 --host-program names a program that a modelled node runs as the software of that host instead: what an operating system
@@ -1146,5 +1149,5 @@ Flags:
       --scenario string           the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
       --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
-      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true for a port on which the guest reads the state of its machine), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
 ```

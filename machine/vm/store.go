@@ -146,9 +146,10 @@ func (s *store) save(img []byte) error {
 }
 
 // Unmet is what the last launch of the host could not give its boot, in fixed words: a target with no device, options with
-// none, a store that was unusable, and each PCIe slot that had no program as the host was to start or as it was lost; for as long
-// as the VM lives, network cards with no room; and an image that could not be given, for each media slot that holds one, until
-// the slot changes, which each word names and which never quotes an address.
+// none, a store that was unusable, and each PCIe slot that had no program as the host was to start or as it was lost; for as
+// long as the VM lives, network cards with no room, and the functions of the PCI layout that are left out, counted by reason,
+// or shown as an empty port, and its root buses that are not at their own address; and an image that could not be given, for each
+// media slot that holds one, until the slot changes, which each word names and which never quotes an address.
 func (v *VM) Unmet() []string {
 	v.st.mu.Lock()
 	defer v.st.mu.Unlock()
@@ -156,6 +157,7 @@ func (v *VM) Unmet() []string {
 	if v.short {
 		words = append(words, NoRoom)
 	}
+	words = append(words, v.layout.words()...)
 	return append(words, v.mediaWords()...)
 }
 

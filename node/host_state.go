@@ -33,6 +33,22 @@ func guestReads(k statekey.Key) bool {
 	return false
 }
 
+// fitted says whether a part of the machine is there and has power: that of the nearest part up from it that has a power of its
+// own, and where none has, the computer's, which is on as its host starts.
+func (n *Node) fitted(part string) bool {
+	mo := n.modelNow()
+	now := mo.m.View()
+	for p := part; p != ""; p = mo.pl.Hardware.Components[p].Board {
+		if _, out := now.Value(statekey.Faulted(p, statekey.FaultAbsent)); out {
+			return false
+		}
+		if power, has := now.Value(statekey.Region(p, statekey.PowerRegion)); has {
+			return power.Text == statekey.PowerOn
+		}
+	}
+	return true
+}
+
 // hostState is what the guest is told of its machine: the values that can be read now, by their keys. The channel closes once
 // the machine changes, or another takes its place, as a move to another level has it.
 func (n *Node) hostState() (map[string]string, <-chan struct{}) { return n.hostStateOf(n.modelNow()) }

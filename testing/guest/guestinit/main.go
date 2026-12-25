@@ -29,6 +29,7 @@ const (
 	sectorSize = 512 // of a block device's size file, whatever its own sectors
 	// An input event is a timeval, then type, code and value.
 	eventSize = 24
+	pciBus    = "/sys/bus/pci/"
 )
 
 type system struct{}
@@ -101,6 +102,37 @@ func (system) NICs() ([]agent.NIC, error) {
 	out := make([]agent.NIC, len(links))
 	for i, l := range links {
 		out[i] = l.NIC
+	}
+	return out, nil
+}
+
+// PCI are the functions as the kernel lists them, which is by their address.
+func (system) PCI() ([]agent.PCIFunction, error) {
+	const devices = pciBus + "devices/"
+	ents, err := os.ReadDir(devices)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agent.PCIFunction, len(ents))
+	for i, e := range ents {
+		value := func(name string) string {
+			b, _ := os.ReadFile(devices + e.Name() + "/" + name)
+			return strings.TrimPrefix(strings.TrimSpace(string(b)), "0x")
+		}
+		link := func(state string) string {
+			speed, _, ok := strings.Cut(value(state+"_link_speed"), " GT/s")
+			if !ok {
+				return ""
+			}
+			return speed + "x" + value(state+"_link_width")
+		}
+		path, err := os.Readlink(devices + e.Name())
+		if err != nil {
+			return nil, err
+		}
+		out[i] = agent.PCIFunction{Place: agent.ParsePlace(path), ID: value("vendor") + ":" + value("device"),
+			Class: value("class"), Subsystem: value("subsystem_vendor") + ":" + value("subsystem_device"),
+			Revision: value("revision"), Link: link("current"), MaxLink: link("max")}
 	}
 	return out, nil
 }
@@ -195,7 +227,18 @@ func main() {
 	if uerr == nil {
 		uerr = unix.Bind(uevents, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: 1})
 	}
+	// A driver may take its devices side by side, as that of the disks does, and names each as it comes to it: one at a time, by
+	// their places, they have the same names at every boot.
+	tellPCI(a, "drivers_autoprobe", "0")
 	loadModules(a)
+	ents, err := os.ReadDir(pciBus + "devices")
+	if err != nil {
+		a.Say("probe", err)
+	}
+	for _, e := range ents {
+		tellPCI(a, "drivers_probe", e.Name())
+	}
+	tellPCI(a, "drivers_autoprobe", "1")
 	w := &watcher{a: a, seen: map[string]bool{}}
 	if ents, err := os.ReadDir("/dev/input"); err == nil {
 		for _, e := range ents {
@@ -212,6 +255,13 @@ func main() {
 	a.Ready(strings.TrimSpace(string(id)))
 	_ = a.Serve(tty)
 	system{}.PowerOff()
+}
+
+// tellPCI writes to a file of the PCI bus, and reports a write that fails: the disks may then have other names at the next boot.
+func tellPCI(a *agent.Agent, file, text string) {
+	if err := os.WriteFile(pciBus+file, []byte(text), 0o200); err != nil {
+		a.Say("probe", file, text, err)
+	}
 }
 
 // loadModules loads the packed modules in the order they were packed, reporting any that the kernel refuses. A module

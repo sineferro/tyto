@@ -100,6 +100,13 @@ func TestHostSettings(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the guest is shown the PCI layout only where the file says so", func(t *testing.T) {
+		for text, want := range map[string]bool{"": false, "pci-layout: false\n": false, "pci-layout: true\n": true} {
+			if got, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\n"+text)); err != nil || got.PCILayout != want {
+				t.Errorf("%q: settings %+v, %v", text, got, err)
+			}
+		}
+	})
 	t.Run("T-HOST-096", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("slots are for Linux")
@@ -185,6 +192,8 @@ func TestHostSettings(t *testing.T) {
 		"a card of no name":           "qemu: q\ndirectory: d\ncards: {\"\": {}, a: {}}\n",
 		"a key a slot lacks":          "qemu: q\ndirectory: d\nslots: {1: {vfio-user: x, socket: y}}\n",
 		"a state port that is empty":  "qemu: q\ndirectory: d\nstate-port:\n",
+		"a PCI layout that is a word": "qemu: q\ndirectory: d\npci-layout: here\n",
+		"a PCI layout that is empty":  "qemu: q\ndirectory: d\npci-layout:\n",
 	} {
 		t.Run(name+" is refused", func(t *testing.T) {
 			if got, err := hostSettings(vmFile(t, text)); err == nil {
@@ -411,6 +420,15 @@ func TestHostRefused(t *testing.T) {
 	t.Run("a program without the device of a slot is told of as that", func(t *testing.T) {
 		if err := hostRefused(errors.Join(node.ErrHost, vm.ErrNoSlots), true); !strings.Contains(err.Error(), "vfio-user-pci") {
 			t.Errorf("the refusal is %v", err)
+		}
+	})
+	t.Run("each reason for no PCI layout is told apart", func(t *testing.T) {
+		for want, err := range map[string]error{"no PCI layout for the computer": node.ErrNoPCILayout,
+			"nothing of the computer's PCI layout": vm.ErrNoLayout, "pcie-placeholder": vm.ErrNoPCI} {
+			got := hostRefused(errors.Join(node.ErrHost, err), true)
+			if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
+				t.Errorf("the refusal is %v, want %s in it", got, want)
+			}
 		}
 	})
 	t.Run("several nodes do not share a socket", func(t *testing.T) {
