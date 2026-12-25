@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -55,7 +56,7 @@ func refusedAs(t *testing.T, what string, w *httptest.ResponseRecorder, status i
 func registered(t *testing.T) []operator.Registered {
 	t.Helper()
 	var called int
-	_, regs := operator.Registrations(secret, fullBackend(&called), func([]func()) {})
+	_, regs := operator.Registrations(bearing(secret), fullBackend(&called), func([]func()) {})
 	if len(regs) < 20 {
 		t.Fatalf("only %d routes registered", len(regs))
 	}
@@ -85,7 +86,8 @@ func TestNodesApart(t *testing.T) {
 	t.Parallel()
 	t.Run("a request reaches the node it was sent to", func(t *testing.T) {
 		var first, second int
-		hs := []http.Handler{operator.Handler(secret, fullBackend(&first)), operator.Handler(secret, fullBackend(&second))}
+		hs := []http.Handler{operator.Handler(bearing(secret), fullBackend(&first)),
+			operator.Handler(bearing(secret), fullBackend(&second))}
 		for _, r := range registered(t) {
 			method, body := sampleOf(t, r.Path)
 			first, second = 0, 0
@@ -97,7 +99,8 @@ func TestNodesApart(t *testing.T) {
 		}
 	})
 	t.Run("the snapshot that one node keeps is not another's", func(t *testing.T) {
-		mine, other := operator.Handler(secret, fullBackend(new(int))), operator.Handler(secret, fullBackend(new(int)))
+		mine := operator.Handler(bearing(secret), fullBackend(new(int)))
+		other := operator.Handler(bearing(secret), fullBackend(new(int)))
 		if w := takenAs(mine, "a"); w.Code != 204 {
 			t.Fatalf("the take = %d, want 204", w.Code)
 		}
@@ -111,7 +114,7 @@ func TestNodesApart(t *testing.T) {
 		b.Restore = func([]byte) error { held.Add(-1); return nil }
 		quiet := fullBackend(nil)
 		quiet.Restore = func([]byte) error { return nil }
-		h, other := operator.Handler(secret, b), operator.Handler(secret, quiet)
+		h, other := operator.Handler(bearing(secret), b), operator.Handler(bearing(secret), quiet)
 		body := func() io.Reader { // it is held from the first read of it to the end of its restore
 			first := true
 			return readerFunc(func(p []byte) (int, error) {
@@ -281,4 +284,35 @@ func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	return w
+}
+
+// The token is asked for at each request, so one that changed is refused from then on. The node's own acts go on.
+func TestTokenChanges(t *testing.T) {
+	t.Parallel()
+	token := "the first token of a node"
+	powered := 0
+	b := operator.Backend{ReadGuard: guard, Act: func(machine.Act) machine.Result {
+		powered++
+		return machine.Result{Outcome: machine.Applied}
+	}}
+	b.Validity = func() operator.Validity { return operator.Validity{} }
+	h := operator.Handler(func() string { return token }, b)
+	const path, act = "/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`
+	bears := func(token string) int {
+		return call(h, "POST", path, "Bearer "+token, strings.NewReader(act), int64(len(act))).Code
+	}
+	first := token
+	if code := bears(first); code != 204 || powered != 1 {
+		t.Fatalf("the act with the first token = %d and was made %d times, want 204 and once", code, powered)
+	}
+	token = "the second token of a node"
+	if code := bears(first); code != 401 || powered != 1 {
+		t.Errorf("the act with the token of before = %d and was made %d times, want 401 and once", code, powered)
+	}
+	if code := bears(token); code != 204 || powered != 2 {
+		t.Errorf("the act with the token of now = %d and was made %d times, want 204 and twice", code, powered)
+	}
+	if code, _, err := operator.Do(h, "machine-ac-loss", []byte(act)); code != 204 || err != nil || powered != 3 {
+		t.Errorf("the node's own act = %d, %v and was made %d times, want 204 and a third time", code, err, powered)
+	}
 }

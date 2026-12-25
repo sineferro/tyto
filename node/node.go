@@ -46,12 +46,17 @@ type Config struct {
 	AdminAddr   string // host:port, or unix:<path>
 	IPMIAddr    string // host:port, over UDP; read only where the platform serves IPMI over LAN at one of its levels
 	AdminToken  string
-	Seed        []byte // every draw of the node derives from it; empty draws one for the node, which status reports
-	Accounts    []controller.Account
-	Generated   bool       // Accounts is the one account serve generated for want of any given
-	TestCA      *testca.CA // the test CA the node's attested parts sign with; nil serves their evidence as captured
-	Index       int        // the node's number in its deployment, from 1; 0 is a lone node's 1
-	Log         io.Writer  // where the node writes its crash markers; nil for nowhere
+	// AdminTokenNow gives the token as each request comes, where it may change while the node runs; nil for AdminToken
+	// throughout.
+	AdminTokenNow func() string
+	// AdminTLS has the operator listener speak TLS; nil has it speak plain HTTP.
+	AdminTLS  *tls.Config
+	Seed      []byte // every draw of the node derives from it; empty draws one for the node, which status reports
+	Accounts  []controller.Account
+	Generated bool       // Accounts is the one account serve generated for want of any given
+	TestCA    *testca.CA // the test CA the node's attested parts sign with; nil serves their evidence as captured
+	Index     int        // the node's number in its deployment, from 1; 0 is a lone node's 1
+	Log       io.Writer  // where the node writes its crash markers; nil for nowhere
 	// Place are the values the node shows at the places its platform declares, by name; one not given shows as captured.
 	Place map[string]string
 	view  *recorded.Tree // the capture under the node's own identity; nil serves it as captured
@@ -130,7 +135,7 @@ type Node struct {
 	ipmi           net.Listener  // nil for a platform that serves no IPMI over LAN
 	unserved       *surf.Surface // what the IPMI socket suits at a level that serves none
 	cert           tls.Certificate
-	token          string
+	token          func() string // the operator API's now
 	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
@@ -253,8 +258,11 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1),
+	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminTokenNow, cfg: cfg, res: r, index: max(cfg.Index, 1),
 		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn()}
+	if n.token == nil {
+		n.token = func() string { return cfg.AdminToken }
+	}
 	n.bmc = &simBMC{n}
 	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)

@@ -317,28 +317,28 @@ func (a *answering) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func TestDo(t *testing.T) {
 	t.Parallel()
 	t.Run("Do", func(t *testing.T) {
-		t.Run("an act is sent to the handler as a client sends it, and its status is the answer", func(t *testing.T) {
+		t.Run("an act reaches the handler as a client sends it, but with no token, and its status is given", func(t *testing.T) {
 			h := &answering{code: 204}
-			got, _, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{"feed":"feed-a"}`))
+			got, _, err := operator.Do(h, "machine-ac-loss", []byte(`{"feed":"feed-a"}`))
 			if err != nil || got != 204 || h.method != "POST" || h.path != "/admin/v1/machine/ac-loss" ||
-				h.body != `{"feed":"feed-a"}` || h.auth != "Bearer tok" {
+				h.body != `{"feed":"feed-a"}` || h.auth != "" {
 				t.Errorf("Do = %d, %v; the handler saw %s %s %q %q", got, err, h.method, h.path, h.body, h.auth)
 			}
 			h = &answering{code: 409}
-			if got, _, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{}`)); err != nil || got != 409 {
+			if got, _, err := operator.Do(h, "machine-ac-loss", []byte(`{}`)); err != nil || got != 409 {
 				t.Errorf("a refusing handler: Do = %d, %v, want 409", got, err)
 			}
 		})
 		t.Run("an act the API lacks is an error and sends nothing", func(t *testing.T) {
 			h := &answering{code: 204}
-			_, _, err := operator.Do(h, "tok", "restore", []byte(`{}`))
+			_, _, err := operator.Do(h, "restore", []byte(`{}`))
 			if !errors.Is(err, operator.ErrUnknownAct) || h.path != "" {
 				t.Errorf("Do restore = %v, handler saw %q", err, h.path)
 			}
 		})
 		t.Run("a handler that writes a body and no head answers 200", func(t *testing.T) {
 			h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) })
-			if got, _, err := operator.Do(h, "tok", "clock-scale", []byte(`{"scale":2}`)); err != nil || got != 200 {
+			if got, _, err := operator.Do(h, "clock-scale", []byte(`{"scale":2}`)); err != nil || got != 200 {
 				t.Errorf("Do = %d, %v, want 200", got, err)
 			}
 		})

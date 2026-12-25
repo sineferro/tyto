@@ -185,6 +185,8 @@ A scenario is trusted roost data: these bounds keep a broken service or a mistak
 
 The operator is trusted: these bounds keep a mistake from exhausting the node.
 
+- Each file that `--admin-token-file`, `--admin-cert` or `--admin-key` names: 64 KiB (`serve.maxAdminFile`). Past it, exit 2
+  at the start; while the node runs, the last good token or certificate stays in use.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
 - The links one `machine-links` sets: 256 (`operator.maxLinks`), past which it is a 400, in a body of 16 KiB
   (`operator.maxLinksBytes`, 64 bytes a link). Past it, 413.
@@ -199,7 +201,7 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - One clock advance: 24 h (`operator.maxAdvance`).
 - Connections at once: 64 (`node.maxAdmin`). The next waits to be accepted.
 - Deadlines, set in `node.adminServer` as literals with no named constant:
-  - 10 s to read a request's head;
+  - 10 s to read a request's head, and as long for a TLS handshake;
   - 1 min to read the whole request, a restore's body included;
   - 30 s for an idle connection.
 

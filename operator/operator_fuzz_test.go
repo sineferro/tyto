@@ -34,7 +34,7 @@ func onlyReason(w *httptest.ResponseRecorder) bool {
 func FuzzOperatorBody(f *testing.F) {
 	var called int
 	h := handler(secret, watched(&called))
-	_, regs := operator.Registrations(secret, fullBackend(new(int)), func([]func()) {})
+	_, regs := operator.Registrations(bearing(secret), fullBackend(new(int)), func([]func()) {})
 	byID := map[string]operator.Registered{}
 	method := map[string]string{}
 	for _, r := range routes {

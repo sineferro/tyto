@@ -14,7 +14,7 @@ import (
 
 func TestErrorConstructor(t *testing.T) {
 	t.Parallel()
-	Handler("t", Backend{}) // with no setup of the test's own
+	Handler(func() string { return "t" }, Backend{}) // with no setup of the test's own
 	for status, want := range map[int]int{500: 400, 408: 400, 422: 400, 400: 400, 413: 413, 404: 404} {
 		e := huma.NewError(status, "a message with a client's bytes")
 		var out bytes.Buffer

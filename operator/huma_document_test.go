@@ -21,7 +21,7 @@ import (
 // document is the served document of an API over b.
 func document(t *testing.T, b operator.Backend) []byte {
 	t.Helper()
-	w := send(operator.Handler(secret, b), "GET", "/admin/v1/openapi.json", "")
+	w := send(operator.Handler(bearing(secret), b), "GET", "/admin/v1/openapi.json", "")
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("the document = %d %q", w.Code, w.Header().Get("Content-Type"))
 	}
@@ -182,7 +182,7 @@ func TestDocumentIsStable(t *testing.T) {
 		"reversed": func(r []func()) { slices.Reverse(r) },
 		"rotated":  func(r []func()) { r[0], r[len(r)-1] = r[len(r)-1], r[0] },
 	} {
-		h, _ := operator.Registrations(secret, fullBackend(new(int)), arrange)
+		h, _ := operator.Registrations(bearing(secret), fullBackend(new(int)), arrange)
 		w := send(h, "GET", "/admin/v1/openapi.json", "")
 		if !bytes.Equal(w.Body.Bytes(), want) {
 			t.Errorf("registered %s, the document differs", name)
@@ -205,7 +205,7 @@ func TestDocumentIsStable(t *testing.T) {
 
 // It counts the documents made, which a case running beside it could add to: it runs alone.
 func TestDocumentMadeWhenAsked(t *testing.T) {
-	hs, documentOf := operator.Undescribed(secret, fullBackend(new(int)), 2)
+	hs, documentOf := operator.Undescribed(bearing(secret), fullBackend(new(int)), 2)
 	send(hs[0], "GET", "/admin/v1/status", "")
 	if n := operator.Documents(); n != 0 {
 		t.Fatalf("%d documents made for APIs nobody asked for one", n)

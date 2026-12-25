@@ -151,7 +151,8 @@ func exitReference(root *cobra.Command, docs []documented) string {
 
 const configIntro = `Each setting of a command, and where it may be given. A value is taken from the command line first,
 then the environment, then the ` + "`--config`" + ` file, then the default. The file is one YAML mapping of setting names
-to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
+to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the
+environment alone, or from a file that a setting names.
 A fixed setting is no setting: its default always stands. A ` + "`TYTO_`" + ` variable whose name no command
 reads is refused, naming it, except those that begin ` + "`TYTO_TEST_`" + `, which belong to the tests. The program
 roost reads ` + "`ROOST_`" + ` variables: where one is set, and nothing gives tyto the same setting, tyto says so on

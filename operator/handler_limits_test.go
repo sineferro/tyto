@@ -93,7 +93,7 @@ func TestReadDeadlines(t *testing.T) {
 			var called int
 			b := watched(&called)
 			b.ReadGuard, b.RestoreBytes = 50*time.Millisecond, machineMax
-			srv := testkit.Unstarted(t, operator.Handler(secret, b))
+			srv := testkit.Unstarted(t, operator.Handler(bearing(secret), b))
 			srv.Start()
 			defer srv.Close()
 			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
@@ -138,7 +138,7 @@ func TestGuardsArePositive(t *testing.T) {
 					t.Errorf("%s: panicked %v, want a panic %v", c.what, p, c.panics)
 				}
 			}()
-			operator.Handler(secret, c.b)
+			operator.Handler(bearing(secret), c.b)
 		}()
 	}
 }

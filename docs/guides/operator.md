@@ -10,8 +10,9 @@ The complete description, with every body's members and every status, is the Ope
 
 ## The calls
 
-The API lives under `/admin/v1/` on the operator listener, which answers plain HTTP (not TLS), on `127.0.0.1:9443` unless
-`--admin-addr` says otherwise. Every call bears the token the node was started with:
+The API lives under `/admin/v1/` on the operator listener, which answers on `127.0.0.1:9443` unless `--admin-addr` says
+otherwise, over plain HTTP unless the node was given [a certificate](serve.md#serve-the-operator-api-over-tls) for it.
+Every call bears the node's token, which [a file may change](serve.md#files-that-change-while-the-node-runs) while it runs:
 
 ```
 export TYTO_ADMIN_TOKEN=...        # the value the node was started with, or the one it printed as "token <value>"

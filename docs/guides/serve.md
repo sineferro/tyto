@@ -14,8 +14,9 @@ Build tyto first, from the repository root, with `go build`. The commands below 
 - **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600. With
   no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
   A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
-- **An operator token.** `TYTO_ADMIN_TOKEN` holds at least 16 bytes. It is read from the environment alone, never
-  from a flag or a file. Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
+- **An operator token.** `TYTO_ADMIN_TOKEN` gives it, or the file that `--admin-token-file` names, but not both. It holds at
+  least 16 bytes, white space at its end not counted, and is read from neither the command line nor the settings file.
+  Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
   or `::1`; not a name) or `unix:<path>`, `serve` draws a token from the system's random source and prints it once on
   standard output, as `token <value>` after the addresses; it is in no log, status or file that `serve` writes, but
   whoever reads that output, or a file it is redirected to, has it. On any other address `serve` exits 2 without it.
@@ -626,7 +627,8 @@ a test.
 ## Read the run's validity
 
 A simulator that silently invents answers misleads the tool under test, so every node says what it invented. Read it from
-the operator API, which answers plain HTTP:
+the operator API, which answers plain HTTP unless it is given
+[a certificate](#serve-the-operator-api-over-tls):
 
 ```
 curl -s -H "Authorization: Bearer $TYTO_ADMIN_TOKEN" http://127.0.0.1:9443/admin/v1/status
@@ -703,7 +705,7 @@ curl -s --unix-socket /tmp/tyto-admin.sock -H "Authorization: Bearer $TYTO_ADMIN
 The socket is made at mode 0600 and removed when the node stops. One that a killed run left at the path is replaced; a socket
 that a program has open, or anything else there, is not, and the start is refused. The operator API changes what the node answers, so keep it
 off any network the tool under test can reach: the loopback default or a socket. `status` reports `exposure` when it is
-anywhere else. It speaks plain HTTP, not TLS. On a replay the machine and controller routes, `snapshot` and `restore` answer
+anywhere else, over TLS too. On a replay the machine and controller routes, `snapshot` and `restore` answer
 404; see [operator.md](operator.md). The Redfish address defaults to `:8443`, every interface; give `--addr 127.0.0.1:8443`
 if the tool under test runs on the same host.
 
@@ -720,6 +722,31 @@ kill -INT "$pid"; wait "$pid"
 
 Exit codes: 0 stopped by a signal, 2 a usage error (a bad flag or address, a missing token), 4 the input is refused, 5
 internal. [exit-codes.md](../reference/exit-codes.md) lists them all.
+
+### Serve the operator API over TLS
+
+The operator listener speaks plain HTTP. Give it a certificate and its key, both in PEM, and it speaks TLS instead, 1.2 or
+later, on a `unix:<path>` too:
+
+```
+tyto serve --roost testing/roost --platform boot --accounts accounts --admin-addr 0.0.0.0:9443 \
+    --admin-cert tls.crt --admin-key tls.key --admin-token-file token
+curl -s --cacert ca.crt -H "Authorization: Bearer $(cat token)" https://sim.example:9443/admin/v1/status
+```
+
+Every node of a `--count` shows the same certificate. The listener asks for no client certificate: the token is what lets a
+client in. A key file readable by its group or others is accepted with a warning. A handshake that fails is told to the client
+alone.
+
+### Files that change while the node runs
+
+The certificate and its key are read again at each connection, and a token file at each request, so that they may be replaced
+in place, as Kubernetes replaces a mounted secret, without a restart, which would cut the power of the simulated machine. Once
+a new token is good the old one is refused. A connection that is open keeps the certificate it was made with.
+
+A file that is gone, cannot be read or is over 64 KiB by then, a certificate and key that do not match and a token that is too
+short change nothing: the last good one stays in use, and standard error says so once each time it goes bad. At the start
+the same is a usage error.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md

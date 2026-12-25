@@ -4,7 +4,10 @@ package node
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"io"
+	"log"
 	"maps"
 	"net/http"
 	"slices"
@@ -87,14 +90,19 @@ func (n *Node) Serve(ctx context.Context) error {
 	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
 	crashPoint(n.index, "sockets-made")
-	admin := adminServer(n.handler())
+	admin, adminAt := adminServer(n.handler()), capped(n.admin, maxAdmin)
+	if n.cfg.AdminTLS != nil {
+		// Outside the cap, which counts a connection from before its handshake, and the server knows only a bare TLS one.
+		adminAt = tls.NewListener(adminAt, n.cfg.AdminTLS)
+		admin.ErrorLog = log.New(io.Discard, "", 0) // each probe that opens the port and leaves is a handshake that failed
+	}
 	var (
 		wg       sync.WaitGroup
 		adminErr error
 	)
 	wg.Go(func() {
 		defer cancel()
-		if err := admin.Serve(capped(n.admin, maxAdmin)); !errors.Is(err, http.ErrServerClosed) {
+		if err := admin.Serve(adminAt); !errors.Is(err, http.ErrServerClosed) {
 			adminErr = err
 		}
 	})

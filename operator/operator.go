@@ -230,7 +230,7 @@ type MachineChanges struct {
 	Life    int             `json:"life"`
 	Seq     uint64          `json:"seq"`
 	Whole   bool            `json:"whole"`
-	Seed    string          `json:"seed,omitempty"`
+	Seed    string          `json:"seed"`
 	Changes []MachineChange `json:"changes"`
 }
 
