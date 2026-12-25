@@ -130,8 +130,8 @@ A restore is whole or changes nothing.
 Where `serve --vm` runs a computer's host, the program's monitor and console are held to these bounds:
 
 - A line of the monitor: 1 MiB (`qmp.maxLine`). An event's data: 4 KiB (`qmp.maxData`). Events waiting to be handled:
-  1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command or the
-  greeting takes more than 10 seconds (`qmp.timeout`).
+  1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command
+  takes more than 10 seconds (`qmp.timeout`) or the greeting more than a minute (`qmp.greetTime`).
 - Words of the guest waiting to be told to the machine: 64 (`vm.maxTold`). Past it a guest's resets are dropped, and the
   oldest word of a firmware's boot gives way to a newer one.
 - Console text held for the machine: the last 64 KiB (`vm.maxText`), told at most 4 KiB at once (`vm.maxWrote`), and 1 MiB

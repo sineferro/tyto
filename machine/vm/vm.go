@@ -99,6 +99,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -134,6 +135,8 @@ var (
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
 	ErrStart = errors.New("vm: program did not start")
+	// ErrLate is the ErrStart of a program that ran and did not greet in time.
+	ErrLate = fmt.Errorf("%w in time", ErrStart)
 )
 
 const (

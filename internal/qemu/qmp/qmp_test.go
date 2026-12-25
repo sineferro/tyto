@@ -72,8 +72,14 @@ func TestNegotiation(t *testing.T) {
 		if err := clk.BlockUntil(1, time.Minute); err != nil {
 			t.Fatal(err)
 		}
-		clk.Advance(timeout)
-		if err := <-out; !isBroken(err) {
+		clk.Advance(greetTime - 1)
+		select {
+		case err := <-out:
+			t.Fatalf("New gave up early: %v", err)
+		default:
+		}
+		clk.Advance(1)
+		if err := <-out; !errors.Is(err, ErrLate) {
 			t.Fatalf("New gave %v", err)
 		}
 		if !p.ended() {

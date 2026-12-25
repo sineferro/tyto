@@ -101,7 +101,7 @@ func (b *bench) answered() *Report {
 	b.sweep()
 	b.clk.AwaitArms(b.t, time.Second, 1)
 	b.clk.Advance(2 * time.Second)
-	b.clk.AwaitArms(b.t, linger, 1)
+	b.clk.AwaitArms(b.t, linger, lingers)
 	b.clk.Advance(linger)
 	return b.wait()
 }
@@ -196,7 +196,7 @@ func TestInband(t *testing.T) {
 			b.sweep()
 			b.clk.AwaitArms(t, time.Second, 1)
 			b.clk.Advance(2 * time.Second)
-			b.clk.AwaitArms(t, linger, 1)
+			b.clk.AwaitArms(t, linger, lingers)
 			b.clk.Advance(linger)
 			r := b.wait()
 			off := `trace-event-set-state {"enable":false,"name":"` + emulated.UnansweredEvent + `"}`
@@ -255,7 +255,7 @@ func TestInband(t *testing.T) {
 				b.sweep()
 				b.clk.AwaitArms(t, time.Second, 1)
 				b.clk.Advance(2 * time.Second)
-				b.clk.AwaitArms(t, linger, 1)
+				b.clk.AwaitArms(t, linger, lingers)
 				if tc.after {
 					b.proc.GuestReset()
 					b.proc.Sync()
@@ -298,7 +298,7 @@ func TestInband(t *testing.T) {
 		b.start()
 		b.clk.AwaitArms(t, time.Second, 1)
 		b.clk.Advance(time.Second)
-		b.clk.AwaitArms(t, linger, 1)
+		b.clk.AwaitArms(t, linger, lingers)
 		out := text(b.finish())
 		if !strings.HasSuffix(out, "in-band interfaces: not asked: the run was interrupted\n") {
 			t.Errorf("the report:\n%s", out)

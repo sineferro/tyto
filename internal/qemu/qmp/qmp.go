@@ -38,12 +38,15 @@ import (
 var (
 	// ErrBroken is the failure of every use of a stream that has broken, and of one that never opened.
 	ErrBroken = errors.New("qmp: stream broken")
+	// ErrLate is the failure of New where the monitor did not greet and negotiate in time.
+	ErrLate = errors.New("qmp: no greeting in time")
 	// ErrRefused is the monitor's answer that a command failed.
 	ErrRefused = errors.New("qmp: command refused")
 )
 
 const (
-	timeout   = 10 * time.Second // a command, and the greeting with its negotiation
+	timeout   = 10 * time.Second // a command
+	greetTime = time.Minute      // the greeting with its negotiation: a program on a loaded computer is slow to start
 	maxLine   = 1 << 20
 	maxEvents = 1024 // waiting for the handler
 )
@@ -99,11 +102,14 @@ func New(conn io.ReadWriteCloser, clk clock.Clock, handler func(Event), counted 
 	c := &Client{conn: conn, clk: clk, handler: handler, r: bufio.NewReaderSize(conn, 4096),
 		counts: counts, dead: make(chan struct{}), readerDone: make(chan struct{}), done: make(chan struct{})}
 	c.cond = sync.NewCond(&c.mu)
-	t := clk.AfterFunc(timeout, c.fail)
+	t := clk.AfterFunc(greetTime, c.fail)
 	err := c.negotiate()
-	t.Stop()
+	inTime := t.Stop()
 	if err != nil {
 		c.fail()
+		if !inTime {
+			return nil, ErrLate
+		}
 		return nil, ErrBroken
 	}
 	go c.read()
