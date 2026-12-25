@@ -34,7 +34,7 @@ type published struct {
 	bytes    int    // of the keys and texts in hist
 	dropped  uint64 // the last sequence number dropped from hist
 	clocks   ClockHistory
-	changed  map[statekey.Key]uint64 // the sequence number of each quantity's last event
+	changed  map[statekey.Key]uint64 // the sequence number of each key's last event, as LastChange tells
 	more     chan struct{}
 	rest     bool          // whether the machine, as last shown, has come to rest
 	restMore chan struct{} // closed at the next change shown or of rest, which may come with nothing shown
@@ -166,10 +166,10 @@ func (m *Core) ClockAt(computer string, at time.Time) time.Duration {
 }
 
 // LastChange follows Machine.
-func (m *Core) LastChange(quantity statekey.Key) uint64 {
+func (m *Core) LastChange(key statekey.Key) uint64 {
 	m.pub.mu.Lock()
 	defer m.pub.mu.Unlock()
-	return m.pub.changed[quantity]
+	return m.pub.changed[key]
 }
 
 // Stop stops the writer: every later command and restore is refused, no transition is applied, no host runs, every
@@ -464,9 +464,11 @@ func (m *Core) show() {
 		b := h.Batch
 		m.pub.clocks.Take(b, stamped{view: h.before})
 		for _, e := range b.Events {
-			if strings.HasPrefix(string(e.Key), "q:") { // parsing each key would slow a tick that sets every signal
-				m.pub.changed[e.Key] = e.Seq
+			if e.Gone && e.Key.Class() != statekey.QuantityKey { // the names of settings that come and go have no bound
+				delete(m.pub.changed, e.Key)
+				continue
 			}
+			m.pub.changed[e.Key] = e.Seq
 		}
 		m.pub.hist = append(m.pub.hist, b)
 		m.pub.events, m.pub.bytes = m.pub.events+len(b.Events), m.pub.bytes+weight(b)

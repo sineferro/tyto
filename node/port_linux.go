@@ -16,8 +16,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// shared listens as net.Listen does on a port that a socket of holdPort keeps. It shares the port only until it listens,
-// which is when the kernel last asks.
+// shared listens as net.Listen does on a port that a socket of holdPort keeps, and closes the port once it listens. A plain
+// listen is refused from then on, as a second node's is; but the kernel may still let in another socket of this user that asks
+// to share, since the port has been shared before.
 func shared(network, addr string) (net.Listener, error) {
 	ln, err := sharing.Listen(context.Background(), network, addr)
 	if err != nil {

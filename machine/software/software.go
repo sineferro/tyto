@@ -105,6 +105,7 @@ func (p *Program) Do(o backend.Order) {
 	case backend.Start, backend.Reset, backend.Kill:
 		p.end()
 	case backend.Handover:
+		p.end() // or nothing would end one that still runs
 		p.begin(o.Start, o.Resets)
 	case backend.Press:
 		p.press()

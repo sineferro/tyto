@@ -99,6 +99,9 @@ func (m *Machine) publish(cause machine.Command, changes []machine.Change) {
 		b.Events = append(b.Events, machine.Event{Seq: m.seq, Change: c})
 		m.changed[c.Key] = m.seq
 		if c.Gone {
+			if c.Key.Class() != statekey.QuantityKey {
+				delete(m.changed, c.Key)
+			}
 			delete(state, c.Key)
 		} else {
 			state[c.Key] = c.Value
@@ -189,7 +192,7 @@ func (m *Machine) ClockAt(computer string, at time.Time) time.Duration {
 	return m.clocks.At(computer, at, m.now())
 }
 
-// LastChange outlives Forget, and tells of any key.
+// LastChange outlives Forget.
 func (m *Machine) LastChange(key statekey.Key) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()

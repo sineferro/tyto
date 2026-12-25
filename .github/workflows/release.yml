@@ -40,7 +40,7 @@ jobs:
       - name: the version stamp is the pushed tag and its commit
         id: stamp
         run: |
-          stamp=$(scripts/version.sh)
+          stamp=$(scripts/version.sh "$GITHUB_REF_NAME")
           if [ "$stamp" != "$GITHUB_REF_NAME-$(git rev-parse HEAD | cut -c1-7)" ]; then
             echo "version stamp '$stamp' is not the pushed tag and its commit"; exit 1
           fi

@@ -457,7 +457,7 @@ func TestEvents(t *testing.T) {
 	})
 }
 
-// The last change of each quantity is what the whole history tells, however little of it the machine keeps.
+// The last change of each key held is what the whole history tells, however little of it the machine keeps.
 func TestLastChange(t *testing.T) {
 	run := func(history int) *machine.Core {
 		clk := clock.NewDriven(epoch)
@@ -477,12 +477,27 @@ func TestLastChange(t *testing.T) {
 	}
 	m := run(1)
 	kept, _, whole := m.Events(0)
+	if power := statekey.Region("host", statekey.PowerRegion); want[power] == 0 {
+		t.Fatalf("the last changes %v tell of none of %s", want, power)
+	}
 	if whole || want[gpuTemp] == 0 || want[gpuTemp] > kept[0].Events[0].Seq || want[fanRPM] == want[gpuTemp] {
 		t.Fatalf("the last changes %v are not both of a history dropped and of one kept", want)
 	}
 	for k := range holding(t, m) {
-		if got := m.LastChange(k); k.Class() == statekey.QuantityKey && got != want[k] {
+		if got := m.LastChange(k); got != want[k] {
 			t.Errorf("the last change of %s is %d, want %d", k, got, want[k])
+		}
+	}
+}
+
+// The machine forgets the changes of a key that is gone, but for a quantity's, so that names that come and go add up to nothing.
+func TestLastChangeGone(t *testing.T) {
+	m := build(t, rigOpts{})
+	k := statekey.Unplugged("host", "eth0")
+	for _, out := range []bool{true, false} {
+		applied(t, m, cmd(machine.Source{Kind: machine.Operator}, machine.Cable{Computer: "host", Port: "eth0", Out: out}))
+		if got := m.LastChange(k); (got != 0) != out {
+			t.Errorf("with the cable out %t its last change is %d", out, got)
 		}
 	}
 }

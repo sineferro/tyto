@@ -28,14 +28,14 @@ type Instant interface {
 // ClockAt is how far computer's RTC was ahead of the node's clock once every batch of the instant at was applied, whatever
 // of the history was dropped since, as ClockHistory keeps it.
 //
-// LastChange is the sequence number of the last event of quantity, 0 for one that never changed, whatever of the history was
-// dropped since.
+// LastChange is the sequence number of the last event of key, 0 for one that never changed, whatever of the history was
+// dropped since. A key that is gone and is no quantity's is one that never changed.
 type Machine interface {
 	View() Instant
 	Do(c Command) Result
 	Events(after uint64) (batches []Batch, more <-chan struct{}, ok bool)
 	ClockAt(computer string, at time.Time) time.Duration
-	LastChange(quantity statekey.Key) uint64
+	LastChange(key statekey.Key) uint64
 }
 
 // Value is one piece of machine state: a region's state, a firmware slot's version or a signal's reading.

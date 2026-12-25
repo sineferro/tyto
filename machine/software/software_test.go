@@ -178,6 +178,16 @@ func TestProgramOrders(t *testing.T) {
 			h.wantNothing()
 		})
 	}
+	t.Run("a handover ends what an earlier one began", func(t *testing.T) {
+		h := begun(t, "trap '' TERM; echo $$; while :; do sleep 1000; done")
+		pid := line(t, h.console)
+		h.order(backend.Handover)
+		wantGone(t, pid)
+		if next := line(t, h.console); next == pid {
+			t.Errorf("the console has %q again, want a program begun anew", next)
+		}
+		h.wantNothing()
+	})
 	t.Run("a press asks it to end, and its end turns the computer off, whatever its status", func(t *testing.T) {
 		h := begun(t, "trap 'echo ending; exit 7' TERM; echo up; while :; do sleep 1000 & wait; done")
 		h.wantLine("up")
@@ -347,8 +357,11 @@ func TestProgramLeavesNothing(t *testing.T) {
 		wantGone(t, second)
 	})
 	t.Run("as its reaper is killed, which is a crash", func(t *testing.T) {
-		h := begun(t, child+"wait")
+		h := begun(t, "trap 'echo asked' TERM; "+child+"while :; do wait; done")
 		pid := line(t, h.console)
+		// The reaper passes this on only once it has told the program's group, which a program may write ahead of.
+		offer(h.running().guard, askEnd)
+		h.wantLine("asked")
 		if err := h.running().reaper.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
