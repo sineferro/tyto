@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
-	github.com/sineferro/roost v0.2.0
+	github.com/sineferro/roost v0.3.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stmcginnis/gofish v0.29.0
 	go.yaml.in/yaml/v3 v3.0.6

@@ -206,13 +206,15 @@ standard error and goes on without it.
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
-| `platform` | flag |  | the platform tree to write into; required |
+| `platform` | flag |  | the platform tree to write into, or that has the layout; required |
 | `computer` | flag |  | the computer of its hardware that was listed; required |
-| `name` | flag |  | the name of the layout, as that of the firmware level; required |
-| `from` | flag |  | where the listings were taken, in words that the file keeps; required |
+| `name` | flag |  | the name of the layout, as that of the firmware level; required, but with --against |
+| `from` | flag |  | where the listings were taken, in words that the file keeps; required, but with --against |
 | `firmware` | flag |  | the firmware the listings were taken at, as \<kind\>[/\<class\>].\<firmware\>=\<version\>, with commas between |
 | `parts` | flag |  | the components that functions are of, as \<address\>=\<component\>, with commas between |
 | `replace` | flag |  | write in place of a layout of that name |
+| `against` | flag |  | the name of a layout to compare the listings with, in place of writing one; with no flag but --roost, --platform, --computer and --guest |
+| `guest` | flag |  | the listings to compare are of a guest that is shown the layout |
 
 ## `tyto roost scaffold`
 

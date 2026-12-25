@@ -204,7 +204,8 @@ if given, must name the same files in the same order. The run exits 2, naming th
 or a file's digest is not the one the report lists. Without the report it says so, holds no file to a digest,
 and says that it cannot vouch for the output and what it checked: the exit code is the scan's alone. A MAC address in the form of
 a pseudonym is a finding when the report does not list it among those the run wrote; with no list verify says that it cannot
-tell. TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.
+tell, but one in a schema or a registry, which no rule reads, is a finding then too. TYTO_ROOST names the roost whose sanitizer
+directory holds them, as --roost does.
 
 Exit codes:
   0   clean
@@ -509,7 +510,8 @@ a HEAD, a session's create or its logout that was answered 2xx in a trace declar
 stamped output of a trace, a clean scan removes the marker; the directory must hold only what the trace names, as
 its stamp hashed it. Of a trace with no stamp verify says that it cannot vouch for it and what it checked, and the marker
 stays; the exit code is the scan's. A MAC address in the form of a pseudonym is then a finding, unless the report beside the
-trace, <trace directory>.sanitize-report.json, lists it among those the run wrote.
+trace, <trace directory>.sanitize-report.json, lists it among those the run wrote. In a registry or a JSON
+schema it is so of a trace with a stamp too.
 
 Exit codes:
   0   clean
@@ -560,7 +562,7 @@ Available Commands:
   compare     Prove that what tyto serves of a roost is what was captured
   gaps        List what a capture shows that the roost does not say
   init        Make a directory a roost
-  pci         Write a platform's PCI layout from listings of its functions
+  pci         Write a platform's PCI layout from listings, or compare them with it
   scaffold    Write a platform tree from a sanitized capture
 
 Flags:
@@ -839,20 +841,55 @@ gives them: platforms/<platform>/pci/<computer>/<name>.yaml.
 
 Each LISTING is a file in one of three forms, known by its first line:
 
-  functions  a line for each function, as "0000:01:00.0 vendor=0x1234 device=0xabcd class=0x060400 numa=0 root=pci0000:00", the
-             values as sysfs has them; numa and root may be left out, numa may be empty, and any other key is
-             passed over
+  functions  a line for each function, as "0000:01:00.0 vendor=0x1234 device=0xabcd class=0x060400 numa_node=0", a key for
+             each file that sysfs has of it and the value as it is there. Read besides are subsystem_vendor and
+             subsystem_device, revision, secondary_bus_number, current_link_speed and current_link_width, max_link_speed
+             and max_link_width, and root, as root=pci0000:00, the root's directory. All but the first three may be left
+             out or, root aside, be empty; numa is another name of numa_node, and any other key is passed over
   paths      the path of each function below /sys/devices, one to a line, or all that find /sys/devices prints
   lspci      the output of lspci -nn -vv, or with more v
 
 All are of one computer, and are read together: each gives the facts it has, and two that disagree are refused. At least
 one gives the ids and class of every function. A function's parent is written only where a listing proves it: a path, or the
-bus that lspci says a bridge has on its far side. What lspci read as all ones, of a function that had dropped off the bus,
+bus that a bridge is said to have on its far side. What lspci read as all ones, of a function that had dropped off the bus,
 is not known: another listing has to give its class. What no listing says is named in the function's unsaid. No serial number,
 network address or other mark of one unit is read or written, but --from is written as given: name no site and no host.
 
 The layout is for the firmware that --firmware names, or, without it, for every bundle, and is then the computer's only one.
 A layout that roost check would refuse is not written, and one that is there is replaced only with --replace.
+
+With --against nothing is written: the listings are compared with the layout of that name. They are of the computer itself at
+another time, where everything counts, or with --guest of a guest that is shown the layout. What counts is where a function is,
+not its address, as buses are numbered anew when another card is in, or in a guest. Root buses are matched first: each with
+the one of its own number where the two agree in some function, and the others in their order, or all in their order where
+more functions agree so. Of roots in their order as many functions as can be agree, and the first of several that are alike
+are taken. On a root that matches none, every function of the layout is missing and every one listed is extra. Below two that
+match, a function is the one that the same device and function numbers lead to, and, for virtual functions past the bus of
+their card, that is as many buses past it. The listings have to say where each bridge is, but for one with the address and the
+id of a bridge in the layout.
+
+The file is named, then how many functions the layout has and how many of them were found, and "same" or the number of
+differences in each class. Then each difference has a line, at most 20 of a class:
+
+  missing    a function of the layout that is not there
+  extra      one that is there and not in the layout
+  moved      one that is missing at its place where one of its id is extra at another; not a bridge
+  root       a root bus that has another number
+  id, class, subsystem, revision, link, maxLink
+             a number of a function that is found, moved or not
+
+The last two have the layout's first, then what is there.
+
+With --guest two things are told and are no difference. The guest's own devices have a line each that starts with "own", at most
+20: what is on bus 0000:00 or below it and is not in the layout, or is there in place of a function of the layout, which is
+missing then; and an empty port on another root bus that stands for a function 0. And one line counts, by their class, what
+a guest shows otherwise whatever the layout has: the numbers of its root buses; the id, the subsystem, the revision and the
+link of its bridges, which are its hypervisor's, though not their maxLink; and the link of a function that is down on either
+side, as a guest has none that is, and shows none on bus 0000:00.
+What a guest cannot be shown is missing, as what is lost is.
+
+The last line counts what was not compared: a fact that one side alone says, and the place where a side does not say it, for
+which a function is found by its address or its id. The NUMA node is never compared.
 
 Exit codes:
   0   done
@@ -860,18 +897,21 @@ Exit codes:
       cannot be used
   4   a listing, the layout or the roost is refused, or the layout is there already
   5   internal error
+  10  with --against, the listings differ from the layout
 
 Usage:
   tyto roost pci LISTING... [flags]
 
 Flags:
+      --against string         the name of a layout to compare the listings with, in place of writing one; with no flag but --roost, --platform, --computer and --guest
       --computer string        the computer of its hardware that was listed; required
       --firmware string        the firmware the listings were taken at, as <kind>[/<class>].<firmware>=<version>, with commas between
-      --from string            where the listings were taken, in words that the file keeps; required
+      --from string            where the listings were taken, in words that the file keeps; required, but with --against
+      --guest[=true|false]     the listings to compare are of a guest that is shown the layout
   -h, --help[=true|false]      help for pci
-      --name string            the name of the layout, as that of the firmware level; required
+      --name string            the name of the layout, as that of the firmware level; required, but with --against
       --parts string           the components that functions are of, as <address>=<component>, with commas between
-      --platform string        the platform tree to write into; required
+      --platform string        the platform tree to write into, or that has the layout; required
       --replace[=true|false]   write in place of a layout of that name
       --roost string           the roost; the working directory by default (default ".")
 ```
@@ -908,8 +948,10 @@ a capture that lacks it. What is written, as new files under platforms/<platform
 
 With --machine, machines/<machine>.yaml too: one style for each controller that answered, drawn from the head of its first
 answer, and each answered resource as plain data under its style. Its set lists the capture first, which compare holds
-the tree to, and the machine beside it, which scenarios start. The
-file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
+the tree to, and the machine beside it, which scenarios start. A collection that came in pages is written whole, with no
+link to a next page, since the family says how it is paged. One the capture does not hold all of, for a page it lacks, is
+written with the members it has, and is said on standard error, as is one whose count is higher than what its pages
+give. The file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
 characteriser. A capture too large for a machine file, or one the roost's machines have no room left for, is refused.
 
 Each relayed controller written is said on standard error, "relay <id> at <level>:", and whether its level is the one

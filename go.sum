@@ -20,8 +20,8 @@ github.com/prometheus/client_model v0.6.3/go.mod h1:gpN5P9S7Rr6Yr92PiQ+Ixvhf6JZE
 github.com/prometheus/common v0.74.0 h1:6iYW8MsYvmEnXFD9zLGgF0qmReaRhs3OMONu1c/nrLI=
 github.com/prometheus/common v0.74.0/go.mod h1:i/02C+FCst5B1etKgWesNrD49n+onplJCqUCtUKkOeA=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
-github.com/sineferro/roost v0.2.0 h1:f+LpK/tyJamfPx5CxqbYnheY0Qu1SUszAjkIAVwHAg0=
-github.com/sineferro/roost v0.2.0/go.mod h1:K3qwo1yH1eJe+zB4b9rm/D/OO1abuF6Wt/zPvPL7kMQ=
+github.com/sineferro/roost v0.3.0 h1:3vmtBCYTgAAuSaQc1gnmwPeGtUmlalbISPnER7AU6aU=
+github.com/sineferro/roost v0.3.0/go.mod h1:K3qwo1yH1eJe+zB4b9rm/D/OO1abuF6Wt/zPvPL7kMQ=
 github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
 github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
