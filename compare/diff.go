@@ -49,6 +49,9 @@ const (
 	// Outside is of the tree and not of an answer: its Path is the tree's hardware file, and its Where the definition of a
 	// signal that draws from a range the captured value lies outside.
 	Outside Class = "outside"
+	// Cut is of a machine that the set lists beside its capture and not of an answer: its Path is a collection, of which its
+	// Where, the machine's file, lists fewer members than belong to it by its own count or link, and the capture more.
+	Cut Class = "cut"
 )
 
 // maxChanges is the most changes of one body a difference is reported for; More stands for the rest.
@@ -56,7 +59,7 @@ const maxChanges = 64
 
 // Classes are the classes in the order a report counts them.
 var Classes = []Class{Failed, Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form,
-	Outside}
+	Outside, Cut}
 
 // Difference is one way a served answer is not the captured one: the resource's path, the header's name or the body's
 // JSON pointer where the class has one, and the class.

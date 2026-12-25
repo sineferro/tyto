@@ -367,8 +367,11 @@ func pagedStage(t *testing.T, held int) string {
 		testkit.Must(t, err)
 		testkit.Must(t, json.Unmarshal(b, &members))
 		body := func(skip int) []byte {
-			p := `{"@odata.id": "` + systemsAt + `", "Name": "Systems", "Members@odata.count": 3, "Members": [` +
-				string(members.Members[0]) + `]`
+			member := string(members.Members[0])
+			if skip > 0 {
+				member = `{"@odata.id": "` + systemsAt + `/` + strconv.Itoa(skip+1) + `"}`
+			}
+			p := `{"@odata.id": "` + systemsAt + `", "Name": "Systems", "Members@odata.count": 3, "Members": [` + member + `]`
 			if skip < 2 {
 				p += `, "Members@odata.nextLink": "` + systemsAt + `?$skip=` + strconv.Itoa(skip+1) + `"`
 			}
@@ -411,6 +414,52 @@ func TestRunPaged(t *testing.T) {
 			})
 		}
 	})
+}
+
+// A machine beside a sanitized capture is held to list as many members of a collection as the capture does on all its pages,
+// where its own body says that more belong to it.
+func TestRunCutMachine(t *testing.T) {
+	t.Parallel()
+	const listed = "collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}"
+	first := `body: {"@odata.type": "#ComputerSystemCollection.ComputerSystemCollection", Name: Systems, ` +
+		`Members: [{"@odata.id": /redfish/v1/Systems/1}], "Members@odata.count": 3, ` +
+		`"Members@odata.nextLink": "/redfish/v1/Systems?$skip=1"}`
+	const cut = "stage/bmc/L1: 1 differences: cut 1\n  " + systemsAt + " cut machines/beside.yaml\n"
+	for _, c := range []struct {
+		name, captures, systems, want string
+		held                          int
+		code                          exit.Kind
+	}{
+		{"its first page alone", "{sanitized: stagecap}, {machine: beside}", first, cut, 3, ExitDiffers},
+		{"fewer members and no more by its own count", "{sanitized: stagecap}, {machine: beside}", listed,
+			"stage/bmc/L1: same\n", 3, exit.OK},
+		{"its first page, which is all the capture has", "{sanitized: stagecap}, {machine: beside}", first,
+			"stage/bmc/L1: 1 differences: query 1\n  " + systemsAt + "?$skip=1 query\n", 1, ExitDiffers},
+		{"its first page, as the primary itself", "{machine: beside}, {sanitized: stagecap}", first,
+			"stage/bmc/L1: 1 differences: query 1\n  " + systemsAt + "?$skip=1 query\n", 3, ExitDiffers},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			machine, err := os.ReadFile(filepath.Join(machines.Own(t), "machines", "stage.yaml"))
+			testkit.Must(t, err)
+			if strings.Count(string(machine), listed) != 1 {
+				t.Fatal("the stage machine lists its systems otherwise")
+			}
+			dir := pagedStage(t, c.held)
+			testkit.Must(t, os.WriteFile(filepath.Join(dir, "machines", "beside.yaml"),
+				[]byte(strings.Replace(string(machine), listed, c.systems, 1)), 0o600))
+			file := filepath.Join(dir, "platforms/stage/controllers/bmc/L1.yaml")
+			set, err := os.ReadFile(file)
+			testkit.Must(t, err)
+			testkit.Must(t, os.WriteFile(file, []byte(strings.Replace(string(set), "{sanitized: stagecap}", c.captures, 1)),
+				0o600))
+			var out strings.Builder
+			err = Run(context.Background(), dir, []string{"stage/bmc/L1"}, &out, clock.Real())
+			if out.String() != c.want || exit.Code(err) != int(c.code) {
+				t.Errorf("Run = %v, out %q; want %d, %q", err, out.String(), c.code, c.want)
+			}
+		})
+	}
 }
 
 // A family that answers its queries only after a delay is compared on its pages as they are captured: the node's time
