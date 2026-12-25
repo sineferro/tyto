@@ -271,7 +271,7 @@ func (s *Sim) queried(ctx context.Context, r *Request, a Answer, view View) Answ
 	}
 	view = s.timing(view)
 	a, _ = s.read(ctx, r, Resource{Status: a.Status, Header: a.Header, Body: a.Body}, nil, true, true, view)
-	a.Header = Dated(firstDate(a.Header), s.Time(view))
+	a.Header = Dated(a.Header, s.Time(view))
 	return a
 }
 

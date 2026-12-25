@@ -4,12 +4,14 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -47,6 +49,9 @@ func heldRig(t *testing.T, q profile.Queries) *wrig {
 	coll(sessionsPath, "Session", ref(sessionsPath+"/DEAD"))
 	coll(heldLogged, "LogEntry", "")
 	coll(heldSubs, "EventDestination", "")
+	subs := tree[heldSubs]
+	subs.Header = append(subs.Header, hdr("Date", "one", "date", "another")...)
+	tree[heldSubs] = subs
 	coll(tasks, "Task", ref(tasks+"/DEAD"))
 	tree[heldLog] = allowing("GET", `{"@odata.id":"`+heldLog+`","Entries":`+ref(heldLogged)+`}`)
 	tree["/redfish/v1/TaskService"] = allowing("GET", `{"@odata.id":"/redfish/v1/TaskService","Tasks":`+ref(tasks)+`}`)
@@ -160,6 +165,22 @@ func TestQueriesOfHeldCollections(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A collection whose capture has two dates is answered with one, whether it is as captured, the controller's own or queried.
+func TestHeldCollectionHasOneDate(t *testing.T) {
+	r := heldRig(t, qServed(2))
+	dates := func(when, query string) {
+		t.Helper()
+		got := wire.Values(getQuery(r.sim, heldSubs, query, basicFor(viewer)).Header, "Date")
+		if want := r.sim.Clock().UTC().Format(http.TimeFormat); len(got) != 1 || got[0] != want {
+			t.Errorf("%s, GET ?%s is dated %q, want %q alone", when, query, got, want)
+		}
+	}
+	dates("holding one", "")
+	dates("holding one", "$top=1")
+	wantStatus(t, r.do("DELETE", heldSubs+"/1", "", basicFor(admin)), 200, "its DELETE")
+	dates("as captured", "")
 }
 
 // The only member of a collection that a controller holds itself is answered as a GET of it is.

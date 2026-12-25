@@ -330,9 +330,9 @@ func TestNotFound(t *testing.T) {
 func TestDated(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("X", 3600))
 	got := controller.Dated(hdr("date", "old", "A", "1", "Date", "older"), at)
-	want := hdr("date", "Fri, 02 Jan 2026 02:04:05 GMT", "A", "1", "Date", "Fri, 02 Jan 2026 02:04:05 GMT")
+	want := hdr("date", "Fri, 02 Jan 2026 02:04:05 GMT", "A", "1")
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Dated = %v, want %v: every Date in place, in GMT", got, want)
+		t.Errorf("Dated = %v, want %v: the first Date alone, in place, in GMT", got, want)
 	}
 	in := hdr("A", "1")
 	if got := controller.Dated(in, at); len(got) != 2 || len(in) != 1 {

@@ -342,7 +342,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 	default:
 		a = s.notAllowed(r.Method, res)
 	}
-	a.Header = Dated(firstDate(a.Header), s.Time(view))
+	a.Header = Dated(a.Header, s.Time(view))
 	return a
 }
 
@@ -350,19 +350,6 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 func (s *Sim) pin(r *Request) bool {
 	values, ok := patched(r.Body)
 	return ok && s.pins.Write(r.Path, values)
-}
-
-// firstDate is head with any Date after its first left out, so an answer carries one.
-func firstDate(head []wire.Header) []wire.Header {
-	seen := false
-	return slices.DeleteFunc(slices.Clone(head), func(h wire.Header) bool {
-		if !strings.EqualFold(h.Name, "Date") {
-			return false
-		}
-		dup := seen
-		seen = true
-		return dup
-	})
 }
 
 // writes are the methods a replay refuses as writes; any other but GET is not allowed, and carries no body.
@@ -380,16 +367,20 @@ func (s *Sim) acts(path string) bool {
 	return ok && res.Status/100 == 2
 }
 
-// Dated is head with its Date at, in RFC 7231 form, where the head has one; at the end where it has none.
+// Dated is head with its Date at, in RFC 7231 form, where the head has its first one; at the end where it has none. An answer
+// carries one, whatever its capture does.
 func Dated(head []wire.Header, at time.Time) []wire.Header {
 	date := at.UTC().Format(http.TimeFormat)
-	out := slices.Clone(head)
+	out := make([]wire.Header, 0, len(head)+1)
 	found := false
-	for i, h := range out {
+	for _, h := range head {
 		if strings.EqualFold(h.Name, "Date") {
-			out[i] = wire.Header{Name: h.Name, Value: date}
-			found = true
+			if found {
+				continue
+			}
+			h, found = wire.Header{Name: h.Name, Value: date}, true
 		}
+		out = append(out, h)
 	}
 	if !found {
 		out = append(out, wire.Header{Name: "Date", Value: date})
