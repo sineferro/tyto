@@ -23,6 +23,10 @@ type Controller struct {
 	Tell func(time.Time) time.Time
 	// Guard runs each goroutine of the Runner's and takes a panic in it.
 	Guard func(func())
+	// Itself runs what the controller does by itself, as a request's write is run, or not at all where the controller is down;
+	// Reset makes a reset, its own or its computer's, as one a client asks for is made.
+	Itself func(func())
+	Reset  func(machine.Reset) machine.Result
 }
 
 // Runner runs the updates of one controller and holds its Tasks. Its lock is held over a flash, and so over the hooks that the
@@ -56,6 +60,7 @@ type Task struct {
 	Percent    int
 	Exception  bool
 	Messages   []string
+	State      string    // the TaskState while it runs, "" for Running
 	Start, End time.Time // on the controller's clock as it then was
 }
 
@@ -83,7 +88,7 @@ func (r *Runner) End(run int, set func(*Run)) {
 func (r *Runner) Claim(run int) (epoch int, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.claimed != 0 && r.claimedIn == r.epoch || r.flights > 0 || r.stalled() {
+	if r.claimed != 0 && r.claimedIn == r.epoch || r.flights > 0 || r.stalled() || r.restarting() {
 		return 0, false
 	}
 	r.claimed, r.claimedIn = run, r.epoch
@@ -256,7 +261,8 @@ func (r *Runner) Carry(from *Runner) {
 	var next []*flight
 	for _, f := range going {
 		// A stall is the memory of the controller left, which the next does not hold.
-		g := &flight{run: f.run, task: f.task, slots: slices.Clone(f.slots), phase: f.phase, cfg: f.cfg}
+		g := &flight{run: f.run, task: f.task, slots: slices.Clone(f.slots), phase: f.phase, cfg: f.cfg,
+			life: f.life, reset: f.reset, nudged: make(chan struct{}, 1)}
 		if f.held != "" {
 			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
 			moved()
@@ -329,11 +335,16 @@ func (r *Runner) stalled() bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(r.flying)), func(f *flight) bool { return f.held != "" })
 }
 
+// restarting says whether the controller has a reset to make by itself, which would end an update begun before it; r.mu is held.
+func (r *Runner) restarting() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(r.flying)), r.owes)
+}
+
 // begin holds the flight f and its Task t; one past its transfer counts among the flights.
 func (r *Runner) begin(f *flight, t Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.flying[f.run] = f
+	r.flying[f.run], f.life = f, r.epoch
 	if f.phase != PhaseTransfer {
 		r.flights++
 	}

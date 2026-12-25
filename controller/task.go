@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"cmp"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ func taskView(t update.Task, path string, u *update.Config) []byte {
 	state, status, severity, percent := "Completed", "OK", "OK", 100
 	switch {
 	case t.Running:
-		state, percent = "Running", t.Percent
+		state, percent = cmp.Or(t.State, "Running"), t.Percent
 	case t.Exception:
 		state, status, severity = "Exception", "Critical", "Critical"
 		percent = t.Percent

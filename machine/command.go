@@ -59,7 +59,8 @@ type scope struct {
 	anyReset, anyStart bool   // of guest: whether the word is taken whatever resets came since, and of any start there was
 }
 
-// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped.
+// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped. Of
+// a reset that is applied it is InTransition where one of its class is under way already, to which it added nothing.
 type Result struct {
 	Outcome    Outcome
 	Constraint string
@@ -159,11 +160,12 @@ func (m *Core) run(c Command, now time.Time) (*txn, Result) {
 		return nil, r
 	}
 	tx := m.begin(now)
-	if r := c.Act.do(m, tx, c.From); r.Outcome != "" {
+	r := c.Act.do(m, tx, c.From)
+	if r.Outcome != "" {
 		return nil, r
 	}
 	m.relink(tx)
-	return tx, Result{Outcome: Applied}
+	return tx, Result{Outcome: Applied, Constraint: r.Constraint}
 }
 
 // gate checks a command's form and whether its source may make it: it answers one that may not be made, and no other.

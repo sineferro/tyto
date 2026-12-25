@@ -35,7 +35,7 @@ func stepped(t *testing.T, at string) *update.Config {
 			"z": both("3", "a")},
 		Steps: &platform.Steps{Refusal: "blocked",
 			Next: map[string][]string{"b1": {"b2"}, "b2": {"b3"}, "b3": {}, "z": {}}}}
-	refusals := map[string]platform.UpdateRefusal{"blocked": {Now: &profile.Refusal{Status: 409, Form: profile.Redfish,
+	refusals := map[string]platform.UpdateRefusal{"blocked": {Now: &platform.UpdateAnswer{Status: 409, Form: profile.Redfish,
 		Message: "ResourceInUse"}}}
 	s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Refusals: refusals}})
 	if err != nil {

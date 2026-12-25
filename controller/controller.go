@@ -61,6 +61,7 @@ type Sim struct {
 	cycling    bool      // down for an AC cycle it handed on, until the cycle is over
 	cycle      string    // the computer of the AC cycle a request hands on once it gives its turn
 	acCycle    func(computer string)
+	asOwn      func(do func())
 	boot       time.Duration
 	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own        []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
@@ -83,7 +84,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	if clk == nil {
 		return nil, errClock
 	}
-	set := settings{guard: func(f func()) { f() }}
+	set := settings{guard: func(f func()) { f() }, asOwn: func(do func()) { do() }}
 	for _, o := range opts {
 		o(&set)
 	}
@@ -99,7 +100,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		binding: set.binding, tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes,
 		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
 		guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
-		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
+		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle, asOwn: set.asOwn}
 	s.ipmi.log.clk = s.clk
 	s.reports.goBy(s.clock)
 	if set.binding != nil {

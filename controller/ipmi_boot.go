@@ -224,13 +224,13 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 	case act == nil:
 		return false
 	case boots && s.asideOf(path, overIPMI):
-		if b.Order != nil && !s.actOn(machine.BootOrder{Computer: b.Computer, Entries: b.Order}) {
+		if b.Order != nil && s.actOn(machine.BootOrder{Computer: b.Computer, Entries: b.Order}).Outcome != machine.Applied {
 			return false
 		}
 		s.wmu.Lock()
 		s.ipmi.boot.aside = asideOfBoot(b)
 		s.wmu.Unlock()
-	case !s.actOn(act):
+	case s.actOn(act).Outcome != machine.Applied:
 		return false
 	}
 	if boots && !overIPMI && !s.ipmi.chassis.Boot.Split {

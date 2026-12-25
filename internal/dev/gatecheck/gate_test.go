@@ -163,8 +163,9 @@ func TestParseGates(t *testing.T) {
 		if a := model["ACCT"]; !slices.Equal(a, []string{"T-ACCT-001", "T-ACCT-002"}) {
 			t.Errorf("ACCT = %v, want T-ACCT-001 and T-ACCT-002", a)
 		}
-		if u := model["UPDATE"]; !slices.Equal(u, []string{"T-UPDATE-001", "T-UPDATE-002", "T-UPDATE-003", "T-UPDATE-004"}) {
-			t.Errorf("UPDATE = %v, want T-UPDATE-001..004", u)
+		if u := model["UPDATE"]; !slices.Equal(u, []string{"T-UPDATE-001", "T-UPDATE-002", "T-UPDATE-003", "T-UPDATE-004",
+			"T-UPDATE-005"}) {
+			t.Errorf("UPDATE = %v, want T-UPDATE-001..005", u)
 		}
 		if a := model["ACTION"]; !slices.Equal(a, []string{"T-ACTION-001", "T-ACTION-002", "T-ACTION-003"}) {
 			t.Errorf("ACTION = %v, want T-ACTION-001..003", a)

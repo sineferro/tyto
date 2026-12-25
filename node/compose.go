@@ -33,12 +33,12 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 	}
 	l := newLife(n.index)
 	clk := nodeclock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
-	pinned := controller.WithPins(t.Pins(n.pins), n.cfg.PinWrites)
-	relays, err := n.relays(l, c, t, mo, seed, clk, pinned)
+	shared := []controller.Option{controller.WithPins(t.Pins(n.pins), n.cfg.PinWrites), controller.WithItself(n.itself)}
+	relays, err := n.relays(l, c, t, mo, seed, clk, shared)
 	if err != nil {
 		return nil, nil, err
 	}
-	opts := []controller.Option{pinned, relays}
+	opts := append(slices.Clip(shared), relays)
 	if mo != nil {
 		opts = append(opts, controller.WithGuard(n.guard(l, string(answerer.BMC))), controller.WithACCycle(n.cycle))
 	}
@@ -68,7 +68,7 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 
 // relays gives l the controllers that the BMC of c relays to, each behind its relay, and the BMC its way to them.
 func (n *Node) relays(l *life, c *blueprint.Composition, t *recorded.Tree, mo *model, seed []byte, clk clock.Clock,
-	pinned controller.Option) (controller.Option, error) {
+	shared []controller.Option) (controller.Option, error) {
 	relayed := map[answerer.ID]*relay{}
 	var all []controller.Relayer
 	for _, id := range c.Relayed {
@@ -78,7 +78,7 @@ func (n *Node) relays(l *life, c *blueprint.Composition, t *recorded.Tree, mo *m
 		}
 		r := &relay{n: n, id: id, rep: c.Reports[id], skew: of.Skew, host: of.Host, ready: of.Ready, notReady: of.NotReady,
 			queries: of.Queries, view: of.View}
-		opts := []controller.Option{pinned}
+		opts := slices.Clip(shared)
 		if ld := l.ladder(mo.ladder(id), seed, id); ld != nil {
 			r.load = surf.New(clk, platform.Surface{}, nil, ld)
 			opts = append(opts, controller.WithRebooted(r.load.Rebooted))

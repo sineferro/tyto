@@ -596,14 +596,15 @@ func (f *flashed) successor(t *testing.T, cfg update.Config) *wrig {
 }
 
 // successorOn is a controller on m that takes the place of the first, taking updates as cfg says, or none where it is nil.
-func (f *flashed) successorOn(t *testing.T, m *machinetest.Machine, cfg *update.Config) *wrig {
+func (f *flashed) successorOn(t *testing.T, m *machinetest.Machine, cfg *update.Config,
+	opts ...controller.Option) *wrig {
 	t.Helper()
 	w := withReset(writesWith(f.f.forms, nil))
 	w.Update = cfg
 	sessions := sessionsFrom([]byte("seed-writes-"+f.f.name),
 		[]controller.Account{admin, admin2, viewer, operator, roleless, auditor}, f.f.rules)
-	sim, err := controller.New(writeTree(), direct, m, f.clk, controller.WithSessions(sessions),
-		controller.WithWrites(w), controller.WithBootTime("bmc", bootPause))
+	sim, err := controller.New(writeTree(), direct, m, f.clk, append([]controller.Option{controller.WithSessions(sessions),
+		controller.WithWrites(w), controller.WithBootTime("bmc", bootPause)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

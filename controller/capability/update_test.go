@@ -70,36 +70,40 @@ func TestFirmwareUpdate(t *testing.T) {
 	t.Run("a set that states phases gives them and the rule of each firmware", func(t *testing.T) {
 		hw := &platform.Hardware{
 			Components: map[string]platform.Component{"bios": {Kind: "bios", Firmware: []string{"fw"}},
-				"gpu1": {Kind: "gpu", Class: "x", Firmware: []string{"fw"}}},
-			Wiring: map[string]platform.Wiring{"": {Flash: []string{"bios", "gpu1"}}},
+				"gpu1": {Kind: "gpu", Class: "x", Firmware: []string{"fw"}}, "bmc1": {Kind: "bmc", Firmware: []string{"image"}}},
+			Wiring: map[string]platform.Wiring{"bmc": {Power: "host", Flash: []string{"bios", "gpu1", "bmc1"}}},
 			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset", ApplyFor: time.Minute,
 				Interrupted: platform.Recovery, Recovery: "BOOT-1"}, "gpu/x.fw": {RealisedBy: "ac-cycle"},
-				"gpu.fw": {RealisedBy: "ac-cycle", ApplyFor: time.Hour}},
+				"gpu.fw": {RealisedBy: "ac-cycle", ApplyFor: time.Hour}, "bmc.image": {RealisedBy: "controller-reset"}},
 		}
 		phases := &platform.PhaseSet{Transfer: platform.TransferPhase{Messages: []string{"T.1"}},
-			Verify:   platform.VerifyPhase{For: 10 * time.Second, Messages: []string{"V.1"}},
-			Apply:    platform.ApplyPhase{For: 2 * time.Minute},
-			Activate: platform.ActivatePhase{Messages: []string{"W.1"}}}
-		ctx := capability.Context{ID: "", Hardware: hw, Ledger: update.NewLedger()}
+			Verify: platform.VerifyPhase{For: 10 * time.Second, Messages: []string{"V.1"}},
+			Apply:  platform.ApplyPhase{For: 2 * time.Minute},
+			Activate: platform.ActivatePhase{Messages: []string{"W.1"}, State: "Pending",
+				Resets: []string{"controller-reset", "dc-cycle"}}}
+		ctx := capability.Context{ID: "bmc", Hardware: hw, Ledger: update.NewLedger()}
 		on, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Phases: phases}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		u := on.Writes(controller.Writes{}).Update
 		want := update.Phases{Transfer: []string{"T.1"}, Verify: update.PhaseTime{For: 10 * time.Second,
-			Messages: []string{"V.1"}}, Apply: update.PhaseTime{For: 2 * time.Minute}, Activate: []string{"W.1"}}
+			Messages: []string{"V.1"}}, Apply: update.PhaseTime{For: 2 * time.Minute}, Activate: []string{"W.1"},
+			ActivateState: "Pending"}
 		if u.Phases == nil || !slices.Equal(u.Phases.Transfer, want.Transfer) || u.Phases.Verify.For != want.Verify.For ||
 			!slices.Equal(u.Phases.Verify.Messages, want.Verify.Messages) || u.Phases.Apply.For != want.Apply.For ||
-			!slices.Equal(u.Phases.Activate, want.Activate) {
+			!slices.Equal(u.Phases.Activate, want.Activate) || u.Phases.ActivateState != want.ActivateState {
 			t.Errorf("the phases are %+v, want %+v", u.Phases, want)
 		}
 		for _, c := range []struct {
 			part, firmware string
 			want           update.FlashRule
 		}{
-			{"bios", "fw", update.FlashRule{Apply: time.Minute, Recovery: "BOOT-1"}},
+			{"bios", "fw", update.FlashRule{Apply: time.Minute, Recovery: "BOOT-1",
+				Reset: machine.Reset{Target: "host", Class: machine.DCCycle}}},
 			{"gpu1", "fw", update.FlashRule{}},
 			{"nic1", "fw", update.FlashRule{}},
+			{"bmc1", "image", update.FlashRule{Reset: machine.Reset{Target: "bmc", Class: machine.ControllerReset}}},
 		} {
 			if got := u.Rule(c.part, c.firmware); got != c.want {
 				t.Errorf("the rule of %s %s is %+v, want %+v", c.part, c.firmware, got, c.want)
@@ -110,7 +114,7 @@ func TestFirmwareUpdate(t *testing.T) {
 		}
 		for _, lock := range [][]string{{"manager-reset"}, {"writes"}, {"writes", "manager-reset"}} {
 			locked, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Phases: phases,
-				Lock: lock, Busy: "busy", Refusals: map[string]platform.UpdateRefusal{"busy": {Now: &profile.Refusal{
+				Lock: lock, Busy: "busy", Refusals: map[string]platform.UpdateRefusal{"busy": {Now: &platform.UpdateAnswer{
 					Status: 409, Form: profile.Redfish, Message: "ResourceInUse"}}}}})
 			if err != nil {
 				t.Fatal(err)
@@ -161,7 +165,7 @@ func TestFirmwareUpdate(t *testing.T) {
 	t.Run("a set that states how it treats an update's targets gives that form, and one that states nothing none",
 		func(t *testing.T) {
 			ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
-			bad := map[string]platform.UpdateRefusal{"not-flashed": {Now: &profile.Refusal{Status: 400}}}
+			bad := map[string]platform.UpdateRefusal{"not-flashed": {Now: &platform.UpdateAnswer{Status: 400}}}
 			for _, want := range []string{"not-flashed", ""} {
 				s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Targets: want,
 					Refusals: bad}})

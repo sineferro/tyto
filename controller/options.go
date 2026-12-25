@@ -28,6 +28,7 @@ type settings struct {
 	own       []string
 	rebooted  func(by string)
 	acCycle   func(computer string)
+	asOwn     func(do func())
 	tagSeed   []byte
 	clockOf   string
 	managers  []string
@@ -68,6 +69,10 @@ func WithRebooted(fn func(by string)) Option { return func(s *settings) { s.rebo
 // answered and has given its turn, the controller down from its answer until fn returns. fn may run on the goroutine of
 // another write that took the turn next. Without it, such a write is refused as one the machine did not carry out.
 func WithACCycle(fn func(computer string)) Option { return func(s *settings) { s.acCycle = fn } }
+
+// WithItself has fn run each act that the controller does by itself, and not for a request, before it returns: a node's holds off
+// its operator meanwhile. do takes the writer turn. Without it, do is run as it is.
+func WithItself(fn func(do func())) Option { return func(s *settings) { s.asOwn = fn } }
 
 // WithRelays has the controller relay each request to the relay route names for its path, which answers it; a nil
 // answer is a path of the controller's own. all, where given, is every relay that route may name, so that a body which none

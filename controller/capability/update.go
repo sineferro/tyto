@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
@@ -44,7 +45,10 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 		u.FetchFailed = p.FetchFailed
 	}
 	for name, r := range p.Refusals {
-		out := update.Refusal{Now: r.Now}
+		var out update.Refusal
+		if r.Now != nil {
+			out.Now = &profile.Refusal{Status: r.Now.Status, Form: r.Now.Form, Message: r.Now.Message}
+		}
 		if r.Task != nil {
 			out.Task = &update.TaskEnd{Phase: r.Task.Phase, Messages: slices.Clone(r.Task.Messages)}
 		}
@@ -61,13 +65,22 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	hw, id := ctx.Hardware, ctx.ID
 	if ph := p.Phases; ph != nil {
 		u.Phases = &update.Phases{Transfer: slices.Clone(ph.Transfer.Messages), Activate: slices.Clone(ph.Activate.Messages),
-			Verify:    update.PhaseTime{For: ph.Verify.For, Messages: slices.Clone(ph.Verify.Messages)},
-			Apply:     update.PhaseTime{For: ph.Apply.For, Messages: slices.Clone(ph.Apply.Messages)},
-			LockReset: slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes"),
+			ActivateState: ph.Activate.State,
+			Verify:        update.PhaseTime{For: ph.Verify.For, Messages: slices.Clone(ph.Verify.Messages)},
+			Apply:         update.PhaseTime{For: ph.Apply.For, Messages: slices.Clone(ph.Apply.Messages)},
+			LockReset:     slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes"),
 			TaskAtApply: p.Task.Completes == platform.CompletesApplied}
 		u.Rule = func(component, firmware string) update.FlashRule {
 			r, _ := hw.FirmwareRule(component, firmware)
-			return update.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery}
+			by := machine.Reset{Class: machine.ResetClass(ph.Activate.Reset(r.RealisedBy))}
+			switch by.Class {
+			case "":
+			case machine.ControllerReset:
+				by.Target = id
+			default:
+				by.Target = hw.Wiring[id].Power
+			}
+			return update.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery, Reset: by}
 		}
 	}
 	u.Slots = func(sets map[string]string) []machine.WriteSlot {

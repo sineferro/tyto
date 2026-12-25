@@ -692,21 +692,30 @@ messages. After the verify's `for` the images are flashed, in one act of the mac
 firmware is flashed for its rule's `applyFor`, or the apply phase's `for`, counted from the verify's end however the
 clock is advanced. When the flash ends the image waits pending, the run is in `activate`, and the controller is free;
 the reset that realises it completes the run, and the task with it. A computer that is powered off and then on again
-realises what a DC cycle of it does, as its power comes on. A set whose `task` states `completes: applied` has the
-task `Completed`, at 100 %, as soon as the flash ends, and nothing changes it from then; the run stays in `activate` until
-the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. Until the
-verify and the apply end the controller is busy, and a second update is refused as its `busy` form. A controller reset
-or a level move during the verify abandons the update; a client that goes once it has the 202 abandons nothing. Once it
-is applying the update is the machine's, and runs on through a level move. What takes a part's power ends its flash: a
-cut of AC, or a power-off or DC cycle that the chart carries to the part. So does the controller that flashes it going
-away, by its own reset or with the unit's AC: a controller is on standby power, and a chart that carries a power-off,
-standby or DC cycle to a part holding a controller's own image is refused. A warm reset takes no part's power, and an OS
-that restarts or shuts down its host takes only what the chart carries the power-off to, so a BMC's flash runs on
-through both. A part that is taken out loses its power too, and a flash of one that is out is refused. An ended flash leaves what the firmware's `interrupted` rule says: the run is `interrupted` and holds the
-first `outcome`, the task ends in an exception, and `status` counts it. A part left `dark` answers nothing, and a
-controller whose own image it holds is down, through a return of AC and a restore of a snapshot, until `replace` brings
-the part back; `reseat` does not. A part a rule may leave `dark` must have its serial bound, or the node refuses the
-roost. A part left on `fallback` keeps its version and shows a mark a binding may read. Without `phases` an update
+realises what a DC cycle of it does, as its power comes on. A set whose `task` states `completes: applied` has the task
+`Completed`, at 100 %, as soon as the flash ends, and nothing changes it from then; the run stays in `activate` until
+the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. A set
+whose `activate` states `resets` has the controller make the reset by itself, once, as soon as the flash ends, as many
+BMCs restart after their own update: its computer's `host-reset` or `dc-cycle` first, then its own `controller-reset`.
+It is the reset a client asks for, so the BMC answers nothing while it boots, and its sessions and tasks go as they do
+then. While the computer is in a power transition the controller waits for its end, and refuses another update as its
+`busy` form. Where the machine refuses the reset for another reason, or the computer is off, the image waits as in a set
+that states none. A reset of the controller, a crash or a restore that comes first ends the wait, and the controller
+makes none: a snapshot holds the pending image and not the update. The controller waits for the operator's act under
+way, so a `clock-advance` that goes past the flash's end has the reset come after it, or at a schedule entry on its way,
+and not at the flash's end. Until the verify and the apply end the controller is busy, and a second update is refused as
+its `busy` form. A controller reset or a level move during the verify abandons the update; a client that goes once it
+has the 202 abandons nothing. Once it is applying the update is the machine's, and runs on through a level move. What
+takes a part's power ends its flash: a cut of AC, or a power-off or DC cycle that the chart carries to the part. So does
+the controller that flashes it going away, by its own reset or with the unit's AC: a controller is on standby power, and
+a chart that carries a power-off, standby or DC cycle to a part holding a controller's own image is refused. A warm
+reset takes no part's power, and an OS that restarts or shuts down its host takes only what the chart carries the
+power-off to, so a BMC's flash runs on through both. A part that is taken out loses its power too, and a flash of one
+that is out is refused. An ended flash leaves what the firmware's `interrupted` rule says: the run is `interrupted` and
+holds the first `outcome`, the task ends in an exception, and `status` counts it. A part left `dark` answers nothing,
+and a controller whose own image it holds is down, through a return of AC and a restore of a snapshot, until `replace`
+brings the part back; `reseat` does not. A part a rule may leave `dark` must have its serial bound, or the node refuses
+the roost. A part left on `fallback` keeps its version and shows a mark a binding may read. Without `phases` an update
 completes at once, as it did.
 
 In such a set a refusal by a task, armed or the image's own, runs as a taken update would until its phase: the 202 holds a
@@ -715,22 +724,22 @@ exception as the verify ends for a refusal in `verify`, or in `apply`, which it 
 apply's messages from there and ends after the apply's time. Nothing is flashed. A refusal in `transfer` ends at once,
 after the `transfer` messages, as every refusal does in a set without `phases`.
 
-`update-stall` holds an update that sets versions in a set with `phases` in the phase it names, as a BMC whose update hangs
-does, for no cause tyto models. It applies to updates as `update-refuse` does, by `controller`, `component`, `count` and
-`window`, which choose the updates it holds when they are taken into their phases. Its count is spent only by an update
-that reaches the phase: one refused, one that sets nothing, or one that ends before the phase takes none of it. A window
-chooses and does not bound: an update a stall holds stays held once the window shuts, until it is cleared. The update
-runs until it reaches the phase and then stays there however far the clock goes: its task is `Running`
-at the phase's percent (0 in `transfer`, 25 in `verify`, 50 in `apply`, 75 in `activate`) with no end time, its run says
-`"stalled": true`, and the controller is busy, its `lock` holding as the phase's would. Nothing of the stalled phase
-reaches the machine: a stall in `apply` shows the apply's messages and flashes nothing. A stall in `activate` holds the
-run there even once a reset realises its images, and the task of a set with `completes: applied` is not completed before
-it ends. Clearing the stall, with `update-stall-clear`, lets the update go on: the
-stalled phase runs whole from the clear. A controller reset or a level move abandons an update stalled in `transfer`,
-`verify` or `apply`, and ends a stall in `activate`, whose update then goes on as it would; so does a crash, whose
-controllers start again as after their reset. A node none of whose
-controllers runs its updates in phases answers 409 to a stall and its clear; `updates` lists what is armed under
-`stalls`.
+`update-stall` holds an update that sets versions in a set with `phases` in the phase it names, as a BMC whose update
+hangs does, for no cause tyto models. It applies to updates as `update-refuse` does, by `controller`, `component`,
+`count` and `window`, which choose the updates it holds when they are taken into their phases. Its count is spent only
+by an update that reaches the phase: one refused, one that sets nothing, or one that ends before the phase takes none of
+it. A window chooses and does not bound: an update a stall holds stays held once the window shuts, until it is cleared.
+The update runs until it reaches the phase and then stays there however far the clock goes: its task is `Running`, or in
+the `state` that the set gives its `activate`, at the phase's percent (0 in `transfer`, 25 in `verify`, 50 in `apply`,
+75 in `activate`) with no end time, its run says `"stalled": true`, and the controller is busy, its `lock` holding as
+the phase's would. Nothing of the stalled phase reaches the machine: a stall in `apply` shows the apply's messages and
+flashes nothing. A stall in `activate` holds the run there even once a reset realises its images, holds back a reset the
+controller would make by itself, and the task of a set with `completes: applied` is not completed before it ends.
+Clearing the stall, with `update-stall-clear`, lets the update go on: the stalled phase runs whole from the clear. A
+controller reset or a level move abandons an update stalled in `transfer`, `verify` or `apply`, and ends a stall in
+`activate`, whose update then goes on as it would; so does a crash, whose controllers start again as after their reset.
+A node none of whose controllers runs its updates in phases answers 409 to a stall and its clear; `updates` lists what
+is armed under `stalls`.
 
 Each of a task's messages holds its `MessageId` and `Severity`, and its `Message` and `MessageArgs` where they are known: the
 text from the set's `task.messages`, else from the message registry that the capture holds, and the arguments from the set. A

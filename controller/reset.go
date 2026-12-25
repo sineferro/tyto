@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -122,8 +123,8 @@ func (s *Sim) Continue(from *Sim) {
 // reboot boots the controller, by the act by; from its factory defaults where factory is set. Its sessions end, but for
 // those of a platform that keeps them across a reset, where the reset is clean: one its service exits by itself for.
 func (s *Sim) reboot(factory, clean bool, by string) {
-	if s.updates != nil {
-		s.updates.Reset()
+	if u := cmp.Or(s.updates, s.carried); u != nil {
+		u.Reset()
 	}
 	if s.table != nil {
 		if !clean || s.writeRules == nil || !s.writeRules.ResetKeepsSessions {
@@ -255,6 +256,26 @@ func (s *Sim) managerReset(r *Request, now time.Time) Answer {
 	return a
 }
 
+// itself runs do, which the controller does by itself, in the writer turn, unless it is down.
+func (s *Sim) itself(do func()) {
+	s.asOwn(func() {
+		defer s.operate()()
+		if !s.Down() {
+			do()
+		}
+	})
+}
+
+// resetBy makes the reset r, which the controller makes by itself, as one that a client asks for: its own as the graceful
+// restart of its manager, its computer's as an act of the machine's. The writer turn is held.
+func (s *Sim) resetBy(r machine.Reset) machine.Result {
+	if r.Class == machine.ControllerReset {
+		s.reboot(false, true, byManagerReset)
+		return machine.Result{Outcome: machine.Applied}
+	}
+	return s.actOn(r)
+}
+
 // ActOf is what a reset act does to computer c.
 func ActOf(a platform.ResetAct, c string) machine.Act {
 	switch a {
@@ -280,21 +301,20 @@ func ActOf(a platform.ResetAct, c string) machine.Act {
 	return nil
 }
 
-// actOn has the machine carry out act, a write's, from the controller, and says whether it did. An AC cycle, which takes
+// actOn has the machine carry out act, a write's, from the controller, and gives its answer. An AC cycle, which takes
 // the controller's own power, is handed on as the request ends, the controller down from now; with nowhere to hand it,
 // it is not carried out.
-func (s *Sim) actOn(act machine.Act) bool {
+func (s *Sim) actOn(act machine.Act) machine.Result {
 	if r, ok := act.(machine.Reset); ok && r.Class == machine.ACCycle {
 		if s.acCycle == nil {
-			return false
+			return machine.Result{Outcome: machine.Refused}
 		}
 		s.wmu.Lock()
 		s.cycling, s.cycle = true, r.Target
 		s.wmu.Unlock()
-		return true
+		return machine.Result{Outcome: machine.Applied}
 	}
-	cmd := machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: act}
-	return s.m.Do(cmd).Outcome == machine.Applied
+	return s.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: act})
 }
 
 // handOn hands on the AC cycle a request asked for, if one waits, once the request has given its turn. The controller

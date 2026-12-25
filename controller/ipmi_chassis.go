@@ -317,7 +317,7 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 			return err
 		}
 		act := ActOf(word, c.Computer)
-		if act == nil || !s.actOn(act) {
+		if act == nil || s.actOn(act).Outcome != machine.Applied {
 			return ipmitable.ErrState
 		}
 		// What the controller lost, or puts off, put nothing on.

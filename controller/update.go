@@ -38,7 +38,8 @@ func answersUpdates(u *update.Config) bool {
 
 // newUpdates has the controller run its updates as cfg says, which may be nil for one that only follows another's.
 func (s *Sim) newUpdates(cfg *update.Config) *update.Runner {
-	return update.New(update.Controller{ID: s.id, Machine: s.m, Clock: s.clk, Tell: s.clock.tell, Guard: s.guard}, cfg)
+	return update.New(update.Controller{ID: s.id, Machine: s.m, Clock: s.clk, Tell: s.clock.tell, Guard: s.guard,
+		Itself: s.itself, Reset: s.resetBy}, cfg)
 }
 
 // carryUpdates has the controller go on with the updates of from, the one it replaces. A controller that takes no updates

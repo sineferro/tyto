@@ -245,7 +245,7 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 		switch {
 		case physical:
 		case tx.sched[i].Event == ev:
-			return Result{}
+			return Result{Constraint: InTransition}
 		default:
 			return refused(InTransition)
 		}

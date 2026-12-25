@@ -86,6 +86,8 @@ type TaskEnd struct {
 type Phases struct {
 	Transfer, Activate []string
 	Verify, Apply      PhaseTime
+	// ActivateState is the TaskState of the Task as it waits to be activated, "" for Running.
+	ActivateState string
 	// LockReset and LockWrites refuse, in the Busy form, the controller's Manager reset and every other write but the
 	// update's own while an update verifies or applies.
 	LockReset, LockWrites bool
@@ -99,11 +101,13 @@ type PhaseTime struct {
 	Messages []string
 }
 
-// FlashRule is what the rule of one firmware says of flashing it: the time it takes, where it is not the update's own, and
-// the version its part reads once an interrupted flash has left it in recovery, where the rule says it does.
+// FlashRule is what the rule of one firmware says of flashing it: the time it takes, where it is not the update's own, the
+// version its part reads once an interrupted flash has left it in recovery, where the rule says it does, and the reset that the
+// controller makes by itself to activate it, of its computer or its own, with no class where it leaves that to others.
 type FlashRule struct {
 	Apply    time.Duration
 	Recovery string
+	Reset    machine.Reset
 }
 
 const (

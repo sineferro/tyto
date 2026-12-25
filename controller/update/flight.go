@@ -48,6 +48,11 @@ type flight struct {
 	// the phase it holds it in now, "" while it is not held.
 	stall, held string
 	stallID     int
+	// life is that of the controller in which the update began, and reset whether the resets that the controller makes by
+	// itself for it are made or given up. nudged wakes its watcher where the machine has nothing new.
+	life   int
+	reset  bool
+	nudged chan struct{}
 }
 
 func (f *flight) stop() {
@@ -84,7 +89,7 @@ func (r *Runner) Take(run int, j Judgement, now time.Time) (Task, bool) {
 // holds it once it reaches the stall's phase.
 func (r *Runner) fly(run int, j Judgement, now time.Time) Task {
 	c := r.cfg
-	f := &flight{run: run, task: c.Ledger.task(r.c.ID), phase: PhaseTransfer, cfg: c}
+	f := &flight{run: run, task: c.Ledger.task(r.c.ID), phase: PhaseTransfer, cfg: c, nudged: make(chan struct{}, 1)}
 	for _, w := range j.Writes {
 		f.slots = append(f.slots, slotRun{component: w.Component, firmware: w.Firmware, version: w.Version})
 	}
@@ -202,7 +207,9 @@ func (r *Runner) resume(f *flight) {
 	case PhaseApply:
 		r.flash(f)
 	case PhaseActivate:
-		r.step(f)
+		if !r.step(f) {
+			f.nudged <- struct{}{}
+		}
 	}
 }
 
@@ -372,7 +379,7 @@ func (r *Runner) goWatch(f *flight) {
 	go r.c.Guard(func() {
 		defer done()
 		for more := r.watch(f); more != nil; more = r.watch(f) {
-			<-more
+			r.await(f, more)
 		}
 	})
 }
@@ -434,7 +441,10 @@ func (r *Runner) step(f *flight) bool {
 		}
 		f.phase = PhaseActivate
 		r.flights--
-		r.edit(f.task, func(t *Task) { t.Messages, t.Percent = append(t.Messages, f.cfg.Phases.Activate...), 75 })
+		r.edit(f.task, func(t *Task) {
+			t.Messages, t.Percent = append(t.Messages, f.cfg.Phases.Activate...), 75
+			t.State = f.cfg.Phases.ActivateState
+		})
 		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseActivate })
 		moved()
 		if r.stalls(f, PhaseActivate) {

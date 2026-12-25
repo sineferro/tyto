@@ -20,9 +20,15 @@
 // anything, and which a Task lost with the controller's memory in that reset would leave with a failure. It is not what every
 // BMC does.
 //
+// Where the set says so, the controller makes that reset by itself, its computer's before its own, as many controllers restart
+// after their update. It takes no other update until it has, and waits for a transition of the computer to end. A reset is made
+// once: where the machine refuses it for another reason, or the computer is off, the image waits for another's. A controller
+// reset meanwhile has forgotten that it was to make one, as has one restored from a snapshot.
+//
 // An operator's stall holds an update in the phase it names, the phase's effect on the machine held back with it, so
 // that a test can meet a BMC whose update hangs. A clear runs the held phase whole from then; a reset of the controller
-// or a crash abandons an update held before its activate, and ends a stall in activate, whose update goes on.
+// or a crash abandons an update held before its activate, and ends a stall in activate, whose update goes on. A stall in
+// activate holds back the reset that the controller makes by itself.
 //
 // Where the platform states firmware steps, an update that sets versions is judged against them at acceptance, after
 // the image's own rules, on what the machine would hold once everything staged is active, the slots it writes and the

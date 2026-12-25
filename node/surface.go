@@ -108,6 +108,14 @@ func (n *Node) recover(l *life, id answerer.ID) {
 	crashPoint(n.index, "recovered")
 }
 
+// itself runs what a controller does by itself with the operator's lock held, as for an operator's act: no level moves under it.
+func (n *Node) itself(do func()) {
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	crashPoint(n.index, "itself")
+	do()
+}
+
 // stopSurfaces stops the timers of every surface of l, which no listener follows once l has ended.
 func (l *life) stopSurfaces() {
 	for _, s := range l.loaded() {

@@ -327,14 +327,25 @@ func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Ans
 		}
 		return s.reply(*bad, now, acted.Property, arg, acted.Property)
 	}
-	if acted.Act != nil && !s.actOn(acted.Act) {
-		return s.reply(s.writeRules.Forms.Machine.V, now, "")
+	if acted.Act != nil {
+		if r := s.actOn(acted.Act); r.Outcome != machine.Applied {
+			return s.reply(s.refusedBy(r), now, "")
+		}
 	}
 	s.land(acted.Keep, acted.Serve)
 	if acted.Body != nil {
 		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now), Body: acted.Body}
 	}
 	return s.reply(s.writeRules.Forms.Done.V, now, "")
+}
+
+// refusedBy is the form of the machine's refusal r: a family that has none for a transition under way answers one as any other.
+func (s *Sim) refusedBy(r machine.Result) profile.Refusal {
+	f := s.writeRules.Forms
+	if r.Constraint == machine.InTransition && f.Transition.V != (profile.Refusal{}) {
+		return f.Transition.V
+	}
+	return f.Machine.V
 }
 
 // clockSynchronised is the refusal of a write of the clock while NTP is on.

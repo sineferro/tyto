@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
@@ -180,6 +181,25 @@ func TestComputerSystemReset(t *testing.T) {
 				w.outcome = out
 				w.wantRefusal("Reset On answered "+string(out), w.write("POST", reset1, resetBody("On")), f.forms.Machine)
 			}
+		}
+	})
+	t.Run("a reset refused for a transition gets the family's form for it, else that of any refusal", func(t *testing.T) {
+		own := refusalOf(425, profile.Redfish, "ServiceInUnknownState")
+		for _, c := range []struct {
+			name, constraint string
+			transition, want profile.Value[profile.Refusal]
+		}{
+			{"with a form", machine.InTransition, own, own},
+			{"with no form", machine.InTransition, profile.Value[profile.Refusal]{}, formsA.Machine},
+			{"another refusal, with a form", "psu-min", own, formsA.Machine},
+		} {
+			f := families[0]
+			f.forms.Transition = c.transition
+			w := writeRig(t, f)
+			w.m.Script(func(machine.Command, machine.Instant) (machine.Result, []machine.Change) {
+				return machine.Result{Outcome: machine.Refused, Constraint: c.constraint}, nil
+			})
+			w.wantRefusal(c.name, w.write("POST", reset1, resetBody("On")), c.want)
 		}
 	})
 	t.Run("a reset body that is not one string ResetType is refused and nothing is asked of the machine", func(t *testing.T) {
