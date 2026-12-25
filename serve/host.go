@@ -238,7 +238,7 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 			}
 			slot, virtual := vm.Slot{Socket: at(s.VFIOUser)}, s.Functions
 			if functions := valued(valued(valued(doc, "slots"), number), "functions"); functions != nil {
-				if virtual == nil {
+				if virtual == nil || virtual.Count == 0 {
 					return bad(slotRules)
 				}
 				if n := valued(functions, "count"); n != nil && n.Value != strconv.Itoa(virtual.Count) {

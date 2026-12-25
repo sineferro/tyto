@@ -218,15 +218,16 @@ func TestHostSettings(t *testing.T) {
 		})
 	}
 	for name, slots := range map[string]string{"slots that are nothing": "", "slots that are none": "{}",
-		"a slot that is nothing": "{1: }", "a slot with no socket": "{1: {}}", "a slot of no number": "{a: {vfio-user: x}}",
-		"a slot past the last": "{9: {vfio-user: x}}", "a slot written with a zero": "{1: {vfio-user: x}, 01: {vfio-user: y}}",
-		"functions that are nothing":               "{1: {vfio-user: x, functions: }}",
-		"functions that are none":                  "{1: {vfio-user: x, functions: {}}}",
-		"functions of no count":                    "{1: {vfio-user: x, functions: {count: 0, vfio-user: x%f}}}",
-		"functions past the most":                  "{1: {vfio-user: x, functions: {count: 128, vfio-user: x%f}}}",
-		"functions at one socket":                  "{1: {vfio-user: x, functions: {count: 2, vfio-user: y}}}",
-		"functions with no socket":                 "{1: {vfio-user: x, functions: {count: 2}}}",
-		"a function's number in the slot's socket": "{1: {vfio-user: x%f}}",
+		"a slot that is nothing": "{1: }", "a slot with no socket": "{1: {}}", "a slot of no number": "{a: {vfio-user: /r/x}}",
+		"a slot past the last":                     "{9: {vfio-user: /r/x}}",
+		"a slot written with a zero":               "{1: {vfio-user: /r/x}, 01: {vfio-user: /r/y}}",
+		"functions that are nothing":               "{1: {vfio-user: /r/x, functions: }}",
+		"functions that are none":                  "{1: {vfio-user: /r/x, functions: {}}}",
+		"functions of no count":                    "{1: {vfio-user: /r/x, functions: {count: 0, vfio-user: /r/x%f}}}",
+		"functions past the most":                  "{1: {vfio-user: /r/x, functions: {count: 128, vfio-user: /r/x%f}}}",
+		"functions at one socket":                  "{1: {vfio-user: /r/x, functions: {count: 2, vfio-user: /r/y}}}",
+		"functions with no socket":                 "{1: {vfio-user: /r/x, functions: {count: 2}}}",
+		"a function's number in the slot's socket": "{1: {vfio-user: /r/x%f}}",
 		"a socket that is too long":                "{1: {vfio-user: " + strings.Repeat("x", 200) + "}}"} {
 		t.Run(name+" is refused, with what a slot is", func(t *testing.T) {
 			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nslots: "+slots+"\n"))
