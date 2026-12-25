@@ -210,14 +210,14 @@ func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, view Vi
 	}
 	a, ok, p := s.serveSessions(r, c)
 	if ok {
-		return a
+		return s.queriedLive(ctx, r, a, view)
 	}
 	r.by = p.id
 	if a, refused := s.gate(r, view.Machine); refused {
 		return a
 	}
 	if a, ok := s.serveAccounts(r, p, view.Machine.Now()); ok {
-		return a
+		return s.queriedLive(ctx, r, a, view)
 	}
 	return s.dispatch(ctx, r, view)
 }
@@ -258,7 +258,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 			return s.simple(ctx, r, view.Machine)
 		case r.Method == http.MethodGet:
 			if a, ok := s.taskAnswer(r, view); ok {
-				return a
+				return s.queried(ctx, r, a, view)
 			}
 		}
 	}
@@ -272,7 +272,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		}
 	}
 	if a, ok := s.eventRead(r, view); ok {
-		return a
+		return s.queried(ctx, r, a, view)
 	}
 	view = s.timing(view)
 	gone := s.unlisting(r.Path, view.Machine) == profile.Dropped // not found while its reading cannot be read

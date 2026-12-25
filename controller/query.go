@@ -101,9 +101,11 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 	view := s.timing(s.view(r))
 	a, ok := Answer{}, false
 	if c, held := s.reads.From.Asked(r.Path, r.RawQuery); held && !InSessions(r.Path, s.sessions) {
-		c, pinned, _, _ := s.asServed(r.Path, c, view)
-		a, ok = answerOf(c), true
-		a.Pinned = len(pinned) > 0
+		if _, _, mine := s.heldAt(r.Path, view); !mine {
+			c, pinned, _, _ := s.asServed(r.Path, c, view)
+			a, ok = answerOf(c), true
+			a.Pinned = len(pinned) > 0
+		}
 	}
 	if !ok {
 		a = s.queryRefusal(s.reads.Queries.All.V, r, Answer{})
@@ -259,6 +261,52 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 	return a, false
 }
 
+// queried is a, the answer to a GET of what the controller holds itself ahead of its capture, as the query of r and the paging
+// of its collection make it, by the rules that a captured resource is read by. What the capture holds of that query is no
+// answer to it.
+func (s *Sim) queried(ctx context.Context, r *Request, a Answer, view View) Answer {
+	if s.reads == nil || r.Method != http.MethodGet || a.Status != http.StatusOK || a.Feed != nil ||
+		r.RawQuery == "" && len(s.reads.Queries.PerPage) == 0 {
+		return a
+	}
+	view = s.timing(view)
+	a, _ = s.read(ctx, r, Resource{Status: a.Status, Header: a.Header, Body: a.Body}, nil, true, true, view)
+	a.Header = Dated(firstDate(a.Header), s.Time(view))
+	return a
+}
+
+// queriedLive is queried of a session or an account, which are answered ahead of the refusal of every query.
+func (s *Sim) queriedLive(ctx context.Context, r *Request, a Answer, view View) Answer {
+	if a.Status == http.StatusOK {
+		if refused, ok := s.unreadQuery(ctx, r); ok {
+			return refused
+		}
+	}
+	return s.queried(ctx, r, a, view)
+}
+
+// heldAt is the body that the controller has at path as of view of what it holds itself, ahead of its capture: its sessions,
+// its accounts, and where they are no longer as captured its logs, its Tasks and its subscriptions. held says whether there is
+// one, and mine is false where the capture answers.
+func (s *Sim) heldAt(path string, view View) (body []byte, held, mine bool) {
+	if s.table != nil && InSessions(path, s.sessions) {
+		body, held = s.live(path)
+		return body, held, true
+	}
+	if s.inAccounts(path) {
+		body, held = s.accountAt(path, view.Machine.Now())
+		return body, held, true
+	}
+	if body, held, mine = s.logged(path, view); mine {
+		return body, held, true
+	}
+	if body, held, mine = s.taskAt(path, view); mine {
+		return body, held, true
+	}
+	res, held, mine := s.subscribedAt(path, view)
+	return res.Body, held, mine
+}
+
 // only is the answer to ?only: the one member of a collection that holds one, in its own head, as the relay answers
 // it where it is relayed, its token given back by release first.
 func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, view View,
@@ -291,18 +339,12 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 	}
 	one, ok := s.reads.From.Resource(path)
 	rl := s.relayOf(path)
-	logged, held, grown := s.logged(path, view)
+	own, held, mine := s.heldAt(path, view)
 	switch {
-	case grown && !held:
+	case mine && !held:
 		return plain, false
-	case grown:
-		return s.derived(path, plain, logged), false
-	case s.table != nil && InSessions(path, s.sessions):
-		b, ok := s.live(path)
-		if !ok {
-			return plain, false
-		}
-		return s.derived(path, plain, b), false
+	case mine:
+		return s.derived(path, plain, own), false
 	case !ok:
 		return plain, false
 	case rl != nil && !rl.Open(view.Machine):
@@ -457,15 +499,11 @@ func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, vie
 		if shown && rl != nil && !rl.Open(view.Machine) {
 			return s.notReady(rl, view.Machine).Body, 0, true
 		}
-		if shown && s.table != nil && InSessions(path, s.sessions) {
-			b, ok := s.live(path)
-			return b, e.Levels, ok
-		}
-		if b, held, grown := s.logged(path, view); shown && grown {
-			if !held && checked {
-				unresolved = true
+		if shown {
+			if b, held, mine := s.heldAt(path, view); mine {
+				unresolved = unresolved || !held && checked
+				return b, e.Levels, held
 			}
-			return b, e.Levels, held
 		}
 		res, ok := rd.From.Resource(path)
 		if ok && shown {

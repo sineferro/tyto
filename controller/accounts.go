@@ -251,6 +251,28 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 	return false, false
 }
 
+// inAccounts says whether path is the account collection or one of its members, where the controller serves its own accounts
+// there: one that does not model writes answers as the capture does.
+func (s *Sim) inAccounts(path string) bool {
+	_, member := s.accountMember(path)
+	return s.writeRules != nil && s.table != nil && (member || s.accountsCollection(path))
+}
+
+// accountAt is what a GET of the account collection or one of its members at path reads, and whether there is one there.
+func (s *Sim) accountAt(path string, now time.Time) ([]byte, bool) {
+	if s.accountsCollection(path) {
+		return s.listAccounts(now).Body, true
+	}
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	id, _ := s.accountMember(path)
+	a := s.table.byID(id)
+	if a == nil {
+		return nil, false
+	}
+	return s.accountBody(a), true
+}
+
 func (t *table) byID(id string) *account {
 	return first(t.accounts, func(a *account) bool { return a.id == id })
 }
@@ -259,7 +281,7 @@ func (t *table) byID(id string) *account {
 // check and the write gates. It reports false for any other request, and on a controller that does not model
 // writes, which answers as the capture does.
 func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, bool) {
-	if s.writeRules == nil || s.accts == "" || s.table == nil {
+	if !s.inAccounts(r.Path) {
 		return Answer{}, false
 	}
 	if s.accountsCollection(r.Path) {
@@ -271,10 +293,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 		}
 		return Answer{}, false
 	}
-	id, member := s.accountMember(r.Path)
-	if !member {
-		return Answer{}, false
-	}
+	id, _ := s.accountMember(r.Path)
 	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()

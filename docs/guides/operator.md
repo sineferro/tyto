@@ -892,6 +892,15 @@ captured ones. Where the family's privilege map says nothing of the two services
 account service and `ConfigureManager` on the session service. The timeout `controller-session-timeout` sets wins over
 any a client wrote.
 
+### Queries
+
+A query of a GET is answered by the rules of the BMC's family ([`queries`][roost: roost.md#profiles-defaults-and-imagesprofile]),
+and one that the capture holds the answer to by that answer. What a controller holds itself follows the rules too: its accounts,
+its sessions, its tasks, its subscriptions and the entries of a log that it grows. So `?$expand=.` of the accounts gives those
+there are now, `?$top=1` one of them, and a family that pages a collection pages it. The answer that the capture holds to such a
+query is of what was there then, and is not given. A roost needs no key for this: on one written for an earlier version, which
+answered a query of those collections as if it had none, the family's rules now hold, its refusals among them.
+
 ## Errors
 
 A 400 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it

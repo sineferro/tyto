@@ -415,51 +415,27 @@ func (snd *sender) destination(sub *subscription) []byte {
 }
 
 // eventRead is the answer to a GET of the subscription collection, a subscription, or the stream, as of view; false for
-// any other path. The stream answers, past its bound, in the family's general error, 503.
+// any other path, and for a subscription or a collection that is as captured. The stream answers, past its bound, in the
+// family's general error, 503.
 func (s *Sim) eventRead(r *Request, view View) (Answer, bool) {
 	b := s.book
 	if b == nil || b.sent == nil || r.Method != http.MethodGet {
 		return Answer{}, false
 	}
-	snd, p := b.sent, strings.TrimSuffix(r.Path, "/")
-	id, member := snd.member(r.Path)
-	collection, streamed := p == snd.svc.Subscriptions && snd.shell != nil, snd.svc.Stream != "" && p == snd.svc.Stream
-	if !collection && !member && !streamed {
+	now := view.Machine.Now()
+	switch res, held, mine := s.subscribedAt(r.Path, view); {
+	case mine && held:
+		return Answer{Status: res.Status, Header: s.dated(res.Header, now), Body: res.Body}, true
+	case mine:
+		return s.missing(r.Path, now), true
+	}
+	snd := b.sent
+	if snd.svc.Stream == "" || strings.TrimSuffix(r.Path, "/") != snd.svc.Stream {
 		return Answer{}, false
 	}
-	now := view.Machine.Now()
-	head := s.dated(typed(s.src.Head(), profile.Redfish), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
-	subs, captured := snd.subs, snd.captured
-	if m := s.remembered(view); m != nil {
-		subs, captured = m.subs, m.captured
-	}
-	if collection {
-		if len(subs) == 0 && len(captured) == len(snd.listed) {
-			return Answer{}, false // as captured
-		}
-		items := slices.Clone(captured)
-		for _, sub := range subs {
-			items = append(items, ref(snd.svc.Subscriptions+"/"+strconv.Itoa(sub.id)))
-		}
-		c, _ := s.src.Captured(snd.svc.Subscriptions)
-		res := s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
-			withMembers(snd.shell, items), view)
-		return Answer{Status: http.StatusOK, Header: s.dated(res.Header, now), Body: res.Body}, true
-	}
-	if member {
-		for _, sub := range subs {
-			if strconv.Itoa(sub.id) == id {
-				return Answer{Status: http.StatusOK, Header: head, Body: snd.destination(sub)}, true
-			}
-		}
-		if capturedAt(captured, p) >= 0 {
-			return Answer{}, false // as captured
-		}
-		return s.missing(r.Path, now), true
-	}
 	if len(snd.streams) >= snd.svc.Streams {
 		return Answer{Status: http.StatusServiceUnavailable, Header: s.dated(s.errorHead(), now),
 			Body: errorBody(s.errs, "GeneralError")}, true
@@ -473,6 +449,48 @@ func (s *Sim) eventRead(r *Request, view View) (Answer, bool) {
 		defer b.mu.Unlock()
 		snd.end(st)
 	}}, true
+}
+
+// subscribedAt is the subscription collection or the subscription at path, in either slash form, as of view, and whether there
+// is one there; mine is false for any other path, and where the capture answers: a collection that is as captured, and a
+// subscription captured that the controller still holds.
+func (s *Sim) subscribedAt(path string, view View) (res Resource, held, mine bool) {
+	b := s.book
+	if b == nil || b.sent == nil {
+		return Resource{}, false, false
+	}
+	snd, p := b.sent, strings.TrimSuffix(path, "/")
+	id, member := snd.member(path)
+	collection := p == snd.svc.Subscriptions && snd.shell != nil
+	if !collection && !member {
+		return Resource{}, false, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	subs, captured := snd.subs, snd.captured
+	if m := s.remembered(view); m != nil {
+		subs, captured = m.subs, m.captured
+	}
+	if collection {
+		if len(subs) == 0 && len(captured) == len(snd.listed) {
+			return Resource{}, false, false
+		}
+		items := slices.Clone(captured)
+		for _, sub := range subs {
+			items = append(items, ref(snd.svc.Subscriptions+"/"+strconv.Itoa(sub.id)))
+		}
+		c, _ := s.src.Captured(snd.svc.Subscriptions)
+		return s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
+			withMembers(snd.shell, items), view), true, true
+	}
+	for _, sub := range subs {
+		if strconv.Itoa(sub.id) == id {
+			return Resource{Status: http.StatusOK, Header: typed(s.src.Head(), profile.Redfish), Body: snd.destination(sub)},
+				true, true
+		}
+	}
+	return Resource{}, false, capturedAt(captured, p) < 0
 }
 
 // end ends st, once. It requires the logbook's mutex held.

@@ -60,10 +60,10 @@ func TestNamedSessionCollection(t *testing.T) {
 		rg := riggedWith(t, rulesA, tree, "named", reads(r))
 		token, location := loginAt(t, rg.sim, namedSessions, admin)
 		for _, q := range []string{"", "$skip=1", "$expand=.", "$top=5"} {
-			got := getQuery(rg.sim, namedSessions, q, bearing(token))
-			if got.Status != 200 || strings.Contains(string(got.Body), "DEADSESSION") ||
-				!strings.Contains(string(got.Body), `"`+location+`"`) || strings.Contains(string(got.Body), "nextLink") {
-				t.Errorf("GET %s?%s = %d %s, want the live listing alone", namedSessions, q, got.Status, got.Body)
+			got := flat(getQuery(rg.sim, namedSessions, q, bearing(token)))
+			if got.status != 200 || strings.Contains(got.body, "DEADSESSION") ||
+				!strings.Contains(got.body, `"`+location+`"`) || strings.Contains(got.body, "nextLink") {
+				t.Errorf("GET %s?%s = %d %s, want the live listing alone", namedSessions, q, got.status, got.body)
 			}
 		}
 		if got := getQuery(rg.sim, namedSessions+"/DEADSESSION1", "", bearing(token)); got.Status != 404 {
