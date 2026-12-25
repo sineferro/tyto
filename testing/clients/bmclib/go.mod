@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/bmc-toolbox/bmclib/v2 v2.3.6-0.20261015063909-146c9866b98e
 	github.com/go-logr/logr v1.4.4
-	github.com/stmcginnis/gofish v0.25.1-0.20260915152414-af1cf20386d5
+	github.com/stmcginnis/gofish v0.29.0
 )
 
 require (
@@ -38,7 +38,7 @@ require (
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c // indirect
