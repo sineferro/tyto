@@ -1,5 +1,5 @@
-github.com/bougou/go-ipmi v0.9.3-0.20261127101614-623949d96c28 h1:RaTUptjY7VRTrXPDUWNRrW0s3mMkOt+nVny0xwMQj/0=
-github.com/bougou/go-ipmi v0.9.3-0.20261127101614-623949d96c28/go.mod h1:09+IrJAgPdIwDEl2eBPQ/61e5Pl1m0WoBczP2oUwTN8=
+github.com/bougou/go-ipmi v0.9.3 h1:QLKF8fxObR60sXlhCpnCE1bhAPwEtXkrXBNDBQMFWrg=
+github.com/bougou/go-ipmi v0.9.3/go.mod h1:09+IrJAgPdIwDEl2eBPQ/61e5Pl1m0WoBczP2oUwTN8=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
 github.com/go-ole/go-ole v1.3.0 h1:Dt6ye7+vXGIKZ7Xtk4s6/xVdGDQynvom7xCFEdWr6uE=
 github.com/go-ole/go-ole v1.3.0/go.mod h1:5LS6F96DhAwUc7C+1HLexzMXY1xGRSryjyPPKW6zv78=
