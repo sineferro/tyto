@@ -137,6 +137,30 @@ func (system) PCI() ([]agent.PCIFunction, error) {
 	return out, nil
 }
 
+// SetFunctions gives the function the kernel's driver for one whose virtual functions are all that it is for, as the kernel turns
+// them on through a function's driver alone.
+func (system) SetFunctions(place string, n int) error {
+	const devices, driver = pciBus + "devices/", "pci-pf-stub"
+	ents, err := os.ReadDir(devices)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		path, err := os.Readlink(devices + e.Name())
+		if err != nil || agent.ParsePlace(path) != place {
+			continue
+		}
+		for _, f := range [][2]string{{devices + e.Name() + "/driver_override", driver}, {pciBus + "drivers_probe", e.Name()},
+			{devices + e.Name() + "/sriov_numvfs", strconv.Itoa(n)}} {
+			if err := os.WriteFile(f[0], []byte(f[1]), 0o200); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return os.ErrNotExist
+}
+
 func (system) DiskRead(dev string, off int64, n int) ([]byte, error) {
 	f, err := os.Open("/dev/" + dev)
 	if err != nil {

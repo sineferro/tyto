@@ -3,12 +3,16 @@
 package vm
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -44,6 +48,8 @@ type proc struct {
 	noOrder bool    // nor the order written last
 	setup   bool    // its boot was asked to open the firmware's setup, which has not been told
 	look    lookout // reads its console for the firmware's word on its boot
+
+	few *fewWarnings // what its standard error passes; nil where that is the log
 
 	report *report // the port that its guest reads the machine's state on; nil where it has none
 
@@ -90,7 +96,8 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	host := start != proofStart
 	var args []string
 	var g given
-	var unmade error // what the program is not run for
+	var unmade error    // what the program is not run for
+	var unserved string // the slots that it is not run for
 	switch {
 	case host && b.Nothing:
 		// A copy, since the firmware strips the entries of devices that are not there from the variables it runs on. Where the
@@ -112,7 +119,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = append(args, v.cfg.Slots.args(v.set.Memory, host)...)
 		if host {
 			v.st.mu.Lock()
-			if !v.slotsServed() {
+			if unserved = v.slotsUnserved(); unserved != "" {
 				unmade = errUnserved
 			}
 			v.st.mu.Unlock()
@@ -149,8 +156,14 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		port, inherited, err = newReport()
 		unmade = errors.Join(unmade, err)
 	}
-	p := newProc(v.set.QEMU, args, qemu.Capped(&v.logMu, v.cfg.Log, maxStderr), start, inherited...)
-	p.report = port
+	stderr := qemu.Capped(&v.logMu, v.cfg.Log, maxStderr)
+	var few *fewWarnings
+	if v.cfg.Slots.functions() {
+		few = &fewWarnings{to: stderr}
+		stderr = few
+	}
+	p := newProc(v.set.QEMU, args, stderr, start, inherited...)
+	p.report, p.few = port, few
 	if unmade != nil {
 		p.Err = unmade
 	}
@@ -180,12 +193,16 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			v.goroutine(port.drop)
 		}
 	}
-	fail := func(err error) (*proc, error) {
+	fail := func(err error, cause string) (*proc, error) {
 		if host {
-			if unmade == nil {
-				v.nameSlots(p)
+			v.finish(p)
+			switch {
+			case unserved != "":
+				cause = unserved
+			case unmade == nil:
+				cause = cmp.Or(v.nameSlots(p), cause)
 			}
-			v.lose(p)
+			v.lose(p, cause)
 		}
 		v.end(p)
 		v.mu.Lock()
@@ -196,7 +213,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		return nil, err
 	}
 	if <-p.Started; p.Err != nil {
-		return fail(ErrNoQEMU)
+		return fail(ErrNoQEMU, notRun)
 	}
 	if host {
 		v.goroutine(func() { v.typeTo(p) })
@@ -204,10 +221,10 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	v.goroutine(func() { p.Drain(func() { v.read(p) }) })
 	c, err := qmp.New(v.tapConn(p), v.cfg.Clock, func(e qmp.Event) { v.event(p, e) })
 	if errors.Is(err, qmp.ErrLate) {
-		return fail(ErrLate)
+		return fail(ErrLate, ungreeted)
 	}
 	if err != nil {
-		return fail(ErrStart)
+		return fail(ErrStart, endedEarly)
 	}
 	v.mu.Lock()
 	p.client = c
@@ -227,30 +244,46 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	return p, nil
 }
 
-// slotsServed says whether a program listens at the socket of every slot, the store's lock held. Unmet and the log name each slot
-// that has none: QEMU ends for it, and says so only in words of its own.
-func (v *VM) slotsServed() bool {
-	absent := v.cfg.Slots.absent()
-	v.logMu.Lock()
-	defer v.logMu.Unlock()
-	for _, n := range absent {
-		v.st.unmet = append(v.st.unmet, slotWithout(n))
-		fmt.Fprintf(v.cfg.Log, "the host of %s: slot %d: no program listens at %q\n", v.cfg.Computer, n, v.cfg.Slots[n])
+// The causes of a loss that are known without a slot.
+const (
+	notRun      = "its program could not be run"
+	ungreeted   = "its program did not greet in time, and was ended"
+	endedEarly  = "its program ended, or failed, before it greeted"
+	unanswering = "its program did not answer in time, and was ended"
+)
+
+// slotsUnserved is the cause of a loss for the slots that have a socket at which no program listens, none where there is no such
+// slot, the store's lock held. Unmet names each too: QEMU ends for it, and says so only in words of its own.
+func (v *VM) slotsUnserved() string {
+	var causes []string
+	for _, n := range slices.Sorted(maps.Keys(v.cfg.Slots)) {
+		slot := v.cfg.Slots[n]
+		absent := slot.absent()
+		if len(absent) == 0 {
+			continue
+		}
+		v.st.unmet = append(v.st.unmet, slotWithout(n, slot.Functions.Count, absent))
+		more := ""
+		if len(absent) > 1 {
+			more = fmt.Sprintf(", nor for %d more of its %d virtual functions", len(absent)-1, slot.Functions.Count)
+		}
+		causes = append(causes, fmt.Sprintf("slot %d: no program listens at %q%s", n, slot.sockets()[absent[0]], more))
 	}
-	return len(absent) == 0
+	return strings.Join(causes, "; ")
 }
 
-// nameSlots names the slots without a program where p, which had them, is about to be told lost. The store's lock is held from
-// before p is looked at, so that no word comes after the next start has cleared them.
-func (v *VM) nameSlots(p *proc) {
+// nameSlots names the slots without a program where p, which had them, is about to be told lost, and gives the cause that they
+// are. The store's lock is held from before p is looked at, so that no word comes after the next start has cleared them.
+func (v *VM) nameSlots(p *proc) string {
 	v.st.mu.Lock()
 	defer v.st.mu.Unlock()
 	v.mu.Lock()
 	lost := !p.ours && !p.off && !p.nothing
 	v.mu.Unlock()
-	if lost {
-		v.slotsServed()
+	if !lost {
+		return ""
 	}
+	return v.slotsUnserved()
 }
 
 var errUnserved = errors.New("vm: no program at a slot's socket")
@@ -260,9 +293,8 @@ var errUnserved = errors.New("vm: no program at a slot's socket")
 func (v *VM) end(p *proc) {
 	v.mu.Lock()
 	p.ours = true
-	c := p.client
 	v.mu.Unlock()
-	p.Finish(v.cfg.Clock, c)
+	v.finish(p)
 	v.mu.Lock()
 	asked, taken := p.asked, p.taken
 	for _, s := range v.slots {
@@ -279,21 +311,35 @@ func (v *VM) end(p *proc) {
 	}
 }
 
+// finish ends a process, and returns once the log has the last that it wrote.
+func (v *VM) finish(p *proc) {
+	v.mu.Lock()
+	c := p.client
+	v.mu.Unlock()
+	p.Finish(v.cfg.Clock, c)
+	p.few.flush()
+}
+
 // watch ends a process whose monitor has broken, and tells that it is lost unless it was ours to end. The monitor breaks
 // when the process goes, and when it stops answering, which leaves the process there to end.
 func (v *VM) watch(p *proc) {
 	<-p.client.Done()
-	p.Finish(v.cfg.Clock, p.client)
-	v.nameSlots(p)
-	v.lose(p)
+	v.finish(p)
+	cause := v.nameSlots(p)
+	if cause == "" && p.client.Unanswered() {
+		cause = unanswering
+	}
+	v.lose(p, cause)
 }
 
-func (v *VM) lose(p *proc) {
+// lose tells that p is lost, for the cause, where that is known.
+func (v *VM) lose(p *proc, cause string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if p.ours || p.off {
 		return
 	}
 	p.off, p.resets = true, p.ordered // a reset under way ends with the process
-	v.push(told{act: machine.GuestOff{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets, Lost: true}, p: p})
+	v.push(told{act: machine.GuestOff{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets, Lost: true,
+		Cause: cause}, p: p})
 }

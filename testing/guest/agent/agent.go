@@ -19,6 +19,8 @@
 //	           PLACE=ID,CLASS,SUBSYSTEM,REVISION,LINK,MAXLINK: the place is its root bus and the device and function at each
 //	           step down from there, as 0000:40/01.0/00.0, which holds no bus number that the firmware chose, and a link is its
 //	           speed in GT/s and its width, as 32.0x16
+//	functions PLACE N   has the PCI function at the place turn on N virtual functions, 0 for none; reports "functions N", or
+//	           "functions failed"
 //	diskwrite DEV OFFSET WORD   writes WORD at the offset of the namespace and flushes it; reports "diskwrote DEV OFFSET"
 //	diskread DEV OFFSET LEN     reports "diskread DEV OFFSET" and the LEN bytes there, quoted
 //	boots      reports "boots" and NUMBER=PATH, the device path in hexadecimal, for the boot entry that the firmware took and
@@ -65,6 +67,8 @@ type System interface {
 	NICs() ([]NIC, error)
 	// PCI are the functions on the PCI buses, by their address.
 	PCI() ([]PCIFunction, error)
+	// SetFunctions has the function at the place turn on n virtual functions.
+	SetFunctions(place string, n int) error
 	DiskRead(dev string, off int64, n int) ([]byte, error)
 	DiskWrite(dev string, off int64, b []byte) error
 	RTC() (time.Time, error)
@@ -121,6 +125,7 @@ var commands = map[string]func(a *Agent, args []string){
 	"disks":     func(a *Agent, _ []string) { a.disks() },
 	"macs":      func(a *Agent, _ []string) { a.macs() },
 	"pci":       func(a *Agent, _ []string) { a.pci() },
+	"functions": func(a *Agent, args []string) { a.functions(args) },
 	"diskwrite": func(a *Agent, args []string) { a.diskWrite(args) },
 	"diskread":  func(a *Agent, args []string) { a.diskRead(args) },
 	"poweroff":  func(a *Agent, _ []string) { a.Say("poweroff"); a.sys.PowerOff() },
@@ -194,6 +199,23 @@ func (a *Agent) pci() {
 		vals = append(vals, f.Place+"="+strings.Join([]string{f.ID, f.Class, f.Subsystem, f.Revision, f.Link, f.MaxLink}, ","))
 	}
 	a.Say("pci", vals...)
+}
+
+func (a *Agent) functions(args []string) {
+	if len(args) != 2 {
+		a.Say("usage")
+		return
+	}
+	n, err := strconv.Atoi(args[1])
+	if err != nil || n < 0 {
+		a.Say("usage")
+		return
+	}
+	if a.sys.SetFunctions(args[0], n) != nil {
+		a.Say("functions", "failed")
+		return
+	}
+	a.Say("functions", n)
 }
 
 // diskArgs reads a device name, which is an NVMe namespace's alone, and a non-negative offset, from the first two arguments.

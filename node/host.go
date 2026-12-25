@@ -3,6 +3,7 @@
 package node
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -183,8 +184,8 @@ func (n *Node) tell(a machine.Act) machine.Result {
 	mo := n.modelNow()
 	r := mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Computer, ID: mo.computer}, Act: a})
 	if off, ok := a.(machine.GuestOff); ok && off.Lost && r.Outcome == machine.Applied {
-		n.log("%s: the host of %s was lost: its virtual machine ended though nothing told it to",
-			n.failedAs(operator.KindHost, off.Computer), off.Computer)
+		n.log("%s: the host of %s was lost: %s", n.failedAs(operator.KindHost, off.Computer), off.Computer,
+			cmp.Or(off.Cause, "its virtual machine ended though nothing told it to"))
 	}
 	return r
 }

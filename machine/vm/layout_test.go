@@ -98,7 +98,7 @@ func TestLayoutShows(t *testing.T) {
 			"00:00.0 root 060000", "00:00.1 root 060400", "00:02.0 root 030000", "01:00.0 00:00.1 020000"},
 			want: "00:00.0 empty, 00:00.1 root, 01:00.0 end", left: map[leftOut]int{behindNoPort: 1}},
 		{name: "a place on bus 00 that a device of the guest's own has, and what is below it",
-			own: ownDevices{slots: Slots{1: "/r/a"}}, lines: []string{"00:00.0 root 060000", "00:08.0 root 060000",
+			own: ownDevices{slots: Slots{1: {Socket: "/r/a"}}}, lines: []string{"00:00.0 root 060000", "00:08.0 root 060000",
 				"00:08.1 root 060400", "01:00.0 00:08.1 030000",
 				"00:09.0 root 088000", "40:08.0 root 060400"},
 			want: "00:09.0 end, 40:08.0 root", left: map[leftOut]int{placeTaken: 4}},
@@ -188,7 +188,7 @@ func TestLayoutRoots(t *testing.T) {
 	slots := func(n int) ownDevices {
 		s := Slots{}
 		for i := range n {
-			s[i+1] = "/r/a"
+			s[i+1] = Slot{Socket: "/r/a"}
 		}
 		return ownDevices{slots: s}
 	}
@@ -281,7 +281,8 @@ func TestLayoutPlaces(t *testing.T) {
 		want  []int // the devices of bus 00 that are taken beside those that always are
 	}{
 		{name: "a guest with nothing that settings give"},
-		{name: "slots, by their numbers", own: ownDevices{slots: Slots{1: "/r/a", 8: "/r/b"}}, want: []int{0x08, 0x0f}},
+		{name: "slots, by their numbers", own: ownDevices{slots: Slots{1: {Socket: "/r/a"}, 8: {Socket: "/r/b"}}},
+			want: []int{0x08, 0x0f}},
 		{name: "a card", own: ownDevices{cards: 1}, want: []int{0x10}},
 		{name: "eight disks", own: ownDevices{disks: 8}, want: []int{0x11}},
 		{name: "nine disks", own: ownDevices{disks: 9}, want: []int{0x11, 0x12}},

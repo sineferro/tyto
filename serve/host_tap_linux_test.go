@@ -36,6 +36,27 @@ func TestHostTap(t *testing.T) {
 			t.Errorf("exit %d, stdout %q, stderr %.300q; want 2 and the words", code, stdout, stderr)
 		}
 	})
+	t.Run("nodes with more virtual functions together than one may have are refused at the start", func(t *testing.T) {
+		p := qemutest.NewProgram(t)
+		gone(t, p)
+		file := vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+
+			"\nslots: {1: {vfio-user: \"/r/%n\", functions: {count: 64, vfio-user: \"/r/%n.%f\"}}}\n")
+		code, stdout, stderr := ranServe(t, "", levels(t, "--count", "2", "--vm", file)...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "at most 128 functions together") {
+			t.Errorf("exit %d, stdout %q, stderr %.300q; want 2 and the words", code, stdout, stderr)
+		}
+	})
+	t.Run("nodes whose sockets come to one name, by their own numbers, are told what to change", func(t *testing.T) {
+		p := qemutest.NewProgram(t)
+		gone(t, p)
+		file := vmFile(t, "qemu: "+p.Path+"\ncode: "+p.Code+"\nvars: "+p.Vars+"\ndirectory: "+filepath.Join(p.Root, "vms")+
+			"\nslots: {1: {vfio-user: \"/r/1%n\", functions: {count: 1, vfio-user: \"/r/%n0\"}}}\n")
+		code, stdout, stderr := ranServe(t, "", levels(t, "--count", "2", "--deployment-id", "d", "--node-number", "10", "--vm",
+			file)...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "keep %n and %f apart, as in card-%n.vf%f") {
+			t.Errorf("exit %d, stdout %q, stderr %.300q; want 2 and the words", code, stdout, stderr)
+		}
+	})
 	t.Run("T-HOST-056", func(t *testing.T) {
 		p := qemutest.NewProgram(t)
 		gone(t, p)

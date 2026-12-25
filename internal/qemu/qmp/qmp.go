@@ -76,6 +76,8 @@ type Client struct {
 	broken  bool
 	closed  bool
 
+	unanswered bool // it broke for a command that ran out of time
+
 	dead       chan struct{} // closed when the stream breaks
 	readerDone chan struct{}
 	done       chan struct{}
@@ -175,7 +177,7 @@ func (c *Client) Query(name string, args any, event string) (json.RawMessage, ui
 	}
 	c.pending = p
 	c.mu.Unlock()
-	t := c.clk.AfterFunc(timeout, c.fail)
+	t := c.clk.AfterFunc(timeout, c.expire)
 	defer t.Stop()
 	if err := c.ask(name, raw); err != nil {
 		c.fail()
@@ -203,6 +205,28 @@ func (c *Client) Seen(event string) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.counts[event]
+}
+
+// Broken says whether the stream has broken.
+func (c *Client) Broken() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.broken
+}
+
+// Unanswered says whether the stream broke for a command that went unanswered past its timeout.
+func (c *Client) Unanswered() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unanswered
+}
+
+// expire breaks the stream for a command that has had its time.
+func (c *Client) expire() {
+	c.mu.Lock()
+	c.unanswered = c.unanswered || !c.broken
+	c.mu.Unlock()
+	c.fail()
 }
 
 // Done is closed once the stream has broken and the handler has returned from the last event it will be given.

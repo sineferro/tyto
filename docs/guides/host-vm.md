@@ -142,6 +142,19 @@ take a new connection at each power-on, as a power-off ends the last. If it dies
 guest until the next power-on, and a reset may end the host, which the divergences then put down to the slot. The guest's memory
 is shared with it.
 
+A device with SR-IOV has a socket for each of its functions. Say how many virtual ones there are, and where each is served, `%f`
+being its number from 1:
+
+```yaml
+slots:
+  1: {vfio-user: run/card, functions: {count: 16, vfio-user: run/card.vf%f}}
+```
+
+The program makes the socket of the physical function, the slot's own, last. The guest's driver turns the virtual functions on, by
+`sriov_numvfs`. A new count is there from the next start of the node and power-on, not from a reboot of the guest. It takes the
+project's QEMU, release `11.1.3-sineferro-5` or later. All slots of all nodes have at most 128 functions together, a plain
+slot's one counted too. See [virtual functions](serve.md#virtual-functions).
+
 A snapshot is refused while the host is on, as ever, and one taken while it is off holds nothing of the device: what the device
 keeps is for its own program to save. See [the guest's PCIe slots](serve.md#the-guests-pcie-slots) for the rules.
 

@@ -25,6 +25,7 @@ type fakeSystem struct {
 	diskErr error
 	pci     []PCIFunction
 	pciErr  error
+	vfs     map[string]int
 	media   map[string][]byte
 	wrote   []string
 	rtc     time.Time
@@ -68,6 +69,13 @@ func (f *fakeSystem) DMI(field string) (string, error) {
 func (f *fakeSystem) Disks() ([]Disk, error)      { return f.disks, f.diskErr }
 func (f *fakeSystem) NICs() ([]NIC, error)        { return f.nics, f.nicErr }
 func (f *fakeSystem) PCI() ([]PCIFunction, error) { return f.pci, f.pciErr }
+func (f *fakeSystem) SetFunctions(place string, n int) error {
+	if _, ok := f.vfs[place]; !ok {
+		return errors.New("absent")
+	}
+	f.vfs[place] = n
+	return nil
+}
 func (f *fakeSystem) DiskRead(dev string, off int64, n int) ([]byte, error) {
 	b, ok := f.media[dev]
 	if !ok || off < 0 || off > int64(len(b)) {
@@ -316,6 +324,17 @@ func TestIdentityCommands(t *testing.T) {
 		}
 		if got, want := serve(t, &fakeSystem{nicErr: errors.New("x")}, "macs\n"), "@@guest macs unavailable\n"; got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("functions has as many turned on at the place, or says why not", func(t *testing.T) {
+		sys := &fakeSystem{vfs: map[string]int{"0000:00/08.0/00.0": 0}}
+		got := serve(t, sys, "functions 0000:00/08.0/00.0 9\nfunctions 0000:00/09.0 1\nfunctions 0000:00/08.0/00.0 -1\n"+
+			"functions 0000:00/08.0/00.0\n")
+		if want := "@@guest functions 9\n@@guest functions failed\n@@guest usage\n@@guest usage\n"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		if n := sys.vfs["0000:00/08.0/00.0"]; n != 9 {
+			t.Errorf("%d are on, want 9", n)
 		}
 	})
 	t.Run("pci reports each function's place, numbers and links, in one line, and says when it cannot", func(t *testing.T) {

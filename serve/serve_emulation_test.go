@@ -115,7 +115,7 @@ func TestEmulationFileLoose(t *testing.T) {
 			var errs bytes.Buffer
 			eff := config.Effective{"emulate": {Val: "hmc", From: "flag"}, "image": {Val: "hmc=h", From: "flag"},
 				"vm": {Val: path, From: "flag"}, "platform": {Val: "p", From: "flag"}, "no-sandbox": {Val: "true", From: "flag"}}
-			testkit.Must(t, guestSettings(Env{Stderr: &errs}, &node.Config{}, eff, 1))
+			testkit.Must(t, guestSettings(Env{Stderr: &errs}, &node.Config{}, eff, node.Replicas{Count: 1, First: 1}))
 			want := ""
 			if c.warned {
 				want = "tyto serve: the --vm file, which holds hmc-password, is readable by its group or others\n"

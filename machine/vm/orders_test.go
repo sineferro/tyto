@@ -262,7 +262,7 @@ func TestWordsAcrossReset(t *testing.T) {
 		v.mu.Lock()
 		p := v.cur
 		v.mu.Unlock()
-		v.lose(p)
+		v.lose(p, "")
 		r.wantTold(v, onceReset(lost(1)))
 		f.Die()
 		ended(t, done)

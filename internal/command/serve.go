@@ -77,8 +77,10 @@ card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as above,
 alone, socket and peer for a cable (the unix datagram socket of this end and that of the other), speed, in Mb/s, that
 the guest reads of the card, and model, virtio by default or e1000e, an Intel card on PCI itself, of 1000 Mb/s alone; a
 card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
-vfio-user, the unix socket on which another program serves a PCI device; the node connects at each start of
-the virtual machine, and the host does not start where nobody listens; on Linux alone. With state-port: true the guest
+vfio-user, the unix socket on which another program serves a PCI device, and functions, for one with virtual functions:
+their count and vfio-user, the socket of each, %f in it its number, at most 128 functions over all slots; the node
+connects at each start of the virtual machine, and the host does not start where nobody listens; on Linux alone.
+With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot

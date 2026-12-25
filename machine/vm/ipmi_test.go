@@ -39,12 +39,15 @@ func TestIPMIArgs(t *testing.T) {
 	}
 	for name, set := range map[string]*IPMI{"no one to ask": {}, "an address below the bus's": {Address: 7, Ask: ask},
 		"an address above": {Address: 0x78, Ask: ask}} {
-		if set.valid("/node") {
+		if set.valid() {
 			t.Errorf("%s is valid", name)
 		}
 	}
-	if (&IPMI{Ask: ask}).valid("/" + string(bytes.Repeat([]byte{'d'}, maxSocket))) {
-		t.Error("a directory whose socket the program cannot listen at is valid")
+	r := newRig(t)
+	c := r.config()
+	c.Directory, c.IPMI = "/"+string(bytes.Repeat([]byte{'d'}, maxSocket)), &IPMI{Ask: ask}
+	if _, err := Open(r.settings(), c); !errors.Is(err, ErrLongDirectory) {
+		t.Errorf("a directory whose socket the program cannot listen at: Open = %v", err)
 	}
 }
 

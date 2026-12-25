@@ -76,9 +76,13 @@
 // Each of Config.Slots gives the guest a root port at a place of its own on the root bus, and behind it the device that another
 // program serves at the slot's socket; without them the guest has no port. The process that runs the host connects as it starts,
 // and only that one: Open needs nobody at the sockets. At a start or reset that launches a process, a socket where no program
-// listens has the start fail as any does, with a word of Unmet and a line of Config.Log for the slot. A program that goes while
-// the guest runs leaves it a device that fails until the next launch; QEMU may end at a reset of that guest, which is a loss,
-// and has the slot named the same way.
+// listens has the start fail as any does, with a word of Unmet for the slot, and its path in the cause that the loss is told
+// with. A program that goes while the guest runs leaves it a device that fails until the next launch; QEMU may end at a reset of
+// that guest, which is a loss, and has the slot named the same way.
+//
+// The device of a slot may have virtual functions, each served at a socket of its own and given to the program with the physical
+// one, on the one bus of the slot. They are there for the guest once its driver turns them on, and one that has no program at a
+// start is named by its number. Open tries the program with one, from a socket of ours.
 //
 // Where Config.PCI is given the guest is shown the layout beside its own devices, none of which moves: the root buses, the
 // ports and the switches, and for each endpoint a stand-in with its numbers, which has nothing behind them. What the program
@@ -131,14 +135,18 @@ var (
 	ErrFirmware = errors.New("vm: firmware not readable")
 	// ErrDirectory is the refusal of a directory that cannot be made, or that, or a file in it, cannot be read or written.
 	ErrDirectory = errors.New("vm: directory cannot be read or written")
+	// ErrLongDirectory is the refusal of a directory whose path leaves no room for that of a socket in it.
+	ErrLongDirectory = errors.New("vm: directory too long for a socket in it")
 	// ErrInUse is the refusal of a directory that another VM has open.
 	ErrInUse = errors.New("vm: directory in use")
 	// ErrDisks is the refusal of more disks than the VM has room for.
 	ErrDisks = errors.New("vm: more disks than the machine holds")
-	// ErrShared is the refusal of two devices, cards or slots, on one tap or with one socket.
+	// ErrShared is the refusal of two devices, cards or functions of slots, on one tap or with one socket.
 	ErrShared = errors.New("vm: one tap or socket for two devices")
 	// ErrNoSlots is the refusal of slots by a program that has no vfio-user device.
 	ErrNoSlots = errors.New("vm: program without vfio-user")
+	// ErrNoFunctions is the refusal of virtual functions by a program whose vfio-user device cannot be one.
+	ErrNoFunctions = errors.New("vm: program without vfio-user virtual functions")
 	// ErrNoLayout is the refusal of a PCI layout of which nothing can be shown.
 	ErrNoLayout = errors.New("vm: nothing of the PCI layout can be shown")
 	// ErrNoPCI is the refusal of a PCI layout by a program that lacks a device it takes.
@@ -147,7 +155,7 @@ var (
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
 	ErrStart = errors.New("vm: program did not start")
-	// ErrLate is the ErrStart of a program that ran and did not greet in time.
+	// ErrLate is the ErrStart of a program that ran and did not greet in time, or then did not answer in time.
 	ErrLate = fmt.Errorf("%w in time", ErrStart)
 )
 
@@ -322,8 +330,12 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	if len(c.Disks) > MaxDisks {
 		return nil, ErrDisks
 	}
-	if !c.IPMI.valid(c.Directory) {
+	if !c.IPMI.valid() {
 		return nil, ErrSettings
+	}
+	if c.IPMI != nil && len(filepath.Join(c.Directory, ipmiSocket)) > maxSocket ||
+		c.Slots.functions() && len(filepath.Join(c.Directory, probeSocket)) > maxSocket {
+		return nil, ErrLongDirectory
 	}
 	for _, f := range []string{s.Code, s.Vars} {
 		if !opens(f, os.O_RDONLY) {
@@ -375,15 +387,32 @@ func (v *VM) prove() error {
 	if err != nil {
 		return err
 	}
-	if len(v.cfg.Slots) != 0 && !p.has(slotDevice) {
-		err = ErrNoSlots
-	}
-	if v.cfg.PCI != nil && slices.ContainsFunc(layoutDevices, func(d string) bool { return !p.has(d) }) {
-		err = ErrNoPCI
-	}
+	err = v.lacks(p)
 	v.end(p)
 	v.wait()
 	return err
+}
+
+// lacks is the refusal of the first thing that the settings need and the program that p runs has not. One that ended or did not
+// answer as it was asked is told as that, as it has said nothing of what it has.
+func (v *VM) lacks(p *proc) error {
+	var err error
+	switch {
+	case len(v.cfg.Slots) != 0 && !p.has(slotDevice):
+		err = ErrNoSlots
+	case v.cfg.Slots.functions():
+		err = v.takesFunctions(p)
+	}
+	if err == nil && v.cfg.PCI != nil && slices.ContainsFunc(layoutDevices, func(d string) bool { return !p.has(d) }) {
+		err = ErrNoPCI
+	}
+	switch {
+	case err == nil || !p.client.Broken():
+		return err
+	case p.client.Unanswered():
+		return ErrLate
+	}
+	return ErrStart
 }
 
 // opens says whether path is a regular file that opens by flag, for reading alone or for writing too.

@@ -76,8 +76,9 @@ type TapError struct{ Name string }
 
 func (e *TapError) Error() string { return "vm: tap " + strconv.Quote(e.Name) + " cannot be opened" }
 
-// SocketError is a card's socket that cannot be made: its directory is not there, or what is in its place is no socket, or
-// one that another has open, which the program would take away. The path is the user's own setting.
+// SocketError is a socket that cannot be made, a card's or the one that a program is tried with: its directory is not there, or
+// what is in its place is no socket, or one that another has open, which the program would take away. The path is the user's own
+// setting, or in the directory that is.
 type SocketError struct{ Path string }
 
 func (e *SocketError) Error() string {
@@ -256,11 +257,11 @@ func checkNetwork(c Config) error {
 	if err := c.Slots.Check(); err != nil {
 		return err
 	}
-	for _, path := range c.Slots {
-		if held[filepath.Clean(path)] {
+	for _, path := range c.Slots.Sockets() {
+		if held[path] {
 			return ErrShared
 		}
-		held[filepath.Clean(path)] = true
+		held[path] = true
 	}
 	return nil
 }
