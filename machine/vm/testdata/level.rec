@@ -1,5 +1,5 @@
-{"guest":"721570bca86edce1a0d486215f24e643c7c22b20040219e46bec25f329e49ab9","qemu":"11.1.3"}
-{"from":{"QMP":{"version":{"qemu":{"micro":3,"minor":1,"major":11},"package":""},"capabilities":["oob"]}}}
+{"guest":"721570bca86edce1a0d486215f24e643c7c22b20040219e46bec25f329e49ab9","qemu":"11.1.4"}
+{"from":{"QMP":{"version":{"qemu":{"micro":4,"minor":1,"major":11},"package":""},"capabilities":["oob"]}}}
 {"to":{"execute":"qmp_capabilities"}}
 {"from":{"return":{}}}
 {"to":{"execute":"cont"}}
@@ -9,7 +9,7 @@
 {"from":{"data":{"offset":-1,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"console":"BdsDxe: starting Boot0001 \"UEFI QEMU NVMe Ctrl SYN-LVL-0001 1\" from PciRoot(0x0)/Pci(0x11,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)\n"}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
-{"console":"@@guest ready 78af0ba9-4912-4e60-9b5b-ee5fc3e1cc01\n"}
+{"console":"@@guest ready 83cc1138-34c2-4788-b49e-ad3d13b27f7c\n"}
 {"console":"@@guest link eth0 down\n"}
 {"console":"@@guest link eth0 up\n"}
 {"typed":"nmi\n"}
