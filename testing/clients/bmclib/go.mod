@@ -3,9 +3,9 @@ module github.com/sineferro/tyto/testing/clients/bmclib
 go 1.27
 
 require (
-	github.com/bmc-toolbox/bmclib/v2 v2.3.6-0.20261015063909-146c9866b98e
+	github.com/bmc-toolbox/bmclib/v2 v2.3.6
 	github.com/go-logr/logr v1.4.4
-	github.com/stmcginnis/gofish v0.25.1-0.20260915152414-af1cf20386d5
+	github.com/stmcginnis/gofish v0.27.1-0.20261102172810-28ea337674fc
 )
 
 require (
@@ -13,7 +13,7 @@ require (
 	github.com/Jeffail/gabs/v2 v2.7.0 // indirect
 	github.com/VictorLowther/simplexml v0.0.0-20180716164440-0bff93621230 // indirect
 	github.com/VictorLowther/soap v0.0.0-20150314151524-8e36fca84b22 // indirect
-	github.com/bmc-toolbox/common v0.0.1 // indirect
+	github.com/bmc-toolbox/common v0.0.3 // indirect
 	github.com/bougou/go-ipmi v0.8.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/fatih/color v1.15.0 // indirect
