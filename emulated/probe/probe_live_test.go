@@ -5,8 +5,6 @@ package probe
 import (
 	"context"
 	"os"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -26,10 +24,9 @@ func TestLiveProbe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// This image's console names no line its power service lacks. The service ends at once, before systemd takes it as
-		// started or after, which the load decides: its unit failed to start, or was started again.
-		power := func(u string) bool { return strings.Contains(u, "Power Control") }
-		if !r.Answered() || !slices.ContainsFunc(slices.Concat(r.failed, r.startedAgain), power) {
+		// Not a unit that failed: this image's power service does, but systemd stops telling the console of units around the
+		// login prompt, and the load decides which comes first.
+		if !r.Answered() || r.pinsUnknown != "" || len(r.pins) == 0 || !r.naksKnown || len(r.naks) == 0 {
 			t.Errorf("the report:\n%s", text(r))
 		}
 	})
