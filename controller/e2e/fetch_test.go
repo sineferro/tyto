@@ -371,6 +371,31 @@ func TestSimpleUpdate(t *testing.T) {
 		})
 	})
 
+	t.Run("a fetch with a bound of its own is held to it, and a push to the update's", func(t *testing.T) {
+		n := int64(len(imgGood))
+		for _, c := range []struct {
+			name          string
+			pushed, own   int64
+			fetches, push bool
+		}{
+			{"a larger one of a fetch", n - 1, n, true, false},
+			{"a smaller one of a fetch", n, n - 1, false, true},
+			{"none of its own", n - 1, 0, false, false},
+		} {
+			cfg := fetching(t, new(atomic.Int32), func(u *update.Config) { u.MaxImage, u.Fetch.MaxImage = c.pushed, c.own })()
+			w := updateRig(t, families[0], cfg)
+			a := w.simple(simpleBody(serve(t, true, plain(served(imgGood))).uri("fw.bin"), "HTTPS"))
+			if !c.fetches {
+				wantFailed(t, c.name, a, cfg.Ledger)
+			} else if _, state, _, _ := taskOf(t, a); state != "Completed" {
+				t.Errorf("%s: the Task of a fetch is %s, want Completed", c.name, state)
+			}
+			if a := w.push(pushURI, imgGood); (a.Status == 202) != c.push {
+				t.Errorf("%s: a push = %d, want it taken: %v", c.name, a.Status, c.push)
+			}
+		}
+	})
+
 	t.Run("the roost's fetchFailed form stands for the default, and a fetch's size is not its tooLarge", func(t *testing.T) {
 		var dials atomic.Int32
 		srv := serve(t, true, plain(http.NotFound))
@@ -475,11 +500,6 @@ func TestSimpleUpdate(t *testing.T) {
 				format("https://192.0.2.1/a\u2067b")},
 			{"an address with a replacement character", simpleBody("https://192.0.2.1/a\ufffdb", "HTTPS"),
 				format("https://192.0.2.1/a\ufffdb")},
-			{"an address with no scheme", simpleBody("192.0.2.1/fw.bin", "HTTPS"), format("192.0.2.1/fw.bin")},
-			{"an address with no scheme before its host", simpleBody("//192.0.2.1/fw.bin", "HTTPS"),
-				format("//192.0.2.1/fw.bin")},
-			{"an address whose scheme is not the protocol's", simpleBody("http://192.0.2.1/fw.bin", "HTTPS"),
-				format("http://192.0.2.1/fw.bin")},
 			{"an address whose scheme no protocol reads", simpleBody("ftp://192.0.2.1/fw.bin", "HTTPS"),
 				format("ftp://192.0.2.1/fw.bin")},
 			{"an address with a login, which is never echoed", simpleBody("https://user:"+leak+"@192.0.2.1/fw.bin", "HTTPS"),
@@ -521,6 +541,21 @@ func TestSimpleUpdate(t *testing.T) {
 			families[0].forms.Format, srv.uri("fw.bin"), "ImageURI")
 		w.wantRefusal("the HTTP protocol where only HTTPS is taken", w.simple(simpleBody(srv.uri("fw.bin"), "HTTP")),
 			families[0].forms.NotInList, "HTTP", "TransferProtocol")
+	})
+
+	t.Run("a SimpleUpdate whose address has no scheme is fetched by its protocol, by the path it was sent", func(t *testing.T) {
+		srv := serve(t, true, plain(served(imgGood)))
+		w := updateRig(t, families[0], fetching(t, new(atomic.Int32))())
+		image := srv.Listener.Addr().String() + "//a/fw.bin"
+		if _, state, _, _ := taskOf(t, w.simple(simpleBody(image, "HTTPS"))); state != "Completed" {
+			t.Errorf("the Task is %s, want Completed", state)
+		}
+		if n := srv.hits.Load(); n != 1 {
+			t.Fatalf("%d requests, want one", n)
+		}
+		if got := (<-srv.seen).RequestURI; got != "//a/fw.bin" {
+			t.Errorf("the server was asked for %s, want //a/fw.bin", got)
+		}
 	})
 
 	t.Run("a fetch follows only redirects the roost's protocols allow", func(t *testing.T) {
@@ -950,6 +985,7 @@ func TestSimpleUpdateImage(t *testing.T) {
 			"no protocol":               func(u *update.Config) { u.Fetch.Protocols = nil },
 			"a protocol it cannot read": func(u *update.Config) { u.Fetch.Protocols = []string{"HTTP", "FTP"} },
 			"no limit":                  func(u *update.Config) { u.Fetch.Limit = 0 },
+			"a bound below none":        func(u *update.Config) { u.Fetch.MaxImage = -1 },
 			"a failure form not stated": func(u *update.Config) { u.FetchFailed = "nowhere" },
 		} {
 			u := fetching(t, new(atomic.Int32), mutate)()

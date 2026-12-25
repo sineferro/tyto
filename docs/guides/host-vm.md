@@ -166,6 +166,9 @@ Storage resources. The disks are files in the node's directory, `disk0.raw`, `di
 and never changed after: put an image at `disk0.raw` before the first start, and the guest boots it.
 See [identity and disks](serve.md#the-guests-identity-and-disks).
 
+An [image installed on the computer](operator.md#install-an-image-on-a-computer) is not written to them. The machine kills the guest
+as the install begins and starts it once it ends, from the disks as they were.
+
 ## The directory and its lock
 
 Node *i* of `--count` keeps its files in `directory/node-i`, made with mode 0700 and locked while the node runs. A second node, or

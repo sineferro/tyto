@@ -28,6 +28,8 @@ type Controller struct {
 	// reset, its own or its computer's, as one a client asks for is made.
 	Itself func(func())
 	Reset  func(machine.Reset) machine.Result
+	// Refusal is the id of the message that a write is answered with where the machine refuses it so, "" where that has none.
+	Refusal func(machine.Result) string
 }
 
 // Runner runs the updates of one controller and holds its Tasks. Its lock is held over a flash, and so over the hooks that the
@@ -308,6 +310,11 @@ func (r *Runner) FinishedTask(exception bool, messages []string, start time.Time
 func (r *Runner) current(t Task) Task {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.held(t)
+}
+
+// held is current with r.mu held.
+func (r *Runner) held(t Task) Task {
 	if i := slices.IndexFunc(r.tasks, func(x Task) bool { return x.ID == t.ID }); i >= 0 {
 		return r.tasks[i]
 	}
@@ -323,9 +330,10 @@ func (r *Runner) add(t Task) {
 	}
 }
 
-// edit changes Task id where the controller holds it; r.mu is held.
+// edit changes Task id where the controller holds it and it runs: one that ended before its update did stays as it is. r.mu is
+// held.
 func (r *Runner) edit(id int, set func(*Task)) {
-	if i := slices.IndexFunc(r.tasks, func(t Task) bool { return t.ID == id }); i >= 0 {
+	if i := slices.IndexFunc(r.tasks, func(t Task) bool { return t.ID == id && t.Running }); i >= 0 {
 		set(&r.tasks[i])
 	}
 }
@@ -345,6 +353,11 @@ func (r *Runner) restarting() bool {
 func (r *Runner) begin(f *flight, t Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.hold(f, t)
+}
+
+// hold is begin with r.mu held.
+func (r *Runner) hold(f *flight, t Task) {
 	r.flying[f.run], f.life = f, r.epoch
 	if f.phase != PhaseTransfer {
 		r.flights++

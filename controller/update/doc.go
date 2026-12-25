@@ -26,6 +26,20 @@
 // reset meanwhile has forgotten that it was to make one, as has one restored from a snapshot; one that was down and comes up
 // again with no reset has not, and makes it then.
 //
+// A set can have a fetched image come after the answer: the Task is there first, and the claim that keeps another update out
+// holds until the image has arrived. What ends the controller's life or its machine ends the fetch, for no client waits for it.
+// A set can also have the Task completed once the image has arrived and is not refused, as a device does that hands its image on
+// to a computer and hears no more of it. The run in the ledger follows the image to its end.
+//
+// An image that sets firmware of the part that installs the controller's computer is given to the machine as an install, by
+// whatever way it came: Runner.Judge says what an image sets, and Runner.deliver is the one way from there to the machine.
+// Its update is followed to its end in a set of no phases too, from the apply on: the install holds the computer for as long as
+// its hardware says, and only the machine knows how it ends.
+//
+// The catalogue may name an image by its first bytes, so that a site may join a text of its own to the end, as some images are
+// configured: the hash is then read at each size stated as the bytes pass. The text may hold a password, so of it nothing is kept
+// or shown but the digest of the whole.
+//
 // An operator's stall holds an update in the phase it names, the phase's effect on the machine held back with it, so
 // that a test can meet a BMC whose update hangs. A clear runs the held phase whole from then; a reset of the controller
 // or a crash abandons an update held before its activate, and ends a stall in activate, whose update goes on. A stall in

@@ -21,8 +21,8 @@ type ChoicePlace struct {
 	Active, Staged    controller.Place
 }
 
-// choices is the choices capability: each choice as the places that write it take it. A PATCH that sets two choices is no one
-// act of the machine, and is refused whole.
+// choices is the choices capability: each choice as the places that write it take it. A write that sets several is one act of
+// the machine, so that all of them are staged or none.
 type choices struct{ places []*choice }
 
 // choice is one place that writes a choice, and where the controller shows its values.
@@ -53,6 +53,9 @@ func buildChoices(s *Set, b *building, caps platform.Capabilities) error {
 		return err
 	}
 	for _, c := range cs.places {
+		if answered(s, b, c.at.Path) {
+			return ErrConfig
+		}
 		// The resource that a PATCH writes is claimed, and judged beside every other; an action answers for its whole body.
 		if c.Active != c.at && caps.MachineActs != nil {
 			for _, a := range caps.MachineActs.Acts {
@@ -65,6 +68,15 @@ func buildChoices(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	s.parts = append(s.parts, cs)
 	return nil
+}
+
+// answered says whether the controller answers a POST of the action at path by itself, before any capability is asked: a reset
+// of a system or of a manager, one that takes an image, and the clearing of a log that it grows.
+func answered(s *Set, b *building, path string) bool {
+	return strings.HasSuffix(path, resetAction) || strings.HasSuffix(path, "/Actions/Manager.Reset") ||
+		controller.TakesImages(b.ctx.Source, path) || slices.ContainsFunc(s.logs, func(l controller.EventLog) bool {
+		return path == l.Service+"/Actions/LogService.ClearLog"
+	})
 }
 
 func choicesOf(b *building, c *platform.Choices) (*choices, error) {
@@ -186,25 +198,33 @@ func (cs *choices) shown(path string, snap machine.Instant) []controller.Propert
 	return out
 }
 
-// action takes a POST of an action that writes a choice: its body holds one parameter, the choice's.
+// action takes a POST of an action that writes choices: its body holds parameters that are theirs, and nothing else.
 func (cs *choices) action(path string, props []controller.Property) controller.ActionOutcome {
-	taken := false
+	at := map[string]*choice{}
 	for _, c := range cs.places {
-		if c.at.Path != path || c.Active == c.at {
-			continue
-		}
-		taken = true
-		if len(props) == 1 && props[0].Pointer == c.at.Pointer {
-			if v := c.check(props[0]); v != controller.Passed {
-				return controller.ActionOutcome{Verdict: v, Property: strings.TrimPrefix(c.at.Pointer, "/")}
-			}
-			return controller.ActionOutcome{Verdict: controller.Passed, Act: c.act(props, nil)}
+		if c.at.Path == path && c.Active != c.at {
+			at[c.at.Pointer] = c
 		}
 	}
-	if taken {
+	if len(at) == 0 {
+		return controller.ActionOutcome{}
+	}
+	var set []*choice
+	for _, p := range props {
+		if at[p.Pointer] == nil {
+			return controller.ActionOutcome{Verdict: controller.Malformed}
+		}
+		set = append(set, at[p.Pointer])
+	}
+	if len(set) == 0 {
 		return controller.ActionOutcome{Verdict: controller.Malformed}
 	}
-	return controller.ActionOutcome{}
+	for i, p := range props {
+		if v := set[i].check(p); v != controller.Passed {
+			return controller.ActionOutcome{Verdict: v, Property: strings.TrimPrefix(p.Pointer, "/")}
+		}
+	}
+	return controller.ActionOutcome{Verdict: controller.Passed, Act: choosing(set, props)}
 }
 
 func (c *choice) check(p controller.Property) controller.Verdict {
@@ -219,6 +239,18 @@ func (c *choice) check(p controller.Property) controller.Verdict {
 }
 
 func (c *choice) act(props []controller.Property, _ machine.Instant) machine.Act {
-	v, _ := unquoted(props[0].Value)
-	return machine.Choose{Component: c.Component, Choice: c.Choice, Slot: statekey.Pending, Value: v}
+	return choosing([]*choice{c}, props)
+}
+
+// choosing is the act that stages in each of set the value that the property of props beside it gives.
+func choosing(set []*choice, props []controller.Property) machine.Act {
+	all := make([]machine.Choose, len(set))
+	for i, c := range set {
+		v, _ := unquoted(props[i].Value)
+		all[i] = machine.Choose{Component: c.Component, Choice: c.Choice, Slot: statekey.Pending, Value: v}
+	}
+	if len(all) == 1 {
+		return all[0]
+	}
+	return machine.ChooseAll{Choices: all}
 }

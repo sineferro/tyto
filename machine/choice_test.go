@@ -149,6 +149,59 @@ func TestChoose(t *testing.T) {
 			t.Errorf("the choice is %q, want it as it started", got)
 		}
 	})
+	all := func(from machine.Source, cs ...machine.Command) machine.Command {
+		var a machine.ChooseAll
+		for _, c := range cs {
+			a.Choices = append(a.Choices, c.Act.(machine.Choose))
+		}
+		return cmd(from, a)
+	}
+	t.Run("several are one change of all", func(t *testing.T) {
+		m, _ := driven(t, rigOpts{hw: choosingHardware()})
+		applied(t, m, chose("Plain"))
+		seq := m.View().Seq()
+		c := all(bmc, choose(bmc, "cold", statekey.Pending, "on"), chose("Smart"), choose(bmc, "live", statekey.Pending, "on"),
+			choose(bmc, "cold", statekey.Pending, "on"))
+		applied(t, m, c)
+		c.Act.(machine.ChooseAll).Choices[0].Value = "off"
+		oneBatch(t, m, seq, set(statekey.Slot("card", "cold", statekey.Pending), "on"),
+			machine.Change{Key: modeStaged, Gone: true}, set(statekey.Slot("card", "live", statekey.Active), "on"))
+		if got := since(t, m, seq)[0].Cause.Act.(machine.ChooseAll).Choices[0].Value; got != "on" {
+			t.Errorf("the history holds the value %q, want the one that was given", got)
+		}
+	})
+	t.Run("several of which one is not taken change nothing", func(t *testing.T) {
+		hw := choosingHardware()
+		hw.Components["spare"] = platform.Component{Kind: "card", Choices: map[string]platform.Choice{
+			"mode": {Values: []string{"Smart", "Plain"}, RealisedBy: platform.ResetSteps{"host-reset"}}}}
+		m, _ := driven(t, rigOpts{hw: hw})
+		cold := choose(bmc, "cold", statekey.Pending, "on")
+		spare := cmd(bmc, machine.Choose{Component: "spare", Choice: "mode", Slot: statekey.Pending, Value: "Plain"})
+		refusedAll(t, m, machine.Invalid, all(bmc), all(bmc, cold, chose("Other")))
+		refusedAll(t, m, machine.Unreachable, all(bmc, cold, spare), all(bmc, spare, cold), all(armBMC, cold, chose("Plain")))
+		active := choose(bmc, "mode", statekey.Active, "Plain")
+		refusedBy(t, m, all(bmc, cold, active), "active-slot")
+		refusedBy(t, m, all(bmc, active, cold), "active-slot")
+		refusedBy(t, m, all(bmc, chose("Plain"), cold, chose("Spare")), machine.Contradicted)
+		if got := [2][3]string{chosen(m, "mode"), chosen(m, "cold")}; got != [2][3]string{{"Smart"}, {"off"}} {
+			t.Errorf("the choices are %q, want them as they started", got)
+		}
+	})
+	t.Run("several of which one is of a part that is out change nothing", func(t *testing.T) {
+		hw := choosingHardware()
+		hw.Components["spare"] = platform.Component{Kind: "card", Choices: map[string]platform.Choice{
+			"mode": {Values: []string{"Smart", "Plain"}, RealisedBy: platform.ResetSteps{"host-reset"}}}}
+		w := hw.Wiring["bmc"]
+		w.Flash = append(w.Flash, "spare")
+		hw.Wiring["bmc"] = w
+		m, _ := driven(t, rigOpts{hw: hw})
+		applied(t, m, cmd(operator, machine.Fault{Target: "spare", Name: statekey.FaultAbsent}))
+		refusedBy(t, m, all(bmc, chose("Plain"), cmd(bmc, machine.Choose{Component: "spare", Choice: "mode",
+			Slot: statekey.Pending, Value: "Plain"})), statekey.FaultAbsent)
+		if got := chosen(m, "mode"); got != [3]string{"Smart"} {
+			t.Errorf("the choice is %q, want it as it started", got)
+		}
+	})
 	t.Run("a new part's choices change in the order of their names, in every run", func(t *testing.T) {
 		for range 8 {
 			m := build(t, rigOpts{hw: choosingHardware(), state: with(powered(), statekey.Serial("card"), "S1")})

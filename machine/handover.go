@@ -41,8 +41,7 @@ func (a GuestBoot) do(m *Core, tx *txn, from Source) Result {
 	h := m.hosts[c]
 	at := tx.text(statekey.Region(c, statekey.BootProgress))
 	i := slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })
-	_, none := tx.get(statekey.Faulted(c, statekey.FaultNoBoot))
-	picked := a.Found && !none && at == h.NoBoot
+	picked := a.Found && at == h.NoBoot && !m.bootless(tx.get, c)
 	waiting := tx.waiting(c) // the firmware of a guest that reset itself hands over before its BIOS has asked
 	if len(h.Post) == 0 || at == h.Complete || i < 0 && at != statekey.BootNone && !picked ||
 		tx.text(statekey.Region(c, statekey.PowerRegion)) != statekey.PowerOn ||
@@ -106,13 +105,11 @@ func (m *Core) hangs(tx *txn, computer string) bool {
 }
 
 // endPOST takes a computer's POST to its end at now, past the states it has not walked: boot complete where found, the
-// no-boot state where not, and a computer with that fault armed always to the no-boot state, as a POST that is walked to its
+// no-boot state where not, and a computer that has nothing to boot always to the no-boot state, as a POST that is walked to its
 // end does. Where there is none, the POST stays where it is and goes on with its steps. It says whether the POST ended.
 func (m *Core) endPOST(tx *txn, now time.Time, computer string, found bool) bool {
 	h := m.hosts[computer]
-	if _, none := tx.get(statekey.Faulted(computer, statekey.FaultNoBoot)); none {
-		found = false
-	}
+	found = found && !m.bootless(tx.get, computer)
 	if !found && h.NoBoot == "" {
 		return false
 	}

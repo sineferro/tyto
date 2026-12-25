@@ -52,10 +52,11 @@ func (m *Core) AttachBIOS(computer string, b BIOS) error {
 }
 
 // starts is a computer's power coming on, or a host reset of it ending, by op: its POST begins, after the wait for its BIOS
-// where it has one, as a BIOS reads its controller's boot request at every POST. One that its hardware keeps from running has
-// none of it.
+// where it has one, as a BIOS reads its controller's boot request at every POST. One that an image is to be installed on has none
+// of it, nor has one that its hardware keeps from running, which an install does not ask.
 func (m *Core) starts(tx *txn, at time.Time, computer string, op backend.Op) {
-	if !m.halts(tx, at, computer) && !m.awaitBIOS(tx, at, computer) {
+	tx.receive()
+	if !m.installs(tx, at, computer) && !m.halts(tx, at, computer) && !m.awaitBIOS(tx, at, computer) {
 		m.boots(tx, at, computer, op)
 	}
 }

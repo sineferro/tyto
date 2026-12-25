@@ -5,6 +5,7 @@ package capability_test
 import (
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -125,6 +126,33 @@ func TestChoicesBuilt(t *testing.T) {
 			t.Errorf("%s: New = %v, want taken %v", name, err, c.ok)
 		}
 	}
+	const service, simple, push = "/redfish/v1/UpdateService", "/Actions/UpdateService.SimpleUpdate", "/Actions/Oem/Example.Push"
+	const form = "/Actions/Oem/Example.Form"
+	for name, c := range map[string]struct {
+		at string
+		ok bool
+	}{
+		"the system's reset":                  {"{system}/Actions/ComputerSystem.Reset", false},
+		"the manager's reset":                 {"/redfish/v1/Managers/1/Actions/Manager.Reset", false},
+		"the update service's":                {service + simple, false},
+		"one that takes an image":             {service + push, false},
+		"one that takes a form with an image": {service + form, false},
+		"the clearing of a log it grows":      {selAt + "/Actions/LogService.ClearLog", false},
+		"the clearing of another log":         {selAt + "2/Actions/LogService.ClearLog", true},
+		"another of the update service's":     {service + "/Actions/Oem/Example.Set", true},
+		"a reset of what is no system's":      {cardAt + "/Actions/Card.Reset", true},
+	} {
+		src, ctx := carded()
+		src[service] = `{"HttpPushUri":"` + service + push + `","MultipartHttpPushUri":"` + service + form + `",` +
+			`"Actions":{"#UpdateService.SimpleUpdate":{"target":"` + service +
+			simple + `"}}}`
+		ctx.Source = src
+		caps := placed(at(mode, c.at+"#/Mode", ""))
+		caps.EventLog = &platform.EventLog{Logs: map[string]platform.LogModel{"sel": {Service: selAt}}}
+		if _, err := capability.New(ctx, caps); (err == nil) != c.ok || err != nil && !errors.Is(err, capability.ErrConfig) {
+			t.Errorf("an action that is %s: New = %v, want taken %v", name, err, c.ok)
+		}
+	}
 	src, ctx := carded()
 	src[cardAt] = `{"Oem":{"Example":{"Policy":false}}}`
 	ctx.Source, ctx.Paths = src, slices.Sorted(maps.Keys(src))
@@ -166,7 +194,7 @@ func cardSet(t testing.TB) *capability.Set {
 }
 
 // chooses is a controller's act that stages value.
-func chooses(choice, value string) machine.Act {
+func chooses(choice, value string) machine.Choose {
 	return machine.Choose{Component: "card", Choice: choice, Slot: statekey.Pending, Value: value}
 }
 
@@ -207,11 +235,24 @@ func TestChoiceJudged(t *testing.T) {
 		}
 	}
 	two := []controller.Property{prop("/Mode", `"Plain"`), prop("/Link", `true`)}
-	if act := s.Act(cardAt, two, nil); act != nil {
-		t.Errorf("a PATCH of two choices does %+v, want it refused whole", act)
+	both := machine.ChooseAll{Choices: []machine.Choose{chooses("mode", "Plain"), chooses("link", "true")}}
+	if act := s.Act(cardAt, two, nil); !reflect.DeepEqual(act, both) {
+		t.Errorf("a PATCH of two choices does %+v, want %+v", act, both)
 	}
-	for name, props := range map[string][]controller.Property{"two parameters": two, "none": nil,
-		"another": {prop("/Other", `"Plain"`)}} {
+	if got := s.Action(setAt, two, nil); got.Verdict != controller.Passed || !reflect.DeepEqual(got.Act, both) {
+		t.Errorf("a POST of two choices = %+v, want %+v", got, both)
+	}
+	bad := []controller.Property{two[0], prop("/Link", `1`)}
+	if got := s.Action(setAt, bad, nil); got.Verdict != controller.TypeError || got.Property != "Link" || got.Act != nil {
+		t.Errorf("a POST of two choices, one no value of its own = %+v, want that one refused", got)
+	}
+	for _, props := range [][]controller.Property{{two[0], prop("/Other", `true`)}, {prop("/Other", `true`), two[0]}} {
+		if act := s.Act(cardAt, props, nil); act != nil {
+			t.Errorf("a PATCH of a choice beside what is none does %+v, want nothing", act)
+		}
+	}
+	for name, props := range map[string][]controller.Property{"none": nil, "another": {prop("/Other", `"Plain"`)},
+		"another beside a choice": {two[0], prop("/Other", `"Plain"`)}} {
 		if got := s.Action(setAt, props, nil); got.Verdict != controller.Malformed || got.Act != nil {
 			t.Errorf("a POST of %s = %+v, want it malformed", name, got)
 		}
@@ -316,6 +357,38 @@ func TestChoiceWritten(t *testing.T) {
 	}
 	if got, want := held(b), held(other); got[staged].Text != "Plain" || !maps.Equal(got, want) {
 		t.Errorf("a PATCH leaves the machine as %v, want as the operator's choice does, %v", got, want)
+	}
+}
+
+// A PATCH of two choices of one resource stages both as one change of the machine, or neither.
+func TestChoicesWritten(t *testing.T) {
+	const at, set = "/redfish/v1/Systems/1/Settings", "platforms/card/controllers/bmc/L1.yaml"
+	mode, port, again := statekey.Key("card.mode.pending"), statekey.Key("card.port.pending"), `, "Again": "off"`
+	b := bmcOf(t, machines.CraftedNamed(t, "card",
+		machines.Replace("platforms/card/hardware.yaml", "    choices:\n",
+			"    choices:\n      port: {values: [\"off\", \"on\"], realisedBy: host-reset}\n"),
+		machines.Replace("machines/card.yaml", "Card Settings, Oem: {Synthetic: {Mode: Smart",
+			"Card Settings, Oem: {Synthetic: {Port: \"off\", Again: \"off\", Mode: Smart"),
+		machines.Replace(set, "    places:\n", "    places:\n"+
+			"      - {choice: card.port, at: \"{system}/Settings#/Oem/Synthetic/Port\"}\n"+
+			"      - {choice: card.port, at: \"{system}/Settings#/Oem/Synthetic/Again\"}\n")))
+	body := func(mode, port, more string) string {
+		return `{"Oem":{"Synthetic":{"Mode":` + mode + `,"Port":` + port + more + `}}}`
+	}
+	seq := b.m.View().Seq()
+	b.wantRefused("a PATCH of which the last is no value", b.write("PATCH", at, body(`"Plain"`, `"zq"`, "")), b.errs.NotInList)
+	b.wantRefused("a PATCH of which the first is no value", b.write("PATCH", at, body(`true`, `"on"`, "")), b.errs.TypeError)
+	b.wantRefused("a PATCH of two values for one choice", b.write("PATCH", at, body(`"Plain"`, `"on"`, again)),
+		b.errs.Malformed)
+	if got := b.m.View().Seq(); got != seq {
+		t.Fatalf("PATCHes refused changed the machine: %d, want %d", got, seq)
+	}
+	b.wantDone("a PATCH of two choices", b.write("PATCH", at, body(`"Plain"`, `"on"`, "")))
+	if m, l := b.mailbox(mode), b.mailbox(port); m != "Plain" || l != "on" {
+		t.Errorf("a PATCH of two choices stages %q and %q, want both", m, l)
+	}
+	if got, _, _ := b.m.Events(seq); len(got) != 1 {
+		t.Errorf("a PATCH of two choices is %d changes of the machine, want one", len(got))
 	}
 }
 

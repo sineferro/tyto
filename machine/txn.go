@@ -26,6 +26,7 @@ type txn struct {
 	ending   string       // the computer whose power-off request ends in it, while it does
 	as       string       // the reset that a power-on in it is to the choices of the parts, "" for a DC cycle
 	forced   bool         // whether a power-on in it takes no guard of the computer's
+	arrived  *Install     // the image whose install a reset or a power-on in it is to begin, until its versions are held
 	asking   []string     // the computers whose start it holds for a BIOS
 	answered []string     // the computers whose hold it ends
 	cause    Command      // what the batch is caused by in place of the command that made it, when that has one

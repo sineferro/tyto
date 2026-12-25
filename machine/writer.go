@@ -330,6 +330,9 @@ func (m *Core) drain(now time.Time) {
 		case evApplyDone:
 			m.flashed(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
+		case evInstall:
+			m.installed(tx, p.Due, p.Target)
+			cause = Command{From: guest, Act: Reset{Target: p.Target, Class: HostReset}}
 		case "power-off":
 			m.end(tx, p.Due, p.Target, p.Event)
 			cause.Act = Power{Computer: p.Target, Op: Off}

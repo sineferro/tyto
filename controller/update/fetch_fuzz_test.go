@@ -4,15 +4,16 @@ package update
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
 )
 
 // FuzzSimpleRequest holds the SimpleUpdate body reader to what it promises: a body it takes names an address with a host
-// and no login, whose scheme is that of the protocol it names or of one it was given, as a standard decode of the same
-// body reads it; one it refuses is refused by one of its three faults, whose value is never more than the body held
-// and never holds a login.
+// and no login, whose scheme is one it was given: the address as a standard decode of the same body reads it, or that
+// behind the scheme of the protocol the body names, and one that reads the same again. One it refuses is refused by one
+// of its three faults, whose value is never more than the body held and never holds a login.
 func FuzzSimpleRequest(f *testing.F) {
 	for _, s := range []string{
 		`{"ImageURI":"https://192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
@@ -25,6 +26,11 @@ func FuzzSimpleRequest(f *testing.F) {
 		`{"ImageURI":"user:p/w@192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
 		`{"ImageURI":"//192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
 		`{"ImageURI":"http://192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"192.0.2.1:8080//fw.bin","TransferProtocol":"HTTP"}`,
+		`{"ImageURI":"fw.example:8080/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"http:/192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"user:8/w@192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
+		`{"ImageURI":"192.0.2.1/fw.bin"}`,
 		`{"ImageURI":"https://192.0.2.1/a\u202eb"}`,
 		`{"ImageURI":"ftp://192.0.2.1/fw.bin"}`,
 		`{"ImageURI":"https:///fw.bin"}`,
@@ -68,14 +74,18 @@ func FuzzSimpleRequest(f *testing.F) {
 				t.Fatalf("%q is taken, and its %s is no text", body, name)
 			}
 		}
-		protocol := std.TransferProtocol
-		if protocol == "" {
-			protocol = map[string]string{"http": "HTTP", "https": "HTTPS"}[u.Scheme]
+		sent, err := url.Parse(std.ImageURI)
+		if err != nil || sent.Host == "" || sent.Scheme == "" {
+			sent, err = url.Parse(fetchSchemes[std.TransferProtocol] + "://" + strings.TrimPrefix(std.ImageURI, "//"))
 		}
-		if u == nil || u.Hostname() == "" || u.User != nil || u.String() == "" || !slices.Contains(protocols, protocol) ||
-			fetchSchemes[protocol] != u.Scheme || len(std.ImageURI) > maxImageURI ||
+		if err != nil || u == nil || *u != *sent || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" ||
+			u.User != nil || len(std.ImageURI) > maxImageURI ||
 			strings.ContainsFunc(std.ImageURI, func(r rune) bool { return r <= ' ' || r >= 0x7f && r <= 0x9f }) {
 			t.Fatalf("%q is taken as %v (standard decode %+v)", body, u, std)
+		}
+		if again, err := url.Parse(u.String()); err != nil || again.Scheme != u.Scheme || again.Host != u.Host ||
+			again.User != nil {
+			t.Fatalf("%q is taken as %v, which reads again as %v: %v", body, u, again, err)
 		}
 	})
 }

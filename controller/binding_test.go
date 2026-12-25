@@ -60,6 +60,32 @@ func TestWrittenWords(t *testing.T) {
 	}
 }
 
+// A place of what waits shows what does, else what is in effect, and is as captured only where the machine holds neither.
+func TestWrittenUnheld(t *testing.T) {
+	bound := BoundProperty{Pointer: "/A", Key: "waits", Unheld: "now", Kind: Text}
+	alone := bound
+	alone.Unheld = ""
+	both := map[statekey.Key]string{"waits": "b", "now": "a"}
+	for _, c := range []struct {
+		b    BoundProperty
+		held map[statekey.Key]string
+		want string
+	}{
+		{bound, both, "b"}, {bound, map[statekey.Key]string{"now": "a"}, "a"}, {bound, nil, "x"},
+		{alone, map[statekey.Key]string{"now": "a"}, "x"},
+	} {
+		values := map[statekey.Key]machine.Value{}
+		for k, text := range c.held {
+			values[k] = machine.Value{Text: text, Validity: machine.Valid}
+		}
+		m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), values)
+		s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return []BoundProperty{c.b} }}}
+		if got := string(s.withReadings("/x", []byte(`{"A":"x"}`), Live(m.View()), nil)); got != `{"A":"`+c.want+`"}` {
+			t.Errorf("a place of %q, else %q, is written %s where %v is held, want %s", c.b.Key, c.b.Unheld, got, c.held, c.want)
+		}
+	}
+}
+
 // A defect is served as captured, whatever the binding holds for its places, since strict JSON reads none of it.
 func TestDefectUnbound(t *testing.T) {
 	t.Parallel()

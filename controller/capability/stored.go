@@ -4,6 +4,7 @@ package capability
 
 import (
 	"encoding/json"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -20,8 +21,9 @@ import (
 // configuration store as written.
 type stored struct {
 	places    []controller.Place
-	lists     []controller.Place // those of places that hold lists of texts
-	resources []string           // the resources kept whole, sorted
+	lists     []controller.Place        // those of places that hold lists of texts
+	resources []string                  // the resources kept whole, sorted
+	swept     map[controller.Place]bool // those of places that a pointer finds, in resources that the set names nowhere
 }
 
 // kindName is the name the platform gives the kind of a value, "" for one it has none for.
@@ -41,7 +43,7 @@ const listOfTexts = "strings"
 
 func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.StoredSettings
-	st := &stored{}
+	st := &stored{swept: map[controller.Place]bool{}}
 	for _, r := range c.Resources {
 		at, err := b.resolved(r)
 		if err != nil {
@@ -71,6 +73,7 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	slices.Sort(st.resources)
 	for _, p := range c.Pointers {
+		found, patched := false, false
 		for _, at := range b.ctx.Paths {
 			res, ok := b.ctx.Source.Captured(at)
 			if !ok || platform.NotSettings(at) || res.Status/100 != 2 || len(res.Body) > maxBody {
@@ -79,10 +82,17 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 			if v, err := rfbody.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
 				pl := controller.Place{Path: at, Pointer: p.Pointer}
 				st.places = append(st.places, pl)
+				found, patched = true, patched || controller.Allows(res.Header, http.MethodPatch)
+				st.swept[pl] = !slices.Contains(st.resources, at)
 				if p.Kind == listOfTexts {
 					st.lists = append(st.lists, pl)
 				}
 			}
+		}
+		if found && !patched {
+			s.remarks = append(s.remarks, "keeps "+p.Pointer+", and the capture gives no resource that holds it an Allow with "+
+				"PATCH, so that every PATCH of it is answered 405: add PATCH to the Allow of each resource that takes one "+
+				"in the capture")
 		}
 	}
 	s.stored = st

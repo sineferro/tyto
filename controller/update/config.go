@@ -8,15 +8,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/machine"
 )
 
 // Config is what lets a controller take a firmware image pushed to the update service, as a body or a multipart form.
 // It hashes the image as it streams, keeps none of it, and finds what its digest names: an expectation of the ledger
-// first, then the catalogue. A named image sets versions, by the pending slots Slots gives, or is refused. An image no
-// digest names is refused by the Mismatch form where digests are stated at all, and taken with no version set where
-// none is. Every update makes a Task in the collection at Collection, of type Type.
+// first, then the catalogue, whose digest may be of an image's first bytes alone. A named image sets versions, by the
+// pending slots Slots gives, or is refused. An image no digest names is refused by the Mismatch form where digests are
+// stated at all, and taken with no version set where none is. Every update makes a Task in the collection at
+// Collection, of type Type.
 type Config struct {
 	Ledger     *Ledger
 	MaxImage   int64 // the most bytes of an image
@@ -41,13 +43,20 @@ type Config struct {
 	// controller flashes, and has an update write only the slots its Targets name, every slot where they name none.
 	// Where it is not given Targets are read under their bounds and ignored.
 	Targets string
+	// Stands are the slots that a target stands for, by its path, in place of one that its resource shows.
+	Stands map[string][]Slot
 	// Flashes says whether the controller flashes a slot; nil where it flashes every one that it shows.
 	Flashes func(Slot) bool
 	// Slots are the writes of the pending slots that setting sets, by firmware key, takes on this controller: those of the
 	// slots it flashes.
 	Slots func(sets map[string]string) []machine.WriteSlot
+	// Requires is what must hold for an update to be taken, in order, judged before any of its image is read.
+	Requires []Requirement
+	// Installs is the computer that an image for one of its parts installs, none where the controller installs none.
+	Installs Installs
 	// Phases, where given, has an update that sets versions run in phases on the node clock, its image flashed in place of
-	// written to its pending slots, and Rule says how long and what a flash leaves where the firmware's rule says it.
+	// written to its pending slots. An image that installs a computer has its update run from the apply on without them. Rule,
+	// which either needs, says how long a flash takes and what it leaves where the firmware's rule says it.
 	Phases *Phases
 	Rule   func(component, firmware string) FlashRule
 	// Follows, where given, says whether the platform's firmware steps let the machine, as snap holds it, take an image
@@ -55,6 +64,20 @@ type Config struct {
 	// an image that sets versions, after the rules of the image itself.
 	Follows func(snap machine.Instant, writes []machine.WriteSlot) bool
 	Blocked string
+}
+
+// Requirement is what must hold for an update to be taken, and the name of the refusal for one while it does not.
+type Requirement struct {
+	That    platform.Guard
+	Refusal string
+}
+
+// Installs is a computer, and the part of it whose firmware an image that installs it sets.
+type Installs struct{ Computer, Part string }
+
+// by says whether an image that sets writes installs the computer.
+func (i Installs) by(writes []machine.WriteSlot) bool {
+	return slices.ContainsFunc(writes, func(w machine.WriteSlot) bool { return w.Component == i.Part })
 }
 
 // Said is what a message says: its text, "" where that is not known, and its arguments, nil where they are not.
@@ -67,13 +90,19 @@ type Said struct {
 type Image struct {
 	Sets   map[string]string
 	Refuse string
+	// Size is how many of the image's first bytes the digest is of, with anything after them; 0 where it is of the whole.
+	Size int64
 }
 
 // Refusal is one form an update is refused in: an immediate answer, or a Task that ends in an exception.
 type Refusal struct {
 	Now  *profile.Refusal
+	Args []string // fill the places of the message of Now; none leaves them as they are
 	Task *TaskEnd
 }
+
+// TransferFailed is the exception that a fetch that failed ends a Task in where FetchFailed names no form for it.
+var TransferFailed = TaskEnd{Phase: PhaseTransfer, Messages: []string{platform.TransferFailed}}
 
 // TaskEnd is an exception a Task ends in, in a phase, holding messages by their ids.
 type TaskEnd struct {
@@ -95,6 +124,8 @@ type Phases struct {
 	LockReset, LockWrites bool
 	// TaskAtApply has the Task completed once the images are applied, not by the reset that activates them.
 	TaskAtApply bool
+	// TaskAtTransfer has the Task completed once the image has arrived and is not refused, and show nothing after.
+	TaskAtTransfer bool
 }
 
 // PhaseTime is a phase that takes For, and the messages it shows.
@@ -122,7 +153,7 @@ const (
 // controller's to judge.
 func (c *Config) Valid() bool {
 	if c.Ledger == nil || c.Slots == nil || c.MaxImage <= 0 || c.Collection == "" || c.Type == "" ||
-		c.Phases != nil && (c.Rule == nil || !c.Phases.valid()) {
+		(c.Phases != nil || c.Installs != Installs{}) && c.Rule == nil || c.Phases != nil && !c.Phases.valid() {
 		return false
 	}
 	if c.Fetch != nil && !c.Fetch.valid() {
@@ -130,6 +161,11 @@ func (c *Config) Valid() bool {
 	}
 	for _, name := range []string{c.Mismatch, c.Busy, c.TooLarge, c.FetchFailed, c.Targets} {
 		if _, stated := c.Refusals[name]; name != "" && !stated {
+			return false
+		}
+	}
+	for _, q := range c.Requires {
+		if _, stated := c.Refusals[q.Refusal]; !stated {
 			return false
 		}
 	}
@@ -150,9 +186,43 @@ func (c *Config) Valid() bool {
 	return true
 }
 
+// phases are those that updates run in, which say nothing where none are given.
+func (c *Config) phases() Phases {
+	if c.Phases == nil {
+		return Phases{}
+	}
+	return *c.Phases
+}
+
 func (p *Phases) valid() bool {
 	return p.Verify.For >= 0 && p.Verify.For <= maxPhase && p.Apply.For >= 0 && p.Apply.For <= maxPhase &&
 		len(slices.Concat(p.Transfer, p.Verify.Messages, p.Apply.Messages, p.Activate)) <= maxTaskMessages
+}
+
+// Sizes are those the catalogue gives digests of the first bytes of images for, each once and the least first.
+func (c *Config) Sizes() []int64 {
+	var out []int64
+	for _, img := range c.Catalogue {
+		if img.Size > 0 {
+			out = append(out, img.Size)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// catalogued is what the catalogue says of the image of digest sum, and whether it names it: by its whole, else by the most of
+// its first bytes.
+func (c *Config) catalogued(sum Digest) (Image, bool) {
+	if img, found := c.Catalogue[sum.Whole]; found && img.Size == 0 {
+		return img, true
+	}
+	for _, f := range slices.Backward(sum.firsts) {
+		if img, found := c.Catalogue[f.sum]; found && img.Size == f.size {
+			return img, true
+		}
+	}
+	return Image{}, false
 }
 
 // TaskPath is the path of Task id.
@@ -163,7 +233,7 @@ type Slot struct{ Component, Firmware string }
 
 // Judgement is what the rules of the images make of one: the writes of the slots it sets, or the refusal it is refused by.
 type Judgement struct {
-	SHA256 string
+	SHA256 string // of the whole image, as sent
 	Writes []machine.WriteSlot
 	Named  bool // a digest stated names it
 	// By is the rule that refused it, "" where none did, and Refusal the name of the form, "" for one that nothing names.
@@ -172,13 +242,13 @@ type Judgement struct {
 
 // Judge judges the image whose digest is sum, of which only the slots of named are written, or all where that is nil. The
 // refusals of the protocol came before an image was read, and those of the machine come after.
-func (r *Runner) Judge(sum [32]byte, named map[Slot]bool) Judgement {
+func (r *Runner) Judge(sum Digest, named map[Slot]bool) Judgement {
 	c := r.cfg
-	j := Judgement{SHA256: hex.EncodeToString(sum[:])}
+	j := Judgement{SHA256: hex.EncodeToString(sum.Whole[:])}
 	e, held, expecting := c.Ledger.expectation(j.SHA256)
 	img, found := Image{Sets: e.Sets, Refuse: e.Refuse}, held
 	if !held {
-		img, found = c.Catalogue[sum]
+		img, found = c.catalogued(sum)
 	}
 	j.Named = found
 	if found && img.Refuse == "" {

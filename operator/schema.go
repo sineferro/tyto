@@ -67,6 +67,8 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[replaceBody]():                "Replace",
 	reflect.TypeFor[firmwareBody]():               "Firmware",
 	reflect.TypeFor[chooseBody]():                 "Choose",
+	reflect.TypeFor[installBody]():                "Install",
+	reflect.TypeFor[installImage]():               "InstallImage",
 	reflect.TypeFor[holdBody]():                   "Hold",
 	reflect.TypeFor[signalBody]():                 "Signal",
 	reflect.TypeFor[offsetBody]():                 "Offset",

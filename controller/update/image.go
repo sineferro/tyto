@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"hash"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -42,23 +43,63 @@ var (
 var applyTimes = []string{"Immediate", "OnReset", "AtMaintenanceWindowStart", "InMaintenanceWindowOnReset",
 	"OnStartUpdateRequest", "OnTargetReset"}
 
-// hashed is the SHA-256 of what r holds, which may be no more than max bytes, or the error r gave first.
-func hashed(r io.Reader, max int64) (sum [32]byte, err error) {
-	h := sha256.New()
-	n, err := io.CopyBuffer(h, io.LimitReader(r, max+1), make([]byte, 32<<10))
-	switch {
-	case err != nil:
-		return sum, err
-	case n > max:
-		return sum, ErrTooLarge
-	}
-	copy(sum[:], h.Sum(nil))
-	return sum, nil
+// Digest is the SHA-256 of an image as it was sent, and that of its first bytes at each size it was read for that it reaches.
+type Digest struct {
+	Whole  [32]byte
+	firsts []first // by size, the least first
 }
 
-// Pushed is the digest of a pushed image: any error reading it is the transfer's.
-func Pushed(r io.Reader, max int64) ([32]byte, error) {
-	sum, err := hashed(r, max)
+type first struct {
+	size int64
+	sum  [32]byte
+}
+
+// digester hashes the image written to it.
+type digester struct {
+	h      hash.Hash
+	n      int64
+	sizes  []int64 // those not yet reached, each once and the least first
+	firsts []first
+}
+
+func digesting(sizes []int64) *digester { return &digester{h: sha256.New(), sizes: sizes} }
+
+func (d *digester) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(d.sizes) > 0 && d.sizes[0]-d.n <= int64(len(p)) {
+		size := d.sizes[0]
+		d.h.Write(p[:size-d.n])
+		p = p[size-d.n:]
+		d.n, d.sizes, d.firsts = size, d.sizes[1:], append(d.firsts, first{size, d.sum()})
+	}
+	d.h.Write(p)
+	d.n += int64(len(p))
+	return n, nil
+}
+
+func (d *digester) sum() (sum [32]byte) {
+	copy(sum[:], d.h.Sum(nil))
+	return sum
+}
+
+func (d *digester) digest() Digest { return Digest{d.sum(), d.firsts} }
+
+// hashed is the digest of what r holds, which may be no more than max bytes, or the error r gave first.
+func hashed(r io.Reader, max int64, sizes []int64) (Digest, error) {
+	d := digesting(sizes)
+	n, err := io.CopyBuffer(d, io.LimitReader(r, max+1), make([]byte, 32<<10))
+	switch {
+	case err != nil:
+		return Digest{}, err
+	case n > max:
+		return Digest{}, ErrTooLarge
+	}
+	return d.digest(), nil
+}
+
+// Pushed is the digest of a pushed image, read for sizes, as Config.Sizes gives them: any error reading it is the transfer's.
+func Pushed(r io.Reader, max int64, sizes []int64) (Digest, error) {
+	sum, err := hashed(r, max, sizes)
 	if err != nil && err != ErrTooLarge {
 		err = ErrTransfer
 	}
@@ -105,11 +146,11 @@ func (p formParams) valid() bool {
 		(p.ApplyTime == "" || slices.Contains(applyTimes, p.ApplyTime))
 }
 
-// FormImage is the SHA-256 of the file part of a multipart form of content type ctype that r holds, and the targets its
-// parameters name, its parameters held to their form and each bound above. The digest is of the part's bytes as sent,
+// FormImage is the digest, read for sizes, of the file part of a multipart form of content type ctype that r holds, and the
+// targets its parameters name, its parameters held to their form and each bound above. The digest is of the part's bytes as sent,
 // whatever transfer encoding its head claims. A form may hold the parameters part and the file part once each, and parts
 // of extension names, at most maxParts parts in all; the image may be no more than max bytes.
-func FormImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []string, err error) {
+func FormImage(r io.Reader, ctype string, max int64, sizes []int64) (sum Digest, targets []string, err error) {
 	media, args, err := mime.ParseMediaType(ctype)
 	boundary := args["boundary"]
 	if len(ctype) > maxFormType || err != nil || media != "multipart/form-data" || boundary == "" || len(boundary) > maxBoundary {
@@ -136,7 +177,7 @@ func FormImage(r io.Reader, ctype string, max int64) (sum [32]byte, targets []st
 		switch name := p.FormName(); {
 		case name == "UpdateFile" && !haveFile:
 			haveFile = true
-			switch sum, err = hashed(p, max); {
+			switch sum, err = hashed(p, max, sizes); {
 			case errors.Is(err, ErrTooLarge):
 				return sum, nil, err
 			case err != nil:

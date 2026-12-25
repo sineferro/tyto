@@ -56,6 +56,18 @@ func TestRunnerHold(t *testing.T) {
 	})
 }
 
+// A reset between the claim of an update and its fetch in the background has none begin.
+func TestRunnerFetchOvertaken(t *testing.T) {
+	l := NewLedger()
+	r := New(Controller{Clock: clock.NewDriven(time.Unix(0, 0))}, &Config{Ledger: l})
+	id := r.Begin("simple-update", time.Unix(0, 0))
+	epoch, _ := r.Claim(id)
+	r.Reset()
+	if _, begun := r.Fetch(id, epoch, nil, nil, time.Unix(0, 0)); begun || len(r.tasks) != 0 || len(r.flying) != 0 {
+		t.Errorf("a fetch overtaken by a reset began %v, with %d Tasks and %d flights", begun, len(r.tasks), len(r.flying))
+	}
+}
+
 func TestRunnerClaim(t *testing.T) {
 	t.Run("a run lets go only of the claim it holds", func(t *testing.T) {
 		u := New(Controller{}, nil)

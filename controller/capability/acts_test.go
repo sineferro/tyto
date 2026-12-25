@@ -89,3 +89,19 @@ func TestMachineActsBare(t *testing.T) {
 		}
 	}
 }
+
+// A PATCH of two properties that each do an act is no one act, so none is done.
+func TestTwoMachineActs(t *testing.T) {
+	act := func(pointer string, act platform.ResetAct) platform.MachineAct {
+		return platform.MachineAct{Path: sysAt, Pointer: pointer, Value: "x", Act: act}
+	}
+	s := built(t, over(capture()), platform.Capabilities{MachineActs: &platform.MachineActs{
+		Acts: []platform.MachineAct{act("/A", platform.ActOff), act("/B", platform.ActOn)}}})
+	a, b := prop("/A", `"x"`), prop("/B", `"x"`)
+	if got := s.Act(sysAt, []controller.Property{a}, nil); got == nil {
+		t.Fatal("a PATCH of one does nothing")
+	}
+	if got := s.Act(sysAt, []controller.Property{a, b}, nil); got != nil {
+		t.Errorf("a PATCH of both does %+v, want nothing", got)
+	}
+}

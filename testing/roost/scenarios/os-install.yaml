@@ -1,0 +1,52 @@
+# An image that has arrived for a card's computer is installed on its disk, and sets the card's own firmware, which waits for a
+# power cycle; one that a reset cuts short leaves nothing to boot until the next.
+apiVersion: roost/v1
+kind: Scenario
+needs: [machine-acts, reset]
+roles: [system]
+steps:
+  - operator:
+      act: machine-install
+      body: {computer: host, images: [{component: disk, firmware: os, version: "3.0"},
+        {component: disk, firmware: loader, version: "8"}, {component: card, firmware: nic, version: "41.0"}]}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On", /BootProgress/LastState: Installing}}}
+        - {method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/OS, expect: {at: {/Version: "2.0"}}}
+  - operator:
+      act: machine-install
+      body: {computer: host, images: [{component: disk, firmware: os, version: "4.0"}]}
+      expect: {status: 409}
+  - operator: {act: clock-advance, body: {by: 5m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/BootProgress/LastState: SystemHardwareInitializationComplete}}}
+        - {method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/OS, expect: {at: {/Version: "3.0"}}}
+        - {method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/Loader, expect: {at: {/Version: "8"}}}
+        - {method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/Card, expect: {at: {/Version: "40.1"}}}
+        - {method: POST, path: "{system}/Oem/Synthetic/Cycle", expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests: [{method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/Card, expect: {at: {/Version: "41.0"}}}]
+  - operator: {act: machine-install, body: {computer: host, images: [{component: disk, firmware: os, version: "4.0"}]}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests: [{method: POST, path: "{system}/Oem/Synthetic/Cycle", expect: {outcome: ok}}]
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On", /BootProgress/LastState: SetupEntered}}}
+        - {method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/OS, expect: {at: {/Version: "0"}}}
+  - operator: {act: machine-install, body: {computer: host, images: [{component: disk, firmware: os, version: "4.0"}]}}
+  - operator: {act: clock-advance, body: {by: 6m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/BootProgress/LastState: SystemHardwareInitializationComplete}}}
+        - {method: GET, path: /redfish/v1/UpdateService/FirmwareInventory/OS, expect: {at: {/Version: "4.0"}}}

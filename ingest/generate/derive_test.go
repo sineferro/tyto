@@ -128,6 +128,17 @@ func TestDeriveNoBoot(t *testing.T) {
 	}
 }
 
+// So is a host that an image installs in such a state, or in one of the POST that it has where the platform states none.
+func TestDeriveInstall(t *testing.T) {
+	for state, ok := range map[string]bool{"Installing": true, "None": false, "SystemHardwareInitializationComplete": false} {
+		_, err := generate.Derive(generate.Inputs{Platform: hosted(map[string]platform.Host{"host": {
+			Install: &platform.HostInstall{Part: "disk", State: state, For: time.Minute}}}, 0)})
+		if (err == nil) != ok || err != nil && !errors.Is(err, generate.ErrHost) {
+			t.Errorf("an install that shows %s: %v, want taken %v", state, err, ok)
+		}
+	}
+}
+
 // A stated row refused is named by the set that states it and its index there, never by its text; rows over a bound
 // only together name none.
 func TestDeriveStatedAt(t *testing.T) {

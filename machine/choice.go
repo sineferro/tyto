@@ -47,6 +47,38 @@ func (a Choose) do(m *Core, tx *txn, from Source) Result {
 	return Result{}
 }
 
+// ChooseAll sets several choices as one act, each as Choose sets it alone: all of them, or none where one is not taken. It is
+// refused as Contradicted where it gives one choice two values.
+type ChooseAll struct{ Choices []Choose }
+
+func (a ChooseAll) form(m *Core, from Source) (scope, bool) {
+	var of scope
+	for _, c := range a.Choices {
+		one, ok := c.form(m, from)
+		if !ok {
+			return scope{}, false
+		}
+		of.flash, of.active = append(of.flash, one.flash...), of.active || one.active
+	}
+	return of, len(a.Choices) > 0
+}
+
+func (a ChooseAll) do(m *Core, tx *txn, from Source) Result {
+	values := map[Choose]string{}
+	for _, c := range a.Choices {
+		of := c
+		of.Value = ""
+		if was, given := values[of]; given && was != c.Value {
+			return refused(Contradicted)
+		}
+		values[of] = c.Value
+		if r := c.do(m, tx, from); r.Outcome != "" {
+			return r
+		}
+	}
+	return Result{}
+}
+
 func choiceKeys(part, choice string) (active, pend, passed statekey.Key) {
 	return statekey.Slot(part, choice, statekey.Active), statekey.Slot(part, choice, statekey.Pending),
 		statekey.Slot(part, choice, statekey.Passed)
@@ -147,7 +179,7 @@ func (m *Core) chosen(vals map[statekey.Key]Value) bool {
 // does not hold as it would start, and says whether it did. What keeps it is the text of its halted region.
 func (m *Core) halts(tx *txn, at time.Time, computer string) bool {
 	g, stated := m.pl.runs[computer]
-	if !stated || met(tx, g) {
+	if !stated || Met(tx.get, g) {
 		return false
 	}
 	tx.put(statekey.Region(computer, statekey.Halted), string(g.Key))
@@ -164,17 +196,25 @@ func (tx *txn) halted(computer string) bool {
 	return ok
 }
 
-// haltedRight says whether each computer that vals holds halted is one that its hardware may halt, by that key, with power,
-// no boot begun and nothing under way but a power-off.
-func (m *Core) haltedRight(vals map[statekey.Key]Value, ends map[string]string) bool {
+// haltedRight says whether each computer that vals holds halted is one that its hardware may halt: by the key that keeps it from
+// running, with no boot begun, or by an install, in its state, which one of installs ends unless the power goes; with power, and
+// nothing under way but a power-off. No other has an install.
+func (m *Core) haltedRight(vals map[statekey.Key]Value, ends map[string]string, installs map[string]bool) bool {
 	for id := range m.hw.Computers {
 		why, halted := vals[statekey.Region(id, statekey.Halted)]
 		if !halted {
+			if installs[id] {
+				return false
+			}
 			continue
 		}
 		power := vals[statekey.Region(id, statekey.PowerRegion)].Text
 		boot, hasBoot := vals[statekey.Region(id, statekey.BootProgress)]
-		if why.Text != string(m.pl.runs[id].Key) || hasBoot && boot.Text != statekey.BootNone ||
+		by, state, due := string(m.pl.runs[id].Key), statekey.BootNone, false
+		if in := m.hw.Hosts[id].Install; in != nil && why.Text == statekey.Installing {
+			by, state, due = statekey.Installing, in.State, power == statekey.PowerOn
+		}
+		if by == "" || why.Text != by || hasBoot && boot.Text != state || installs[id] != due ||
 			power != statekey.PowerOn && power != statekey.PoweringOff || ends[id] != "" && ends[id] != "power-off" {
 			return false
 		}

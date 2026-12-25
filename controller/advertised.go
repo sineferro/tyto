@@ -47,6 +47,13 @@ func Advertised(src Recorded, owner, action, param string) ([]string, bool) {
 	return slices.Compact(out), stated
 }
 
+// TakesImages says whether path, as src holds the update service, is where it takes an image or the address of one, which no
+// other code of the controller is asked about.
+func TakesImages(src Recorded, path string) bool {
+	u := uploadsOf(src)
+	return path != "" && (path == u.push || path == u.form || path == u.simple)
+}
+
 // valuesIn are the values a list holds, none for one that is no list of text or holds past the bound, as for an
 // ActionInfo's.
 func valuesIn(list []byte) []string {

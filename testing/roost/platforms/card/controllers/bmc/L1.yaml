@@ -6,11 +6,30 @@ capabilities:
   choices:
     places:
       - {choice: card.mode, at: "{system}/Settings#/Oem/Synthetic/Mode", pending: "{system}/Settings#/Oem/Synthetic/Mode"}
+      - {choice: card.link, at: "{system}/Settings#/Oem/Synthetic/Link"}
   machine-acts:
     acts:
       - {path: "{system}/Oem/Synthetic/Cycle", method: POST, act: dc-cycle-forced}
+  firmware-update:
+    maxImage: 16
+    fetch: {protocols: [HTTP, HTTPS], maxImage: 1048576, limit: 1m, background: true}
+    task: {completes: transferred}
+    phases: {transfer: {messages: [Transferring]}}
+    requires: [{that: "mirror(card.link.active) == true", refusal: link-off}]
+    refusals:
+      link-off: {now: {status: 409, form: redfish, messageId: ResourceInUse}}
+      busy: {now: {status: 503, form: redfish, messageId: ServiceTemporarilyUnavailable, messageArgs: ["60"]}}
+      not-a-target: {now: {status: 400, form: redfish, messageId: ResourceNotFound, messageArgs: [Firmware, target]}}
+      unknown-image: {task: {phase: transfer, messages: [NotAnImage]}}
+    busy: busy
+    mismatch: unknown-image
+    targets: not-a-target
+    targetFirmware: {/redfish/v1/UpdateService/FirmwareInventory/OS: [disk.os, disk.loader, card.nic]}
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
   - {at: "/redfish/v1/Systems/1#/Oem/Synthetic/State", source: host.power, words: {"off": Paused}}
   - {at: "/redfish/v1/Systems/1#/BootProgress/LastState", source: host.boot-progress}
   - {at: "/redfish/v1/Systems/1#/Oem/Synthetic/Mode", source: card.mode.active}
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/OS#/Version", source: disk.os.active}
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/Loader#/Version", source: disk.loader.active}
+  - {at: "/redfish/v1/UpdateService/FirmwareInventory/Card#/Version", source: card.nic.active}

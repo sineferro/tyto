@@ -44,17 +44,21 @@ func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
 	w.core, err = machine.New(machine.Config{SKU: "neutral", Clock: w.clk, History: 1 << 12,
 		Hardware: &platform.Hardware{SKU: "neutral", Computers: map[string]platform.Computer{"host": {}, "other": {}},
 			Components: map[string]platform.Component{"bios": {Kind: "bios", Firmware: []string{"fw"}},
-				"bmc": {Kind: "bmc", Firmware: []string{"image"}}, "card": {Kind: "card", Choices: map[string]platform.Choice{
+				"bmc": {Kind: "bmc", Firmware: []string{"image"}}, "disk": {Kind: "bios", Firmware: []string{"fw"}},
+				"card": {Kind: "card", Choices: map[string]platform.Choice{
 					"mode": {Values: []string{"Smart", "Plain"}, RealisedBy: platform.ResetSteps{"host-reset"}}}}},
 			Power: platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
 			Wiring: map[string]platform.Wiring{"ctl": {Power: "host", Flash: []string{"bios", "bmc", "card"}},
-				"peer": {Power: "other"}},
+				"peer": {Power: "other", Flash: []string{"disk"}}},
+			Hosts: map[string]platform.Host{"host": {Install: &platform.HostInstall{Part: "bios", State: "New", For: time.Hour}},
+				"other": {Install: &platform.HostInstall{Part: "disk", State: "New", For: time.Hour}}},
 			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset"},
 				"bmc.image": {RealisedBy: "controller-reset"}},
 			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
 				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}},
-				"other": {Regions: []string{statekey.PowerRegion}, ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p,
-					"host-reset": p, "dc-cycle": p, "ac-cycle": p}},
+				"other": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
+					ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p,
+						"host-reset": p, "dc-cycle": p, "ac-cycle": p}},
 				"bios": {Parent: "host", Regions: []string{"firmware-activation"},
 					ParentEvents: map[string]string{"host-reset": p, "dc-cycle": p}}}},
 		State: map[statekey.Key]machine.Value{statekey.UnitPower: valid(statekey.Main), hostPower: valid(statekey.PowerOn),
@@ -63,7 +67,7 @@ func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
 				statekey.Active): valid("1.0"),
 			statekey.Region("other", statekey.PowerRegion):  valid(statekey.PowerOff),
 			statekey.Slot("bmc", "image", statekey.Pending): valid("2.0"), statekey.Serial("bios"): valid("SN-1")},
-		Hosts: map[string]machine.Host{"host": {Complete: "Booted", OS: machine.OSHonours,
+		Hosts: map[string]machine.Host{"other": {OS: machine.OSHonours}, "host": {Complete: "Booted", OS: machine.OSHonours,
 			Post: []machine.Step{{State: "Init", For: time.Second}, {State: "Booted"}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +99,11 @@ func asked(r platform.DesyncEffect) platform.DesyncEffect {
 func patterned(r platform.DesyncEffect, p platform.DesyncPattern) platform.DesyncEffect {
 	r.Pattern = &p
 	return r
+}
+
+// install is an image that sets the firmware of part, for computer.
+func install(computer, part string) machine.Act {
+	return machine.Install{Computer: computer, Images: []machine.InstallImage{{Component: part, Firmware: "fw", Version: "3.0"}}}
 }
 
 // order is the boot order the machine holds.

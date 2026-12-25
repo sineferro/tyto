@@ -187,6 +187,17 @@ func TestChoiceOfTwoControllers(t *testing.T) {
 			t.Errorf("the mode in effect is %s, want the first", got)
 		}
 	}
+	if code, body := adminSend(t, r.n, "POST", "/admin/v1/machine/choose",
+		`{"component":"card","choice":"mode","slot":"active","value":"Plain"}`); code != 204 {
+		t.Fatalf("choose = %d %s", code, body)
+	}
+	for at, pointer := range map[string][]string{near: {mode}, chassis: {mode, "/Oem/Synthetic/Now"}} {
+		for _, p := range pointer {
+			if got := servedLiteral(t, r, at, p); got != `"Plain"` {
+				t.Errorf("with Plain in effect and nothing staged %s#%s is %s", at, p, got)
+			}
+		}
+	}
 }
 
 // A controller that the capture holds no answer of shows no choice, so what it would take keeps no node from starting.

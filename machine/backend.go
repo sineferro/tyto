@@ -290,7 +290,7 @@ func (m *Core) reconcile(c string, a *attachment) {
 func (m *Core) bootOf(c string, a *attachment) (b backend.Boot, request string, ignored bool) {
 	armed := func(name string) bool { _, ok := m.head.Value(statekey.Faulted(c, name)); return ok }
 	b = backend.Boot{Entries: m.head.text(statekey.Region(c, statekey.BootEntries)), Written: a.written,
-		Nothing: armed(statekey.FaultNoBoot)}
+		Nothing: m.bootless(m.head.Value, c)}
 	if m.computers[c].ordered {
 		b.Written++
 	}

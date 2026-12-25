@@ -44,7 +44,8 @@ type Binding struct {
 	// place, that a node shows in place of the captured ones.
 	readings []reading
 	held     map[string]string
-	words    map[string]map[string]string // what a stated row shows for words of the machine, by the row's place
+	unstaged map[statekey.Key]statekey.Key // the active value of each choice, by its staged one
+	words    map[string]map[string]string  // what a stated row shows for words of the machine, by the row's place
 }
 
 // reading is one place of a body that gives a machine key its value.
@@ -158,6 +159,10 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 func halt(k statekey.Key) bool {
 	return k.Class() == statekey.RegionKey && k.Name() == statekey.Halted
 }
+
+// Unstaged is the key of the active value of the choice that k holds the staged value of, which a row of k shows while nothing
+// is staged; "" for any other key.
+func (b *Binding) Unstaged(k statekey.Key) statekey.Key { return b.unstaged[k] }
 
 // sort puts the rows in order of their places.
 func (b *Binding) sort() {
@@ -411,6 +416,7 @@ func (b Binding) Bounds(p profile.Profile) map[string][]controller.BoundProperty
 			x.Part = part
 		} else {
 			x.Key, _ = r.Source.Key()
+			x.Unheld = b.Unstaged(x.Key)
 		}
 		switch {
 		case r.Rule == quantity.MemberRule || r.Rule == quantity.WildcardRule:

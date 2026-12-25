@@ -132,6 +132,34 @@ func TestChoosing(t *testing.T) {
 			t.Errorf("the start's rows are %v, want one of the link", got)
 		}
 	})
+	t.Run("a row of what is staged of a choice shows the active value else, and no other row does", func(t *testing.T) {
+		pl := card(row, stagedRow, stated(cardAt+"#/Nic", "card.nic.pending"))
+		c := pl.Hardware.Components["card"]
+		c.Firmware = []string{"nic"}
+		pl.Hardware.Components["card"] = c
+		pl.Hardware.Wiring["bmc"] = platform.Wiring{Power: "host", Flash: []string{"card"}}
+		rs := resources(map[string]string{cardAt: `{"Mode":"Plain","Nic":"1.0"}`, cardSettings: `{"Mode":"Smart"}`}, nil)
+		for i := range rs {
+			rs[i].Controller = "bmc"
+		}
+		d, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, err = d.Choosing(rs, nil); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]statekey.Key{}
+		for _, bs := range d.Binding.Bounds(profile.Profile{}) {
+			for _, x := range bs {
+				got[x.Key.String()] = x.Unheld
+			}
+		}
+		if want := (map[string]statekey.Key{"card.mode.active": "", "card.mode.pending": "card.mode.active",
+			"card.nic.pending": ""}); !maps.Equal(got, want) {
+			t.Errorf("the rows show %q where the machine holds none of theirs, want %q", got, want)
+		}
+	})
 	t.Run("what it is asked of stays as it was", func(t *testing.T) {
 		rs := resources(map[string]string{cardAt: `{"Mode":"Plain","Link":true}`}, nil)
 		d, err := generate.Derive(generate.Inputs{Resources: rs, Platform: card()})

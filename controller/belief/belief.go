@@ -173,7 +173,7 @@ func effectOf(a machine.Act) string {
 		return "media"
 	case machine.WriteSlot:
 		return "firmware-write"
-	case machine.Choose:
+	case machine.Choose, machine.ChooseAll:
 		return "choice"
 	}
 	return ""
@@ -349,6 +349,8 @@ func (b *Machine) hits(until string, c machine.Command) bool {
 		case "controller-reset":
 			return a.Class == machine.ControllerReset && a.Target == b.id
 		}
+	case machine.Install: // which resets the computer as it begins
+		return until == "host-reset" && a.Computer == b.computer
 	case machine.Feed:
 		return until == "ac-cycle" && a.On
 	case machine.Power:

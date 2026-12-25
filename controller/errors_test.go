@@ -5,6 +5,7 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sineferro/roost/platform/profile"
@@ -87,16 +88,36 @@ func TestFormArguments(t *testing.T) {
 	}
 }
 
-// An update's refusal has no arguments, so it names a message without places, or one that roosts have always named.
+// An update's refusal has an argument for each place of its message, or none and a message that roosts have always named so.
 func TestUpdateWords(t *testing.T) {
-	for message, want := range map[string]bool{"InternalError": true, "ServiceDisabled": false, "LicenseRequired": false,
-		"PropertyValueNotInList": true, "NoSuchMessage": false} {
-		now := wording(message).V
+	for _, c := range []struct {
+		message string
+		args    []string
+		want    bool
+	}{
+		{"InternalError", nil, true}, {"ServiceDisabled", nil, false}, {"LicenseRequired", nil, false},
+		{"PropertyValueNotInList", nil, true}, {"NoSuchMessage", nil, false},
+		{"ServiceDisabled", []string{"a"}, true}, {"PropertyValueNotInList", []string{"a", "b"}, true},
+		{"PropertyValueNotInList", []string{"a"}, false}, {"InternalError", []string{"a"}, false},
+	} {
+		now := wording(c.message).V
 		u := update.Config{Ledger: update.NewLedger(), MaxImage: 1,
 			Slots:      func(map[string]string) []machine.WriteSlot { return nil },
-			Collection: "c", Type: "t", Refusals: map[string]update.Refusal{"x": {Now: &now}}}
-		if got := answersUpdates(&u); got != want {
-			t.Errorf("%s: taken %v, want %v", message, got, want)
+			Collection: "c", Type: "t", Refusals: map[string]update.Refusal{"x": {Now: &now, Args: c.args}}}
+		if got := answersUpdates(&u); got != c.want {
+			t.Errorf("%s of %q: taken %v, want %v", c.message, c.args, got, c.want)
 		}
+	}
+}
+
+// An argument that a roost states of an update's refusal is cut as any that a refusal echoes.
+func TestUpdateArgumentBound(t *testing.T) {
+	s := boundsSim(t)
+	now := wording("ServiceDisabled").V
+	s.writeRules.Update = &update.Config{Refusals: map[string]update.Refusal{"x": {Now: &now,
+		Args: []string{strings.Repeat("a", 256) + "b"}}}}
+	a, _ := s.updateRefusal("x", now, s.clk.Now())
+	if whole := strings.Repeat("a", 256); !bytes.Contains(a.Body, []byte(whole)) || bytes.Contains(a.Body, []byte(whole+"b")) {
+		t.Errorf("the refusal is %s, want its argument cut to 256 bytes", a.Body)
 	}
 }

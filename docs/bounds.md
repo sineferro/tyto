@@ -223,11 +223,14 @@ processor of 2025, which was busy with other work.
 - Reading an image: the guard renews at each read, and the whole may take no longer than its length at 1 MiB/s plus the
   guard, counted from the first read. A level move abandons it.
 - A SimpleUpdate: a body of at most 16 KiB, an address of at most 1 KiB, and the form's bounds above for its targets. Its
-  fetch: at most 3 redirects, a response head of 32 KiB, the image under `maxImage` as a pushed one, and the whole within
-  the set's `fetch.limit`, 30 minutes at most and 2 by default. A level move, a controller reset or its client going
-  ends it.
+  fetch: at most 3 redirects, a response head of 32 KiB, the image under the set's `fetch.maxImage`, at most 4 GiB, or
+  where that is not given under `maxImage` as a pushed one, and the whole within the set's `fetch.limit`, 30 minutes
+  at most and 2 by default, counted in real time. A level move, a controller reset or its client going ends it. One
+  that the set has in the `background` has the same bounds, of which there is one per controller at most; its client's
+  going does not end it, and a restore, a crash and the node's end do.
 - Tasks held: 16 per controller. Expectations: 64. Runs kept: the last 64 finished, and a count of the rest.
-- Images in a tree: 64. A version: 256 bytes; versions in one image: 64.
+- Images in a tree: 64, and so at most 64 sizes at which the hash of an image is read as it streams. A
+  version: 256 bytes; versions in one image: 64.
 
 ## Accounts, settings and certificates
 

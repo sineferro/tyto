@@ -26,10 +26,12 @@ type BoundProperty struct {
 	Pointer string
 	Key     statekey.Key
 	Number  profile.Number
-	Floor   bool // the value is floored to an integer before it is written
-	Kind    Kind
-	Part    string // the component whose presence the place shows, by its platform id; "" for none
-	Null    bool   // a value the machine holds but cannot read is written null
+	// Unheld is the key whose value the place shows while the machine holds none at Key; "" for none.
+	Unheld statekey.Key
+	Floor  bool // the value is floored to an integer before it is written
+	Kind   Kind
+	Part   string // the component whose presence the place shows, by its platform id; "" for none
+	Null   bool   // a value the machine holds but cannot read is written null
 	// Invalid is the form of a value the machine holds but cannot read, where its surface states one; it wins over Null.
 	Invalid profile.Invalid
 	// Entry names the metric report entry the place shows, read through the binding's Report, and Stamp is the
@@ -205,6 +207,9 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 			continue
 		}
 		v, ok := view.Machine.Value(b.Key)
+		if !ok && b.Unheld != "" {
+			v, ok = view.Machine.Value(b.Unheld)
+		}
 		if b.Entry != "" && report != nil {
 			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
 			if meets(entry, pinned) {

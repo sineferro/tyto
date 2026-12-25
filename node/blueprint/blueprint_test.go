@@ -5,6 +5,7 @@ package blueprint
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -102,6 +103,49 @@ func TestShownKeys(t *testing.T) {
 				t.Errorf("a controller with no bodies compares %v", got)
 			}
 		})
+}
+
+// A place that shows a choice, active or staged, is no row's, whichever controller's set states it; another place is.
+func TestChoiceRowRefused(t *testing.T) {
+	t.Parallel()
+	const set = "platforms/card/controllers/bmc/L1.yaml"
+	row := func(at, source string) machines.Change {
+		return machines.Replace(set, "stated:\n", "stated:\n  - {at: \""+at+"\", source: "+source+"}\n")
+	}
+	const settings, mode = "/redfish/v1/Systems/1/Settings#", "/Oem/Synthetic/Mode"
+	const at = `at: "{system}/Settings#` + mode + `"`
+	const both = at + `, pending: "{system}/Settings#` + mode + `"`
+	unshared, waits := machines.Replace(set, both, at), machines.Replace(set, both, at+`, pending: "{system}/Settings#/Name"`)
+	type changes = []machines.Change
+	for name, c := range map[string]struct {
+		changes changes
+		ok      bool
+	}{
+		"of what is staged there":    {changes{row(settings+mode, "card.mode.pending")}, false},
+		"of another thing there":     {changes{row(settings+mode, "host.setting.label")}, false},
+		"where the active one is":    {changes{unshared, row(settings+mode, "card.mode.active")}, false},
+		"where the staged one is":    {changes{waits, row(settings+"/Name", "host.setting.label")}, false},
+		"beside it, at the resource": {changes{row(settings+"/Id", "host.setting.label")}, true},
+	} {
+		err := refusal(t, "card", c.changes...)
+		m, refused := errors.AsType[*ModelError](err)
+		if c.ok && err != nil || !c.ok && (!refused || m.Step != stepChosen) {
+			t.Errorf("a row %s = %v, want taken %v", name, err, c.ok)
+		}
+	}
+}
+
+// A controller that shows what is staged of a choice compares what is in effect too, which it shows while nothing is staged.
+func TestShownKeysOfChoice(t *testing.T) {
+	t.Parallel()
+	res := startOf(t, "card", machines.Replace("platforms/card/controllers/bmc/L1.yaml",
+		"Mode\", source: card.mode.active}", "Mode\", source: card.mode.pending}"))
+	bp, err := Of(res, recorded.New(res.Store()), nil)
+	testkit.Must(t, err)
+	active, staged := statekey.Slot("card", "mode", statekey.Active), statekey.Slot("card", "mode", statekey.Pending)
+	if got := bp.ShownKeys("bmc"); !slices.Contains(got, active) || !slices.Contains(got, staged) {
+		t.Errorf("the BMC compares %v, want both %v and %v", got, active, staged)
+	}
 }
 
 // A model reads the bodies the capture holds, not copies of them, so that a start of a large capture holds it once.

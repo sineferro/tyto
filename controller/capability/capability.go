@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -194,7 +195,37 @@ func New(ctx Context, caps platform.Capabilities) (*Set, error) {
 			}
 		}
 	}
+	s.remarks = append(s.remarks, s.unallowed(ctx.Source)...)
 	return s, nil
+}
+
+// unallowed remarks on each resource that the set has a client PATCH and that src does not show to take one: whatever a set
+// states of it, the controller answers by its captured Allow first. One that a stored pointer alone finds is not the set's
+// word on that resource, so it is not one of these.
+func (s *Set) unallowed(src controller.Recorded) []string {
+	paths := map[string]bool{}
+	for pl, r := range s.Properties() {
+		if s.stored != nil && s.stored.swept[pl] {
+			continue
+		}
+		if r.Class == controller.WriteBound || r.Class == controller.WriteStored {
+			paths[pl.Path] = true
+		}
+	}
+	var out []string
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		res, held := src.Captured(path)
+		if !held || controller.Allows(res.Header, http.MethodPatch) {
+			continue
+		}
+		why := "no Allow"
+		if allowed(res.Header) {
+			why = "an Allow without it"
+		}
+		out = append(out, "has a client PATCH "+path+", whose capture gives "+why+", so that every PATCH of it is answered 405: "+
+			"add PATCH to the Allow of the resource in the capture")
+	}
+	return out
 }
 
 // overlapping says whether two parts claim one place, or one within the other, of a resource.
@@ -342,22 +373,29 @@ func (s *Set) Sourced() []profile.Sourced {
 	return out
 }
 
-// Act implements controller.Behaviour: the act of the capability that binds the write's properties, nil where they are
-// no one capability's.
+// Act implements controller.Behaviour: the act of the capability that binds the write's properties, however many choices they
+// are of, nil where they are no one capability's.
 func (s *Set) Act(path string, props []controller.Property, snap machine.Instant) machine.Act {
 	if len(props) == 0 {
 		return nil
 	}
 	owner := s.owners[controller.Place{Path: path, Pointer: props[0].Pointer}]
-	for _, p := range props[1:] {
-		if s.owners[controller.Place{Path: path, Pointer: p.Pointer}] != owner {
-			return nil
+	var chosen []*choice
+	alike := true
+	for _, p := range props {
+		by := s.owners[controller.Place{Path: path, Pointer: p.Pointer}]
+		if c, ok := by.(*choice); ok {
+			chosen = append(chosen, c)
 		}
+		alike = alike && by == owner
 	}
-	if owner == nil {
-		return nil
+	switch {
+	case alike && owner != nil:
+		return owner.act(props, snap)
+	case len(chosen) == len(props):
+		return choosing(chosen, props)
 	}
-	return owner.act(props, snap)
+	return nil
 }
 
 // Check implements controller.Behaviour.

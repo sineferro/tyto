@@ -241,6 +241,7 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 		return
 	}
 	tx.put(statekey.Region(computer, statekey.PowerRegion), through)
+	m.interrupt(tx, m.installing(tx, computer))
 	tx.quiet(computer)
 	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: computer, Event: ev, As: tx.as})
 }
@@ -323,11 +324,12 @@ func (m *Core) allows(tx *txn, part, ev string) bool {
 	if !ok {
 		return true
 	}
-	return met(tx, g)
+	return Met(tx.get, g)
 }
 
-func met(tx *txn, g platform.Guard) bool {
-	v, ok := tx.get(g.Key)
+// Met says whether g lets an event through, by what get reads: a key that cannot be read meets no guard.
+func Met(get func(statekey.Key) (Value, bool), g platform.Guard) bool {
+	v, ok := get(g.Key)
 	return ok && v.Validity == Valid && (v.Text == g.Word) == g.Equal
 }
 

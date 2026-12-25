@@ -79,6 +79,15 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 	if err != nil {
 		return nil, modelRefused(stepCapabilities, err)
 	}
+	// A row there would be written over what the controller shows of the choice, and a write of the choice answered as taken.
+	if slices.ContainsFunc(d.Binding.Rows, func(r quantity.Row) bool {
+		return slices.ContainsFunc(places, func(p capability.ChoicePlace) bool {
+			at := controller.Place{Path: r.Path, Pointer: r.Pointer}
+			return at == p.Active || at == p.Staged
+		})
+	}) {
+		return nil, modelRefused(stepChosen, nil)
+	}
 	if d, err = d.Choosing(in.Resources, places); err != nil {
 		return nil, modelRefused(stepDerive, err)
 	}
@@ -164,7 +173,7 @@ func identifies(set *platform.IPMI, t *recorded.Tree, r quantity.Row) bool {
 }
 
 // ShownKeys are the machine keys the bodies of controller id show, which the rows of a stale surface compare for it: each
-// row's key, and the absent and dark faults of each part a row shows the presence of.
+// row's key, the active value beside a staged one, and the absent and dark faults of each part a row shows the presence of.
 func (bp *Blueprint) ShownKeys(id answerer.ID) []statekey.Key {
 	bp.keysOnce.Do(func() {
 		sets := map[answerer.ID]map[statekey.Key]bool{}
@@ -179,6 +188,9 @@ func (bp *Blueprint) ShownKeys(id answerer.ID) []statekey.Key {
 				set[statekey.Faulted(part, statekey.FaultAbsent)], set[statekey.Faulted(part, statekey.FaultDark)] = true, true
 			} else if k, ok := r.Source.Key(); ok {
 				set[k] = true
+				if active := bp.derived.Binding.Unstaged(k); active != "" {
+					set[active] = true
+				}
 			}
 		}
 		bp.keys = map[answerer.ID][]statekey.Key{}

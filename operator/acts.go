@@ -58,6 +58,16 @@ type (
 		Slot      string `json:"slot" minLength:"1"`
 		Value     string `json:"value" minLength:"1"`
 	}
+	// An image that has arrived for a computer, by the versions that it sets.
+	installBody struct {
+		Computer string         `json:"computer" minLength:"1"`
+		Images   []installImage `json:"images" minItems:"1" nullable:"false"`
+	}
+	installImage struct {
+		Component string `json:"component" minLength:"1"`
+		Firmware  string `json:"firmware" minLength:"1"`
+		Version   string `json:"version" minLength:"1"`
+	}
 	holdBody struct {
 		Signal string `json:"signal" minLength:"1"`
 		Value  string `json:"value" minLength:"1"`
@@ -272,6 +282,13 @@ func (bl *builder) acts() {
 	})
 	act(bl, "choose", func(b chooseBody) machine.Act {
 		return machine.Choose{Component: b.Component, Choice: b.Choice, Slot: b.Slot, Value: b.Value}
+	})
+	act(bl, "install", func(b installBody) machine.Act {
+		out := machine.Install{Computer: b.Computer}
+		for _, im := range b.Images {
+			out.Images = append(out.Images, machine.InstallImage(im))
+		}
+		return out
 	})
 	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
 	act(bl, "input", func(b holdBody) machine.Act { return machine.SetInput{Quantity: b.Signal, Text: b.Value} })

@@ -33,6 +33,7 @@ const (
 	stepBelief       = "a set's desync rules are not ones its controller can run"
 	stepReports      = "a metric report entry is not one the machine can refresh"
 	stepShown        = "the binding writes a resource the staged settings show"
+	stepChosen       = "a row writes a place that shows a choice"
 	stepCapabilities = "a set's capabilities do not build over the capture"
 	stepIPMI         = "the IPMI the BMC's set states cannot be served over the capture"
 )

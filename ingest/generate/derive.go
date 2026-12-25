@@ -125,6 +125,10 @@ func Derive(in Inputs) (Derived, error) {
 				return Derived{}, ErrHost
 			}
 		}
+		if in := pl.Hardware.Hosts[c].Install; in != nil && (!quantity.BootState(c, in.State) ||
+			slices.ContainsFunc(h.Post, func(p machine.Step) bool { return p.State == in.State })) {
+			return Derived{}, ErrHost
+		}
 		d.Hosts[c] = h
 		power := orElse(pl.Hardware.Hosts[c].PowerTime, powerDelay)
 		d.Delays[c] = machine.Delays{On: power, Off: power}

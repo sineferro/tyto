@@ -569,6 +569,102 @@ func TestTargetAfterOnceRemark(t *testing.T) {
 	}
 }
 
+// remarksOn are the remarks of the set that caps names over n as src has it.
+func remarksOn(t *testing.T, n neutral, src controller.Recorded, caps platform.Capabilities) []string {
+	t.Helper()
+	ctx := over(n)
+	ctx.Source = src
+	return built(t, ctx, caps).Remarks()
+}
+
+// A resource that a capability has a client PATCH, and whose capture does not allow it, is remarked on once however many of its
+// properties are written: the controller answers every such PATCH as a method not allowed.
+func TestPatchNotAllowedRemark(t *testing.T) {
+	const pending = sysAt + "/Settings"
+	src := capture()
+	src[pending] = `{"Name":"Pending"}`
+	caps := platform.Capabilities{BootOverride: &platform.BootOverride{}, BootOrder: &platform.BootOrder{Settings: pending},
+		MachineActs: &platform.MachineActs{Acts: []platform.MachineAct{
+			{Path: sysAt + "/Actions/Oem/Force", Pointer: "/A", Value: "b", Act: platform.ActACCycle, Method: "POST"},
+			{Path: sysAt + "/NotCaptured", Pointer: "/A", Value: "b", Act: platform.ActACCycle}}}}
+	lacks := func(why string) []string {
+		var out []string
+		for _, path := range []string{sysAt, pending} {
+			out = append(out, "has a client PATCH "+path+", whose capture gives "+why+
+				", so that every PATCH of it is answered 405: add PATCH to the Allow of the resource in the capture")
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		src  controller.Recorded
+		want []string
+	}{
+		"an Allow with PATCH": {headed{src, "GET, PATCH"}, nil},
+		"no Allow":            {allowless{src}, lacks("no Allow")},
+	} {
+		if got := remarksOn(t, src, c.src, caps); !slices.Equal(got, c.want) {
+			t.Errorf("%s: Remarks = %q, want %q", name, got, c.want)
+		}
+	}
+	caps.BootOrder = nil
+	if got := remarksOn(t, src, headed{src, "GET"}, caps); !slices.Equal(got, lacks("an Allow without it")[:1]) {
+		t.Errorf("an Allow without PATCH: Remarks = %q, want one of the system", got)
+	}
+}
+
+// mixed is a capture whose resources hold no Allow, but one that has a client PATCH it.
+type mixed struct {
+	neutral
+	patched string
+}
+
+func (m mixed) Captured(p string) (controller.Resource, bool) {
+	if p == m.patched {
+		return m.neutral.Captured(p)
+	}
+	return allowless{m.neutral}.Captured(p)
+}
+
+// Settings stored by pointer name no resource: that some which hold the pointer are read only is as it should be, and only a
+// pointer that no client can write at all is remarked on, once.
+func TestStoredPointerRemark(t *testing.T) {
+	const a, b = "/redfish/v1/Kept/A", "/redfish/v1/Kept/B"
+	src := capture()
+	src[a], src[b] = `{"Depth":1}`, `{"Depth":2}`
+	caps := platform.Capabilities{StoredSettings: &platform.StoredSettings{
+		Pointers: []platform.StoredPointer{{Pointer: "/Depth", Kind: "number"}}}}
+	for _, patched := range []string{a, b} {
+		if got := remarksOn(t, src, mixed{src, patched}, caps); len(got) != 0 {
+			t.Errorf("a pointer that %s alone takes: Remarks = %q, want none", patched, got)
+		}
+	}
+	if got := remarksOn(t, capture(), allowless{capture()}, caps); len(got) != 0 {
+		t.Errorf("a pointer that nothing holds: Remarks = %q, want none", got)
+	}
+	want := []string{"keeps /Depth, and the capture gives no resource that holds it an Allow with PATCH, so that every PATCH " +
+		"of it is answered 405: add PATCH to the Allow of each resource that takes one in the capture"}
+	if got := remarksOn(t, src, allowless{src}, caps); !slices.Equal(got, want) {
+		t.Errorf("a pointer that none takes: Remarks = %q, want %q", got, want)
+	}
+	caps.StoredSettings.Resources = []string{a}
+	if got := remarksOn(t, src, mixed{src, b}, caps); len(got) != 1 || !strings.Contains(got[0], a+", ") {
+		t.Errorf("a resource named beside the pointer: Remarks = %q, want one of it", got)
+	}
+}
+
+// What a set refuses to a client in any case, and what only an action writes, is no PATCH that its capture ought to allow.
+func TestPatchRefusedIsNoRemark(t *testing.T) {
+	media := platform.Capabilities{VirtualMedia: &platform.VirtualMedia{}}
+	if got := remarksOn(t, capture(), allowless{capture()}, media); len(got) != 0 {
+		t.Errorf("virtual media: Remarks = %q, want none", got)
+	}
+	refusing := platform.Capabilities{StagedSettings: &platform.StagedSettings{LivePatch: "refuse"}}
+	got := remarksOn(t, capture(), allowless{capture()}, refusing)
+	if len(got) != 1 || !strings.Contains(got[0], "/Bios/Pending, ") {
+		t.Errorf("staged settings whose live ones are refused: Remarks = %q, want one of their settings object", got)
+	}
+}
+
 // A mirrored boot order takes its modes and entries it holds, each once; it stages the entries asked for first and
 // the system's order with the options they name first, the device after the rule's separator found in an option's
 // display name; it shows the machine's mode and order.

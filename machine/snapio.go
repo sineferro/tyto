@@ -211,7 +211,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrPlatform
 	}
 	ends := make(map[string]string, len(w.sched))
-	flashes := map[string]bool{}
+	flashes, installs := map[string]bool{}, map[string]bool{}
 	var host []pending
 	for _, d := range w.sched {
 		_, computer := m.hw.Computers[d.Target]
@@ -230,6 +230,11 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 			flashes[d.Target] = true
 		case !computer:
 			return nil, ErrSnapshot
+		case d.Event == evInstall:
+			if installs[d.Target] || rem > platform.MaxApply {
+				return nil, ErrSnapshot
+			}
+			installs[d.Target] = true
 		case d.Event == evAsk && rem > BIOSWait:
 			return nil, ErrSnapshot
 		case d.Event == evProgress || d.Event == evShutdown || d.Event == evRestart || d.Event == evAsk:
@@ -244,7 +249,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrSnapshot
 	}
 	m.startChoices(w.vals) // a snapshot of before the hardware had one holds no value of it
-	if !m.check(w.vals, ends) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes) {
+	if !m.check(w.vals, ends, installs) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes, ends, installs) {
 		return nil, ErrSnapshot
 	}
 	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched}, nil

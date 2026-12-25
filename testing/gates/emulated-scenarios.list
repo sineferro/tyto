@@ -72,6 +72,7 @@ level-act: levels the simulated controller
 level-steps: levels the simulated controller
 network-link: levels the simulated controller and advances the clock
 operator-acts: scales the clock and pins the simulated controller's session timeout
+os-install: installs an image on a computer that only the simulated machine holds
 own-account-deleted: judges account rules the family states, not the firmware's
 pair-attribution: needs a pair of controllers
 pair-dark-far: needs a pair of controllers

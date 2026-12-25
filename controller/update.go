@@ -11,9 +11,9 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
@@ -21,7 +21,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 )
 
-// updateUnfilled are the messages with places that an update's refusal may name, though it has no arguments: roosts do.
+// updateUnfilled are the messages with places that an update's refusal may name with no arguments: roosts do.
 var updateUnfilled = []string{"ResourceNotFound", "ResourceAlreadyExists", "PropertyMissing", "PropertyNotWritable",
 	"PropertyValueNotInList", "PropertyValueTypeError", "PropertyValueFormatError", "PropertyValueConflict",
 	"ActionNotSupported", "QueryParameterValueFormatError", "QueryParameterOutOfRange", unfilled}
@@ -29,7 +29,12 @@ var updateUnfilled = []string{"ResourceNotFound", "ResourceAlreadyExists", "Prop
 // answersUpdates says whether u can be run, and each refusal it states at once is one a controller answers.
 func answersUpdates(u *update.Config) bool {
 	for _, r := range u.Refusals {
-		if r.Now != nil && (!answerable(*r.Now) || !fills(r.Now.Message, "") && !slices.Contains(updateUnfilled, r.Now.Message)) {
+		if r.Now == nil {
+			continue
+		}
+		filled := len(r.Args) == places(messages[r.Now.Message].Text) ||
+			len(r.Args) == 0 && slices.Contains(updateUnfilled, r.Now.Message)
+		if !answerable(*r.Now) || !filled {
 			return false
 		}
 	}
@@ -39,7 +44,7 @@ func answersUpdates(u *update.Config) bool {
 // newUpdates has the controller run its updates as cfg says, which may be nil for one that only follows another's.
 func (s *Sim) newUpdates(cfg *update.Config) *update.Runner {
 	return update.New(update.Controller{ID: s.id, Machine: s.m, Clock: s.clk, Tell: s.clock.tell, Guard: s.guard,
-		Itself: s.itself, Reset: s.resetBy}, cfg)
+		Itself: s.itself, Reset: s.resetBy, Refusal: s.refusalID}, cfg)
 }
 
 // carryUpdates has the controller go on with the updates of from, the one it replaces. A controller that takes no updates
@@ -78,7 +83,8 @@ func (s *Sim) lockedOut(reset bool, now time.Time) (Answer, bool) {
 	if !s.writesLocked(reset) {
 		return Answer{}, false
 	}
-	return s.reply(*s.writeRules.Update.Refusals[s.writeRules.Update.Busy].Now, now, ""), true
+	busy := s.writeRules.Update.Refusals[s.writeRules.Update.Busy]
+	return s.reply(*busy.Now, now, "", busy.Args...), true
 }
 
 // isPush and isFormURI say whether path is the update service's push URI and its multipart push URI.
@@ -132,21 +138,24 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 	case n == 0:
 		return s.endRefused(id, s.reply(s.writeRules.Forms.Malformed.V, now, ""), update.PhaseTransfer, nil)
 	}
+	if a, refused := s.unmet(id, r, now); refused {
+		return a
+	}
 	epoch, free := s.updates.Claim(id)
 	if !free {
 		return s.busy(id, r, now)
 	}
 	defer s.updates.Release(id)
 	var (
-		sum     [32]byte
+		sum     update.Digest
 		targets []string
 		err     error
 	)
 	if s.isFormURI(r.Path) {
 		kind, _ := wire.Get(r.Header, "Content-Type")
-		sum, targets, err = update.FormImage(body, kind, u.MaxImage)
+		sum, targets, err = update.FormImage(body, kind, u.MaxImage, u.Sizes())
 	} else {
-		sum, err = update.Pushed(body, u.MaxImage)
+		sum, err = update.Pushed(body, u.MaxImage, u.Sizes())
 	}
 	switch {
 	case errors.Is(err, update.ErrTransfer):
@@ -165,9 +174,10 @@ func (s *Sim) image(ctx context.Context, r *Request, snap machine.Instant) Answe
 }
 
 // targeted are the firmware an update's targets name, where the update service honours them, and whether every target
-// names firmware the controller flashes: one whose resource the binding shows the version of a slot of. None where the
-// service does not honour targets, or they name none, so that the update writes every slot its image sets. A target
-// that is empty names nothing.
+// names firmware the controller flashes: one that the service has stand for some, or else whose resource the binding shows
+// the version of a slot of. None where the service does not honour targets, or they name none, so that the update writes
+// every slot its image sets. A target that is empty names nothing, and a path without its leading slash is the one with it,
+// as some clients send it.
 func (s *Sim) targeted(targets []string) (map[update.Slot]bool, bool) {
 	if s.writeRules.Update.Targets == "" {
 		return nil, true
@@ -177,14 +187,21 @@ func (s *Sim) targeted(targets []string) (map[update.Slot]bool, bool) {
 		if t == "" {
 			continue
 		}
-		sl, ok := s.slotAt(t)
-		if !ok {
-			return nil, false
+		path := "/" + strings.TrimPrefix(t, "/")
+		slots, stated := s.writeRules.Update.Stands[path]
+		if !stated {
+			sl, ok := s.slotAt(path)
+			if !ok {
+				return nil, false
+			}
+			slots = []update.Slot{sl}
 		}
 		if named == nil {
 			named = map[update.Slot]bool{}
 		}
-		named[sl] = true
+		for _, sl := range slots {
+			named[sl] = true
+		}
 	}
 	return named, true
 }
@@ -228,6 +245,19 @@ func (s *Sim) endAbandoned(id int) Answer {
 	return Answer{Unanswered: true}
 }
 
+// unmet is the answer to an update while something that the service requires does not hold, before any of its image is read. It
+// reports false where all of it does.
+func (s *Sim) unmet(id int, r *Request, now time.Time) (Answer, bool) {
+	view := s.m.View()
+	for _, q := range s.writeRules.Update.Requires {
+		if !machine.Met(view.Value, q.That) {
+			a, task := s.updateRefusal(q.Refusal, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
+			return s.endRefused(id, a, update.PhaseTransfer, task), true
+		}
+	}
+	return Answer{}, false
+}
+
 // busy is the answer to an update begun while another holds the controller.
 func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
 	a, task := s.updateRefusal(s.writeRules.Update.Busy, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
@@ -237,9 +267,9 @@ func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
 // judgedInTurn judges the image of digest sum in its turn at writes, once it has been read: an update that a reset or the
 // controller's being down overtook while it was is abandoned, and sets nothing. It is refused
 // where its account is gone by then, or has a role that may not make it.
-func (s *Sim) judgedInTurn(ctx context.Context, r *Request, id, epoch int, sum [32]byte, named map[update.Slot]bool,
+func (s *Sim) judgedInTurn(ctx context.Context, r *Request, id, epoch int, sum update.Digest, named map[update.Slot]bool,
 	now time.Time) Answer {
-	digest := hex.EncodeToString(sum[:])
+	digest := hex.EncodeToString(sum.Whole[:])
 	if !s.writer.take(ctx, writeWaits) {
 		return s.endAbandoned(id)
 	}
@@ -267,7 +297,8 @@ func (s *Sim) mayStill(r *Request) bool {
 
 // simple answers a SimpleUpdate: it reads the body, fetches the image it names, and then judges it as it would one
 // pushed. The fetch is made outside the controller's turn at writes, as an image is read, under the claim on the
-// controller, and is abandoned at once if the controller resets or ctx ends, which a move of the node does.
+// controller, and is abandoned at once if the controller resets or ctx ends, which a move of the node does. A service that
+// fetches in the background answers first, and what is wrong with the image then ends the Task.
 func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answer {
 	u := s.writeRules.Update
 	now := snap.Now()
@@ -297,15 +328,25 @@ func (s *Sim) simple(ctx context.Context, r *Request, snap machine.Instant) Answ
 	if !ok {
 		return s.untargeted(id, now)
 	}
+	if a, refused := s.unmet(id, r, now); refused {
+		return a
+	}
 	epoch, free := s.updates.Claim(id)
 	if !free {
 		return s.busy(id, r, now)
+	}
+	if u.Fetch.Background {
+		t, begun := s.updates.Fetch(id, epoch, uri, named, now)
+		if !begun {
+			return s.endAbandoned(id)
+		}
+		return s.accepted(t, now)
 	}
 	defer s.updates.Release(id)
 	fetching, stop := context.WithCancel(ctx)
 	defer stop()
 	defer s.updates.Hold(epoch, stop)()
-	sum, err := u.Fetch.Get(fetching, uri, u.MaxImage)
+	sum, err := u.Fetch.Get(fetching, uri, u.MaxImage, u.Sizes())
 	switch {
 	case fetching.Err() != nil:
 		return s.endAbandoned(id)
@@ -329,14 +370,14 @@ func (s *Sim) fetchProtocols() []string {
 
 // judged is the answer to an update whose image has the digest sum, and settles its run: the versions the image sets of the
 // firmware named, or of all where none is, or the refusal it is refused by.
-func (s *Sim) judged(id int, sum [32]byte, named map[update.Slot]bool, now time.Time, act string) Answer {
+func (s *Sim) judged(id int, sum update.Digest, named map[update.Slot]bool, now time.Time, act string) Answer {
 	u := s.writeRules.Update
 	j := s.updates.Judge(sum, named)
 	switch {
 	case j.By == "":
-		t, taken := s.updates.Take(id, j, now)
-		if !taken {
-			return s.reply(s.writeRules.Forms.Machine.V, now, "")
+		t, res := s.updates.Take(id, j, now)
+		if res.Outcome != machine.Applied {
+			return s.reply(s.refusedBy(res), now, "")
 		}
 		return s.accepted(t, now)
 	case u.Phases != nil && u.Refusals[j.Refusal].Task != nil:
@@ -361,7 +402,7 @@ func (s *Sim) updateRefusal(name string, family profile.Refusal, now time.Time, 
 	case !stated:
 		return s.reply(family, now, "", args...), nil
 	case r.Now != nil:
-		return s.reply(*r.Now, now, ""), nil
+		return s.reply(*r.Now, now, "", r.Args...), nil
 	}
 	return s.endedTask(*r.Task, now)
 }
@@ -375,15 +416,12 @@ func (s *Sim) endedTask(end update.TaskEnd, now time.Time) (Answer, func(*update
 	}
 }
 
-// transferFailed is the exception a fetch that failed ends a Task in where the roost names no form for it.
-var transferFailed = update.TaskEnd{Phase: update.PhaseTransfer, Messages: []string{platform.TransferFailed}}
-
 // fetchFailed is the answer to an update whose image could not be fetched, which never says why.
 func (s *Sim) fetchFailed(now time.Time) (Answer, func(*update.Run)) {
 	if _, stated := s.writeRules.Update.Refusals[s.writeRules.Update.FetchFailed]; stated {
 		return s.updateRefusal(s.writeRules.Update.FetchFailed, profile.Refusal{}, now)
 	}
-	return s.endedTask(transferFailed, now)
+	return s.endedTask(update.TransferFailed, now)
 }
 
 func (s *Sim) upload(path string) bool {

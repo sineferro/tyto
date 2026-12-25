@@ -4,7 +4,6 @@ package update
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
 	"io"
 	"mime"
@@ -20,6 +19,9 @@ const (
 	fuzzType     = "multipart/form-data; boundary=" + fuzzBoundary
 	fuzzMax      = 1 << 12
 )
+
+// fuzzSizes are those a form's image is read for.
+var fuzzSizes = []int64{1, 4, 5, 64}
 
 func formOf(parts ...[2]string) []byte {
 	var b strings.Builder
@@ -52,7 +54,7 @@ func FuzzFormImage(f *testing.F) {
 	f.Add("text/plain; boundary=tytob", []byte("x"))
 	f.Fuzz(func(t *testing.T, ctype string, body []byte) {
 		r := &tallied{r: bytes.NewReader(body)}
-		sum, targets, err := FormImage(r, ctype, fuzzMax)
+		sum, targets, err := FormImage(r, ctype, fuzzMax, fuzzSizes)
 		if len(targets) > maxTargets || slices.ContainsFunc(targets, func(t string) bool { return len(t) > maxTargetLen }) {
 			t.Fatalf("a form names %d targets, one past its bound", len(targets))
 		}
@@ -69,8 +71,8 @@ func FuzzFormImage(f *testing.F) {
 			return
 		}
 		want, ok := sentFile(ctype, body)
-		if !ok || want != sum {
-			t.Fatalf("hashed %x, the standard reader finds %x (%v)", sum, want, ok)
+		if !ok || !sum.of(want, fuzzSizes) {
+			t.Fatalf("hashed %x, the standard reader finds %d bytes (%v)", sum, len(want), ok)
 		}
 	})
 }
@@ -86,49 +88,45 @@ func (t *tallied) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// sentFile is the digest of the first UpdateFile part of a form, as the standard reader gives it unread.
-func sentFile(ctype string, body []byte) ([32]byte, bool) {
+// sentFile is the first UpdateFile part of a form, as the standard reader gives it.
+func sentFile(ctype string, body []byte) ([]byte, bool) {
 	_, args, err := mime.ParseMediaType(ctype)
 	boundary := args["boundary"]
 	if err != nil || boundary == "" {
-		return [32]byte{}, false
+		return nil, false
 	}
 	form := multipart.NewReader(bytes.NewReader(body), boundary)
 	for {
 		p, err := form.NextRawPart()
 		if err != nil {
-			return [32]byte{}, false
+			return nil, false
 		}
 		if p.FormName() == "UpdateFile" {
-			h := sha256.New()
-			if _, err := io.Copy(h, p); err != nil {
-				return [32]byte{}, false
-			}
-			var sum [32]byte
-			copy(sum[:], h.Sum(nil))
-			return sum, true
+			file, err := io.ReadAll(p)
+			return file, err == nil
 		}
 	}
 }
 
-// FuzzPushed holds the body reader to its bound: the digest of exactly the bytes, an image past the bound refused
-// as too large, and a reader that breaks a broken transfer.
+// FuzzPushed holds the body reader to its bound: the digest of exactly the bytes, and of the first of them at two sizes, an
+// image past the bound refused as too large, and a reader that breaks a broken transfer.
 func FuzzPushed(f *testing.F) {
-	f.Add([]byte("image"), uint16(5))
-	f.Add([]byte("image"), uint16(4))
-	f.Add([]byte{}, uint16(0))
-	f.Fuzz(func(t *testing.T, body []byte, max uint16) {
-		sum, err := Pushed(bytes.NewReader(body), int64(max))
+	f.Add([]byte("image"), uint16(5), uint16(2), uint16(2))
+	f.Add([]byte("image"), uint16(4), uint16(4), uint16(0))
+	f.Add([]byte{}, uint16(0), uint16(0), uint16(0))
+	f.Fuzz(func(t *testing.T, body []byte, max, size, more uint16) {
+		sizes := []int64{1 + int64(size), 2 + int64(size) + int64(more)}
+		sum, err := Pushed(iotest.HalfReader(bytes.NewReader(body)), int64(max), sizes)
 		switch {
 		case len(body) > int(max):
 			if !errors.Is(err, ErrTooLarge) {
 				t.Fatalf("%d bytes under a bound of %d = %v, want too large", len(body), max, err)
 			}
-		case err != nil || sum != sha256.Sum256(body):
-			t.Fatalf("%d bytes under a bound of %d = %x, %v, want their digest", len(body), max, sum, err)
+		case err != nil || !sum.of(body, sizes):
+			t.Fatalf("%d bytes under a bound of %d = %x, %v, want their digest and those at %d", len(body), max, sum, err, sizes)
 		}
-		if _, err := Pushed(io.MultiReader(bytes.NewReader(body), iotest.ErrReader(io.ErrClosedPipe)), 1<<20); !errors.Is(err,
-			ErrTransfer) {
+		broken := io.MultiReader(bytes.NewReader(body), iotest.ErrReader(io.ErrClosedPipe))
+		if _, err := Pushed(broken, 1<<20, sizes); !errors.Is(err, ErrTransfer) {
 			t.Fatalf("a transfer that broke = %v, want errTransfer", err)
 		}
 	})

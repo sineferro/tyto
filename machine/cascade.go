@@ -77,6 +77,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			n, _ := strconv.ParseUint(tx.text(statekey.Region(part, statekey.Resets)), 10, 64)
 			tx.put(statekey.Region(part, statekey.Resets), strconv.FormatUint(n+1, 10))
 			tx.unread = append(tx.unread, part)
+			m.interrupt(tx, m.installing(tx, part))
 			tx.clear(statekey.Region(part, statekey.Halted))
 		}
 	case "power-on":

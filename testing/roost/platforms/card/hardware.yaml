@@ -6,15 +6,22 @@ computers:
 components:
   card:
     kind: card
+    firmware: [nic]
     choices:
       mode: {values: [Smart, Plain], realisedBy: [host-reset, host-reset, dc-cycle]}
+      link: {values: ["false", "true"], realisedBy: none}
+  disk: {kind: disk, firmware: [os, loader]}
 power:
   sources: {feed-a: {external: true}}
   graph: {feed-a: []}
 signals:
   card.asserted: {from: "0", input: true}
 wiring:
-  bmc: {power: host, flash: [card]}
+  bmc: {power: host, flash: [card, disk]}
+firmwareRules:
+  card.nic: {realisedBy: dc-cycle}
+  disk.os: {realisedBy: none, interrupted: recovery, recovery: "0"}
+  disk.loader: {realisedBy: none}
 statechart:
   host:
     regions: [power, boot-progress]
@@ -22,4 +29,8 @@ statechart:
       dc-cycle: propagate, ac-cycle: propagate}
     guards: {dc-cycle: "mirror(q:card.asserted) == 1"}
 hosts:
-  host: {startsWhile: "mirror(card.mode.active) != Plain", resetWhenOff: start}
+  host:
+    noBoot: SetupEntered
+    startsWhile: "mirror(card.mode.active) != Plain"
+    resetWhenOff: start
+    install: {part: disk, state: Installing, for: 5m}

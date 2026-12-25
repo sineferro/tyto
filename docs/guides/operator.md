@@ -87,6 +87,7 @@ a JSON object.
 | `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's nor an image that waited in it | 204 | modelled |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
+| `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where its hardware keeps it from running (the key that does), with no AC, and for a part that is out, dark or being flashed |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
 | `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
@@ -365,9 +366,45 @@ crash ends. Read it again too where `seed` is not the one you had: the node was 
 events from the start. A node given a `--seed` has the same one in every run, so leave the flag out where you need to tell.
 
 A computer that the hardware file has run only while something holds, such as a card in one of its modes, has `host.halted`
-where that kept it from starting: the key that did, as `card.mode.active`. Other words may come there, for other causes. It
-has power and runs nothing until a reset or a power cycle finds that it holds. A choice of a part is at `card.mode.active`,
+where that kept it from starting: the key that did, as `card.mode.active`. It has power and runs nothing until a reset or a
+power cycle finds that it holds. `host.halted` is `install` while an image is being installed on the computer. Other words may
+come there, for other causes. A choice of a part is at `card.mode.active`,
 what is staged at `card.mode.pending`, and how many of its resets have gone by at `card.mode.passed`.
+
+### Install an image on a computer
+
+Some computers, such as the one of a card, are installed by an image that is written to them from outside. Where the hardware
+file says so with [`install`][roost: roost.md#hardwareyaml], this is how one arrives:
+
+```
+$ curl -s -H "$AUTH" $O/machine/install -d '{"computer": "host", "images":
+    [{"component": "disk", "firmware": "os", "version": "3.0"}, {"component": "card", "firmware": "nic", "version": "41.0"}]}'
+```
+
+The computer resets, or starts if it is off, as by any reset or start: its guards and the power constraints may refuse it, and it
+counts for a choice that waits for one. In place of a boot it then runs the install, for the time that the hardware file states:
+its boot progress is the state stated there, `host.halted` is `install`, and nothing else runs on it. At the end every version is
+written at once and the computer resets again, which no guard keeps, and boots. A version that waits for a reset, such as that of
+the card here, is `pending` until it comes. The changes show it all: each version at `disk.os.applying` from the arrival on, then
+at `disk.os.active`, or at `card.nic.pending`.
+
+A power-off, a reset or a loss of AC cuts the install, from the arrival on, and leaves each firmware as its `interrupted` rule
+says. Where that leaves the part that the image is for in recovery, the computer boots to its `noBoot` state until an image is
+installed: a part that is replaced is still in recovery. Where it leaves the part dark, no image is taken for it until a
+`machine-replace`, which alone lets the computer boot, as the part keeps the version it had. The reset of a controller cuts
+nothing. A mode of a part that keeps the computer from running keeps no image from being installed: the reset that ends the install
+halts the computer again if the mode is still in effect. An image that arrives takes the place of what waited in the slots it
+sets, as a flash's does. A snapshot holds an install, and a restore goes on with it.
+
+The versions are all that is installed: no disk image is written, so a host in a
+[virtual machine](host-vm.md) or a [program](host-program.md) is stopped for the install, and afterwards starts from the disk or
+the program that it had.
+
+A client sends such an image through the update service of a controller that has the `firmware-update` capability and powers the
+computer: an image that sets a version of the part that `install` names is installed so, in place of a flash. The run is in
+`apply` while the computer installs it, and the controller is busy, whether the set states `phases` or not. The machine refuses
+the image for the reasons that `machine-install` is refused for, and the run is then `refused`.
+[Firmware updates](#firmware-updates) says what the task shows.
 
 ### Give a signal a value from outside
 
@@ -633,27 +670,44 @@ push far more than memory holds; one over the set's `maxImage` is refused unread
 must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the connection
 closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not read,
 such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where the set
-states `targets`, an update writes only the firmware its `Targets` name
+states `targets`, an update writes only the firmware its `Targets` name, each with or without its leading slash: the one whose
+version the resource shows, or all that the set's `targetFirmware` has it stand for
 ([capabilities.md][roost: capabilities.md#firmware-update]). What the digest names is the operator's expectation, if one
 states it, else the tree's `images.yaml`: the versions the image sets land in the pending slots of the parts the
 controller flashes, to be realised by the resets the hardware states, or the image is refused in the form the set names.
 Where any digest is stated, an image none names is refused; where none is, it is taken and sets no version, and `status`
-counts it as unmapped. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in `status` are of
-every update the node has run, those that `updates` no longer lists included.
+counts it as unmapped. An entry of [`images.yaml`][roost: roost.md#imagesyaml] with a `size` names an image by its first
+bytes, so that a text of your own may be joined to the end, as some images are configured. The digest a run shows is of
+the whole image as sent, the one `sha256sum` prints for your file, and so is the one an expectation gives; nothing else
+of the text is kept or logged. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in
+`status` are of every update the node has run, those that `updates` no longer lists included.
 
 A set that also states `fetch` takes a `SimpleUpdate` too. Its `ImageURI` is fetched over the protocols `fetch` lists,
 among `HTTP` and `HTTPS`, and the fetch is done before the answer, so the image is judged as a pushed one is and the 202
-comes after it. A `TransferProtocol` it does not list is refused as a value not in its list; an address it cannot read,
-one with no scheme or whose scheme is not the protocol's included, as one of the wrong form, which repeats the address
-without any login it holds; and a body that is not an object of the right types as malformed, all before anything is
-fetched. A protocol left out is the address's scheme. The fetch checks no certificate, takes no proxy from the environment
-and sends none of the request's credentials. It follows at most three redirects, each to a protocol listed and an address with no login, under `maxImage`
-and the set's `limit` (at most 30 minutes, 2 by default). A fetch that fails for any reason, a 404, an image over
-`maxImage`, one cut short, one framed only by the connection's close, or no image at all included, ends in the set's
+comes after it. An address with no scheme, such as `192.0.2.1/fw.bin`, is fetched over the `TransferProtocol` the request
+names; one with a scheme keeps it, whatever listed protocol is named beside it, as the DMTF's schema has it. A
+`TransferProtocol` that `fetch` does not list is refused as a value not in its list; an address it cannot read, one with
+neither a scheme nor a protocol or whose scheme is that of no listed protocol included, as one of the wrong form, which
+repeats the address without any login it holds; and a body that is not an object of the right types as malformed, all
+before anything is fetched. The fetch checks no certificate, takes no proxy from the environment
+and sends none of the request's credentials. It follows at most three redirects, each to a protocol listed and an address
+with no login, under the `maxImage` of `fetch`, or the set's own where it has none, and its `limit` (at most 30 minutes, 2 by
+default). A fetch that fails for any reason, a 404, an image over that bound, one cut short, one framed only by the connection's close, or no image at all included, ends in the set's
 `fetchFailed` form, or in a task that ends in `Update.1.0.TransferFailed`, and says nothing of why. The run is listed as
 a `simple-update`. While it fetches the controller is busy, as it is while it reads a pushed image, and goes on answering
 its other requests; a controller reset, a level move or the client going abandons the fetch at once and waits for
 nothing, and no slot is written.
+
+A `fetch` that states `background` has the 202 come first, as soon as the request is found good, with a running task at 0 %. The
+image is fetched after it, and the controller is busy until it has arrived, whether its client stays or goes. What is wrong with
+the fetch or the image then ends that task in an exception, in the transfer, with the messages of the form that refuses it where
+that is a task, and with none of its own where it is an answer. In a set without `phases` the machine may refuse the image then
+too, and the task ends with the message that a pushed image would be answered with, the family's of a write that the machine
+refuses, or with none where that has no body. A controller reset, a crash, a level move, a restore or the
+node's end ends the fetch, and the run is `abandoned`.
+
+A set that states `requires` takes an update only while what it states of the machine holds: the first that does not refuses the
+update in its form, before any of an image is read or fetched, and the run says no `by`.
 
 ```
 $ curl -s -H "$AUTH" -d '{"sha256": "<64 hex>", "refuse": "bad-image"}' $O/update/expect
@@ -700,7 +754,9 @@ clock is advanced. When the flash ends the image waits pending, the run is in `a
 the reset that realises it completes the run, and the task with it. A computer that is powered off and then on again
 realises what a DC cycle of it does, as its power comes on. A set whose `task` states `completes: applied` has the task
 `Completed`, at 100 %, as soon as the flash ends, and nothing changes it from then; the run stays in `activate` until
-the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. A set
+the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. One
+whose `task` states `completes: transferred` has it `Completed` once the image has arrived and is not refused, and the task shows
+nothing of what the machine does with the image, a refusal of it included: the run does. A set
 whose `activate` states `resets` has the controller make the reset by itself, once, as soon as the flash ends, as many
 BMCs restart after their own update: its computer's `host-reset` or `dc-cycle` first, then its own `controller-reset`.
 It is the reset a client asks for, so the BMC answers nothing while it boots, and its sessions and tasks go as they do
@@ -722,7 +778,9 @@ holds the first `outcome`, the task ends in an exception, and `status` counts it
 and a controller whose own image it holds is down, through a return of AC and a restore of a snapshot, until `replace`
 brings the part back; `reseat` does not. A part a rule may leave `dark` must have its serial bound, or the node refuses
 the roost. A part left on `fallback` keeps its version and shows a mark a binding may read. Without `phases` an update
-completes at once, as it did.
+completes at once, but for an image that installs a computer: its run is in `apply` from the image's arrival, and it and
+its task go on from there as in phases that state nothing, to the reset that realises the last of its versions. One that
+the machine refuses is answered as a write is, with the family's form for a computer in a transition where it is in one.
 
 In such a set a refusal by a task, armed or the image's own, runs as a taken update would until its phase: the 202 holds a
 running task with the `transfer` and `verify` messages, the controller is busy, and its `lock` holds. The task ends in the
@@ -925,5 +983,6 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: capabilities.md#firmware-update]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#firmware-update
 [roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
 [roost: capabilities.md#stored-settings]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#stored-settings
+[roost: roost.md#imagesyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#imagesyaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

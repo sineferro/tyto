@@ -444,6 +444,11 @@ func TestCheckRoostRemarks(t *testing.T) {
 			"defaults:\n", "defaults:\n  ipmi: {cipherSuites: {value: [{id: 17}, {id: 4}], from: manual}}\n")},
 			[]string{"families/plain.yaml states cipher suite 4 in its profile at /ipmi/cipherSuites/value/1/id, " +
 				"which tyto does not serve, so the node does not offer it"}},
+		{"settings kept of a resource that the capture shows to be read only", []machines.Change{machines.Replace(
+			"machines/pair.yaml", "allow: GET, PATCH\n    build: Memory\n", "allow: GET\n    build: Memory\n")},
+			[]string{"platforms/pair/controllers/near/L1.yaml has a client PATCH /redfish/v1/Systems/Near_0/Memory/Dimm_0, " +
+				"whose capture gives an Allow without it, so that every PATCH of it is answered 405: add PATCH to the Allow of " +
+				"the resource in the capture"}},
 		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

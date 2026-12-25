@@ -4,6 +4,7 @@ package update
 
 import (
 	"cmp"
+	"context"
 	"maps"
 	"slices"
 	"time"
@@ -39,8 +40,9 @@ type flight struct {
 	cfg       *Config
 	seen      map[statekey.Key]machine.Value // the keys it follows, as of the last batch it took
 	seq       uint64
-	// refusal, where given, is the Task end of an update the roost refuses, which runs as one taken until it ends so, by
-	// the rule by; applyFor is how long it shows the apply it never begins, where it is refused in the activate.
+	// by is the rule that refused the update, "" for none. refusal, where given, is the Task end of an update the roost
+	// refuses, which runs as one taken until it ends so; applyFor is how long it shows the apply it never begins, where it is
+	// refused in the activate.
 	refusal  *TaskEnd
 	by       string
 	applyFor time.Duration
@@ -53,60 +55,146 @@ type flight struct {
 	life   int
 	reset  bool
 	nudged chan struct{}
+	// writes are the versions its image sets, once it has arrived, and quit ends the fetch it is to arrive by, nil for none.
+	writes []machine.WriteSlot
+	quit   context.CancelFunc
 }
 
 func (f *flight) stop() {
 	if f.timer != nil {
 		f.timer.Stop()
 	}
+	if f.quit != nil {
+		f.quit()
+	}
 }
 
 func (r *Runner) source() machine.Source { return machine.Source{Kind: machine.Controller, ID: r.c.ID} }
 
 // Take carries out an image that was judged and not refused, for the run of an update asked for at now, and gives the Task it
-// made as it stands. It reports false, with the run ended as refused, where the machine does not take the image. With phases
-// it is the start of a flight, whose verify ends when the node clock reaches its time. It is called in the controller's turn
+// made as it stands, and what the machine made of the image: any but an applied one has ended the run as refused, with no Task.
+// With phases it is the start of a flight, whose verify ends when the node clock reaches its time, and the machine's word comes
+// after it. Without them an image that installs a computer is one too, from its apply on. It is called in the controller's turn
 // at writes, which no reset takes before it ends.
-func (r *Runner) Take(run int, j Judgement, now time.Time) (Task, bool) {
+func (r *Runner) Take(run int, j Judgement, now time.Time) (Task, machine.Result) {
 	if r.cfg.Phases != nil && len(j.Writes) > 0 {
-		return r.fly(run, j, now), true
+		return r.fly(run, j, now), machine.Result{Outcome: machine.Applied}
 	}
-	for _, w := range j.Writes {
-		if res := r.c.Machine.Do(machine.Command{From: r.source(), Act: w}); res.Outcome != machine.Applied {
-			r.End(run, func(run *Run) { run.SHA256, run.State, run.Phase = j.SHA256, RunRefused, PhaseApply })
-			return Task{}, false
+	if r.cfg.Installs.by(j.Writes) {
+		t, res := r.install(run, j, now)
+		if res.Outcome != machine.Applied {
+			return r.untaken(run, j, res)
 		}
+		return t, res
+	}
+	res := r.deliver(j.Writes)
+	if res.Outcome != machine.Applied {
+		return r.untaken(run, j, res)
 	}
 	t := r.FinishedTask(false, nil, now)
 	r.End(run, func(run *Run) {
 		run.SHA256, run.State, run.Phase, run.Sets = j.SHA256, RunCompleted, PhaseDone, versions(j.Writes)
 		run.Unmapped, run.Task = !j.Named, r.cfg.TaskPath(t.ID)
 	})
-	return t, true
+	return t, res
 }
 
-// fly makes the Task and the flight of an update that runs in phases. An armed stall that applies to it is taken here, and
-// holds it once it reaches the stall's phase.
+// untaken ends the run of an image that the machine refused as res says.
+func (r *Runner) untaken(run int, j Judgement, res machine.Result) (Task, machine.Result) {
+	r.End(run, func(run *Run) { run.SHA256, run.State, run.Phase = j.SHA256, RunRefused, PhaseApply })
+	return Task{}, res
+}
+
+// install has the machine take an image that installs a computer, in a service of no phases, and makes the Task and the flight
+// of its update where it does.
+func (r *Runner) install(run int, j Judgement, now time.Time) (Task, machine.Result) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res := r.deliver(j.Writes)
+	if res.Outcome != machine.Applied {
+		return Task{}, res
+	}
+	f, t := r.open(run, now, nil)
+	r.installing(f, j)
+	return r.held(t), res
+}
+
+// installing follows f, whose image the machine has taken as it arrived, from its apply on; r.mu is held.
+func (r *Runner) installing(f *flight, j Judgement) {
+	f.load(j)
+	r.flights++
+	r.applying(f)
+	r.follows(f)
+}
+
+// deliver has the machine take an image that sets writes, whatever way it came by: as one that installs a computer where it sets
+// firmware of the part that does, else flashed where updates run in phases, and otherwise written to its pending slots.
+func (r *Runner) deliver(writes []machine.WriteSlot) machine.Result {
+	do := func(a machine.Act) machine.Result { return r.c.Machine.Do(machine.Command{From: r.source(), Act: a}) }
+	switch ph := r.cfg.Phases; {
+	case r.cfg.Installs.by(writes):
+		var images []machine.InstallImage
+		for _, w := range writes {
+			images = append(images, machine.InstallImage{Component: w.Component, Firmware: w.Firmware, Version: w.Version})
+		}
+		return do(machine.Install{Computer: r.cfg.Installs.Computer, Images: images})
+	case ph != nil && len(writes) > 0:
+		var images []machine.FlashImage
+		for _, w := range writes {
+			images = append(images, machine.FlashImage{Component: w.Component, Firmware: w.Firmware, Version: w.Version,
+				For: cmp.Or(r.cfg.Rule(w.Component, w.Firmware).Apply, ph.Apply.For)})
+		}
+		return do(machine.Flash{Images: images})
+	}
+	for _, w := range writes {
+		if res := do(w); res.Outcome != machine.Applied {
+			return res
+		}
+	}
+	return machine.Result{Outcome: machine.Applied}
+}
+
+// fly makes the Task and the flight of an update that runs in phases, whose image has arrived.
 func (r *Runner) fly(run int, j Judgement, now time.Time) Task {
+	r.mu.Lock()
+	defer r.mu.Unlock() // a node that recovers a panic here saves the updates next
+	f, t := r.open(run, now, nil)
+	r.landed(f, j)
+	return r.held(t)
+}
+
+// open makes the running Task and the flight, in its transfer, of the update run asked for at now, whose fetch quit ends where
+// its image is still to arrive. r.mu is held.
+func (r *Runner) open(run int, now time.Time, quit context.CancelFunc) (*flight, Task) {
 	c := r.cfg
-	f := &flight{run: run, task: c.Ledger.task(r.c.ID), phase: PhaseTransfer, cfg: c, nudged: make(chan struct{}, 1)}
+	f := &flight{run: run, task: c.Ledger.task(r.c.ID), phase: PhaseTransfer, cfg: c, nudged: make(chan struct{}, 1),
+		quit: quit}
+	t := Task{ID: f.task, Running: true, Start: r.c.Tell(now)}
+	if c.Phases != nil {
+		t.Messages = slices.Clone(c.Phases.Transfer)
+	}
+	r.hold(f, t)
+	c.Ledger.move(run, func(run *Run) { run.Task = c.TaskPath(f.task) })
+	return f, t
+}
+
+// landed has f, whose image has arrived and is not refused, go on in phases. An armed stall that applies to it is taken here,
+// and holds it once it reaches the stall's phase. r.mu is held.
+func (r *Runner) landed(f *flight, j Judgement) {
+	f.load(j)
+	f.stallID, f.stall = f.cfg.Ledger.stalled(r.c.ID, componentsOf(j.Writes), r.c.Clock.Now())
+	if !r.stalls(f, PhaseTransfer) {
+		r.verify(f)
+	}
+}
+
+// load has f be of the image judged as j.
+func (f *flight) load(j Judgement) {
+	f.writes = j.Writes
 	for _, w := range j.Writes {
 		f.slots = append(f.slots, slotRun{component: w.Component, firmware: w.Firmware, version: w.Version})
 	}
-	f.stallID, f.stall = c.Ledger.stalled(r.c.ID, componentsOf(j.Writes), r.c.Clock.Now())
-	t := Task{ID: f.task, Running: true, Start: r.c.Tell(now), Messages: slices.Clone(c.Phases.Transfer)}
-	r.begin(f, t)
-	c.Ledger.move(run, func(run *Run) {
-		run.SHA256, run.Phase, run.Sets, run.Task = j.SHA256, PhaseTransfer, versions(j.Writes), c.TaskPath(f.task)
-	})
-	func() {
-		r.mu.Lock()
-		defer r.mu.Unlock() // a node that recovers a panic here saves the updates next
-		if !r.stalls(f, PhaseTransfer) {
-			r.verify(f)
-		}
-	}()
-	return r.current(t)
+	f.cfg.Ledger.move(f.run, func(run *Run) { run.SHA256, run.Sets = j.SHA256, versions(j.Writes) })
 }
 
 // RefuseInPhases is Take of an image that was refused by a form that is a Task, in a service that runs in phases. The update
@@ -138,9 +226,12 @@ func (r *Runner) RefuseInPhases(run int, j Judgement, now time.Time) Task {
 	return r.current(t)
 }
 
-// verify begins the verify of f, which ends when the node clock reaches its time; r.mu is held.
+// verify ends the transfer of f and begins its verify, which ends when the node clock reaches its time; r.mu is held.
 func (r *Runner) verify(f *flight) {
 	ph := f.cfg.Phases
+	if ph.TaskAtTransfer {
+		r.complete(f.task, true)
+	}
 	f.phase = PhaseVerify
 	r.flights++
 	r.edit(f.task, func(t *Task) { t.Messages, t.Percent = append(t.Messages, ph.Verify.Messages...), 25 })
@@ -266,27 +357,25 @@ func (r *Runner) verifiedHeld(f *flight) {
 // applying has the Task and the run of f show its apply.
 func (r *Runner) applying(f *flight) {
 	f.phase = PhaseApply
-	r.edit(f.task, func(t *Task) { t.Messages, t.Percent = append(t.Messages, f.cfg.Phases.Apply.Messages...), 50 })
+	r.edit(f.task, func(t *Task) { t.Messages, t.Percent = append(t.Messages, f.cfg.phases().Apply.Messages...), 50 })
 	f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseApply })
 }
 
-// flash flashes the images of f, and follows the machine as they apply; r.mu is held.
+// flash has the machine take the image of f, and follows it as it applies; r.mu is held.
 func (r *Runner) flash(f *flight) {
-	ph := f.cfg.Phases
-	var images []machine.FlashImage
-	for _, sl := range f.slots {
-		images = append(images, machine.FlashImage{Component: sl.component, Firmware: sl.firmware, Version: sl.version,
-			For: cmp.Or(f.cfg.Rule(sl.component, sl.firmware).Apply, ph.Apply.For)})
-	}
-	res := r.c.Machine.Do(machine.Command{From: r.source(), Act: machine.Flash{Images: images}})
-	if res.Outcome != machine.Applied {
+	if r.deliver(f.writes).Outcome != machine.Applied {
 		r.finish(f, RunRefused, PhaseApply, nil)
 		return
 	}
-	f.follow(r.c.Machine.View())
 	if f.phase != PhaseApply {
 		r.applying(f)
 	}
+	r.follows(f)
+}
+
+// follows has f, whose image the machine has taken, follow it to its end; r.mu is held.
+func (r *Runner) follows(f *flight) {
+	f.follow(r.c.Machine.View())
 	moved()
 	if !r.step(f) {
 		r.goWatch(f)
@@ -442,8 +531,8 @@ func (r *Runner) step(f *flight) bool {
 		f.phase = PhaseActivate
 		r.flights--
 		r.edit(f.task, func(t *Task) {
-			t.Messages, t.Percent = append(t.Messages, f.cfg.Phases.Activate...), 75
-			t.State = f.cfg.Phases.ActivateState
+			t.Messages, t.Percent = append(t.Messages, f.cfg.phases().Activate...), 75
+			t.State = f.cfg.phases().ActivateState
 		})
 		f.cfg.Ledger.move(f.run, func(run *Run) { run.Phase = PhaseActivate })
 		moved()
@@ -451,7 +540,7 @@ func (r *Runner) step(f *flight) bool {
 			return false
 		}
 	}
-	if f.cfg.Phases.TaskAtApply {
+	if f.cfg.phases().TaskAtApply {
 		r.complete(f.task, true)
 	}
 	switch {
@@ -465,13 +554,9 @@ func (r *Runner) step(f *flight) bool {
 	return true
 }
 
-// complete ends Task id now, in an exception unless it is done; one that ended before the update did stays as it is. r.mu is
-// held.
+// complete ends Task id now, in an exception unless it is done; r.mu is held.
 func (r *Runner) complete(id int, done bool) {
 	r.edit(id, func(t *Task) {
-		if !t.Running {
-			return
-		}
 		t.Running, t.Exception, t.End = false, !done, r.c.Tell(r.c.Clock.Now())
 		if done {
 			t.Percent = 100
@@ -490,7 +575,7 @@ func (r *Runner) finish(f *flight, state, phase string, out *Outcome) {
 	r.complete(f.task, state == RunCompleted)
 	f.cfg.Ledger.end(f.run, r.c.Clock.Now(), func(run *Run) {
 		run.State, run.Phase, run.Outcome, run.Stalled = state, phase, out, false
-		if f.refusal != nil {
+		if f.by != "" {
 			run.By = f.by
 		}
 	})

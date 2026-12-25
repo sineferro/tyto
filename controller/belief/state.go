@@ -144,10 +144,19 @@ func actForm(a machine.Act) map[string]map[string]any {
 		return map[string]map[string]any{"write-slot": {"component": a.Component, "firmware": a.Firmware, "slot": a.Slot,
 			"version": a.Version}}
 	case machine.Choose:
-		return map[string]map[string]any{"choose": {"component": a.Component, "choice": a.Choice, "slot": a.Slot,
-			"value": a.Value}}
+		return map[string]map[string]any{"choose": chooseForm(a)}
+	case machine.ChooseAll:
+		all := make([]map[string]any, len(a.Choices))
+		for i, c := range a.Choices {
+			all[i] = chooseForm(c)
+		}
+		return map[string]map[string]any{"choose-all": {"choices": all}}
 	}
 	return nil
+}
+
+func chooseForm(a machine.Choose) map[string]any {
+	return map[string]any{"component": a.Component, "choice": a.Choice, "slot": a.Slot, "value": a.Value}
 }
 
 // Read reads a wrapper's state from w, each list within its bound, refusing what breaks one as soon as it is met.
@@ -271,6 +280,11 @@ func readKind(w *jsonwalk.Walk, kind string) (machine.Act, error) {
 			})
 		}
 	}
+	choose := func() (a machine.Choose, err error) {
+		err = w.Object(map[string]func() error{"component": text(&a.Component), "choice": text(&a.Choice),
+			"slot": text(&a.Slot), "value": text(&a.Value)})
+		return a, err
+	}
 	var op, class string
 	switch kind {
 	case "power":
@@ -325,9 +339,16 @@ func readKind(w *jsonwalk.Walk, kind string) (machine.Act, error) {
 			"slot": text(&a.Slot), "version": text(&a.Version)})
 		return a, err
 	case "choose":
-		var a machine.Choose
-		err := w.Object(map[string]func() error{"component": text(&a.Component), "choice": text(&a.Choice),
-			"slot": text(&a.Slot), "value": text(&a.Value)})
+		return choose()
+	case "choose-all":
+		var a machine.ChooseAll
+		err := w.Object(map[string]func() error{"choices": func() error {
+			return w.Elements(maxList, func() error {
+				c, err := choose()
+				a.Choices = append(a.Choices, c)
+				return err
+			})
+		}})
 		return a, err
 	}
 	return nil, jsonwalk.ErrShape

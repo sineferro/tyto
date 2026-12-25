@@ -113,6 +113,11 @@ func (m *Core) build(rules *platform.Rules) bool {
 	for id := range rules.Starts {
 		pl.known[statekey.Region(id, statekey.Halted)] = struct{}{}
 	}
+	for id, h := range hw.Hosts {
+		if h.Install != nil {
+			pl.known[statekey.Region(id, statekey.Halted)] = struct{}{}
+		}
+	}
 	for id := range hw.Computers {
 		pl.known[statekey.Region(id, statekey.Resets)] = struct{}{}
 		pl.known[statekey.Region(id, statekey.ClockOffset)] = struct{}{}
@@ -283,10 +288,11 @@ func (m *Core) mailboxText(k statekey.Key, p statekey.Parts, text string) bool {
 	return true
 }
 
-// check says whether vals is a state the machine can hold. ends names, per computer, the request or reset a
-// pending transition ends; nil allows none. Every region must be present, and only a quantity may be other than
-// valid. Without AC every power region is off and nothing is pending; on standby every computer is off and idle.
-func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string) bool {
+// check says whether vals is a state the machine can hold. ends names, per computer, the request or reset a pending
+// transition ends, and installs the computers whose install one ends; nil allows none. Every region must be present, and only
+// a quantity may be other than valid. Without AC every power region is off and nothing is pending; on standby every computer
+// is off and idle.
+func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string, installs map[string]bool) bool {
 	names, size, attached := map[string]map[string]struct{}{}, map[string]int{}, map[string]int{}
 	pulled, down := map[string]int{}, map[string]int{}
 	for k, v := range vals {
@@ -362,7 +368,7 @@ func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string) bool {
 			return false
 		}
 	}
-	if !m.chosen(vals) || !m.haltedRight(vals, ends) {
+	if !m.chosen(vals) || !m.haltedRight(vals, ends, installs) {
 		return false
 	}
 	for id := range m.pl.links {
@@ -404,9 +410,19 @@ func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string) bool {
 }
 
 // flashing says whether the parts holding an applying slot are exactly those flashes names, which are the parts whose
-// apply the schedule ends, and that none of them holds the image pending as well, is dark, or is without AC; and whether
-// the marks a flash leaves read as a flash leaves them.
-func (m *Core) flashing(vals map[statekey.Key]Value, flashes map[string]bool) bool {
+// apply the schedule ends, and those that an install writes, of a computer that is on its way to one or in it, by ends and
+// installs; and that none of them holds the image pending as well, is dark, or is without AC; and whether the marks a flash
+// leaves read as a flash leaves them.
+func (m *Core) flashing(vals map[statekey.Key]Value, flashes map[string]bool, ends map[string]string,
+	installs map[string]bool) bool {
+	awaits := map[string]bool{}
+	for id, h := range m.hw.Hosts {
+		if h.Install != nil && (installs[id] || ends[id] == "power-on" || ends[id] == string(HostReset)) {
+			for _, p := range m.writtenFor(id) {
+				awaits[p] = true
+			}
+		}
+	}
 	for id, c := range m.hw.Components {
 		dark, isDark := vals[statekey.Faulted(id, statekey.FaultDark)]
 		if mark, ok := vals[statekey.Faulted(id, statekey.FaultFallback)]; isDark && dark.Text != "" ||
@@ -423,7 +439,7 @@ func (m *Core) flashing(vals map[statekey.Key]Value, flashes map[string]bool) bo
 				return false
 			}
 		}
-		if applying && vals[statekey.UnitPower].Text == statekey.ACOff || applying != flashes[id] {
+		if applying && vals[statekey.UnitPower].Text == statekey.ACOff || applying != flashes[id] && (!applying || !awaits[id]) {
 			return false
 		}
 	}

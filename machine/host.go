@@ -98,7 +98,7 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 	post := m.hosts[computer].Post
 	for ; ; i++ {
 		last := i == len(post)-1
-		if _, none := tx.get(statekey.Faulted(computer, statekey.FaultNoBoot)); none && last {
+		if last && m.bootless(tx.get, computer) {
 			m.progress(tx, computer, m.hosts[computer].NoBoot, at)
 			return
 		}

@@ -344,13 +344,26 @@ func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Ans
 	return s.reply(s.writeRules.Forms.Done.V, now, "")
 }
 
-// refusedBy is the form of the machine's refusal r: a family that has none for a transition under way answers one as any other.
+// refusedBy is the form of the machine's refusal r: a family that has none for a transition under way answers one as any other,
+// and a write that contradicts itself is refused for its body, whatever the machine is at.
 func (s *Sim) refusedBy(r machine.Result) profile.Refusal {
 	f := s.writeRules.Forms
 	if r.Constraint == machine.InTransition && f.Transition.V != (profile.Refusal{}) {
 		return f.Transition.V
 	}
+	if r.Constraint == machine.Contradicted {
+		return f.Malformed.V
+	}
 	return f.Machine.V
+}
+
+// refusalID is the id of the message in the form of the machine's refusal r, "" for a form of no body.
+func (s *Sim) refusalID(r machine.Result) string {
+	form := s.refusedBy(r)
+	if form.Form != profile.Redfish {
+		return ""
+	}
+	return s.errs.MessageID.V + form.Message
 }
 
 // clockSynchronised is the refusal of a write of the clock while NTP is on.

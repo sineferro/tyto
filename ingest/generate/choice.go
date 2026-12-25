@@ -72,11 +72,14 @@ func (d Derived) Choosing(rs []quantity.Resource, places []capability.ChoicePlac
 		}
 	}
 	d.Binding, d.Values = b, valuesOf(b.initial(hw, d.pl.Bundle.Components))
+	d.Binding.unstaged = map[statekey.Key]statekey.Key{}
 	d.Rows = slices.Clip(d.Rows)
 	for _, id := range slices.Sorted(maps.Keys(hw.Components)) {
 		choices := hw.Components[id].Choices
 		for _, name := range slices.Sorted(maps.Keys(choices)) {
-			if k := statekey.Slot(id, name, statekey.Active); b.State[k] == "" {
+			k := statekey.Slot(id, name, statekey.Active)
+			d.Binding.unstaged[statekey.Slot(id, name, statekey.Pending)] = k
+			if b.State[k] == "" {
 				d.Rows = append(d.Rows, profile.Sourced{Name: "start of " + k.String(), Value: choices[name].Values[0],
 					From: profile.Provisional})
 			}

@@ -56,7 +56,7 @@ func buildMachineActs(s *Set, b *building, caps platform.Capabilities) error {
 		}
 	}
 	for pl, acts := range m.places {
-		s.owners[pl] = acts
+		s.owners[pl] = &acts
 	}
 	s.parts = append(s.parts, m)
 	s.acts = m

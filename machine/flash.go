@@ -26,7 +26,7 @@ func (a WriteSlot) form(m *Core, _ Source) (scope, bool) {
 
 func (a WriteSlot) do(m *Core, tx *txn, from Source) Result {
 	if from.Kind != Operator {
-		if r := writable(tx, a.Component, a.Firmware); r.Outcome != "" {
+		if r := m.writable(tx, a.Component, a.Firmware); r.Outcome != "" {
 			return r
 		}
 	} else if a.Slot == statekey.Pending {
@@ -66,7 +66,7 @@ func (a Flash) form(m *Core, from Source) (scope, bool) {
 func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 	for _, im := range a.Images {
 		k := statekey.Slot(im.Component, im.Firmware, statekey.Applying)
-		if r := writable(tx, im.Component, im.Firmware); r.Outcome != "" {
+		if r := m.writable(tx, im.Component, im.Firmware); r.Outcome != "" {
 			return r
 		}
 		tx.clear(statekey.Slot(im.Component, im.Firmware, statekey.Pending))
@@ -87,12 +87,13 @@ func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 	return Result{}
 }
 
-// writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware.
-func writable(tx *txn, part, firmware string) Result {
+// writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware, or is
+// written by an install.
+func (m *Core) writable(tx *txn, part, firmware string) Result {
 	if r := reachable(tx, part); r.Outcome != "" {
 		return r
 	}
-	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held {
+	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held || m.awaits(tx, part) {
 		return refused(statekey.Applying)
 	}
 	return Result{}
@@ -114,8 +115,8 @@ type FlashImage struct {
 	For                          time.Duration
 }
 
-// realiseOwn is a controller's own reset, which realises the images and choices of its class in what it flashes. Whatever
-// else a controller's restart does is the controller's.
+// realiseOwn is a controller's own reset, which realises the images and choices of its class in what it flashes. An install is
+// the computer's, which goes on. Whatever else a controller's restart does is the controller's.
 func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	controller := a.Target
 	if tx.text(statekey.UnitPower) == statekey.ACOff {
@@ -126,7 +127,7 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 		m.undergo(tx, part, string(ControllerReset))
 	}
 	if !a.Spares {
-		m.interrupt(tx, m.pl.flashes[controller])
+		m.interrupt(tx, slices.DeleteFunc(slices.Clone(m.pl.flashes[controller]), func(p string) bool { return m.awaits(tx, p) }))
 	}
 	m.realise(tx, m.pl.flashes[controller], string(ControllerReset))
 	return Result{}

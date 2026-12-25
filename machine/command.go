@@ -100,6 +100,12 @@ func owned(c Command) Command {
 	case Flash:
 		a.Images = slices.Clone(a.Images)
 		c.Act = a
+	case Install:
+		a.Images = slices.Clone(a.Images)
+		c.Act = a
+	case ChooseAll:
+		a.Choices = slices.Clone(a.Choices)
+		c.Act = a
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
 		c.Act = a
@@ -117,6 +123,9 @@ func (Tick) do(*Core, *txn, Source) Result    { return invalid }
 // InTransition is the constraint that refuses a power request of a computer with another under way, unless it asks for the
 // same or turns the power off under a start or a reset.
 const InTransition = "transition"
+
+// Contradicted is the constraint that refuses an act which gives one choice two values.
+const Contradicted = "contradicted"
 
 // Moved is the constraint that refuses an order DoSeen was given from a power of the computer's that it has left.
 const Moved = "moved"

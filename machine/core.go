@@ -132,7 +132,8 @@ var _ Machine = (*Core)(nil)
 // A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
 // moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
 // "restart"); its target is the computer. One more ends a firmware apply ("apply-done"), and its target is the
-// component, which then holds an applying slot, and no other does. A power-on that ends a restart of the computer's OS
+// component, which then holds an applying slot, and no other does but those of an install. An install ends by "install", of the
+// computer, which is halted by that word meanwhile. A power-on that ends a restart of the computer's OS
 // has "as": "host-reset" beside these, the reset that it is to the choices of the parts. Restore refuses
 // a transition not due after the snapshot's instant: a save never holds one.
 type Core struct {
@@ -275,8 +276,8 @@ func newCore(cfg Config) (*Core, error) {
 			m.pl.known[k] = struct{}{}
 		}
 	}
-	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil) ||
-		!m.steady(vals, nil, nil) || !m.flashing(vals, nil) {
+	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil, nil) ||
+		!m.steady(vals, nil, nil) || !m.flashing(vals, nil, nil, nil) {
 		return nil, ErrConfig
 	}
 	if !m.replaceable(vals) {
