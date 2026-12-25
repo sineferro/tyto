@@ -30,9 +30,10 @@ import (
 )
 
 const (
-	bootSystem = "/redfish/v1/Systems/1"
-	bootPost   = 90 * time.Second // from a reset of the host to its boot
-	bootExpiry = time.Minute      // of flags that no boot takes
+	bootSystem   = "/redfish/v1/Systems/1"
+	bootSettings = bootSystem + "/Settings"
+	bootPost     = 90 * time.Second // from a reset of the host to its boot
+	bootExpiry   = time.Minute      // of flags that no boot takes
 )
 
 // The controls of Chassis Control that the tests ask for.
@@ -71,6 +72,7 @@ type bootWorld struct {
 	caps       platform.BootOverride
 	noOverride bool // the set names no override
 	noIPMI     bool
+	settings   bool   // a settings resource alone takes the override, and the order too
 	next       string // the BootNext of the capture, null where empty
 	target     string // the target of the capture, None where empty
 	allowed    string // the targets that it lists
@@ -124,6 +126,7 @@ func (w bootWorld) capture() bootCapture {
 		options:        `{"Members":[{"@odata.id":"` + options + `/A"},{"@odata.id":"` + options + `/B"}]}`,
 		options + "/A": `{"Id":"A","BootOptionReference":"Boot000A","DisplayName":"Device 1"}`,
 		options + "/B": `{"Id":"B","BootOptionReference":"Boot000B","DisplayName":"Device 2"}`,
+		bootSettings:   `{"Boot":{"BootSourceOverrideEnabled":"Disabled","BootSourceOverrideTarget":"None"}}`,
 	}
 }
 
@@ -172,6 +175,9 @@ func (b *booter) made(w bootWorld) (*controller.Sim, error) {
 	caps := platform.Capabilities{BootOverride: &w.caps, BootOrder: &platform.BootOrder{},
 		Reset: &platform.Reset{Acts: map[string]platform.ResetAct{"On": platform.ActOn, "ForceOff": platform.ActOff,
 			"ForceRestart": platform.ActRestart}}}
+	if w.settings {
+		w.caps.Settings, w.caps.LivePatch, caps.BootOrder.Settings = bootSettings, "refuse", bootSettings
+	}
 	if w.noOverride {
 		caps.BootOverride = nil
 	}

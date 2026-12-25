@@ -3,6 +3,7 @@ kind: ControllerSet
 captures: [{machine: card}]
 capabilities:
   reset: {}
+  boot-override: {settings: "{system}/Settings", livePatch: refuse}
   choices:
     places:
       - {choice: card.mode, at: "{system}/Settings#/Oem/Synthetic/Mode", pending: "{system}/Settings#/Oem/Synthetic/Mode"}
@@ -13,7 +14,11 @@ capabilities:
   firmware-update:
     maxImage: 16
     fetch: {protocols: [HTTP, HTTPS], maxImage: 1048576, limit: 1m, background: true}
-    task: {completes: transferred}
+    task:
+      completes: transferred
+      messages:
+        Transferring: {message: The image is on its way.}
+        NotAnImage: {message: What was fetched is no image.}
     phases: {transfer: {messages: [Transferring]}}
     requires: [{that: "mirror(card.link.active) == true", refusal: link-off}]
     refusals:

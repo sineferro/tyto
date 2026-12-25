@@ -4,6 +4,7 @@ package capability
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,6 +78,34 @@ func TestSaying(t *testing.T) {
 			t.Errorf("a message the capture's registry lacks = %q, want none", got)
 		}
 	})
+}
+
+// A message that a set names for a Task and that nothing gives a text of is remarked on once. The one that a failed fetch ends
+// in where the set names none is not the set's.
+func TestUnsaidRemark(t *testing.T) {
+	remark := func(id string) string {
+		return "names the task message " + id + ", and neither it nor a registry of its capture gives a text for that with " +
+			"each of its places filled, so that a task shows it with no Message: give its text in the set's task.messages"
+	}
+	p := &platform.FirmwareUpdate{Fetch: &platform.UpdateFetch{},
+		Phases: &platform.PhaseSet{Transfer: platform.TransferPhase{Messages: []string{"Lost"}},
+			Verify: platform.VerifyPhase{Messages: []string{"V.1.0.Two", "V.1.0.Plain", "Lost", "Known"}}},
+		Refusals: map[string]platform.UpdateRefusal{"bad": {Task: &platform.TaskRefusal{Messages: []string{"Lost", "Bad"}}}},
+		Task: platform.UpdateTask{Messages: map[string]platform.TaskMessage{"Known": {Message: "Known."},
+			"V.1.0.Two": {MessageArgs: []string{"one of two"}}}}}
+	for name, c := range map[string]struct {
+		failed []string
+		want   []string
+	}{
+		"a failed fetch that the set does not name": {nil, []string{remark("Bad"), remark("Lost"), remark("V.1.0.Two")}},
+		"one that it names": {[]string{platform.TransferFailed},
+			[]string{remark("Bad"), remark("Lost"), remark(platform.TransferFailed), remark("V.1.0.Two")}},
+	} {
+		p.Phases.Apply.Messages = c.failed
+		if got := unsaid(p, saying(registries(), p)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: remarks %q, want %q", name, got, c.want)
+		}
+	}
 }
 
 // FuzzRegistered reads any registry and its file: a text taken is within the bound.

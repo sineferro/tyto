@@ -216,8 +216,7 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	}
 	if i := slices.IndexFunc(set, func(k StoredValue) bool { return s.shows.owns(k.Place) }); i >= 0 &&
 		s.ntpOn(s.storeNow(), snap) {
-		return &denied{form: clockSynchronised, prop: name(props[i]),
-			args: []string{name(props[i]), name(Property{Pointer: s.ntpAt.Pointer})}, machine: true}
+		return conflicts(props[i].Pointer, s.ntpAt.Pointer, true)
 	}
 	var bound, stored []Property
 	for i, p := range props {
@@ -229,6 +228,11 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 			bound = append(bound, p)
 		case WriteStored:
 			stored = append(stored, p)
+		}
+	}
+	if b, ok := s.writeRules.Behaviour.(SoleActor); ok {
+		if sole, other := b.Sole(target, bound); sole != "" {
+			return conflicts(sole, other, false)
 		}
 	}
 	if len(bound) > 0 {
@@ -366,8 +370,13 @@ func (s *Sim) refusalID(r machine.Result) string {
 	return s.errs.MessageID.V + form.Message
 }
 
-// clockSynchronised is the refusal of a write of the clock while NTP is on.
-var clockSynchronised = profile.Refusal{Status: http.StatusBadRequest, Form: profile.Redfish, Message: "PropertyValueConflict"}
+// conflicts is the refusal of a write of the property at pointer for what the one at with is: a clock while NTP is on, by the
+// controller's state, or an act that is done by itself beside another property.
+func conflicts(pointer, with string, byState bool) *denied {
+	prop, other := name(Property{Pointer: pointer}), name(Property{Pointer: with})
+	return &denied{form: profile.Refusal{Status: http.StatusBadRequest, Form: profile.Redfish, Message: "PropertyValueConflict"},
+		prop: prop, args: []string{prop, other}, machine: byState}
+}
 
 func name(p Property) string { return strings.TrimPrefix(p.Pointer, "/") }
 

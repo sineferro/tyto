@@ -84,6 +84,7 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 		u.Catalogue[sum] = img
 	}
 	u.Says = saying(ctx.Source, p)
+	s.remarks = append(s.remarks, unsaid(p, u.Says)...)
 	hw, id := ctx.Hardware, ctx.ID
 	for _, q := range p.Requires {
 		g, err := hw.Guard(q.That)

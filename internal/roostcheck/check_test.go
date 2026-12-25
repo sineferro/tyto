@@ -449,6 +449,11 @@ func TestCheckRoostRemarks(t *testing.T) {
 			[]string{"platforms/pair/controllers/near/L1.yaml has a client PATCH /redfish/v1/Systems/Near_0/Memory/Dimm_0, " +
 				"whose capture gives an Allow without it, so that every PATCH of it is answered 405: add PATCH to the Allow of " +
 				"the resource in the capture"}},
+		{"a task message with no text", []machines.Change{machines.Replace("platforms/update/controllers/bmc/L1.yaml",
+			"    task: {messages: {ImageVerificationFailed: {message: The image could not be verified.}}}\n", "")},
+			[]string{"platforms/update/controllers/bmc/L1.yaml names the task message ImageVerificationFailed, and neither it " +
+				"nor a registry of its capture gives a text for that with each of its places filled, so that a task shows it " +
+				"with no Message: give its text in the set's task.messages"}},
 		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

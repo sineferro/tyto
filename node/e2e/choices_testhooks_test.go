@@ -5,6 +5,8 @@
 package e2e_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +84,67 @@ func TestCardMode(t *testing.T) {
 	shows("before the last reset back", `"Plain"`, `"Smart"`, `"On"`, `"None"`)
 	send("POST", force, "{}", 2)
 	shows("taken back", `"Smart"`, `"Smart"`, `"On"`, booted)
+}
+
+// The card's settings take the boot of its computer, with its mode where one PATCH has both, as one write: all of it, or none
+// where a part is refused. An act that is done by itself is refused by the names of what conflicts. The boot takes the
+// override, and leaves the settings with the mode alone.
+func TestCardBoot(t *testing.T) {
+	t.Parallel()
+	const (
+		system, settings = "/redfish/v1/Systems/1", "/redfish/v1/Systems/1/Settings"
+		once             = `"Boot":{"BootSourceOverrideTarget":"UefiHttp","BootSourceOverrideEnabled":"Once",` +
+			`"BootSourceOverrideMode":"UEFI"}`
+	)
+	r := firstModelled(t, machines.CraftedNamed(t, "card", machines.Replace("platforms/card/controllers/bmc/L1.yaml",
+		"      - {path: \"{system}/Oem/Synthetic/Cycle\"", "      - {path: \"{system}/Settings\", "+
+			"pointer: /Oem/Synthetic/Force, value: Now, act: restart}\n      - {path: \"{system}/Oem/Synthetic/Cycle\"")))
+	body := func(path string) string { return string(r.Fetch(t, "GET", path).Body) }
+	atSystem, atSettings := body(system), body(settings)
+	for _, c := range []struct {
+		name, path, body string
+		status           int
+		says             []string
+	}{
+		{"the system", system, "{" + once + "}", 405, nil},
+		{"a target that the system does not list", settings, `{"Boot":{"BootSourceOverrideTarget":"Hdd"}}`, 400,
+			[]string{"PropertyValueNotInList", "Boot/BootSourceOverrideTarget"}},
+		{"a mode of the card's that there is not", settings, "{" + once + `,"Oem":{"Synthetic":{"Mode":"Other"}}}`, 400,
+			[]string{"PropertyValueNotInList", "Oem/Synthetic/Mode"}},
+		{"a property that nothing takes", settings, "{" + once + `,"Name":"Other"}`, 400,
+			[]string{"PropertyNotWritable", `"Name"`}},
+		{"an act done by itself", settings, "{" + once + `,"Oem":{"Synthetic":{"Force":"Now"}}}`, 400,
+			[]string{"PropertyValueConflict", `"Oem/Synthetic/Force"`, `"Boot/BootSourceOverrideTarget"`}},
+	} {
+		got := r.Fetch(t, "PATCH", c.path, c.body)
+		lacks := func(says string) bool { return !strings.Contains(string(got.Body), says) }
+		if got.Status != c.status || slices.ContainsFunc(c.says, lacks) {
+			t.Errorf("%s: PATCH = %d %s, want %d with %q", c.name, got.Status, got.Body, c.status, c.says)
+		}
+		if body(system) != atSystem || body(settings) != atSettings {
+			t.Fatalf("%s: the PATCH was refused, and the card shows %s and %s", c.name, body(system), body(settings))
+		}
+	}
+	if got := r.Fetch(t, "PATCH", settings, "{"+once+`,"Oem":{"Synthetic":{"Mode":"Plain"}}}`); got.Status/100 != 2 {
+		t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+	}
+	for _, path := range []string{system, settings} {
+		for at, want := range map[string]string{"Target": `"UefiHttp"`, "Enabled": `"Once"`, "Mode": `"UEFI"`} {
+			if got := servedLiteral(t, r, path, "/Boot/BootSourceOverride"+at); got != want {
+				t.Errorf("the %s of the override at %s is %s, want %s", at, path, got, want)
+			}
+		}
+	}
+	if got := r.Fetch(t, "POST", system+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+		t.Fatalf("a restart = %d %s", got.Status, got.Body)
+	}
+	r.clk.Advance(time.Minute)
+	if v := machineAt(t, r.n, statekey.Region("host", statekey.BootConsumed)); v.Text != "UefiHttp" {
+		t.Errorf("the boot took %q, want the override", v.Text)
+	}
+	if got, want := body(settings), strings.Replace(atSettings, `"Smart"`, `"Plain"`, 1); got != want {
+		t.Errorf("after the boot the settings are %s, want %s", got, want)
+	}
 }
 
 // A node takes what a guard on a signal lets by from its first instant on, before any second of its clock has gone by.

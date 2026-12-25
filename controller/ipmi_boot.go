@@ -167,9 +167,13 @@ func (s *Sim) storeOf(path string, view View, overIPMI bool) machine.Instant {
 	return overBoot{view.Machine, s.ipmi.chassis.Computer, s.marksAt(view).boot.asideNow()}
 }
 
-// asideOf says whether the surface's store of the override at path is the one that no boot takes.
+// asideOf says whether the surface's store of the override at path, a system or its settings resource, is the one that no boot
+// takes.
 func (s *Sim) asideOf(path string, overIPMI bool) bool {
 	b := s.ipmi.chassis.Boot
+	if s.writeRules != nil {
+		path = cmp.Or(s.writeRules.BootSettings[path], path)
+	}
 	return b.Split && path == s.ipmi.boot.system && b.Redfish == overIPMI
 }
 
@@ -217,27 +221,35 @@ func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, ov
 	return s.enact(path, s.writeRules.Behaviour.Act(path, props, s.storeOf(path, Live(snap), overIPMI)), overIPMI)
 }
 
-// enact is enactProps of the act that the write asks for.
+// enact is enactProps of the act that the write asks for, or of the acts done together, one of which may be a Boot.
 func (s *Sim) enact(path string, act machine.Act, overIPMI bool) machine.Result {
 	r := machine.Result{Outcome: machine.Applied}
-	b, boots := act.(machine.Boot)
-	switch {
-	case act == nil:
+	if act == nil {
 		return machine.Result{Outcome: machine.Refused}
-	case boots && s.asideOf(path, overIPMI):
+	}
+	acts := []machine.Act{act}
+	if all, ok := act.(machine.Together); ok {
+		acts = all.Acts
+	}
+	var b machine.Boot
+	at := slices.IndexFunc(acts, func(a machine.Act) (ok bool) { b, ok = a.(machine.Boot); return ok })
+	boots := at >= 0
+	aside := boots && s.asideOf(path, overIPMI)
+	if aside {
+		acts = slices.Delete(acts, at, at+1)
 		if b.Order != nil {
-			r = s.actOn(machine.BootOrder{Computer: b.Computer, Entries: b.Order})
+			acts = append(acts, machine.BootOrder{Computer: b.Computer, Entries: b.Order})
 		}
-		if r.Outcome != machine.Applied {
+	}
+	if len(acts) > 0 {
+		if r = s.actOn(machine.All(acts...)); r.Outcome != machine.Applied {
 			return r
 		}
+	}
+	if aside {
 		s.wmu.Lock()
 		s.ipmi.boot.aside = asideOfBoot(b)
 		s.wmu.Unlock()
-	default:
-		if r = s.actOn(act); r.Outcome != machine.Applied {
-			return r
-		}
 	}
 	if boots && !overIPMI && !s.ipmi.chassis.Boot.Split {
 		s.wmu.Lock()

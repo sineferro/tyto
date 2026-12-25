@@ -9,27 +9,28 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 )
 
-// txn is one command's working copy: nothing reaches the machine until it commits.
+// txn is one command's working copy, or that of several done together: nothing reaches the machine until it is finished.
 type txn struct {
 	scratch
 	at   time.Time // the instant the command or transition applies at
-	base *view
+	base *view     // the machine as the last command that it did left it
+	done []deed
 	over map[statekey.Key]cell // what it sets outside the slots
 	// whether it is a tick straight after another, which leaves the validity of every signal as it sets it
 	again bool
 	sched []pending
 
-	wrote    ConsoleWrite // what a host writes to its console
-	unread   []string     // the computers whose hosts lose what was typed to them
-	orders   []hostOrder  // what the backends of computers are told, once it commits
-	ordered  []string     // the computers whose boot order it writes, other than by their guests' word
-	ending   string       // the computer whose power-off request ends in it, while it does
-	as       string       // the reset that a power-on in it is to the choices of the parts, "" for a DC cycle
-	forced   bool         // whether a power-on in it takes no guard of the computer's
-	arrived  *Install     // the image whose install a reset or a power-on in it is to begin, until its versions are held
-	asking   []string     // the computers whose start it holds for a BIOS
-	answered []string     // the computers whose hold it ends
-	cause    Command      // what the batch is caused by in place of the command that made it, when that has one
+	wrote    []ConsoleWrite // what a host writes to its console
+	unread   []string       // the computers whose hosts lose what was typed to them
+	orders   []hostOrder    // what the backends of computers are told, once it commits
+	ordered  []string       // the computers whose boot order it writes, other than by their guests' word
+	ending   string         // the computer whose power-off request ends in it, while it does
+	as       string         // the reset that a power-on in it is to the choices of the parts, "" for a DC cycle
+	forced   bool           // whether a power-on in it takes no guard of the computer's
+	arrived  *Install       // the image whose install a reset or a power-on in it is to begin, until its versions are held
+	asking   []string       // the computers whose start it holds for a BIOS
+	answered []string       // the computers whose hold it ends
+	cause    Command        // what the batch is caused by in place of the command that made it, when that has one
 }
 
 // scratch is what a txn uses that the next can use again, so nothing keeps any of it past the txn.
@@ -38,9 +39,17 @@ type scratch struct {
 	order []statekey.Key
 	place []int // by place in order, the key's slot, or -1 for one outside them
 
-	changes    []Change // what diff makes, for commit alone
+	changes    []Change // what diff makes of a commit
 	slotted    []int
 	own, valid []Validity // what validities makes
+}
+
+// deed is one command that a txn did: what it changed, every key it set, and the machine as it left it.
+type deed struct {
+	cause   Command
+	changes []Change
+	targets []statekey.Key
+	left    *view
 }
 
 type cell struct {
@@ -159,25 +168,52 @@ func (t *txn) keys(class statekey.KeyClass, owner string) []statekey.Key {
 	return out
 }
 
-// release keeps tx's scratch, its slot cells cleared, for the next txn: tx is done with once committed.
-func (m *Core) release(tx *txn) {
-	for _, s := range tx.place {
+// did has all that tx set since the last command it did be of cause, or of the cause that tx has in its place. What that
+// changed may change which signals are valid, so their validity is taken again with it.
+func (m *Core) did(tx *txn, cause Command) {
+	if tx.cause.Act != nil {
+		cause = tx.cause
+	}
+	changes, slots := m.diff(tx, tx.changes, tx.slotted)
+	tx.changes, tx.slotted = nil, slots[:0]
+	d := deed{cause: cause, changes: changes, targets: tx.order, left: tx.base}
+	if len(changes) > 0 {
+		d.left = tx.base.next(tx.base.seq+uint64(len(changes)), changes, slots)
+	}
+	tx.done = append(tx.done, d)
+}
+
+// goOn has tx do another command, on the machine as the last one left it.
+func (t *txn) goOn() {
+	t.unset()
+	t.base, t.order, t.place, t.over = t.done[len(t.done)-1].left, nil, nil, nil
+	t.cause, t.forced = Command{}, false
+}
+
+// unset clears the slot cells that t set.
+func (t *txn) unset() {
+	for _, s := range t.place {
 		if s >= 0 {
-			tx.slots[s] = slotCell{}
+			t.slots[s] = slotCell{}
 		}
 	}
+}
+
+// release keeps tx's scratch, its slot cells cleared, for the next txn: tx is done with once committed.
+func (m *Core) release(tx *txn) {
+	tx.unset()
 	tx.order, tx.place = tx.order[:0], tx.place[:0]
 	m.spare, tx.scratch = tx.scratch, scratch{}
 }
 
-// diff appends to changes what tx changes of the view old, in the order it set the keys, once the validity of the signals
+// diff appends to changes what tx changes of its base, in the order it set the keys, once the validity of the signals
 // is taken again for what it changed, and to slots the slot of each change, or -1 for a key outside them.
-func (m *Core) diff(tx *txn, old *view, changes []Change, slots []int) ([]Change, []int) {
+func (m *Core) diff(tx *txn, changes []Change, slots []int) ([]Change, []int) {
 	if !tx.again {
 		m.revalidate(tx)
 	}
 	for i := range tx.order {
-		if c, ok := tx.change(i, old); ok {
+		if c, ok := tx.change(i, tx.base); ok {
 			changes, slots = append(changes, c), append(slots, tx.place[i])
 		}
 	}

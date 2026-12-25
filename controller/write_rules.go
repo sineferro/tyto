@@ -66,6 +66,13 @@ type FormActor interface {
 	Form(method, path string, props []Property, snap machine.Instant) ActionOutcome
 }
 
+// SoleActor is a Behaviour with acts that a write asks for by one property alone.
+type SoleActor interface {
+	// Sole is the pointer of the first of props, the bound properties of one write to path, whose act is done by itself, and of
+	// one beside it, with which it conflicts; "" for both where there is none.
+	Sole(path string, props []Property) (sole, other string)
+}
+
 // Verdict is a family's judgement of a value or an action.
 type Verdict int
 
@@ -123,6 +130,8 @@ type Writes struct {
 	// BootTargetStays leaves the target of a boot override that a factory default takes away, as a boot that takes a one-time
 	// one does on such a system; without it the target is then None.
 	BootTargetStays bool
+	// BootSettings are the systems whose boot override a settings resource takes too, by that resource's path.
+	BootSettings map[string]string
 	// Claimed are the places that the behaviour code shows or takes the writes of, where nothing else may show a value.
 	Claimed []Place
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.

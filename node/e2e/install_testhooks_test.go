@@ -225,12 +225,13 @@ func TestCardInstalledInItsMode(t *testing.T) {
 }
 
 // followed has the card's Task run until its images are active.
-var followed = machines.Replace(cardSet, "    task: {completes: transferred}\n", "")
+var followed = machines.Replace(cardSet, "      completes: transferred\n", "")
 
 // plainly has the card's update service state no phases, and atOnce has it fetch an image before it answers too.
 var (
-	plainly = []machines.Change{followed, machines.Replace(cardSet, "    phases: {transfer: {messages: [Transferring]}}\n", "")}
-	atOnce  = append(slices.Clone(plainly), machines.Replace(cardSet, ", background: true", ""))
+	plainly = []machines.Change{followed, machines.Replace(cardSet, "    phases: {transfer: {messages: [Transferring]}}\n", ""),
+		machines.Replace(cardSet, "        Transferring: {message: The image is on its way.}\n", "")}
+	atOnce = append(slices.Clone(plainly), machines.Replace(cardSet, ", background: true", ""))
 )
 
 // A set that states no phases has an image that installs the computer followed to its end too, by either way of fetching it.

@@ -1,0 +1,30 @@
+# A card takes the boot of its computer at its settings, and its system shows it at once, until the next boot takes it. A
+# client that finds the system to refuse the override writes it at the settings that the system names.
+apiVersion: roost/v1
+kind: Scenario
+needs: [boot-override, choices, reset]
+roles: [system]
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}/Settings",
+           body: {Boot: {BootSourceOverrideTarget: UefiHttp, BootSourceOverrideEnabled: Once, BootSourceOverrideMode: UEFI}},
+           expect: {outcome: ok}}
+        - {method: GET, path: "{system}/Settings",
+           expect: {at: {/Boot/BootSourceOverrideTarget: UefiHttp, /Boot/BootSourceOverrideEnabled: Once}}}
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideTarget: UefiHttp, /Boot/BootSourceOverrideEnabled: Once}}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}",
+           expect: {at: {/Boot/BootSourceOverrideTarget: None, /Boot/BootSourceOverrideEnabled: Disabled}}}
+  - {client: {name: gofish, auth: basic, args: [boot, "{system}", Once, Pxe, UEFI], expect: {exit: 0}}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}/Settings",
+           expect: {at: {/Boot/BootSourceOverrideTarget: Pxe, /Boot/BootSourceOverrideEnabled: Once}}}

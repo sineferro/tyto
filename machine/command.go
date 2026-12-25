@@ -109,6 +109,12 @@ func owned(c Command) Command {
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
 		c.Act = a
+	case Together:
+		a.Acts = slices.Clone(a.Acts)
+		for i, one := range a.Acts {
+			a.Acts[i] = owned(Command{Act: one}).Act
+		}
+		c.Act = a
 	}
 	return c
 }
@@ -154,26 +160,54 @@ func (m *Core) take(c Command, now time.Time) Result {
 		return r
 	}
 	if h := m.hooks.by[c.From.ID]; c.From.Kind == Controller && h != nil {
-		if changes, _ := m.diff(tx, m.head, nil, nil); !h.Take(c, changes, tx.order, now) {
-			return r
+		var kept []Act
+		for _, d := range tx.done {
+			if h.Take(d.cause, d.changes, d.targets, now) {
+				kept = append(kept, d.cause.Act)
+			}
+		}
+		if len(kept) < len(tx.done) {
+			m.release(tx)
+			if len(kept) == 0 {
+				return r
+			}
+			if tx, r = m.run(Command{From: c.From, Act: Together{Acts: kept}}, now); tx == nil {
+				return r
+			}
 		}
 	}
-	m.commit(tx, c, now, now)
+	m.finish(tx, now, now)
 	return r
 }
 
 // run is c at now, as far as a transaction goes: the transaction it would commit, or none and the answer where the
-// machine takes nothing of it. It changes nothing but the transaction.
+// machine takes nothing of it. It changes nothing but the transaction, which has done each act of a Together in turn.
 func (m *Core) run(c Command, now time.Time) (*txn, Result) {
-	if r := m.gate(c); r.Outcome != "" {
+	acts := []Act{c.Act}
+	if all, ok := c.Act.(Together); ok {
+		acts = all.Acts
+	}
+	r := invalid
+	for _, act := range acts {
+		if r = m.gate(Command{From: c.From, Act: act}); r.Outcome != "" {
+			return nil, r
+		}
+	}
+	if len(acts) == 0 {
 		return nil, r
 	}
 	tx := m.begin(now)
-	r := c.Act.do(m, tx, c.From)
-	if r.Outcome != "" {
-		return nil, r
+	for i, act := range acts {
+		if i > 0 {
+			tx.goOn()
+		}
+		if r = act.do(m, tx, c.From); r.Outcome != "" {
+			m.release(tx)
+			return nil, r
+		}
+		m.relink(tx)
+		m.did(tx, Command{From: c.From, Act: act})
 	}
-	m.relink(tx)
 	return tx, Result{Outcome: Applied, Constraint: r.Constraint}
 }
 

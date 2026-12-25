@@ -77,7 +77,9 @@ type Set struct {
 	resetKeeps bool
 	// bootTargetStays leaves the boot override its target once the override is over.
 	bootTargetStays bool
-	remarks         []string
+	// bootSettings is the settings resource that takes the boot override, with its system; nil for none.
+	bootSettings map[string]string
+	remarks      []string
 }
 
 // Remarks are what the set states that its capture makes no thing of, each to be read after the set's name: no refusal.
@@ -208,7 +210,7 @@ func (s *Set) unallowed(src controller.Recorded) []string {
 		if s.stored != nil && s.stored.swept[pl] {
 			continue
 		}
-		if r.Class == controller.WriteBound || r.Class == controller.WriteStored {
+		if !r.ReadOnly && (r.Class == controller.WriteBound || r.Class == controller.WriteStored) {
 			paths[pl.Path] = true
 		}
 	}
@@ -335,7 +337,7 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Properties = s.Properties()
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
-	w.ResetKeepsSessions, w.BootTargetStays = s.resetKeeps, s.bootTargetStays
+	w.ResetKeepsSessions, w.BootTargetStays, w.BootSettings = s.resetKeeps, s.bootTargetStays, s.bootSettings
 	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
 	for _, p := range s.parts {
 		if _, keeps := p.(*stored); !keeps {
@@ -373,29 +375,57 @@ func (s *Set) Sourced() []profile.Sourced {
 	return out
 }
 
-// Act implements controller.Behaviour: the act of the capability that binds the write's properties, however many choices they
-// are of, nil where they are no one capability's.
+// Act implements controller.Behaviour: the acts of the capabilities that bind the write's properties, as one, nil where one of
+// them is bound by none or is done by itself. Choices are one act however many they are.
 func (s *Set) Act(path string, props []controller.Property, snap machine.Instant) machine.Act {
-	if len(props) == 0 {
+	if sole, _ := s.Sole(path, props); sole != "" {
 		return nil
 	}
-	owner := s.owners[controller.Place{Path: path, Pointer: props[0].Pointer}]
+	var owners []judge
 	var chosen []*choice
-	alike := true
+	of := map[judge][]controller.Property{}
 	for _, p := range props {
 		by := s.owners[controller.Place{Path: path, Pointer: p.Pointer}]
-		if c, ok := by.(*choice); ok {
-			chosen = append(chosen, c)
+		if by == nil {
+			return nil
 		}
-		alike = alike && by == owner
+		if c, ok := by.(*choice); ok {
+			if chosen = append(chosen, c); len(chosen) > 1 {
+				by = chosen[0]
+			}
+		}
+		if of[by] == nil {
+			owners = append(owners, by)
+		}
+		of[by] = append(of[by], p)
 	}
-	switch {
-	case alike && owner != nil:
-		return owner.act(props, snap)
-	case len(chosen) == len(props):
-		return choosing(chosen, props)
+	acts := make([]machine.Act, len(owners))
+	for i, by := range owners {
+		if _, ok := by.(*choice); ok {
+			acts[i] = choosing(chosen, of[by])
+		} else {
+			acts[i] = by.act(of[by], snap)
+		}
+		if acts[i] == nil {
+			return nil
+		}
 	}
-	return nil
+	return machine.All(acts...)
+}
+
+// Sole implements controller.SoleActor: a value that names an act of the machine is done by itself.
+func (s *Set) Sole(path string, props []controller.Property) (sole, other string) {
+	i := slices.IndexFunc(props, func(p controller.Property) bool {
+		_, names := s.owners[controller.Place{Path: path, Pointer: p.Pointer}].(*named)
+		return names
+	})
+	if i < 0 || len(props) == 1 {
+		return "", ""
+	}
+	if i == 0 {
+		return props[0].Pointer, props[1].Pointer
+	}
+	return props[i].Pointer, props[0].Pointer
 }
 
 // Check implements controller.Behaviour.

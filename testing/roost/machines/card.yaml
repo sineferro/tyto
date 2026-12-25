@@ -1,6 +1,6 @@
 # A card served as a machine by itself: its own computer, which does not run in one of the card's two modes, a settings
-# resource that takes the mode and the link that an update needs, a reset that holds nothing, and the firmware of the card and of
-# the disk, which an image installs that the update service fetches. Every value is synthetic.
+# resource that alone takes the mode, the link that an update needs and the boot override, a reset that holds nothing, and the
+# firmware of the card and of the disk, which an image installs that the update service fetches. Every value is synthetic.
 apiVersion: roost/v1
 kind: Machine
 family: plain
@@ -50,6 +50,8 @@ resources:
       "@Redfish.Settings": {SettingsObject: {"@odata.id": /redfish/v1/Systems/1/Settings}}
       Name: Card
       PowerState: "On"
+      Boot: {BootSourceOverrideEnabled: Disabled, BootSourceOverrideTarget: None, BootSourceOverrideMode: UEFI,
+        "BootSourceOverrideTarget@Redfish.AllowableValues": [None, Pxe, UefiHttp]}
       BootProgress: {LastState: SystemHardwareInitializationComplete}
       Oem: {Synthetic: {Mode: Smart, State: "On"}}
       Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset,

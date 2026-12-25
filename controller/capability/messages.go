@@ -37,6 +37,21 @@ func saying(src controller.Recorded, p *platform.FirmwareUpdate) map[string]upda
 	return out
 }
 
+// unsaid remarks on each message that p names for a Task and that says gives no text of.
+func unsaid(p *platform.FirmwareUpdate, says map[string]update.Said) []string {
+	named := *p
+	named.Fetch = nil // as p does not name the message that a failed fetch then ends in
+	var out []string
+	for _, id := range named.TaskMessages() {
+		if says[id].Text == "" {
+			out = append(out, "names the task message "+id+", and neither it nor a registry of its capture gives a text "+
+				"for that with each of its places filled, so that a task shows it with no Message: give its text in the set's "+
+				"task.messages")
+		}
+	}
+	return out
+}
+
 // place is where an argument goes in a message's text: the first at %1.
 var place = regexp.MustCompile(`%[1-9][0-9]*`)
 

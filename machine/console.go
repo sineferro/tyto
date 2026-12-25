@@ -27,7 +27,7 @@ func (a ConsoleWrite) do(m *Core, tx *txn, _ Source) Result {
 	if !m.running(a.Computer) {
 		return refused("not-running")
 	}
-	tx.wrote = a
+	tx.wrote = append(tx.wrote, a)
 	return Result{}
 }
 
@@ -169,9 +169,9 @@ func (m *Core) console(tx *txn) {
 	for _, id := range tx.unread {
 		m.computers[id].typed = nil
 	}
-	if tx.wrote.Text != "" {
+	for _, w := range tx.wrote {
 		m.pub.mu.Lock()
-		defer m.pub.mu.Unlock()
-		m.computers[tx.wrote.Computer].out.write(tx.wrote.Text)
+		m.computers[w.Computer].out.write(w.Text)
+		m.pub.mu.Unlock()
 	}
 }

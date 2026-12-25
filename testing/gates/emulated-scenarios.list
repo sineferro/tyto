@@ -21,6 +21,7 @@ bmclib-power: not yet tried on a firmware
 bmclib-relay: needs a relay
 boot-override: compares the override with the capture's boot targets
 boot-target-kept: judges where the simulated machine keeps a boot's target
+card-boot: sets the boot of the simulated card
 card-mode: sets a choice that the simulated card holds
 checks-long: tries the runner's own checks, not the controller
 checks-short: tries the runner's own checks, not the controller

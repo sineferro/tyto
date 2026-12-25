@@ -30,8 +30,8 @@ func TestTaskMessages(t *testing.T) {
 				resource("/redfish/v1/Registries/Synth/file", "MessageRegistry",
 					"Messages: {Begun: {Message: Update begun., NumberOfArgs: 0}}")+inventory),
 			machines.Replace(phasedSet, "transfer: {messages: [Transfer]}", "transfer: {messages: [Synth.1.0.Begun, Transfer]}"),
-			machines.Replace(phasedSet, "    phases:\n",
-				"    task: {messages: {Verify: {message: Checking %1., messageArgs: [the image]}}}\n    phases:\n"))
+			machines.Replace(phasedSet, "    task: {messages: {",
+				"    task: {messages: {Verify: {message: Checking %1., messageArgs: [the image]}, "))
 		got := pushImage(t, r, imageGood)
 		loc, _ := wire.Get(got.Headers, "Location")
 		var tk struct{ Messages json.RawMessage }

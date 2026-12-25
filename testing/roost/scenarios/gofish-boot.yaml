@@ -1,6 +1,6 @@
 apiVersion: roost/v1
 kind: Scenario
-needs: [reset, boot-override]
+needs: [reset, boot-override, boot-order]
 roles: [system]
 steps:
   - {client: {name: gofish, auth: basic, args: [boot, "{system}", Once, Pxe, UEFI], expect: {exit: 0}}}

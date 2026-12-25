@@ -140,9 +140,4 @@ func (n named) check(p controller.Property) controller.Verdict {
 	return controller.Passed
 }
 
-func (n named) act(props []controller.Property, _ machine.Instant) machine.Act {
-	if len(props) != 1 {
-		return nil
-	}
-	return n.of(props[0])
-}
+func (n named) act(props []controller.Property, _ machine.Instant) machine.Act { return n.of(props[0]) }

@@ -14,7 +14,7 @@ import (
 )
 
 // places are the properties the fuzzer writes, by path and pointer: the neutral capture's boot properties, its staged
-// settings and the resource mirroring its boot order.
+// settings, the resource mirroring its boot order, and the settings that take its boot.
 var places = [][2]string{
 	{sysAt, "/Boot/BootSourceOverrideEnabled"}, {sysAt, "/Boot/BootSourceOverrideMode"},
 	{sysAt, "/Boot/BootNext"}, {sysAt, "/Boot/BootOrder"},
@@ -22,11 +22,14 @@ var places = [][2]string{
 	{pendingAt, "/Attributes/Opt"}, {pendingAt, "/Attributes/Mode"},
 	{pendingAt, "/Attributes/Label"}, {orderAt, "/Mode"},
 	{orderAt, "/Order"},
+	{settingsAt, bootAt}, {settingsAt, targetAt}, {settingsAt, nextAt},
 }
 
 // neutralSet is the neutral capture's capabilities over it.
 func neutralSet(t testing.TB) *capability.Set {
-	s, err := capability.New(over(capture()), full())
+	src, caps := capture(), full()
+	src[settingsAt], caps.BootOverride.Settings, caps.BootOrder.Settings = `{}`, settingsAt, settingsAt
+	s, err := capability.New(over(src), caps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +54,11 @@ func FuzzCheck(f *testing.F) {
 		if m.Check(at[0], p, nil) != controller.Passed || at[0] == sysAt {
 			return
 		}
-		stage, ok := m.Act(at[0], []controller.Property{p}, emptySnap{}).(machine.Stage)
+		act := m.Act(at[0], []controller.Property{p}, emptySnap{})
+		if boot, ok := act.(machine.Boot); ok && at[0] == settingsAt && boot.Order == nil {
+			return
+		}
+		stage, ok := act.(machine.Stage)
 		if !ok {
 			t.Fatalf("a passed write to %s staged nothing", at[0])
 		}
