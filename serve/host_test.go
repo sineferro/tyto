@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,6 +77,8 @@ func TestHostSettings(t *testing.T) {
 			"  eth.2: {outside: true}\n"+
 			"  eth.3: {speed: 1000}\n"+
 			"  eth.4: {}\n"+
+			"  eth.6: {outside: true, model: e1000e}\n"+
+			"  eth.7: {model: e1000e, speed: 1000}\n"+
 			"  eth.5: {tftp: ., bootfile: boot.efi, http: \"http://192.0.2.1/x\", speed: 100}\n")
 		dir := filepath.Dir(path)
 		got, err := hostSettings(path)
@@ -84,6 +87,7 @@ func TestHostSettings(t *testing.T) {
 		}
 		want := map[string]vm.Network{"1": {Socket: filepath.Join(dir, "run/a%n"), Peer: "/site/b", Speed: 25000}, "eth.2": {},
 			"eth.3": {Nowhere: true, Speed: 1000}, "eth.4": {Nowhere: true},
+			"eth.6": {Model: vm.ModelE1000E}, "eth.7": {Nowhere: true, Model: vm.ModelE1000E, Speed: 1000},
 			"eth.5": {TFTP: dir, Bootfile: "boot.efi", HTTP: "http://192.0.2.1/x", Speed: 100}}
 		if !reflect.DeepEqual(got.Cards, want) || got.Network != nil {
 			t.Errorf("cards %+v and network %+v, want %+v", got.Cards, got.Network, want)
@@ -96,12 +100,32 @@ func TestHostSettings(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a file has room for eight cards with all that a card on sockets has", func(t *testing.T) {
+	t.Run("T-HOST-096", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("slots are for Linux")
+		}
+		path := vmFile(t, "qemu: q\ndirectory: d\nslots:\n  1: {vfio-user: run/card}\n  \"8\": {vfio-user: /site/card-%n}\n")
+		got, err := hostSettings(path)
+		want := vm.Slots{1: filepath.Join(filepath.Dir(path), "run/card"), 8: "/site/card-%n"}
+		if err != nil || !reflect.DeepEqual(got.Slots, want) {
+			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
+		}
+	})
+	t.Run("a file has room for eight cards with all that a card on sockets has, and eight slots", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
-			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n", i, i, i)
+			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n"+
+				"    model: virtio\n", i, i, i)
 		}
-		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards {
+		slots := 0
+		if runtime.GOOS == "linux" {
+			slots = vm.MaxSlots
+			text += "slots:\n"
+		}
+		for i := range slots {
+			text += fmt.Sprintf("  %d:\n    vfio-user: /site/c%d\n", i+1, i)
+		}
+		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots {
 			t.Errorf("settings %+v, %v", got, err)
 		}
 	})
@@ -157,7 +181,9 @@ func TestHostSettings(t *testing.T) {
 		"a peer without a socket":     "qemu: q\ndirectory: d\ncards: {a: {peer: x}}\n",
 		"a socket and the outside":    "qemu: q\ndirectory: d\ncards: {a: {socket: x, peer: y, outside: true}}\n",
 		"a speed that is a word":      "qemu: q\ndirectory: d\ncards: {a: {speed: fast}}\n",
+		"a network with a model":      "qemu: q\ndirectory: d\nnetwork: {model: virtio}\n",
 		"a card of no name":           "qemu: q\ndirectory: d\ncards: {\"\": {}, a: {}}\n",
+		"a key a slot lacks":          "qemu: q\ndirectory: d\nslots: {1: {vfio-user: x, socket: y}}\n",
 		"a state port that is empty":  "qemu: q\ndirectory: d\nstate-port:\n",
 	} {
 		t.Run(name+" is refused", func(t *testing.T) {
@@ -166,11 +192,32 @@ func TestHostSettings(t *testing.T) {
 			}
 		})
 	}
+	for name, slots := range map[string]string{"slots that are nothing": "", "slots that are none": "{}",
+		"a slot that is nothing": "{1: }", "a slot with no socket": "{1: {}}", "a slot of no number": "{a: {vfio-user: x}}",
+		"a slot past the last": "{9: {vfio-user: x}}", "a slot written with a zero": "{1: {vfio-user: x}, 01: {vfio-user: y}}",
+		"a socket that is too long": "{1: {vfio-user: " + strings.Repeat("x", 200) + "}}"} {
+		t.Run(name+" is refused, with what a slot is", func(t *testing.T) {
+			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nslots: "+slots+"\n"))
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "slots gives slots of the guest by number, 1 to 8") {
+				t.Errorf("the refusal is %v", err)
+			}
+		})
+	}
 	for name, speed := range map[string]string{"a fractional speed": "2.5", "a speed with a separator": "25_000",
 		"a negative speed": "-1"} {
 		t.Run(name+" is refused by its name", func(t *testing.T) {
 			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\ncards: {a: {speed: "+speed+"}}\n"))
 			if err == nil || !strings.Contains(err.Error(), "a card's speed") {
+				t.Errorf("the refusal is %v", err)
+			}
+		})
+	}
+	for name, card := range map[string]string{"a model of another name": "{model: igb}",
+		"a model that is empty":                `{model: ""}`,
+		"a speed that the model does not have": "{model: e1000e, speed: 25000}"} {
+		t.Run(name+" is refused, with what the models are", func(t *testing.T) {
+			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\ncards: {a: "+card+"}\n"))
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "a model is virtio or e1000e, whose speed is 1000") {
 				t.Errorf("the refusal is %v", err)
 			}
 		})
@@ -361,11 +408,18 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a program without the device of a slot is told of as that", func(t *testing.T) {
+		if err := hostRefused(errors.Join(node.ErrHost, vm.ErrNoSlots), true); !strings.Contains(err.Error(), "vfio-user-pci") {
+			t.Errorf("the refusal is %v", err)
+		}
+	})
 	t.Run("several nodes do not share a socket", func(t *testing.T) {
 		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
-			h := &node.HostVM{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}}
-			if got := shares(h); got != want {
-				t.Errorf("%s is shared = %v, want %v", socket, got, want)
+			for _, h := range []*node.HostVM{{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}},
+				{Slots: vm.Slots{1: socket}}} {
+				if got := shares(h); got != want {
+					t.Errorf("%s of %+v is shared = %v, want %v", socket, h, got, want)
+				}
 			}
 		}
 	})

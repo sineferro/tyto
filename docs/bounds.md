@@ -138,6 +138,9 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   taken ahead of an event (`vm.maxSettle`). Text typed that the guest has not read: 4 KiB (`vm.maxTyped`). A line the
   console is watched for: 2 KiB (`vm.maxLine`); a longer one is dropped whole.
 - What the program writes to its standard error: the first 8 KiB of each run (`vm.maxStderr`).
+- PCIe slots: 8 (`vm.MaxSlots`). With any, the guest's memory, as large as ever, is shared memory. The program waits 5 seconds of
+  its own for a device in a slot that does not answer: at its start, after which it ends, and at each access of the guest. A
+  reset that waits so for longer than the monitor's 10 seconds loses the host.
 - The port on which a guest reads its machine's state: one line waits for a guest that does not read, and what changes
   meanwhile is one line after it. What the guest writes to it is read a buffer at a time and dropped.
 - The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB

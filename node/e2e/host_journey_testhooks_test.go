@@ -6,6 +6,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"net"
 	"path/filepath"
@@ -313,13 +314,16 @@ func leg(t *testing.T, id string, f func(*testing.T)) {
 
 // A first boot by network, as it was asked for once, whose POST hangs, of a guest that writes to its disk and turns itself
 // off; the next boot is from that disk, which holds what was written. The console over LAN, open across the power-on, shows
-// the firmware's text and then the guest's. Identity and disks are what the model shows. The host is off at the start.
+// the firmware's text and then the guest's. Identity and disks are what the model shows. The host is off at the start. Its cards
+// are of the model e1000e, those of the other journeys virtio.
 func TestHostProvisionJourney(t *testing.T) {
 	qemu, img := realHost(t)
 	t.Run("T-HOST-080", func(t *testing.T) {
 		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
 		cfg.Host.Disk = extraDisk
-		cfg.Host.Network = netBooted(t, img, "")
+		first := *netBooted(t, img, "")
+		first.Model = vm.ModelE1000E
+		cfg.Host.Cards = map[string]vm.Network{"1": first, "2": {Nowhere: true, Model: vm.ModelE1000E}}
 		h := serveHostOn(t, cfg, img, "hang.rec", journeyClock())
 		h.use(t)
 		h.act("host-fault", `{"computer":"host","fault":"post-hang","state":"`+memInit+`"}`)
@@ -358,6 +362,7 @@ func TestHostRunJourney(t *testing.T) {
 		cfg.Host.Network = netBooted(t, img, filepath.Base(img.Boot))
 		h := serveHostOn(t, cfg, img, "boot.rec", journeyClock())
 		h.booted()
+		leg(t, "the cards have the model's MACs", h.macs)
 		leg(t, "continuous boot", h.continuousBoot)
 		leg(t, "ignored boot", h.ignoredBoot)
 		leg(t, "boot over http", h.httpBoot)
@@ -423,6 +428,64 @@ func TestHostFailJourney(t *testing.T) {
 		again := serveHostOn(t, cfg, img, "", journeyClock())
 		again.booted()
 		leg(t, "the marks are read back by a new node", func(t *testing.T) { again.readMarks(t, marks) })
+	})
+}
+
+// A host with a slot that nobody serves: its settings are proved all the same, and the power-on is a loss that names the slot.
+func TestHostSlotUnserved(t *testing.T) {
+	qemu, img := realHost(t)
+	t.Run("T-HOST-098", func(t *testing.T) {
+		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
+		cfg.Host.Slots = vm.Slots{1: filepath.Join(testkit.SocketDir(t), "card")}
+		h := serveHostOn(t, cfg, img, "", journeyClock())
+		named := operator.Divergence{Kind: operator.HostBoot, Where: hostComputer, What: "slot 1 with no program at its socket"}
+		names := func(machine.Instant) bool { return slices.Contains(h.n.Validity().Divergences, named) }
+		if names(h.n.Machine().View()) {
+			t.Error("the slot is named before the power-on")
+		}
+		h.reset("On")
+		h.await("the slot named", names)
+		h.powered("Off")
+	})
+}
+
+// A power-on has QEMU connect to the program at a slot's socket and speak vfio-user first. One that hangs up on it then loses the
+// host, with no slot named, as the program is still there.
+func TestHostSlotServed(t *testing.T) {
+	qemu, img := realHost(t)
+	t.Run("T-HOST-099", func(t *testing.T) {
+		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
+		path := filepath.Join(testkit.SocketDir(t), `a,b "c"`)
+		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		testkit.Must(t, err)
+		defer l.Close()
+		cfg.Host.Slots = vm.Slots{1: path}
+		h := serveHostOn(t, cfg, img, "", journeyClock())
+		h.reset("On")
+		testkit.Must(t, l.SetDeadline(time.Now().Add(failsafe)))
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatalf("QEMU did not connect: %v", err)
+		}
+		defer c.Close()
+		testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+		var head [16]byte // the message's id, its command, its size with this head, its flags and its error
+		_, err = io.ReadFull(c, head[:])
+		testkit.Must(t, err)
+		const version = 1
+		if got := binary.LittleEndian.Uint16(head[2:]); got != version {
+			t.Errorf("the first message is command %d, want %d, the version", got, version)
+		}
+		if reads(statekey.PowerRegion, "off")(h.n.Machine().View()) {
+			t.Error("the host is off while QEMU waits for the program's answer")
+		}
+		c.Close()
+		h.powered("Off")
+		if got := h.n.Validity(); !slices.ContainsFunc(got.Failures, func(f operator.Failure) bool {
+			return f.Kind == operator.KindHost
+		}) || slices.ContainsFunc(got.Divergences, func(d operator.Divergence) bool { return d.Kind == operator.HostBoot }) {
+			t.Errorf("failures %+v and divergences %+v, want a lost host and no slot named", got.Failures, got.Divergences)
+		}
 	})
 }
 

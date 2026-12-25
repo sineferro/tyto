@@ -188,6 +188,7 @@ The file is YAML, and an unknown key is refused:
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
+| `slots` | what is in the guest's PCIe slots, a mapping by number ([below](#the-guests-pcie-slots)); left out, there is no slot |
 | `state-port` | `true` for a port on which the guest reads the state of its machine ([below](#the-state-of-the-machine-in-the-guest)); left out, there is none |
 
 A relative path in the file is the file's own directory's, a program named without a directory excepted. Node *i* of
@@ -254,7 +255,8 @@ was opened.
 NVMe serials are at most 20 characters. A longer one is cut to its last 20 characters, and a drive that shows no serial,
 or one that an earlier disk shows, or one that is not printable ASCII, is `disk` and its place in the list (`disk1`
 for the second). The node's directory holds the disks as `disk0.raw`, `disk1.raw` and so on, by place in the list, a
-sparse file of `disk` MiB made the first time the node opens. A file that is there is the disk as it is: never
+sparse file of `disk` MiB made the first time the node opens. What the guest discards, formats or writes zeros over takes
+no room in it, where the file system can give it back. A file that is there is the disk as it is: never
 truncated, grown or replaced, so what the guest wrote stays through a power cycle, a kill and a new tyto, and an image
 put at `disk0.raw` before the first start is what the first disk holds, and what the guest boots if the machine has a
 drive at all. The files go by place in the list, not by drive, so give the node a new directory when the machine's
@@ -262,12 +264,13 @@ drives change. A `disk.raw` left by an earlier tyto is no longer attached, and i
 
 ### The guest's network
 
-The guest has one virtio network card for each EthernetInterface of the system that the served tree holds, in the order of the
-collection, at the PCI addresses `0x10.0` to `0x10.7`. A card's address is the interface's `MACAddress`, or else its
-`PermanentMACAddress`; an interface that is `Absent`, or has no unicast address of its own, or repeats one that an earlier has,
-is no card, and each replica of `--count` has the addresses its own tree serves. A machine that shows no card has one, with the
-address `52:54:00:12:34:55` plus the node's number. At most eight cards are given: the rest are listed among the run's divergences,
-as `host-boot`, with the words "network cards with no room", for as long as the guest lives.
+The guest has one network card, virtio unless [`cards`](#each-card-of-its-own) gives it another model, for each
+EthernetInterface of the system that the served tree holds, in the order of the collection, at the PCI addresses `0x10.0` to
+`0x10.7`. A card's address is the interface's `MACAddress`, or else its `PermanentMACAddress`; an interface that is `Absent`,
+or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
+addresses its own tree serves. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's
+number. At most eight cards are given: the rest are listed among the run's divergences, as `host-boot`, with the words "network
+cards with no room", for as long as the guest lives.
 
 The boot options of the system stand for the cards in order: the first network option for the first card, the second for the
 second, and so for the options of an HTTP boot. A request for `Pxe` or `UefiHttp` is of the first card.
@@ -306,16 +309,60 @@ cards:
 | `tap`, `tftp`, `bootfile`, `http` | as in `network` |
 | `outside` | `true` for the program's own network alone, as `network: {}` is |
 | `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
+| `model` | `virtio`, which is meant where it is left out, or `e1000e`, QEMU's Intel 82574L, whose interface Linux has on the PCI device itself, and whose driver the guest needs. It is at the same PCI address and has the same MAC, and the firmware of QEMU 11.1 boots from it by network and by HTTP as from a virtio card. It shows 1000 Mb/s, and its `speed` can be no other |
 
 An entry that says nowhere to lead, as `{speed: 25000}`, leaves the card leading nowhere, and so does a card with no entry. A
 path may be relative to the file's directory, may have `%n` for the node's number, which more than one node needs in `socket`,
-and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refused with exit 2 are an entry that mixes `socket`, `tap` and
-the user network, a tap or `socket` that two cards have, however its path is written, and an `Id` that is empty or that no card
-has. The card that a machine without an EthernetInterface has cannot be named.
+and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refused with exit 2 are an entry that mixes
+`socket`, `tap` and the user network, a tap or `socket` that two cards have, however its path is written, a `model` of any
+other name, and an `Id` that is empty or that no card has. The card that a machine without an EthernetInterface has cannot be
+named.
 
 The sockets carry frames and no state of the link, which each node is told: that a cable is pulled by `machine-cable`, and that
 the other end has no power by `machine-link` or `machine-links`, so that neither undoes the other. An HTTP
 boot of a card has the address of the card's own entry.
+
+### The guest's PCIe slots
+
+`slots` puts a PCI device that another program serves by vfio-user into a slot of the guest, whose own driver then finds it:
+
+```yaml
+qemu: /opt/qemu/bin/qemu-system-x86_64
+directory: vms
+slots:
+  1: {vfio-user: run/card}
+  2: {vfio-user: run/card-%n}
+```
+
+The key is the slot's number, 1 to 8, and `vfio-user` the path of the unix socket at which that program listens. The path follows
+the rules of a card's `socket`: relative to the file's directory, `%n` for the node's number, which more than one node needs, at
+most 107 bytes, and no two devices with one socket, a card's included. A mapping that breaks them is refused with exit 2. Slots
+are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
+
+- **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
+  `0xf.0` for slot 8; the device is alone on the bus behind it. No other device moves for it. A slot not given has no port. The
+  port forwards ARI, so there is room on its one bus for 255 virtual functions. But a socket is one function: a device that
+  has a socket for each of its virtual functions is here without them.
+- **The guest's memory** is shared with every such program, which reads and writes it as a real device does.
+- **When it connects.** The node connects each time that it starts QEMU for the host: at a power-on, at the end of a power cycle,
+  and at a reset that gives the boot a target, a new boot order or the like. QEMU's end, as at a power-off, closes the connection.
+  So the other program has to take a new connection after the last has ended, and can take the two for the device's power. Any
+  other reset keeps the connection, and the device is told of it. The run of QEMU that proves the settings before the node listens
+  does not connect, and a boot that finds nothing to boot has no slots, as it has no disks.
+- **Nobody listens.** tyto and the other program may start in either order, but at a power-on the program has to be there. If it
+  is not, the host does not start, which is a loss as of any host that ends unbidden: the computer turns off, and `failures` lists
+  it. The slot is named among the run's divergences, as `host-boot`, with the words "slot 1 with no program at its socket", until
+  the next start, and the log names the path too. The node looks without connecting.
+- **The program ends while the guest runs.** The guest runs on with a device whose reads and writes fail, as if it had gone dead
+  in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on. A
+  reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above, with the slot named the same way.
+- **The program is stopped, but not dead.** Its socket is still there, so no slot is named. At a power-on QEMU gives up on a
+  program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
+  runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
+  seconds that the node gives QEMU to answer, and the host is lost: the computer turns off.
+
+The state of the device is the other program's. A `snapshot` of the node is refused while the host is on, with slots as without,
+and one taken while it is off says nothing of the device.
 
 ### The state of the machine, in the guest
 

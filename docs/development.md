@@ -119,7 +119,8 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
   writes the run's recordings there, to copy over the committed ones where the change is meant. A recording names the
   guest by a digest of its bytes, so the guest's program is built by the toolchain `go.mod` names, which Go fetches where
   the one installed is another, or another build of the same release: a move of that toolchain makes the recordings
-  again. The cases that run without
+  again. The digest covers the kernel too, so a journey run by `go test` alone, on a guest of the system's own kernel, differs
+  from its recording at the head: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without
   QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
   `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys
   ([make targets and CI](#make-targets-and-ci)).

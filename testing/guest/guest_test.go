@@ -100,6 +100,7 @@ func fakeModprobe(t *testing.T, answers string) (log string) {
 
 func TestModulePaths(t *testing.T) {
 	const answers = `virtio_net) echo "builtin virtio_net";;
+e1000e) echo "insmod /m/e1000e.ko.zst";;
 nvme) echo "insmod /m/hkdf.ko.zst"; echo "insmod /m/nvme.ko.zst";;
 xhci_pci) echo "insmod /m/xhci.ko.zst";;
 usb_storage) echo "insmod /m/hkdf.ko.zst"; echo "insmod /m/usb.ko.xz";;
@@ -114,7 +115,7 @@ button) echo "insmod /m/button.ko";;
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"/m/hkdf.ko.zst", "/m/nvme.ko.zst", "/m/xhci.ko.zst", "/m/usb.ko.xz",
+	if want := []string{"/m/e1000e.ko.zst", "/m/hkdf.ko.zst", "/m/nvme.ko.zst", "/m/xhci.ko.zst", "/m/usb.ko.xz",
 		"/m/button.ko"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -386,6 +387,31 @@ func TestProgramNamesNoCommit(t *testing.T) {
 		if strings.HasPrefix(s.Key, "vcs") {
 			t.Errorf("the guest's program is stamped with %s: each commit would make another guest", s.Key)
 		}
+	}
+}
+
+// What the environment says of how Go builds is of other programs, and would make another guest.
+func TestProgramIsBuiltAlikeInAnyEnvironment(t *testing.T) {
+	built := func(t *testing.T) []byte {
+		out := filepath.Join(t.TempDir(), "init")
+		if err := compile(&tools{ctx: t.Context(), log: t.Output()}, out); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	want := built(t)
+	for name, value := range map[string]string{"GOFLAGS": "-tags=testhooks", "GOAMD64": "v3", "GOEXPERIMENT": "nodwarf5",
+		"GOFIPS140": "latest", "GOWORK": "/nonexistent/go.work"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, value)
+			if !bytes.Equal(built(t), want) {
+				t.Errorf("with %s=%s the guest's program is another", name, value)
+			}
+		})
 	}
 }
 

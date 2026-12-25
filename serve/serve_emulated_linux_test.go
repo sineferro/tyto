@@ -190,6 +190,10 @@ func TestServeEmulate(t *testing.T) {
 				return e.line("--emulate", "bmc", "--image", "bmc="+e.image, "--vm", vmFile(t, "emulator: "+e.prog.Path+
 					"\ndirectory: "+filepath.Join(e.prog.Root, "emu")+"\ncards: {a: {}}\n"))
 			}, "are the host's"},
+			"a settings file without qemu that gives the host's slots": {func(e emuSetup) []string {
+				return e.line("--emulate", "bmc", "--image", "bmc="+e.image, "--vm", vmFile(t, "emulator: "+e.prog.Path+
+					"\ndirectory: "+filepath.Join(e.prog.Root, "emu")+"\nslots: {1: {vfio-user: s}}\n"))
+			}, "are the host's"},
 			"a settings file without qemu that gives the host's state port": {func(e emuSetup) []string {
 				return e.line("--emulate", "bmc", "--image", "bmc="+e.image, "--vm", vmFile(t, "emulator: "+e.prog.Path+
 					"\ndirectory: "+filepath.Join(e.prog.Root, "emu")+"\nstate-port: true\n"))

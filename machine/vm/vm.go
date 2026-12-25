@@ -57,8 +57,9 @@
 // order of the boot options that names media whose image is not in is put in at the first launch that has it, and Unmet says
 // so until then. A kill and Close drop every image, file and word.
 //
-// The guest's network cards are Config.Cards, at most MaxCards, each a virtio device at its own function of one slot with its
-// own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another has.
+// The guest's network cards are Config.Cards, at most MaxCards, each a device of its own model at its own function of one slot
+// with its own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another
+// has.
 // Config.Network sends the first card somewhere, and Card.Network any card: a tap that the user made, which Open must be able to
 // open, a pair of unix sockets, or the program's own network, unrestricted, serving a directory by TFTP and a boot file, and
 // with an address for an HTTP boot that the entry made for it holds. A pair of sockets carries frames and no state of a link:
@@ -71,6 +72,13 @@
 // so is a start that fails. A guest's shutdown followed by the process's end is one off, not a loss. An off that Tell
 // refused because the computer was in a transition is told again after the next order is carried out, if the guest is then
 // still off, which is not so after a reset; any other refusal ends the matter.
+//
+// Each of Config.Slots gives the guest a root port at a place of its own on the root bus, and behind it the device that another
+// program serves at the slot's socket; without them the guest has no port. The process that runs the host connects as it starts,
+// and only that one: Open needs nobody at the sockets. At a start or reset that launches a process, a socket where no program
+// listens has the start fail as any does, with a word of Unmet and a line of Config.Log for the slot. A program that goes while
+// the guest runs leaves it a device that fails until the next launch; QEMU may end at a reset of that guest, which is a loss,
+// and has the slot named the same way.
 //
 // Where Config.State is set the guest has a virtio-serial port named StatePort, on which it reads the state of its machine:
 // lines of JSON, all of it each time that the port is opened and then each change. A guest that does not read holds nothing
@@ -118,8 +126,10 @@ var (
 	ErrInUse = errors.New("vm: directory in use")
 	// ErrDisks is the refusal of more disks than the VM has room for.
 	ErrDisks = errors.New("vm: more disks than the machine holds")
-	// ErrShared is the refusal of two cards on one tap or with one socket.
-	ErrShared = errors.New("vm: one tap or socket for two cards")
+	// ErrShared is the refusal of two devices, cards or slots, on one tap or with one socket.
+	ErrShared = errors.New("vm: one tap or socket for two devices")
+	// ErrNoSlots is the refusal of slots by a program that has no vfio-user device.
+	ErrNoSlots = errors.New("vm: program without vfio-user")
 	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
@@ -174,6 +184,7 @@ type Config struct {
 	// Redirects are the sockets of the USB ports that another program exports, each joined at its own port of a controller
 	// of their own, the first at port 1.
 	Redirects []string
+	Slots     Slots
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
 	Options []BootOption
@@ -318,13 +329,18 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	}
 	v.st = newStore(v.vars, c.Options, c.Order, len(v.disks), v.cards, httpOf(c.Network), len(c.Redirects))
 	p, err := v.spawn(proofStart, 0, backend.Boot{})
+	if err == nil {
+		if len(c.Slots) != 0 && !p.hasSlots() {
+			err = ErrNoSlots
+		}
+		v.end(p)
+		v.wait()
+	}
 	if err != nil {
 		v.endBase()
 		v.lock.Close()
 		return nil, err
 	}
-	v.end(p)
-	v.wait()
 	v.goroutine(v.teller)
 	return v, nil
 }

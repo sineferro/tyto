@@ -189,6 +189,7 @@ func TestHostCardNetworks(t *testing.T) {
 	t.Run("T-HOST-084", func(t *testing.T) {
 		cfg := two(t)
 		cfg.Host.Cards = map[string]vm.Network{"a": {Socket: "/r/n%n-a", Peer: "/r/sw-%n", Speed: 25000}}
+		cfg.Host.Slots = vm.Slots{3: "/r/n%n-slot"}
 		fs := hostsFaked(t)
 		replicasOf(t, cfg, "lab")
 		got := fs.opened()
@@ -201,6 +202,9 @@ func TestHostCardNetworks(t *testing.T) {
 			if len(cards) != 2 || cards[0].ID != "b" || cards[0].Network != nil || cards[1].Network == nil ||
 				*cards[1].Network != (vm.Network{Socket: "/r/n" + n + "-a", Peer: "/r/sw-" + n, Speed: 25000}) {
 				t.Errorf("node %s: cards %+v", n, cards)
+			}
+			if got := f.cfg.Slots; len(got) != 1 || got[3] != "/r/n"+n+"-slot" {
+				t.Errorf("node %s: slots %v", n, got)
 			}
 		}
 	})

@@ -29,6 +29,8 @@ type HostVM struct {
 	// Cards is where cards lead by the Id of the EthernetInterface that each stands for, with the node's number as in Network,
 	// which it excludes; a card that it lacks leads nowhere.
 	Cards map[string]vm.Network
+	// Slots are what is in the guest's PCIe slots, with the node's number as in Network.
+	Slots vm.Slots
 	// StatePort gives the guest a port on which it reads the state of its machine.
 	StatePort bool
 }
@@ -90,7 +92,8 @@ func (n *Node) openHost() error {
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: cards, Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, State: state, Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
+		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
+		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)

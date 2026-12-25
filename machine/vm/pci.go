@@ -16,6 +16,7 @@ const (
 	redirectUSB                  // the USB controller whose ports another program exports
 	mediaUSB                     // the USB controller that the images are plugged into
 	rngDevice                    // the source of random numbers
+	slotPort                     // the root ports of the slots, each with a slot of the bus to itself
 	statePort                    // the controller of the port that the guest reads its machine's state on
 	pciDevices                   // how many kinds there are
 )
@@ -27,7 +28,8 @@ const (
 	MaxDisks = 64
 )
 
-// pciRow gives count devices of a kind the consecutive functions from first on, the next slot's after a slot's last.
+// pciRow gives count devices of a kind the consecutive functions from first on, the next slot's after a slot's last. Where a kind
+// has a row already they are the devices after that one's.
 type pciRow struct {
 	device pciDevice
 	first  pciAddress
@@ -43,14 +45,18 @@ type pciRow struct {
 //     flash of the firmware, and, at the ports of a PC, the serial ports and the KCS interface of IPMI;
 //   - from their own bus: a USB device is at a port of its controller, and IPMI's SMBus device at the address that IPMI gives.
 var guestPCI = func() pciTable {
-	t, err := newPCITable([]pciRow{
+	rows := []pciRow{
 		{netCard, pciAddress{rootBus, 0x10, 0}, MaxCards},
 		{diskDevice, pciAddress{rootBus, 0x11, 0}, MaxDisks},
 		{statePort, pciAddress{rootBus, 0x1b, 0}, 1},
 		{redirectUSB, pciAddress{rootBus, 0x1c, 0}, 1},
 		{mediaUSB, pciAddress{rootBus, 0x1d, 0}, 1},
 		{rngDevice, pciAddress{rootBus, 0x1e, 0}, 1},
-	})
+	}
+	for i := range MaxSlots { // a function that is not 0 is found only where its slot has a function 0, which may not be given
+		rows = append(rows, pciRow{slotPort, pciAddress{rootBus, 0x08 + i, 0}, 1})
+	}
+	t, err := newPCITable(rows)
 	if err == nil {
 		err = t.whole()
 	}
@@ -95,6 +101,7 @@ type pciTable struct {
 // newPCITable is the table of the rows, or an error where two devices have one address or one has the machine type's.
 func newPCITable(rows []pciRow) (pciTable, error) {
 	t := pciTable{map[pciPlace]pciAddress{}, map[pciAddress]pciPlace{}}
+	held := map[pciDevice]int{}
 	for _, r := range rows {
 		for i := range r.count {
 			n := r.first.function + i
@@ -102,10 +109,11 @@ func newPCITable(rows []pciRow) (pciTable, error) {
 			if a.bus == rootBus && machineSlots[a.slot] {
 				return pciTable{}, errPCITaken
 			}
-			if _, held := t.places[a]; held {
+			if _, taken := t.places[a]; taken {
 				return pciTable{}, errPCITwice
 			}
-			p := pciPlace{r.device, i}
+			p := pciPlace{r.device, held[r.device]}
+			held[r.device]++
 			t.addresses[p], t.places[a] = a, p
 		}
 	}

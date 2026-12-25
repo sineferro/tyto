@@ -4,6 +4,7 @@ package unixsocket
 
 import (
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -111,5 +112,42 @@ func TestListenAtOnce(t *testing.T) {
 				testkit.Must(t, ln.Close())
 			}
 		}
+	}
+}
+
+// A program that listens is seen without a connection that it would take for a client's.
+func TestServed(t *testing.T) {
+	t.Parallel()
+	dir := testkit.SocketDir(t)
+	at := func(name string) string { return filepath.Join(dir, name) }
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: at("listens"), Net: "unix"})
+	testkit.Must(t, err)
+	defer ln.Close()
+	left(t, at("left"))
+	testkit.Must(t, os.WriteFile(at("file"), nil, 0o600))
+	testkit.Must(t, os.Symlink(at("listens"), at("link")))
+	gram, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: at("datagram"), Net: "unixgram"})
+	testkit.Must(t, err)
+	defer gram.Close()
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	testkit.Must(t, err)
+	defer syscall.Close(fd)
+	testkit.Must(t, syscall.Bind(fd, &syscall.SockaddrUnix{Name: at("bound")}))
+	for name, want := range map[string]bool{"listens": true, "bound": true, "link": true, "left": false, "file": false,
+		"absent": false, "datagram": false} {
+		if got := Served(at(name)); got != want {
+			t.Errorf("%s: Served = %v, want %v", name, got, want)
+		}
+	}
+	mine, err := net.Dial("unix", at("listens"))
+	testkit.Must(t, err)
+	defer mine.Close()
+	_, err = mine.Write([]byte("mine"))
+	testkit.Must(t, err)
+	first, err := ln.Accept()
+	testkit.Must(t, err)
+	defer first.Close()
+	if b, err := io.ReadAll(io.LimitReader(first, 4)); string(b) != "mine" {
+		t.Errorf("the program that listens was given a connection before the test's own: it reads %q, %v", b, err)
 	}
 }

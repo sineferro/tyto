@@ -57,3 +57,13 @@ func abandoned(path string) bool {
 	}
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist)
 }
+
+// Served says whether a program that lives has a socket for connections at path, and makes it none: the dial is of another type,
+// which such a socket refuses for that, and only where it is open. One that is bound and does not listen yet is there too.
+func Served(path string) bool {
+	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
+	if err == nil {
+		c.Close()
+	}
+	return errors.Is(err, syscall.EPROTOTYPE)
+}
