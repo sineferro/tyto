@@ -102,6 +102,20 @@ func (neutral) Query(string, string) (controller.Resource, bool) { return contro
 func (neutral) Example(profile.Form) (controller.Resource, bool) { return controller.Resource{}, false }
 func (neutral) Head() []wire.Header                              { return nil }
 
+// failing is a neutral capture that holds a failure at one path.
+type failing struct {
+	neutral
+	at string
+}
+
+func (f failing) Captured(p string) (controller.Resource, bool) {
+	res, ok := f.neutral.Captured(p)
+	if p == f.at {
+		res.Status = 404
+	}
+	return res, ok
+}
+
 // over is the neutral capture's context: the system, its computer, a POST of three states and the paths it holds.
 func over(src neutral) capability.Context {
 	return capability.Context{ID: "ctl", Source: src, Paths: slices.Sorted(maps.Keys(src)), System: sysAt,
@@ -244,6 +258,28 @@ func TestNew(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a log that the capture cannot grow is refused by its name and what is missing", func(t *testing.T) {
+		const at = "/capabilities/event-log/logs/sel/service: "
+		const gone = "the capture does not hold the Entries of the log service"
+		for _, c := range []struct {
+			name, want string
+			src        controller.Recorded
+		}{
+			{"no log service", "the capture does not hold the log service", without(selAt)},
+			{"no link", "the captured log service links no Entries", edited(selAt, `{"Name":"SEL"}`)},
+			{"no Entries", gone, without(entriesAt)},
+			{"Entries that are no object", gone, edited(entriesAt, `[]`)},
+			{"Entries captured as a failure", gone, failing{capture(), entriesAt}},
+		} {
+			ctx := over(capture())
+			ctx.Source = c.src
+			_, err := capability.New(ctx, full())
+			if l, ok := errors.AsType[*capability.LogError](err); !ok || l.Error() != at+c.want ||
+				!errors.Is(err, capability.ErrConfig) {
+				t.Errorf("%s: New = %v, want %q", c.name, err, at+c.want)
+			}
+		}
+	})
 	t.Run("a mirrored order the capture does not hold mirrors nothing", func(t *testing.T) {
 		s := built(t, over(without(orderAt)), full())
 		if _, bound := s.Properties()[controller.Place{Path: orderAt, Pointer: "/Order"}]; bound {

@@ -273,6 +273,17 @@ func TestRoostCheckModels(t *testing.T) {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)
 		}
 	})
+	t.Run("a log whose service the capture holds without its Entries is refused, exit 4, naming the log and the Entries",
+		func(t *testing.T) {
+			const want = "tyto roost check: machines/uplevels.yaml is refused: the platform cannot model the capture: " +
+				"/capabilities/event-log/logs/sel/service: the capture does not hold the Entries of the log service\n"
+			dir := machines.Crafted(t, machines.Replace("machines/uplevels.yaml",
+				`Entries: {"@odata.id": /redfish/v1/Systems/Self/LogServices/Log1/Entries}`,
+				`Entries: {"@odata.id": /redfish/v1/Systems/Self/LogServices/Log1/Elsewhere}`))
+			if code, stdout, stderr := ran(dir); code != 4 || stdout != "" || stderr != want {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 4 and %q", code, stdout, stderr, want)
+			}
+		})
 	t.Run("a join a tree cannot honour is refused, exit 4, naming the tree and not the machine", func(t *testing.T) {
 		const want = "tyto roost check: platforms/relay is refused: a join's readiness needs a host that boots\n"
 		dir := machines.Crafted(t, machines.Replace("platforms/relay/hardware.yaml", "regions: [power, boot-progress]",
