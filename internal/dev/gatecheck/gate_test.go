@@ -295,7 +295,7 @@ func TestParseGates(t *testing.T) {
 		ids = []string{"T-HOST-010", "T-HOST-011", "T-HOST-013", "T-HOST-014", "T-HOST-017", "T-HOST-020", "T-HOST-021",
 			"T-HOST-030", "T-HOST-036", "T-HOST-041", "T-HOST-044", "T-HOST-045", "T-HOST-046", "T-HOST-048", "T-HOST-052",
 			"T-HOST-053", "T-HOST-054", "T-HOST-080", "T-HOST-081", "T-HOST-082", "T-HOST-086",
-			"T-HOST-098"}
+			"T-HOST-098", "T-HOST-099"}
 		if h := vm["HOST"]; len(vm) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, []string{"./node/e2e"}) ||
 			len(h.Cases) != 0 {
 			t.Errorf("suites %+v, want HOST alone, of %v in ./node/e2e, with no case lines", vm, ids)

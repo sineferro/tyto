@@ -6,6 +6,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"net"
 	"path/filepath"
@@ -445,6 +446,46 @@ func TestHostSlotUnserved(t *testing.T) {
 		h.reset("On")
 		h.await("the slot named", names)
 		h.powered("Off")
+	})
+}
+
+// A power-on has QEMU connect to the program at a slot's socket and speak vfio-user first. One that hangs up on it then loses the
+// host, with no slot named, as the program is still there.
+func TestHostSlotServed(t *testing.T) {
+	qemu, img := realHost(t)
+	t.Run("T-HOST-099", func(t *testing.T) {
+		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
+		path := filepath.Join(testkit.SocketDir(t), `a,b "c"`)
+		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		testkit.Must(t, err)
+		defer l.Close()
+		cfg.Host.Slots = vm.Slots{1: path}
+		h := serveHostOn(t, cfg, img, "", journeyClock())
+		h.reset("On")
+		testkit.Must(t, l.SetDeadline(time.Now().Add(failsafe)))
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatalf("QEMU did not connect: %v", err)
+		}
+		defer c.Close()
+		testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+		var head [16]byte // the message's id, its command, its size with this head, its flags and its error
+		_, err = io.ReadFull(c, head[:])
+		testkit.Must(t, err)
+		const version = 1
+		if got := binary.LittleEndian.Uint16(head[2:]); got != version {
+			t.Errorf("the first message is command %d, want %d, the version", got, version)
+		}
+		if reads(statekey.PowerRegion, "off")(h.n.Machine().View()) {
+			t.Error("the host is off while QEMU waits for the program's answer")
+		}
+		c.Close()
+		h.powered("Off")
+		if got := h.n.Validity(); !slices.ContainsFunc(got.Failures, func(f operator.Failure) bool {
+			return f.Kind == operator.KindHost
+		}) || slices.ContainsFunc(got.Divergences, func(d operator.Divergence) bool { return d.Kind == operator.HostBoot }) {
+			t.Errorf("failures %+v and divergences %+v, want a lost host and no slot named", got.Failures, got.Divergences)
+		}
 	})
 }
 
