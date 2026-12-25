@@ -30,7 +30,8 @@ func quote(s string) string { return qemu.Quote(s) }
 
 // commandLine is the arguments of the program: a PC with its monitor on descriptor 3 and its serial port on 4, no
 // default devices, no display, stopped until told to go, and still there once its guest has shut down, and sandboxed if
-// asked. Each disk is an NVMe controller of its own.
+// asked. Each disk is an NVMe controller of its own, whose file gives back what the guest discards or writes zeros over: a tool
+// that wipes it would fill the file to the size of the disk.
 func commandLine(goos, code, vars string, disks []drive, memory, processors int, sandboxed bool) []string {
 	args := []string{
 		"-machine", "q35,accel=" + accelerators(goos), "-cpu", "max",
@@ -49,7 +50,7 @@ func commandLine(goos, code, vars string, disks []drive, memory, processors int,
 	}
 	for i, d := range disks {
 		id := "disk" + strconv.Itoa(i)
-		args = append(args, "-drive", "if=none,id="+id+",format=raw,file="+quote(d.path),
+		args = append(args, "-drive", "if=none,id="+id+",format=raw,discard=unmap,detect-zeroes=unmap,file="+quote(d.path),
 			"-device", "nvme,drive="+id+",serial="+quote(d.serial)+guestPCI.option(diskDevice, i))
 	}
 	return args

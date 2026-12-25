@@ -33,9 +33,9 @@ func TestCommandLine(t *testing.T) {
 	t.Run("each disk is a drive of its own controller, at the next address and with its serial", func(t *testing.T) {
 		ds := []drive{{"/node/disk0.raw", "S0"}, {"/node/disk1.raw", "S 1"}}
 		got := commandLine("linux", "/c", "/v", ds, 1, 1, false)
-		want := []string{"-drive", "if=none,id=disk0,format=raw,file=/node/disk0.raw",
+		want := []string{"-drive", "if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=/node/disk0.raw",
 			"-device", "nvme,drive=disk0,serial=S0,addr=0x11.0,multifunction=on",
-			"-drive", "if=none,id=disk1,format=raw,file=/node/disk1.raw",
+			"-drive", "if=none,id=disk1,format=raw,discard=unmap,detect-zeroes=unmap,file=/node/disk1.raw",
 			"-device", "nvme,drive=disk1,serial=S 1,addr=0x11.1,multifunction=on"}
 		if !slices.Equal(got[len(got)-len(want):], want) {
 			t.Errorf("got %q", got)
@@ -61,7 +61,8 @@ func TestCommandLine(t *testing.T) {
 	t.Run("a comma in a path or a serial is doubled", func(t *testing.T) {
 		got := commandLine("linux", "/a,b/code", "/c,d/vars", []drive{{"/e,f/disk", "g,h"}}, 1, 1, false)
 		for _, want := range []string{"if=pflash,unit=0,format=raw,readonly=on,file=/a,,b/code",
-			"if=pflash,unit=1,format=raw,file=/c,,d/vars", "if=none,id=disk0,format=raw,file=/e,,f/disk",
+			"if=pflash,unit=1,format=raw,file=/c,,d/vars",
+			"if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=/e,,f/disk",
 			"nvme,drive=disk0,serial=g,,h,addr=0x11.0,multifunction=on"} {
 			if !slices.Contains(got, want) {
 				t.Errorf("no %q in %q", want, got)
@@ -121,9 +122,9 @@ func TestWholeCommandLine(t *testing.T) {
 	}
 	devices := func(redirect string) []string {
 		return []string{
-			"-drive", "if=none,id=disk0,format=raw,file=" + r.dir + "/disk0.raw",
+			"-drive", "if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=" + r.dir + "/disk0.raw",
 			"-device", "nvme,drive=disk0,serial=S-1,addr=0x11.0,multifunction=on",
-			"-drive", "if=none,id=disk1,format=raw,file=" + r.dir + "/disk1.raw",
+			"-drive", "if=none,id=disk1,format=raw,discard=unmap,detect-zeroes=unmap,file=" + r.dir + "/disk1.raw",
 			"-device", "nvme,drive=disk1,serial=S-2,addr=0x11.1,multifunction=on",
 			"-netdev", "user,id=net0,ipv6=off,tftp=" + r.root + ",bootfile=boot.efi",
 			"-device", "virtio-net-pci,netdev=net0,id=nic0,mac=52:54:00:12:34:56,addr=0x10.0,multifunction=on",

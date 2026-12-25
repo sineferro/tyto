@@ -255,7 +255,8 @@ was opened.
 NVMe serials are at most 20 characters. A longer one is cut to its last 20 characters, and a drive that shows no serial,
 or one that an earlier disk shows, or one that is not printable ASCII, is `disk` and its place in the list (`disk1`
 for the second). The node's directory holds the disks as `disk0.raw`, `disk1.raw` and so on, by place in the list, a
-sparse file of `disk` MiB made the first time the node opens. A file that is there is the disk as it is: never
+sparse file of `disk` MiB made the first time the node opens. What the guest discards, formats or writes zeros over takes
+no room in it, where the file system can give it back. A file that is there is the disk as it is: never
 truncated, grown or replaced, so what the guest wrote stays through a power cycle, a kill and a new tyto, and an image
 put at `disk0.raw` before the first start is what the first disk holds, and what the guest boots if the machine has a
 drive at all. The files go by place in the list, not by drive, so give the node a new directory when the machine's

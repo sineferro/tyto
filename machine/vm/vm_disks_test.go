@@ -92,7 +92,7 @@ func TestDisks(t *testing.T) {
 					t.Errorf("disk %d: no %q in %q", i, want, f.Args)
 				}
 			}
-			if !slices.Contains(f.Args, "if=none,id=disk1,format=raw,file="+r.diskPath(1)) {
+			if !slices.Contains(f.Args, "if=none,id=disk1,format=raw,discard=unmap,detect-zeroes=unmap,file="+r.diskPath(1)) {
 				t.Errorf("args %q", f.Args)
 			}
 		})
@@ -179,7 +179,7 @@ func TestDisks(t *testing.T) {
 			v.Do(order(backend.Kill, 1))
 			<-f.Gone
 			g := r.start(v, 2)
-			if !slices.Contains(g.Args, "if=none,id=disk0,format=raw,file="+r.diskPath(0)) {
+			if !slices.Contains(g.Args, "if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file="+r.diskPath(0)) {
 				t.Errorf("the next start was given %q", g.Args)
 			}
 			is, err := os.Stat(r.diskPath(0))
