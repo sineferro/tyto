@@ -188,7 +188,7 @@ func TestConstraintNames(t *testing.T) {
 	}{
 		{"a power request mid power-off", powered(), hostOff, hostOn, "transition"},
 		{"a reset mid power-off", powered(), hostOff, reset(bmc, machine.HostReset), "transition"},
-		{"a power request mid reset", powered(), reset(bmc, machine.DCCycle), hostOff, "transition"},
+		{"a power request mid reset", powered(), reset(bmc, machine.DCCycle), hostOn, "transition"},
 		{"an active slot from a controller", powered(), feedOn,
 			cmd(bmc, machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: statekey.Active, Version: "2"}), "active-slot"},
 		{"an operator's DC cycle mid power-off", powered(), hostOff, reset(operator, machine.DCCycle), "transition"},

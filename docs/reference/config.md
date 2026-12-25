@@ -4,7 +4,8 @@
 
 Each setting of a command, and where it may be given. A value is taken from the command line first,
 then the environment, then the `--config` file, then the default. The file is one YAML mapping of setting names
-to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
+to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the
+environment alone, or from a file that a setting names.
 A fixed setting is no setting: its default always stands. A `TYTO_` variable whose name no command
 reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests. The program
 roost reads `ROOST_` variables: where one is set, and nothing gives tyto the same setting, tyto says so on
@@ -236,6 +237,9 @@ standard error and goes on without it.
 | `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's host:port, or unix:\<path\> |
 | `ipmi-addr` | flag, file | `:8623` | the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated |
 | `admin-token` | `TYTO_ADMIN_TOKEN` |  | a credential |
+| `admin-cert` | flag, file |  | file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key |
+| `admin-key` | flag, file |  | file of the key of --admin-cert, in PEM, read again with it |
+| `admin-token-file` | flag, file |  | file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each request, so that it may be replaced while the node runs |
 | `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own |
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
 | `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |

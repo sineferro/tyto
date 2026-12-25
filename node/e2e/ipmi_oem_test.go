@@ -154,7 +154,8 @@ func TestIPMIOEMGuards(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedFamily, oemFrom, oemFrom+
 		"        - {netFn: 0x34, command: 1, level: operator, act: \"on\", guard: {host: \"off\", code: 0x81}}\n"+
-		"        - {netFn: 0x34, command: 2, level: operator, act: nmi, code: 0x82, answer: [{value: \"07\"}]}\n")))
+		"        - {netFn: 0x34, command: 2, level: operator, act: nmi, code: 0x82, answer: [{value: \"07\"}]}\n"+
+		"        - {netFn: 0x34, command: 3, level: operator, act: \"on\"}\n")))
 	l := lanOf(t, r)
 	s := l.As(replayAccount, proto.PrivilegeOperator)
 	l.Answers("on, already", s, 0x81, 0x34, 1)
@@ -162,9 +163,9 @@ func TestIPMIOEMGuards(t *testing.T) {
 		t.Errorf("it answers % x", got)
 	}
 	resetAs(t, r, "ForceOff")
+	l.Answers("on as it turns off, which the machine refuses", s, countedState, 0x34, 3)
 	advancedBy(t, r.n, "30s")
 	l.Answers("on", s, 0, 0x34, 1)
-	l.Answers("on again, which the machine refuses", s, countedState, 0x34, 1)
 	advancedBy(t, r.n, "30s")
 	const on, byIPMI = 1, 0x10
 	if got := l.chassis("put on", s, 0, chassisStatus); len(got) < 2 || got[0]&on == 0 || got[1]&byIPMI == 0 {

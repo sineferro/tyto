@@ -273,14 +273,14 @@ func TestBmclibPin(t *testing.T) {
 	if err := pin.Verify(bin); err != nil {
 		t.Errorf("the build does not verify: %v", err)
 	}
-	t.Run("the pin names bmclib and gofish at the versions Tinkerbell's release links", func(t *testing.T) {
+	t.Run("the pin names bmclib and gofish at the versions the driver is meant for", func(t *testing.T) {
 		mod, err := os.ReadFile(filepath.Join(pin.Dir, "go.mod"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		lines := strings.Split(string(mod), "\n")
-		for _, want := range []string{"github.com/bmc-toolbox/bmclib/v2 v2.3.6-0.20261015063909-146c9866b98e",
-			"github.com/stmcginnis/gofish v0.25.1-0.20260915152414-af1cf20386d5"} {
+		for _, want := range []string{"github.com/bmc-toolbox/bmclib/v2 v2.3.6",
+			"github.com/stmcginnis/gofish v0.29.0"} {
 			if !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == want }) {
 				t.Errorf("go.mod requires no %q", want)
 			}

@@ -99,7 +99,7 @@ func TestRefusalReasons(t *testing.T) {
 			w.WriteHeader(409)
 			_, _ = w.Write([]byte(`{"reason":"transition"}` + "\n"))
 		})
-		got, reason, err := operator.Do(h, "tok", "machine-ac-loss", []byte(`{"feed":"feed-a"}`))
+		got, reason, err := operator.Do(h, "machine-ac-loss", []byte(`{"feed":"feed-a"}`))
 		if err != nil || got != 409 || reason != "transition" {
 			t.Errorf("Do = %d %q %v, want 409 transition", got, reason, err)
 		}
@@ -107,7 +107,7 @@ func TestRefusalReasons(t *testing.T) {
 			w.WriteHeader(409)
 			_, _ = w.Write([]byte(`{"reason":"Marked Text"}`))
 		})
-		if _, reason, _ := operator.Do(bad, "tok", "machine-ac-loss", []byte(`{}`)); reason != "" {
+		if _, reason, _ := operator.Do(bad, "machine-ac-loss", []byte(`{}`)); reason != "" {
 			t.Errorf("Do gave the reason %q of a body that is not one", reason)
 		}
 	})

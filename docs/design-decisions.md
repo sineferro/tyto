@@ -206,8 +206,10 @@ so a scenario can be loaded into `tyto serve` as a ready-made mock: `serve --sce
 
 **It is a separate listener, out of the tool's reach.** The operator API changes what the node answers, so a tool that
 could reach it could change the test that judges it. It binds loopback by default, or a unix socket, takes a token
-from `TYTO_ADMIN_TOKEN` only (or, where none is set and the listener is private, one drawn and told on standard output),
-and the run's status reports when it is exposed. See [the operator API](guides/operator.md).
+from `TYTO_ADMIN_TOKEN` or a file (or, where neither gives one and the listener is private, one drawn and told on standard
+output), and the run's status reports when it is exposed. It speaks plain HTTP unless it is given a certificate. The files of
+its certificate, key and token are read again as they are used, since a restart to change one would cut the power of the
+simulated machine. See [the operator API](guides/operator.md).
 
 **Operator state is reported, not hidden.** Status lists the pins in force, and the request list marks each answer a
 pin or a fault changed. Pins are never saved in a snapshot, so a restored state is the machine's, not the last test's

@@ -74,6 +74,11 @@ func (a Power) do(m *Core, tx *txn, from Source) Result {
 	return m.power(tx, tx.at, a, from.Kind == Operator && (a.Op == Button || a.Op == ButtonHold))
 }
 
+// again says whether a asks for no more than what is under way does.
+func (a Power) again(under string) bool {
+	return under == "power-on" && a.Op == On || under == "power-off" && (a.Op == Off || a.Op == Shutdown)
+}
+
 // PowerOp is one power request. Shutdown and Restart ask the computer's OS, which may ignore them. A press of the power
 // button turns a computer that is off on and, on one that runs, asks its OS as Shutdown does, where the computer has a
 // host; one with none turns off. A hold of it turns the computer on if it is off and otherwise off at once.
@@ -150,12 +155,20 @@ func requestIn(sched []pending, computer string) int {
 }
 
 func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
-	key := statekey.Region(a.Computer, statekey.PowerRegion)
+	key, under := statekey.Region(a.Computer, statekey.PowerRegion), ""
+	if i := requestIn(tx.sched, a.Computer); i >= 0 {
+		under = tx.sched[i].Event
+	}
 	switch {
 	case a.Op == NMI:
 		m.told(tx, a.Computer, backend.NMI)
 		return Result{}
-	case tx.busy(a.Computer):
+	case a.again(under):
+		if under == "power-off" && m.computers[a.Computer].att != nil {
+			tx.give(a.Computer, noteForget) // the guest may have gone down to start again
+		}
+		return Result{}
+	case under != "" && a.Op != Off: // the power can be cut under a start and a reset
 		return refuse(physical, InTransition)
 	case a.Op == Shutdown || a.Op == Restart:
 		m.requestOS(tx, now, a)
@@ -173,7 +186,14 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 			op = Off
 		}
 	}
-	if op == On && tx.text(key) == statekey.PowerOn || op == Off && tx.text(key) == statekey.PowerOff {
+	switch is := tx.text(key); {
+	case op == On && is == statekey.PowerOn:
+		return Result{}
+	case op == Off && is == statekey.PowerOff:
+		if under != "" { // a cycle, which has it off for now
+			tx.quiet(a.Computer)
+			m.follow(tx)
+		}
 		return Result{}
 	}
 	ev := "power-off"
@@ -191,6 +211,10 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 	}
 	if c := m.constrained(tx, ev); c != "" {
 		return refuse(physical, c)
+	}
+	if under == "power-on" { // it never came up, so nothing goes down
+		m.end(tx, now, a.Computer, ev)
+		return Result{}
 	}
 	m.turn(tx, now, a.Computer, ev)
 	return Result{}
@@ -211,14 +235,18 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: computer, Event: ev})
 }
 
-// reset resets a computer. While the computer is down for a cycle its parts follow its power. An operator's AC
-// cycle is physical: it takes no guard, and it ends a transition in progress, which a computer in the middle of
-// a reset comes back from and one in the middle of a power request does not.
+// reset resets a computer, unless a reset of the class is under way already. While the computer is down for a cycle its
+// parts follow its power. An operator's AC cycle is physical: it takes no guard, and it ends a transition in progress, which
+// a computer in the middle of a reset comes back from and one in the middle of a power request does not.
 func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	key, ev := statekey.Region(a.Target, statekey.PowerRegion), string(a.Class)
 	on := tx.text(key) == statekey.PowerOn
 	if i := requestIn(tx.sched, a.Target); i >= 0 {
-		if !physical {
+		switch {
+		case physical:
+		case tx.sched[i].Event == ev:
+			return Result{}
+		default:
 			return refused(InTransition)
 		}
 		on = slices.Contains(resets, ResetClass(tx.sched[i].Event))

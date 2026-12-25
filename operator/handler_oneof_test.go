@@ -168,7 +168,7 @@ func TestOpaqueBodies(t *testing.T) {
 				note("second handed")
 				return nil
 			}}
-			inner := operator.Handler(secret, b)
+			inner := operator.Handler(bearing(secret), b)
 			arrived := make(chan struct{})
 			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("X-Second") != "" {

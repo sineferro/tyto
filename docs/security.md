@@ -35,12 +35,17 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   log, the status or a snapshot.
 - **Inventory file.** `serve --inventory` writes, for each node, its address, the first Administrator's user and
   password, and the serials, UUIDs and MACs it serves, to a file at mode 0600.
-- **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` only, never from a flag or a file, and
-  must hold at least 16 bytes. Where it is not set and the operator listener is a loopback address or a unix socket,
-  `serve` draws one and prints it once on standard output, never to a log: keep that output, and any file it is
-  redirected to, to those who may steer the node. On any other address the token must be set.
+- **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` or from the file that
+  `--admin-token-file` names, never from the command line or the settings file, and must hold at least 16 bytes. Where
+  neither gives it and the operator listener is a loopback address or a unix socket, `serve` draws one and prints it once
+  on standard output, never to a log: keep that output, and any file it is redirected to, to those who may steer the node.
+  On any other address the token must be given. A token file is read again at each request, and a new token in it ends the
+  old one's use. Keep the file to those who may steer the node.
 - **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`). Keep it off any network the
-  tool under test can reach; the run's status reports exposure when it is not.
+  tool under test can reach; the run's status reports exposure when it is not, whether it speaks TLS or not. It speaks plain
+  HTTP, so that anyone on the network's path reads the token, unless `--admin-cert` and `--admin-key` give it a certificate.
+  TLS keeps the token from those who listen in, and does not keep the tool away: the token alone does that. A key
+  file readable by its group or others is accepted with a warning, as a mounted one often is.
 - **The state that a guest reads.** With `state-port` a host's virtual machine reads its machine's state over a port of its own.
   What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
   is among them. What the guest writes to the port is dropped.
@@ -56,6 +61,7 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
 - **Host program.** `serve --host-program` runs the program you name with your rights, in no sandbox, and types to it what a
   client types at the host's console over serial over LAN: a program that hands that to a shell gives the client your account.
   The program is given none of tyto's `TYTO_` settings, the operator's token among them, and the rest of your environment.
+  It can read each file that you can, those of `--admin-token-file` and `--admin-key` among them.
 - **Test CA.** `serve --test-ca` re-signs the attested parts under a root drawn from `--deployment-id` alone. Its keys are
   held in memory and never written, but anyone who knows the deployment's id can draw them, so trust the root only in a
   test.

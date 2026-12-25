@@ -141,25 +141,25 @@ func (bl *builder) schedule() {
 	clears(bl, op, cannotFail(s.CancelAll), s.Cancel)
 }
 
-// Do sends the act named to h, as a client bearing token does, and gives the status h answered, and the reason it gave
+// Do sends the act named to h, as a client does but bearing no token, and gives the status h answered, and the reason it gave
 // where it refused with one. It is how a node makes one of its own entries through its own API: the entry is validated,
 // serialised and answered as the same call from outside. ErrUnknownAct is a name that is no act, and nothing is sent.
-func Do(h http.Handler, token, act string, body []byte) (status int, reason string, err error) {
+func Do(h http.Handler, act string, body []byte) (status int, reason string, err error) {
 	a, ok := vocab().find(act)
 	if !ok {
 		return 0, "", ErrUnknownAct
 	}
-	return do(h, token, a, body)
+	return do(h, a, body)
 }
 
-// do sends body at a's method and path to h with token, and gives the status h wrote, none included, and the reason.
-func do(h http.Handler, token string, a Act, body []byte) (int, string, error) {
-	r, err := http.NewRequestWithContext(context.Background(), a.Method, a.Path, bytes.NewReader(body))
+// do sends body at a's method and path to h as the program itself, and gives the status h wrote, none included, and the reason.
+func do(h http.Handler, a Act, body []byte) (int, string, error) {
+	ctx := context.WithValue(context.Background(), ownKey{}, true)
+	r, err := http.NewRequestWithContext(ctx, a.Method, a.Path, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", ErrBody
 	}
 	r.ContentLength = int64(len(body))
-	r.Header.Set("Authorization", "Bearer "+token)
 	w := &answered{head: http.Header{}}
 	h.ServeHTTP(w, r)
 	return w.code, w.reason, nil

@@ -4,7 +4,6 @@ package serve
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -38,8 +37,8 @@ import (
 var Program = config.Program{Name: "tyto", Env: "TYTO_", Other: "ROOST_", Roost: "tyto roost"}
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
-// --config, read from the command line alone. The operator API's token comes from the environment alone, or is drawn
-// where the operator listener is private.
+// --config, read from the command line alone. The operator API's token comes from the environment or from a file alone, or
+// is drawn where the operator listener is private.
 var Flags = []config.Flag{
 	{Name: "replay", Help: "the capture directory to serve, or to model with --platform; with --platform alone, the tree's " +
 		"own capture is served"},
@@ -51,6 +50,11 @@ var Flags = []config.Flag{
 	{Name: "ipmi-addr", Default: ":8623", Help: "the IPMI over LAN listener's host:port, over UDP; only where the platform " +
 		"serves it, or the BMC is emulated"},
 	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
+	{Name: "admin-cert", Help: "file of the certificate the operator listener shows, in PEM with its chain, which has it speak " +
+		"TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key"},
+	{Name: "admin-key", Help: "file of the key of --admin-cert, in PEM, read again with it"},
+	{Name: "admin-token-file", Help: "file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each " +
+		"request, so that it may be replaced while the node runs"},
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose " +
 		"firmware has its own"},
@@ -146,6 +150,7 @@ func refusal(kind exit.Kind, msg string) error {
 }
 
 func serve(ctx context.Context, env Env, set map[string]string) error {
+	env.Stderr = &locked{w: env.Stderr} // the nodes and what they read from files all tell of themselves on it
 	cfg, req, dir, many, err := settings(env, set)
 	if err != nil {
 		return err
@@ -177,7 +182,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 			return roostRefused(err)
 		}
 	}
-	cfg.Log = &locked{w: env.Stderr}
+	cfg.Log = env.Stderr
 	cfg.Level = admission.LevelOf(r, req)
 	// Before a node runs a host, whose process a signal that ended this one would leave running where the system does not
 	// end a child with its parent.
@@ -431,18 +436,16 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	bad := func(format string, a ...any) (node.Config, replicaSettings, error) {
 		return cfg, many, exit.Usagef(format, a...)
 	}
-	token := eff["admin-token"]
-	if many.drawn = token.From == "" && private(eff["admin-addr"].Val); many.drawn {
-		token.Val = rand.Text()
-	}
-	if len(token.Val) < node.MinToken {
-		return bad("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes")
+	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val}
+	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
+		return cfg, many, err
 	}
 	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
 		return bad("--replay-writes is refuse or pin")
 	}
-	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val,
-		AdminToken: token.Val}
+	if err = adminCertificate(env, &cfg, eff); err != nil {
+		return cfg, many, err
+	}
 	if cfg.RoostRevision, err = Revision(eff); err != nil {
 		return cfg, many, err
 	}

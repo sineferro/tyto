@@ -229,7 +229,7 @@ func TestBackendOrders(t *testing.T) {
 			applied(t, m, hostOn)
 			clk.Advance(time.Hour)
 			applied(t, m, hostCycle(bmc, machine.HostReset))
-			for _, c := range []machine.Command{hostOff, shutdown, hostCycle(bmc, machine.DCCycle)} {
+			for _, c := range []machine.Command{hostOn, shutdown, hostCycle(bmc, machine.DCCycle)} {
 				refusedBy(t, m, c, "transition")
 			}
 			clk.Advance(2 * time.Second)

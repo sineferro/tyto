@@ -41,9 +41,6 @@ type vocabulary struct {
 // variant is one shape a request body may take: the members it may hold, and those it must.
 type variant struct{ props, required []string }
 
-// checkToken is what Check bears: any one, as the empty one is refused.
-const checkToken = "check"
-
 // built holds the vocabulary once vocab has built it. The registration list reaches vocab, so a variable that its
 // builder initialised would be an initialisation cycle.
 var built struct {
@@ -61,7 +58,7 @@ func buildVocabulary() {
 	for _, r := range bl.steps() {
 		r()
 	}
-	h, api := bl.handler(checkToken)
+	h, api := bl.handler(nil) // which do alone asks
 	v := &vocabulary{handler: h, bodies: map[string][]variant{}}
 	reg := api.OpenAPI().Components.Schemas
 	for path, item := range api.OpenAPI().Paths {
@@ -238,7 +235,7 @@ func Check(act string, body []byte) error {
 // served is nil when h answers body at a's method and path with a success, and ErrBody for any other answer, none
 // included.
 func served(h http.Handler, a Act, body []byte) error {
-	if code, _, err := do(h, checkToken, a, body); err != nil || code/100 != 2 {
+	if code, _, err := do(h, a, body); err != nil || code/100 != 2 {
 		return ErrBody
 	}
 	return nil

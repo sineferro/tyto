@@ -87,7 +87,7 @@ func TestAdminOptionsStar(t *testing.T) {
 			t.Fatal(err)
 		}
 		validity := func() operator.Validity { return operator.Validity{} }
-		s := adminServer(operator.Handler("tok", operator.Backend{Validity: validity}))
+		s := adminServer(operator.Handler(func() string { return "tok" }, operator.Backend{Validity: validity}))
 		go s.Serve(ln)
 		defer s.Close()
 		for _, c := range []struct {

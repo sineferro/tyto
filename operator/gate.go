@@ -10,10 +10,14 @@ import (
 	"strings"
 )
 
-// bearer refuses every request that does not bear token with one bare 401, before anything else is decided or read.
-func bearer(token string, next http.Handler) http.Handler {
+// ownKey marks, in its context, a request that the program makes of itself. No request off a connection can hold it.
+type ownKey struct{}
+
+// bearer refuses every request that does not bear the token of that moment with one bare 401, before anything else is
+// decided or read. The program's own bear none: the token may change between the making of one and its judging.
+func bearer(token func() string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !bears(r, token) {
+		if r.Context().Value(ownKey{}) == nil && !bears(r, token()) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
 			return

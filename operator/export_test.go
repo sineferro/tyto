@@ -20,7 +20,7 @@ type Registered struct {
 }
 
 // Undescribed is n APIs over b, whose routes no document made so far describes, and what makes the document of each.
-func Undescribed(token string, b Backend, n int) (hs []http.Handler, documentOf []func() []byte) {
+func Undescribed(token func() string, b Backend, n int) (hs []http.Handler, documentOf []func() []byte) {
 	apis.Clear()
 	for range n {
 		bl := newBuilder(b)
@@ -58,7 +58,7 @@ func Vocabulary() any {
 
 // Registrations builds the API over b with its registration steps in the order arrange leaves them, and lists its
 // operations by path.
-func Registrations(token string, b Backend, arrange func([]func())) (http.Handler, []Registered) {
+func Registrations(token func() string, b Backend, arrange func([]func())) (http.Handler, []Registered) {
 	bl := newBuilder(b)
 	steps := bl.steps()
 	arrange(steps)

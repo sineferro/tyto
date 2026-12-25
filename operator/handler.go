@@ -180,8 +180,9 @@ func (bl *builder) faults() {
 	clears(bl, post("protocol/faults/clear"), cannotFail(f.ClearAll), f.Clear)
 }
 
-// Handler serves /admin/v1 to requests bearing token. A route whose part of the node b lacks is not found.
-func Handler(token string, b Backend) http.Handler {
+// Handler serves /admin/v1 to requests bearing the token that token gives as each comes. A route whose part of the node b
+// lacks is not found.
+func Handler(token func() string, b Backend) http.Handler {
 	bl := newBuilder(b)
 	for _, r := range bl.steps() {
 		r()
@@ -200,7 +201,7 @@ func (bl *builder) steps() []func() {
 }
 
 // handler serves what the steps registered, and the document that describes it, through the api it gives.
-func (bl *builder) handler(token string) (http.Handler, *api) {
+func (bl *builder) handler(token func() string) (http.Handler, *api) {
 	a := bl.api()
 	bl.register = nil // the node's handlers hold bl for as long as it runs
 	bl.table[documentPath] = route{method: http.MethodGet}

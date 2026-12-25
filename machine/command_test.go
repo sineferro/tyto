@@ -162,9 +162,15 @@ func running(_ *testing.T, r *orderRig) {
 	r.clk.Advance(slow["host"].On)
 }
 
+func goingOff(t *testing.T, r *orderRig) {
+	running(t, r)
+	r.Do(hostOff)
+}
+
 // powerDown has the host off, its power-off over, unless it is in a transition already, which it leaves it in.
 func powerDown(_ *testing.T, r *orderRig) {
-	if r.Do(hostOff).Outcome == machine.Applied {
+	if read(r.View(), hostPower)[hostPower] == valid(statekey.PowerOn) {
+		r.Do(hostOff)
 		r.clk.Advance(slow["host"].Off)
 	}
 }
@@ -184,8 +190,8 @@ func orderRows() []orderRow {
 	fill := func(name string, c machine.Command) flaw { return after(name, isInvalid, c) }
 
 	// What the machine has against a power-on or a reset, in its order.
-	against := func(ev string, busy machine.Command) []flaw {
-		return []flaw{after("in a transition", by("transition"), busy), after("guarded", by("host."+ev), badGuard),
+	against := func(ev string, busy func(*testing.T, *orderRig)) []flaw {
+		return []flaw{{name: "in a transition", want: by("transition"), prep: busy}, after("guarded", by("host."+ev), badGuard),
 			after("constrained", by("fans-"+ev), noFan)}
 	}
 	moot := func(fs []flaw) []flaw { // a computer that is off has nothing to reset
@@ -218,21 +224,21 @@ func orderRows() []orderRow {
 		{name: "a progress", from: guest, act: machine.Progress{Computer: "host", State: complete}, want: machine.Invalid,
 			flaws: untaken},
 
-		byController("a power-on", on, nil, powerShape, against("power-on", hostOn)...),
+		byController("a power-on", on, nil, powerShape, against("power-on", goingOff)...),
 		{name: "a power-on by the operator", from: operator, act: on, flaws: join(powerShape, people[:2],
-			against("power-on", hostOn)[1:2], []flaw{unpowered}, against("power-on", hostOn)[2:])},
+			against("power-on", goingOff)[1:2], []flaw{unpowered}, against("power-on", goingOff)[2:])},
 		{name: "the button", from: operator, act: machine.Power{Computer: "host", Op: machine.Button},
-			flaws: join(powerShape, people[:2], physical(append(against("power-on", hostOn), unpowered)))},
+			flaws: join(powerShape, people[:2], physical(append(against("power-on", goingOff), unpowered)))},
 		byController("a host reset", cycle(machine.HostReset), running, resetShape,
-			moot(against("host-reset", hostOff))...),
-		byController("a DC cycle", cycle(machine.DCCycle), running, resetShape, moot(against("dc-cycle", hostOff))...),
-		byController("an AC cycle", cycle(machine.ACCycle), running, resetShape, against("ac-cycle", hostOff)...),
+			moot(against("host-reset", goingOff))...),
+		byController("a DC cycle", cycle(machine.DCCycle), running, resetShape, moot(against("dc-cycle", goingOff))...),
+		byController("an AC cycle", cycle(machine.ACCycle), running, resetShape, against("ac-cycle", goingOff)...),
 		{name: "the reset button", from: operator, act: cycle(machine.HostReset), prep: running,
-			flaws: join(resetShape, people[:2], physical(against("host-reset", hostOff)))},
+			flaws: join(resetShape, people[:2], physical(against("host-reset", goingOff)))},
 		{name: "a DC cycle by the operator", from: operator, act: cycle(machine.DCCycle), prep: running,
-			flaws: join(resetShape, people[:2], moot(against("dc-cycle", hostOff)))},
+			flaws: join(resetShape, people[:2], moot(against("dc-cycle", goingOff)))},
 		{name: "an AC cycle by the operator", from: operator, act: cycle(machine.ACCycle), prep: running,
-			flaws: join(resetShape, people[:2], physical(append(against("ac-cycle", hostOff), unpowered)))},
+			flaws: join(resetShape, people[:2], physical(append(against("ac-cycle", goingOff), unpowered)))},
 		byController("a controller's own reset", machine.Reset{Target: "bmc", Class: machine.ControllerReset}, nil, resetShape),
 		{name: "a controller's reset by the operator", from: operator,
 			act:   machine.Reset{Target: "bmc", Class: machine.ControllerReset},

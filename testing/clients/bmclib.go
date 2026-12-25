@@ -17,11 +17,11 @@ import (
 	"github.com/sineferro/tyto/testing/gopin"
 )
 
-// The driver's pin: bmclib at the version Tinkerbell's release requires, which pulls the gofish that bmclib itself
-// selects, and the driver's package, built from a module of its own so that nothing tyto builds imports bmclib.
+// The driver's pin: a release of bmclib, the library Tinkerbell drives BMCs with, and a gofish newer than bmclib selects, and
+// the driver's package, built from a module of its own so that nothing tyto builds imports bmclib.
 const (
 	bmclibModule  = "github.com/bmc-toolbox/bmclib/v2"
-	bmclibVersion = "v2.3.6-0.20261015063909-146c9866b98e"
+	bmclibVersion = "v2.3.6"
 	bmclibPackage = "github.com/sineferro/tyto/testing/clients"
 )
 

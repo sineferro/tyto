@@ -1030,11 +1030,18 @@ process that left its process group. It runs as you do, in no sandbox. The snaps
 answer 409 while the computer is on or changing its power. A program that is not found or may not be run ends the start
 with exit 2.
 
-The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
---admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
-once on standard output, as "token <value>" after the addresses; on any other address it must be set. Keep the operator
-listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status reports
-exposure otherwise. It speaks plain HTTP, not TLS. A clock advance steps at most 24 hours.
+The operator API's token is read from TYTO_ADMIN_TOKEN or from the file --admin-token-file names, never both, and holds
+at least 16 bytes, white space at its end not counted. Where neither gives it and --admin-addr is a loopback address
+(127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed once on standard output, as
+"token <value>" after the addresses; on any other address it must be given. The file is read again at each request, so a
+new token takes the place of the old while the node runs; where the file is gone or no good by then, the last good token
+stays in use, and standard error says so once. Keep the operator listener off any network the tool under test can reach:
+loopback (the default) or unix:<path>; status reports exposure otherwise, TLS or not. A clock advance steps at most 24
+hours.
+
+The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key, TLS with that one certificate on every node
+of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
+request, and a pair that is gone or no good by then leaves the last good one in use.
 
 Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
 prints that address after the other two. Elsewhere the flag does nothing.
@@ -1068,6 +1075,9 @@ Flags:
       --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own
       --addr string               the Redfish listener's host:port (default ":8443")
       --admin-addr string         the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
+      --admin-cert string         file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key
+      --admin-key string          file of the key of --admin-cert, in PEM, read again with it
+      --admin-token-file string   file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each request, so that it may be replaced while the node runs
       --bundle string             the bundle of the --platform tree the node runs; the tree's only one, by default
       --config string             YAML file of flag values
       --count count               the number of nodes to serve, from 1 to 64 (default 1)

@@ -23,7 +23,7 @@ func TestServe(t *testing.T) {
 		help := stdout.String()
 		if code != 0 || stderr.Len() != 0 || !strings.Contains(help, "\n  tyto serve [flags]\n") ||
 			!strings.Contains(help, "--replay string ") || !strings.Contains(help, `--count count `) ||
-			!strings.Contains(help, "TYTO_ADMIN_TOKEN") || strings.Contains(help, "--admin-token") {
+			!strings.Contains(help, "TYTO_ADMIN_TOKEN") || strings.Contains(help, "--admin-token ") {
 			t.Errorf("serve -h: exit %d, stdout %q, stderr %q; want 0 and the help", code, help, stderr.String())
 		}
 	})

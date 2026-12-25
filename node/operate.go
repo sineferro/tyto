@@ -393,7 +393,7 @@ func (n *Node) backend() operator.Backend {
 // with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
 func (n *Node) make(act string, body []byte) (status int, reason string) {
 	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
-	status, reason, err := operator.Do(n.handler(), n.token, act, body)
+	status, reason, err := operator.Do(n.handler(), act, body)
 	if err != nil {
 		return http.StatusInternalServerError, ""
 	}

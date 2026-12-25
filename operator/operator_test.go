@@ -28,6 +28,9 @@ import (
 
 const secret = "s3cret-admin-token"
 
+// bearing gives token at each request, as a node whose token never changes does.
+func bearing(token string) func() string { return func() string { return token } }
+
 func ask(h http.Handler, method, path, auth string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, nil)
 	if auth != "" {
@@ -666,7 +669,7 @@ const (
 // handler is operator.Handler over b with the guards a node gives it.
 func handler(token string, b operator.Backend) http.Handler {
 	b.ReadGuard, b.RestoreBytes = guard, machineMax
-	return operator.Handler(token, b)
+	return operator.Handler(bearing(token), b)
 }
 
 func TestMachineReads(t *testing.T) {
@@ -674,6 +677,7 @@ func TestMachineReads(t *testing.T) {
 	text := "on"
 	var asked []uint64
 	b := operator.Backend{
+		Seed: "0a1b",
 		Machine: func() operator.MachineState {
 			return operator.MachineState{Now: noon, Life: 2, Seq: 7, State: []operator.MachineValue{
 				{Key: "host.power", Value: &text}, {Key: "q:card.temp", Validity: "unpowered"}}}
@@ -690,39 +694,35 @@ func TestMachineReads(t *testing.T) {
 	reads := map[string]string{
 		"machine": `{"now":` + string(at) + `,"life":2,"seq":7,"state":[{"key":"host.power","value":"on"},` +
 			`{"key":"q:card.temp","validity":"unpowered"}]}`,
-		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,"whole":true,"changes":[{"seq":8,"at":` +
-			string(at) + `,"key":"host.power","value":"on"},{"seq":9,"at":` +
+		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,"whole":true,"seed":"0a1b",` +
+			`"changes":[{"seq":8,"at":` + string(at) + `,"key":"host.power","value":"on"},{"seq":9,"at":` +
 			string(at) + `,"key":"f:card.absent","gone":true}]}`,
 		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `}]`,
 	}
+	h := operator.Handler(bearing(secret), b)
 	for path, want := range reads {
-		if w := send(operator.Handler(secret, b), "GET", "/admin/v1/"+path, ""); w.Code != 200 || w.Body.String() != want+"\n" {
+		if w := send(h, "GET", "/admin/v1/"+path, ""); w.Code != 200 || w.Body.String() != want+"\n" {
 			t.Errorf("%s = %d %s, want 200 %s", path, w.Code, w.Body, want)
 		}
 	}
-	seeded := b
-	seeded.Seed = "0a1b"
-	if w := send(operator.Handler(secret, seeded), "GET", "/admin/v1/machine/changes", ""); !strings.Contains(w.Body.String(),
-		`"whole":true,"seed":"0a1b","changes":[`) {
-		t.Errorf("the changes of a node with a seed are %s, want its seed among them", w.Body)
-	}
-	if !slices.Equal(asked, []uint64{7, 0}) {
-		t.Errorf("the changes were asked for after %v, want 7 and, with none given, 0", asked)
-	}
 	for _, q := range []string{"after=-1", "after=x", "after=18446744073709551616"} {
 		refusedAs(t, q, send(handler(secret, b), "GET", "/admin/v1/machine/changes?"+q, ""), 400)
-		if len(asked) != 2 {
-			t.Errorf("%s: the node was asked", q)
-		}
 	}
-	empty := operator.Backend{Machine: func() operator.MachineState { return operator.MachineState{} },
-		Changes: func(uint64) operator.MachineChanges { return operator.MachineChanges{} },
-		Clocks:  func() []operator.ControllerClock { return nil }}
+	h = operator.Handler(bearing(secret), operator.Backend{
+		Machine: func() operator.MachineState { return operator.MachineState{} },
+		Changes: func(after uint64) operator.MachineChanges {
+			asked = append(asked, after)
+			return operator.MachineChanges{}
+		},
+		Clocks: func() []operator.ControllerClock { return nil }})
 	for path, want := range map[string]string{"machine": `"state":[]`, "machine/changes": `"changes":[]`,
 		"controller/clocks": `[]`} {
-		if w := send(operator.Handler(secret, empty), "GET", "/admin/v1/"+path, ""); !strings.Contains(w.Body.String(), want) {
+		if w := send(h, "GET", "/admin/v1/"+path, ""); !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s of a node with none = %s, want %s", path, w.Body, want)
 		}
+	}
+	if !slices.Equal(asked, []uint64{7, 0}) {
+		t.Errorf("the changes were asked for after %v, want 7 and, with none given, 0, and none that was refused", asked)
 	}
 }
 
@@ -730,7 +730,7 @@ func TestMachinePower(t *testing.T) {
 	read := func(t *testing.T, rows []operator.ComputerPower, want string) {
 		t.Helper()
 		b := operator.Backend{Power: func() []operator.ComputerPower { return rows }}
-		w := send(operator.Handler(secret, b), "GET", "/admin/v1/machine/power", "")
+		w := send(operator.Handler(bearing(secret), b), "GET", "/admin/v1/machine/power", "")
 		if w.Code != 200 || w.Body.String() != want {
 			t.Errorf("the read = %d %q, want 200 %q", w.Code, w.Body.String(), want)
 		}

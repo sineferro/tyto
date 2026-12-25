@@ -21,6 +21,18 @@ import (
 // it printed, up to the last address of the nodes and, where token says one is due, the line after it.
 func untokened(t *testing.T, nodes int, token bool, args ...string) (lines []string, stderr *guardedBuffer) {
 	t.Helper()
+	want := 2 * nodes
+	if token {
+		want++
+	}
+	return printing(t, nil, want, args...)
+}
+
+// printing serves a replay with the environment getenv reads until the test ends, and returns the first want lines it
+// printed.
+func printing(t *testing.T, getenv func(string) (string, bool), want int, args ...string) (lines []string,
+	stderr *guardedBuffer) {
+	t.Helper()
 	set, _, err := cli.Parse(Flags, capturedAs(replayed(append([]string{"--replay", "x"}, args...), rootDump(t))))
 	testkit.Must(t, err)
 	out, w := io.Pipe()
@@ -28,7 +40,7 @@ func untokened(t *testing.T, nodes int, token bool, args ...string) (lines []str
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		err := Main(ctx, Env{Stdout: w, Stderr: stderr, Clock: clock.NewDriven(epoch)}, set)
+		err := Main(ctx, Env{Stdout: w, Stderr: stderr, Clock: clock.NewDriven(epoch), Getenv: getenv}, set)
 		w.Close()
 		done <- err
 	}()
@@ -39,10 +51,6 @@ func untokened(t *testing.T, nodes int, token bool, args ...string) (lines []str
 			t.Errorf("serve ended with %v (stderr %q)", err, stderr.String())
 		}
 	})
-	want := 2 * nodes
-	if token {
-		want++
-	}
 	for sc := bufio.NewScanner(out); len(lines) < want; lines = append(lines, sc.Text()) {
 		if !sc.Scan() {
 			t.Fatalf("serve printed %q, want %d lines; stderr %q", lines, want, stderr.String())

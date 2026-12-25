@@ -139,7 +139,7 @@ func (e *Controller) press(mo Machine, held bool) machine.Act {
 }
 
 // follow orders what the level of the firmware's power line says of the computer, and returns the act, nil for none. Where
-// the computer is in a transition the machine takes nothing, and the order is owed until it takes one of the line as it
+// the computer goes on or off nothing is ordered, and the order is owed until the machine takes one of the line as it
 // stands then. It requires the operator's lock held.
 func (e *Controller) follow(mo Machine) machine.Act {
 	e.owed.Store(true) // before the power is read, so that the feed that sees the transition's end sees it owed
