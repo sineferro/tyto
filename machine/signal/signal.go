@@ -150,12 +150,12 @@ func (g *Graph) Sampler() *Sampler {
 // reads one, and every signal reading it reads that value. A signal of a plain number may be given another, which it
 // reads in place of its own, written in the finer of their decimals. A signal not held, and no counter, with an offset,
 // a number as Shifts takes one, reads the model's value and the offset, written in the finer of their decimals. One
-// fixed in exponent form reads its text, or held, its held text. A counter that last read what it cannot count from
-// reads that text again, and a whole count past the range of a number is written as it is; no signal can read either. A
-// signal is left out, with no text, when it is not live, reads one left out or one no signal can read, or would be
-// written, rounded to its decimals, past the range a number can be written in, which only a held or given value, or
-// offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values within that range
-// to overflow.
+// fixed in exponent form reads its text, or held, its held text. A counter that last read what it cannot count from, or
+// is held at it, reads that text as it is, and a whole count past the range of a number is written as it is; no signal
+// can read either. A signal is left out, with no text, when it is not live, reads one left out or one no signal can
+// read, or would be written, rounded to its decimals, past the range a number can be written in, which only a held or
+// given value, or offsets on the signals it reads, can drive it to. No definition is long enough for a sum of values
+// within that range to overflow.
 func (s *Sampler) Sample(t Sampling) []string {
 	if t.Again {
 		for _, i := range s.g.moving {
@@ -189,6 +189,8 @@ func (s *Sampler) sample(i int, t Sampling) {
 			s.vals[i], s.wide[i] = counted(n)
 		} else if v, _, ok := signal.Number(held); ok {
 			s.vals[i], s.out[i] = v, held
+		} else { // of a count, as a start holds it: Takes refuses such a hold
+			s.out[i], s.wide[i] = held, true
 		}
 		return
 	}

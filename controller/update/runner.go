@@ -23,6 +23,13 @@ type Controller struct {
 	Tell func(time.Time) time.Time
 	// Guard runs each goroutine of the Runner's and takes a panic in it.
 	Guard func(func())
+	// Itself runs what the controller does by itself, as a request's write is run. Where the controller is down it runs nothing:
+	// one that comes up again with no reset still remembers the update, and is asked again as the machine moves on. Reset makes a
+	// reset, its own or its computer's, as one a client asks for is made.
+	Itself func(func())
+	Reset  func(machine.Reset) machine.Result
+	// Refusal is the id of the message that a write is answered with where the machine refuses it so, "" where that has none.
+	Refusal func(machine.Result) string
 }
 
 // Runner runs the updates of one controller and holds its Tasks. Its lock is held over a flash, and so over the hooks that the
@@ -43,6 +50,8 @@ type Runner struct {
 	// reset overtook holds nothing.
 	claimed, claimedIn int
 	tasks              []Task
+	asked              map[int]*Payload // what the Task of a run is to show of its request, by the run, until there is one
+	waits              map[awaited]*wait
 	// stops end the fetches under way, by the order they began in.
 	stops    map[int]context.CancelFunc
 	nextStop int
@@ -52,11 +61,14 @@ type Runner struct {
 // its phases.
 type Task struct {
 	ID         int
+	Name       string // what it is of, "" for an update
 	Running    bool
 	Percent    int
 	Exception  bool
 	Messages   []string
+	State      string    // the TaskState while it runs, "" for Running
 	Start, End time.Time // on the controller's clock as it then was
+	Payload    *Payload  // the request that made it
 }
 
 // maxTasks is the most Tasks a controller holds, the oldest finished dropped first.
@@ -64,7 +76,8 @@ const maxTasks = 16
 
 // New is a Runner of c's updates as cfg says, which may be nil for one that only takes on another's.
 func New(c Controller, cfg *Config) *Runner {
-	return &Runner{c: c, cfg: cfg, flying: map[int]*flight{}, stops: map[int]context.CancelFunc{}}
+	return &Runner{c: c, cfg: cfg, flying: map[int]*flight{}, asked: map[int]*Payload{}, waits: map[awaited]*wait{},
+		stops: map[int]context.CancelFunc{}}
 }
 
 // Begin opens the run of an update asked for at now, in its transfer, and gives its id.
@@ -72,10 +85,20 @@ func (r *Runner) Begin(target string, now time.Time) (run int) {
 	return r.cfg.Ledger.begin(r.c.ID, target, now)
 }
 
+// Show has the Task that the update of run comes to hold p.
+func (r *Runner) Show(run int, p *Payload) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asked[run] = p
+}
+
 // End ends a run as set says, once the controller has let go of any claim it holds, so that one who sees it ended may begin
 // another update at once.
 func (r *Runner) End(run int, set func(*Run)) {
-	r.Release(run)
+	r.mu.Lock()
+	r.letGo(run)
+	delete(r.asked, run)
+	r.mu.Unlock()
 	r.cfg.Ledger.end(run, r.c.Clock.Now(), set)
 }
 
@@ -83,7 +106,7 @@ func (r *Runner) End(run int, set func(*Run)) {
 func (r *Runner) Claim(run int) (epoch int, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.claimed != 0 && r.claimedIn == r.epoch || r.flights > 0 || r.stalled() {
+	if r.claimed != 0 && r.claimedIn == r.epoch || r.flights > 0 || r.stalled() || r.restarting() {
 		return 0, false
 	}
 	r.claimed, r.claimedIn = run, r.epoch
@@ -161,10 +184,13 @@ func (r *Runner) lost() []*flight {
 	return out
 }
 
-// forget ends a life of the controller: its Tasks, and the fetches under way; r.mu is held.
+// forget ends a life of the controller: its Tasks with what they wait for, and the fetches under way; r.mu is held.
 func (r *Runner) forget() {
 	r.epoch++
 	r.tasks = nil
+	for _, w := range r.waits {
+		r.drop(w)
+	}
 	for _, stop := range r.stops {
 		stop()
 	}
@@ -223,11 +249,19 @@ func (r *Runner) abandon(fs []*flight) {
 	}
 }
 
-// Carry has the controller go on with the updates of from, whose controller it replaces: its Tasks, and the updates that
-// were applying or awaiting their activation, which are the machine's and which it follows on its own machine from the
-// state the move carried over. Those that were verifying are abandoned, with their Tasks.
+// Carry has the controller go on with the updates of from, whose controller it replaces: its Tasks, what they wait for, and the
+// updates that were applying or awaiting their activation, which are the machine's and which it follows on its own machine from
+// the state the move carried over. Those that were verifying are abandoned, with their Tasks.
 func (r *Runner) Carry(from *Runner) {
 	from.mu.Lock()
+	var waiting []*wait
+	for _, w := range from.waits {
+		w.catchUp(from.c.Machine)
+		if !from.settled(w) {
+			from.drop(w)
+			waiting = append(waiting, w)
+		}
+	}
 	tasks, epoch := slices.Clone(from.tasks), from.epoch
 	abandoned := from.unlanded()
 	var going []*flight
@@ -253,10 +287,14 @@ func (r *Runner) Carry(from *Runner) {
 	}
 	r.mu.Lock()
 	r.tasks, r.epoch = tasks, epoch
+	for _, w := range waiting {
+		r.wait(w.awaited, w.task)
+	}
 	var next []*flight
 	for _, f := range going {
 		// A stall is the memory of the controller left, which the next does not hold.
-		g := &flight{run: f.run, task: f.task, slots: slices.Clone(f.slots), phase: f.phase, cfg: f.cfg}
+		g := &flight{run: f.run, task: f.task, slots: slices.Clone(f.slots), phase: f.phase, cfg: f.cfg,
+			life: f.life, reset: f.reset, nudged: make(chan struct{}, 1)}
 		if f.held != "" {
 			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
 			moved()
@@ -287,38 +325,47 @@ func (r *Runner) Tasks() []Task {
 	return slices.Clone(r.tasks)
 }
 
-// FinishedTask makes a Task of an update that began at start on the node's clock and ends now, and holds it.
-func (r *Runner) FinishedTask(exception bool, messages []string, start time.Time) Task {
+// FinishedTask makes the Task of the update run, which began at start on the node's clock and ends now, and holds it.
+func (r *Runner) FinishedTask(run int, exception bool, messages []string, start time.Time) Task {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	t := Task{ID: r.cfg.Ledger.task(r.c.ID), Percent: 100, Exception: exception, Messages: slices.Clone(messages),
 		Start: r.c.Tell(start), End: r.c.Tell(r.c.Clock.Now())}
-	r.add(t)
-	return t
+	return r.add(run, t)
 }
 
 // current is the Task as the controller holds it now, or t where it holds none.
 func (r *Runner) current(t Task) Task {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.held(t)
+}
+
+// held is current with r.mu held.
+func (r *Runner) held(t Task) Task {
 	if i := slices.IndexFunc(r.tasks, func(x Task) bool { return x.ID == t.ID }); i >= 0 {
 		return r.tasks[i]
 	}
 	return t
 }
 
-// add holds t, and drops the oldest Task that has ended, or the oldest, past the most held.
-func (r *Runner) add(t Task) {
+// add holds t, the Task of run, with its request, as it gives it, and drops the oldest Task that has ended, or the oldest, past
+// the most held.
+func (r *Runner) add(run int, t Task) Task {
+	t.Payload = r.asked[run]
+	delete(r.asked, run)
 	r.tasks = append(r.tasks, t)
 	if len(r.tasks) > maxTasks {
 		i := slices.IndexFunc(r.tasks, func(t Task) bool { return !t.Running })
 		r.tasks = slices.Delete(r.tasks, max(i, 0), max(i, 0)+1)
 	}
+	return t
 }
 
-// edit changes Task id where the controller holds it; r.mu is held.
+// edit changes Task id where the controller holds it and it runs: one that ended before its update did stays as it is. r.mu is
+// held.
 func (r *Runner) edit(id int, set func(*Task)) {
-	if i := slices.IndexFunc(r.tasks, func(t Task) bool { return t.ID == id }); i >= 0 {
+	if i := slices.IndexFunc(r.tasks, func(t Task) bool { return t.ID == id && t.Running }); i >= 0 {
 		set(&r.tasks[i])
 	}
 }
@@ -329,15 +376,25 @@ func (r *Runner) stalled() bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(r.flying)), func(f *flight) bool { return f.held != "" })
 }
 
+// restarting says whether the controller has a reset to make by itself, which would end an update begun before it; r.mu is held.
+func (r *Runner) restarting() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(r.flying)), r.owes)
+}
+
 // begin holds the flight f and its Task t; one past its transfer counts among the flights.
 func (r *Runner) begin(f *flight, t Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.flying[f.run] = f
+	r.hold(f, t)
+}
+
+// hold is begin with r.mu held, and gives t as it is held.
+func (r *Runner) hold(f *flight, t Task) Task {
+	r.flying[f.run], f.life = f, r.epoch
 	if f.phase != PhaseTransfer {
 		r.flights++
 	}
-	r.add(t)
+	return r.add(f.run, t)
 }
 
 // arm has the flight stopped, with its timer, when a reset or a move ends its verify.

@@ -59,7 +59,8 @@ type scope struct {
 	anyReset, anyStart bool   // of guest: whether the word is taken whatever resets came since, and of any start there was
 }
 
-// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped.
+// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped. Of
+// a reset that is applied it is InTransition where one of its class is under way already, to which it added nothing.
 type Result struct {
 	Outcome    Outcome
 	Constraint string
@@ -99,8 +100,20 @@ func owned(c Command) Command {
 	case Flash:
 		a.Images = slices.Clone(a.Images)
 		c.Act = a
+	case Install:
+		a.Images = slices.Clone(a.Images)
+		c.Act = a
+	case ChooseAll:
+		a.Choices = slices.Clone(a.Choices)
+		c.Act = a
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
+		c.Act = a
+	case Together:
+		a.Acts = slices.Clone(a.Acts)
+		for i, one := range a.Acts {
+			a.Acts[i] = owned(Command{Act: one}).Act
+		}
 		c.Act = a
 	}
 	return c
@@ -116,6 +129,9 @@ func (Tick) do(*Core, *txn, Source) Result    { return invalid }
 // InTransition is the constraint that refuses a power request of a computer with another under way, unless it asks for the
 // same or turns the power off under a start or a reset.
 const InTransition = "transition"
+
+// Contradicted is the constraint that refuses an act which gives one choice two values.
+const Contradicted = "contradicted"
 
 // Moved is the constraint that refuses an order DoSeen was given from a power of the computer's that it has left.
 const Moved = "moved"
@@ -144,26 +160,55 @@ func (m *Core) take(c Command, now time.Time) Result {
 		return r
 	}
 	if h := m.hooks.by[c.From.ID]; c.From.Kind == Controller && h != nil {
-		if changes, _ := m.diff(tx, m.head, nil, nil); !h.Take(c, changes, tx.order, now) {
-			return r
+		var kept []Act
+		for _, d := range tx.done {
+			if h.Take(d.cause, d.changes, d.targets, now) {
+				kept = append(kept, d.cause.Act)
+			}
+		}
+		if len(kept) < len(tx.done) {
+			m.release(tx)
+			if len(kept) == 0 {
+				return r
+			}
+			if tx, r = m.run(Command{From: c.From, Act: Together{Acts: kept}}, now); tx == nil {
+				return r
+			}
 		}
 	}
-	m.commit(tx, c, now, now)
+	m.finish(tx, now, now)
 	return r
 }
 
 // run is c at now, as far as a transaction goes: the transaction it would commit, or none and the answer where the
-// machine takes nothing of it. It changes nothing but the transaction.
+// machine takes nothing of it. It changes nothing but the transaction, which has done each act of a Together in turn.
 func (m *Core) run(c Command, now time.Time) (*txn, Result) {
-	if r := m.gate(c); r.Outcome != "" {
+	acts := []Act{c.Act}
+	if all, ok := c.Act.(Together); ok {
+		acts = all.Acts
+	}
+	r := invalid
+	for _, act := range acts {
+		if r = m.gate(Command{From: c.From, Act: act}); r.Outcome != "" {
+			return nil, r
+		}
+	}
+	if len(acts) == 0 {
 		return nil, r
 	}
 	tx := m.begin(now)
-	if r := c.Act.do(m, tx, c.From); r.Outcome != "" {
-		return nil, r
+	for i, act := range acts {
+		if i > 0 {
+			tx.goOn()
+		}
+		if r = act.do(m, tx, c.From); r.Outcome != "" {
+			m.release(tx)
+			return nil, r
+		}
+		m.relink(tx)
+		m.did(tx, Command{From: c.From, Act: act})
 	}
-	m.relink(tx)
-	return tx, Result{Outcome: Applied}
+	return tx, Result{Outcome: Applied, Constraint: r.Constraint}
 }
 
 // gate checks a command's form and whether its source may make it: it answers one that may not be made, and no other.

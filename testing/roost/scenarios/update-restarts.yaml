@@ -1,0 +1,25 @@
+apiVersion: roost/v1
+kind: Scenario
+needs: [firmware-update, event-log]
+roles: [system]
+start: {bundle: b2}
+steps:
+  - operator: {act: update-expect, body: {sha256: 1f1fb8db0bc12e4483248bdd8a5891f6288ae90c75905c783bc30f084facb72a,
+       sets: {bmc.image: IMG-ALPHA-STD-L2.bin, bios.fw: "3.1"}}}
+  - operator: {act: update-stall, body: {phase: activate}}
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: /redfish/v1/UpdateService/update, body: tyto-synthetic-image-up,
+           save: [{name: task, header: Location}], expect: {status: 202}}
+  - operator: {act: clock-advance, body: {by: 2m}}
+  - {name: applied and waiting, wait: {request: {method: GET, path: "{$task}"}, expect: {at: {/TaskState: Pending}},
+      polls: 600, every: 1s}}
+  - operator: {act: update-stall-clear, body: {all: true}}
+  - {name: both resets made, wait: {operatorStatus: true, expect: {excludes: ['"running":']}, polls: 600, every: 1s}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{$task}", expect: {outcome: not-found}}
+        - {method: GET, path: "{system}/LogServices/Log1/Entries/3", expect: {at: {/Message: Controller reset}}}

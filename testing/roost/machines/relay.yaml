@@ -1159,7 +1159,7 @@ resources:
   - when: ["!early"]
     path: /redfish/v1/Systems/Board_0/Memory/Dimm_0
     style: relay
-    allow: GET
+    allow: GET, PATCH
     build: Memory
     version: v1_24_0
     body: {Name: Dimm, CapacityMiB: 1024}

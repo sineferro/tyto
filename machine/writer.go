@@ -57,11 +57,13 @@ type hookSet struct {
 	depth int             // how deep in a cascade of hooks' landings the writer is
 }
 
-// pending is a scheduled transition: the end of the request named by Event, of one computer.
+// pending is a scheduled transition: the end of the request named by Event, of one computer. As is the reset that a power-on is
+// to the choices of the parts, "" for a DC cycle.
 type pending struct {
 	Due    time.Time
 	Target string
 	Event  string
+	As     string
 }
 
 type job struct {
@@ -123,7 +125,7 @@ type Hook interface {
 	// Took is told of each command and transition the machine took at at, a command that changed nothing included,
 	// every key it set, and the machine as it left it. A tick straight after another sets only the signals that nothing
 	// but time changes. apply applies a command at once, as from its source and at the same instant, before any other; no
-	// reader sees the machine between c and what apply lands.
+	// reader sees the machine between c and what apply lands. An act of a Together is told of once all of them are done.
 	Took(c Command, at time.Time, targets []statekey.Key, truth Instant, apply func(Command) Result)
 	// Shown is told once readers see the machine as the writer's step left it, so that what the hook shows of what it
 	// changed in the step is never seen apart from the machine.
@@ -328,6 +330,9 @@ func (m *Core) drain(now time.Time) {
 		case evApplyDone:
 			m.flashed(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
+		case evInstall:
+			m.installed(tx, p.Due, p.Target)
+			cause = Command{From: guest, Act: Reset{Target: p.Target, Class: HostReset}}
 		case "power-off":
 			m.end(tx, p.Due, p.Target, p.Event)
 			cause.Act = Power{Computer: p.Target, Op: Off}
@@ -335,28 +340,32 @@ func (m *Core) drain(now time.Time) {
 			m.end(tx, p.Due, p.Target, p.Event)
 			cause.Act = Reset{Target: p.Target, Class: ResetClass(p.Event)}
 		default:
+			tx.as = p.As
 			m.end(tx, p.Due, p.Target, p.Event)
 		}
 		m.commit(tx, cause, p.Due, now)
 	}
 }
 
-// commit publishes what tx changed as one batch, if it changed anything, and takes its schedule. What tx
-// changed may change which signals are valid, so their validity is taken again inside the same batch.
+// commit finishes tx, all of which cause did.
 func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
-	if tx.cause.Act != nil {
-		cause = tx.cause
-	}
-	_, m.samples.same = cause.Act.(Tick)
-	old := m.head
-	changes, slots := m.diff(tx, old, tx.changes, tx.slotted)
-	tx.changes, tx.slotted = changes[:0], slots[:0]
-	if len(changes) > 0 {
-		events := make([]Event, len(changes))
-		for i, c := range changes {
-			events[i] = Event{Seq: old.seq + uint64(i) + 1, Change: c}
+	m.did(tx, cause)
+	tx.changes = tx.done[0].changes[:0] // which no one keeps
+	m.finish(tx, at, now)
+}
+
+// finish publishes what each command that tx did changed as one batch, if it changed anything, and takes its schedule.
+func (m *Core) finish(tx *txn, at, now time.Time) {
+	for _, d := range tx.done {
+		_, m.samples.same = d.cause.Act.(Tick)
+		if len(d.changes) == 0 {
+			continue
 		}
-		m.publish(Batch{Cause: cause, At: at, Events: events}, old.next(old.seq+uint64(len(changes)), changes, slots))
+		events := make([]Event, len(d.changes))
+		for i, c := range d.changes {
+			events[i] = Event{Seq: m.head.seq + uint64(i) + 1, Change: c}
+		}
+		m.publish(Batch{Cause: d.cause, At: at, Events: events}, d.left)
 	}
 	m.reschedule(tx.sched)
 	m.console(tx)
@@ -367,13 +376,15 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 			c = owned(c)
 			tx, r := m.run(c, at)
 			if tx != nil {
-				m.commit(tx, c, at, now)
+				m.finish(tx, at, now)
 			}
 			return r
 		}
 		m.hooks.depth++
-		for _, id := range slices.Sorted(maps.Keys(m.hooks.by)) {
-			m.hooks.by[id].Took(cause, at, tx.order, stamped{m.head, at}, apply)
+		for _, d := range tx.done {
+			for _, id := range slices.Sorted(maps.Keys(m.hooks.by)) {
+				m.hooks.by[id].Took(d.cause, at, d.targets, stamped{m.head, at}, apply)
+			}
 		}
 		m.hooks.depth--
 	}
@@ -418,7 +429,7 @@ func rank(ev string) int {
 }
 
 func (p pending) same(o pending) bool {
-	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event
+	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event && p.As == o.As
 }
 
 // unshownBatch is a batch of a step and the machine before it, which the clock history takes the batch against.

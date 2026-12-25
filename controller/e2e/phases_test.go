@@ -596,14 +596,15 @@ func (f *flashed) successor(t *testing.T, cfg update.Config) *wrig {
 }
 
 // successorOn is a controller on m that takes the place of the first, taking updates as cfg says, or none where it is nil.
-func (f *flashed) successorOn(t *testing.T, m *machinetest.Machine, cfg *update.Config) *wrig {
+func (f *flashed) successorOn(t *testing.T, m *machinetest.Machine, cfg *update.Config,
+	opts ...controller.Option) *wrig {
 	t.Helper()
 	w := withReset(writesWith(f.f.forms, nil))
 	w.Update = cfg
 	sessions := sessionsFrom([]byte("seed-writes-"+f.f.name),
 		[]controller.Account{admin, admin2, viewer, operator, roleless, auditor}, f.f.rules)
-	sim, err := controller.New(writeTree(), direct, m, f.clk, controller.WithSessions(sessions),
-		controller.WithWrites(w), controller.WithBootTime("bmc", bootPause))
+	sim, err := controller.New(writeTree(), direct, m, f.clk, append([]controller.Option{controller.WithSessions(sessions),
+		controller.WithWrites(w), controller.WithBootTime("bmc", bootPause)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,12 +691,12 @@ func TestRebooted(t *testing.T) {
 }
 
 func TestUpdateLock(t *testing.T) {
-	busy := profile.Refusal{Status: 409, Form: profile.Redfish, Message: "ResourceInUse"}
+	busy := profile.Refusal{Status: 409, Form: profile.Redfish, Message: "ServiceTemporarilyUnavailable"}
 	rig := func(t *testing.T, reset, writes bool) *flashed {
 		t.Helper()
 		cfg := phased()
 		cfg.Busy = "busy"
-		cfg.Refusals["busy"] = update.Refusal{Now: &busy}
+		cfg.Refusals["busy"] = update.Refusal{Now: &busy, Args: []string{"30"}}
 		cfg.Phases.LockReset, cfg.Phases.LockWrites = reset, writes
 		return flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt))
 	}
@@ -705,8 +706,9 @@ func TestUpdateLock(t *testing.T) {
 	patch := func(f *flashed) controller.Answer { return f.write("PATCH", sys1, `{"AssetTag":"x"}`) }
 	refused := func(t *testing.T, what string, a controller.Answer) {
 		t.Helper()
-		if a.Status != busy.Status || !strings.Contains(string(a.Body), busy.Message) {
-			t.Errorf("%s = %d %s, want the busy form", what, a.Status, a.Body)
+		if a.Status != busy.Status || !strings.Contains(string(a.Body), busy.Message) ||
+			!strings.Contains(string(a.Body), "Retry in 30 seconds") {
+			t.Errorf("%s = %d %s, want the busy form with its argument", what, a.Status, a.Body)
 		}
 	}
 	gaveReset := func(f *flashed) bool {
@@ -779,7 +781,7 @@ func TestUpdateLock(t *testing.T) {
 		}
 		cfg := phased()
 		cfg.Busy = "busy"
-		cfg.Refusals["busy"] = update.Refusal{Now: &busy}
+		cfg.Refusals["busy"] = update.Refusal{Now: &busy, Args: []string{"30"}}
 		cfg.Phases.LockReset, cfg.Phases.LockWrites = true, true
 		f := flashRigOn(t, tree, cfg, controller.WithManager(managerAt))
 		applying(t, f)

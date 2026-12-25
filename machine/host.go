@@ -32,8 +32,11 @@ func (a OS) do(m *Core, tx *txn, _ Source) Result {
 }
 
 // boots has a computer's host begin a boot at at: its POST walks by the timers, whoever runs it, and its backend, where it has
-// one, is given op, a start or a reset.
+// one, is given op, a start or a reset: a reset of no guest that runs, as after a hold or a halt, is a start.
 func (m *Core) boots(tx *txn, at time.Time, computer string, op backend.Op) {
+	if a := m.computers[computer].att; a != nil && !a.running {
+		op = backend.Start
+	}
 	m.told(tx, computer, op)
 	m.post(tx, at, computer)
 }
@@ -95,7 +98,7 @@ func (m *Core) enter(tx *txn, at time.Time, computer string, i int) {
 	post := m.hosts[computer].Post
 	for ; ; i++ {
 		last := i == len(post)-1
-		if _, none := tx.get(statekey.Faulted(computer, statekey.FaultNoBoot)); none && last {
+		if last && m.bootless(tx.get, computer) {
 			m.progress(tx, computer, m.hosts[computer].NoBoot, at)
 			return
 		}
@@ -250,10 +253,12 @@ func (tx *txn) requested(computer string) bool {
 	return tx.scheduled(computer, evShutdown) >= 0 || tx.scheduled(computer, evRestart) >= 0
 }
 
-// booting says whether a computer's POST has not reached boot complete, or its host waits for its BIOS, so that no OS is up.
+// booting says whether a computer's POST has not reached boot complete, or its host waits for its BIOS or is halted, so that no
+// OS is up.
 func (m *Core) booting(tx *txn, computer string) bool {
 	h := m.hosts[computer]
-	return tx.waiting(computer) || len(h.Post) > 0 && tx.text(statekey.Region(computer, statekey.BootProgress)) != h.Complete
+	return tx.waiting(computer) || tx.halted(computer) || len(h.Post) > 0 &&
+		tx.text(statekey.Region(computer, statekey.BootProgress)) != h.Complete
 }
 
 // osText is a response as the machine holds it: its name, and a delaying one's time after it.

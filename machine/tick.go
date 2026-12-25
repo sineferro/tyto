@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -13,7 +14,7 @@ import (
 
 var tickCause = Command{From: Source{Kind: Scheduler}, Act: Tick{}}
 
-// signals plans the hardware's signal graph into vals, the initial state. A signal vals lacks starts not sampled.
+// signals plans the hardware's signal graph into vals, the initial state, and has every signal there read that may be sampled.
 func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 	m.sig.graph, m.sig.order, m.sig.moving = g, g.Order(), g.Moving()
 	n := len(m.sig.order)
@@ -48,12 +49,40 @@ func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 		m.sig.plans[i].part = p
 		m.sig.plans[i].inputs = g.Inputs(i)
 	}
-	tx := &txn{base: m.sig.lay.view(0, vals)}
+	m.head = m.sig.lay.view(0, vals)
+	tx := &txn{base: m.head}
 	m.revalidate(tx)
+	now := m.clk.Now()
+	m.open(tx, now)
 	for _, k := range tx.order {
 		vals[k], _ = tx.get(k)
 	}
-	m.sched.next = m.clk.Now().Truncate(time.Second).Add(time.Second)
+	m.sched.next = now.Truncate(time.Second).Add(time.Second)
+}
+
+// open samples, into the initial state, each signal that has no valid reading there and may be sampled, as the tick of now's
+// second would. One that the state holds keeps its text, which those that read it take; so does a count, whatever its text, and
+// one that the state lacks is at zero, for the first tick to count on from.
+func (m *Core) open(tx *txn, now time.Time) {
+	m.takeStock(tx)
+	of := &m.samples.of
+	for i, id := range m.sig.order {
+		if _, held := of.Held[i]; held {
+			continue
+		}
+		v, _ := tx.slot(i)
+		if zero, counts := m.sig.graph.Zero(id); counts {
+			of.Held[i] = cmp.Or(v.Text, zero)
+		} else if m.sig.graph.Takes(id, v.Text) {
+			of.Held[i] = v.Text
+		}
+	}
+	of.Seed, of.At = m.seed, now.Unix()
+	for i, text := range m.samples.by.Sample(*of) {
+		if v, _ := tx.slot(i); v.Validity != Valid && text != "" {
+			tx.setSlot(i, cell{v: Value{Text: text, Validity: Valid}})
+		}
+	}
 }
 
 // signals is the signal graph as the machine compiled it, which nothing changes once it is built.

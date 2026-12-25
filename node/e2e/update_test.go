@@ -39,6 +39,23 @@ func pushImage(t *testing.T, r *replay, image string) *wire.Response {
 	return r.Send(t, req)
 }
 
+// inPhases says whether m runs its updates in phases, as the card does, whose tests are its own.
+func inPhases(t *testing.T, m *machines.M) bool {
+	t.Helper()
+	u := m.PlatformAt(t, m.Bundles(t)[0]).Sets["bmc"].Capabilities.FirmwareUpdate
+	return u != nil && u.Phases != nil
+}
+
+// eachUpdatedAtOnce runs run on each machine of a platform that takes an image as its request is answered.
+func eachUpdatedAtOnce(t *testing.T, run func(t *testing.T, m *machines.M)) {
+	t.Helper()
+	machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		if !inPhases(t, m) {
+			run(t, m)
+		}
+	})
+}
+
 // updatesOf is the ledger of the node's updates as the operator API serves it.
 func updatesOf(t *testing.T, r *replay) update.Report {
 	t.Helper()
@@ -64,7 +81,7 @@ func updateCounts(t *testing.T, r *replay) *update.Counts {
 func TestUpdateNode(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-343", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			got := pushImage(t, r, imageGood)
 			loc, _ := wire.Get(got.Headers, "Location")
@@ -87,7 +104,7 @@ func TestUpdateNode(t *testing.T) {
 		})
 	})
 	t.Run("an image the images refuse is refused in the form the set names, and status counts it", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			if got := pushImage(t, r, imageBad); got.Status != 400 {
 				t.Errorf("push of an image the images refuse = %d %.200s, want 400", got.Status, got.Body)
@@ -107,6 +124,9 @@ func TestUpdateNode(t *testing.T) {
 	})
 	t.Run("an expectation wins over the images, and a node that takes no updates refuses it as a conflict", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+			if inPhases(t, m) {
+				return
+			}
 			r := firstModelled(t, m)
 			body := fmt.Sprintf(`{"sha256":"%x","refuse":"bad-image"}`, sumOf(imageGood))
 			if !m.Has("firmware-update") {
@@ -127,7 +147,7 @@ func TestUpdateNode(t *testing.T) {
 		})
 	})
 	t.Run("a reset of the controller loses its Tasks and not the node's ledger", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			loc, _ := wire.Get(pushImage(t, r, imageGood).Headers, "Location")
 			if code, _ := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`); code != 204 {
@@ -292,7 +312,7 @@ func simpleBody(srv *httptest.Server, image string) string {
 func TestSimpleUpdateNode(t *testing.T) {
 	t.Parallel()
 	t.Run("a SimpleUpdate fetches its image and judges it, and a failed fetch is a failed Task", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 			srv := imageServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/"+imageGood {
 					http.NotFound(w, r)
@@ -329,7 +349,7 @@ func TestSimpleUpdateNode(t *testing.T) {
 		})
 	})
 	t.Run("an address the controller does not read is the family's refusal", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			for _, body := range []string{`{"ImageURI":"https://192.0.2.1/x","TransferProtocol":"FTP"}`,
 				`{"ImageURI":"not an address"}`, `{}`} {

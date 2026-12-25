@@ -4,14 +4,15 @@
 // switches on by name and parameterises; platform.CapabilityNames lists them. A set of them is the controller's behaviour.
 //
 // Not every capability's behaviour is here. Firmware update, the event log, the event service, a replaced certificate's
-// presentation and the two session switches run in package controller, and this package only turns their parameters
-// into controller.Writes. A few run elsewhere and build nothing here.
+// presentation, the certificates that clients post and the two session switches run in package controller, and this
+// package only turns their parameters into controller.Writes. A few run elsewhere and build nothing here.
 package capability
 
 import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -70,13 +71,17 @@ type Set struct {
 	events *controller.Events
 	// certificate is the place that reads back the certificate the service presents; zero where none is replaced.
 	certificate controller.Place
+	// certificates are the collections that clients post certificates to.
+	certificates []controller.CertificateCollection
 	// keepSessions leaves an account's sessions in place when its password changes.
 	keepSessions bool
 	// resetKeeps leaves the sessions in place across a clean reset of the controller.
 	resetKeeps bool
 	// bootTargetStays leaves the boot override its target once the override is over.
 	bootTargetStays bool
-	remarks         []string
+	// bootSettings is the settings resource that takes the boot override, with its system; nil for none.
+	bootSettings map[string]string
+	remarks      []string
 }
 
 // Remarks are what the set states that its capture makes no thing of, each to be read after the set's name: no refusal.
@@ -126,6 +131,8 @@ var builders = map[string]builder{
 	"event-service":       {"events", buildEvents},
 	"certificate-replace": {"certified", buildCertified},
 	"machine-acts":        {"acts", buildMachineActs},
+	"choices":             {"choices", buildChoices},
+	"certificates":        {"certificates", buildCertificates},
 	"desync":              {"desync", func(*Set, *building, platform.Capabilities) error { return nil }},
 	// surface-life and load run in the surfaces' own lives, not in what a controller shows or judges.
 	"surface-life": {"life", func(*Set, *building, platform.Capabilities) error { return nil }},
@@ -193,7 +200,37 @@ func New(ctx Context, caps platform.Capabilities) (*Set, error) {
 			}
 		}
 	}
+	s.remarks = append(s.remarks, s.unallowed(ctx.Source)...)
 	return s, nil
+}
+
+// unallowed remarks on each resource that the set has a client PATCH and that src does not show to take one: whatever a set
+// states of it, the controller answers by its captured Allow first. One that a stored pointer alone finds is not the set's
+// word on that resource, so it is not one of these.
+func (s *Set) unallowed(src controller.Recorded) []string {
+	paths := map[string]bool{}
+	for pl, r := range s.Properties() {
+		if s.stored != nil && s.stored.swept[pl] {
+			continue
+		}
+		if !r.ReadOnly && (r.Class == controller.WriteBound || r.Class == controller.WriteStored) {
+			paths[pl.Path] = true
+		}
+	}
+	var out []string
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		res, held := src.Captured(path)
+		if !held || controller.Allows(res.Header, http.MethodPatch) {
+			continue
+		}
+		why := "no Allow"
+		if allowed(res.Header) {
+			why = "an Allow without it"
+		}
+		out = append(out, "has a client PATCH "+path+", whose capture gives "+why+", so that every PATCH of it is answered 405: "+
+			"add PATCH to the Allow of the resource in the capture")
+	}
+	return out
 }
 
 // overlapping says whether two parts claim one place, or one within the other, of a resource.
@@ -303,8 +340,8 @@ func (s *Set) Writes(base controller.Writes) controller.Writes {
 	w.Properties = s.Properties()
 	maps.Copy(w.Properties, base.Properties)
 	w.Settings, w.KeepSessions, w.Update = s.Settings(), s.keepSessions, s.update
-	w.ResetKeepsSessions, w.BootTargetStays = s.resetKeeps, s.bootTargetStays
-	w.Logs, w.Events, w.Certificate = s.logs, s.events, s.certificate
+	w.ResetKeepsSessions, w.BootTargetStays, w.BootSettings = s.resetKeeps, s.bootTargetStays, s.bootSettings
+	w.Logs, w.Events, w.Certificate, w.Certificates = s.logs, s.events, s.certificate, s.certificates
 	for _, p := range s.parts {
 		if _, keeps := p.(*stored); !keeps {
 			w.Claimed = append(w.Claimed, p.claims()...)
@@ -341,22 +378,57 @@ func (s *Set) Sourced() []profile.Sourced {
 	return out
 }
 
-// Act implements controller.Behaviour: the act of the capability that binds the write's properties, nil where they are
-// no one capability's.
+// Act implements controller.Behaviour: the acts of the capabilities that bind the write's properties, as one, nil where one of
+// them is bound by none or is done by itself. Choices are one act however many they are.
 func (s *Set) Act(path string, props []controller.Property, snap machine.Instant) machine.Act {
-	if len(props) == 0 {
+	if sole, _ := s.Sole(path, props); sole != "" {
 		return nil
 	}
-	owner := s.owners[controller.Place{Path: path, Pointer: props[0].Pointer}]
-	for _, p := range props[1:] {
-		if s.owners[controller.Place{Path: path, Pointer: p.Pointer}] != owner {
+	var owners []judge
+	var chosen []*choice
+	of := map[judge][]controller.Property{}
+	for _, p := range props {
+		by := s.owners[controller.Place{Path: path, Pointer: p.Pointer}]
+		if by == nil {
+			return nil
+		}
+		if c, ok := by.(*choice); ok {
+			if chosen = append(chosen, c); len(chosen) > 1 {
+				by = chosen[0]
+			}
+		}
+		if of[by] == nil {
+			owners = append(owners, by)
+		}
+		of[by] = append(of[by], p)
+	}
+	acts := make([]machine.Act, len(owners))
+	for i, by := range owners {
+		if _, ok := by.(*choice); ok {
+			acts[i] = choosing(chosen, of[by])
+		} else {
+			acts[i] = by.act(of[by], snap)
+		}
+		if acts[i] == nil {
 			return nil
 		}
 	}
-	if owner == nil {
-		return nil
+	return machine.All(acts...)
+}
+
+// Sole implements controller.SoleActor: a value that names an act of the machine is done by itself.
+func (s *Set) Sole(path string, props []controller.Property) (sole, other string) {
+	i := slices.IndexFunc(props, func(p controller.Property) bool {
+		_, names := s.owners[controller.Place{Path: path, Pointer: p.Pointer}].(*named)
+		return names
+	})
+	if i < 0 || len(props) == 1 {
+		return "", ""
 	}
-	return owner.act(props, snap)
+	if i == 0 {
+		return props[0].Pointer, props[1].Pointer
+	}
+	return props[i].Pointer, props[0].Pointer
 }
 
 // Check implements controller.Behaviour.

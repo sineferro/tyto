@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -38,6 +39,73 @@ func TestWrittenScalars(t *testing.T) {
 				t.Errorf("written %s = %s, want %s", c.body, got, c.want)
 			}
 		})
+	}
+}
+
+// A place shows the words it states for the machine's, and the words of any place for one it states none for: at a string, and
+// as true or false, however that is spelt, where the words are those.
+func TestWrittenWords(t *testing.T) {
+	const body = `{"State":"x","On":false}`
+	for power, want := range map[string]string{statekey.PowerOff: `{"State":"Paused","On":false}`,
+		statekey.PowerOn: `{"State":"On","On":true}`} {
+		key := statekey.Region("host", statekey.PowerRegion)
+		m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+			key: {Text: power, Validity: machine.Valid}})
+		s := &Sim{binding: &Binding{At: func(string) []BoundProperty {
+			return []BoundProperty{{Pointer: "/State", Key: key, Kind: Text, Words: map[string]string{"off": "Paused"}},
+				{Pointer: "/On", Key: key, Kind: Bool, Words: map[string]string{"off": "false", "on": "true"}}}
+		}}}
+		if got := string(s.withReadings("/x", []byte(body), Live(m.View()), nil)); got != want {
+			t.Errorf("with the power %s, written %s, want %s", power, got, want)
+		}
+	}
+}
+
+// A place shows its other text while its guard does not hold, whatever the machine holds at its key.
+func TestWrittenWhile(t *testing.T) {
+	for key, want := range map[string]string{"true": `{"Now":"Enabled","On":true}`, "false": `{"Now":"Disabled","On":false}`,
+		"": `{"Now":"Disabled","On":false}`} {
+		values := map[statekey.Key]machine.Value{"part.boot.active": {Text: "true", Validity: machine.Valid}}
+		if key != "" {
+			values["part.key.active"] = machine.Value{Text: key, Validity: machine.Valid}
+		}
+		holds := platform.Guard{Key: "part.key.active", Equal: true, Word: "true"}
+		words := map[string]string{"true": "Enabled", "false": "Disabled"}
+		m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), values)
+		s := &Sim{binding: &Binding{At: func(string) []BoundProperty {
+			return []BoundProperty{
+				{Pointer: "/Now", Key: "part.boot.active", Kind: Text, Words: words, While: holds, Else: "Disabled"},
+				{Pointer: "/On", Key: "part.boot.active", Kind: Bool, While: holds, Else: "false"}}
+		}}}
+		if got := string(s.withReadings("/x", []byte(`{"Now":"x","On":true}`), Live(m.View()), nil)); got != want {
+			t.Errorf("where the guard's key holds %q, written %s, want %s", key, got, want)
+		}
+	}
+}
+
+// A place of what waits shows what does, else what is in effect, and is as captured only where the machine holds neither.
+func TestWrittenUnheld(t *testing.T) {
+	bound := BoundProperty{Pointer: "/A", Key: "waits", Unheld: "now", Kind: Text}
+	alone := bound
+	alone.Unheld = ""
+	both := map[statekey.Key]string{"waits": "b", "now": "a"}
+	for _, c := range []struct {
+		b    BoundProperty
+		held map[statekey.Key]string
+		want string
+	}{
+		{bound, both, "b"}, {bound, map[statekey.Key]string{"now": "a"}, "a"}, {bound, nil, "x"},
+		{alone, map[statekey.Key]string{"now": "a"}, "x"},
+	} {
+		values := map[statekey.Key]machine.Value{}
+		for k, text := range c.held {
+			values[k] = machine.Value{Text: text, Validity: machine.Valid}
+		}
+		m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), values)
+		s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return []BoundProperty{c.b} }}}
+		if got := string(s.withReadings("/x", []byte(`{"A":"x"}`), Live(m.View()), nil)); got != `{"A":"`+c.want+`"}` {
+			t.Errorf("a place of %q, else %q, is written %s where %v is held, want %s", c.b.Key, c.b.Unheld, got, c.held, c.want)
+		}
 	}
 }
 

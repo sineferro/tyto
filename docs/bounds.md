@@ -130,8 +130,8 @@ A restore is whole or changes nothing.
 Where `serve --vm` runs a computer's host, the program's monitor and console are held to these bounds:
 
 - A line of the monitor: 1 MiB (`qmp.maxLine`). An event's data: 4 KiB (`qmp.maxData`). Events waiting to be handled:
-  1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command or the
-  greeting takes more than 10 seconds (`qmp.timeout`).
+  1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command
+  takes more than 10 seconds (`qmp.timeout`) or the greeting more than a minute (`qmp.greetTime`).
 - Words of the guest waiting to be told to the machine: 64 (`vm.maxTold`). Past it a guest's resets are dropped, and the
   oldest word of a firmware's boot gives way to a newer one.
 - Console text held for the machine: the last 64 KiB (`vm.maxText`), told at most 4 KiB at once (`vm.maxWrote`), and 1 MiB
@@ -223,14 +223,20 @@ processor of 2025, which was busy with other work.
 - Reading an image: the guard renews at each read, and the whole may take no longer than its length at 1 MiB/s plus the
   guard, counted from the first read. A level move abandons it.
 - A SimpleUpdate: a body of at most 16 KiB, an address of at most 1 KiB, and the form's bounds above for its targets. Its
-  fetch: at most 3 redirects, a response head of 32 KiB, the image under `maxImage` as a pushed one, and the whole within
-  the set's `fetch.limit`, 30 minutes at most and 2 by default. A level move, a controller reset or its client going
-  ends it.
+  fetch: at most 3 redirects, a response head of 32 KiB, the image under the set's `fetch.maxImage`, at most 4 GiB, or
+  where that is not given under `maxImage` as a pushed one, and the whole within the set's `fetch.limit`, 30 minutes
+  at most and 2 by default, counted in real time. A level move, a controller reset or its client going ends it. One
+  that the set has in the `background` has the same bounds, of which there is one per controller at most; its client's
+  going does not end it, and a restore, a crash and the node's end do.
 - Tasks held: 16 per controller. Expectations: 64. Runs kept: the last 64 finished, and a count of the rest.
-- Images in a tree: 64. A version: 256 bytes; versions in one image: 64.
+- Images in a tree: 64, and so at most 64 sizes at which the hash of an image is read as it streams. A
+  version: 256 bytes; versions in one image: 64.
 
 ## Accounts, settings and certificates
 
+- A value a client writes: 4 KiB as the body writes it (`controller.maxValue`), a list among them. A list of texts, the kind
+  `strings` of `stored-settings`: 64 elements, its nulls counted, each at most 512 bytes with its quotes (`controller.maxTexts`,
+  `controller.maxText`). Past any, the family's `format` refusal.
 - An account policy a client writes, a minimum or maximum password length or a lockout value: a whole number from 0 to
   1 Mi (`controller.maxPolicy`), the bound a captured value is used within. The session timeout a client writes: 30 to
   86400 seconds, as the DMTF schema bounds it. Past either, the family's refusal, which names the property and never
@@ -242,6 +248,9 @@ processor of 2025, which was busy with other work.
   known, and the message is served without it.
 - A replacement certificate: its chain and key at most 16 KiB of PEM (`controller.maxServed`), as given and as kept; an
   RSA key of 2048 to 8192 bits. Past either, the family's refusal, which quotes none of it.
+- A certificate that a client posts to a collection: 4 KiB of PEM (`controller.maxValue`) in a body of 8 KiB
+  (`controller.maxCertificateBody`), and as many as the collection's `most`, at most 16. Past any, the family's refusal, which
+  quotes none of it.
 
 ## Event logs and the event service
 
@@ -249,6 +258,10 @@ processor of 2025, which was busy with other work.
   (`platform.MaxLogs`). Past its capacity a log that wraps drops its oldest, and one that stops appends nothing. A
   restore reads no more entries than the controller's logs hold together. A record that a client of IPMI adds is one entry
   of them, and holds 16 bytes.
+- A log that lists its entries whole, once it is no longer as captured: 8 MiB of its collection, or of a page of it where the
+  family pages it (`node.expandBytes`). Past it, the answer is that to an expand past its bounds, and each entry is still
+  read by itself. The collection is put together before it is judged: an entry that a log appends holds some 6 KiB of text at
+  most.
 - Subscriptions: the set's `subscriptions`, at most 64. Past it, the family's limit refusal.
 - A subscription's body: 4 KiB (`controller.maxSubscribe`), its destination 1 KiB (`controller.maxDestination`) and its
   context 256 bytes (`controller.maxContext`). Past any, the family's refusal, which never quotes the body.

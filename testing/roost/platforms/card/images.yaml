@@ -1,0 +1,4 @@
+apiVersion: roost/v1
+kind: Images
+images:
+  - {sha256: 6f83c3cbdc31d2ae2f460cbfb649e19a14f24f22ba1ff8692a7b0c75eb7b0efe, size: 23, sets: {disk.os: "3.0", disk.loader: "8", card.nic: "41.0"}}

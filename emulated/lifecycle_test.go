@@ -28,6 +28,9 @@ import (
 
 const monitorBound = 10 * time.Second
 
+// greetBound is how long the monitor's greeting may take.
+const greetBound = time.Minute
+
 // settle gets a controller's start to the point where its poll of the service is armed.
 func (r *rig) settle() { r.clk.AwaitArms(r.t, time.Second, 1) }
 
@@ -671,12 +674,12 @@ func TestLoss(t *testing.T) {
 				c.Stop()
 				<-f.Gone
 				r.prog.Configure(r.prog.Path, way.conf)
-				asked := r.clk.Armed(monitorBound)
+				asked := r.clk.Armed(greetBound)
 				c.Start()
 				if way.conf.Hang != "" {
 					g := r.prog.Next()
-					r.clk.AwaitArms(t, monitorBound, asked+1)
-					r.clk.Advance(monitorBound)
+					r.clk.AwaitArms(t, greetBound, asked+1)
+					r.clk.Advance(greetBound)
 					defer func() {
 						<-g.Gone
 						if g.Alive() {
@@ -706,7 +709,7 @@ func TestLoss(t *testing.T) {
 					f := r.prog.Next()
 					f.Await("cont")
 					if way.conf.Hang != "" {
-						r.clk.AwaitArms(t, monitorBound, asked+2) // the greeting's bound, and the order's
+						r.clk.AwaitArms(t, monitorBound, asked+1)
 						r.clk.Advance(monitorBound)
 					}
 					if w := r.word(); w.Kind != Lost {

@@ -88,7 +88,8 @@ type Fixture struct {
 	Age        string    `json:"age"`
 }
 
-// ExpandBounds is the divergence of an expand refused at tyto's own bounds, where the platform would answer it.
+// ExpandBounds is the divergence of an expand, or a log of whole entries, refused at tyto's own bounds, where the platform would
+// answer it.
 const ExpandBounds = "expand-bounds"
 
 // SettingsEmptied is the divergence of the settings staged for a host, Where, emptied by an image change of the part

@@ -10,16 +10,19 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
@@ -388,6 +391,93 @@ func TestFirmwareRefusedUnread(t *testing.T) {
 			t.Errorf("%s: the ledger holds %+v after uploads that were refused before they began, want none", f.name, got)
 		}
 		w.wantNoCommand("refused uploads")
+	})
+}
+
+// An entry of the catalogue with a size is of the image before whatever a site joins to it. What is shown of the image is the
+// digest of the whole, as its sender has it.
+func TestFirmwareImageOfSize(t *testing.T) {
+	long := slices.Concat(imgGood, []byte(", and more of it"))
+	joined := func(image []byte) []byte { return slices.Concat(image, []byte("\npassword="+leak)) }
+	sets := func(version string, size int) update.Image {
+		return update.Image{Sets: map[string]string{"gpu.firmware": version}, Size: int64(size)}
+	}
+	sized := map[[32]byte]update.Image{sumOf(imgGood): sets("v2", len(imgGood))}
+	nested := map[[32]byte]update.Image{sumOf(imgGood): sets("v2", len(imgGood)), sumOf(long): sets("v3", len(long))}
+	own := maps.Clone(nested)
+	own[sumOf(joined(long))] = sets("v4", 0)
+	type row struct {
+		name      string
+		catalogue map[[32]byte]update.Image
+		image     []byte
+		expect    []byte // what the operator says sets v9
+		want      string // the version set, "" where nothing names the image
+	}
+	for _, c := range []row{
+		{"exactly of the size", sized, imgGood, nil, "v2"},
+		{"with text joined to it", sized, joined(imgGood), nil, "v2"},
+		{"shorter by a byte", sized, imgGood[:len(imgGood)-1], nil, ""},
+		{"as long and another", sized, bytes.ToUpper(imgGood), nil, ""},
+		{"whose whole has the digest that is stated of fewer bytes",
+			map[[32]byte]update.Image{sumOf(imgGood): sets("v2", len(imgGood)-1), sumOf(imgOther): sets("v3", len(imgGood))},
+			imgGood, nil, ""},
+		{"with text joined to it, of an entry with no size", map[[32]byte]update.Image{sumOf(imgGood): sets("v2", 0)},
+			joined(imgGood), nil, ""},
+		{"that holds another at its start", nested, joined(long), nil, "v3"},
+		{"that another begins with", nested, joined(imgGood), nil, "v2"},
+		{"that has an entry of its own beside those of its start", own, joined(long), nil, "v4"},
+		{"that the operator expects whole", sized, joined(imgGood), joined(imgGood), "v9"},
+		{"whose start alone the operator expects", sized, joined(imgGood), imgGood, "v2"},
+	} {
+		t.Run("an image "+c.name, func(t *testing.T) {
+			cfg := updated()
+			cfg.Catalogue = c.catalogue
+			if c.expect != nil {
+				_, err := cfg.Ledger.Expect(update.Expectation{SHA256: hexOf(c.expect),
+					Sets: map[string]string{"gpu.firmware": "v9"}})
+				testkit.Must(t, err)
+			}
+			w := updateRig(t, families[0], cfg)
+			a := w.push(pushURI, c.image)
+			want := update.Run{Target: "push", State: "refused", Phase: "verify", SHA256: hexOf(c.image)}
+			if c.want == "" {
+				w.wantRefusal("the image", a, families[0].forms.Unsupported)
+				w.wantNoCommand("the image")
+			} else {
+				want.Task, _, _, _ = taskOf(t, a)
+				want.State, want.Phase, want.Sets = "completed", "done", map[string]string{"gpu1.firmware": c.want}
+				w.wantCommands("the image", machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending,
+					Version: c.want})
+				wantNoTrace(t, "the image", w, cfg.Ledger, a, leak)
+			}
+			wantRun(t, "the image", cfg.Ledger, want)
+		})
+	}
+	for name, send := range map[string]func(*testing.T, *wrig, []byte) controller.Answer{
+		"in a form": func(_ *testing.T, w *wrig, image []byte) controller.Answer {
+			body, ct := mpart(filePart(image))
+			return w.push(multiURI, body, ct)
+		},
+		"fetched": func(t *testing.T, w *wrig, image []byte) controller.Answer {
+			return w.simple(simpleBody(serve(t, true, plain(served(image))).uri("fw.bin"), "HTTPS"))
+		},
+	} {
+		t.Run("an image with text joined to it "+name, func(t *testing.T) {
+			cfg := fetching(t, new(atomic.Int32))()
+			cfg.Catalogue = sized
+			w := updateRig(t, families[0], cfg)
+			taskOf(t, send(t, w, joined(imgGood)))
+			w.wantCommands("the image", machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending,
+				Version: "v2"})
+		})
+	}
+	t.Run("an image that what is joined to it takes over the bound", func(t *testing.T) {
+		cfg := updated()
+		cfg.Catalogue, cfg.MaxImage = sized, int64(len(imgGood))
+		w := updateRig(t, families[0], cfg)
+		body, ct := mpart(filePart(joined(imgGood)))
+		w.wantRefusal("the image", w.push(multiURI, body, ct), families[0].forms.Malformed)
+		w.wantNoCommand("the image")
 	})
 }
 
@@ -919,8 +1009,14 @@ func TestUpdateWrites(t *testing.T) {
 			"steps that name a refusal not stated": func(u *update.Config) {
 				u.Follows, u.Blocked = func(machine.Instant, []machine.WriteSlot) bool { return true }, "nowhere"
 			},
+			"a requirement that names a refusal not stated": func(u *update.Config) {
+				u.Requires = []update.Requirement{{Refusal: "nowhere"}}
+			},
 			"no bound on an image": func(u *update.Config) { u.MaxImage = 0 },
 			"no ledger":            func(u *update.Config) { u.Ledger = nil },
+			"an install with no rules": func(u *update.Config) {
+				u.Installs = update.Installs{Computer: "host", Part: "board1"}
+			},
 			"a lock whose busy form is a task": func(u *update.Config) {
 				u.Phases = &update.Phases{Verify: update.PhaseTime{For: time.Second}, LockWrites: true}
 				u.Rule = func(string, string) update.FlashRule { return update.FlashRule{} }

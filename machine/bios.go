@@ -52,9 +52,11 @@ func (m *Core) AttachBIOS(computer string, b BIOS) error {
 }
 
 // starts is a computer's power coming on, or a host reset of it ending, by op: its POST begins, after the wait for its BIOS
-// where it has one, as a BIOS reads its controller's boot request at every POST.
+// where it has one, as a BIOS reads its controller's boot request at every POST. One that an image is to be installed on has none
+// of it, nor has one that its hardware keeps from running, which an install does not ask.
 func (m *Core) starts(tx *txn, at time.Time, computer string, op backend.Op) {
-	if !m.awaitBIOS(tx, at, computer) {
+	tx.receive()
+	if !m.installs(tx, at, computer) && !m.halts(tx, at, computer) && !m.awaitBIOS(tx, at, computer) {
 		m.boots(tx, at, computer, op)
 	}
 }
@@ -71,15 +73,6 @@ func (m *Core) awaitBIOS(tx *txn, at time.Time, computer string) bool {
 	tx.sched = append(tx.sched, pending{Due: at.Add(BIOSWait), Target: computer, Event: evAsk})
 	tx.asking = append(tx.asking, computer)
 	return true
-}
-
-// letStart starts the host whose hold ended: a guest that runs still, as one does through a reset's hold, is reset.
-func (m *Core) letStart(tx *txn, at time.Time, computer string) {
-	op := backend.Start
-	if a := m.computers[computer].att; a != nil && a.running {
-		op = backend.Reset
-	}
-	m.boots(tx, at, computer, op)
 }
 
 // waiting says whether a computer's start waits for its BIOS.
@@ -101,7 +94,7 @@ func (m *Core) answered(tx *txn, a Boot) bool {
 func (m *Core) unasked(tx *txn, at time.Time, computer string) {
 	m.boot(tx, Boot{Computer: computer})
 	tx.answered = append(tx.answered, computer)
-	m.letStart(tx, at, computer)
+	m.boots(tx, at, computer, backend.Reset)
 }
 
 // numberAsks numbers the holds that tx began, and takes those it ended, as the commit of it.

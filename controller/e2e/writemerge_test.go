@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -141,6 +142,64 @@ func TestPatchMergesRefused(t *testing.T) {
 	if got := string(w.read(protocolsAt).Body); got != nestedBody {
 		t.Errorf("after the refusals the resource is %s", got)
 	}
+}
+
+// listRig is a controller that keeps the servers of nestedBody, held as captured, as a list of texts, and whether NTP is on.
+func listRig(t *testing.T, held string) *wrig {
+	t.Helper()
+	tree := writeTree()
+	tree[protocolsAt] = allowing("GET, PATCH", strings.Replace(nestedBody, `"Servers":["a"]`, `"Servers":`+held, 1))
+	writes := writesWith(formsA, nil)
+	writes.Properties = map[controller.Place]controller.WriteRule{
+		{Path: protocolsAt, Pointer: "/NTP/On"}:      {Class: controller.WriteStored},
+		{Path: protocolsAt, Pointer: "/NTP/Servers"}: {Class: controller.WriteStored, Strings: true}}
+	return writeRigOn(t, families[0], tree, controller.WithWrites(writes))
+}
+
+// A list of texts is replaced whole, a null in it an element taken away, whether a PATCH or a snapshot gives it. A snapshot holds
+// it, and a factory default takes it back to the captured one.
+func TestPatchTexts(t *testing.T) {
+	const captured = `["a","b",null]`
+	servers := func(what string, w *wrig, want string) {
+		t.Helper()
+		if v, _ := valueAt(t, w.read(protocolsAt), "/NTP/Servers"); !sameJSON(v, want) {
+			t.Errorf("%s: the servers are %s, want %s", what, v, want)
+		}
+	}
+	for _, c := range []struct{ name, value, want string }{
+		{"fewer", `["192.0.2.1"]`, `["192.0.2.1"]`},
+		{"more", `["c","d","e","f"]`, `["c","d","e","f"]`},
+		{"none", `[]`, `[]`},
+		{"an empty text", `["","c"]`, `["","c"]`},
+		{"nulls among them", `[null, "c", null, "<d>", null]`, `["c","<d>"]`},
+		{"nulls alone", `[null,null]`, `[]`},
+	} {
+		w := listRig(t, captured)
+		w.wantDone(c.name, w.write("PATCH", protocolsAt, `{"NTP":{"On":false,"Servers":`+c.value+`}}`))
+		servers(c.name, w, c.want)
+		w.wantStore(c.name, kept(protocolsAt, "/NTP/On", `false`), kept(protocolsAt, "/NTP/Servers", c.want))
+		next := listRig(t, captured)
+		testkit.Must(t, next.sim.Restore(w.sim.Save()))
+		servers(c.name+", restored", next, c.want)
+		next = listRig(t, captured)
+		testkit.Must(t, next.sim.Restore(controller.Durable{Store: []controller.StoredValue{
+			kept(protocolsAt, "/NTP/Servers", c.value)}}))
+		servers(c.name+", restored as given", next, c.want)
+		w.sim.FactoryDefault()
+		w.after(bootPause)
+		servers(c.name+", after a factory default", w, captured)
+	}
+	w := listRig(t, captured)
+	for _, bad := range []string{`"c"`, `null`, `{}`, `["c",1]`, `[true]`, `[{}]`, `[["c"]]`} {
+		w.wantRefusal(bad, w.write("PATCH", protocolsAt, `{"NTP":{"On":false,"Servers":`+bad+`}}`), formsA.TypeError,
+			strings.Trim(bad, `"`), "NTP/Servers")
+		wantDurable(t, w.sim.Restore(controller.Durable{Store: []controller.StoredValue{kept(protocolsAt, "/NTP/Servers", bad)}}),
+			"a restore of %s", bad)
+	}
+	long := `["` + strings.Join(slices.Repeat([]string{strings.Repeat("c", 500)}, 9), `","`) + `"]`
+	w.wantRefusal("texts of more bytes in all than a value may be", w.write("PATCH", protocolsAt, `{"NTP":{"Servers":`+long+`}}`),
+		formsA.Format, long[:256], "NTP/Servers")
+	w.wantStore("the refusals")
 }
 
 // A store that an earlier version kept has an object whole where a client gave one without a member. It is taken as its members,

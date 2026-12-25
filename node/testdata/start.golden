@@ -44,6 +44,78 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
+  {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
+  {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
+  {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
+  {"controller":"bmc","name":"write under a stale tag","value":"412 PreconditionFailed","from":"manual"}
+  {"controller":"bmc","name":"etag form","value":"20 digits","from":"provisional"}
+ ]
+ "warnings": []
+ "unknown": 0
+ "exposure": false
+ "uncalibrated": [
+  {"controller":"bmc","values":["session cap","connection cap","socket guard"]}
+ ]
+ "fixtures": [
+  {"controller":"bmc","level":"L1","taken":"1970-01-01T00:00:00Z","age":"492389h6m7s"}
+ ]
+}
+== card b1 on []
+state: {
+ "card.link.active": {"text":"false","validity":"valid"}
+ "card.mode.active": {"text":"Smart","validity":"valid"}
+ "card.nic.active": {"text":"40.1","validity":"valid"}
+ "card.platform-key.active": {"text":"false","validity":"valid"}
+ "card.secure-boot.active": {"text":"false","validity":"valid"}
+ "disk.loader.active": {"text":"7","validity":"valid"}
+ "disk.os.active": {"text":"2.0","validity":"valid"}
+ "host.boot-progress": {"text":"SystemHardwareInitializationComplete","validity":"valid"}
+ "host.power": {"text":"on","validity":"valid"}
+ "node.power": {"text":"main","validity":"valid"}
+ "q:card.asserted": {"text":"0","validity":"valid"}
+}
+scheduled: []
+run-validity: {
+ "mode": {"run":"L0"}
+ "unvalidated": [
+  {"controller":"bmc","key":"plain","why":"the capture gives no BMC image: family defaults"}
+ ]
+ "pins": []
+ "source": [
+  {"controller":"bmc","name":"served on family","value":"plain","from":"roost"}
+  {"controller":"bmc","name":"uncaptured slash form","value":"answers as the captured form","from":"provisional"}
+  {"controller":"bmc","name":"host POST sequence","value":"PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each","from":"provisional"}
+  {"controller":"bmc","name":"host OS response","value":"honours after 1s","from":"provisional"}
+  {"controller":"bmc","name":"host power delay","value":"2s","from":"provisional"}
+  {"controller":"bmc","name":"controller boot","value":"30s","from":"provisional"}
+  {"controller":"bmc","name":"not-found form","value":"redfish","from":"provisional"}
+  {"controller":"bmc","name":"error envelope","value":"direct","from":"provisional"}
+  {"controller":"bmc","name":"error code","value":"Base.1.20.","from":"provisional"}
+  {"controller":"bmc","name":"message id","value":"Base.1.20.","from":"provisional"}
+  {"controller":"bmc","name":"method not allowed message","value":"GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"session cap","value":"4096","from":"provisional"}
+  {"controller":"bmc","name":"session timeout where none is captured","value":"30m0s","from":"provisional"}
+  {"controller":"bmc","name":"unauthorised form","value":"401 Basic","from":"provisional"}
+  {"controller":"bmc","name":"login refusal form","value":"401 Basic","from":"provisional"}
+  {"controller":"bmc","name":"session table full form","value":"503","from":"provisional"}
+  {"controller":"bmc","name":"malformed body form","value":"400","from":"provisional"}
+  {"controller":"bmc","name":"forbidden form","value":"403","from":"provisional"}
+  {"controller":"bmc","name":"logout form","value":"204","from":"provisional"}
+  {"controller":"bmc","name":"session resource","value":"#Session.v1_9_0.Session \"User Session\"","from":"provisional"}
+  {"controller":"bmc","name":"token form","value":"32 of 16 characters","from":"provisional"}
+  {"controller":"bmc","name":"session collection where none is captured","value":"132 bytes","from":"provisional"}
+  {"controller":"bmc","name":"write applied","value":"204 ","from":"provisional"}
+  {"controller":"bmc","name":"write while not ready","value":"503 ServiceTemporarilyUnavailable","from":"provisional"}
+  {"controller":"bmc","name":"write in lockdown","value":"403 OperationNotAllowed","from":"provisional"}
+  {"controller":"bmc","name":"property not writable","value":"400 PropertyNotWritable","from":"provisional"}
+  {"controller":"bmc","name":"value not in list","value":"400 PropertyValueNotInList","from":"provisional"}
+  {"controller":"bmc","name":"value of another type","value":"400 PropertyValueTypeError","from":"provisional"}
+  {"controller":"bmc","name":"value too long","value":"400 PropertyValueFormatError","from":"provisional"}
+  {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
+  {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
+  {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -117,6 +189,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -265,6 +338,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -381,6 +455,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -455,6 +530,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -583,6 +659,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -652,6 +729,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -714,6 +792,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -777,6 +856,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -838,6 +918,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -899,6 +980,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -961,6 +1043,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1025,6 +1108,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1054,7 +1138,7 @@ state: {
  "q:/redfish/v1/Systems/Far_0/Processors/Cpu_1#/SerialNumber": {"text":"PAIR-CPU-0002","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0#/PowerState": {"text":"On","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber": {"text":"PAIR-CPU-0001","validity":"valid"}
- "q:chassis.power0": {"text":"","validity":"not-sampled"}
+ "q:chassis.power0": {"text":"900","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -1113,6 +1197,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1143,7 +1228,7 @@ state: {
  "q:/redfish/v1/Systems/1#/SerialNumber": {"text":"PAIR-SYS-0001","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0#/PowerState": {"text":"On","validity":"valid"}
  "q:/redfish/v1/Systems/Near_0/Processors/Cpu_0#/SerialNumber": {"text":"PAIR-CPU-0001","validity":"valid"}
- "q:chassis.power0": {"text":"","validity":"not-sampled"}
+ "q:chassis.power0": {"text":"900","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -1196,6 +1281,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1261,6 +1347,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1324,7 +1411,7 @@ state: {
  "q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_1#/LinkStatus": {"text":"LinkUp","validity":"valid"}
  "q:/redfish/v1/Systems/Board_0/Processors/Accel_7/Ports/Link_2#/LinkStatus": {"text":"LinkUp","validity":"valid"}
  "q:accel1.serial": {"text":"RELAY-ACC-0001","validity":"valid"}
- "q:accel1.temp0": {"text":"","validity":"not-sampled"}
+ "q:accel1.temp0": {"text":"42.4","validity":"valid"}
  "q:chassis.exhaust0": {"text":"30.0","validity":"valid"}
  "q:chassis.inlet0": {"text":"24.5","validity":"valid"}
  "q:chassis.power0": {"text":"900","validity":"valid"}
@@ -1383,6 +1470,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1468,6 +1556,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1543,6 +1632,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1606,6 +1696,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1674,6 +1765,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1738,6 +1830,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1802,6 +1895,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1864,6 +1958,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -1991,6 +2086,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -2107,6 +2203,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -2170,6 +2267,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -2231,6 +2329,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -2293,6 +2392,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
@@ -2362,6 +2462,7 @@ run-validity: {
   {"controller":"bmc","name":"malformed write","value":"400 MalformedJSON","from":"provisional"}
   {"controller":"bmc","name":"action not supported","value":"400 ActionNotSupported","from":"provisional"}
   {"controller":"bmc","name":"write the machine refused","value":"500 GeneralError","from":"provisional"}
+  {"controller":"bmc","name":"write refused in a transition","value":"409 ResourceInUse","from":"provisional"}
   {"controller":"bmc","name":"create of what exists","value":"400 ResourceAlreadyExists","from":"provisional"}
   {"controller":"bmc","name":"create missing a property","value":"400 PropertyMissing","from":"provisional"}
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}

@@ -3,8 +3,8 @@
 package update
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"net"
@@ -34,33 +34,37 @@ var errFetch = errors.New("update: an image that could not be fetched")
 // among HTTP and HTTPS. The fetch asks for the address once and follows at most three redirects, each to a protocol
 // listed and an address that holds no login, which net/http would otherwise send. It does not check a certificate, as a
 // BMC does not, takes no proxy from the environment and sends nothing of the client's: no credentials and no body. It
-// hashes the image as it arrives, under the update's bound, and keeps none of it.
+// hashes the image as it arrives, under its own bound or else the update's, and keeps none of it.
 type Fetch struct {
 	Protocols []string
+	// MaxImage is the most bytes of an image that is fetched, the update's own bound where zero.
+	MaxImage int64
 	// Limit is how long a fetch may take, from its dial to the last byte of the image. It is a wall-time deadline on the
 	// connection, as a socket's deadline is, and no logic: the node's clock is not what a server answers by.
 	Limit time.Duration
-	dial  func(ctx context.Context, network, addr string) (net.Conn, error) // nil dials as net.Dialer does
+	// Background has the update answered before its image is fetched, and the fetch go on whether its client stays or not.
+	Background bool
+	dial       func(ctx context.Context, network, addr string) (net.Conn, error) // nil dials as net.Dialer does
 }
 
-// valid says whether the fetch can be run: it has a limit, and protocols that it reads.
+// valid says whether the fetch can be run: it has a limit, no bound below zero, and protocols that it reads.
 func (f *Fetch) valid() bool {
-	return f.Limit > 0 && len(f.Protocols) > 0 &&
+	return f.Limit > 0 && f.MaxImage >= 0 && len(f.Protocols) > 0 &&
 		!slices.ContainsFunc(f.Protocols, func(p string) bool { _, ok := fetchSchemes[p]; return !ok })
 }
 
-// Get is the digest of the image at u, or errFetch.
-func (f *Fetch) Get(ctx context.Context, u *url.URL, max int64) (sum [32]byte, err error) {
+// Get is the digest of the image at u, read for sizes, or errFetch. The image is held to max where the fetch has no bound.
+func (f *Fetch) Get(ctx context.Context, u *url.URL, max int64, sizes []int64) (Digest, error) {
 	schemes := make([]string, 0, len(f.Protocols))
 	for _, p := range f.Protocols {
 		schemes = append(schemes, fetchSchemes[p])
 	}
-	h := sha256.New()
-	if _, err := (&fetch.Fetch{Schemes: schemes, Max: max, Total: f.Limit, Dial: f.dial}).Get(ctx, u, h); err != nil {
-		return sum, errFetch
+	d := digesting(sizes)
+	get := fetch.Fetch{Schemes: schemes, Max: cmp.Or(f.MaxImage, max), Total: f.Limit, Dial: f.dial}
+	if _, err := get.Get(ctx, u, d); err != nil {
+		return Digest{}, errFetch
 	}
-	copy(sum[:], h.Sum(nil))
-	return sum, nil
+	return d.digest(), nil
 }
 
 // simpleParams are the parameters of a SimpleUpdate that tyto reads. Those a multipart update shares are held to the
@@ -88,8 +92,10 @@ type SimpleRefusal struct {
 }
 
 // SimpleRequest is the address that a SimpleUpdate body names, over one of protocols, and the targets it names, or what
-// refuses it. The address's scheme must be the protocol's where the body names one, and one of protocols' where it does
-// not. It judges the form of the request and never the reach of the address: that is for the fetch.
+// refuses it. An address with no scheme has that of the protocol the body names; one with a scheme keeps it whatever
+// protocol of protocols is named, as the DMTF has a service ignore the parameter there. Either way the scheme must be one
+// of protocols'. A refusal repeats the address as it was sent, but for a login and a query. It judges the form of the request and
+// never the reach of the address: that is for the fetch.
 func SimpleRequest(body []byte, protocols []string) (u *url.URL, targets []string, bad *SimpleRefusal) {
 	var p simpleParams
 	if jsonv2.Unmarshal(body, &p) != nil || p.ImageURI == "" || !p.valid() {
@@ -98,23 +104,31 @@ func SimpleRequest(body []byte, protocols []string) (u *url.URL, targets []strin
 	if p.TransferProtocol != "" && !slices.Contains(protocols, p.TransferProtocol) {
 		return nil, nil, &SimpleRefusal{NotListed, "TransferProtocol", p.TransferProtocol}
 	}
-	u, ok := imageURL(p.ImageURI)
-	if ok && p.TransferProtocol != "" {
-		ok = fetchSchemes[p.TransferProtocol] == u.Scheme
+	image := p.ImageURI
+	if p.TransferProtocol != "" && !hasScheme(image) {
+		image = fetchSchemes[p.TransferProtocol] + "://" + strings.TrimPrefix(image, "//")
 	}
-	if ok && p.TransferProtocol == "" {
-		ok = slices.ContainsFunc(protocols, func(q string) bool { return fetchSchemes[q] == u.Scheme })
-	}
+	u, ok := imageURL(image)
+	ok = ok && len(p.ImageURI) <= maxImageURI &&
+		slices.ContainsFunc(protocols, func(q string) bool { return fetchSchemes[q] == u.Scheme })
 	if !ok {
-		return nil, nil, &SimpleRefusal{NotAddress, "ImageURI", withoutLogin(p.ImageURI)}
+		return nil, nil, &SimpleRefusal{NotAddress, "ImageURI", ShownAddress(p.ImageURI)}
 	}
 	return u, p.Targets, nil
 }
 
-// imageURL is image as an address with a host and no login, no longer than a client has cause to send, and of no
-// character an address may not hold. Its scheme is for the protocol to judge.
+// hasScheme says whether image begins with a URL scheme. A name before a digit is a host and its port, though a URL's
+// grammar reads it as a scheme.
+func hasScheme(image string) bool {
+	colon := strings.Index(image, ":") + 1
+	port := colon < len(image) && image[colon] >= '0' && image[colon] <= '9'
+	return isScheme(image[:colon]) && !port
+}
+
+// imageURL is image as an address with a host and no login, and of no character an address may not hold. Its length and
+// its scheme are for the caller to judge.
 func imageURL(image string) (*url.URL, bool) {
-	if len(image) > maxImageURI || strings.ContainsFunc(image, Unaddressable) {
+	if strings.ContainsFunc(image, Unaddressable) {
 		return nil, false
 	}
 	u, err := url.Parse(image)
@@ -124,20 +138,27 @@ func imageURL(image string) (*url.URL, bool) {
 	return u, true
 }
 
-// withoutLogin is image with any login it holds taken out, so that a refusal never repeats one: all after the scheme's
-// "//", or from the start where it has none, up to the last "@". An address may hold an "@" after its host, but a
-// login may hold "/", "?" or "#" as typed, so more than a login may go. A "//" that no scheme or nothing precedes is part
-// of the login.
-func withoutLogin(image string) string {
-	at := strings.LastIndex(image, "@")
+// ShownAddress is image as a refusal repeats it. It has no login: all after the scheme's "//", or from the start where it has
+// none, up to the last "@". An address may hold an "@" after its host, but a login may hold a "/" as typed, so more than a login
+// may go. A "//" that no scheme or nothing precedes is part of the login. Nor has it a query or a fragment, where a signature or
+// a token may be. Where a "?" or a "#" comes before that "@", which may be of a login or of a query, no more than the scheme is
+// left.
+func ShownAddress(image string) string {
+	at, query := strings.LastIndex(image, "@"), strings.IndexAny(image, "?#")
 	if at < 0 {
+		if query >= 0 {
+			image = image[:query]
+		}
 		return image
 	}
 	from := 0
 	if i := strings.Index(image, "//"); i >= 0 && i < at && (i == 0 || isScheme(image[:i])) {
 		from = i + 2
 	}
-	return image[:from] + image[at+1:]
+	if query >= 0 && query < at {
+		return image[:from]
+	}
+	return image[:from] + ShownAddress(image[at+1:])
 }
 
 // isScheme says whether s is a URL scheme and its colon.

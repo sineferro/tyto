@@ -123,6 +123,34 @@ func (c onCapture) takes(v json.RawMessage) Verdict {
 	return Unjudged
 }
 
+// texts judges v as a list of texts, and gives what is kept of it: a null in it is an element taken away.
+func texts(v json.RawMessage) (json.RawMessage, Verdict) {
+	var given []json.RawMessage
+	if JSONKind(v) != '[' || json.Unmarshal(v, &given) != nil ||
+		slices.ContainsFunc(given, func(e json.RawMessage) bool { return JSONKind(e) != '"' && JSONKind(e) != 'n' }) {
+		return nil, TypeError
+	}
+	if len(given) > maxTexts || slices.ContainsFunc(given, func(e json.RawMessage) bool { return len(e) > maxText }) {
+		return nil, FormatError
+	}
+	held := []byte("[")
+	nulls := false
+	for _, e := range given {
+		if JSONKind(e) == 'n' {
+			nulls = true
+			continue
+		}
+		if len(held) > 1 {
+			held = append(held, ',')
+		}
+		held = append(held, e...)
+	}
+	if !nulls {
+		return v, Unjudged // in the bytes it was given in, as every other value is kept
+	}
+	return append(held, ']'), Unjudged
+}
+
 // JSONKind is the kind of the value v holds: 'b' for a boolean, '0' for a number, else its first byte, and 0 for none.
 func JSONKind(v json.RawMessage) byte {
 	v = json.RawMessage(strings.TrimSpace(string(v)))

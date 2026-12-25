@@ -24,8 +24,9 @@ import (
 // machine, are kept as far as the new level holds them: a controller it does not serve is dark, its state held aside
 // for a level that serves it again. The active slots of the firmware the bundle states hold the versions it states, and
 // the node takes them, as it takes the slots a self-levelling finds.
-// The sessions and the pins are lost. The listeners, certificate, clock, identity, accounts, protocol faults, session
-// timeout override, run validity's failures and unmodelled writes carry on, as across a restart.
+// The sessions and the pins are lost, and an account made with a name that the new level has no path for. The listeners,
+// certificate, clock, identity, accounts, protocol faults, session timeout override, run validity's failures and unmodelled
+// writes carry on, as across a restart.
 //
 // A bundle the tree lacks, or one the roost cannot serve, is a refusal of the request; a bundle the tree's firmware
 // steps do not let follow the one the node is at, and a level that cannot hold the node's state, are conflicts, and any

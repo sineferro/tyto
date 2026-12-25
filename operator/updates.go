@@ -11,7 +11,7 @@ import (
 	"github.com/sineferro/tyto/controller/update"
 )
 
-// expectBody is what an image is, by the SHA-256 of its bytes: the versions it sets by firmware key, or the refusal it is
+// expectBody is what an image is, by the SHA-256 of all its bytes: the versions it sets by firmware key, or the refusal it is
 // refused with; exactly one of the two.
 type expectBody struct {
 	SHA256 string            `json:"sha256" pattern:"^[0-9a-f]{64}$"`

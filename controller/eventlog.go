@@ -96,10 +96,12 @@ type logbook struct {
 type grown struct {
 	EventLog
 	head     []wire.Header
-	shell    []byte   // the collection as captured, its next page unlinked
-	dated    []byte   // the service's captured DateTime, whose form an entry's date takes; nil for none
-	captured [][]byte // the members captured, oldest first
-	kept     int      // how many of captured the log still holds, the newest of them
+	shell    []byte            // the collection as captured, its next page unlinked
+	dated    []byte            // the service's captured DateTime, whose form an entry's date takes; nil for none
+	captured [][]byte          // the members captured, oldest first
+	whole    bool              // its collection holds entries whole, not links
+	restated map[string][]byte // by path, the captured members that its collection holds in another form than captured
+	kept     int               // how many of captured the log still holds, the newest of them
 	added    []AppendedEntry
 	next     int
 	first    int // the id the log appends first, as composed
@@ -139,6 +141,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 				g.dated = svc.Body[v.Start:v.End]
 			}
 		}
+		s.stateMembers(g)
 		g.first = highestID(items, nil) + 1
 		g.reset()
 		b.logs = append(b.logs, g)
@@ -147,6 +150,32 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		b.sent = newSender(s, w.Events)
 	}
 	return b, nil
+}
+
+// stateMembers settles which form the members of g's collection have, that of its model or of what was captured, and puts the
+// captured ones of the other form in it: one whose entry was not captured by itself stays as it is.
+func (s *Sim) stateMembers(g *grown) {
+	link := func(item []byte) bool { _, ok := rfbody.Reference(item); return ok }
+	g.whole = g.Model.Members == platform.LogWhole ||
+		g.Model.Members == "" && slices.ContainsFunc(g.captured, func(it []byte) bool { return !link(it) })
+	if g.Model.Members == "" {
+		return
+	}
+	g.restated = map[string][]byte{}
+	for _, it := range g.captured {
+		if link(it) != g.whole {
+			continue
+		}
+		p := memberID(it)
+		res, ok := s.src.Captured(p)
+		if !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
+			continue
+		}
+		g.restated[p] = res.Body
+		if !g.whole {
+			g.restated[p] = ref(p)
+		}
+	}
 }
 
 // reset has g hold what was captured, as composed.
@@ -462,8 +491,11 @@ func logAt(logs []*grown, p string) (g *grown, member bool) {
 	return nil, false
 }
 
-// grownAt is the answer a grown log gives at p as of view, as resourceOf gives it.
+// grownAt is the answer a grown log, or a collection of certificates, gives at p as of view, as resourceOf gives it.
 func (s *Sim) grownAt(p string, view View) (res Resource, held, mine bool) {
+	if res, held, mine := s.certificatesAt(p, view); mine {
+		return res, held, true
+	}
 	if m := s.remembered(view); m != nil {
 		return resourceOf(m.logs, p)
 	}
@@ -487,12 +519,23 @@ func resourceOf(logs []*grown, p string) (res Resource, held, mine bool) {
 	}
 	head := slices.Clone(g.head)
 	if !member {
-		if g.kept == len(g.captured) && len(g.added) == 0 {
+		if g.kept == len(g.captured) && len(g.added) == 0 && len(g.restated) == 0 {
 			return Resource{}, true, true // as captured, its pages too
 		}
 		items := slices.Clone(g.captured[len(g.captured)-g.kept:])
+		if len(g.restated) > 0 {
+			for i, it := range items {
+				if in, ok := g.restated[memberID(it)]; ok {
+					items[i] = in
+				}
+			}
+		}
 		for _, a := range g.added {
-			items = append(items, ref(g.entryPath(a.ID)))
+			if g.whole {
+				items = append(items, g.entry(a))
+			} else {
+				items = append(items, ref(g.entryPath(a.ID)))
+			}
 		}
 		return Resource{Status: http.StatusOK, Header: head, Body: withMembers(g.shell, items)}, true, true
 	}
@@ -508,7 +551,7 @@ func resourceOf(logs []*grown, p string) (res Resource, held, mine bool) {
 	return Resource{}, false, true
 }
 
-// logged is the body a grown log answers at p as of view with in place of the capture, and whether it holds one there; mine is
+// logged is the body grownAt answers at p as of view with in place of the capture, and whether it holds one there; mine is
 // false where the capture answers.
 func (s *Sim) logged(p string, view View) (body []byte, held, mine bool) {
 	g, held, mine := s.grownAt(p, view)

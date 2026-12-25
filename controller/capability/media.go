@@ -152,7 +152,7 @@ func (m *media) action(path string, props []controller.Property) controller.Acti
 	}
 	if !hasProtocol && m.optional && hasImage {
 		if protocol, hasProtocol = m.protocolOf(image), true; protocol == "" {
-			return controller.ActionOutcome{Verdict: controller.FormatError, Property: imageAt[1:]}
+			return controller.ActionOutcome{Verdict: controller.FormatError, Property: imageAt[1:], Address: true}
 		}
 	}
 	switch {
@@ -161,7 +161,7 @@ func (m *media) action(path string, props []controller.Property) controller.Acti
 	case !slices.Contains(m.protocols, protocol):
 		return controller.ActionOutcome{Verdict: controller.NotInList, Property: protoAt[1:]}
 	case !parsable(image, protocol):
-		return controller.ActionOutcome{Verdict: controller.FormatError, Property: imageAt[1:]}
+		return controller.ActionOutcome{Verdict: controller.FormatError, Property: imageAt[1:], Address: true}
 	}
 	return controller.ActionOutcome{Verdict: controller.Passed,
 		Act: machine.Media{Computer: m.computer, Slot: m.slots[slot], Image: image},

@@ -34,6 +34,9 @@ var epoch = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 
 const within = 10 * time.Minute
 
+// lingers is how many timers as long as linger are armed once a run lingers: the greetings of its two launches took the others.
+const lingers = 3
+
 func TestMain(m *testing.M) {
 	qemutest.Main()
 	os.Exit(m.Run())
@@ -261,7 +264,7 @@ func TestRun(t *testing.T) {
 			b.write(banner)
 			b.clk.AwaitArms(t, time.Second, 1)
 			b.clk.Advance(2 * time.Second) // the poll asks, and the answer is told
-			b.clk.AwaitArms(t, linger, 1)
+			b.clk.AwaitArms(t, linger, lingers)
 			b.write(prompt)
 			b.clk.Advance(linger)
 			r := b.wait()
@@ -397,7 +400,7 @@ func TestRun(t *testing.T) {
 			b.start()
 			b.clk.AwaitArms(t, time.Second, 1)
 			b.clk.Advance(time.Second)
-			b.clk.AwaitArms(t, linger, 1)
+			b.clk.AwaitArms(t, linger, lingers)
 			b.cancel()
 			r := b.wait()
 			if !r.Interrupted || !r.Answered() || !strings.Contains(text(r), "stopped: interrupted\n") {
@@ -907,7 +910,7 @@ func TestPrintedFile(t *testing.T) {
 			b.sweep()
 			b.clk.AwaitArms(t, time.Second, 1)
 			b.clk.Advance(2 * time.Second) // below the poll's own bound, which a longer move would pass
-			b.clk.AwaitArms(t, linger, 1)
+			b.clk.AwaitArms(t, linger, lingers)
 			b.clk.Advance(linger)
 			r := b.wait()
 			rec := loads(t, "boot", r.File())

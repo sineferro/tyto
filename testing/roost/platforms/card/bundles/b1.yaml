@@ -1,0 +1,4 @@
+apiVersion: roost/v1
+kind: Bundle
+controllers: {bmc: L1}
+components: {card.nic: "40.1", disk.os: "2.0", disk.loader: "7"}

@@ -94,8 +94,23 @@ served with `--replay-writes=pin`.
 
 What a client may change beyond the machine's power and boot is what the tree's sets switch on
 ([capabilities.md][roost: capabilities.md]): firmware updates, staged BIOS settings, writes that do machine acts,
-event subscriptions and the event stream, a replaced certificate and attested parts. A client may also write the account
-policy and the session timeout ([operator.md](operator.md#accounts-and-sessions)).
+event subscriptions and the event stream, a replaced certificate, the certificates of a collection and attested parts.
+A client may also write the account policy and the session timeout ([operator.md](operator.md#accounts-and-sessions)).
+
+### Secure Boot
+
+A tree shows Secure Boot by three things: the choice of a part that `SecureBootEnable` sets, with the resets that it waits
+for; the `certificates` of the databases, the platform key's with a choice of its own; and `stated` rows that show both in
+words. The invented card of the test roost has them, and its scenario `secure-boot` is what a client sends:
+
+```
+tyto serve --roost testing/roost --platform card --accounts accounts
+```
+
+The card's `SecureBootCurrentBoot` reads `Enabled` once both choices are in effect, and `Disabled` without a platform key,
+whatever a client enabled. That is all that the certificates do. tyto checks no signature, no date and no chain by them, and
+starts an unsigned image as it does a signed one. The computer's virtual machine or program is not given them: its firmware
+starts what it finds, with Secure Boot shown as enabled or not.
 
 ## Serve a scenario's start
 

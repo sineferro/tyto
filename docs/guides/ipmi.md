@@ -554,7 +554,8 @@ The boot flags, parameter 5 of the boot options, are the controller's boot overr
 `Boot`. A write over either surface shows on both, unless the set [splits the
 stores](#where-ipmi-has-a-boot-store-of-its-own). A Set passes what a PATCH of the override does. Lockdown refuses it,
 an update that locks the controller's writes does, and what the set or the capture does not take has the code for
-`field`, CCh by default.
+`field`, CCh by default. The flags are the system's override also where a settings resource takes it, beside the system or
+alone.
 
 | Boot flags | The override |
 |---|---|

@@ -16,7 +16,8 @@ import (
 )
 
 // machineActs are the forms a set states as machine acts: the value that names each act, by the action a POST takes it
-// at, the place a PATCH of it sets, or for a form taken by the other method, the method, path and pointer.
+// at, the place a PATCH of it sets, or for a form taken by the other method, the method, path and pointer. A form of a POST
+// that holds nothing has no pointer and an empty value.
 type machineActs struct {
 	actions map[string]named
 	places  map[controller.Place]named
@@ -55,7 +56,7 @@ func buildMachineActs(s *Set, b *building, caps platform.Capabilities) error {
 		}
 	}
 	for pl, acts := range m.places {
-		s.owners[pl] = acts
+		s.owners[pl] = &acts
 	}
 	s.parts = append(s.parts, m)
 	s.acts = m
@@ -97,22 +98,26 @@ func (m *machineActs) properties(out map[controller.Place]controller.WriteRule) 
 
 func (*machineActs) shown(string, machine.Instant) []controller.Property { return nil }
 
-// action takes a POST of a stated action whose body holds only the value that names its act; any other is left to the
-// family, as where none is stated.
+// action takes a POST of a stated action whose body holds only the value that names its act, or nothing where the form states
+// nothing; any other is left to the family, as where none is stated.
 func (m *machineActs) action(path string, props []controller.Property) controller.ActionOutcome {
 	return taken(m.actions, path, props)
 }
 
-// form takes a form stated by the method its path does not imply, whose body holds only the value that names its act.
+// form takes a form stated by the method its path does not imply, of a body as action takes.
 func (m *machineActs) form(method, path string, props []controller.Property) controller.ActionOutcome {
 	return taken(m.others, method+" "+path, props)
 }
 
 func taken(acts map[string]named, form string, props []controller.Property) controller.ActionOutcome {
-	if len(props) != 1 {
-		return controller.ActionOutcome{}
+	var act machine.Act
+	switch len(props) {
+	case 0:
+		act = acts[form+"#"][""]
+	case 1:
+		act = acts[form+"#"+props[0].Pointer].of(props[0])
 	}
-	if act := acts[form+"#"+props[0].Pointer].of(props[0]); act != nil {
+	if act != nil {
 		return controller.ActionOutcome{Verdict: controller.Passed, Act: act}
 	}
 	return controller.ActionOutcome{}
@@ -135,9 +140,4 @@ func (n named) check(p controller.Property) controller.Verdict {
 	return controller.Passed
 }
 
-func (n named) act(props []controller.Property, _ machine.Instant) machine.Act {
-	if len(props) != 1 {
-		return nil
-	}
-	return n.of(props[0])
-}
+func (n named) act(props []controller.Property, _ machine.Instant) machine.Act { return n.of(props[0]) }

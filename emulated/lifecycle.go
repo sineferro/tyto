@@ -258,6 +258,9 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	}
 	c.goroutine(r, func() { proc.Drain(func() { c.drain(proc, r.ring) }) })
 	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) }, resetName)
+	if errors.Is(err, qmp.ErrLate) {
+		return r, ErrLate
+	}
 	if err != nil {
 		return r, ErrStart
 	}

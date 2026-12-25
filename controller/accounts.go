@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"slices"
@@ -144,6 +145,33 @@ func validName(s string) bool {
 	return !unicode.IsSpace(first) && !unicode.Is(unicode.M, first) && !unicode.IsSpace(last)
 }
 
+// ErrAccountName is an account configured under a name that makes no path, on a controller that names accounts by their users.
+var ErrAccountName = errors.New("controller: the user name of an account it is configured with makes no path, " +
+	"which its family names accounts by")
+
+// names says whether s may name an account of t: a valid name, and where accounts are named by their users one that is a
+// segment of a path as it is written, with nothing to escape.
+func (t *table) names(s string) bool {
+	return validName(s) && (!t.rules.ByName || s != "." && s != ".." && !strings.ContainsFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') &&
+			!strings.ContainsRune("-._~!$&'()*+,;=@", r)
+	}))
+}
+
+// segment is the last segment of a's path, and its Id: its name where t names accounts by their users, else its number. It
+// requires t.mu held.
+func (t *table) segment(a *account) string {
+	if t.rules.ByName {
+		return a.name
+	}
+	return a.id
+}
+
+// at is the account whose path ends in segment. It requires t.mu held.
+func (t *table) at(segment string) *account {
+	return first(t.accounts, func(a *account) bool { return t.segment(a) == segment })
+}
+
 // validPassword says whether s is a password a login could present that the policy allows, counted in characters.
 func (t *table) validPassword(s string) bool {
 	if s == "" || len(s) > maxCredential || !utf8.ValidString(s) || strings.ContainsFunc(s, unshown) {
@@ -195,7 +223,7 @@ func (s *Sim) accountsCollection(path string) bool {
 	return s.accts != "" && (path == s.accts || path == s.accts+"/")
 }
 
-// accountMember is the id of the account path names, in either slash form.
+// accountMember is the last segment of the path of an account that path is, in either slash form.
 func (s *Sim) accountMember(path string) (string, bool) {
 	if s.accts == "" {
 		return "", false
@@ -231,7 +259,7 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 	if !member {
 		return false, false
 	}
-	a := s.table.byID(id)
+	a := s.table.at(id)
 	own := a != nil && a.name == p.user
 	reach := a == nil || own || covers(held, s.held(a.role))
 	manager := slices.Contains(held, "ConfigureUsers")
@@ -251,6 +279,28 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 	return false, false
 }
 
+// inAccounts says whether path is the account collection or one of its members, where the controller serves its own accounts
+// there: one that does not model writes answers as the capture does.
+func (s *Sim) inAccounts(path string) bool {
+	_, member := s.accountMember(path)
+	return s.writeRules != nil && s.table != nil && (member || s.accountsCollection(path))
+}
+
+// accountAt is what a GET of the account collection or one of its members at path reads, and whether there is one there.
+func (s *Sim) accountAt(path string, now time.Time) ([]byte, bool) {
+	if s.accountsCollection(path) {
+		return s.listAccounts(now).Body, true
+	}
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	id, _ := s.accountMember(path)
+	a := s.table.at(id)
+	if a == nil {
+		return nil, false
+	}
+	return s.accountBody(a), true
+}
+
 func (t *table) byID(id string) *account {
 	return first(t.accounts, func(a *account) bool { return a.id == id })
 }
@@ -259,7 +309,7 @@ func (t *table) byID(id string) *account {
 // check and the write gates. It reports false for any other request, and on a controller that does not model
 // writes, which answers as the capture does.
 func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, bool) {
-	if s.writeRules == nil || s.accts == "" || s.table == nil {
+	if !s.inAccounts(r.Path) {
 		return Answer{}, false
 	}
 	if s.accountsCollection(r.Path) {
@@ -271,14 +321,11 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 		}
 		return Answer{}, false
 	}
-	id, member := s.accountMember(r.Path)
-	if !member {
-		return Answer{}, false
-	}
+	id, _ := s.accountMember(r.Path)
 	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	a := t.byID(id)
+	a := t.at(id)
 	if a == nil {
 		return s.missing(r.Path, now), true
 	}
@@ -390,6 +437,7 @@ func (s *Sim) accountBody(a *account) []byte {
 	type links struct {
 		Role ref `json:"Role"`
 	}
+	id := s.table.segment(a)
 	b, _ := json.Marshal(struct { // strings, bools and a null only
 		Type     string    `json:"@odata.type"`
 		ODataID  string    `json:"@odata.id"`
@@ -402,7 +450,7 @@ func (s *Sim) accountBody(a *account) []byte {
 		Password *struct{} `json:"Password"` // never set: an account's password is never shown
 		Types    []string  `json:"AccountTypes"`
 		Links    links     `json:"Links"`
-	}{Type: "#ManagerAccount.v1_14_2.ManagerAccount", ODataID: s.accts + "/" + a.id, ID: a.id, Name: "User Account",
+	}{Type: "#ManagerAccount.v1_14_2.ManagerAccount", ODataID: s.accts + "/" + id, ID: id, Name: "User Account",
 		UserName: a.name, RoleID: a.role, Enabled: a.enabled, Locked: s.table.now().Before(a.lockedTo),
 		Types: []string{"Redfish"}, Links: links{ref{s.roles + "/" + a.role}}})
 	return b
@@ -414,7 +462,7 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 	s.table.mu.Lock()
 	ids := make([]string, len(s.table.accounts))
 	for i, a := range s.table.accounts {
-		ids[i] = s.accts + "/" + a.id
+		ids[i] = s.accts + "/" + s.table.segment(a)
 	}
 	s.table.mu.Unlock()
 	res, held := s.src.Captured(s.accts)
@@ -477,7 +525,7 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 		}
 	}
 	user, ok := text(vals["UserName"])
-	if !ok || !validName(user) {
+	if !ok || !t.names(user) {
 		return s.reply(f.Format.V, now, "UserName", "", "UserName")
 	}
 	role, ok := text(vals["RoleId"])
@@ -506,7 +554,8 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 	a := &account{name: user, role: role, password: t.secretOf(password), enabled: string(vals["Enabled"]) != "false",
 		user: t.freeUser(t.accounts), access: defaultAccess}
 	t.add(a)
-	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now), wire.Header{Name: "Location", Value: s.accts + "/" + a.id})
+	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now),
+		wire.Header{Name: "Location", Value: s.accts + "/" + t.segment(a)})
 	return Answer{Status: http.StatusCreated, Header: h, Body: s.accountBody(a)}
 }
 
@@ -578,7 +627,7 @@ func (s *Sim) restorableAccounts(t *table, cs []SavedAccount, next int, since ti
 			continue
 		}
 		n, err := strconv.Atoi(c.ID)
-		if err != nil || strconv.Itoa(n) != c.ID || n <= 0 || n >= maxNextID || !validName(c.UserName) ||
+		if err != nil || strconv.Itoa(n) != c.ID || n <= 0 || n >= maxNextID || !t.names(c.UserName) ||
 			!s.ranked(t, c) || slices.ContainsFunc(out, func(a *account) bool {
 			return a.id == c.ID || strings.EqualFold(a.name, c.UserName)
 		}) {

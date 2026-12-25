@@ -153,6 +153,22 @@ func TestEventLog(t *testing.T) {
 				t.Errorf("the power-off's entry is %+v, want the power-off alone", e)
 			}
 		})
+		t.Run("a reading that the machine starts at appends none, and one it comes to later does", func(t *testing.T) {
+			r := logged(t, machines.Replace("platforms/uplevels/hardware.yaml", "wiring:\n",
+				"signals:\n  board.temp0: {from: \"95\", input: true}\nwiring:\n"),
+				stated("          note: {", "          hot: {on: [{key: \"q:board.temp0\", to: \"95\"}], "+
+					"entryType: Event, severity: Critical, message: Board hot}\n          note: {"))
+			reads := func(value string) {
+				t.Helper()
+				adminWant(t, r.n, 204, "POST", "/admin/v1/machine/input", `{"signal":"board.temp0","value":"`+value+`"}`)
+				r.clk.Advance(time.Second)
+			}
+			r.clk.Advance(time.Second)
+			reads("90")
+			wantEntries(t, r, "1", "2")
+			reads("95")
+			wantEntries(t, r, "1", "2", "3")
+		})
 		t.Run("an event the model names no entry for appends none", func(t *testing.T) {
 			r := logged(t)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/condition", `{"component":"board","health":"critical"}`)

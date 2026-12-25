@@ -144,6 +144,18 @@ func TestStart(t *testing.T) {
 			}
 		})
 	})
+	t.Run("a captured host that is on starts so where a signal lets it, and not where one does not", func(t *testing.T) {
+		for guard, want := range map[string]error{"mirror(q:psu1.rating) == 3000": nil,
+			"mirror(q:psu1.rating) != 3000": machine.ErrSettle} {
+			o := guarding(rigOpts{hw: sigHardware()}, "power-on", guard)
+			cfg := machine.Config{SKU: "sig", Hardware: o.hw, History: 1,
+				State: map[statekey.Key]machine.Value{hostPower: valid(statekey.PowerOn)}}
+			got, _, err := machine.Start(cfg, "host")
+			if !errors.Is(err, want) || err == nil && got[hostPower] != valid(statekey.PowerOn) {
+				t.Errorf("%s: Start = %v, %v; want %v", guard, got[hostPower], err, want)
+			}
+		}
+	})
 	t.Run("a config with no hardware is refused, not read", func(t *testing.T) {
 		cfg := settleCfg()
 		cfg.Hardware = nil

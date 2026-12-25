@@ -806,10 +806,10 @@ func TestAsk(t *testing.T) {
 		r := newRig(t)
 		c := r.open(withKCS())
 		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "greeting"})
-		armed := r.clk.Armed(monitorBound)
+		greeted, armed := r.clk.Armed(greetBound), r.clk.Armed(monitorBound)
 		c.Start()
 		f := r.prog.Next()
-		r.clk.AwaitArms(t, monitorBound, armed+1) // the run is the current one, and waits for its monitor's greeting
+		r.clk.AwaitArms(t, greetBound, greeted+1) // the run is the current one, and waits for its monitor's greeting
 		first, done := make(chan asked, 1), make(chan struct{})
 		var stop atomic.Bool
 		gone, cancel := context.WithCancel(context.Background())
@@ -828,7 +828,7 @@ func TestAsk(t *testing.T) {
 		}
 		f.Tell(map[string]any{"send": json.RawMessage(greets)})
 		f.Tell(map[string]any{"send": json.RawMessage(`{"return": {}, "id": 1}`)})
-		r.clk.AwaitArms(t, monitorBound, armed+2) // the monitor is up and the run goes on to its first command
+		r.clk.AwaitArms(t, monitorBound, armed+1) // the monitor is up and the run goes on to its first command
 		stop.Store(true)
 		<-done
 	})

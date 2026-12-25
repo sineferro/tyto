@@ -45,6 +45,7 @@ terminal.
 | is forced off, or loses its AC | is killed as the power goes, with no signal it can take |
 | is reset | is killed as the reset ends, and starts again after the POST |
 | is cycled (DC or AC) | is killed, and starts again after the POST once the power is back |
+| has [an image installed](operator.md#install-an-image-on-a-computer) | is killed as the install begins, and the same program starts again after the POST that follows it: nothing of the image reaches it |
 | gets an NMI, a pulled cable or an inserted image | is not told |
 
 `machine-os` still says how a graceful request is answered: `ignores` sends the program nothing, and `delays` sends the SIGTERM

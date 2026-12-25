@@ -4,7 +4,8 @@
 
 package update
 
-// moved is called when an update moves on in its phases or ends, once its run and its Task show it.
+// moved is called when an update moves on in its phases or ends, once its run and its Task show it, and when a Task that waits
+// for a choice ends.
 func moved() {}
 
 // runEnded is called once the ledger shows a run ended.

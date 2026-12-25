@@ -176,7 +176,7 @@ func (i IPMITable) SetName(id uint8, name string) error {
 		case name == "":
 			t.delete(a)
 			return nil
-		case !validName(name) || t.taken(name, a):
+		case !t.names(name) || t.taken(name, a):
 			return ipmitable.ErrField
 		case a != nil:
 			t.end(a)

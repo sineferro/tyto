@@ -21,6 +21,8 @@ bmclib-power: not yet tried on a firmware
 bmclib-relay: needs a relay
 boot-override: compares the override with the capture's boot targets
 boot-target-kept: judges where the simulated machine keeps a boot's target
+card-boot: sets the boot of the simulated card
+card-mode: sets a choice that the simulated card holds
 checks-long: tries the runner's own checks, not the controller
 checks-short: tries the runner's own checks, not the controller
 client-ac-loss: advances the clock by minutes past an AC loss
@@ -71,6 +73,7 @@ level-act: levels the simulated controller
 level-steps: levels the simulated controller
 network-link: levels the simulated controller and advances the clock
 operator-acts: scales the clock and pins the simulated controller's session timeout
+os-install: installs an image on a computer that only the simulated machine holds
 own-account-deleted: judges account rules the family states, not the firmware's
 pair-attribution: needs a pair of controllers
 pair-dark-far: needs a pair of controllers
@@ -96,6 +99,7 @@ relay-status-fault: needs a relay
 relay-validity: needs a relay
 relevel-fresh: levels the simulated controller
 relevel: writes firmware the simulated controller levels to
+secure-boot: enrolls certificates that the simulated controller keeps
 self-level: writes firmware the simulated controller levels to
 sessions-kept: resets the simulated controller and expects its sessions kept
 standin-bios-registry: judges the stand-in settings registry of the simulated controller
@@ -104,9 +108,11 @@ standin-report-phase: needs a metric report
 standin-stored-settings: needs stored settings
 status-fault: faults a status by method and path, which an emulated node refuses
 stored-etag: needs stored settings
+stored-list: needs stored settings
 surface-crash: crashes the simulated controller's surface
 surface-load: hangs the simulated controller's surface, and advances the clock
 tool-golden: compares a golden of the capture
 tool-json: tries the runner's own tools, not the controller
 tool-text: tries the runner's own tools, not the controller
+update-restarts: needs firmware updates the simulated controller takes, and advances the clock
 virtual-media: needs virtual media, which the host platform does not offer

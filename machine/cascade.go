@@ -77,11 +77,14 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			n, _ := strconv.ParseUint(tx.text(statekey.Region(part, statekey.Resets)), 10, 64)
 			tx.put(statekey.Region(part, statekey.Resets), strconv.FormatUint(n+1, 10))
 			tx.unread = append(tx.unread, part)
+			m.interrupt(tx, m.installing(tx, part))
+			tx.clear(statekey.Region(part, statekey.Halted))
 		}
 	case "power-on":
 		if hasPower {
 			tx.put(pk, statekey.PowerOn)
-			if _, computer := m.hw.Computers[part]; computer {
+			if _, computer := m.hw.Computers[part]; computer { // it comes on with AC
+				m.realiseChoices(tx, m.reach(part, ev), string(DCCycle))
 				m.starts(tx, tx.at, part, backend.Start)
 			}
 		}

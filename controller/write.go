@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -92,6 +93,9 @@ func (s *Sim) write(r *Request, snap machine.Instant) (Answer, bool) {
 	f := s.writeRules.Forms
 	sys, isReset := s.resetTarget(r)
 	if a, ok := s.subscriptions(r, now); ok {
+		return a, true
+	}
+	if a, ok := s.certificates(r, now); ok {
 		return a, true
 	}
 	if a, ok := s.stated(r, snap); ok {
@@ -216,8 +220,7 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	}
 	if i := slices.IndexFunc(set, func(k StoredValue) bool { return s.shows.owns(k.Place) }); i >= 0 &&
 		s.ntpOn(s.storeNow(), snap) {
-		return &denied{form: clockSynchronised, prop: name(props[i]),
-			args: []string{name(props[i]), name(Property{Pointer: s.ntpAt.Pointer})}, machine: true}
+		return conflicts(props[i].Pointer, s.ntpAt.Pointer, true)
 	}
 	var bound, stored []Property
 	for i, p := range props {
@@ -231,12 +234,20 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 			stored = append(stored, p)
 		}
 	}
-	if len(bound) > 0 && !s.enactProps(target, bound, snap, false) {
-		return &denied{form: f.Machine.V, machine: true}
+	if b, ok := s.writeRules.Behaviour.(SoleActor); ok {
+		if sole, other := b.Sole(target, bound); sole != "" {
+			return conflicts(sole, other, false)
+		}
+	}
+	if len(bound) > 0 {
+		if r := s.enactProps(target, bound, snap, false); r.Outcome != machine.Applied {
+			return &denied{form: s.refusedBy(r), machine: true}
+		}
 	}
 	ks := make([]StoredValue, len(stored))
 	for i, p := range stored {
-		ks[i] = StoredValue{Place: Place{target, p.Pointer}, Value: p.Value}
+		at := Place{target, p.Pointer}
+		ks[i] = StoredValue{Place: at, Value: s.writeRules.Properties[at].kept(p.Value)}
 	}
 	s.keep(ks)
 	return nil
@@ -299,7 +310,9 @@ func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
 	fa, ok := s.writeRules.Behaviour.(FormActor)
 	action := strings.Contains(r.Path, "/Actions/")
 	props := setProps(r.Write)
-	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) || !wellFormed(props) {
+	bare := len(props) == 0 && (r.Write != nil || len(bytes.TrimSpace(r.Body)) == 0)
+	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) ||
+		!bare && !wellFormed(props) {
 		return Answer{}, false
 	}
 	// An action its owner does not list is not found by either method.
@@ -323,12 +336,17 @@ func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Ans
 		arg := ""
 		if i := slices.IndexFunc(props, func(p Property) bool { return p.Pointer == "/"+acted.Property }); i >= 0 &&
 			!acted.Secret {
-			arg = argOf(props[i].Value)
+			arg = stringOf(props[i].Value)
+			if acted.Address {
+				arg = update.ShownAddress(arg)
+			}
 		}
-		return s.reply(*bad, now, acted.Property, arg, acted.Property)
+		return s.reply(*bad, now, acted.Property, capped(arg), acted.Property)
 	}
-	if acted.Act != nil && !s.actOn(acted.Act) {
-		return s.reply(s.writeRules.Forms.Machine.V, now, "")
+	if acted.Act != nil {
+		if r := s.actOn(acted.Act); r.Outcome != machine.Applied {
+			return s.reply(s.refusedBy(r), now, "")
+		}
 	}
 	s.land(acted.Keep, acted.Serve)
 	if acted.Body != nil {
@@ -337,18 +355,47 @@ func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Ans
 	return s.reply(s.writeRules.Forms.Done.V, now, "")
 }
 
-// clockSynchronised is the refusal of a write of the clock while NTP is on.
-var clockSynchronised = profile.Refusal{Status: http.StatusBadRequest, Form: profile.Redfish, Message: "PropertyValueConflict"}
+// refusedBy is the form of the machine's refusal r: a family that has none for a transition under way answers one as any other,
+// and a write that contradicts itself is refused for its body, whatever the machine is at.
+func (s *Sim) refusedBy(r machine.Result) profile.Refusal {
+	f := s.writeRules.Forms
+	if r.Constraint == machine.InTransition && f.Transition.V != (profile.Refusal{}) {
+		return f.Transition.V
+	}
+	if r.Constraint == machine.Contradicted {
+		return f.Malformed.V
+	}
+	return f.Machine.V
+}
+
+// refusalID is the id of the message in the form of the machine's refusal r, "" for a form of no body.
+func (s *Sim) refusalID(r machine.Result) string {
+	form := s.refusedBy(r)
+	if form.Form != profile.Redfish {
+		return ""
+	}
+	return s.errs.MessageID.V + form.Message
+}
+
+// conflicts is the refusal of a write of the property at pointer for what the one at with is: a clock while NTP is on, by the
+// controller's state, or an act that is done by itself beside another property.
+func conflicts(pointer, with string, byState bool) *denied {
+	prop, other := name(Property{Pointer: pointer}), name(Property{Pointer: with})
+	return &denied{form: profile.Refusal{Status: http.StatusBadRequest, Form: profile.Redfish, Message: "PropertyValueConflict"},
+		prop: prop, args: []string{prop, other}, machine: byState}
+}
 
 func name(p Property) string { return strings.TrimPrefix(p.Pointer, "/") }
 
-func argOf(v json.RawMessage) string {
-	text := string(v)
+func argOf(v json.RawMessage) string { return capped(stringOf(v)) }
+
+// stringOf is the string that v is, or v as written where it is none.
+func stringOf(v json.RawMessage) string {
 	var str string
 	if len(v) > 0 && v[0] == '"' && json.Unmarshal(v, &str) == nil {
-		text = str
+		return str
 	}
-	return capped(text)
+	return string(v)
 }
 
 // capped is text cut to what a refusal echoes, never inside a character.

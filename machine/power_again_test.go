@@ -47,6 +47,10 @@ func TestPowerRequestAgain(t *testing.T) {
 		applied(t, m, hostCycle(bmc, machine.HostReset))
 		clk.Advance(time.Second)
 		settle(t, m, hostCycle(bmc, machine.HostReset))
+		want := machine.Result{Outcome: machine.Applied, Constraint: machine.InTransition}
+		if got := m.Do(hostCycle(bmc, machine.HostReset)); got != want {
+			t.Errorf("the reset again = %+v, want %+v", got, want)
+		}
 		clk.Advance(slow["host"].Resets[machine.HostReset] - time.Second)
 		applied(t, m, hostOp(bmc, machine.NMI))
 		wantOrders(t, b, anOrder(backend.Start, 1), resetOrder(backend.Reset, 1, 1), resetOrder(backend.NMI, 1, 1))

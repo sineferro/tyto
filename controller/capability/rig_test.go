@@ -156,7 +156,7 @@ func bmcAt(t *testing.T, mach *machines.M, bundle string, tune ...tuning) *bmc {
 	}
 	cs, err := capability.New(capability.Context{ID: "bmc", Source: own, Paths: paths, System: system, Computer: computer,
 		Post: post, Complete: complete, Enumerations: enumsOf(caps), Hardware: &pl.Hardware, Images: pl.Images.Entries,
-		Ledger: update.NewLedger()}, caps)
+		Ledger: update.NewLedger(), Systems: map[string]string{system: computer}}, caps)
 	if err != nil {
 		t.Fatal(err)
 	}

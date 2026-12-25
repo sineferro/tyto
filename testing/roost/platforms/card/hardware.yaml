@@ -1,0 +1,38 @@
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  card:
+    kind: card
+    firmware: [nic]
+    choices:
+      mode: {values: [Smart, Plain], realisedBy: [host-reset, host-reset, dc-cycle]}
+      link: {values: ["false", "true"], realisedBy: none}
+      platform-key: {values: ["false", "true"], realisedBy: host-reset}
+      secure-boot: {values: ["false", "true"], realisedBy: [host-reset, host-reset]}
+  disk: {kind: disk, firmware: [os, loader]}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+signals:
+  card.asserted: {from: "0", input: true}
+wiring:
+  bmc: {power: host, flash: [card, disk]}
+firmwareRules:
+  card.nic: {realisedBy: dc-cycle}
+  disk.os: {realisedBy: none, interrupted: recovery, recovery: "0"}
+  disk.loader: {realisedBy: none}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+    guards: {dc-cycle: "mirror(q:card.asserted) == 1"}
+hosts:
+  host:
+    noBoot: SetupEntered
+    startsWhile: "mirror(card.mode.active) != Plain"
+    resetWhenOff: start
+    install: {part: disk, state: Installing, for: 5m}

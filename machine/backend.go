@@ -197,10 +197,11 @@ func (m *Core) TakeBackends(from *Core) {
 	})
 }
 
-// hostPowered says whether a computer's power region says its host runs: it is on, or going off.
+// hostPowered says whether a computer's host runs by what the machine holds: its power is on, or going off, and it is not halted.
 func (m *Core) hostPowered(computer string) bool {
 	power := m.head.text(statekey.Region(computer, statekey.PowerRegion))
-	return power == statekey.PowerOn || power == statekey.PoweringOff
+	_, halted := m.head.Value(statekey.Region(computer, statekey.Halted))
+	return !halted && (power == statekey.PowerOn || power == statekey.PoweringOff)
 }
 
 // align gives each backend a start where its computer is powered and no start runs, and a kill where it is not and one does.
@@ -289,7 +290,7 @@ func (m *Core) reconcile(c string, a *attachment) {
 func (m *Core) bootOf(c string, a *attachment) (b backend.Boot, request string, ignored bool) {
 	armed := func(name string) bool { _, ok := m.head.Value(statekey.Faulted(c, name)); return ok }
 	b = backend.Boot{Entries: m.head.text(statekey.Region(c, statekey.BootEntries)), Written: a.written,
-		Nothing: armed(statekey.FaultNoBoot)}
+		Nothing: m.bootless(m.head.Value, c)}
 	if m.computers[c].ordered {
 		b.Written++
 	}
@@ -322,9 +323,11 @@ func (m *Core) owed(c string, a *attachment) bool {
 }
 
 // restart is the power-on that ends a restart asked of a computer's OS, as it would be asked for by the scheduler: it
-// takes the guards, constraints and delay of any power-on, and leaves the computer off where one refuses it.
+// takes the guards, constraints and delay of any power-on, and leaves the computer off where one refuses it. To the choices of
+// its parts it is the host reset that it is where no guest goes off for it.
 func (m *Core) restart(computer string, at, now time.Time) {
 	tx := m.begin(at)
+	tx.as = string(HostReset)
 	if r := m.power(tx, at, Power{Computer: computer, Op: On}, false); r.Outcome != "" {
 		return
 	}

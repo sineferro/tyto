@@ -18,7 +18,7 @@ MODEL T-MODEL-264: pin-targets relay-pin-targets
 MODEL T-MODEL-265: standin-bios-registry standin-report-phase standin-host-off standin-stored-settings
 MODEL T-MODEL-286: query-head
 MODEL T-MODEL-287: bios-enumerations bios-unenumerated
-MODEL T-MODEL-288: stored-etag
+MODEL T-MODEL-288: stored-etag stored-list
 MODEL T-MODEL-292: tool-json tool-text
 MODEL T-MODEL-295: client-ac-loss
 MODEL T-MODEL-300: tool-golden
@@ -37,9 +37,14 @@ MODEL T-MODEL-436: surface-load
 MODEL T-MODEL-460: sessions-kept
 MODEL T-MODEL-461: boot-target-kept
 MODEL T-MODEL-462: own-account-deleted
+MODEL T-MODEL-466: card-mode
+MODEL T-MODEL-467: os-install
+MODEL T-MODEL-468: card-boot
+MODEL T-MODEL-469: secure-boot
 ACCT ./controller/e2e: T-ACCT-001, T-ACCT-002
 ATTEST ./node/e2e: T-ATTEST-001..003
 SETTING ./node/e2e: T-SETTING-001..004
-UPDATE ./controller/e2e ./node/e2e: T-UPDATE-001..004
+UPDATE ./controller/e2e ./node/e2e: T-UPDATE-001..005
+UPDATE T-UPDATE-006: update-restarts
 ACTION ./controller/e2e ./node/e2e: T-ACTION-001..003
 LOAD ./node/e2e: T-LOAD-001..006

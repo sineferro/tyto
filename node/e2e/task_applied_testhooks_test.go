@@ -15,7 +15,7 @@ import (
 // A client that waits for the Task before it resets anything sees it completed with the image applied, where the set says
 // that it is, and the reset after that activates the image.
 func TestTaskCompletedAtApplyNode(t *testing.T) {
-	r := phasedNode(t, "", "", machines.Replace(phasedSet, "    phases:\n", "    task: {completes: applied}\n    phases:\n"))
+	r := phasedNode(t, "", "", machines.Replace(phasedSet, "    task: {", "    task: {completes: applied, "))
 	got := pushImage(t, r, imageGood)
 	loc, _ := wire.Get(got.Headers, "Location")
 	r.clk.Advance(verifyTime)

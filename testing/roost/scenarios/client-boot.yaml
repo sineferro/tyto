@@ -1,6 +1,8 @@
+# The client writes the override at the system, which a machine whose settings alone take it refuses: none of those has a boot
+# order to write.
 apiVersion: roost/v1
 kind: Scenario
-needs: [reset, boot-override]
+needs: [reset, boot-override, boot-order]
 roles: [system]
 require:
   - {wait: {polls: 1, request: {method: GET, path: "{system}"}, expect: {at: {/PowerState: "On"}}}}

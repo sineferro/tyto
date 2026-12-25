@@ -43,6 +43,10 @@
 // the guest's own too, leaves it, unless the reset takes time, after which the POST holds anew; its firmware's handover in
 // one is refused, and a graceful request in one is taken to no effect, as no OS is up.
 //
+// An image that has arrived for a computer is one act, Install, whoever sent it. While it is installed the computer has power,
+// shows the boot progress that its hardware states, and is halted by "install": its backend runs nothing, and is given nothing of
+// the image. The install then writes the versions, all at once, and resets the computer, whose backend starts again.
+//
 // # Guests
 //
 // A backend's guest has the serial console: its text is the computer's output, which no reader or operator can write to, and
@@ -81,7 +85,8 @@
 //   - power.go: the feed, a computer's power and resets, and what guards and constrains them; cascade.go: how each goes on to
 //     the parts below
 //   - fault.go: parts pulled, replaced, badly seated or unwell, and their links; hold.go: signals held, offset or given
-//   - flash.go, found.go: firmware written, realised, cut short and read back
+//   - flash.go, found.go: firmware written, realised, cut short and read back; install.go: an image that installs a computer;
+//     choice.go: the choices of parts, and what keeps a computer from running
 //   - mailbox.go: boot requests, boot orders and settings; attached.go: virtual media, cables and the
 //     links of network ports
 //   - guest.go, handover.go, clock.go: what a computer's guest tells

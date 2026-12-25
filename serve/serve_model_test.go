@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -191,6 +192,15 @@ func TestRefusedNode(t *testing.T) {
 			err := refusedNode(errors.Join(node.ErrEmulated, emulated.ErrStart), sandboxed)
 			if exit.Code(err) != 2 || strings.Contains(err.Error(), "--no-sandbox") != sandboxed {
 				t.Errorf("sandboxed %v: %v", sandboxed, err)
+			}
+		}
+	})
+	t.Run("a program that did not greet in time is told as late, and not of --no-sandbox", func(t *testing.T) {
+		emulator := refusedNode(errors.Join(node.ErrEmulated, emulated.ErrLate), true)
+		for _, err := range []error{emulator, hostRefused(vm.ErrLate, true)} {
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "within a minute") ||
+				strings.Contains(err.Error(), "--no-sandbox") {
+				t.Errorf("the exit is %v (%d)", err, exit.Code(err))
 			}
 		}
 	})

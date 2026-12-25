@@ -309,6 +309,9 @@ func TestDesyncEffects(t *testing.T) {
 		{"media", "media", machine.Media{Computer: "host", Slot: "cd", Image: "x"}, false},
 		{"firmware write", "firmware-write", machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Pending,
 			Version: "2.0"}, false},
+		{"choice", "choice", machine.Choose{Component: "card", Choice: "mode", Slot: statekey.Pending, Value: "Plain"}, false},
+		{"choices", "choice", machine.ChooseAll{Choices: []machine.Choose{{Component: "card", Choice: "mode",
+			Slot: statekey.Pending, Value: "Plain"}}}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -359,6 +362,7 @@ func TestDesyncLandsAt(t *testing.T) {
 		act   machine.Act
 	}{
 		{"host-reset", machine.Reset{Target: "host", Class: machine.HostReset}},
+		{"host-reset", install("host", "bios")},
 		{"dc-cycle", machine.Reset{Target: "host", Class: machine.DCCycle}},
 		{"ac-cycle", machine.Reset{Target: "host", Class: machine.ACCycle}},
 		{"controller-reset", machine.Reset{Target: "ctl", Class: machine.ControllerReset}},
@@ -441,6 +445,7 @@ func TestDesyncLandsAt(t *testing.T) {
 		act   machine.Act
 	}{
 		{"host-reset", machine.Reset{Target: "other", Class: machine.HostReset}},
+		{"host-reset", install("other", "disk")},
 		{"dc-cycle", machine.Reset{Target: "other", Class: machine.DCCycle}},
 		{"power-on", machine.Power{Computer: "other", Op: machine.On}},
 		{"controller-reset", machine.Reset{Target: "peer", Class: machine.ControllerReset}},

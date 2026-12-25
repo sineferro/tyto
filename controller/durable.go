@@ -169,10 +169,15 @@ func (s *Sim) Restore(d Durable) error {
 }
 
 // Fit is d, saved by a controller of another level, with only what this controller can take of its moves, of which one of a
-// quantity it holds no place apart for has no captured literal to leave, of its boot options, of the levels of its cipher
-// suites and of serial over LAN. What its sensors hold is for Continue to take on, which knows what they read.
+// quantity it holds no place apart for has no captured literal to leave, of its boot options, of the levels of its cipher suites,
+// of the last ids of its certificates and of serial over LAN. An account made with a name that this controller has no path for
+// goes too. What its sensors hold is for Continue to take on, which knows what they read.
 func (s *Sim) Fit(d Durable) Durable {
-	d.Moved = s.apart.fit(d.Moved)
+	d.Moved, d.Store = s.apart.fit(d.Moved), s.fitCertificates(d.Store)
+	if s.table != nil {
+		d.Accounts = slices.DeleteFunc(slices.Clone(d.Accounts),
+			func(a SavedAccount) bool { return !a.Configured && !s.table.names(a.UserName) })
+	}
 	d.Boot = s.fit(d.Boot)
 	if s.book.sel() == nil { // and so nothing that sets the clock
 		d.ClockAhead = 0
@@ -364,6 +369,11 @@ func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 	for len(ks) > 0 {
 		k := ks[0]
 		ks = ks[1:]
+		if c, _ := s.collected(k.Path); c != nil && !seen[k.Place] {
+			seen[k.Place] = true
+			store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
+			continue
+		}
 		setting := s.setting(k.Place)
 		p := s.rule(k.Place, setting)
 		res, held := s.src.Captured(k.Path)
@@ -385,9 +395,9 @@ func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 			}
 			continue
 		}
-		store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
+		store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(p.kept(k.Value))})
 	}
-	if s.clash(store, lookup(nil)) != "" {
+	if !s.restorableCertificates(store) || s.clash(store, lookup(nil)) != "" {
 		return nil, ErrDurable
 	}
 	return store, nil

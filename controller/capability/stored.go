@@ -4,6 +4,7 @@ package capability
 
 import (
 	"encoding/json"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -20,17 +21,29 @@ import (
 // configuration store as written.
 type stored struct {
 	places    []controller.Place
-	resources []string // the resources kept whole, sorted
+	lists     []controller.Place        // those of places that hold lists of texts
+	resources []string                  // the resources kept whole, sorted
+	swept     map[controller.Place]bool // those of places that a pointer finds, in resources that the set names nowhere
 }
 
-// kindName is the name the platform gives the JSON kind of a value.
+// kindName is the name the platform gives the kind of a value, "" for one it has none for.
 func kindName(v []byte) string {
+	if controller.JSONKind(v) == '[' {
+		var texts []string
+		if json.Unmarshal(v, &texts) != nil {
+			return ""
+		}
+		return listOfTexts
+	}
 	return map[byte]string{'b': "boolean", '0': "number", '"': "string"}[controller.JSONKind(v)]
 }
 
+// listOfTexts is the platform's name of the kind that is no JSON kind.
+const listOfTexts = "strings"
+
 func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.StoredSettings
-	st := &stored{}
+	st := &stored{swept: map[controller.Place]bool{}}
 	for _, r := range c.Resources {
 		at, err := b.resolved(r)
 		if err != nil {
@@ -60,14 +73,26 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	slices.Sort(st.resources)
 	for _, p := range c.Pointers {
+		found, patched := false, false
 		for _, at := range b.ctx.Paths {
 			res, ok := b.ctx.Source.Captured(at)
 			if !ok || platform.NotSettings(at) || res.Status/100 != 2 || len(res.Body) > maxBody {
 				continue
 			}
 			if v, err := rfbody.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
-				st.places = append(st.places, controller.Place{Path: at, Pointer: p.Pointer})
+				pl := controller.Place{Path: at, Pointer: p.Pointer}
+				st.places = append(st.places, pl)
+				found, patched = true, patched || controller.Allows(res.Header, http.MethodPatch)
+				st.swept[pl] = !slices.Contains(st.resources, at)
+				if p.Kind == listOfTexts {
+					st.lists = append(st.lists, pl)
+				}
 			}
+		}
+		if found && !patched {
+			s.remarks = append(s.remarks, "keeps "+p.Pointer+", and the capture gives no resource that holds it an Allow with "+
+				"PATCH, so that every PATCH of it is answered 405: add PATCH to the Allow of each resource that takes one "+
+				"in the capture")
 		}
 	}
 	s.stored = st
@@ -82,6 +107,9 @@ func (*stored) shown(string, machine.Instant) []controller.Property { return nil
 func (st *stored) properties(out map[controller.Place]controller.WriteRule) {
 	for _, p := range st.places {
 		out[p] = controller.WriteRule{Class: controller.WriteStored}
+	}
+	for _, p := range st.lists {
+		out[p] = controller.WriteRule{Class: controller.WriteStored, Strings: true}
 	}
 }
 

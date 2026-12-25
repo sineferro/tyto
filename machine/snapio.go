@@ -42,6 +42,7 @@ type snapDue struct {
 	Due    time.Time `json:"due"`
 	Target string    `json:"target"`
 	Event  string    `json:"event"`
+	As     string    `json:"as,omitempty"`
 }
 
 func (m *Core) encode(now time.Time) ([]byte, error) {
@@ -51,7 +52,7 @@ func (m *Core) encode(now time.Time) ([]byte, error) {
 		s.State[k] = snapValue(v)
 	}
 	for _, p := range m.sched.due {
-		s.Scheduled = append(s.Scheduled, snapDue{p.Due.UTC(), p.Target, p.Event})
+		s.Scheduled = append(s.Scheduled, snapDue{p.Due.UTC(), p.Target, p.Event, p.As})
 	}
 	return json.Marshal(s)
 }
@@ -162,7 +163,7 @@ func (m *Core) install(img *Image, rest bool) {
 	}
 	sched := make([]pending, len(img.sched))
 	for i, p := range img.sched {
-		sched[i] = pending{Due: now.Add(p.Due.Sub(img.now)), Target: p.Target, Event: p.Event}
+		sched[i] = pending{Due: now.Add(p.Due.Sub(img.now)), Target: p.Target, Event: p.Event, As: p.As}
 	}
 	m.seed = img.seed
 	for id, c := range m.computers {
@@ -210,7 +211,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrPlatform
 	}
 	ends := make(map[string]string, len(w.sched))
-	flashes := map[string]bool{}
+	flashes, installs := map[string]bool{}, map[string]bool{}
 	var host []pending
 	for _, d := range w.sched {
 		_, computer := m.hw.Computers[d.Target]
@@ -220,6 +221,8 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		switch {
 		case rem <= 0 || rem == math.MaxInt64:
 			return nil, ErrSnapshot
+		case d.As != "" && (d.As != string(HostReset) || d.Event != "power-on"):
+			return nil, ErrSnapshot
 		case d.Event == evApplyDone:
 			if !part || flashes[d.Target] || rem > platform.MaxApply {
 				return nil, ErrSnapshot
@@ -227,6 +230,11 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 			flashes[d.Target] = true
 		case !computer:
 			return nil, ErrSnapshot
+		case d.Event == evInstall:
+			if installs[d.Target] || rem > platform.MaxApply {
+				return nil, ErrSnapshot
+			}
+			installs[d.Target] = true
 		case d.Event == evAsk && rem > BIOSWait:
 			return nil, ErrSnapshot
 		case d.Event == evProgress || d.Event == evShutdown || d.Event == evRestart || d.Event == evAsk:
@@ -237,7 +245,11 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 			ends[d.Target] = d.Event
 		}
 	}
-	if !m.check(w.vals, ends) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes) {
+	if w.vals == nil {
+		return nil, ErrSnapshot
+	}
+	m.startChoices(w.vals) // a snapshot of before the hardware had one holds no value of it
+	if !m.check(w.vals, ends, installs) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes, ends, installs) {
 		return nil, ErrSnapshot
 	}
 	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched}, nil
@@ -423,16 +435,18 @@ func (w *walker) entry(k string) error {
 }
 
 func (w *walker) transition() error {
-	f, err := w.fields("due", "target", "event")
+	f, err := w.fields("due", "target", "event", "as")
 	if err != nil || w.bad {
 		return err
 	}
 	var at time.Time
-	if len(f) != 3 || at.UnmarshalText([]byte(f["due"])) != nil {
+	as, held := f["as"]
+	delete(f, "as")
+	if held && as == "" || len(f) != 3 || at.UnmarshalText([]byte(f["due"])) != nil {
 		w.bad = true
 		return nil
 	}
-	w.sched = append(w.sched, pending{Due: at, Target: f["target"], Event: f["event"]})
+	w.sched = append(w.sched, pending{Due: at, Target: f["target"], Event: f["event"], As: as})
 	return nil
 }
 

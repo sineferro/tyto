@@ -3,10 +3,13 @@
 package controller_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -211,4 +214,59 @@ func TestBootTakenDesynced(t *testing.T) {
 			b.wantNext("enabled again", "null")
 		})
 	}
+}
+
+// The flags are the override that a settings resource alone takes: a write of either shows on both, a write there ends the
+// countdown of flags, and the controller itself still takes the override away.
+func TestBootAtSettings(t *testing.T) {
+	const disk = `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Hdd"}}`
+	b := bootOf(t, bootWorld{settings: true})
+	want := func(what, enabled, target string) {
+		t.Helper()
+		b.wantOverride(what, enabled+" "+target+" UEFI")
+		if got := b.settings(); got != enabled+" "+target {
+			t.Errorf("%s: the settings show the override %s, want %s %s", what, got, enabled, target)
+		}
+	}
+	b.sets(pxeOnce)
+	want("set over IPMI", "Once", "Pxe")
+	b.sends("PATCH", bootSettings, disk)
+	b.after(2 * time.Minute)
+	want("set at the settings", "Once", "Hdd")
+	b.wantFlags("set at the settings", diskOnce)
+	b.restarts()
+	b.wantTaken("Hdd")
+	want("taken", "Disabled", "None")
+	b.sends("PATCH", bootSettings, disk)
+	b.c.FactoryDefault()
+	want("at the factory defaults", "Disabled", "None")
+}
+
+// Where IPMI has the store that a boot takes, a write at the settings is of the one held aside, and what is beside the override
+// in it is done all the same.
+func TestBootAtSettingsAside(t *testing.T) {
+	b := bootOf(t, bootWorld{store: ipmiTaken, settings: true})
+	b.sets(pxeOnce)
+	b.sends("PATCH", bootSettings, `{"Boot":{"BootSourceOverrideEnabled":"Continuous","BootSourceOverrideTarget":"Hdd",`+
+		`"BootOrder":["Boot000B","Boot000A"]}}`)
+	b.wantOverride("written", "Continuous Hdd UEFI")
+	if got := b.settings(); got != "Continuous Hdd" {
+		t.Errorf("the settings show the override %s", got)
+	}
+	b.wantFlags("IPMI's", pxeOnce)
+	b.restarts()
+	b.wantTaken("Pxe")
+	if got := b.shows("BootOrder"); got != `["Boot000B","Boot000A"]` {
+		t.Errorf("after the boot Redfish shows the boot order %s", got)
+	}
+}
+
+// settings is the enablement and the target that the settings resource shows.
+func (b *booter) settings() string {
+	b.t.Helper()
+	var body struct {
+		Boot struct{ BootSourceOverrideEnabled, BootSourceOverrideTarget string }
+	}
+	testkit.Must(b.t, json.Unmarshal(b.sends("GET", bootSettings, "").Body, &body))
+	return body.Boot.BootSourceOverrideEnabled + " " + body.Boot.BootSourceOverrideTarget
 }

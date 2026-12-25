@@ -1,6 +1,6 @@
 apiVersion: roost/v1
 kind: Scenario
-needs: [reset, boot-override]
+needs: [reset, boot-override, boot-order]
 roles: [system]
 # The mode after a set that names none: bmclib asks for Legacy, and where a platform takes UEFI alone it tries again
 # with no mode, which leaves the mode as it was. A persistent override is taken only where the platform offers Continuous.

@@ -79,6 +79,9 @@ That is as observed, not a bound the node keeps.
 The guest's variable store is `vars.fd` in the node's directory. A guest killed while its firmware rearranges a full store can
 leave one that nothing can read; the next start is then refused. Remove `vars.fd` and start again.
 
+A client's Secure Boot settings and certificates do not reach the guest. Its firmware checks no signature for them, whatever the
+node shows.
+
 ## The console
 
 Serial over LAN, and the operator's console, carry what the guest writes to the serial port the platform gives serial over
@@ -165,6 +168,9 @@ tool that reads the guest's DMI data and one that reads Redfish see the same. It
 Storage resources. The disks are files in the node's directory, `disk0.raw`, `disk1.raw` and so on, made sparse the first time
 and never changed after: put an image at `disk0.raw` before the first start, and the guest boots it.
 See [identity and disks](serve.md#the-guests-identity-and-disks).
+
+An [image installed on the computer](operator.md#install-an-image-on-a-computer) is not written to them. The machine kills the guest
+as the install begins and starts it once it ends, from the disks as they were.
 
 ## The directory and its lock
 

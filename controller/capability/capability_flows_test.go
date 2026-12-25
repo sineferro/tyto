@@ -64,7 +64,7 @@ func targetsOf(t *testing.T, m *machines.M) []string {
 }
 
 func TestBootOverride(t *testing.T) {
-	needs := []string{"boot-override"}
+	needs := []string{"boot-override", "boot-order"}
 	t.Run("T-MODEL-201", func(t *testing.T) {
 		machines.Each(t, needs, func(t *testing.T, m *machines.M) {
 			sys := m.System()
@@ -211,7 +211,7 @@ var dmtfModes = []string{"UEFI", "Legacy"}
 var dmtfEnablements = []string{"Disabled", "Once", "Continuous"}
 
 func TestBootMode(t *testing.T) {
-	needs := []string{"boot-override"}
+	needs := []string{"boot-override", "boot-order"}
 	t.Run("an override whose parameters list none takes the DMTF's modes and enablements", func(t *testing.T) {
 		machines.Each(t, needs, func(t *testing.T, m *machines.M) {
 			b := bmcOf(t, m, func(c *platform.Capabilities) { c.BootOverride.Modes, c.BootOverride.Enablements = nil, nil })
@@ -241,7 +241,7 @@ func TestBootMode(t *testing.T) {
 }
 
 func TestBootNext(t *testing.T) {
-	needs := []string{"boot-override"}
+	needs := []string{"boot-override", "boot-order"}
 	next := func(entry string) string {
 		return `{"Boot":{"BootNext":"` + entry + `","BootSourceOverrideEnabled":"Once",` +
 			`"BootSourceOverrideTarget":"UefiBootNext"}}`

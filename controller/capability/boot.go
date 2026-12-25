@@ -5,6 +5,7 @@ package capability
 import (
 	"cmp"
 	"encoding/json"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -79,6 +80,8 @@ type boot struct {
 	captured           [2]string // the override's target and mode as captured
 	names              bool      // the capture names a next boot
 	noneAfterOnce      bool      // a spent override shows no target
+	overrideAlone      bool      // the settings resource alone takes the override, and orderAlone the order
+	orderAlone         bool
 	opts               *bootOptions
 	modes, enablements []string
 }
@@ -119,9 +122,9 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 		ordered: caps.BootOrder != nil && sys.Boot.BootOrder != nil, captured: [2]string{sys.Boot.Target, sys.Boot.Mode},
 		opts: opts, modes: defaultModes, enablements: defaultEnablements, noneAfterOnce: true}
 	bt.live = sys.Boot.Enabled != "" || opts.refs != nil || bt.ordered
-	var next string
-	bt.names = json.Unmarshal(sys.Boot.BootNext, &next) == nil && next != ""
+	bt.names = namesNext(sys.Boot.BootNext)
 	if o := caps.BootOverride; o != nil {
+		bt.overrideAlone = o.LivePatch == "refuse"
 		bt.modes, bt.enablements = cmpList(o.Modes, defaultModes), cmpList(o.Enablements, defaultEnablements)
 		bt.noneAfterOnce = o.TargetAfterOnce != "keep"
 	}
@@ -141,15 +144,36 @@ func buildBoot(s *Set, b *building, caps platform.Capabilities) error {
 	}
 	s.bootTargetStays = !bt.noneAfterOnce
 	s.parts = append(s.parts, bt)
-	if caps.BootOrder == nil || caps.BootOrder.Settings == "" {
-		return nil
+	var override, order string
+	if o := caps.BootOverride; o != nil && o.Settings != "" {
+		if override, err = b.resolved(o.Settings); err != nil {
+			return err
+		}
+		s.bootSettings = map[string]string{override: bt.system}
 	}
-	pending, err := buildPendingOrder(b, bt, caps.BootOrder.Settings)
-	if err != nil {
-		return err
+	if o := caps.BootOrder; o != nil && o.Settings != "" {
+		bt.orderAlone = o.LivePatch == "refuse"
+		if order, err = b.resolved(o.Settings); err != nil {
+			return err
+		}
 	}
-	s.parts = append(s.parts, pending)
+	for _, at := range slices.Compact([]string{override, order}) {
+		if at == "" {
+			continue
+		}
+		o, err := buildBootSettings(b, bt, at, at == override, at == order)
+		if err != nil {
+			return err
+		}
+		s.parts = append(s.parts, o)
+	}
 	return nil
+}
+
+// namesNext says whether v, a captured BootNext, names one.
+func namesNext(v json.RawMessage) bool {
+	var next string
+	return json.Unmarshal(v, &next) == nil && next != ""
 }
 
 func cmpList(given, otherwise []string) []string {
@@ -173,20 +197,27 @@ func (bt *boot) properties(out map[controller.Place]controller.WriteRule) {
 	if !bt.live {
 		return
 	}
-	bound := func(pointers ...string) {
+	bound := func(alone bool, pointers ...string) {
 		for _, p := range pointers {
-			out[controller.Place{Path: bt.system, Pointer: p}] = controller.WriteRule{Class: controller.WriteBound}
+			out[controller.Place{Path: bt.system, Pointer: p}] = controller.WriteRule{Class: controller.WriteBound,
+				ReadOnly: alone}
 		}
 	}
 	if bt.override {
-		bound(enabledAt, targetAt, modeAt)
-		if bt.opts.refs != nil || bt.ordered {
-			bound(nextAt)
-		}
+		bound(bt.overrideAlone, bt.overridden()...)
 	}
 	if bt.ordered {
-		bound(orderAt)
+		bound(bt.orderAlone, orderAt)
 	}
+}
+
+// overridden are the pointers that a write of the override may give.
+func (bt *boot) overridden() []string {
+	out := []string{enabledAt, targetAt, modeAt}
+	if bt.opts.refs != nil || bt.ordered {
+		out = append(out, nextAt)
+	}
+	return out
 }
 
 func (bt *boot) check(p controller.Property) controller.Verdict {
@@ -285,89 +316,160 @@ func (bt *boot) shown(path string, snap machine.Instant) []controller.Property {
 		return nil
 	}
 	var out []controller.Property
-	show := func(pointer string, v json.RawMessage) {
-		out = append(out, controller.Property{Pointer: pointer, Value: v})
-	}
 	if bt.override {
-		show(enabledAt, quoted(statekey.Rendered(bt.enabledKey(), cmp.Or(item(snap, bt.computer, statekey.BootEnabled),
-			statekey.Disabled))))
-		if t := bt.target(snap); t != "" {
-			show(targetAt, quoted(t))
-		}
-		if mode := item(snap, bt.computer, statekey.BootMode); mode != "" {
-			show(modeAt, quoted(mode))
-		}
-		if next := bt.next(snap); next != "" {
-			show(nextAt, quoted(next))
-		} else if bt.names && (item(snap, bt.computer, statekey.BootEnabled) != "" ||
-			item(snap, bt.computer, statekey.BootConsumed) != "") {
-			show(nextAt, json.RawMessage("null")) // as the one captured was of the override before the machine's own
-		}
+		out = bt.request(snap, bt.names)
 	}
 	if order := item(snap, bt.computer, statekey.BootEntries); order != "" {
-		show(orderAt, json.RawMessage(order))
+		out = append(out, controller.Property{Pointer: orderAt, Value: json.RawMessage(order)})
 	}
 	return out
 }
 
-// pendingOrder is the boot order as the system's settings resource takes it: staged to the next POST, the system's own order
-// as it was until then.
-type pendingOrder struct {
-	path, computer string
-	opts           *bootOptions
-	boot, holds    bool // the capture's resource shows a Boot, and an order in it
+// request is the override as a resource shows it. names says that the resource's capture names a next boot.
+func (bt *boot) request(snap machine.Instant, names bool) []controller.Property {
+	var out []controller.Property
+	show := func(pointer string, v json.RawMessage) {
+		out = append(out, controller.Property{Pointer: pointer, Value: v})
+	}
+	show(enabledAt, quoted(statekey.Rendered(bt.enabledKey(), cmp.Or(item(snap, bt.computer, statekey.BootEnabled),
+		statekey.Disabled))))
+	if t := bt.target(snap); t != "" {
+		show(targetAt, quoted(t))
+	}
+	if mode := item(snap, bt.computer, statekey.BootMode); mode != "" {
+		show(modeAt, quoted(mode))
+	}
+	if next := bt.next(snap); next != "" {
+		show(nextAt, quoted(next))
+	} else if names && (item(snap, bt.computer, statekey.BootEnabled) != "" ||
+		item(snap, bt.computer, statekey.BootConsumed) != "") {
+		show(nextAt, json.RawMessage("null")) // as the one captured was of the override before the machine's own
+	}
+	return out
 }
 
-func buildPendingOrder(b *building, bt *boot, at string) (*pendingOrder, error) {
-	at, err := b.resolved(at)
-	if err != nil {
-		return nil, err
-	}
-	var held struct{ Boot *struct{ BootOrder []string } }
+// bootSettings is a settings resource that takes writes of the system's override, its order or both. An override is the next
+// boot's as it is on the system, and an order waits for the next POST, the system's own order as it was until then.
+type bootSettings struct {
+	path              string
+	bt                *boot
+	override, ordered bool                       // what it takes
+	held              map[string]json.RawMessage // the Boot its capture shows, nil for none
+	names, orders     bool                       // its capture names a next boot, and gives an order
+	lists             bool                       // its capture gives the targets it takes
+	targets           []string                   // the system's, nil where its capture gives none
+}
+
+func buildBootSettings(b *building, bt *boot, at string, override, ordered bool) (*bootSettings, error) {
+	var held struct{ Boot map[string]json.RawMessage }
 	res, _ := b.ctx.Source.Captured(at)
-	if at == bt.system || !bt.ordered || !body(b.ctx.Source, at, &held) ||
-		allowed(res.Header) && !controller.Allows(res.Header, "PATCH") {
+	if override && !bt.live || ordered && !bt.ordered || !body(b.ctx.Source, at, &held) ||
+		allowed(res.Header) && !controller.Allows(res.Header, http.MethodPatch) {
 		return nil, ErrConfig
 	}
-	return &pendingOrder{path: at, computer: bt.computer, opts: bt.opts, boot: held.Boot != nil,
-		holds: held.Boot != nil && held.Boot.BootOrder != nil}, nil
-}
-
-func (o *pendingOrder) claims() []controller.Place {
-	return []controller.Place{{Path: o.path, Pointer: orderAt}}
-}
-
-func (o *pendingOrder) properties(out map[controller.Place]controller.WriteRule) {
-	out[controller.Place{Path: o.path, Pointer: orderAt}] = controller.WriteRule{Class: controller.WriteBound}
-}
-
-func (o *pendingOrder) check(p controller.Property) controller.Verdict { return o.opts.order(p.Value) }
-
-func (o *pendingOrder) act(props []controller.Property, _ machine.Instant) machine.Act {
+	o := &bootSettings{path: at, bt: bt, override: override, ordered: ordered, held: held.Boot}
 	var order []string
-	if len(props) != 1 || json.Unmarshal(props[0].Value, &order) != nil {
-		return nil
+	if v, ok := held.Boot[path.Base(orderAt)]; ok && json.Unmarshal(v, &order) != nil {
+		return nil, ErrConfig
 	}
-	b, _ := json.Marshal(order)
-	return machine.Stage{Computer: o.computer, Settings: map[string]string{statekey.BootEntries: string(b)}}
+	o.names, o.orders = namesNext(held.Boot[path.Base(nextAt)]), len(order) > 0
+	_, o.lists = held.Boot[path.Base(targetAt)+"@Redfish.AllowableValues"]
+	_ = json.Unmarshal(b.system.Boot.Allowed, &o.targets)
+	return o, nil
 }
 
-// shown is the order that waits, else the one in force where the resource shows any.
-func (o *pendingOrder) shown(at string, snap machine.Instant) []controller.Property {
+func (o *bootSettings) pointers() []string {
+	var out []string
+	if o.override {
+		out = o.bt.overridden()
+	}
+	if o.ordered {
+		out = append(out, orderAt)
+	}
+	return out
+}
+
+func (o *bootSettings) claims() []controller.Place {
+	var out []controller.Place
+	for _, p := range o.pointers() {
+		out = append(out, controller.Place{Path: o.path, Pointer: p})
+	}
+	return out
+}
+
+func (o *bootSettings) properties(out map[controller.Place]controller.WriteRule) {
+	for _, pl := range o.claims() {
+		out[pl] = controller.WriteRule{Class: controller.WriteBound}
+	}
+}
+
+// check judges a target by what the resource lists, else by what the system does.
+func (o *bootSettings) check(p controller.Property) controller.Verdict {
+	switch {
+	case p.Pointer != targetAt:
+		return o.bt.check(p)
+	case o.lists:
+		return controller.Unjudged
+	case o.targets != nil:
+		return in(p.Value, o.targets)
+	case p.Value[0] != '"':
+		return controller.TypeError
+	}
+	return controller.Unjudged
+}
+
+func (o *bootSettings) act(props []controller.Property, snap machine.Instant) machine.Act {
+	var override []controller.Property
+	var acts []machine.Act
+	for _, p := range props {
+		if p.Pointer != orderAt {
+			override = append(override, p)
+			continue
+		}
+		var order []string
+		_ = json.Unmarshal(p.Value, &order)
+		b, _ := json.Marshal(order)
+		acts = append(acts, machine.Stage{Computer: o.bt.computer, Settings: map[string]string{statekey.BootEntries: string(b)}})
+	}
+	if override != nil {
+		acts = slices.Insert(acts, 0, o.bt.act(override, snap))
+	}
+	return machine.All(acts...)
+}
+
+// shown is what the capture shows of the override and the order, as they stand, or the order that waits. What it does not show
+// is there while an override is armed, or an order waits.
+func (o *bootSettings) shown(at string, snap machine.Instant) []controller.Property {
 	if at != o.path {
 		return nil
 	}
-	order := value(snap, statekey.Staged(o.computer, statekey.BootEntries))
-	if order == "" && o.holds {
-		order = item(snap, o.computer, statekey.BootEntries)
+	var out []controller.Property
+	if o.override {
+		enabled := item(snap, o.bt.computer, statekey.BootEnabled)
+		armed := enabled != "" && enabled != statekey.Disabled
+		for _, p := range o.bt.request(snap, o.names) {
+			if _, holds := o.held[path.Base(p.Pointer)]; holds || armed {
+				out = append(out, p)
+			}
+		}
 	}
-	if order == "" {
-		return nil
+	if o.ordered {
+		order := value(snap, statekey.Staged(o.bt.computer, statekey.BootEntries))
+		if order == "" && o.orders {
+			order = item(snap, o.bt.computer, statekey.BootEntries)
+		}
+		if order != "" {
+			out = append(out, controller.Property{Pointer: orderAt, Value: json.RawMessage(order)})
+		}
 	}
-	if !o.boot {
-		return []controller.Property{{Pointer: path.Dir(orderAt), Value: json.RawMessage(`{"BootOrder":` + order + `}`)}}
+	if o.held != nil || out == nil {
+		return out
 	}
-	return []controller.Property{{Pointer: orderAt, Value: json.RawMessage(order)}}
+	members := make([]string, len(out))
+	for i, p := range out {
+		members[i] = string(quoted(path.Base(p.Pointer))) + ":" + string(p.Value)
+	}
+	return []controller.Property{{Pointer: path.Dir(orderAt), Value: json.RawMessage("{" + strings.Join(members, ",") + "}")}}
 }
 
 // mirror is the mirrored-boot-order capability: a resource that holds the boot order and mode as a list of entries

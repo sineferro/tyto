@@ -77,7 +77,7 @@ var (
 	refusalName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 )
 
-// Expectation is what the operator says an image is, by the SHA-256 of its bytes: the versions it sets, by firmware
+// Expectation is what the operator says an image is, by the SHA-256 of all its bytes as sent: the versions it sets, by firmware
 // key, or the refusal it is refused with. It wins over what the tree's catalogue says of the digest.
 type Expectation struct {
 	ID     int               `json:"id"`
@@ -139,7 +139,7 @@ func (a *armed) applies(controller string, components []string) bool {
 }
 
 // Run is one update a controller was asked for, whether it took it or not. It quotes nothing of the client but the
-// digest of what it sent.
+// digest of the whole of what it sent, whatever part of that the catalogue names.
 type Run struct {
 	ID         int               `json:"id"`
 	Controller string            `json:"controller"`

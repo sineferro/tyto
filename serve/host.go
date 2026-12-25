@@ -277,6 +277,9 @@ func reason(err error, otherwise string, steps []step) string {
 	return otherwise
 }
 
+// lateProgram is why a program that ran was given up.
+const lateProgram = "the program did not greet within a minute: the computer may be too loaded, or the program hangs"
+
 // hostRefused is the exit a node whose host could not be run in a virtual machine takes, naming the step, and the flag that
 // turns the sandbox off where it was on.
 func hostRefused(err error, sandboxed bool) error {
@@ -302,6 +305,7 @@ func hostRefused(err error, sandboxed bool) error {
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
 		{vm.ErrSandbox, "the program runs in a sandbox that only Linux has: give --no-sandbox"},
 		{node.ErrStorage, "the computer's storage lists more than the node follows to find its drives"},
+		{vm.ErrLate, lateProgram},
 		{vm.ErrStart, "the program did not start as the file gives it" + unsandboxedHint(sandboxed)},
 		{vm.ErrSettings, "the settings of the file cannot be used"},
 	}))
@@ -316,6 +320,7 @@ func emulatedRefused(id string, err error, sandboxed bool) error {
 		{emulated.ErrInUse, "the directory is in use by another node or process"},
 		{emulated.ErrImage, "the image named by --image cannot be read"},
 		{emulated.ErrImageSize, "the image does not fit the storage of the recipe in the emulation file"},
+		{emulated.ErrLate, lateProgram},
 		{emulated.ErrStart, "the program did not start as the recipe in the emulation file gives it" +
 			unsandboxedHint(sandboxed)},
 		{emulated.ErrSettings, "the recipe in the emulation file cannot be used"},

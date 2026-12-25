@@ -50,16 +50,14 @@ func levelsAccounts(t *testing.T, levels ...string) rig {
 // levelsRig is the levels machine modelled on b1, its roost's bundles one act away.
 func levelsRig(t *testing.T) rig { return levelRig(t, "levels") }
 
-// pointedRelay is the relay machine with its relayed controller's memory module writable at CapacityMiB, a stored
-// setting named by pointer, and the module's path.
+// pointedRelay is the relay machine with the CapacityMiB of its relayed controller's memory module a stored setting named by
+// pointer, and the module's path.
 func pointedRelay(t *testing.T) (*machines.M, string) {
 	t.Helper()
 	const dimm = "/redfish/v1/Systems/Board_0/Memory/Dimm_0"
 	return craftedRelay(t,
 		machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "{resources: ["+dimm+"]}",
-			"{pointers: [{pointer: /CapacityMiB, kind: number}]}"),
-		machines.Replace("machines/relay.yaml", "    path: "+dimm+"\n    style: relay\n    allow: GET\n",
-			"    path: "+dimm+"\n    style: relay\n    allow: GET, PATCH\n")), dimm
+			"{pointers: [{pointer: /CapacityMiB, kind: number}]}")), dimm
 }
 
 // replaceable is a node whose BMC is lost with its image, and has a serial, so that it may be replaced.

@@ -99,7 +99,14 @@ scenario is no directory that a roost has, so nothing in it was checked
 ```
 
 That notice is of a stray directory, or link, at the roost's top, which may be a kind's name misspelled: here `scenarios/`.
-Others are of what a family's IPMI states and [a node does without](../guides/ipmi.md#what-a-node-does-without).
+Others are of what a family's IPMI states and [a node does without](../guides/ipmi.md#what-a-node-does-without), and of a
+resource that a capability of a set has a client PATCH while the capture shows it with no `Allow`, or with one that lacks PATCH:
+a node answers each such PATCH 405 whatever the set states. The notice names the resource once, and PATCH is to be added to its
+`Allow` in the capture. A pointer of `stored-settings` names no resource, so that the notice is of the pointer, and only where no
+resource that holds it has PATCH. Another is of a message id that a set names for a task, in a phase or a refusal, where neither
+the set's `task.messages` nor a registry of the capture gives its text, or where an argument is missing: the task then shows the
+message with no `Message`, which a strict client may not read. There is one for each id. The message that a failed fetch ends in
+is given one only where the set names it.
 
 `tyto serve --roost` reports the same digest in its status, as `roostDigest`, and the reports of `make scenarios` and
 `make gate` name it. The status lists in `captures` each sanitized capture the node has served, the one it started on and

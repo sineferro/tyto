@@ -7,6 +7,7 @@ capabilities:
   firmware-update:
     maxImage: 1048576
     fetch: {protocols: [HTTP, HTTPS], limit: 1m}
+    task: {messages: {ImageVerificationFailed: {message: The image could not be verified.}}}
     refusals:
       bad-image: {now: {status: 400, form: redfish, messageId: PropertyValueNotInList}}
       blocked: {now: {status: 409, form: redfish, messageId: OperationNotAllowed}}

@@ -162,7 +162,7 @@ func TestOpen(t *testing.T) {
 		r := newRig(t)
 		r.configure(fakeConf{Die: tooHuge})
 		_, err := Open(r.settings(), r.config())
-		if !errors.Is(err, ErrStart) || strings.Contains(err.Error(), "xx") {
+		if !errors.Is(err, ErrStart) || errors.Is(err, ErrLate) || strings.Contains(err.Error(), "xx") {
 			t.Fatalf("Open: %v", err)
 		}
 		if n := len(r.log.String()); n != maxStderr {
@@ -181,7 +181,7 @@ func TestOpen(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.clk.Advance(time.Hour)
-		if err := <-out; !errors.Is(err, ErrStart) {
+		if err := <-out; !errors.Is(err, ErrLate) {
 			t.Fatalf("Open: %v", err)
 		}
 		if f.Alive() {

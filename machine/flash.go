@@ -26,7 +26,7 @@ func (a WriteSlot) form(m *Core, _ Source) (scope, bool) {
 
 func (a WriteSlot) do(m *Core, tx *txn, from Source) Result {
 	if from.Kind != Operator {
-		if r := writable(tx, a.Component, a.Firmware); r.Outcome != "" {
+		if r := m.writable(tx, a.Component, a.Firmware); r.Outcome != "" {
 			return r
 		}
 	} else if a.Slot == statekey.Pending {
@@ -66,7 +66,7 @@ func (a Flash) form(m *Core, from Source) (scope, bool) {
 func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 	for _, im := range a.Images {
 		k := statekey.Slot(im.Component, im.Firmware, statekey.Applying)
-		if r := writable(tx, im.Component, im.Firmware); r.Outcome != "" {
+		if r := m.writable(tx, im.Component, im.Firmware); r.Outcome != "" {
 			return r
 		}
 		tx.clear(statekey.Slot(im.Component, im.Firmware, statekey.Pending))
@@ -87,15 +87,24 @@ func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 	return Result{}
 }
 
-// writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware.
-func writable(tx *txn, part, firmware string) Result {
+// writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware, or is
+// written by an install.
+func (m *Core) writable(tx *txn, part, firmware string) Result {
+	if r := reachable(tx, part); r.Outcome != "" {
+		return r
+	}
+	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held || m.awaits(tx, part) {
+		return refused(statekey.Applying)
+	}
+	return Result{}
+}
+
+// reachable refuses a write to a part that is out or dark.
+func reachable(tx *txn, part string) Result {
 	for _, fault := range []string{statekey.FaultAbsent, statekey.FaultDark} {
 		if _, stands := tx.get(statekey.Faulted(part, fault)); stands {
 			return refused(fault)
 		}
-	}
-	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held {
-		return refused(statekey.Applying)
 	}
 	return Result{}
 }
@@ -106,8 +115,8 @@ type FlashImage struct {
 	For                          time.Duration
 }
 
-// realiseOwn is a controller's own reset, which realises the images of its class in what it flashes. Whatever
-// else a controller's restart does is the controller's.
+// realiseOwn is a controller's own reset, which realises the images and choices of its class in what it flashes. An install is
+// the computer's, which goes on. Whatever else a controller's restart does is the controller's.
 func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	controller := a.Target
 	if tx.text(statekey.UnitPower) == statekey.ACOff {
@@ -118,14 +127,20 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 		m.undergo(tx, part, string(ControllerReset))
 	}
 	if !a.Spares {
-		m.interrupt(tx, m.pl.flashes[controller])
+		m.interrupt(tx, slices.DeleteFunc(slices.Clone(m.pl.flashes[controller]), func(p string) bool { return m.awaits(tx, p) }))
 	}
 	m.realise(tx, m.pl.flashes[controller], string(ControllerReset))
 	return Result{}
 }
 
-// realise makes active the pending images that ev realises in those of parts that are there.
+// realise has the choices and the pending images of those of parts that are there go through ev.
 func (m *Core) realise(tx *txn, parts []string, ev string) {
+	m.realiseChoices(tx, parts, ev)
+	m.realiseImages(tx, parts, ev)
+}
+
+// realiseImages makes active the pending images that ev realises in those of parts that are there.
+func (m *Core) realiseImages(tx *txn, parts []string, ev string) {
 	for _, part := range parts {
 		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out {
 			continue
@@ -236,12 +251,14 @@ func (m *Core) drop(tx *txn, part, firmware string) {
 	}
 }
 
-// discard drops the images a part had pending or was applying, and what an outcome left: it is a new part.
+// discard drops the images a part had pending or was applying, what was chosen of it, and what an outcome left: it is a new
+// part.
 func (m *Core) discard(tx *txn, part string) {
 	for _, f := range m.hw.Components[part].Firmware {
 		tx.clear(statekey.Slot(part, f, statekey.Pending))
 		m.drop(tx, part, f)
 	}
+	m.unchoose(tx, part)
 	tx.clear(statekey.Faulted(part, statekey.FaultDark))
 	tx.clear(statekey.Faulted(part, statekey.FaultFallback))
 }

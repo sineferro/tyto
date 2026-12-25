@@ -19,20 +19,25 @@ import (
 )
 
 // The firmware inventory members a target may name: the gpu's and the board's, whose versions the controller shows, and
-// one whose version it shows no slot of, as a part another controller flashes is.
+// one that shows no slot that it flashes, but a choice of the gpu's.
 const (
 	invGPU   = "/redfish/v1/UpdateService/FirmwareInventory/GPU"
 	invBoard = "/redfish/v1/UpdateService/FirmwareInventory/Board"
 	invOther = "/redfish/v1/UpdateService/FirmwareInventory/Other"
 )
 
-// flashedInventory binds the version of each member the controller flashes to its part's active slot.
+// flashedInventory binds the version of each member the controller flashes to its part's active slot, beside a choice of the
+// gpu's that every member shows.
 func flashedInventory() controller.Option {
 	slots := map[string]statekey.Key{invGPU: statekey.Slot("gpu1", "firmware", statekey.Active),
 		invBoard: statekey.Slot("board1", "firmware", statekey.Active)}
+	mode := controller.BoundProperty{Pointer: "/Mode", Key: statekey.Slot("gpu1", "mode", statekey.Active), Kind: controller.Text}
 	return controller.WithBinding(controller.Binding{At: func(path string) []controller.BoundProperty {
 		if k, ok := slots[path]; ok {
-			return []controller.BoundProperty{{Pointer: "/Version", Key: k, Kind: controller.Text}}
+			return []controller.BoundProperty{mode, {Pointer: "/Version", Key: k, Kind: controller.Text}}
+		}
+		if path == invOther {
+			return []controller.BoundProperty{mode}
 		}
 		return nil
 	}})
@@ -48,6 +53,7 @@ func targeting(t *testing.T, honour bool) update.Config {
 	if honour {
 		u.Refusals["not-flashed"] = notFlashed
 		u.Targets = "not-flashed"
+		u.Flashes = func(s update.Slot) bool { return s.Firmware == "firmware" }
 	}
 	return u
 }
@@ -93,6 +99,7 @@ func TestUpdateTargets(t *testing.T) {
 					{"one target", []string{invGPU}, []string{"gpu1.firmware"}},
 					{"the other", []string{invBoard}, []string{"board1.firmware"}},
 					{"both", []string{invBoard, invGPU}, both},
+					{"one without its leading slash", []string{invGPU[1:]}, []string{"gpu1.firmware"}},
 					{"none named", nil, both},
 					{"an empty list", []string{}, both},
 					{"an empty name, as no target", []string{""}, both},
@@ -150,6 +157,31 @@ func TestUpdateTargets(t *testing.T) {
 				}
 			})
 		}
+		t.Run("a target that stands for several is every one of them, and for none that its resource shows", func(t *testing.T) {
+			gpu := update.Slot{Component: "gpu1", Firmware: "firmware"}
+			board := update.Slot{Component: "board1", Firmware: "firmware"}
+			more := update.Slot{Component: "x", Firmware: "y"}
+			for name, c := range map[string]struct {
+				stands  map[string][]update.Slot
+				targets []string
+				want    []string
+			}{
+				"two":                    {map[string][]update.Slot{invOther: {gpu, board}}, []string{invOther}, both},
+				"one of what it sets":    {map[string][]update.Slot{invOther: {board, more}}, []string{invOther[1:]}, both[:1]},
+				"one that it shows not":  {map[string][]update.Slot{invGPU: {board}}, []string{invGPU}, both[:1]},
+				"beside a target of one": {map[string][]update.Slot{invOther: {gpu}}, []string{invOther, invBoard}, both},
+			} {
+				cfg := targeting(t, true)
+				cfg.Stands = c.stands
+				w := updateRig(t, families[0], cfg, flashedInventory())
+				if a := sent(w, nil, false, c.targets); a.Status != 202 {
+					t.Fatalf("%s: an update naming %v = %d %s, want 202", name, c.targets, a.Status, a.Body)
+				}
+				if got := written(t, cfg.Ledger); !slices.Equal(got, c.want) {
+					t.Errorf("%s: an update naming %v set %v, want %v", name, c.targets, got, c.want)
+				}
+			}
+		})
 		t.Run("a target the image sets no slot of is refused as an image that sets nothing", func(t *testing.T) {
 			cfg := targeting(t, true)
 			w := updateRig(t, families[0], cfg, flashedInventory())

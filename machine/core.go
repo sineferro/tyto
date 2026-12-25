@@ -49,12 +49,12 @@ var maxLinksDown = 64
 // The most the event stream keeps, whatever the history Config asks for: events, and bytes of keys and texts.
 var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 
-// Config is what a machine is built from. State holds the statechart's regions, and any firmware slot or
-// quantity; no region starts in a transitional power state, and a region it lacks starts at its chart's
-// default; a signal it lacks starts not sampled. Delays are each computer's power and reset times, zero when
-// the profile gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no
-// OS. History is how many batches the event stream keeps. Supplied are the components whose own power coming back is
-// counted, at their Supplies region.
+// Config is what a machine is built from. State holds the statechart's regions, and any firmware slot or quantity; no
+// region starts in a transitional power state, and a region it lacks starts at its chart's default; a signal it lacks is
+// sampled as the machine starts, a count at zero. Delays are each computer's power and reset times, zero when the profile
+// gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no OS. History is how
+// many batches the event stream keeps. Supplied are the components whose own power coming back is counted, at their
+// Supplies region.
 type Config struct {
 	SKU      string
 	Hardware *platform.Hardware
@@ -132,8 +132,10 @@ var _ Machine = (*Core)(nil)
 // A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
 // moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
 // "restart"); its target is the computer. One more ends a firmware apply ("apply-done"), and its target is the
-// component, which then holds an applying slot, and no other does. Restore refuses a transition not due after the
-// snapshot's instant: a save never holds one.
+// component, which then holds an applying slot, and no other does but those of an install. An install ends by "install", of the
+// computer, which is halted by that word meanwhile. A power-on that ends a restart of the computer's OS
+// has "as": "host-reset" beside these, the reset that it is to the choices of the parts. Restore refuses
+// a transition not due after the snapshot's instant: a save never holds one.
 type Core struct {
 	// What the machine is built from, which nothing changes once it is built.
 	clk     clock.Clock
@@ -242,6 +244,7 @@ func newCore(cfg Config) (*Core, error) {
 			vals[k] = m.pl.start[k]
 		}
 	}
+	m.startChoices(vals)
 	// A start that gives a link no set width takes the width it shows as set, as a capture shows it, or else its width.
 	for id, l := range m.pl.links {
 		set, shown := statekey.Region(id, statekey.LinkSet), statekey.Region(id, statekey.LinkWidth)
@@ -273,8 +276,8 @@ func newCore(cfg Config) (*Core, error) {
 			m.pl.known[k] = struct{}{}
 		}
 	}
-	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil) ||
-		!m.steady(vals, nil, nil) || !m.flashing(vals, nil) {
+	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil, nil) ||
+		!m.steady(vals, nil, nil) || !m.flashing(vals, nil, nil, nil) {
 		return nil, ErrConfig
 	}
 	if !m.replaceable(vals) {

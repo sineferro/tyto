@@ -57,8 +57,7 @@ func TestStaleSettings(t *testing.T) {
 			t.Errorf("a surface caught up reads %s, want the one written", got)
 		}
 	})
-	const read = "path: " + dimm + "\n    style: relay\n    allow: GET"
-	relayed := machines.CraftedNamed(t, "relay", machines.Replace("machines/relay.yaml", read+"\n", read+", PATCH\n"))
+	relayed := machines.Named(t, "relay")
 	for relay, rule := range map[string]string{"plain": "", "desyncing": staleRule} {
 		t.Run("a stale surface shows the setting a "+relay+" relay held", func(t *testing.T) {
 			r := modelServed(t, staleRig(t, relayed, staleLife, rule))

@@ -1,0 +1,73 @@
+# A client enables Secure Boot on a card that holds no platform key: it enrolls one, which is a Task that ends once the computer
+# has restarted, enables Secure Boot and restarts the computer twice more, after which its boot is a secure one. Then it takes
+# the key away, without which none is.
+apiVersion: roost/v1
+kind: Scenario
+needs: [certificates, choices, firmware-update, reset]
+roles: [system]
+steps:
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}/SecureBoot"
+          expect: {at: {/SecureBootEnable: false, /SecureBootCurrentBoot: Disabled, /SecureBootMode: SetupMode}}
+        - {method: GET, path: "{system}/SecureBoot/SecureBootDatabases", expect: {outcome: ok}}
+        - {method: GET, path: "{system}/SecureBoot/SecureBootDatabases/PK", expect: {at: {/DatabaseId: PK}}}
+        - method: GET
+          path: "{system}/SecureBoot/SecureBootDatabases/PK/Certificates"
+          expect: {at: {/Members@odata.count: 0}}
+        - method: POST
+          path: "{system}/SecureBoot/SecureBootDatabases/PK/Certificates"
+          body:
+            CertificateType: PEM
+            CertificateString: |
+              -----BEGIN CERTIFICATE-----
+              MIIBlzCCAT6gAwIBAgIUUmRtBm44hkKks5+2GM4M73+Q12kwCgYIKoZIzj0EAwIw
+              MTEQMA4GA1UECgwHRXhhbXBsZTEdMBsGA1UEAwwURXhhbXBsZSBQbGF0Zm9ybSBL
+              ZXkwIBcNMjYxMjI1MTExMjQ3WhgPMjEyNjEyMDExMTEyNDdaMDExEDAOBgNVBAoM
+              B0V4YW1wbGUxHTAbBgNVBAMMFEV4YW1wbGUgUGxhdGZvcm0gS2V5MFkwEwYHKoZI
+              zj0CAQYIKoZIzj0DAQcDQgAElEEJgBSoIKpcwPzzddRtmV5+aYEVRN/Kmy4zxDen
+              NlRtwP/9GlQB5yg+yEbNthucW1a1K26mUubXaICbSTV2V6MyMDAwHQYDVR0OBBYE
+              FIfNKWJwd5diD2IyZQHQlFGZx3aPMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0E
+              AwIDRwAwRAIgK31vUzySuCyWh1YXSFMzDu8CYcpsHXk81j6gA7s9Ny8CIBY8tfvu
+              Pxu7jC5dG2mppbmOKKhnfGGzymOT65XzV9YC
+              -----END CERTIFICATE-----
+          expect: {status: 202, at: {/Id: "1", /TaskState: Running}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - wait: {request: {method: GET, path: /redfish/v1/TaskService/Tasks/1}, expect: {at: {/TaskState: Completed}},
+          polls: 10, every: 5s}
+  - session:
+      login: admin
+      requests:
+        - {method: PATCH, path: "{system}/SecureBoot", body: {SecureBootEnable: true}, expect: {outcome: ok}}
+        - method: GET
+          path: "{system}/SecureBoot"
+          expect: {at: {/SecureBootEnable: true, /SecureBootCurrentBoot: Disabled, /SecureBootMode: UserMode}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/BootProgress/LastState: SystemHardwareInitializationComplete}}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}/SecureBoot"
+          expect: {at: {/SecureBootEnable: true, /SecureBootCurrentBoot: Enabled, /SecureBootMode: UserMode}}
+        - method: GET
+          path: "{system}/SecureBoot/SecureBootDatabases/PK/Certificates/1"
+          expect: {at: {/Subject/CommonName: Example Platform Key}}
+        - {method: DELETE, path: "{system}/SecureBoot/SecureBootDatabases/PK/Certificates/1", expect: {outcome: ok}}
+        - {method: POST, path: "{system}/Actions/ComputerSystem.Reset", body: {ResetType: ForceRestart}, expect: {outcome: ok}}
+  - operator: {act: clock-advance, body: {by: 1m}}
+  - session:
+      login: admin
+      requests:
+        - method: GET
+          path: "{system}/SecureBoot"
+          expect: {at: {/SecureBootEnable: true, /SecureBootCurrentBoot: Disabled, /SecureBootMode: SetupMode}}

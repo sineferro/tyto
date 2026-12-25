@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/nodeclock"
@@ -61,6 +62,7 @@ type Sim struct {
 	cycling    bool      // down for an AC cycle it handed on, until the cycle is over
 	cycle      string    // the computer of the AC cycle a request hands on once it gives its turn
 	acCycle    func(computer string)
+	asOwn      func(do func())
 	boot       time.Duration
 	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own        []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
@@ -83,7 +85,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	if clk == nil {
 		return nil, errClock
 	}
-	set := settings{guard: func(f func()) { f() }}
+	set := settings{guard: func(f func()) { f() }, asOwn: func(do func()) { do() }}
 	for _, o := range opts {
 		o(&set)
 	}
@@ -99,7 +101,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		binding: set.binding, tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes,
 		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
 		guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
-		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle}
+		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle, asOwn: set.asOwn}
 	s.ipmi.log.clk = s.clk
 	s.reports.goBy(s.clock)
 	if set.binding != nil {
@@ -116,6 +118,10 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		t, err := newTable(*set.sessions, set.ipmi, src, clk.Now)
 		if err != nil {
 			return nil, err
+		}
+		if t.rules.ByName && set.writes != nil && s.accts != "" &&
+			slices.ContainsFunc(t.accounts, func(a *account) bool { return !t.names(a.name) }) {
+			return nil, ErrAccountName
 		}
 		t.kept = s.storeNow
 		s.table, s.ipmi.users = t, t
@@ -209,14 +215,14 @@ func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, view Vi
 	}
 	a, ok, p := s.serveSessions(r, c)
 	if ok {
-		return a
+		return s.queriedLive(ctx, r, a, view)
 	}
 	r.by = p.id
 	if a, refused := s.gate(r, view.Machine); refused {
 		return a
 	}
 	if a, ok := s.serveAccounts(r, p, view.Machine.Now()); ok {
-		return a
+		return s.queriedLive(ctx, r, a, view)
 	}
 	return s.dispatch(ctx, r, view)
 }
@@ -256,8 +262,11 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		case r.Method == http.MethodPost && s.fetches(r.Path) && (r.Stream != nil || r.Unread):
 			return s.simple(ctx, r, view.Machine)
 		case r.Method == http.MethodGet:
-			if a, ok := s.taskAnswer(r, view); ok {
+			if a, ok := s.monitorAnswer(r, view); ok { // ahead of the Tasks, as it may be below its own
 				return a
+			}
+			if a, ok := s.taskAnswer(r, view); ok {
+				return s.queried(ctx, r, a, view)
 			}
 		}
 	}
@@ -271,7 +280,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		}
 	}
 	if a, ok := s.eventRead(r, view); ok {
-		return a
+		return s.queried(ctx, r, a, view)
 	}
 	view = s.timing(view)
 	gone := s.unlisting(r.Path, view.Machine) == profile.Dropped // not found while its reading cannot be read
@@ -319,6 +328,12 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		if a, relayed = s.read(ctx, r, res, pinned, kept, changed, view); relayed {
 			return a
 		}
+		if grown && len(a.Body) > s.reads.Bounds.Bytes { // many entries, each whole
+			s.reads.Bounded()
+			done := a.Done
+			a = s.queryRefusal(expansion(s.reads.Queries, rfbody.TypeNamespace(res.Body)).Refusal, r, a)
+			a.Done = done
+		}
 	case r.Method == http.MethodGet || res.Status/100 != 2:
 		a = answerOf(res)
 		a.Pinned = len(pinned) > 0
@@ -327,7 +342,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 	default:
 		a = s.notAllowed(r.Method, res)
 	}
-	a.Header = Dated(firstDate(a.Header), s.Time(view))
+	a.Header = Dated(a.Header, s.Time(view))
 	return a
 }
 
@@ -335,19 +350,6 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 func (s *Sim) pin(r *Request) bool {
 	values, ok := patched(r.Body)
 	return ok && s.pins.Write(r.Path, values)
-}
-
-// firstDate is head with any Date after its first left out, so an answer carries one.
-func firstDate(head []wire.Header) []wire.Header {
-	seen := false
-	return slices.DeleteFunc(slices.Clone(head), func(h wire.Header) bool {
-		if !strings.EqualFold(h.Name, "Date") {
-			return false
-		}
-		dup := seen
-		seen = true
-		return dup
-	})
 }
 
 // writes are the methods a replay refuses as writes; any other but GET is not allowed, and carries no body.
@@ -365,16 +367,20 @@ func (s *Sim) acts(path string) bool {
 	return ok && res.Status/100 == 2
 }
 
-// Dated is head with its Date at, in RFC 7231 form, where the head has one; at the end where it has none.
+// Dated is head with its Date at, in RFC 7231 form, where the head has its first one; at the end where it has none. An answer
+// carries one, whatever its capture does.
 func Dated(head []wire.Header, at time.Time) []wire.Header {
 	date := at.UTC().Format(http.TimeFormat)
-	out := slices.Clone(head)
+	out := make([]wire.Header, 0, len(head)+1)
 	found := false
-	for i, h := range out {
+	for _, h := range head {
 		if strings.EqualFold(h.Name, "Date") {
-			out[i] = wire.Header{Name: h.Name, Value: date}
-			found = true
+			if found {
+				continue
+			}
+			h, found = wire.Header{Name: h.Name, Value: date}, true
 		}
+		out = append(out, h)
 	}
 	if !found {
 		out = append(out, wire.Header{Name: "Date", Value: date})

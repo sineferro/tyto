@@ -405,6 +405,9 @@ func TestUpdateStall(t *testing.T) {
 		})
 		t.Run("a node whose updates run in no phases refuses a stall as a conflict, and arms nothing", func(t *testing.T) {
 			machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+				if inPhases(t, m) {
+					return
+				}
 				r := firstModelled(t, m)
 				for _, c := range [][2]string{{"update/stall", `{"phase":"verify"}`}, {"update/stall/clear", `{"id":1}`},
 					{"update/stall/clear", `{"all":true}`}} {

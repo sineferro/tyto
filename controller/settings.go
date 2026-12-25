@@ -83,6 +83,9 @@ func (s *Sim) weighed(pl Place, p Property, c onCapture, setting bool) *profile.
 				return s.verdict(FormatError)
 			}
 		}
+		if v == Unjudged && s.writeRules.Properties[pl].Strings {
+			_, v = texts(p.Value)
+		}
 		return s.verdict(v)
 	}
 	_, v := setTo(pl, p.Value)
@@ -139,8 +142,8 @@ func lookup(ks []StoredValue) func(Place) (json.RawMessage, bool) {
 	}
 }
 
-// Storable is how many places the controller's write rules let it keep in its configuration store: none for a
-// controller that judges no writes.
+// Storable is how many places the controller's write rules, and its collections of certificates, let it keep in its
+// configuration store: none for a controller that judges no writes.
 func (s *Sim) Storable() int {
 	if s.writeRules == nil {
 		return 0
@@ -157,11 +160,16 @@ func (s *Sim) Storable() int {
 			n++
 		}
 	}
+	for i := range s.writeRules.Certificates {
+		captured, _ := s.members(&s.writeRules.Certificates[i], nil)
+		n += len(captured) + s.writeRules.Certificates[i].Most + 1 // the last id that it gave
+	}
 	return n
 }
 
-// maxValue is the most bytes of one value a write may set.
-const maxValue = 4 << 10
+// maxValue is the most bytes of one value a write may set, and maxTexts and maxText the most texts of a list and the most bytes
+// of each, as the body writes it.
+const maxValue, maxTexts, maxText = 4 << 10, 64, 512
 
 // lands says whether a value stored at pointer is served in body: in place of the one there, or as a new member of
 // the object that would hold it.

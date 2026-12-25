@@ -22,7 +22,7 @@ func TestRefuseNode(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-367", func(t *testing.T) {
 		t.Run("a count of two refuses two updates and takes the third", func(t *testing.T) {
-			machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+			eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 				r := firstModelled(t, m)
 				adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse", `{"form":"bad-image","count":2}`)
 				for i, want := range []int{400, 400, 202, 202} {
@@ -39,7 +39,7 @@ func TestRefuseNode(t *testing.T) {
 			})
 		})
 		t.Run("a refusal armed with no count refuses the next update alone", func(t *testing.T) {
-			machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+			eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 				r := firstModelled(t, m)
 				adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`)
 				if a, b := pushed(t, r), pushed(t, r); a != 400 || b != 202 {
@@ -48,7 +48,7 @@ func TestRefuseNode(t *testing.T) {
 			})
 		})
 		t.Run("a count of none refuses every update while its window is open, and none outside it", func(t *testing.T) {
-			machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+			eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 				r := firstModelled(t, m)
 				adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse",
 					`{"form":"bad-image","count":0,"window":{"after":"1m","for":"1m"}}`)
@@ -65,7 +65,7 @@ func TestRefuseNode(t *testing.T) {
 			})
 		})
 		t.Run("a clear of the entry lets the next update through", func(t *testing.T) {
-			machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+			eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 				r := firstModelled(t, m)
 				adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse", `{"form":"bad-image","count":0}`)
 				if got := pushed(t, r); got != 400 {
@@ -82,7 +82,7 @@ func TestRefuseNode(t *testing.T) {
 	t.Run("T-MODEL-369", func(t *testing.T) {
 		for _, steps := range []int{1, 30} {
 			t.Run(fmt.Sprintf("the clock advanced in %d steps", steps), func(t *testing.T) {
-				machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+				eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 					r := firstModelled(t, m)
 					adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add",
 						`{"after":"1m","act":"update-refuse","body":{"form":"bad-image"}}`)
@@ -107,7 +107,7 @@ func TestRefuseNode(t *testing.T) {
 			by   string
 			want int
 		}{{"1h", 202}, {"1m10s", 400}, {"1m29s", 400}, {"1m30s", 202}} {
-			machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+			eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 				r := firstModelled(t, m)
 				adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add",
 					`{"after":"1m","act":"update-refuse","body":{"form":"bad-image","count":0,"window":{"for":"30s"}}}`)
@@ -121,6 +121,9 @@ func TestRefuseNode(t *testing.T) {
 
 	t.Run("the node refuses what it cannot arm", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+			if inPhases(t, m) {
+				return
+			}
 			r := firstModelled(t, m)
 			if !m.Has("firmware-update") {
 				for _, c := range [][2]string{{"update/refuse", `{"form":"bad-image"}`}, {"update/refuse/clear", `{"id":1}`},
@@ -159,7 +162,7 @@ func TestRefuseNode(t *testing.T) {
 		})
 	})
 	t.Run("an armed refusal outlives a reset of the controller", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+		eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse", `{"form":"bad-image"}`)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
@@ -210,7 +213,7 @@ func TestRefuseNode(t *testing.T) {
 			{`{"form":"bad-image","component":"bmc"}`, 400},
 			{`{"form":"bad-image","component":"bios"}`, 400},
 		} {
-			machines.Each(t, []string{machines.Platform, "firmware-update"}, func(t *testing.T, m *machines.M) {
+			eachUpdatedAtOnce(t, func(t *testing.T, m *machines.M) {
 				r := firstModelled(t, m)
 				adminWant(t, r.n, 200, "POST", "/admin/v1/update/refuse", c.body)
 				if got := pushed(t, r); got != c.want {

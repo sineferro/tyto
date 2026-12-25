@@ -34,6 +34,7 @@ import (
 var (
 	ErrNoQEMU     = errors.New("emulated: the emulator cannot be run")
 	ErrStart      = errors.New("emulated: the emulator did not start")
+	ErrLate       = fmt.Errorf("%w in time", ErrStart)
 	ErrDirectory  = errors.New("emulated: the directory cannot be used")
 	ErrSocketPath = fmt.Errorf("%w: a socket's path in it would be too long", ErrDirectory)
 	ErrStorage    = errors.New("emulated: the storage files cannot be written")

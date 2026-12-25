@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/literal"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
@@ -26,10 +27,12 @@ type BoundProperty struct {
 	Pointer string
 	Key     statekey.Key
 	Number  profile.Number
-	Floor   bool // the value is floored to an integer before it is written
-	Kind    Kind
-	Part    string // the component whose presence the place shows, by its platform id; "" for none
-	Null    bool   // a value the machine holds but cannot read is written null
+	// Unheld is the key whose value the place shows while the machine holds none at Key; "" for none.
+	Unheld statekey.Key
+	Floor  bool // the value is floored to an integer before it is written
+	Kind   Kind
+	Part   string // the component whose presence the place shows, by its platform id; "" for none
+	Null   bool   // a value the machine holds but cannot read is written null
 	// Invalid is the form of a value the machine holds but cannot read, where its surface states one; it wins over Null.
 	Invalid profile.Invalid
 	// Entry names the metric report entry the place shows, read through the binding's Report, and Stamp is the
@@ -40,6 +43,11 @@ type BoundProperty struct {
 	// Apart marks a place read at another instant of the capture than its quantity, so showing another value: it shows
 	// its captured literal until the quantity first moves from the value the binding's Apart gives it, then the machine's.
 	Apart bool
+	// Words are what the place shows for words of the machine, in place of the ones they are shown as elsewhere.
+	Words map[string]string
+	// Else is what the place shows while While does not hold, whatever the machine holds at Key; "" for a place of no guard.
+	While platform.Guard
+	Else  string
 }
 
 // Kind is what a bound place shows.
@@ -203,6 +211,9 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 			continue
 		}
 		v, ok := view.Machine.Value(b.Key)
+		if !ok && b.Unheld != "" {
+			v, ok = view.Machine.Value(b.Unheld)
+		}
 		if b.Entry != "" && report != nil {
 			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
 			if meets(entry, pinned) {
@@ -504,13 +515,22 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 			return []byte("null"), true
 		}
 		return nil, false
-	case b.Kind == Bool:
-		return boolean(lit, v.Text, b.Forms.Bools)
-	case b.Kind == Text:
+	}
+	shown, worded := b.Words[v.Text]
+	if !worded {
+		shown = statekey.Rendered(b.Key, v.Text)
+	}
+	if b.Else != "" && !machine.Met(view.Machine.Value, b.While) {
+		shown = b.Else
+	}
+	switch b.Kind {
+	case Bool:
+		return boolean(lit, shown, b.Forms.Bools)
+	case Text:
 		if lit[0] != '"' {
 			return nil, false
 		}
-		q, err := jsontext.AppendQuote(nil, statekey.Rendered(b.Key, v.Text))
+		q, err := jsontext.AppendQuote(nil, shown)
 		return q, err == nil
 	}
 	text := v.Text

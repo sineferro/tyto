@@ -5,6 +5,8 @@ package e2e_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"testing"
 
@@ -18,7 +20,8 @@ func FuzzAccountCreate(f *testing.F) {
 	for _, s := range []string{
 		newAcct("maker-h", "pw-h-02468", "Operator"), newAcct("", "pw-x-01234", "ReadOnly"),
 		newAcct("co:lon", "pw-x-01234", "ReadOnly"), newAcct("adm\u202eni", "pw-x-01234", "ReadOnly"),
-		newAcct("ne\u0085xt", "pw-x-01234", "ReadOnly"), newAcct("odd-a", "pw\u0000-01234", "ReadOnly"),
+		newAcct("ne\u0085xt", "pw-x-01234", "ReadOnly"), newAcct("j@x_1.b", "pw-x-01234", "ReadOnly"),
+		newAcct("odd-a", "pw\u0000-01234", "ReadOnly"),
 		newAcct("short-p", "x", "ReadOnly"), newAcct("role-a", "pw-x-01234", "../Administrator"),
 		newAcct(admin.UserName, "pw-x-01234", "ReadOnly"),
 		`{"UserName":"idle-j","Password":"pw-j-97531","RoleId":"Operator","Enabled":false}`,
@@ -66,6 +69,15 @@ func FuzzAccountCreate(f *testing.F) {
 		}
 		if b, _ := json.Marshal(w.sim.Save()); marked && strings.Contains(string(b), sent.Password) {
 			t.Fatalf("the save holds the password of %q", body)
+		}
+		named := namedRig(t)
+		if got := named.writeAs("POST", acctsPath, []byte(body), parsed); got.Status == http.StatusCreated {
+			loc := valueOf(got, "Location")
+			u, err := url.Parse(loc)
+			if err != nil || u.EscapedPath() != loc || loc != acctsPath+"/"+v.UserName || path.Clean(loc) != loc ||
+				named.member(loc).UserName != v.UserName {
+				t.Fatalf("the create of %q named by its user is at %q", body, loc)
+			}
 		}
 	})
 }

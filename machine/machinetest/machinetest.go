@@ -70,6 +70,15 @@ func copyCommand(c machine.Command) machine.Command {
 	case machine.BootOrder:
 		a.Entries = slices.Clone(a.Entries)
 		c.Act = a
+	case machine.Together:
+		a.Acts = slices.Clone(a.Acts)
+		for i, one := range a.Acts {
+			a.Acts[i] = copyCommand(machine.Command{Act: one}).Act
+		}
+		c.Act = a
+	case machine.ChooseAll:
+		a.Choices = slices.Clone(a.Choices)
+		c.Act = a
 	case machine.Stage:
 		a.Settings = maps.Clone(a.Settings)
 		c.Act = a

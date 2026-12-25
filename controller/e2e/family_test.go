@@ -66,6 +66,8 @@ func (f *famDouble) Action(path string, props []controller.Property, _ machine.I
 		return controller.ActionOutcome{}
 	case "bad":
 		return controller.ActionOutcome{Verdict: controller.FormatError, Property: "Image"}
+	case signedImage:
+		return controller.ActionOutcome{Verdict: controller.FormatError, Property: "Image", Address: true}
 	case "nothing":
 		return controller.ActionOutcome{Verdict: controller.Passed}
 	}
@@ -73,6 +75,9 @@ func (f *famDouble) Action(path string, props []controller.Property, _ machine.I
 	return controller.ActionOutcome{Verdict: controller.Passed, Act: machine.Media{Computer: "host", Slot: "VirtualMedia1",
 		Image: image}, Keep: []controller.StoredValue{{Place: controller.Place{Path: slotPath, Pointer: "/Image"}, Value: q}}}
 }
+
+// signedImage is an address that a family refuses, whose login is longer than what a refusal quotes.
+var signedImage = "ftp://u:" + strings.Repeat(leak, 40) + "@files.invalid/a.iso?sig=" + leak
 
 // hostPin pins the first system's host name.
 type hostPin struct{}
@@ -185,6 +190,8 @@ func TestFamilyAction(t *testing.T) {
 
 			w.wantRefusal("an insert the family refuses", w.write("POST", insertAt, insert("bad")), f.forms.Format, "bad",
 				"Image")
+			w.wantRefusal("an insert of an address with secrets", w.write("POST", insertAt, insert(signedImage)), f.forms.Format,
+				"ftp://files.invalid/a.iso", "Image")
 			w.wantRefusal("an insert the family does not carry out", w.write("POST", insertAt, insert("unhandled")),
 				f.forms.Unsupported)
 			w.wantUnmodelled("an insert the family does not carry out", controller.UnmodelledWrite{Method: "POST",

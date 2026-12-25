@@ -28,6 +28,12 @@ func FuzzState(f *testing.F) {
 		strings.Replace(good, `"dropped":0,`, ``, 1),
 		strings.Replace(good, `"key":"`, `"key":"?`, 1),
 		strings.Replace(good, `"act":{`, `"act":{"reset":{"target":"host","class":"dc-cycle"},`, 1),
+		strings.Replace(good, `"act":{"boot-order":{"computer":"host","entries":["b","a"]}}`,
+			`"act":{"reset":{"target":"host","class":"dc-cycle","forced":true}}`, 1),
+		strings.Replace(good, `"act":{"boot-order":{"computer":"host","entries":["b","a"]}}`,
+			`"act":{"choose":{"component":"card","choice":"mode","slot":"pending","value":"Plain"}}`, 1),
+		strings.Replace(good, `"act":{"boot-order":{"computer":"host","entries":["b","a"]}}`, `"act":{"choose-all":{"choices":[`+
+			`{"component":"card","choice":"mode","slot":"pending","value":"Plain"}]}}`, 1),
 		`{}`, `[]`, ``,
 	} {
 		f.Add([]byte(s))

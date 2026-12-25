@@ -26,6 +26,7 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -68,8 +69,26 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 	}) {
 		return nil, modelRefused(stepSets, nil)
 	}
-	d, err := generate.Derive(inputsOf(r, t))
+	in := inputsOf(r, t)
+	d, err := generate.Derive(in)
 	if err != nil {
+		return nil, modelRefused(stepDerive, err)
+	}
+	computer := pl.Hardware.Wiring[string(answerer.BMC)].Power
+	places, err := choicePlaces(r, t, systemOf(d.Systems, computer), computer)
+	if err != nil {
+		return nil, modelRefused(stepCapabilities, err)
+	}
+	// A row there would be written over what the controller shows of the choice, and a write of the choice answered as taken.
+	if slices.ContainsFunc(d.Binding.Rows, func(r quantity.Row) bool {
+		return slices.ContainsFunc(places, func(p capability.ChoicePlace) bool {
+			at := controller.Place{Path: r.Path, Pointer: r.Pointer}
+			return at == p.Active || at == p.Staged
+		})
+	}) {
+		return nil, modelRefused(stepChosen, nil)
+	}
+	if d, err = d.Choosing(in.Resources, places); err != nil {
 		return nil, modelRefused(stepDerive, err)
 	}
 	identify := pl.Sets[string(answerer.BMC)].IPMI
@@ -82,7 +101,6 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 	}); err != nil {
 		return nil, modelRefused(stepPlaces, err)
 	}
-	computer := pl.Hardware.Wiring[string(answerer.BMC)].Power
 	bp := &Blueprint{pl: pl, bundle: r.Bundle(), derived: d, Computer: computer, systems: d.Systems, classes: classes,
 		taken:   r.Taken(),
 		writing: d.Binding.Bind(r.Profile().Profile, func(path string) string { return string(t.Owner(path)) })}
@@ -91,6 +109,40 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 		bp.hostPower = statekey.Rendered(key, d.Values[key].Text)
 	}
 	return bp, nil
+}
+
+// choicePlaces are the places at which the controllers of the start r, but for those that the capture t holds no answer of, show
+// the choices they take. system is the resource of computer, which the BMC powers.
+func choicePlaces(r *admission.Resolved, t *recorded.Tree, system, computer string) ([]capability.ChoicePlace, error) {
+	var out []capability.ChoicePlace
+	pl := r.Platform()
+	for _, id := range slices.Sorted(maps.Keys(pl.Sets)) {
+		if pl.Sets[id].Capabilities.Choices == nil || slices.Contains(r.Dark(), id) {
+			continue
+		}
+		ctx := capability.Context{Source: controller.Opaque(t.Source(answerer.ID(id))), Hardware: &pl.Hardware}
+		if id == string(answerer.BMC) {
+			ctx.System, ctx.Computer = system, computer
+		}
+		shown, err := capability.ChoicePlaces(ctx, pl.Sets[id].Capabilities.Choices)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, shown...)
+	}
+	return out, nil
+}
+
+// System is the first system resource that stands for the computer the BMC powers; "" for none.
+func (bp *Blueprint) System() string { return systemOf(bp.systems, bp.Computer) }
+
+func systemOf(systems map[string]string, computer string) string {
+	for _, path := range slices.Sorted(maps.Keys(systems)) {
+		if systems[path] == computer {
+			return path
+		}
+	}
+	return ""
 }
 
 // ownOf are the resources of the start r whose bodies t serves under an identity of its own.
@@ -121,7 +173,7 @@ func identifies(set *platform.IPMI, t *recorded.Tree, r quantity.Row) bool {
 }
 
 // ShownKeys are the machine keys the bodies of controller id show, which the rows of a stale surface compare for it: each
-// row's key, and the absent and dark faults of each part a row shows the presence of.
+// row's key, the active value beside a staged one, and the absent and dark faults of each part a row shows the presence of.
 func (bp *Blueprint) ShownKeys(id answerer.ID) []statekey.Key {
 	bp.keysOnce.Do(func() {
 		sets := map[answerer.ID]map[statekey.Key]bool{}
@@ -136,6 +188,9 @@ func (bp *Blueprint) ShownKeys(id answerer.ID) []statekey.Key {
 				set[statekey.Faulted(part, statekey.FaultAbsent)], set[statekey.Faulted(part, statekey.FaultDark)] = true, true
 			} else if k, ok := r.Source.Key(); ok {
 				set[k] = true
+				if active := bp.derived.Binding.Unstaged(k); active != "" {
+					set[active] = true
+				}
 			}
 		}
 		bp.keys = map[answerer.ID][]statekey.Key{}

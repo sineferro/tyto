@@ -3,7 +3,9 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/update"
@@ -33,6 +35,16 @@ type Place struct{ Path, Pointer string }
 type WriteRule struct {
 	Class    WriteClass
 	ReadOnly bool
+	// Strings has a stored property take a list of texts alone.
+	Strings bool
+}
+
+// kept is what the store keeps of v, a value that the rule's property takes.
+func (r WriteRule) kept(v json.RawMessage) json.RawMessage {
+	if r.Strings {
+		v, _ = texts(v)
+	}
+	return v
 }
 
 // Behaviour is a controller's code for what its data cannot say: how the bound properties of a write reach the
@@ -53,6 +65,13 @@ type Behaviour interface {
 type FormActor interface {
 	// Form carries out the form of method at path with the parameters props; Unjudged for one it does not state.
 	Form(method, path string, props []Property, snap machine.Instant) ActionOutcome
+}
+
+// SoleActor is a Behaviour with acts that a write asks for by one property alone.
+type SoleActor interface {
+	// Sole is the pointer of the first of props, the bound properties of one write to path, whose act is done by itself, and of
+	// one beside it, with which it conflicts; "" for both where there is none.
+	Sole(path string, props []Property) (sole, other string)
 }
 
 // Verdict is a family's judgement of a value or an action.
@@ -86,6 +105,8 @@ type ActionOutcome struct {
 	Serve *ServiceCertificate
 	// Secret marks the property a refusal names as one whose value it must not quote.
 	Secret bool
+	// Address marks it as the address of an image, which the refusal quotes with no login and no query.
+	Address bool
 }
 
 // Writes are what a controller judges writes by, and where it lands the ones it accepts.
@@ -112,11 +133,15 @@ type Writes struct {
 	// BootTargetStays leaves the target of a boot override that a factory default takes away, as a boot that takes a one-time
 	// one does on such a system; without it the target is then None.
 	BootTargetStays bool
+	// BootSettings are the systems whose boot override a settings resource takes too, by that resource's path.
+	BootSettings map[string]string
 	// Claimed are the places that the behaviour code shows or takes the writes of, where nothing else may show a value.
 	Claimed []Place
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
 	Logs   []EventLog
 	Events *Events
+	// Certificates are the collections that clients post certificates to.
+	Certificates []CertificateCollection
 }
 
 // ErrWrites is a write path missing a form a write the controller answers needs.
@@ -125,7 +150,8 @@ var ErrWrites = errors.New("controller: writes need every form, each one a contr
 // complete says whether w has every form in a Base message that its arguments fill or empty, with a status, and an update
 // service that can run.
 func (w *Writes) complete() bool {
-	if w.Update != nil && !answersUpdates(w.Update) {
+	if w.Update != nil && !answersUpdates(w.Update) || w.Update == nil &&
+		slices.ContainsFunc(w.Certificates, func(c CertificateCollection) bool { return c.Task }) {
 		return false
 	}
 	for _, f := range w.Forms.Forms() {

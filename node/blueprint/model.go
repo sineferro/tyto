@@ -5,7 +5,6 @@ package blueprint
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -158,16 +157,6 @@ func (mo *Model) Ported(a machine.Act) bool {
 		return !slices.ContainsFunc(a.Ports, func(p machine.PortLink) bool { return !listed(p.Computer, p.Port) })
 	}
 	return true
-}
-
-// System is the first system resource that stands for the computer the BMC powers; "" for none.
-func (mo *Model) System() string {
-	for _, path := range slices.Sorted(maps.Keys(mo.systems)) {
-		if mo.systems[path] == mo.Computer {
-			return path
-		}
-	}
-	return ""
 }
 
 // reports are the metric report entries each controller of t, and each of relayed, refreshes from the machine, by

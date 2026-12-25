@@ -196,6 +196,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	}
 	v.goroutine(func() { p.Drain(func() { v.read(p) }) })
 	c, err := qmp.New(v.tapConn(p), v.cfg.Clock, func(e qmp.Event) { v.event(p, e) })
+	if errors.Is(err, qmp.ErrLate) {
+		return fail(ErrLate)
+	}
 	if err != nil {
 		return fail(ErrStart)
 	}

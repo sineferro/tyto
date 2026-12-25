@@ -167,9 +167,13 @@ func (s *Sim) storeOf(path string, view View, overIPMI bool) machine.Instant {
 	return overBoot{view.Machine, s.ipmi.chassis.Computer, s.marksAt(view).boot.asideNow()}
 }
 
-// asideOf says whether the surface's store of the override at path is the one that no boot takes.
+// asideOf says whether the surface's store of the override at path, a system or its settings resource, is the one that no boot
+// takes.
 func (s *Sim) asideOf(path string, overIPMI bool) bool {
 	b := s.ipmi.chassis.Boot
+	if s.writeRules != nil {
+		path = cmp.Or(s.writeRules.BootSettings[path], path)
+	}
 	return b.Split && path == s.ipmi.boot.system && b.Redfish == overIPMI
 }
 
@@ -208,30 +212,44 @@ func (b *bootOptions) moreOf(words AsideBoot) ipmitable.BootMore {
 }
 
 // enactProps has the machine carry out a write of the bound properties props at path, or the controller the part of it that
-// is of the store held aside, and says whether that was done. An override that Redfish wrote is no longer the flags that IPMI
+// is of the store held aside, and gives the answer to it. An override that Redfish wrote is no longer the flags that IPMI
 // set, so that nothing counts down to its end, nor is there more that it asks for.
-func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, overIPMI bool) bool {
+func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, overIPMI bool) machine.Result {
 	if s.writeRules.Behaviour == nil {
-		return false
+		return machine.Result{Outcome: machine.Refused}
 	}
 	return s.enact(path, s.writeRules.Behaviour.Act(path, props, s.storeOf(path, Live(snap), overIPMI)), overIPMI)
 }
 
-// enact is enactProps of the act that the write asks for.
-func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
-	b, boots := act.(machine.Boot)
-	switch {
-	case act == nil:
-		return false
-	case boots && s.asideOf(path, overIPMI):
-		if b.Order != nil && !s.actOn(machine.BootOrder{Computer: b.Computer, Entries: b.Order}) {
-			return false
+// enact is enactProps of the act that the write asks for, or of the acts done together, one of which may be a Boot.
+func (s *Sim) enact(path string, act machine.Act, overIPMI bool) machine.Result {
+	r := machine.Result{Outcome: machine.Applied}
+	if act == nil {
+		return machine.Result{Outcome: machine.Refused}
+	}
+	acts := []machine.Act{act}
+	if all, ok := act.(machine.Together); ok {
+		acts = all.Acts
+	}
+	var b machine.Boot
+	at := slices.IndexFunc(acts, func(a machine.Act) (ok bool) { b, ok = a.(machine.Boot); return ok })
+	boots := at >= 0
+	aside := boots && s.asideOf(path, overIPMI)
+	if aside {
+		acts = slices.Delete(acts, at, at+1)
+		if b.Order != nil {
+			acts = append(acts, machine.BootOrder{Computer: b.Computer, Entries: b.Order})
 		}
+	}
+	if len(acts) > 0 {
+		if r = s.actOn(machine.All(acts...)); r.Outcome != machine.Applied {
+			return r
+		}
+	}
+	if aside {
 		s.wmu.Lock()
 		s.ipmi.boot.aside = asideOfBoot(b)
 		s.wmu.Unlock()
-	case !s.actOn(act):
-		return false
 	}
 	if boots && !overIPMI && !s.ipmi.chassis.Boot.Split {
 		s.wmu.Lock()
@@ -239,7 +257,7 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 		s.wmu.Unlock()
 		s.asked(b, ipmitable.BootMore{})
 	}
-	return true
+	return r
 }
 
 func asideOfBoot(b machine.Boot) *AsideBoot {
@@ -356,7 +374,7 @@ func (s *Sim) setFlags(f ipmitable.BootFlags, snap machine.Instant) error {
 	}
 	system := s.ipmi.boot.system
 	act := s.writeRules.Behaviour.Act(system, written, s.storeOf(system, Live(snap), true))
-	if !s.enact(system, act, true) {
+	if s.enact(system, act, true).Outcome != machine.Applied {
 		return ipmitable.ErrState
 	}
 	if b, boots := act.(machine.Boot); boots {

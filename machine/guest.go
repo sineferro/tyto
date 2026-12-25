@@ -66,6 +66,11 @@ func (a GuestReset) do(m *Core, tx *txn, from Source) Result {
 	if tx.waiting(computer) {
 		return Result{}
 	}
+	m.resetting(tx, Reset{Target: computer, Class: HostReset})
+	m.realiseChoices(tx, m.reach(computer, string(HostReset)), string(HostReset))
+	if m.halts(tx, tx.at, computer) {
+		return Result{}
+	}
 	if m.computers[computer].bios != nil {
 		tx.give(computer, noteForget)
 	} else {
@@ -75,7 +80,6 @@ func (a GuestReset) do(m *Core, tx *txn, from Source) Result {
 	if _, armed := tx.get(statekey.Faulted(computer, statekey.FaultPostHang)); armed {
 		tx.give(computer, backend.Resume)
 	}
-	m.resetting(tx, Reset{Target: computer, Class: HostReset})
 	if !m.awaitBIOS(tx, tx.at, computer) {
 		m.post(tx, tx.at, computer)
 	}

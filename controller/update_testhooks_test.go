@@ -30,7 +30,7 @@ func TestJudgedInTurnLetsGo(t *testing.T) {
 			ended = true
 			_, free = s.updates.Claim(id + 1)
 		})()
-		if a := s.judgedInTurn(context.Background(), &Request{}, id, epoch, [32]byte{}, nil, clk.Now()); !a.Unanswered {
+		if a := s.judgedInTurn(context.Background(), &Request{}, id, epoch, update.Digest{}, nil, clk.Now()); !a.Unanswered {
 			t.Errorf("an update the controller went down under answered %d, want none", a.Status)
 		}
 		if !ended || !free {

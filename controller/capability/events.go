@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -17,6 +18,15 @@ const (
 	maxRetries       = 10
 	maxRetryInterval = time.Hour
 )
+
+// LogError is a log that a set names and its capture cannot grow: the log, by its name, and what is missing.
+type LogError struct{ Log, Why string }
+
+func (e *LogError) Error() string {
+	return "/capabilities/event-log/logs/" + e.Log + "/service: " + e.Why
+}
+
+func (e *LogError) Unwrap() error { return ErrConfig }
 
 // buildEvents takes the logs the event log models, each at the LogService the capture holds with its entries, and
 // the event service that sends what they append, which needs them: the one the service root links, or the one it
@@ -37,8 +47,14 @@ func buildEvents(s *Set, b *building, caps platform.Capabilities) error {
 			return ErrConfig
 		}
 		var service struct{ Entries ref }
-		if !body(b.ctx.Source, at, &service) || service.Entries.ID == "" {
-			return ErrConfig
+		if !body(b.ctx.Source, at, &service) {
+			return &LogError{name, "the capture does not hold the log service"}
+		}
+		if service.Entries.ID == "" {
+			return &LogError{name, "the captured log service links no Entries"}
+		}
+		if res, ok := b.ctx.Source.Captured(service.Entries.ID); !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
+			return &LogError{name, "the capture does not hold the Entries of the log service"}
 		}
 		for _, e := range m.Entries {
 			for _, t := range e.On {

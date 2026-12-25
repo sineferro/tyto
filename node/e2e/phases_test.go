@@ -32,15 +32,7 @@ func phasedNode(t *testing.T, bios, bmc string, more ...machines.Change) *replay
 // phasedMachine is the update machine, its roost changed so that its update runs in phases, and as more says.
 func phasedMachine(t *testing.T, bios, bmc string, more ...machines.Change) *machines.M {
 	t.Helper()
-	for len(moves) > 0 {
-		<-moves
-	}
-	t.Cleanup(update.OnMove(func() {
-		select {
-		case moves <- struct{}{}:
-		default:
-		}
-	}))
+	watchMoves(t)
 	return machines.CraftedNamed(t, "update", append([]machines.Change{
 		machines.Replace(phasedSet, "      bad-image: {now:", "      busy: {now: {status: 409, form: redfish, messageId: "+
 			"ResourceInUse}}\n      bad-image: {now:"),
@@ -58,6 +50,20 @@ func phasedMachine(t *testing.T, bios, bmc string, more ...machines.Change) *mac
 		machines.Replace(phasedHW, "  bmc.image: {realisedBy: controller-reset}",
 			"  bmc.image: {realisedBy: controller-reset"+bmc+"}"),
 	}, more...)...)
+}
+
+// watchMoves has moves tell of each move from now on, until the test ends.
+func watchMoves(t *testing.T) {
+	t.Helper()
+	for len(moves) > 0 {
+		<-moves
+	}
+	t.Cleanup(update.OnMove(func() {
+		select {
+		case moves <- struct{}{}:
+		default:
+		}
+	}))
 }
 
 // moves is how many times the controller moved an update on, as a channel to wait on; one rig at a time holds it.
