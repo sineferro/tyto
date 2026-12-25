@@ -33,7 +33,8 @@ const unrun = "it could not be run"
 // has the kernel give it every process below it whose parent has gone. Elsewhere it is left running.
 //
 // Left running everywhere are a process of another user, as sudo starts one, which refuses the signals of this one, and what
-// was never below the program, as a container is that a daemon runs at its request.
+// was never below the program, as a container is that a daemon runs at its request. So is a program whose reaper is killed from
+// outside in the moment between its start and the word of its process.
 func Reaper() {
 	if len(os.Args) != 3 || os.Args[1] != reaperArg {
 		return

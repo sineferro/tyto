@@ -333,12 +333,13 @@ What comes over it is lines, each one JSON object, in UTF-8:
 ```
 
 - **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go wrong; pass
-  over a member or a key that you do not know.
+  over a member or a key that you do not know. It stands for the form of the lines and not for the keys, which may change
+  with a release of tyto as those of the operator API may.
 - **`all`** is the whole state, and is sent each time that the port is opened. **`set`** is what is another since the line
   before, with `null` for a key that is no more. A later `all` takes the place of everything.
 - **Begin at the first `all`.** The port may still hold the end of what an earlier reader left, which is a part of a line, or
   changes to a state that you have not seen; QEMU tells of openings at most once a second, so `all` can take that long. An empty
-  line comes before each `all` and means nothing.
+  line comes before each `all` and means nothing. Where a line after it cannot be read, open the port again for a new `all`.
 - **The keys** are those of `machine` in the [operator API](operator.md#follow-the-machine), and each value is the text that it has
   there: `q:` and a signal's name, or a part's serial number (`q:card1.serial`); the `power`, `health` and `link-width` of a part;
   the version of a firmware that is active (`bios.fw.active`); and a fault of a part, which is there while it stands, whatever its
@@ -346,10 +347,15 @@ What comes over it is lines, each one JSON object, in UTF-8:
 - **What cannot be read is left out**, as the temperature of a part with no power. The serial number of a part that is out stays.
 - **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
   line is being read are one line after it.
+- **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
+  node hangs or is gone: the port has no sign of life.
+- **A restore and a move of levels** are changes like others: a `set`, or an `all` where the port is opened again.
+- **A line has no bound of its own**: an `all` is as long as the machine has keys, so read to the end of the line.
 
-It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may be
-passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in a
-Redfish body, and that a fault or a hold was put on a signal or on the host by a test.
+It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may
+be passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in
+a Redfish body (so a serial number is told only where a row of the platform gives it to a part), and that a fault or a hold
+was put on a signal or on the host by a test.
 
 A guest that does not read, or stops, holds up nothing: the node keeps one line for it and no more. The port goes one way: what the
 guest writes to it is read and dropped.
