@@ -40,8 +40,10 @@ const (
 
 // The kinds of refusal that are the simulator's own, beside those of what a start is asked to start on.
 var (
-	KindWrites = admission.NewKind("writes", "the family's profile gives no form for a write the node must answer", exit.Policy)
-	KindPin    = admission.NewKind("pin", "a modelled node judges writes as its family does, so it cannot pin them", exit.Usage)
+	KindWrites  = admission.NewKind("writes", "the family's profile gives no form for a write the node must answer", exit.Policy)
+	KindPin     = admission.NewKind("pin", "a modelled node judges writes as its family does, so it cannot pin them", exit.Usage)
+	KindAccount = admission.NewKind("account", "the family names accounts by their users, and a user name given makes no path",
+		exit.Usage)
 	// KindUnable is a recipe of an emulation file, or a step of a scenario, that says something possible which the simulator
 	// cannot do; the cause says where and what.
 	KindUnable = admission.NewKind("unable", "it asks what the simulator cannot do", exit.Policy)
@@ -55,10 +57,13 @@ func modelRefused(step string, cause error) error {
 // RefuseIPMI is the refusal of a start whose IPMI the engine that answers it cannot serve, for cause.
 func RefuseIPMI(cause error) error { return modelRefused(stepIPMI, cause) }
 
-// built is err, the failure of a controller to build, as a refusal where it is a family with no form for a write.
+// built is err, the failure of a controller to build, as a refusal where what it is built from is at fault.
 func (mo *Model) built(err error) error {
 	if errors.Is(err, controller.ErrWrites) {
 		return admission.Refuse(KindWrites, err)
+	}
+	if errors.Is(err, controller.ErrAccountName) {
+		return admission.Refuse(KindAccount, err)
 	}
 	if l, ok := errors.AsType[*controller.LANError](err); ok {
 		return modelRefused(stepIPMI, &ParameterError{mo.pl.Sets[string(answerer.BMC)].ID, l})

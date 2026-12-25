@@ -221,6 +221,8 @@ func TestBinding(t *testing.T) {
 			t.Errorf("a controller holding no place apart restored a moved key with %v", err)
 		}
 		bare := boundSim(t, map[statekey.Key]string{"a": "50"}, binding(lower24, all[0]))
+		wantIs(t, "accounts for a controller of none", bare.Restore(bare.Fit(controller.Durable{
+			Accounts: []controller.SavedAccount{{UserName: "a"}}})), controller.ErrDurable)
 		if err := bare.Restore(bare.Fit(controller.Durable{Moved: []statekey.Key{"a"}})); err != nil {
 			t.Errorf("a controller holding no place apart refused another level's moved key, fitted, with %v", err)
 		}

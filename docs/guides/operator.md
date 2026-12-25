@@ -318,6 +318,8 @@ What the move keeps and what it loses:
   identity and accounts, the faults in force, the session timeout the operator set, and the failures and unmodelled
   writes `status` lists.
 - Lost, as in a restart of the controllers: every session and every pin.
+- Lost where the new bundle's family states `accountsByName`: an account that a client made with a name that makes no segment of
+  a path, such as `a b`. A `restore` of a snapshot with such an account is refused.
 - A controller the new bundle does not serve is dark: `status` lists it under `dark`, and the node holds its durable
   state aside, and what it holds out of step, in its snapshots too. `status` lists a dark controller's desync under its
   name, and `desync/clear` reaches its entries. A move to a bundle that serves it again gives that state back.
@@ -898,6 +900,11 @@ accounts follow the written values from then on. A reset and a restore keep them
 captured ones. Where the family's privilege map says nothing of the two services, a write needs `ConfigureUsers` on the
 account service and `ConfigureManager` on the session service. The timeout `controller-session-timeout` sets wins over
 any a client wrote.
+
+Accounts are numbered in the order they are made, those of the accounts file first. Where the BMC's family states
+[`accountsByName`][roost: roost.md#profiles-defaults-and-imagesprofile] an account's id is its user name instead, as in
+`/redfish/v1/AccountService/Accounts/admin`, and a rename over IPMI moves it. A name that makes no segment of a path is then
+refused, and a node given an account file with one does not start. A PATCH sets an account's `Password` alone.
 
 ### Queries
 

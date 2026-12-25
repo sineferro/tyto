@@ -119,6 +119,10 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		if err != nil {
 			return nil, err
 		}
+		if t.rules.ByName && set.writes != nil && s.accts != "" &&
+			slices.ContainsFunc(t.accounts, func(a *account) bool { return !t.names(a.name) }) {
+			return nil, ErrAccountName
+		}
 		t.kept = s.storeNow
 		s.table, s.ipmi.users = t, t
 	}

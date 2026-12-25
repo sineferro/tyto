@@ -121,6 +121,7 @@ type ruleSet struct {
 	Token        profile.Token
 	Collection   []byte
 	DeleteOwn    bool
+	ByName       bool // accounts are named by their users
 }
 
 func profiled(a profile.Value[profile.Answer]) Answer {
@@ -140,7 +141,7 @@ func ruleSetOf(p profile.Sessions) ruleSet {
 		LoginRefused: profiled(p.LoginRefused), Refused: profiled(p.Full), NotFound: profiled(p.NotFound),
 		Malformed: profiled(p.Malformed), Forbidden: profiled(p.Forbidden), Logout: profiled(p.Logout),
 		Session: p.Session.V, Token: p.Token.V, Collection: []byte(p.Collection.V),
-		DeleteOwn: p.DeleteOwnAccount.V}
+		DeleteOwn: p.DeleteOwnAccount.V, ByName: p.AccountsByName.V}
 }
 
 // newTable is the table of the accounts, and of the users of IPMI where is, which is nil for none, does not split them.

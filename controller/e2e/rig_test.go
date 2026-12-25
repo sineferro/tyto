@@ -66,6 +66,7 @@ type sessionRules struct {
 	Collection       []byte
 	UnauthorizedPath string
 	DeleteOwnAccount bool
+	AccountsByName   bool
 }
 
 // sessionsFrom are the sessions of a controller whose accounts and rules are given, and whose timeout is the capture's
@@ -360,6 +361,7 @@ func profileOf(r sessionRules) profile.Sessions {
 		Session:          profile.Value[profile.Named]{V: r.Session, From: profile.Manual},
 		Token:            profile.Value[profile.Token]{V: r.Token, From: profile.Manual},
 		DeleteOwnAccount: profile.Value[bool]{V: r.DeleteOwnAccount, From: profile.Manual},
+		AccountsByName:   profile.Value[bool]{V: r.AccountsByName, From: profile.Manual},
 		Collection:       profile.Value[string]{V: string(r.Collection), From: profile.Manual}}
 }
 

@@ -415,7 +415,7 @@ func (s *Sim) IPMIRefusals() []IPMIRefusal {
 		default:
 			continue
 		}
-		where := s.accts + "/" + a.id
+		where := s.accts + "/" + s.ipmi.users.segment(a)
 		if s.split() {
 			where = fmt.Sprintf("IPMI user %d", a.user)
 		}

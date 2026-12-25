@@ -170,9 +170,14 @@ func (s *Sim) Restore(d Durable) error {
 
 // Fit is d, saved by a controller of another level, with only what this controller can take of its moves, of which one of a
 // quantity it holds no place apart for has no captured literal to leave, of its boot options, of the levels of its cipher
-// suites and of serial over LAN. What its sensors hold is for Continue to take on, which knows what they read.
+// suites and of serial over LAN. An account made with a name that this controller has no path for goes too. What its sensors hold
+// is for Continue to take on, which knows what they read.
 func (s *Sim) Fit(d Durable) Durable {
 	d.Moved = s.apart.fit(d.Moved)
+	if s.table != nil {
+		d.Accounts = slices.DeleteFunc(slices.Clone(d.Accounts),
+			func(a SavedAccount) bool { return !a.Configured && !s.table.names(a.UserName) })
+	}
 	d.Boot = s.fit(d.Boot)
 	if s.book.sel() == nil { // and so nothing that sets the clock
 		d.ClockAhead = 0
