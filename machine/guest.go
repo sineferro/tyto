@@ -18,10 +18,12 @@ type Guest struct {
 // takes it from its own Source, for the start that runs and of no boot before the last reset that the machine ordered of
 // it: Resets is how many the guest had been through, as the orders to its backend count them. Lost is the guest gone though
 // nothing told it to go: the computer turns off as it does for any guest's off, and a restart asked of its OS is forgotten.
+// Cause is why, in words for a log, where the backend knows it.
 type GuestOff struct {
 	Guest
 	Resets uint64
 	Lost   bool
+	Cause  string
 }
 
 func (a GuestOff) form(m *Core, _ Source) (scope, bool) {

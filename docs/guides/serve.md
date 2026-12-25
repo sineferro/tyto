@@ -348,17 +348,18 @@ directory: vms
 slots:
   1: {vfio-user: run/card}
   2: {vfio-user: run/card-%n}
+  3: {vfio-user: run/nic, functions: {count: 16, vfio-user: run/nic.vf%f}}
 ```
 
 The key is the slot's number, 1 to 8, and `vfio-user` the path of the unix socket at which that program listens. The path follows
 the rules of a card's `socket`: relative to the file's directory, `%n` for the node's number, which more than one node needs, at
 most 107 bytes, and no two devices with one socket, a card's included. A mapping that breaks them is refused with exit 2. Slots
-are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
+are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks. `functions` gives the device
+[virtual functions](#virtual-functions).
 
 - **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
-  `0xf.0` for slot 8; the device is alone on the bus behind it. No other device moves for it. A slot not given has no port. The
-  port forwards ARI, so there is room on its one bus for 255 virtual functions. But a socket is one function: a device that
-  has a socket for each of its virtual functions is here without them.
+  `0xf.0` for slot 8; the device is alone on the bus behind it, with its virtual functions. No other device moves for it. A slot
+  not given has no port.
 - **The guest's memory** is shared with every such program, which reads and writes it as a real device does.
 - **When it connects.** The node connects each time that it starts QEMU for the host: at a power-on, at the end of a power cycle,
   and at a reset that gives the boot a target, a new boot order or the like. QEMU's end, as at a power-off, closes the connection.
@@ -368,7 +369,7 @@ are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
 - **Nobody listens.** tyto and the other program may start in either order, but at a power-on the program has to be there. If it
   is not, the host does not start, which is a loss as of any host that ends unbidden: the computer turns off, and `failures` lists
   it. The slot is named among the run's divergences, as `host-boot`, with the words "slot 1 with no program at its socket", until
-  the next start, and the log names the path too. The node looks without connecting.
+  the next start, and the log names the path as the cause of the loss. The node looks without connecting.
 - **The program ends while the guest runs.** The guest runs on with a device whose reads and writes fail, as if it had gone dead
   in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on. A
   reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above, with the slot named the same way.
@@ -376,6 +377,45 @@ are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
   program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
   runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
   seconds that the node gives QEMU to answer, and the host is lost: the computer turns off.
+
+#### Virtual functions
+
+A program that serves a device with SR-IOV has a socket for each function: the physical one's, which is the slot's `vfio-user`,
+and one for each virtual function. `functions` says how many the guest's device has, `count`, and where they are served, a
+`vfio-user` in which `%f` is the function's number, from 1. `%n` is the node's number there too. It needs a QEMU whose
+`vfio-user-pci` can be a virtual function (`sriov-pf`): the project's does from release `11.1.3-sineferro-5` on. The start tries
+it, and refuses another with exit 2.
+
+- **The sockets.** The program has to have made all of them once the physical function's is there: make that one last. A `%f` is
+  needed in the path where the count is more than 1, is refused in the slot's own path, and no two functions may come to one
+  socket: with several nodes keep the two numbers apart, as in `run/nic-%n.vf%f`.
+- **The directory** needs room for a socket of the start's own trial: the path of `node-N/vf.sock` in it is at most 107 bytes.
+- **In the guest.** The device has the count as the most virtual functions that it can turn on, and none of them is there until
+  the guest's driver turns them on, as by `sriov_numvfs`. The physical function is function 0 behind the slot's port, and virtual
+  function 1 is at `00.1`, 7 at `00.7`, 8 at `01.0` and 127 at `0f.7`, all on the port's one bus: the port forwards ARI, so what
+  is written as a device number is a part of the function's.
+- **What the programs have to agree in.** QEMU makes the SR-IOV capability of the count, the numbers and the memory of the virtual
+  functions given. It puts it where the physical function's program has its own, which may not be the first extended capability
+  and needs 8 bytes free behind it, for ARI. All virtual functions have the vendor of the physical one, and one device number and
+  memory of one size. QEMU ends where that is not so, which is a loss of the host, and the log has its reason.
+- **Another count** takes a new start of QEMU: give it in the file, start the node again, and the guest has it from the next
+  power-on. A reboot of the guest keeps what QEMU started with, and none is added while it runs.
+- **Nobody listens** at the socket of a virtual function: the host does not start, as above, and the divergence has the number,
+  "slot 3 with no program at the socket of its virtual function 9", or the first few of several, "slot 3 with no program at the
+  sockets of 8 of its 16 virtual functions: 9, 10, 11 and 5 more". That is also what a count that is higher than the program
+  serves looks like.
+- **How many.** The devices of all slots of all nodes that `--count` runs have at most 128 functions together, each physical one
+  counted, also that of a slot without virtual ones: one device with 127 virtual functions, or eight with 15 each. More are
+  refused with exit 2, but where none is virtual, as with 17 nodes of eight plain slots, the run starts and the log warns of it.
+  QEMU and a bus would take 255 virtual functions for each slot. But QEMU hands every function's program the guest's
+  memory as open files over the socket, two at a time to each at a start. Linux counts those that no program has read yet for
+  all of your processes together, and once they are more than 1024, the usual limit of open files, other programs of yours fail
+  to send theirs, a desktop's windows first. 128 functions have 256 on the way at once. A program that hangs, and reads nothing
+  for the 5 seconds that QEMU waits, leaves its own there, up to four of them for each start of the guest. If you run several
+  tyto at once under one user, add their functions up. A program that serves a function has to receive what comes with each
+  message and close what it does not use.
+- **The log** has the first few only of the warning that QEMU has for each virtual function from the eighth on, that a slot "is
+  not valid", which means nothing here.
 
 The state of the device is the other program's. A `snapshot` of the node is refused while the host is on, with slots as without,
 and one taken while it is off says nothing of the device.

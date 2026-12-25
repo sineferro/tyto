@@ -437,7 +437,7 @@ func TestHostSlotUnserved(t *testing.T) {
 	qemu, img := realHost(t)
 	t.Run("T-HOST-098", func(t *testing.T) {
 		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`))
-		cfg.Host.Slots = vm.Slots{1: filepath.Join(testkit.SocketDir(t), "card")}
+		cfg.Host.Slots = vm.Slots{1: {Socket: filepath.Join(testkit.SocketDir(t), "card")}}
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		named := operator.Divergence{Kind: operator.HostBoot, Where: hostComputer, What: "slot 1 with no program at its socket"}
 		names := func(machine.Instant) bool { return slices.Contains(h.n.Validity().Divergences, named) }
@@ -460,7 +460,7 @@ func TestHostSlotServed(t *testing.T) {
 		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 		testkit.Must(t, err)
 		defer l.Close()
-		cfg.Host.Slots = vm.Slots{1: path}
+		cfg.Host.Slots = vm.Slots{1: {Socket: path}}
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		h.reset("On")
 		testkit.Must(t, l.SetDeadline(time.Now().Add(failsafe)))

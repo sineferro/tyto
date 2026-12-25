@@ -84,7 +84,8 @@ var Flags = []config.Flag{
 		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each " +
 		"card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or " +
 		"e1000e), slots (by number, 1 to 8, " +
-		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest), state-port (true " +
+		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, and " +
+		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number), state-port (true " +
 		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +
 		"the platform tree has of the computer), and hmc-user and hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
@@ -383,7 +384,7 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	if cfg, many, err = nodeSettings(env, eff); err != nil {
 		return cfg, req, "", many, err
 	}
-	if err := guestSettings(env, &cfg, eff, many.Count); err != nil {
+	if err := guestSettings(env, &cfg, eff, many.Replicas); err != nil {
 		return cfg, req, "", many, err
 	}
 	replay := eff["replay"].Val
@@ -509,9 +510,9 @@ func placesOf(v config.Value) (map[string]string, error) {
 	return out, nil
 }
 
-// guestSettings adds to cfg the host and the emulated controllers that --vm, --host-program and --emulate give each of count
+// guestSettings adds to cfg the host and the emulated controllers that --vm, --host-program and --emulate give each of the
 // nodes.
-func guestSettings(env Env, cfg *node.Config, eff config.Effective, count int) (err error) {
+func guestSettings(env Env, cfg *node.Config, eff config.Effective, nodes node.Replicas) (err error) {
 	replay, platformName := eff["replay"].Val, eff["platform"].Val
 	unsandboxed, perr := strconv.ParseBool(eff["no-sandbox"].Val)
 	switch {
@@ -554,10 +555,15 @@ func guestSettings(env Env, cfg *node.Config, eff config.Effective, count int) (
 	}
 	if cfg.Host != nil {
 		cfg.Host.NoSandbox = unsandboxed
-		if count > 1 && shares(cfg.Host) {
+		if nodes.Count > 1 && shares(cfg.Host) {
 			return exit.Usagef("--vm: a tap or a socket is one node's: put %%n in its name, for the node's number, to run " +
 				"several")
 		}
+		if meets(cfg.Host, nodes.First, nodes.Count) {
+			return exit.Usagef("--vm: the sockets of two nodes have one name, as their numbers run into what is beside them: " +
+				"keep %%n and %%f apart, as in card-%%n.vf%%f")
+		}
+		return crowded(env, cfg.Host.Slots, nodes.Count)
 	}
 	return nil
 }

@@ -141,6 +141,11 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
 - PCIe slots: 8 (`vm.MaxSlots`). With any, the guest's memory, as large as ever, is shared memory. The program waits 5 seconds of
   its own for a device in a slot that does not answer: at its start, after which it ends, and at each access of the guest. A
   reset that waits so for longer than the monitor's 10 seconds loses the host.
+- Functions of the devices in PCIe slots: 128 (`vm.MaxFunctions`), the physical ones and those of plain slots counted, over all
+  slots of all nodes of a run. Past it serve exits 2 where any is virtual, and warns on the log where none is. It bounds the open
+  files that QEMU has on the way to their programs, two at a time for each function whose program reads them, which Linux counts
+  for the user. Of the program's warnings that a virtual function's place is not valid the first 8 are kept (`vm.maxWarnings`),
+  and of the virtual functions with no program the first 3 are named (`vm.maxNamed`).
 - A PCI layout that a guest is shown: 32 root buses beside bus 00 (`vm.maxRoots`), and the 256 buses of one domain, of which each
   root, port and slot takes one. Roots that do not have their own number are given one past the buses of all eight slots.
 - The port on which a guest reads its machine's state: one line waits for a guest that does not read, and what changes

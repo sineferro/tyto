@@ -4,6 +4,7 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -68,6 +69,14 @@ func (c cardFile) network(at func(string) string) vm.Network {
 // slotFile is the mapping of one slot in the mapping slots of the settings file.
 type slotFile struct {
 	VFIOUser string `yaml:"vfio-user"`
+	// Functions are the device's virtual functions.
+	Functions *functionsFile `yaml:"functions"`
+}
+
+// functionsFile is the mapping functions of a slot.
+type functionsFile struct {
+	Count    int    `yaml:"count"`
+	VFIOUser string `yaml:"vfio-user"`
 }
 
 // networkFile is the mapping network of the settings file.
@@ -82,7 +91,7 @@ func (n networkFile) network(at func(string) string) vm.Network {
 	return vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
 }
 
-var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 4, KeyWork: 1 << 10}
+var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 5, KeyWork: 1 << 10}
 
 // settingsFile is the settings file at path read and decoded, and where a path in it points: a relative path in it is the
 // directory of the file's.
@@ -101,7 +110,7 @@ func settingsFile(path string) (f hostFile, at func(string) string, doc *yaml.No
 	doc = root.Content[0]
 	switch err := yamlfile.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
 	case err != nil:
-		return bad("memory, processors, disk and a card's speed are whole numbers, written in digits alone")
+		return bad(numberRules)
 	case yamlfile.Decode(doc, &f) != nil:
 		return bad("the file holds a key it does not take, or a value of the wrong kind")
 	}
@@ -227,7 +236,17 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 			if strconv.Itoa(n) != number || s == nil {
 				return bad(slotRules)
 			}
-			h.Slots[n] = at(s.VFIOUser)
+			slot, virtual := vm.Slot{Socket: at(s.VFIOUser)}, s.Functions
+			if functions := valued(valued(valued(doc, "slots"), number), "functions"); functions != nil {
+				if virtual == nil || virtual.Count == 0 {
+					return bad(slotRules)
+				}
+				if n := valued(functions, "count"); n != nil && n.Value != strconv.Itoa(virtual.Count) {
+					return bad(numberRules)
+				}
+				slot.Functions = vm.Functions{Count: virtual.Count, Socket: at(virtual.VFIOUser)}
+			}
+			h.Slots[n] = slot
 		}
 		if len(h.Slots) == 0 || h.Slots.Check() != nil {
 			return bad(slotRules)
@@ -236,8 +255,13 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	return h, nil
 }
 
+const numberRules = "memory, processors, disk, a card's speed and the count of a slot's functions are whole numbers, " +
+	"written in digits alone"
+
 const slotRules = "slots gives slots of the guest by number, 1 to 8, each a mapping with vfio-user: the path, no longer " +
-	"than a unix socket's may be, at which another program serves the slot's device. Slots are for Linux"
+	"than a unix socket's may be, at which another program serves the slot's device, and functions where the device has " +
+	"virtual functions: a mapping with count and vfio-user, the path at which each is served, with %f for its number, which no " +
+	"other path has. The devices of all slots have at most 128 functions together, the physical ones counted. Slots are for Linux"
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
 	"is of http or https and holds no login"
@@ -250,22 +274,64 @@ func shares(h *node.HostVM) bool {
 			return true
 		}
 	}
-	for _, socket := range h.Slots {
-		if one(socket) {
+	for _, slot := range h.Slots {
+		if one(slot.Socket) || one(slot.Functions.Socket) {
 			return true
 		}
 	}
 	return h.Network != nil && one(h.Network.Tap)
 }
 
-// keyed says whether the mapping m has the key.
-func keyed(m *yaml.Node, key string) bool {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return true
+// meets says whether two of the count nodes from first on have one name for a socket: "%n%f" is 111 for function 11 of node 1 and
+// for function 1 of node 11.
+func meets(h *node.HostVM, first, count int) bool {
+	held := map[string]int{}
+	for number := first; number < first+count; number++ {
+		paths := h.Slots.For(number).Sockets()
+		for _, n := range h.Cards {
+			if n.Socket != "" {
+				paths = append(paths, filepath.Clean(n.For(number).Socket))
+			}
+		}
+		for _, path := range paths {
+			if other := held[path]; other != 0 && other != number {
+				return true
+			}
+			held[path] = number
 		}
 	}
 	return false
+}
+
+// crowded refuses more functions in the slots of all of nodes together than one may have: the descriptors that vm.MaxFunctions
+// bounds are counted for the user, and so over all of them. Where none is virtual it warns of them alone, as such a run was
+// taken before there were any.
+func crowded(env Env, slots vm.Slots, nodes int) error {
+	functions := len(slots.Sockets())
+	switch all := functions * nodes; {
+	case all <= vm.MaxFunctions:
+	case functions > len(slots):
+		return exit.Usagef("--vm: the slots' devices of all nodes of a run have at most %d functions together, the physical "+
+			"ones counted: these %d nodes have %d", vm.MaxFunctions, nodes, all)
+	default:
+		fmt.Fprintf(env.Stderr, "tyto serve: --vm: the slots' devices of these %d nodes have %d functions together, more than "+
+			"%d: as the hosts start, each has open files on the way to its program, which Linux counts for all that you run, "+
+			"and past 1024 it may refuse other programs theirs, a desktop's among them\n", nodes, all, vm.MaxFunctions)
+	}
+	return nil
+}
+
+// keyed says whether the mapping m has the key.
+func keyed(m *yaml.Node, key string) bool { return valued(m, key) != nil }
+
+// valued is what the mapping m has at the key, nil for one that it lacks.
+func valued(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // step is an error a start may end in, and what a user is told of it.
@@ -285,7 +351,8 @@ func reason(err error, otherwise string, steps []step) string {
 }
 
 // lateProgram is why a program that ran was given up.
-const lateProgram = "the program did not greet within a minute: the computer may be too loaded, or the program hangs"
+const lateProgram = "the program did not greet within a minute, or then answer within 10 seconds: the " +
+	"computer may be too loaded, or the program hangs"
 
 // hostRefused is the exit a node whose host could not be run in a virtual machine takes, naming the step, and the flag that
 // turns the sandbox off where it was on.
@@ -302,8 +369,10 @@ func hostRefused(err error, sandboxed bool) error {
 			"network card for", card.Port)
 	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
-		{vm.ErrShared, "two cards, or a card and a slot, or two slots, have one tap or one socket"},
+		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket"},
 		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
+		{vm.ErrNoFunctions, "the vfio-user-pci of the program in qemu cannot be a virtual function (sriov-pf), which functions " +
+			"in slots needs"},
 		{node.ErrNoPCILayout, "pci-layout is given, and the platform tree has no PCI layout for the computer at this bundle"},
 		{vm.ErrNoLayout, "pci-layout is given, and nothing of the computer's PCI layout can be shown"},
 		{vm.ErrNoPCI, "the program in qemu lacks a device that pci-layout needs, such as pcie-placeholder"},
@@ -311,6 +380,8 @@ func hostRefused(err error, sandboxed bool) error {
 		{vm.ErrFirmware, "the firmware files in code and vars, or beside the program, are not readable"},
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},
 		{vm.ErrDirectory, "the directory cannot be made, or it or a file in it cannot be read or written"},
+		{vm.ErrLongDirectory, "the directory is too long: a socket is made in the node's part of it, for functions in slots or " +
+			"for the guest's IPMI, whose whole path may be no longer than a unix socket's"},
 		{vm.ErrInUse, "the directory is in use by another node or process"},
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
 		{vm.ErrSandbox, "the program runs in a sandbox that only Linux has: give --no-sandbox"},

@@ -33,9 +33,8 @@ type IPMI struct {
 }
 
 // valid says whether i can be given: the controller to ask, and an address the bus has.
-func (i *IPMI) valid(dir string) bool {
-	return i == nil || i.Ask != nil && (i.Address == 0 || i.Address >= 0x08 && i.Address <= 0x77) &&
-		len(filepath.Join(dir, ipmiSocket)) <= maxSocket
+func (i *IPMI) valid() bool {
+	return i == nil || i.Ask != nil && (i.Address == 0 || i.Address >= 0x08 && i.Address <= 0x77)
 }
 
 // ipmiArgs are the program's arguments for the guest's IPMI interface: a socket it listens at, where the external controller

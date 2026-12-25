@@ -74,7 +74,7 @@ const (
 // refused when absent; the others are for what the program watches, and a kernel without them still serves.
 var (
 	required = []string{"virtio_net", "e1000e", "nvme", "xhci_pci", "usb_storage", "sd_mod", "sr_mod"}
-	optional = []string{"button", "evdev"}
+	optional = []string{"button", "evdev", "pci-pf-stub"}
 )
 
 // The builder's own sources are part of the digest, so a change to how an image is made makes another image;

@@ -23,9 +23,9 @@ concurrency:
   group: emulation-${{ github.ref }}
   cancel-in-progress: true
 env:
-  QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.3-sineferro-4
-  QEMU_ARCHIVE: qemu-build-11.1.3-aedd42007b67-linux-x86_64.tar.xz
-  QEMU_SHA256: 9b09596cd689352a396e18dc10262c32d3d8ce8639156de322c27ffab8b388fe
+  QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.1.4-sineferro-1
+  QEMU_ARCHIVE: qemu-build-11.1.4-4706a1082965-linux-x86_64.tar.xz
+  QEMU_SHA256: 501879aac45ef40ff23505f373415eb47eea7df85c56d739f589931c8f3a5470
 jobs:
   journeys:
     runs-on: ubuntu-26.04

@@ -75,7 +75,7 @@ func TestHangs(t *testing.T) {
 		if f.Alive() {
 			t.Error("the process was left")
 		}
-		r.wantTold(v, lost(1))
+		r.wantTold(v, lostFor(1, ungreeted))
 	})
 	t.Run("a program that stops answering an order is lost, and ended", func(t *testing.T) {
 		r := newRig(t)
@@ -90,7 +90,7 @@ func TestHangs(t *testing.T) {
 		r.clk.Advance(time.Hour)
 		<-done
 		<-f.Gone
-		r.wantTold(v, lost(1))
+		r.wantTold(v, lostFor(1, unanswering))
 		v.settled(liveNone)
 	})
 	t.Run("a program that dies at once, writing to its standard error, is a start that is lost", func(t *testing.T) {
@@ -98,7 +98,7 @@ func TestHangs(t *testing.T) {
 		v := r.open()
 		r.configure(fakeConf{Die: "it broke"})
 		v.Do(order(backend.Start, 1))
-		r.wantTold(v, lost(1))
+		r.wantTold(v, lostFor(1, endedEarly))
 		v.mu.Lock()
 		dead := v.cur
 		v.mu.Unlock()
@@ -256,12 +256,12 @@ func TestStartWithNoStreams(t *testing.T) {
 		v.Do(order(backend.Start, 1))
 	}()
 	within(t, "the telling of the loss", func() {
-		if got := <-r.told; got != lost(1) {
-			t.Errorf("told %+v, want %+v", got, lost(1))
+		if got := <-r.told; got != lostFor(1, notRun) {
+			t.Errorf("told %+v, want %+v", got, lostFor(1, notRun))
 		}
 	})
 	v.Do(order(backend.Press, 1))
-	r.wantTold(v, lost(1))
+	r.wantTold(v, lostFor(1, notRun))
 	v.settled(liveNone)
 	v.Do(order(backend.Reset, 1)) // which launches again what a start could not
 	f := r.next()

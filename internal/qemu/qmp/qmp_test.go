@@ -173,6 +173,9 @@ func TestBreaks(t *testing.T) {
 			if err := cl.Execute("cont"); !isBroken(err) {
 				t.Fatalf("the next gave %v", err)
 			}
+			if cl.Unanswered() {
+				t.Error("the command is told as one that ran out of time")
+			}
 			if !p.ended() {
 				t.Error("the stream was left open")
 			}
@@ -250,6 +253,9 @@ func TestTimeout(t *testing.T) {
 			t.Fatalf("the next gave %v", err)
 		}
 		<-c.Done()
+		if !c.Unanswered() {
+			t.Error("the command is not told as unanswered")
+		}
 		if len(got) != 0 {
 			t.Error("an event came from nowhere")
 		}

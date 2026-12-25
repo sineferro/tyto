@@ -276,21 +276,25 @@ func TestHostTell(t *testing.T) {
 			t.Errorf("a stale loss is listed: %+v", f)
 		}
 	})
-	t.Run("a host that was lost is listed, with its marker, and the log names it", func(t *testing.T) {
-		fs := hostsFaked(t)
-		cfg := hostCfg(t)
-		cfg.Log = &guardedBuffer{}
-		r := modelServed(t, cfg)
-		lost := machine.GuestOff{Computer: theComputer, Start: 1, Lost: true}
-		if res := fs.opened()[0].tell(lost); res.Outcome != machine.Applied {
-			t.Fatalf("the lost host = %+v", res)
-		}
-		f := r.n.Validity().Failures
-		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != theComputer || f[0].Marker != "host-1" {
-			t.Fatalf("the failures are %+v, want the lost host with its marker", f)
-		}
-		if log := cfg.Log.String(); !strings.Contains(log, "host-1") {
-			t.Errorf("the log %q does not name the marker", log)
+	t.Run("a host that was lost is listed, with its marker, and the log names it and the cause", func(t *testing.T) {
+		for cause, why := range map[string]string{"": "its virtual machine ended though nothing told it to",
+			"the cause": "the cause"} {
+			fs := hostsFaked(t)
+			cfg := hostCfg(t)
+			cfg.Log = &guardedBuffer{}
+			r := modelServed(t, cfg)
+			lost := machine.GuestOff{Computer: theComputer, Start: 1, Lost: true, Cause: cause}
+			if res := fs.opened()[0].tell(lost); res.Outcome != machine.Applied {
+				t.Fatalf("the lost host = %+v", res)
+			}
+			f := r.n.Validity().Failures
+			if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != theComputer || f[0].Marker != "host-1" {
+				t.Fatalf("the failures are %+v, want the lost host with its marker", f)
+			}
+			want := "host-1: the host of " + theComputer + " was lost: " + why + "\n"
+			if log := cfg.Log.String(); !strings.HasSuffix(log, want) {
+				t.Errorf("the log %q does not end with %q", log, want)
+			}
 		}
 	})
 	t.Run("a guest that turns itself off is no failure", func(t *testing.T) {

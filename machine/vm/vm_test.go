@@ -20,6 +20,11 @@ func lost(start uint64) machine.Act {
 	return machine.GuestOff{Computer: "host", Start: start, Lost: true}
 }
 
+// lostFor is lost where the cause is known.
+func lostFor(start uint64, cause string) machine.Act {
+	return machine.GuestOff{Computer: "host", Start: start, Lost: true, Cause: cause}
+}
+
 func guestReset(start uint64) machine.Act { return machine.GuestReset{Computer: "host", Start: start} }
 
 func TestRefusals(t *testing.T) {

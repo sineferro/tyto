@@ -3,26 +3,57 @@
 package vm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/unixsocket"
+	"github.com/sineferro/tyto/internal/vfiouser"
 )
 
 // MaxSlots is the most PCIe slots a VM has.
 const MaxSlots = 8
 
-// Slots is what the guest has in its PCIe slots, by their numbers, 1 to MaxSlots: the unix socket on which another program
-// serves the slot's device by vfio-user. "%n" in it is the node's number once a node has it. Only Linux's program has them.
+// MaxFunctions is the most functions, physical and virtual, that the devices of all slots have together.
+//
+// A bus would take 256. But where the firmware changes the map of the guest's memory QEMU sends the socket of every function a
+// descriptor for each range that it changes, two of them at a start, before it waits for the first answer. The system counts the
+// descriptors that nobody has read yet for all processes of a user together, and refuses a process to send any once they are more
+// than its own limit of open files, which is 1024 for most: a desktop dies of it. This many functions leave three quarters of
+// that free. QEMU waits 5 seconds for a program and goes on, and at a start it sends each four in all: half is free where none
+// reads at all.
+const MaxFunctions = 128
+
+// Slots is what the guest has in its PCIe slots, by their numbers, 1 to MaxSlots. Only Linux's program has them.
 //
 // The process that runs the host connects to each socket as it starts, so the device has its power from then until the process
 // ends. The one that proves the settings has the ports alone, and one whose boot finds nothing has neither.
-type Slots map[int]string
+type Slots map[int]Slot
+
+// Slot is the device of a slot, which another program serves by vfio-user: the unix socket of its physical function, and its
+// virtual functions, where it has any. "%n" in a path is the node's number once a node has it.
+type Slot struct {
+	Socket    string
+	Functions Functions
+}
+
+// Functions are the virtual functions of a device, numbered from 1: how many there are, and the unix socket of each, in which
+// "%f" is its number. The guest has them once its driver turns them on.
+type Functions struct {
+	Count  int
+	Socket string
+}
 
 // slotDevice is the type of the program's device that another program serves.
 const slotDevice = "vfio-user-pci"
@@ -30,21 +61,71 @@ const slotDevice = "vfio-user-pci"
 // slotMemory is the name of the guest's memory where it has a device in a slot.
 const slotMemory = "slotmem"
 
-// Check says whether s can be used, with ErrSettings if not. Nobody need listen yet.
+// Check says whether s can be used, with ErrSettings if not. Nobody need listen yet. Paths are checked as they will be with a
+// node's number of two digits, which is as many as a deployment has.
 func (s Slots) Check() error {
-	for n, path := range s {
-		if runtime.GOOS != "linux" || n < 1 || n > MaxSlots || !socketPath(path) || !utf8.ValidString(path) {
+	const numbered = 64
+	functions := 0
+	for n, slot := range s.For(numbered) {
+		f := slot.Functions
+		ok := runtime.GOOS == "linux" && n >= 1 && n <= MaxSlots && !strings.Contains(slot.Socket, functionNumber) &&
+			(f == Functions{} || f.Count >= 1 && f.Count < MaxFunctions) &&
+			(f.Count <= 1 || strings.Contains(f.Socket, functionNumber))
+		if !ok {
 			return ErrSettings
 		}
+		for _, path := range slot.sockets() {
+			functions++
+			if !socketPath(path) || !utf8.ValidString(path) {
+				return ErrSettings
+			}
+		}
+	}
+	if functions > MaxFunctions {
+		return ErrSettings
 	}
 	return nil
+}
+
+// functions says whether a slot has virtual functions.
+func (s Slots) functions() bool {
+	for _, slot := range s {
+		if slot.Functions.Count > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// functionNumber stands for a virtual function's number in the path of its socket.
+const functionNumber = "%f"
+
+// sockets are the paths of the slot's sockets: the physical function's, then the virtual ones' by their numbers.
+func (s Slot) sockets() []string {
+	out := []string{s.Socket}
+	for i := range s.Functions.Count {
+		out = append(out, strings.ReplaceAll(s.Functions.Socket, functionNumber, strconv.Itoa(i+1)))
+	}
+	return out
+}
+
+// Sockets are the paths of all sockets of all slots, one for each function, in their shortest form.
+func (s Slots) Sockets() []string {
+	var out []string
+	for _, slot := range s {
+		for _, path := range slot.sockets() {
+			out = append(out, filepath.Clean(path))
+		}
+	}
+	return out
 }
 
 // For is s as the node numbered index has it.
 func (s Slots) For(index int) Slots {
 	out := maps.Clone(s)
-	for n, path := range out {
-		out[n] = withNumber(path, index)
+	for n, slot := range out {
+		slot.Socket, slot.Functions.Socket = withNumber(slot.Socket, index), withNumber(slot.Functions.Socket, index)
+		out[n] = slot
 	}
 	return out
 }
@@ -63,29 +144,183 @@ func (s Slots) args(memory int, join bool) []string {
 		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=%s,chassis=%d,slot=%d,x-speed=32,x-width=16", port, n, n)+
 			guestPCI.option(slotPort, n-1))
 		if join {
-			type socket struct {
-				Type string `json:"type"`
-				Path string `json:"path"`
+			for _, device := range s[n].devices(port, "slotdev"+strconv.Itoa(n)) {
+				args = append(args, "-device", device)
 			}
-			device, _ := json.Marshal(struct {
-				Driver string `json:"driver"`
-				ID     string `json:"id"`
-				Bus    string `json:"bus"`
-				Socket socket `json:"socket"`
-			}{slotDevice, "slotdev" + strconv.Itoa(n), port, socket{"unix", s[n]}})
-			args = append(args, "-device", string(device))
 		}
 	}
 	return args
 }
 
-// absent are the slots whose sockets no program listens at.
-func (s Slots) absent() []int {
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(s)), func(n int) bool { return unixsocket.Served(s[n]) })
+// vfioUser is a function of a slot's device, as the program is given it.
+type vfioUser struct {
+	Driver        string     `json:"driver"`
+	ID            string     `json:"id,omitempty"`
+	Bus           string     `json:"bus"`
+	Addr          string     `json:"addr,omitempty"`
+	Multifunction bool       `json:"multifunction,omitempty"`
+	PF            string     `json:"sriov-pf,omitempty"`
+	Socket        unixSocket `json:"socket"`
 }
 
-// slotWithout is what Unmet says of a slot at whose socket no program is as the host starts, or is lost.
-func slotWithout(n int) string { return fmt.Sprintf("slot %d with no program at its socket", n) }
+type unixSocket struct {
+	Type string `json:"type"`
+	Path string `json:"path"`
+}
+
+// devices are the functions of the slot's device on the bus of the port, the physical one with the id. The program takes the
+// virtual ones for its own as it makes it, so they come first.
+func (s Slot) devices(port, id string) []string {
+	var out []string
+	sockets := s.sockets()
+	for i, path := range sockets[1:] {
+		out = append(out, virtualFunction(port, id, i+1, path).String())
+	}
+	physical := vfioUser{Driver: slotDevice, ID: id, Bus: port, Socket: unixSocket{"unix", s.Socket}}
+	if len(sockets) > 1 {
+		physical.Addr, physical.Multifunction = functionAddress(0), true
+	}
+	return append(out, physical.String())
+}
+
+func virtualFunction(port, physical string, number int, path string) vfioUser {
+	return vfioUser{Driver: slotDevice, Bus: port, Addr: functionAddress(number), PF: physical, Socket: unixSocket{"unix", path}}
+}
+
+func (d vfioUser) String() string {
+	b, _ := json.Marshal(d)
+	return string(b)
+}
+
+// functionAddress is the place of a function on the bus of its slot. The port forwards ARI, so the bus is one device of up to 256
+// functions, and what the program calls the device's number is the higher bits of the function's.
+func functionAddress(n int) string { return fmt.Sprintf("0x%x.%d", n/slotFunctions, n%slotFunctions) }
+
+// absent are the functions of the slot whose sockets no program listens at, 0 for the physical one: where that has none, it
+// alone.
+func (s Slot) absent() []int {
+	var out []int
+	for i, path := range s.sockets() {
+		if unixsocket.Served(path) {
+			continue
+		}
+		out = append(out, i)
+		if i == 0 {
+			break
+		}
+	}
+	return out
+}
+
+// maxNamed is how many virtual functions are named one by one.
+const maxNamed = 3
+
+// slotWithout is what Unmet says of a slot as the host starts, or is lost, where no program is at the sockets of the functions
+// absent of its device, which has count virtual ones.
+func slotWithout(n, count int, absent []int) string {
+	switch {
+	case absent[0] == 0:
+		return fmt.Sprintf("slot %d with no program at its socket", n)
+	case len(absent) == 1:
+		return fmt.Sprintf("slot %d with no program at the socket of its virtual function %d", n, absent[0])
+	}
+	word := fmt.Sprintf("slot %d with no program at the sockets of %d of its %d virtual functions: ", n, len(absent), count)
+	for i, f := range absent[:min(len(absent), maxNamed)] {
+		if i > 0 {
+			word += ", "
+		}
+		word += strconv.Itoa(f)
+	}
+	if more := len(absent) - maxNamed; more > 0 {
+		word += fmt.Sprintf(" and %d more", more)
+	}
+	return word
+}
+
+// probeSocket is the socket in the VM's directory at which the program finds the function that it is tried with.
+const probeSocket = "vf.sock"
+
+// takesFunctions is ErrNoFunctions where the device of the program that p runs cannot be a virtual function. The program lists
+// the property for each PCI device that it has, also for those that it refuses it to, and refuses them only once they are made:
+// so it is given one, at a port of a slot, from a socket of ours.
+func (v *VM) takesFunctions(p *proc) error {
+	path := filepath.Join(v.cfg.Directory, probeSocket)
+	_ = os.Remove(path) // what a VM that was killed left, as the directory is ours alone
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return &SocketError{path}
+	}
+	v.goroutine(func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = vfiouser.Endpoint(probeVendor, 1, probeClass).Serve(c) // until the program ends
+	})
+	port := "slot" + strconv.Itoa(slices.Min(slices.Collect(maps.Keys(v.cfg.Slots))))
+	err = p.client.Run("device_add", virtualFunction(port, "slotdev", 1, path))
+	l.Close() // which ends the wait for a program that did not connect
+	if err != nil {
+		return ErrNoFunctions
+	}
+	return nil
+}
+
+// What the function that a program is tried with is known by, which no guest sees: numbers of nobody's, and of no known class.
+const (
+	probeVendor = 0xfff1
+	probeClass  = 0xff0000
+)
+
+// placeWarning is in the warning that the program has for each virtual function past the seventh, with an empty line after it.
+const placeWarning = "is not valid for"
+
+// maxWarnings is how many of those are kept of a run.
+const maxWarnings = 8
+
+// fewWarnings passes on what the program writes to its standard error, a line at a time and without most of the warnings that
+// it repeats, which would fill the room there is before the reason that it ends for.
+type fewWarnings struct {
+	to   io.Writer
+	line []byte
+	seen int
+	last bool // the last line was such a warning
+
+	flushing sync.Mutex // more than one may end a process
+}
+
+func (w *fewWarnings) Write(b []byte) (int, error) {
+	for _, c := range b {
+		if w.line = append(w.line, c); c == '\n' || len(w.line) == maxStderr {
+			w.pass()
+		}
+	}
+	return len(b), nil
+}
+
+func (w *fewWarnings) pass() {
+	again := bytes.Contains(w.line, []byte(placeWarning))
+	if again {
+		w.seen++
+	}
+	if itsEnd := w.last && len(w.line) == 1; !itsEnd && (!again || w.seen <= maxWarnings) {
+		_, _ = w.to.Write(w.line)
+	}
+	w.line, w.last = w.line[:0], again
+}
+
+// flush passes on a last line that was not ended, once the program is gone.
+func (w *fewWarnings) flush() {
+	if w == nil {
+		return
+	}
+	w.flushing.Lock()
+	defer w.flushing.Unlock()
+	if len(w.line) != 0 {
+		w.pass()
+	}
+}
 
 // has says whether the program that p runs has the type of device.
 func (p *proc) has(device string) bool {
