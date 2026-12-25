@@ -7,6 +7,20 @@ default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryIni
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "30s" from provisional
+== card b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/BootProgress/LastState Controller:bmc Rule:stated Source:host.boot-progress Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Oem/Synthetic/Mode Controller:bmc Rule:stated Source:card.mode.active Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Oem/Synthetic/State Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value card.mode.active = "Smart"
+value host.boot-progress = "SystemHardwareInitializationComplete"
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
 == counted b1 on []
 row {Path:/redfish/v1/Chassis/1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:chassis.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Energy Controller:bmc Rule:stated Source:q:chassis.energy0 Surface: Form:as-captured Transform: At: Held: Kind:counter Apart:false}

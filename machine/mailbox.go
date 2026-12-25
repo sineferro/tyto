@@ -39,7 +39,7 @@ func (a Boot) do(m *Core, tx *txn, _ Source) Result {
 		tx.reorder(a.Computer, orderText(a.Order))
 	}
 	if a.Ask != 0 {
-		m.letStart(tx, tx.at, a.Computer)
+		m.boots(tx, tx.at, a.Computer, backend.Reset)
 	}
 	return Result{}
 }

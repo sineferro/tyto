@@ -23,8 +23,9 @@ type Controller struct {
 	Tell func(time.Time) time.Time
 	// Guard runs each goroutine of the Runner's and takes a panic in it.
 	Guard func(func())
-	// Itself runs what the controller does by itself, as a request's write is run, or not at all where the controller is down;
-	// Reset makes a reset, its own or its computer's, as one a client asks for is made.
+	// Itself runs what the controller does by itself, as a request's write is run. Where the controller is down it runs nothing:
+	// one that comes up again with no reset still remembers the update, and is asked again as the machine moves on. Reset makes a
+	// reset, its own or its computer's, as one a client asks for is made.
 	Itself func(func())
 	Reset  func(machine.Reset) machine.Result
 }

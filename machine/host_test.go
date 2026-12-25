@@ -1126,6 +1126,17 @@ func TestSettingsAcrossImage(t *testing.T) {
 		t.Errorf("after a rewrite of the same image, another firmware of the part and another part's change %+v, "+
 			"want the staged setting kept", got)
 	}
+	for how, acts := range map[string][]machine.Command{"a power-on": {hostOff, hostOn}, "the return of AC": {feedOff, feedOn}} {
+		hw := rigHardware()
+		comesOn(hw)
+		on := build(t, rigOpts{hw: hw, hosts: settingsHost(false)})
+		applied(t, on, stageImage("bios", "2.0"), stageQuiet)
+		applied(t, on, acts...)
+		if got := read(on.View(), hostPower, emptied); got[hostPower] != valid(statekey.PowerOn) ||
+			got[emptied] != valid("bios") {
+			t.Errorf("after %s that realises the image %+v, want the staged setting emptied before the POST takes it", how, got)
+		}
+	}
 	kept := build(t, rigOpts{state: standby(), hosts: settingsHost(true)})
 	applied(t, kept, stageQuiet, write("bios", "fw", "2.0"))
 	if got := read(kept.View(), quietStaged, emptied); len(got) != 1 || got[quietStaged] != valid("Disabled") {

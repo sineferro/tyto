@@ -44,6 +44,12 @@ func TestFirmwareUpdate(t *testing.T) {
 			if got := u.Slots(map[string]string{"board.fw": "9"}); len(got) != 0 {
 				t.Errorf("a version for a part no wiring flashes writes %+v, want none", got)
 			}
+			for sl, want := range map[update.Slot]bool{{Component: "bios", Firmware: "fw"}: true,
+				{Component: "board", Firmware: "fw"}: false, {Component: "bios", Firmware: "mode"}: false} {
+				if got := u.Flashes(sl); got != want {
+					t.Errorf("the controller flashes %+v: %v, want %v", sl, got, want)
+				}
+			}
 		})
 	})
 	t.Run("a set with nothing to run an update over is refused", func(t *testing.T) {

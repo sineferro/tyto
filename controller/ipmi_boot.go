@@ -208,30 +208,36 @@ func (b *bootOptions) moreOf(words AsideBoot) ipmitable.BootMore {
 }
 
 // enactProps has the machine carry out a write of the bound properties props at path, or the controller the part of it that
-// is of the store held aside, and says whether that was done. An override that Redfish wrote is no longer the flags that IPMI
+// is of the store held aside, and gives the answer to it. An override that Redfish wrote is no longer the flags that IPMI
 // set, so that nothing counts down to its end, nor is there more that it asks for.
-func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, overIPMI bool) bool {
+func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, overIPMI bool) machine.Result {
 	if s.writeRules.Behaviour == nil {
-		return false
+		return machine.Result{Outcome: machine.Refused}
 	}
 	return s.enact(path, s.writeRules.Behaviour.Act(path, props, s.storeOf(path, Live(snap), overIPMI)), overIPMI)
 }
 
 // enact is enactProps of the act that the write asks for.
-func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
+func (s *Sim) enact(path string, act machine.Act, overIPMI bool) machine.Result {
+	r := machine.Result{Outcome: machine.Applied}
 	b, boots := act.(machine.Boot)
 	switch {
 	case act == nil:
-		return false
+		return machine.Result{Outcome: machine.Refused}
 	case boots && s.asideOf(path, overIPMI):
-		if b.Order != nil && s.actOn(machine.BootOrder{Computer: b.Computer, Entries: b.Order}).Outcome != machine.Applied {
-			return false
+		if b.Order != nil {
+			r = s.actOn(machine.BootOrder{Computer: b.Computer, Entries: b.Order})
+		}
+		if r.Outcome != machine.Applied {
+			return r
 		}
 		s.wmu.Lock()
 		s.ipmi.boot.aside = asideOfBoot(b)
 		s.wmu.Unlock()
-	case s.actOn(act).Outcome != machine.Applied:
-		return false
+	default:
+		if r = s.actOn(act); r.Outcome != machine.Applied {
+			return r
+		}
 	}
 	if boots && !overIPMI && !s.ipmi.chassis.Boot.Split {
 		s.wmu.Lock()
@@ -239,7 +245,7 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 		s.wmu.Unlock()
 		s.asked(b, ipmitable.BootMore{})
 	}
-	return true
+	return r
 }
 
 func asideOfBoot(b machine.Boot) *AsideBoot {
@@ -356,7 +362,7 @@ func (s *Sim) setFlags(f ipmitable.BootFlags, snap machine.Instant) error {
 	}
 	system := s.ipmi.boot.system
 	act := s.writeRules.Behaviour.Act(system, written, s.storeOf(system, Live(snap), true))
-	if !s.enact(system, act, true) {
+	if s.enact(system, act, true).Outcome != machine.Applied {
 		return ipmitable.ErrState
 	}
 	if b, boots := act.(machine.Boot); boots {

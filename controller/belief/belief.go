@@ -173,6 +173,8 @@ func effectOf(a machine.Act) string {
 		return "media"
 	case machine.WriteSlot:
 		return "firmware-write"
+	case machine.Choose:
+		return "choice"
 	}
 	return ""
 }

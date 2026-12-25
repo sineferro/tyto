@@ -58,7 +58,7 @@ func Settle(cfg Config, acts []Command) (map[statekey.Key]Value, []statekey.Key,
 // holds computer powered on, that computer powered on, with cfg.State laid over it. A region cfg.State holds at another
 // value than the settle gives is ErrMidBoot, but for the boot progress of a computer it holds off. It also returns the
 // regions neither the settle nor cfg.State moved, each at its start. computer may be empty. A config with no hardware is
-// ErrConfig.
+// ErrConfig. A choice staged in cfg.State stays so, and the active one alone says whether a computer is halted.
 func Start(cfg Config, computer string) (map[statekey.Key]Value, []statekey.Key, error) {
 	if cfg.Hardware == nil {
 		return nil, nil, ErrConfig
@@ -73,7 +73,16 @@ func Start(cfg Config, computer string) (map[statekey.Key]Value, []statekey.Key,
 	if on := cfg.State[statekey.Region(computer, statekey.PowerRegion)]; computer != "" && on.Text == statekey.PowerOn {
 		acts = append(acts, Command{From: op, Act: Power{Computer: computer, Op: On}})
 	}
-	settled, untouched, err := Settle(cfg, acts)
+	// What is staged of a choice has met no reset yet, so the feeds and the power-on that settle the machine must not realise it.
+	settling := cfg
+	settling.State = maps.Clone(cfg.State)
+	for id, c := range cfg.Hardware.Components {
+		for name := range c.Choices {
+			delete(settling.State, statekey.Slot(id, name, statekey.Pending))
+			delete(settling.State, statekey.Slot(id, name, statekey.Passed))
+		}
+	}
+	settled, untouched, err := Settle(settling, acts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -101,13 +110,18 @@ func stale(state map[statekey.Key]Value, k statekey.Key) bool {
 		state[statekey.Region(k.Owner(), statekey.PowerRegion)].Text == statekey.PowerOff
 }
 
-// settled is the value of each region the machine holds, and the regions no event changed.
+// settled is the value of each region the machine holds and of each halt, and the regions no event changed.
 func (m *Core) settled() (map[statekey.Key]Value, []statekey.Key, error) {
 	m.flush()
 	regions := append([]statekey.Key{statekey.UnitPower}, m.pl.regions...)
 	out := make(map[statekey.Key]Value, len(regions))
 	for _, k := range regions {
 		out[k], _ = m.head.Value(k)
+	}
+	for id := range m.pl.runs { // a state that has a halted computer on is none without it
+		if k := statekey.Region(id, statekey.Halted); m.head.text(k) != "" {
+			out[k], _ = m.head.Value(k)
+		}
 	}
 	moved := map[statekey.Key]bool{}
 	for _, b := range m.pub.hist {
@@ -141,9 +155,9 @@ type idle struct{}
 func (idle) C() <-chan time.Time { return nil }
 func (idle) Stop() bool          { return false }
 
-// Settled says whether the machine, as last published, has come to rest: no transition is scheduled, and no computer whose
-// host a backend runs is on with its boot progress short of its end (boot complete, or the host's no-boot state). It also
-// gives a channel closed at the machine's next change, shown or of its rest alone, which a caller waits on for the state to
+// Settled says whether the machine, as last published, has come to rest: no transition is scheduled, and no computer whose host
+// a backend runs is on, not halted, with its boot progress short of its end (boot complete, or the host's no-boot state). It
+// also gives a channel closed at the machine's next change, shown or of its rest alone, which a caller waits on for the state to
 // move; nil once the machine has stopped.
 func (m *Core) Settled() (settled bool, changed <-chan struct{}) {
 	m.pub.mu.Lock()
@@ -161,7 +175,8 @@ func (m *Core) atRest() bool {
 			continue
 		}
 		at := m.head.text(statekey.Region(c, statekey.BootProgress))
-		ended := at == h.Complete || h.NoBoot != "" && at == h.NoBoot
+		_, halted := m.head.Value(statekey.Region(c, statekey.Halted))
+		ended := halted || at == h.Complete || h.NoBoot != "" && at == h.NoBoot
 		if m.head.text(statekey.Region(c, statekey.PowerRegion)) == statekey.PowerOn && len(h.Post) > 0 && !ended {
 			return false
 		}

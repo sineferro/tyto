@@ -394,6 +394,7 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/reseat", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/replace", `{"component":"gpu1","serial":"S"}`},
 	{"POST", "/admin/v1/machine/firmware", `{"component":"gpu1","firmware":"fw","slot":"pending","version":"2"}`},
+	{"POST", "/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`},
 	{"POST", "/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":"1"}`},
 	{"POST", "/admin/v1/machine/input", `{"signal":"psu1.load0","value":"1"}`},
 	{"POST", "/admin/v1/machine/release", `{"signal":"gpu1.temp0"}`},

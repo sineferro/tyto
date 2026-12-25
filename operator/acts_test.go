@@ -90,6 +90,8 @@ func TestMachineActs(t *testing.T) {
 			machine.Replace{Component: "gpu3", Serial: "SN-1"}},
 		{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending","version":"2.0"}`,
 			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"}},
+		{"/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`,
+			machine.Choose{Component: "card1", Choice: "mode", Slot: statekey.Pending, Value: "Plain"}},
 		{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":"36.25"}`,
 			machine.SetSignal{Quantity: "gpu1.temp0", Text: "36.25"}},
 		{"/admin/v1/machine/input", `{"signal":"psu1.load0","value":"3100.5"}`,

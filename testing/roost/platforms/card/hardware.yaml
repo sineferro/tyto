@@ -1,0 +1,25 @@
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  card:
+    kind: card
+    choices:
+      mode: {values: [Smart, Plain], realisedBy: [host-reset, host-reset, dc-cycle]}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: []}
+signals:
+  card.asserted: {from: "0", input: true}
+wiring:
+  bmc: {power: host, flash: [card]}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+    guards: {dc-cycle: "mirror(q:card.asserted) == 1"}
+hosts:
+  host: {startsWhile: "mirror(card.mode.active) != Plain", resetWhenOff: start}

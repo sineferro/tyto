@@ -370,6 +370,14 @@ func TestReset(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a forced DC cycle is a DC cycle that is forced", func(t *testing.T) {
+		caps := full()
+		caps.Reset = &platform.Reset{Acts: map[string]platform.ResetAct{"On": platform.ActDCCycleForced}}
+		want := machine.Reset{Target: "host", Class: machine.DCCycle, Forced: true}
+		if got := reset(built(t, over(capture()), caps), "On"); got.Act != want {
+			t.Errorf("dc-cycle-forced = %+v, want %+v", got.Act, want)
+		}
+	})
 	t.Run("a type the system does not advertise, one not a string, or a body not one type is refused", func(t *testing.T) {
 		s := built(t, over(capture()), full())
 		for _, c := range []struct {
@@ -743,6 +751,23 @@ func TestStoredSettings(t *testing.T) {
 	caps.StoredSettings = &platform.StoredSettings{Pointers: []platform.StoredPointer{{Pointer: policyAt, Kind: "string"}}}
 	if got := stored(built(t, over(capture()), caps)); !slices.Equal(got, []string{textAt + "#" + policyAt}) {
 		t.Errorf("stored as text %q, want the text policy alone", got)
+	}
+	src := capture()
+	for at, held := range map[string]string{"none": `[]`, "texts": `["a","",null]`, "numbers": `["a",1]`, "objects": `[{}]`,
+		"lists": `[["a"]]`, "text": `"a"`, "null": `null`, "object": `{"a":"b"}`} {
+		src[mgrAt+"/"+at] = `{"NTP":{"Servers":` + held + `}}`
+	}
+	caps.StoredSettings = &platform.StoredSettings{Pointers: []platform.StoredPointer{{Pointer: "/NTP/Servers", Kind: "strings"}}}
+	lists := built(t, over(src), caps)
+	want = []string{mgrAt + "/none#/NTP/Servers", mgrAt + "/texts#/NTP/Servers"}
+	if got := stored(lists); !slices.Equal(got, want) {
+		t.Errorf("stored as lists of texts %q, want %q", got, want)
+	}
+	if at := (controller.Place{Path: mgrAt + "/none", Pointer: "/NTP/Servers"}); !lists.Properties()[at].Strings {
+		t.Error("a list of texts takes elements of any type")
+	}
+	if at := (controller.Place{Path: partAt, Pointer: policyAt}); s.Properties()[at].Strings {
+		t.Error("a boolean is taken as a list of texts")
 	}
 	caps.StoredSettings = nil
 	if got := stored(built(t, over(capture()), caps)); len(got) != 0 {

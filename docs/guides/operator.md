@@ -78,7 +78,7 @@ a JSON object.
 | `controller-apply-fails` | `{"controller": "bmc", "message": "<id>"}`: the next POST with settings staged applies none, leaving them kept or emptied, and the current settings show the message until an apply succeeds; a `machine-host-clear` of `settings-apply-fails` disarms it | 204 | modelled, a controller whose `staged-settings` states an `applyFailure` with that message (400 otherwise) |
 | `machine-button` | `{"computer": "host"}`: turns a computer that is off on; on one that runs, asks its OS to shut down | 204 | modelled |
 | `machine-button-hold` | `{"computer": "host"}`: turns a computer that is off on; one that runs, off at once | 204 | modelled |
-| `machine-reset-button` | `{"computer": "host"}`: resets a computer that runs, as its reset button does; nothing happens to one that is off or changing its power | 204 | modelled |
+| `machine-reset-button` | `{"computer": "host"}`: resets a computer that runs, as its reset button does; nothing happens to one that is changing its power, or to one that is off unless its hardware says that a reset turns it on | 204 | modelled |
 | `machine-nmi-button` | `{"computer": "host"}`: sends the computer an NMI, as its NMI button does | 204 | modelled |
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
@@ -86,6 +86,7 @@ a JSON object.
 | `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
 | `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's nor an image that waited in it | 204 | modelled |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
+| `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
 | `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
@@ -176,13 +177,13 @@ The power button of a computer that is off turns it on. Pressed on one that runs
 down, as a graceful shutdown does, and the OS answers as `machine-os` sets it: it honours the press after its time,
 delays it, or ignores it, and a computer whose OS is not yet up ignores it too. A host run by `--vm` is the exception:
 the press goes to the guest in any state of its boot, and the guest answers it or not. The program of `--host-program`
-is sent a SIGTERM. A computer with no host, no OS to ask, turns off at once. Holding the button, `machine-button-hold`,
-turns a computer that runs off whatever its OS does, and one that is off on, as pressing it does. Neither is ever
-refused: where the hardware will not carry it out, it is answered 204 and nothing happens. The same holds of the other
-two buttons of the front panel, `machine-reset-button`, which resets a computer that runs as a controller's host reset
-does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where the machine's rules say so;
-the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the button's line, for a
-quarter of a second, and a hold for five seconds.
+is sent a SIGTERM. A computer with no host, no OS to ask, turns off at once. Holding the button,
+`machine-button-hold`, turns a computer that runs off whatever its OS does, and one that is off on, as pressing it
+does. Neither is ever refused: where the hardware will not carry it out, it is answered 204 and nothing happens. The
+same holds of the other two buttons of the front panel, `machine-reset-button`, which resets a computer as a
+controller's host reset does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where the
+machine's rules say so; the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the
+button's line, for a quarter of a second, and a hold for five seconds.
 
 Neither finishes at once: the host takes the power delay of its model, and the clock has to pass it.
 
@@ -362,6 +363,11 @@ a release of tyto. Read `machine` again where `whole` is false, as the node no l
 `life` is not the one you read it in: events are numbered within a life, which a move to another level or a restart after a
 crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts its lives and its
 events from the start. A node given a `--seed` has the same one in every run, so leave the flag out where you need to tell.
+
+A computer that the hardware file has run only while something holds, such as a card in one of its modes, has `host.halted`
+where that kept it from starting: the key that did, as `card.mode.active`. Other words may come there, for other causes. It
+has power and runs nothing until a reset or a power cycle finds that it holds. A choice of a part is at `card.mode.active`,
+what is staged at `card.mode.pending`, and how many of its resets have gone by at `card.mode.passed`.
 
 ### Give a signal a value from outside
 
@@ -810,7 +816,8 @@ machine's and has values of its own, which `{}` is none of.
 Two limits, where Redfish has more:
 
 - An array is taken whole, with the objects in it. Redfish has an element `{}` leave the one at its place as it is, null take
-  it away, and an object given in part merge into it; here each is stored as given.
+  it away, and an object given in part merge into it; here each is stored as given. A list that `pointers` keeps as `strings` does
+  lose its nulls, and refuses `{}` as it does each element that is no text.
 - A resource that [`stored-settings`][roost: capabilities.md#stored-settings] keeps whole takes no write of a member
   within its objects: that has the family's `notWritable` form, unless `pointers` names the member.
 

@@ -155,8 +155,11 @@ func (m *Core) TakeConsoles(from *Core) {
 	}
 }
 
-// running says whether computer's host runs: it has power, and no reset holds it.
+// running says whether computer's host runs: it has power, and neither a reset nor the hardware holds it.
 func (m *Core) running(computer string) bool {
+	if _, halted := m.head.Value(statekey.Region(computer, statekey.Halted)); halted {
+		return false
+	}
 	power := m.head.text(statekey.Region(computer, statekey.PowerRegion))
 	return power == statekey.PoweringOff || power == statekey.PowerOn && requestIn(m.sched.due, computer) < 0
 }

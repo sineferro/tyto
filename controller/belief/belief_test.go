@@ -309,6 +309,7 @@ func TestDesyncEffects(t *testing.T) {
 		{"media", "media", machine.Media{Computer: "host", Slot: "cd", Image: "x"}, false},
 		{"firmware write", "firmware-write", machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Pending,
 			Version: "2.0"}, false},
+		{"choice", "choice", machine.Choose{Component: "card", Choice: "mode", Slot: statekey.Pending, Value: "Plain"}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

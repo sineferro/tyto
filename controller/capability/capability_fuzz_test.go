@@ -4,6 +4,7 @@ package capability_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/sineferro/roost/platform/statekey"
@@ -64,6 +65,40 @@ func FuzzCheck(f *testing.F) {
 			if !json.Valid([]byte(v)) {
 				t.Fatalf("%s %s = %s staged %s as %q, no JSON", at[0], at[1], value, name, v)
 			}
+		}
+	})
+}
+
+// FuzzChoice writes any JSON value to a choice, at a resource and at an action: one that passes stages a value the choice has,
+// and shows as it was written once it is active.
+func FuzzChoice(f *testing.F) {
+	at := []string{"/Mode", "/Link", "/LinkText"}
+	for _, v := range []string{`"Plain"`, `"Pl\u0061in"`, `"true"`, `true`, `null`, `"\u0000"`, `{}`} {
+		for i := range at {
+			f.Add(i, v)
+		}
+	}
+	s := cardSet(f)
+	values := map[string][]string{"mode": {"Smart", "Plain"}, "link": {"false", "true"}}
+	f.Fuzz(func(t *testing.T, i int, value string) {
+		if i < 0 || i >= len(at) || value == "" || !json.Valid([]byte(value)) {
+			return
+		}
+		p := []controller.Property{{Pointer: at[i], Value: json.RawMessage(value)}}
+		if got := s.Action(setAt, p, nil); got.Verdict == controller.Passed && got.Act != s.Act(cardAt, p, nil) {
+			t.Fatalf("a POST of %s = %+v, not what a PATCH does", value, got)
+		}
+		if s.Check(cardAt, p[0], nil) != controller.Passed {
+			return
+		}
+		c, ok := s.Act(cardAt, p, nil).(machine.Choose)
+		if !ok || c.Slot != statekey.Pending || !slices.Contains(values[c.Choice], c.Value) {
+			t.Fatalf("%s = %s passed and does %+v", at[i], value, c)
+		}
+		shown := shownAt(s, cardAt, snapOf(map[statekey.Key]string{statekey.Slot("card", c.Choice, statekey.Active): c.Value}))
+		var wrote, reads any
+		if json.Unmarshal([]byte(value), &wrote) != nil || json.Unmarshal([]byte(shown[at[i]]), &reads) != nil || wrote != reads {
+			t.Fatalf("%s = %s shows %s", at[i], value, shown[at[i]])
 		}
 	})
 }

@@ -122,7 +122,11 @@ func actForm(a machine.Act) map[string]map[string]any {
 	case machine.Power:
 		return map[string]map[string]any{"power": {"computer": a.Computer, "op": a.Op}}
 	case machine.Reset:
-		return map[string]map[string]any{"reset": {"target": a.Target, "class": a.Class}}
+		form := map[string]any{"target": a.Target, "class": a.Class}
+		if a.Forced {
+			form["forced"] = true
+		}
+		return map[string]map[string]any{"reset": form}
 	case machine.Boot:
 		var order any
 		if a.Order != nil {
@@ -139,6 +143,9 @@ func actForm(a machine.Act) map[string]map[string]any {
 	case machine.WriteSlot:
 		return map[string]map[string]any{"write-slot": {"component": a.Component, "firmware": a.Firmware, "slot": a.Slot,
 			"version": a.Version}}
+	case machine.Choose:
+		return map[string]map[string]any{"choose": {"component": a.Component, "choice": a.Choice, "slot": a.Slot,
+			"value": a.Value}}
 	}
 	return nil
 }
@@ -273,7 +280,8 @@ func readKind(w *jsonwalk.Walk, kind string) (machine.Act, error) {
 		return a, err
 	case "reset":
 		var a machine.Reset
-		err := w.Object(map[string]func() error{"target": text(&a.Target), "class": text(&class)})
+		err := w.ObjectWith(map[string]func() error{"target": text(&a.Target), "class": text(&class)},
+			map[string]func() error{"forced": flag(&a.Forced)})
 		a.Class = machine.ResetClass(class)
 		return a, err
 	case "boot":
@@ -315,6 +323,11 @@ func readKind(w *jsonwalk.Walk, kind string) (machine.Act, error) {
 		var a machine.WriteSlot
 		err := w.Object(map[string]func() error{"component": text(&a.Component), "firmware": text(&a.Firmware),
 			"slot": text(&a.Slot), "version": text(&a.Version)})
+		return a, err
+	case "choose":
+		var a machine.Choose
+		err := w.Object(map[string]func() error{"component": text(&a.Component), "choice": text(&a.Choice),
+			"slot": text(&a.Slot), "value": text(&a.Value)})
 		return a, err
 	}
 	return nil, jsonwalk.ErrShape

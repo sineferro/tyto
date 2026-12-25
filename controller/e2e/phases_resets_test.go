@@ -5,10 +5,13 @@
 package e2e_test
 
 import (
+	"maps"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -44,11 +47,16 @@ func restartRig(t *testing.T, gpu, board machine.Reset, answers []machine.Result
 	return restartRigOf(t, restartedBy(gpu, board), answers, opts...)
 }
 
+// busy is how the service refuses another update until it has made the resets it owes.
+var busy = refusalOf(503, profile.Redfish, "ServiceTemporarilyUnavailable")
+
 // restartedBy is the phased service whose controller resets by itself, by gpu and by board for the image of each.
 func restartedBy(gpu, board machine.Reset) update.Config {
 	cfg := phased()
 	by := map[string]machine.Reset{"gpu1": gpu, "board1": board}
 	cfg.Rule = func(c, _ string) update.FlashRule { return update.FlashRule{Reset: by[c]} }
+	cfg.Busy = "busy"
+	cfg.Refusals["busy"] = update.Refusal{Now: &busy.V}
 	return cfg
 }
 
@@ -206,9 +214,7 @@ func TestControllerRestartsItself(t *testing.T) {
 					r := restartRig(t, bmcReset, hostReset, []machine.Result{first})
 					r.applied(t)
 					r.wantAsked(t, "in the transition", hostReset)
-					if a := r.push(pushURI, imgGood); a.Status == 202 {
-						t.Error("an update was taken, that the reset to come would end")
-					}
+					r.wantRefusal("another update, which the reset to come would end", r.push(pushURI, imgGood), busy)
 					end(r)
 					r.wantAsked(t, "after it", hostReset, bmcReset)
 					r.settles(t, update.RunCompleted, update.PhaseDone)
@@ -273,6 +279,40 @@ func TestControllerRestartsItself(t *testing.T) {
 			})
 		}
 	})
+	t.Run("two controllers that update at once each make theirs", func(t *testing.T) {
+		var operator sync.Mutex // which a node holds over what any of its controllers does by itself
+		turn := controller.WithItself(func(do func()) {
+			operator.Lock()
+			defer operator.Unlock()
+			do()
+		})
+		cfg := restartedBy(bmcReset, hostReset)
+		imgBoard := []byte("board-image")
+		cfg.Catalogue[sumOf(imgBoard)] = update.Image{Sets: map[string]string{"board.firmware": "b7"}}
+		r := restartRigOf(t, cfg, nil, turn)
+		other := r.successorOn(t, r.m, &cfg, turn, controller.WithBootTime("bmc2", bootPause))
+		taskOf(t, r.push(pushURI, imgGood))
+		taskOf(t, other.push(pushURI, imgBoard))
+		r.clk.Advance(verifyFor)
+		r.m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(gpuSlot), holding(gpuPend, "v2"),
+			dropped(boardSlot), holding(boardPend, "b7"))
+		for range 2 {
+			select {
+			case <-r.asked:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the machine was not asked for a reset by each")
+			}
+		}
+		from := map[machine.Reset]string{}
+		for _, c := range r.m.Commands() {
+			if by, is := c.Act.(machine.Reset); is {
+				from[by] += c.From.ID
+			}
+		}
+		if want := map[machine.Reset]string{bmcReset: "bmc", hostReset: "bmc2"}; !maps.Equal(from, want) {
+			t.Errorf("the resets were asked for by %v, want %v", from, want)
+		}
+	})
 	t.Run("it waits for the write under way", func(t *testing.T) {
 		waited := make(chan struct{}, 64)
 		defer controller.OnWait(func() { waited <- struct{}{} })()
@@ -304,23 +344,32 @@ func TestControllerRestartsItself(t *testing.T) {
 		r.wantAsked(t, "replaced", hostReset)
 		r.settles(t, update.RunCompleted, update.PhaseDone)
 	})
-	t.Run("the controller that replaces it makes none once it was reset", func(t *testing.T) {
-		r := restartRig(t, hostReset, hostReset, []machine.Result{inTransition})
-		r.applied(t)
-		r.wantAsked(t, "in the transition", hostReset)
-		over := make(chan struct{})
-		var next *wrig
-		next = r.successorOn(t, r.m, nil, controller.WithItself(func(do func()) {
-			next.sim.Reset()
-			r.clk.Advance(bootPause)
-			do()
-			close(over)
-		}))
-		next.sim.Continue(r.sim)
-		r.wantAsked(t, "reset as it waits its turn", bmcReset)
-		<-over
-		if len(r.asked) > 0 {
-			t.Errorf("the machine was asked for %+v by a controller that forgot the update, want nothing", <-r.asked)
+	t.Run("the controller that replaces it, taking no update itself, makes none once it", func(t *testing.T) {
+		for name, end := range map[string]func(*testing.T, *restarting, *wrig){
+			"was reset": func(t *testing.T, r *restarting, next *wrig) {
+				next.sim.Reset()
+				r.wantAsked(t, "reset as it waits its turn", bmcReset)
+				r.clk.Advance(bootPause)
+			},
+			"crashed": func(_ *testing.T, _ *restarting, next *wrig) { next.sim.Crashed() },
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := restartRig(t, hostReset, hostReset, []machine.Result{inTransition})
+				r.applied(t)
+				r.wantAsked(t, "in the transition", hostReset)
+				over := make(chan struct{})
+				var next *wrig
+				next = r.successorOn(t, r.m, nil, controller.WithItself(func(do func()) {
+					end(t, r, next)
+					do()
+					close(over)
+				}))
+				next.sim.Continue(r.sim)
+				<-over
+				if len(r.asked) > 0 {
+					t.Errorf("the machine was asked for %+v by a controller that forgot the update, want nothing", <-r.asked)
+				}
+			})
 		}
 	})
 	t.Run("the controller that replaces it makes none that was refused", func(t *testing.T) {
@@ -359,19 +408,26 @@ func TestControllerRestartsItself(t *testing.T) {
 		r.wantAsked(t, "cleared", bmcReset)
 		r.settles(t, update.RunCompleted, update.PhaseDone)
 	})
-	t.Run("a controller that is down makes none", func(t *testing.T) {
-		r := restartRig(t, hostReset, hostReset, nil, controller.WithImage("bmc1"))
+	t.Run("a controller that is down makes it once it is up again, as it has forgotten nothing", func(t *testing.T) {
+		tried := make(chan struct{}, 64)
+		r := restartRig(t, hostReset, hostReset, nil, controller.WithImage("bmc1"),
+			controller.WithItself(func(do func()) { do(); tried <- struct{}{} }))
+		dark := holding(statekey.Faulted("bmc1", statekey.FaultDark), "")
 		taskOf(t, r.push(pushURI, imgTwo))
 		r.clk.Advance(verifyFor)
 		r.m.Publish(machine.Command{From: machine.Source{Kind: machine.Scheduler}}, dropped(gpuSlot), holding(gpuPend, "v3"),
-			dropped(boardSlot), holding(boardPend, "b7"), holding(statekey.Faulted("bmc1", statekey.FaultDark), ""))
-		r.settles(t, update.RunRunning, update.PhaseActivate)
-		r.after(time.Hour)
-		r.m.Stop()
-		update.Unwatched()
-		if len(r.asked) > 0 {
-			t.Errorf("the machine was asked for %+v, want nothing", <-r.asked)
+			dropped(boardSlot), holding(boardPend, "b7"), dark)
+		select {
+		case <-tried:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the reset did not come to its turn")
 		}
+		if len(r.asked) > 0 {
+			t.Errorf("the machine was asked for %+v by a controller that is down, want nothing", <-r.asked)
+		}
+		r.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, dropped(dark.Key))
+		r.wantAsked(t, "up again", hostReset)
+		r.settles(t, update.RunCompleted, update.PhaseDone)
 	})
 }
 

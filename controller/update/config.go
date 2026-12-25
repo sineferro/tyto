@@ -41,6 +41,8 @@ type Config struct {
 	// controller flashes, and has an update write only the slots its Targets name, every slot where they name none.
 	// Where it is not given Targets are read under their bounds and ignored.
 	Targets string
+	// Flashes says whether the controller flashes a slot; nil where it flashes every one that it shows.
+	Flashes func(Slot) bool
 	// Slots are the writes of the pending slots that setting sets, by firmware key, takes on this controller: those of the
 	// slots it flashes.
 	Slots func(sets map[string]string) []machine.WriteSlot

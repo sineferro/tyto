@@ -83,6 +83,9 @@ func (s *Sim) weighed(pl Place, p Property, c onCapture, setting bool) *profile.
 				return s.verdict(FormatError)
 			}
 		}
+		if v == Unjudged && s.writeRules.Properties[pl].Strings {
+			_, v = texts(p.Value)
+		}
 		return s.verdict(v)
 	}
 	_, v := setTo(pl, p.Value)
@@ -160,8 +163,9 @@ func (s *Sim) Storable() int {
 	return n
 }
 
-// maxValue is the most bytes of one value a write may set.
-const maxValue = 4 << 10
+// maxValue is the most bytes of one value a write may set, and maxTexts and maxText the most texts of a list and the most bytes
+// of each, as the body writes it.
+const maxValue, maxTexts, maxText = 4 << 10, 64, 512
 
 // lands says whether a value stored at pointer is served in body: in place of the one there, or as a new member of
 // the object that would hold it.

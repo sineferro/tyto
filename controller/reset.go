@@ -295,6 +295,8 @@ func ActOf(a platform.ResetAct, c string) machine.Act {
 		return machine.Reset{Target: c, Class: machine.HostReset}
 	case platform.ActDCCycle:
 		return machine.Reset{Target: c, Class: machine.DCCycle}
+	case platform.ActDCCycleForced:
+		return machine.Reset{Target: c, Class: machine.DCCycle, Forced: true}
 	case platform.ActACCycle:
 		return machine.Reset{Target: c, Class: machine.ACCycle}
 	}

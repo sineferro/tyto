@@ -20,13 +20,24 @@ import (
 // configuration store as written.
 type stored struct {
 	places    []controller.Place
-	resources []string // the resources kept whole, sorted
+	lists     []controller.Place // those of places that hold lists of texts
+	resources []string           // the resources kept whole, sorted
 }
 
-// kindName is the name the platform gives the JSON kind of a value.
+// kindName is the name the platform gives the kind of a value, "" for one it has none for.
 func kindName(v []byte) string {
+	if controller.JSONKind(v) == '[' {
+		var texts []string
+		if json.Unmarshal(v, &texts) != nil {
+			return ""
+		}
+		return listOfTexts
+	}
 	return map[byte]string{'b': "boolean", '0': "number", '"': "string"}[controller.JSONKind(v)]
 }
+
+// listOfTexts is the platform's name of the kind that is no JSON kind.
+const listOfTexts = "strings"
 
 func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.StoredSettings
@@ -66,7 +77,11 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 				continue
 			}
 			if v, err := rfbody.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
-				st.places = append(st.places, controller.Place{Path: at, Pointer: p.Pointer})
+				pl := controller.Place{Path: at, Pointer: p.Pointer}
+				st.places = append(st.places, pl)
+				if p.Kind == listOfTexts {
+					st.lists = append(st.lists, pl)
+				}
 			}
 		}
 	}
@@ -82,6 +97,9 @@ func (*stored) shown(string, machine.Instant) []controller.Property { return nil
 func (st *stored) properties(out map[controller.Place]controller.WriteRule) {
 	for _, p := range st.places {
 		out[p] = controller.WriteRule{Class: controller.WriteStored}
+	}
+	for _, p := range st.lists {
+		out[p] = controller.WriteRule{Class: controller.WriteStored, Strings: true}
 	}
 }
 

@@ -41,6 +41,25 @@ func TestWrittenScalars(t *testing.T) {
 	}
 }
 
+// A place shows the words it states for the machine's, and the words of any place for one it states none for: at a string, and
+// as true or false, however that is spelt, where the words are those.
+func TestWrittenWords(t *testing.T) {
+	const body = `{"State":"x","On":false}`
+	for power, want := range map[string]string{statekey.PowerOff: `{"State":"Paused","On":false}`,
+		statekey.PowerOn: `{"State":"On","On":true}`} {
+		key := statekey.Region("host", statekey.PowerRegion)
+		m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+			key: {Text: power, Validity: machine.Valid}})
+		s := &Sim{binding: &Binding{At: func(string) []BoundProperty {
+			return []BoundProperty{{Pointer: "/State", Key: key, Kind: Text, Words: map[string]string{"off": "Paused"}},
+				{Pointer: "/On", Key: key, Kind: Bool, Words: map[string]string{"off": "false", "on": "true"}}}
+		}}}
+		if got := string(s.withReadings("/x", []byte(body), Live(m.View()), nil)); got != want {
+			t.Errorf("with the power %s, written %s, want %s", power, got, want)
+		}
+	}
+}
+
 // A defect is served as captured, whatever the binding holds for its places, since strict JSON reads none of it.
 func TestDefectUnbound(t *testing.T) {
 	t.Parallel()

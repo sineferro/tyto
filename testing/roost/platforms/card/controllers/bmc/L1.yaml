@@ -1,0 +1,16 @@
+apiVersion: roost/v1
+kind: ControllerSet
+captures: [{machine: card}]
+capabilities:
+  reset: {}
+  choices:
+    places:
+      - {choice: card.mode, at: "{system}/Settings#/Oem/Synthetic/Mode", pending: "{system}/Settings#/Oem/Synthetic/Mode"}
+  machine-acts:
+    acts:
+      - {path: "{system}/Oem/Synthetic/Cycle", method: POST, act: dc-cycle-forced}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Systems/1#/Oem/Synthetic/State", source: host.power, words: {"off": Paused}}
+  - {at: "/redfish/v1/Systems/1#/BootProgress/LastState", source: host.boot-progress}
+  - {at: "/redfish/v1/Systems/1#/Oem/Synthetic/Mode", source: card.mode.active}

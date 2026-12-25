@@ -91,6 +91,33 @@ func TestDesyncState(t *testing.T) {
 			t.Error("the restored count did not make the second attempt the one dropped")
 		}
 	})
+	t.Run("a choice and a forced cycle kept until their event are read back as they were", func(t *testing.T) {
+		rules := []platform.DesyncEffect{rule("choice", platform.DesyncDeferred), rule("power-cycle", platform.DesyncDeferred)}
+		w := worldOf(t, "s", rules...)
+		w.arm("choice", 1)
+		w.arm("power-cycle", 1)
+		for _, a := range []machine.Act{machine.Choose{Component: "card", Choice: "mode", Slot: "pending", Value: "Plain"},
+			machine.Reset{Target: "host", Class: machine.DCCycle, Forced: true}} {
+			if r := w.b.Do(machine.Command{From: ctl, Act: a}); r.Outcome != machine.Applied {
+				t.Fatalf("Do(%+v) = %+v", a, r)
+			}
+		}
+		s, err := w.b.Save()
+		if err != nil || !bytes.Contains(s, []byte(`{"choose":{"choice":"mode","component":"card","slot":"pending",`+
+			`"value":"Plain"}}`)) || !bytes.Contains(s, []byte(`{"reset":{"class":"dc-cycle","forced":true,"target":"host"}}`)) {
+			t.Fatalf("Save = %s, %v; want both acts", s, err)
+		}
+		st, err := belief.Read(jsonwalk.New(s))
+		if err != nil {
+			t.Fatalf("Read = %v", err)
+		}
+		if err := w.b.Check(st); err != nil {
+			t.Errorf("Check = %v", err)
+		}
+		if again, err := st.Encode(); err != nil || !bytes.Equal(again, s) {
+			t.Errorf("read and written again it is %s, %v; want %s", again, err, s)
+		}
+	})
 	t.Run("one state loaded into two wrappers is each one's own, moved once", func(t *testing.T) {
 		s, err := midway(t).b.Save()
 		if err != nil || s == nil {

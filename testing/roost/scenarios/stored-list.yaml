@@ -1,0 +1,27 @@
+# A list of texts among the stored settings is replaced whole, beside the value next to it, and changes its resource's tag. A null
+# in it is an element taken away, and an element of another type is refused. Only the stored machine has such a setting: no other
+# has the offset below.
+apiVersion: roost/v1
+kind: Scenario
+needs: [stored-settings]
+roles: [manager]
+machines:
+  pair: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{manager}"}, expect: {at: {/DateTimeLocalOffset: "+00:00"}}}}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{manager}/NetworkProtocol"}
+        - {method: PATCH, path: "{manager}/NetworkProtocol", match: true,
+           body: {NTP: {ProtocolEnabled: true, NTPServers: [192.0.2.1, ntp.example.com]}}, expect: {outcome: ok}}
+        - {method: PATCH, path: "{manager}/NetworkProtocol", match: true, body: {NTP: {NTPServers: []}}, expect: {status: 412}}
+        - {method: GET, path: "{manager}/NetworkProtocol",
+           expect: {at: {/NTP/ProtocolEnabled: true, /NTP/NTPServers: {equal: [192.0.2.1, ntp.example.com]}}}}
+        - {method: PATCH, path: "{manager}/NetworkProtocol", body: {NTP: {NTPServers: [192.0.2.2, 3]}}, expect: {status: 400}}
+        - {method: PATCH, path: "{manager}/NetworkProtocol", body: {NTP: {NTPServers: [null, 192.0.2.3]}}, expect: {outcome: ok}}
+        - {method: GET, path: "{manager}/NetworkProtocol",
+           expect: {at: {/NTP/ProtocolEnabled: true, /NTP/NTPServers: {equal: [192.0.2.3]}}}}
+        - {method: PATCH, path: "{manager}/NetworkProtocol", body: {NTP: {NTPServers: []}}, expect: {outcome: ok}}
+        - {method: GET, path: "{manager}/NetworkProtocol", expect: {at: {/NTP/NTPServers: {equal: []}}}}

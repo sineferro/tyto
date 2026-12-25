@@ -21,6 +21,7 @@ bmclib-power: not yet tried on a firmware
 bmclib-relay: needs a relay
 boot-override: compares the override with the capture's boot targets
 boot-target-kept: judges where the simulated machine keeps a boot's target
+card-mode: sets a choice that the simulated card holds
 checks-long: tries the runner's own checks, not the controller
 checks-short: tries the runner's own checks, not the controller
 client-ac-loss: advances the clock by minutes past an AC loss
@@ -104,9 +105,11 @@ standin-report-phase: needs a metric report
 standin-stored-settings: needs stored settings
 status-fault: faults a status by method and path, which an emulated node refuses
 stored-etag: needs stored settings
+stored-list: needs stored settings
 surface-crash: crashes the simulated controller's surface
 surface-load: hangs the simulated controller's surface, and advances the clock
 tool-golden: compares a golden of the capture
 tool-json: tries the runner's own tools, not the controller
 tool-text: tries the runner's own tools, not the controller
+update-restarts: needs firmware updates the simulated controller takes, and advances the clock
 virtual-media: needs virtual media, which the host platform does not offer

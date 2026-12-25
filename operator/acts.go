@@ -52,6 +52,12 @@ type (
 		Slot      string `json:"slot" minLength:"1"`
 		Version   string `json:"version" minLength:"1"`
 	}
+	chooseBody struct {
+		Component string `json:"component" minLength:"1"`
+		Choice    string `json:"choice" minLength:"1"`
+		Slot      string `json:"slot" minLength:"1"`
+		Value     string `json:"value" minLength:"1"`
+	}
 	holdBody struct {
 		Signal string `json:"signal" minLength:"1"`
 		Value  string `json:"value" minLength:"1"`
@@ -263,6 +269,9 @@ func (bl *builder) acts() {
 	act(bl, "replace", func(b replaceBody) machine.Act { return machine.Replace{Component: b.Component, Serial: b.Serial} })
 	act(bl, "firmware", func(b firmwareBody) machine.Act {
 		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
+	})
+	act(bl, "choose", func(b chooseBody) machine.Act {
+		return machine.Choose{Component: b.Component, Choice: b.Choice, Slot: b.Slot, Value: b.Value}
 	})
 	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
 	act(bl, "input", func(b holdBody) machine.Act { return machine.SetInput{Quantity: b.Signal, Text: b.Value} })

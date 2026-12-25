@@ -40,6 +40,8 @@ type BoundProperty struct {
 	// Apart marks a place read at another instant of the capture than its quantity, so showing another value: it shows
 	// its captured literal until the quantity first moves from the value the binding's Apart gives it, then the machine's.
 	Apart bool
+	// Words are what the place shows for words of the machine, in place of the ones they are shown as elsewhere.
+	Words map[string]string
 }
 
 // Kind is what a bound place shows.
@@ -504,13 +506,19 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 			return []byte("null"), true
 		}
 		return nil, false
-	case b.Kind == Bool:
-		return boolean(lit, v.Text, b.Forms.Bools)
-	case b.Kind == Text:
+	}
+	shown, worded := b.Words[v.Text]
+	if !worded {
+		shown = statekey.Rendered(b.Key, v.Text)
+	}
+	switch b.Kind {
+	case Bool:
+		return boolean(lit, shown, b.Forms.Bools)
+	case Text:
 		if lit[0] != '"' {
 			return nil, false
 		}
-		q, err := jsontext.AppendQuote(nil, statekey.Rendered(b.Key, v.Text))
+		q, err := jsontext.AppendQuote(nil, shown)
 		return q, err == nil
 	}
 	text := v.Text

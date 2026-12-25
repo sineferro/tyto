@@ -19,20 +19,25 @@ import (
 )
 
 // The firmware inventory members a target may name: the gpu's and the board's, whose versions the controller shows, and
-// one whose version it shows no slot of, as a part another controller flashes is.
+// one that shows no slot that it flashes, but a choice of the gpu's.
 const (
 	invGPU   = "/redfish/v1/UpdateService/FirmwareInventory/GPU"
 	invBoard = "/redfish/v1/UpdateService/FirmwareInventory/Board"
 	invOther = "/redfish/v1/UpdateService/FirmwareInventory/Other"
 )
 
-// flashedInventory binds the version of each member the controller flashes to its part's active slot.
+// flashedInventory binds the version of each member the controller flashes to its part's active slot, beside a choice of the
+// gpu's that every member shows.
 func flashedInventory() controller.Option {
 	slots := map[string]statekey.Key{invGPU: statekey.Slot("gpu1", "firmware", statekey.Active),
 		invBoard: statekey.Slot("board1", "firmware", statekey.Active)}
+	mode := controller.BoundProperty{Pointer: "/Mode", Key: statekey.Slot("gpu1", "mode", statekey.Active), Kind: controller.Text}
 	return controller.WithBinding(controller.Binding{At: func(path string) []controller.BoundProperty {
 		if k, ok := slots[path]; ok {
-			return []controller.BoundProperty{{Pointer: "/Version", Key: k, Kind: controller.Text}}
+			return []controller.BoundProperty{mode, {Pointer: "/Version", Key: k, Kind: controller.Text}}
+		}
+		if path == invOther {
+			return []controller.BoundProperty{mode}
 		}
 		return nil
 	}})
@@ -48,6 +53,7 @@ func targeting(t *testing.T, honour bool) update.Config {
 	if honour {
 		u.Refusals["not-flashed"] = notFlashed
 		u.Targets = "not-flashed"
+		u.Flashes = func(s update.Slot) bool { return s.Firmware == "firmware" }
 	}
 	return u
 }

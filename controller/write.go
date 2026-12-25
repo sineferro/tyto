@@ -231,12 +231,15 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 			stored = append(stored, p)
 		}
 	}
-	if len(bound) > 0 && !s.enactProps(target, bound, snap, false) {
-		return &denied{form: f.Machine.V, machine: true}
+	if len(bound) > 0 {
+		if r := s.enactProps(target, bound, snap, false); r.Outcome != machine.Applied {
+			return &denied{form: s.refusedBy(r), machine: true}
+		}
 	}
 	ks := make([]StoredValue, len(stored))
 	for i, p := range stored {
-		ks[i] = StoredValue{Place: Place{target, p.Pointer}, Value: p.Value}
+		at := Place{target, p.Pointer}
+		ks[i] = StoredValue{Place: at, Value: s.writeRules.Properties[at].kept(p.Value)}
 	}
 	s.keep(ks)
 	return nil
@@ -299,7 +302,9 @@ func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
 	fa, ok := s.writeRules.Behaviour.(FormActor)
 	action := strings.Contains(r.Path, "/Actions/")
 	props := setProps(r.Write)
-	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) || !wellFormed(props) {
+	bare := len(props) == 0 && (r.Write != nil || len(bytes.TrimSpace(r.Body)) == 0)
+	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) ||
+		!bare && !wellFormed(props) {
 		return Answer{}, false
 	}
 	// An action its owner does not list is not found by either method.

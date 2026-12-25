@@ -57,11 +57,13 @@ type hookSet struct {
 	depth int             // how deep in a cascade of hooks' landings the writer is
 }
 
-// pending is a scheduled transition: the end of the request named by Event, of one computer.
+// pending is a scheduled transition: the end of the request named by Event, of one computer. As is the reset that a power-on is
+// to the choices of the parts, "" for a DC cycle.
 type pending struct {
 	Due    time.Time
 	Target string
 	Event  string
+	As     string
 }
 
 type job struct {
@@ -335,6 +337,7 @@ func (m *Core) drain(now time.Time) {
 			m.end(tx, p.Due, p.Target, p.Event)
 			cause.Act = Reset{Target: p.Target, Class: ResetClass(p.Event)}
 		default:
+			tx.as = p.As
 			m.end(tx, p.Due, p.Target, p.Event)
 		}
 		m.commit(tx, cause, p.Due, now)
@@ -418,7 +421,7 @@ func rank(ev string) int {
 }
 
 func (p pending) same(o pending) bool {
-	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event
+	return p.Due.Equal(o.Due) && p.Target == o.Target && p.Event == o.Event && p.As == o.As
 }
 
 // unshownBatch is a batch of a step and the machine before it, which the clock history takes the batch against.

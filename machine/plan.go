@@ -19,10 +19,11 @@ type plan struct {
 	guards  map[string]map[string]platform.Guard // a part's guards, by the event they gate
 	known   map[statekey.Key]struct{}            // every region and slot key
 	slots   map[statekey.Key]string              // every slot key, to the class that realises its firmware
-	flashes map[string][]string                  // by controller, the parts with firmware its wiring flashes, sorted
+	flashes map[string][]string                  // by controller, the parts with firmware or choices its wiring flashes, sorted
 	owner   map[statekey.Key]string              // the part each power region belongs to
 	regions []statekey.Key                       // every region key, sorted, then the node's
 	start   map[statekey.Key]Value               // each region's default
+	runs    map[string]platform.Guard            // by computer, what must hold for it to run, where the hardware says
 	boots   map[statekey.Key]struct{}
 	parts   []string                // every component, sorted
 	under   map[string][]string     // by computer, the components with no chart that its controllers flash, sorted
@@ -45,7 +46,8 @@ type rule struct {
 // build derives the plan from the hardware and what its expressions say, and says whether the machine can run the configuration.
 func (m *Core) build(rules *platform.Rules) bool {
 	hw := m.hw
-	pl := plan{kids: map[string][]string{}, guards: rules.Guards, known: map[statekey.Key]struct{}{statekey.UnitPower: {}},
+	pl := plan{kids: map[string][]string{}, guards: rules.Guards, runs: rules.Starts,
+		known: map[statekey.Key]struct{}{statekey.UnitPower: {}},
 		owner: map[statekey.Key]string{statekey.UnitPower: statekey.Unit}, start: map[statekey.Key]Value{},
 		boots: map[statekey.Key]struct{}{},
 		slots: map[statekey.Key]string{}, flashes: map[string][]string{}, holding: map[statekey.Key]string{},
@@ -93,12 +95,23 @@ func (m *Core) build(rules *platform.Rules) bool {
 				pl.known[s], pl.slots[s] = struct{}{}, class
 			}
 		}
-	}
-	for ctl := range hw.Wiring {
-		for _, s := range fw.Reported(hw, ctl) {
-			pl.flashes[ctl] = append(pl.flashes[ctl], s.Component)
+		for name, ch := range c.Choices {
+			for _, slot := range []string{statekey.Active, statekey.Pending, statekey.Passed} {
+				if ch.Holds(slot) {
+					pl.known[statekey.Slot(id, name, slot)] = struct{}{}
+				}
+			}
 		}
-		pl.flashes[ctl] = slices.Compact(pl.flashes[ctl])
+	}
+	for ctl, w := range hw.Wiring {
+		for _, id := range slices.Sorted(maps.Keys(hw.Components)) {
+			if c := hw.Components[id]; len(c.Firmware)+len(c.Choices) > 0 && flashes(w, id) {
+				pl.flashes[ctl] = append(pl.flashes[ctl], id)
+			}
+		}
+	}
+	for id := range rules.Starts {
+		pl.known[statekey.Region(id, statekey.Halted)] = struct{}{}
 	}
 	for id := range hw.Computers {
 		pl.known[statekey.Region(id, statekey.Resets)] = struct{}{}
@@ -349,6 +362,9 @@ func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string) bool {
 			return false
 		}
 	}
+	if !m.chosen(vals) || !m.haltedRight(vals, ends) {
+		return false
+	}
 	for id := range m.pl.links {
 		get := func(k statekey.Key) (Value, bool) { v, ok := vals[k]; return v, ok }
 		if v, ok := vals[statekey.Region(id, statekey.LinkWidth)]; !ok || v.Text != m.shown(get, id) {
@@ -450,7 +466,7 @@ func (m *Core) powerText(owner, text, end string) bool {
 // computer with a host that is on and between power transitions; one POST step exactly while such a
 // computer is short of boot complete, at a state of its POST; at most one graceful request, to a booted OS,
 // which acts on it whatever it was set to answer since; and at most one hold for a BIOS, of a host not yet started,
-// which has no other.
+// which has no other. A computer that is halted has none.
 func (m *Core) steady(vals map[statekey.Key]Value, ends map[string]string, sched []pending) bool {
 	seen := map[pending]bool{}
 	waits := map[string]bool{}
@@ -459,11 +475,12 @@ func (m *Core) steady(vals map[statekey.Key]Value, ends map[string]string, sched
 			waits[p.Target] = true
 		}
 	}
+	halted := func(computer string) bool { _, ok := vals[statekey.Region(computer, statekey.Halted)]; return ok }
 	for _, p := range sched {
 		h, hosted := m.hosts[p.Target]
 		_, busy := ends[p.Target]
 		if !hosted || busy || vals[statekey.Region(p.Target, statekey.PowerRegion)].Text != statekey.PowerOn ||
-			waits[p.Target] && p.Event != evAsk {
+			waits[p.Target] && p.Event != evAsk || halted(p.Target) {
 			return false
 		}
 		boot, hasBoot := vals[statekey.Region(p.Target, statekey.BootProgress)]
@@ -493,7 +510,7 @@ func (m *Core) steady(vals map[statekey.Key]Value, ends map[string]string, sched
 		_, busy := ends[id]
 		boot := vals[statekey.Region(id, statekey.BootProgress)].Text
 		hung, isHung := vals[statekey.Faulted(id, statekey.FaultPostHang)]
-		walking := len(h.Post) > 0 && !busy && !waits[id] &&
+		walking := len(h.Post) > 0 && !busy && !waits[id] && !halted(id) &&
 			vals[statekey.Region(id, statekey.PowerRegion)].Text == statekey.PowerOn &&
 			boot != h.Complete &&
 			(!isHung || hung.Text != boot) && (h.NoBoot == "" || boot != h.NoBoot)

@@ -3,6 +3,7 @@
 package generate
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -54,14 +55,15 @@ func entries(rs []quantity.Resource) []entry {
 
 // Initial is b with the firmware rows hw allows added, and the machine's initial state for a node of hw: b's own, which
 // holds each bound slot at its captured version, under the versions bundle gives. No firmware slot starts empty,
-// whatever gives it. b itself is never changed: a second call on the binding returned adds nothing, and one that
-// fails returns none.
+// whatever gives it, and no choice, nor is one staged that is the active one. b itself is never changed: a second call
+// on the binding returned adds nothing, and one that fails returns none.
 //
 // A firmware row is added for each entry relating to a resource that a stated row ties to one part, and to no
 // other, where the part has one firmware kind and no other entry relates to it: the entry's Version shows the
 // part's active image. A row stated at that place stands instead; a stated row elsewhere that gives the slot
 // another captured value is refused. A row binding a slot, stated or not, is refused unless the controller that
-// answers its place is the one whose wiring flashes the slot: each controller reports only the slots it flashes.
+// answers its place is the one whose wiring flashes the slot: each controller reports only the slots it flashes. A choice is
+// a setting that any controller may read, so a row of one may be at any place.
 func (b Binding) Initial(hw *platform.Hardware, bundle map[string]string) (Binding, map[statekey.Key]string, error) {
 	for _, r := range b.Rows {
 		if part, ok := r.Source.Part(); ok {
@@ -86,6 +88,9 @@ func (b Binding) initial(hw *platform.Hardware, bundle map[string]string) map[st
 		for _, f := range c.Firmware {
 			slots[statekey.Slot(id, f, statekey.Active)], slots[statekey.Slot(id, f, statekey.Pending)] = true, true
 		}
+		for name := range c.Choices {
+			slots[statekey.Slot(id, name, statekey.Active)], slots[statekey.Slot(id, name, statekey.Pending)] = true, true
+		}
 	}
 	out := map[statekey.Key]string{}
 	put := func(k statekey.Key, v string) {
@@ -98,6 +103,14 @@ func (b Binding) initial(hw *platform.Hardware, bundle map[string]string) map[st
 	}
 	for s, v := range fw.Versions(hw, bundle) {
 		put(statekey.Slot(s.Component, s.Firmware, statekey.Active), v)
+	}
+	for id, c := range hw.Components {
+		for name, ch := range c.Choices { // a body shows the active value as the staged one while none is staged
+			pend := statekey.Slot(id, name, statekey.Pending)
+			if out[pend] == cmp.Or(out[statekey.Slot(id, name, statekey.Active)], ch.Values[0]) {
+				delete(out, pend)
+			}
+		}
 	}
 	return out
 }
@@ -152,6 +165,9 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 	for _, r := range b.Rows {
 		k, _ := r.Source.Key()
 		_, computer := hw.Computers[k.Owner()]
+		if _, chosen := choiceAt(hw, k); chosen {
+			continue
+		}
 		if ctl, ok := flasher[k]; k.Class() == statekey.SlotKey && !computer && (!ok || ctl != r.Controller) {
 			return fmt.Errorf("generate: a row %w", quantity.ErrReported)
 		}

@@ -6,7 +6,7 @@ capabilities:
   stored-settings:
     resources: [/redfish/v1/Managers/1/NetworkProtocol]
     pointers: [{pointer: /DateTimeLocalOffset, kind: string}, {pointer: /DateTime, kind: string},
-      {pointer: /NTP/ProtocolEnabled, kind: boolean}]
+      {pointer: /NTP/ProtocolEnabled, kind: boolean}, {pointer: /NTP/NTPServers, kind: strings}]
   event-log:
     logs:
       system:

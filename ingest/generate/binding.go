@@ -44,6 +44,7 @@ type Binding struct {
 	// place, that a node shows in place of the captured ones.
 	readings []reading
 	held     map[string]string
+	words    map[string]map[string]string // what a stated row shows for words of the machine, by the row's place
 }
 
 // reading is one place of a body that gives a machine key its value.
@@ -51,14 +52,16 @@ type reading struct {
 	key           statekey.Key
 	path, pointer string
 	text          string
-	decimal       bool // the key holds it only where it is decimal text
-	index         int  // the stated row that a refusal of it names, or one of those below
+	decimal       bool              // the key holds it only where it is decimal text
+	index         int               // the stated row that a refusal of it names, or one of those below
+	words         map[string]string // what the row shows for words of the machine in place of those shown elsewhere
 }
 
 // The index of a reading that no stated row is at.
 const (
 	firmwareRow = -1 // a firmware entry's
 	unstatedRow = -2 // a quantity's, which a row elsewhere may name
+	choiceRow   = -3 // that of a place of a controller's choices
 )
 
 // Generate binds rs: a row for each place of each quantity of its alias table, and over them the stated rows, each
@@ -73,7 +76,12 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 		return Binding{}, err
 	}
 	b := Binding{Table: quantity.Aliases(rs, aliases), State: map[statekey.Key]string{}, keys: map[string]quantity.Source{},
-		every: intervals(rs), entries: entries(rs)}
+		every: intervals(rs), entries: entries(rs), words: map[string]map[string]string{}}
+	for at, s := range over {
+		if w := stated[s.Index].Words; w != nil {
+			b.words[at] = w
+		}
+	}
 	unmarked := map[quantity.Source]int{} // by name, the rows naming a quantity's authoritative place that are not marked shared
 	for _, q := range b.Table.Quantities {
 		key, index := quantity.SourceOf(statekey.Quantity(q.ID())), unstatedRow
@@ -96,7 +104,7 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 			continue
 		}
 		if err := b.read(reading{key: k, path: q.Places[0].Path, pointer: q.Places[0].Pointer, text: q.Value,
-			decimal: measured(q.Kind), index: index}); err != nil {
+			decimal: measured(q.Kind), index: index, words: b.words[q.ID()]}); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -133,8 +141,9 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 		s.Form = cmp.Or(s.Form, quantity.AsCaptured)
 		s.Kind = cmp.Or(kinds[s.Source],
 			map[byte]quantity.Kind{'"': quantity.Enum, 't': quantity.Bool, 'f': quantity.Bool}[s.Captured.Kind], quantity.Gauge)
-		if k, isKey := s.Source.Key(); isKey && k.Class() != statekey.QuantityKey && s.Captured.Kind != 'n' {
-			x := reading{key: k, path: s.Path, pointer: s.Pointer, text: s.Captured.Text, index: s.Index}
+		// Whether a computer is halted the machine finds as it starts, whatever its capture shows.
+		if k, isKey := s.Source.Key(); isKey && k.Class() != statekey.QuantityKey && !halt(k) && s.Captured.Kind != 'n' {
+			x := reading{key: k, path: s.Path, pointer: s.Pointer, text: s.Captured.Text, index: s.Index, words: b.words[place]}
 			if err := b.read(x); err != nil {
 				return Binding{}, err
 			}
@@ -143,6 +152,11 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 	}
 	b.sort()
 	return b, nil
+}
+
+// halt says whether k holds what keeps a computer from running.
+func halt(k statekey.Key) bool {
+	return k.Class() == statekey.RegionKey && k.Name() == statekey.Halted
 }
 
 // sort puts the rows in order of their places.
@@ -165,31 +179,52 @@ func (b *Binding) set(x reading) error {
 	if x.decimal && !platform.Decimal.MatchString(x.text) {
 		return nil
 	}
-	refused := func(err error) error {
-		index := x.index
-		if index == unstatedRow {
-			// The row at fault is the one that gave the key its other value.
-			if i := slices.IndexFunc(b.readings, func(r reading) bool { return r.key == x.key && r.index >= 0 }); i >= 0 {
-				index = b.readings[i].index
-			}
-		}
-		switch index {
-		case firmwareRow:
-			return fmt.Errorf("generate: a firmware row %w", err)
-		case unstatedRow:
-			return fmt.Errorf("generate: a captured reading %w", err)
-		}
-		return &quantity.RowError{Index: index, Err: err}
-	}
-	value, err := statekey.MachineWord(x.key, x.text)
+	value, err := x.word()
 	if err != nil {
-		return refused(quantity.ErrWord)
+		return b.refused(x, quantity.ErrWord)
 	}
 	if was, set := b.State[x.key]; set && was != value {
-		return refused(quantity.ErrQuantity)
+		return b.refused(x, quantity.ErrQuantity)
 	}
 	b.State[x.key] = value
 	return nil
+}
+
+// refused is err as the refusal of x: of its stated row, or of what it is a reading of.
+func (b *Binding) refused(x reading, err error) error {
+	index := x.index
+	if index == unstatedRow {
+		// The row at fault is the one that gave the key its other value.
+		if i := slices.IndexFunc(b.readings, func(r reading) bool { return r.key == x.key && r.index >= 0 }); i >= 0 {
+			index = b.readings[i].index
+		}
+	}
+	switch index {
+	case firmwareRow:
+		return fmt.Errorf("generate: a firmware row %w", err)
+	case unstatedRow:
+		return fmt.Errorf("generate: a captured reading %w", err)
+	case choiceRow:
+		return fmt.Errorf("generate: a place of a choice %w", err)
+	}
+	return &quantity.RowError{Index: index, Err: err}
+}
+
+// word is the machine's word for x's text, by the words of its row where it has any.
+func (x reading) word() (string, error) {
+	if x.words == nil {
+		return statekey.MachineWord(x.key, x.text)
+	}
+	for _, w := range statekey.States(x.key) {
+		text, ok := x.words[w]
+		if !ok {
+			text = statekey.Rendered(x.key, w)
+		}
+		if text == x.text {
+			return w, nil
+		}
+	}
+	return "", statekey.ErrWord
 }
 
 // measured says whether a quantity of kind k is a measure or a state number, which the machine holds only as decimal text.
@@ -370,7 +405,8 @@ func (b Binding) Bounds(p profile.Profile) map[string][]controller.BoundProperty
 		bodies := Bodies(p, r.Controller)
 		n := map[quantity.Form]profile.Number{quantity.AsCaptured: profile.AsCaptured, quantity.Shortest: profile.Shortest,
 			quantity.IntString: profile.IntString, quantity.BySurface: bodies.Numbers[r.Surface].V}[r.Form]
-		x := controller.BoundProperty{Pointer: r.Pointer, Number: n, Floor: r.Transform == quantity.Floor}
+		x := controller.BoundProperty{Pointer: r.Pointer, Number: n, Floor: r.Transform == quantity.Floor,
+			Words: b.words[r.Place()]}
 		if part, ok := r.Source.Part(); ok {
 			x.Part = part
 		} else {

@@ -89,13 +89,21 @@ func (a Flash) do(m *Core, tx *txn, _ Source) Result {
 
 // writable refuses a write of a part's firmware where the part is out or dark, or is applying an image of that firmware.
 func writable(tx *txn, part, firmware string) Result {
+	if r := reachable(tx, part); r.Outcome != "" {
+		return r
+	}
+	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held {
+		return refused(statekey.Applying)
+	}
+	return Result{}
+}
+
+// reachable refuses a write to a part that is out or dark.
+func reachable(tx *txn, part string) Result {
 	for _, fault := range []string{statekey.FaultAbsent, statekey.FaultDark} {
 		if _, stands := tx.get(statekey.Faulted(part, fault)); stands {
 			return refused(fault)
 		}
-	}
-	if _, held := tx.get(statekey.Slot(part, firmware, statekey.Applying)); held {
-		return refused(statekey.Applying)
 	}
 	return Result{}
 }
@@ -106,7 +114,7 @@ type FlashImage struct {
 	For                          time.Duration
 }
 
-// realiseOwn is a controller's own reset, which realises the images of its class in what it flashes. Whatever
+// realiseOwn is a controller's own reset, which realises the images and choices of its class in what it flashes. Whatever
 // else a controller's restart does is the controller's.
 func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	controller := a.Target
@@ -124,8 +132,14 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	return Result{}
 }
 
-// realise makes active the pending images that ev realises in those of parts that are there.
+// realise has the choices and the pending images of those of parts that are there go through ev.
 func (m *Core) realise(tx *txn, parts []string, ev string) {
+	m.realiseChoices(tx, parts, ev)
+	m.realiseImages(tx, parts, ev)
+}
+
+// realiseImages makes active the pending images that ev realises in those of parts that are there.
+func (m *Core) realiseImages(tx *txn, parts []string, ev string) {
 	for _, part := range parts {
 		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out {
 			continue
@@ -236,12 +250,14 @@ func (m *Core) drop(tx *txn, part, firmware string) {
 	}
 }
 
-// discard drops the images a part had pending or was applying, and what an outcome left: it is a new part.
+// discard drops the images a part had pending or was applying, what was chosen of it, and what an outcome left: it is a new
+// part.
 func (m *Core) discard(tx *txn, part string) {
 	for _, f := range m.hw.Components[part].Firmware {
 		tx.clear(statekey.Slot(part, f, statekey.Pending))
 		m.drop(tx, part, f)
 	}
+	m.unchoose(tx, part)
 	tx.clear(statekey.Faulted(part, statekey.FaultDark))
 	tx.clear(statekey.Faulted(part, statekey.FaultFallback))
 }

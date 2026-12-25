@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strconv"
@@ -40,6 +41,7 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 				m.progress(tx, k.Owner(), statekey.BootNone, tx.at)
 			} else {
 				tx.put(k, statekey.PowerOff)
+				tx.clear(statekey.Region(k.Owner(), statekey.Halted))
 			}
 		}
 		// The loop above takes the power of a computer whose chart does not take the loss too.
@@ -49,9 +51,9 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 	case a.On && node == statekey.ACOff:
 		tx.put(statekey.UnitPower, statekey.Standby)
 		m.undergo(tx, "", "ac-restore", string(ACCycle))
+		m.realise(tx, m.pl.parts, string(ACCycle)) // a computer that comes on with AC is to find it made
 		m.fanOut(tx, "", "ac-restore")
 		m.follow(tx)
-		m.realise(tx, m.pl.parts, string(ACCycle))
 		m.supply(tx, m.pl.parts)
 	}
 	return Result{}
@@ -98,11 +100,16 @@ const (
 type Reset struct {
 	Target string
 	Class  ResetClass
+	// Forced has a DC cycle take no guard of the computer's. The power constraints hold it still.
+	Forced bool `json:",omitempty"`
 	// Spares has a controller's own reset leave the applies of its parts under way, where the parts carry them out themselves.
 	Spares bool `json:",omitempty"`
 }
 
 func (a Reset) form(m *Core, _ Source) (scope, bool) {
+	if a.Forced && a.Class != DCCycle {
+		return scope{}, false
+	}
 	if _, wired := m.hw.Wiring[a.Target]; a.Class == ControllerReset && wired {
 		return scope{own: a.Target}, true
 	}
@@ -193,6 +200,9 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 		if under != "" { // a cycle, which has it off for now
 			tx.quiet(a.Computer)
 			m.follow(tx)
+			if under == string(ACCycle) { // AC is back, and the computer stays off
+				m.realiseChoices(tx, m.pl.parts, under)
+			}
 		}
 		return Result{}
 	}
@@ -203,7 +213,7 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 			tx.put(statekey.UnitPower, statekey.Main)
 		}
 	}
-	if !m.allows(tx, a.Computer, ev) {
+	if !tx.forced && !m.allows(tx, a.Computer, ev) {
 		return refuse(physical, a.Computer+"."+ev)
 	}
 	if op == On && tx.text(statekey.UnitPower) == statekey.ACOff {
@@ -232,19 +242,22 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 	}
 	tx.put(statekey.Region(computer, statekey.PowerRegion), through)
 	tx.quiet(computer)
-	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: computer, Event: ev})
+	tx.sched = append(tx.sched, pending{Due: now.Add(d), Target: computer, Event: ev, As: tx.as})
 }
 
 // reset resets a computer, unless a reset of the class is under way already. While the computer is down for a cycle its
 // parts follow its power. An operator's AC cycle is physical: it takes no guard, and it ends a transition in progress, which
-// a computer in the middle of a reset comes back from and one in the middle of a power request does not.
+// a computer in the middle of a reset comes back from and one in the middle of a power request does not. A host reset or a DC
+// cycle leaves a computer that is off so, or turns it on where the hardware says that it does, which a second one then asks for
+// again. One that is forced passes the guard of that power-on as it does its own.
 func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	key, ev := statekey.Region(a.Target, statekey.PowerRegion), string(a.Class)
 	on := tx.text(key) == statekey.PowerOn
+	wakes := m.hw.Hosts[a.Target].ResetWhenOff == platform.ResetStarts && a.Class != ACCycle
 	if i := requestIn(tx.sched, a.Target); i >= 0 {
 		switch {
 		case physical:
-		case tx.sched[i].Event == ev:
+		case tx.sched[i].Event == ev || wakes && tx.sched[i].Event == "power-on":
 			return Result{Constraint: InTransition}
 		default:
 			return refused(InTransition)
@@ -257,19 +270,23 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 		constraint = m.constrained(tx, ev)
 	}
 	switch {
-	case !on && a.Class != ACCycle:
+	case !on && !wakes && a.Class != ACCycle:
 		return Result{}
 	case tx.text(statekey.UnitPower) == statekey.ACOff:
 		return refuse(physical, "ac-off")
-	case !physical && !m.allows(tx, a.Target, ev):
+	case !physical && !a.Forced && !m.allows(tx, a.Target, ev):
 		return refused(a.Target + "." + ev)
 	case constraint != "":
 		return refused(constraint)
+	case !on && wakes:
+		tx.forced = a.Forced
+		return m.power(tx, now, Power{Computer: a.Target, Op: On}, false)
 	}
 	m.resetting(tx, a)
 	switch d := m.delays[a.Target].Resets[a.Class]; {
 	case !on:
 		m.follow(tx)
+		m.realiseChoices(tx, m.pl.parts, ev)
 	case d > 0:
 		// No BIOS waits through a reset that takes time: the POST after it waits anew.
 		tx.cancel(a.Target, evAsk)
@@ -280,7 +297,8 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	return Result{}
 }
 
-// resetting is what a reset does to a computer and its parts as it begins, whoever began it.
+// resetting is what a reset does to a computer and its parts as it begins, whoever began it. The choices of the parts go through
+// it as it ends.
 func (m *Core) resetting(tx *txn, a Reset) {
 	ev := string(a.Class)
 	if a.Class == ACCycle {
@@ -297,7 +315,7 @@ func (m *Core) resetting(tx *txn, a Reset) {
 	if a.Class == ACCycle {
 		m.interrupt(tx, reached)
 	}
-	m.realise(tx, reached, ev)
+	m.realiseImages(tx, reached, ev)
 }
 
 func (m *Core) allows(tx *txn, part, ev string) bool {
@@ -305,6 +323,10 @@ func (m *Core) allows(tx *txn, part, ev string) bool {
 	if !ok {
 		return true
 	}
+	return met(tx, g)
+}
+
+func met(tx *txn, g platform.Guard) bool {
 	v, ok := tx.get(g.Key)
 	return ok && v.Validity == Valid && (v.Text == g.Word) == g.Equal
 }
@@ -320,16 +342,22 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		tx.ending = ""
 		m.fanOut(tx, computer, ev)
 	case string(HostReset):
-		if !tx.waiting(computer) { // the BIOS has not let the host start, which a reset leaves so
+		m.realiseChoices(tx, m.reach(computer, ev), ev)
+		if tx.waiting(computer) { // the BIOS has not let the host start, which a reset leaves so
+			m.halts(tx, at, computer)
+		} else {
 			m.starts(tx, at, computer, backend.Reset)
 		}
 		return
 	default:
+		as := ev
 		if ev == "power-on" { // off and on again is a DC cycle to the parts, one that a reset realises as it begins
-			m.realise(tx, m.reach(computer, ev), string(DCCycle))
+			m.realiseImages(tx, m.reach(computer, ev), string(DCCycle))
+			as = cmp.Or(tx.as, string(DCCycle))
 		}
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, statekey.PowerOn)
+		m.realiseChoices(tx, m.reach(computer, ev), as)
 		m.fanOut(tx, computer, "power-on")
 		m.starts(tx, at, computer, backend.Start)
 	}

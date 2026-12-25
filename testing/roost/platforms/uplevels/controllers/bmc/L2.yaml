@@ -11,6 +11,10 @@ capabilities:
       bad-image: {now: {status: 400, form: redfish, messageId: PropertyValueNotInList}}
       unknown-image: {task: {phase: verify, messages: [ImageVerificationFailed]}}
     mismatch: unknown-image
+    phases:
+      verify: {for: 10s}
+      apply: {for: 90s}
+      activate: {state: Pending, resets: [host-reset, controller-reset]}
   event-log:
     logs:
       sel:

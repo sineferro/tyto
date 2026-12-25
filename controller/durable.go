@@ -385,7 +385,7 @@ func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 			}
 			continue
 		}
-		store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
+		store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(p.kept(k.Value))})
 	}
 	if s.clash(store, lookup(nil)) != "" {
 		return nil, ErrDurable

@@ -58,8 +58,8 @@ func (s *Sim) carryUpdates(from *Sim) {
 // Crashed ends the updates the controller held as its reset does. The controller that replaces it takes none of them on.
 func (s *Sim) Crashed() {
 	s.crashed.Store(true)
-	if s.updates != nil {
-		s.updates.Crash()
+	if u := cmp.Or(s.updates, s.carried); u != nil {
+		u.Crash()
 	}
 }
 
@@ -190,14 +190,15 @@ func (s *Sim) targeted(targets []string) (map[update.Slot]bool, bool) {
 }
 
 // slotAt is the firmware whose version the resource at path shows, by the binding; only the controller that flashes a
-// slot binds it.
+// slot binds it. A choice, whose keys are spelled as a slot's, is none.
 func (s *Sim) slotAt(path string) (update.Slot, bool) {
 	if s.binding == nil || s.binding.At == nil {
 		return update.Slot{}, false
 	}
 	for _, b := range s.binding.At(path) {
-		if b.Key.Class() == statekey.SlotKey {
-			return update.Slot{Component: b.Key.Owner(), Firmware: b.Key.Name()}, true
+		sl := update.Slot{Component: b.Key.Owner(), Firmware: b.Key.Name()}
+		if flashes := s.writeRules.Update.Flashes; b.Key.Class() == statekey.SlotKey && (flashes == nil || flashes(sl)) {
+			return sl, true
 		}
 	}
 	return update.Slot{}, false

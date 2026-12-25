@@ -83,6 +83,7 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 			return update.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery, Reset: by}
 		}
 	}
+	u.Flashes = func(sl update.Slot) bool { return slices.Contains(fw.Reported(hw, id), fw.Slot(sl)) }
 	u.Slots = func(sets map[string]string) []machine.WriteSlot {
 		flashed := fw.Reported(hw, id)
 		var out []machine.WriteSlot

@@ -4,6 +4,7 @@ package generate_test
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 )
 
@@ -49,6 +51,64 @@ func TestStatedWords(t *testing.T) {
 				strings.Contains(err.Error(), "Paused") {
 				t.Errorf("PowerState %s: %v, want row 0 refused as %v, quoting nothing", w, err, quantity.ErrWord)
 			}
+		}
+	})
+	t.Run("a row's own words are read back as the machine's, and shown", func(t *testing.T) {
+		const sys = "/redfish/v1/Systems/1"
+		at := func(pointer string, words map[string]string) platform.StatedRow {
+			r := stated(sys+"#"+pointer, "host.power")
+			r.Words = words
+			return r
+		}
+		swapped := map[string]string{"off": "On", "on": "Off"}
+		type rows = []platform.StatedRow
+		paused, state := at("/PowerState", map[string]string{"off": "Paused"}),
+			at("/State", map[string]string{"off": "Standby", "on": "Enabled"})
+		for _, c := range []struct {
+			name, power, state string
+			rows               rows
+			want               string // "" for refused
+			err                error
+		}{
+			{"a word of the row's", "Paused", "", rows{paused}, "off", nil},
+			{"a word that the row leaves out", "On", "", rows{paused}, "on", nil},
+			{"the word that the row's stands in place of", "Off", "", rows{paused}, "", quantity.ErrWord},
+			{"each other's words", "Off", "", rows{at("/PowerState", swapped)}, "on", nil},
+			{"two rows, each by its own", "Paused", "Standby", rows{paused, state}, "off", nil},
+			{"two rows that disagree", "Paused", "Enabled", rows{paused, state}, "", quantity.ErrQuantity},
+		} {
+			b, err := generate.Generate(resources(map[string]string{sys: `{"PowerState":"` + c.power + `","State":"` + c.state +
+				`"}`}, nil), c.rows, nums)
+			if !errors.Is(err, c.err) || b.State["host.power"] != c.want {
+				t.Errorf("%s: the power is read as %q, %v; want %q, %v", c.name, b.State["host.power"], err, c.want, c.err)
+			}
+			if err != nil {
+				continue
+			}
+			for _, x := range b.Bounds(profile.Profile{})[sys] {
+				i := slices.IndexFunc(c.rows, func(r platform.StatedRow) bool { return r.At == sys+"#"+x.Pointer })
+				if x.Kind != controller.Text || !maps.Equal(x.Words, c.rows[i].Words) {
+					t.Errorf("%s: %s is bound as %+v, want text in the row's words", c.name, x.Pointer, x)
+				}
+			}
+		}
+	})
+	t.Run("a node of its own identity reads its own bodies by the row's words", func(t *testing.T) {
+		const sys = "/redfish/v1/Systems/1"
+		pl := hosted(nil, 0)
+		row := stated(sys+"#/PowerState", "host.power")
+		row.Words = map[string]string{"off": "Paused"}
+		pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{
+			Stated: []platform.StatedRow{row}}}}
+		body := func(power string) []quantity.Resource {
+			return resources(map[string]string{sys: `{"PowerState":"` + power + `"}`}, nil)
+		}
+		d, err := generate.Derive(generate.Inputs{Resources: body("On"), Platform: pl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, err = d.With(body("Paused")); err != nil || d.Values["host.power"].Text != "off" {
+			t.Errorf("With = %v, %v; want the computer off", d.Values["host.power"], err)
 		}
 	})
 	t.Run("a setting named from two holes is refused as a quantity apart from its places", func(t *testing.T) {

@@ -183,7 +183,7 @@ func TestComputerSystemReset(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a reset refused for a transition gets the family's form for it, else that of any refusal", func(t *testing.T) {
+	t.Run("a write refused for a transition gets the family's form for it, else that of any refusal", func(t *testing.T) {
 		own := refusalOf(425, profile.Redfish, "ServiceInUnknownState")
 		for _, c := range []struct {
 			name, constraint string
@@ -200,6 +200,8 @@ func TestComputerSystemReset(t *testing.T) {
 				return machine.Result{Outcome: machine.Refused, Constraint: c.constraint}, nil
 			})
 			w.wantRefusal(c.name, w.write("POST", reset1, resetBody("On")), c.want)
+			w.wantRefusal("a bound property, "+c.name,
+				w.write("PATCH", sys1, `{"Boot":{"BootSourceOverrideTarget":"Pxe"}}`), c.want)
 		}
 	})
 	t.Run("a reset body that is not one string ResetType is refused and nothing is asked of the machine", func(t *testing.T) {

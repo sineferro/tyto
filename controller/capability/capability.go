@@ -126,6 +126,7 @@ var builders = map[string]builder{
 	"event-service":       {"events", buildEvents},
 	"certificate-replace": {"certified", buildCertified},
 	"machine-acts":        {"acts", buildMachineActs},
+	"choices":             {"choices", buildChoices},
 	"desync":              {"desync", func(*Set, *building, platform.Capabilities) error { return nil }},
 	// surface-life and load run in the surfaces' own lives, not in what a controller shows or judges.
 	"surface-life": {"life", func(*Set, *building, platform.Capabilities) error { return nil }},

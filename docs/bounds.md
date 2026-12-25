@@ -231,6 +231,9 @@ processor of 2025, which was busy with other work.
 
 ## Accounts, settings and certificates
 
+- A value a client writes: 4 KiB as the body writes it (`controller.maxValue`), a list among them. A list of texts, the kind
+  `strings` of `stored-settings`: 64 elements, its nulls counted, each at most 512 bytes with its quotes (`controller.maxTexts`,
+  `controller.maxText`). Past any, the family's `format` refusal.
 - An account policy a client writes, a minimum or maximum password length or a lockout value: a whole number from 0 to
   1 Mi (`controller.maxPolicy`), the bound a captured value is used within. The session timeout a client writes: 30 to
   86400 seconds, as the DMTF schema bounds it. Past either, the family's refusal, which names the property and never

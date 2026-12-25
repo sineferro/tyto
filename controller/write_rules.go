@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/sineferro/roost/platform/profile"
@@ -33,6 +34,16 @@ type Place struct{ Path, Pointer string }
 type WriteRule struct {
 	Class    WriteClass
 	ReadOnly bool
+	// Strings has a stored property take a list of texts alone.
+	Strings bool
+}
+
+// kept is what the store keeps of v, a value that the rule's property takes.
+func (r WriteRule) kept(v json.RawMessage) json.RawMessage {
+	if r.Strings {
+		v, _ = texts(v)
+	}
+	return v
 }
 
 // Behaviour is a controller's code for what its data cannot say: how the bound properties of a write reach the
