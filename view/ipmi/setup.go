@@ -9,7 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
@@ -92,7 +93,7 @@ func (c *call) offers() []offered {
 	if !s.suiteLimits || s.table == nil {
 		return out
 	}
-	var all ipmi.LANParameters
+	var all ipmitable.LANParameters
 	c.outside(func() { all = s.table(nil).LANParameters() })
 	if set, ok := all[ipmi.LANSuiteLevels]; ok {
 		for i := range out {

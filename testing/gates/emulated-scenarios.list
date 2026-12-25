@@ -56,6 +56,7 @@ fault-condition: needs a riser, and resets the simulated controller
 fault-freeze: freezes a reading the simulated controller shows
 fault-hold: holds a reading the simulated controller shows
 fault-link: judges link widths the simulated controller shows
+fault-links: judges link widths the simulated controller shows
 fault-misseat: needs a riser
 fault-range: offsets a reading the simulated controller shows
 gofish-boot: compares the boot override with the capture's
@@ -79,6 +80,7 @@ pair-operator: needs a pair of controllers
 pair-readiness: needs a pair of controllers
 pair-reset: needs a pair of controllers
 pin-targets: pins values on the simulated controller
+port-link: levels the simulated controller and advances the clock
 provision-accounts: judges accounts against the family's rules and advances the clock
 query-head: judges a head against the capture
 relay-acts: needs a relay

@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Bundle
 controllers: {bmc: L1, near: L1, far: L1}
 components: {bmc.image: PAIR-ALPHA-STD-L1.img, relay-controller.fw: "2.0"}

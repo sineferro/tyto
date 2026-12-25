@@ -9,7 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
@@ -39,7 +40,7 @@ type settings struct {
 	ran         func(Ran)
 	ended       func() uint64
 	table       func(may func() error) Table // nil for none
-	device      ipmi.Device
+	device      ipmitable.Device
 	repository  repository
 	invalid     InvalidSensor
 	mostRead    int
@@ -162,7 +163,7 @@ func (s *settings) offer(suites []Suite) error {
 	for _, o := range suites {
 		suite, ok := ipmi.LookupSuite(o.ID)
 		switch {
-		case !ok:
+		case !ok || !rmcp.Serves(suite):
 			return refused("cipher suite")
 		case seen[o.ID]:
 			return refused("cipher suite twice")

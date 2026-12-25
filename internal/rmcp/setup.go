@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // Status is a status code of the RMCP+ and RAKP messages.

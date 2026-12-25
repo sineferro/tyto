@@ -2,6 +2,8 @@
 
 package machine
 
+import "github.com/sineferro/roost/platform/statekey"
+
 // Found is what a part's own reader found in its flash, as a controller that holds the chip tells it: the version the
 // image there gives, or with Valid unset no image the part would run, and then no version. It lands in the active slot as
 // any change of image does; an image that is not valid leaves the slot the version it had, read as failed. Rewritten says
@@ -20,7 +22,7 @@ func (a Found) form(m *Core, from Source) (scope, bool) {
 // do takes what a part's reader found in its flash. An image that is what the slot holds, on a flash not written again,
 // changes nothing.
 func (a Found) do(m *Core, tx *txn, _ Source) Result {
-	k := Slot(a.Component, a.Firmware, Active)
+	k := statekey.Slot(a.Component, a.Firmware, statekey.Active)
 	was, ok := tx.get(k)
 	if a.Rewritten {
 		m.emptySettings(tx, a.Component, a.Firmware)

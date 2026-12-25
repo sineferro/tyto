@@ -13,15 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/testing/guest/agent"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
-	countedFile    = "machines/counted.yaml"
-	countedChassis = "/redfish/v1/Chassis/1"
-	// bootPad is how much of the first disk lies past the boot volume.
 	bootPad = 8 << 20
 	// extraDisk is the size the settings give each disk that the guest's image is not put in, in MiB.
 	extraDisk = 32
@@ -66,7 +63,7 @@ func levelsDisks() []machines.Change {
 // shown is the string at key of the body the node serves at path.
 func (h *hosted) shown(path string, keys ...string) []string {
 	h.t.Helper()
-	got := h.fetch(h.t, "GET", path)
+	got := h.Fetch(h.t, "GET", path)
 	if got.Status != 200 {
 		h.t.Fatalf("GET %s = %d", path, got.Status)
 	}

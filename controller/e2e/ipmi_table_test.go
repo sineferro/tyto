@@ -15,15 +15,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/records"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/jsonwalk"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The IPMI user ids of a rig's accounts, and the first that is free.
@@ -38,13 +40,13 @@ func (w *wrig) table() controller.IPMITable {
 }
 
 // entry is the user of an id, whose ID is zero where there is none.
-func (w *wrig) entry(id uint8) ipmi.UserEntry {
+func (w *wrig) entry(id uint8) ipmitable.UserEntry {
 	for _, u := range w.table().Users().Users {
 		if u.ID == id {
 			return u
 		}
 	}
-	return ipmi.UserEntry{}
+	return ipmitable.UserEntry{}
 }
 
 func wantIs(t *testing.T, what string, err, want error) {
@@ -78,7 +80,7 @@ func TestIPMIUsers(t *testing.T) {
 	if got.Max != 17 || len(got.Users) != len(configured)+1 {
 		t.Fatalf("there are %d users of %d, want %d of 17", len(got.Users), got.Max, len(configured)+1)
 	}
-	for id, want := range map[uint8]ipmi.UserEntry{
+	for id, want := range map[uint8]ipmitable.UserEntry{
 		adminID:      {Name: admin.UserName, Enabled: true, Fixed: true, Access: 0x10, Limit: ipmi.PrivilegeAdministrator},
 		keeperID:     {Name: keeper.UserName, Enabled: true, Fixed: true, Access: 0x10}, // of a role without a level
 		freeID:       {Name: "made", Enabled: true, Access: 0x10, Limit: ipmi.PrivilegeOperator},
@@ -108,16 +110,16 @@ func TestIPMINoUser(t *testing.T) {
 	}{
 		"a password": {func(id uint8) error {
 			return tb.SetPassword(id, "pw-any-0123", false)
-		}, ipmi.ErrState, ipmi.ErrNoUser},
+		}, ipmitable.ErrState, ipmitable.ErrNoUser},
 		"a test": {func(id uint8) error {
 			return tb.TestPassword(id, "", false)
-		}, ipmi.ErrState, ipmi.ErrNoUser},
-		"to be enabled":  {func(id uint8) error { return tb.Enable(id, true) }, ipmi.ErrState, ipmi.ErrNoUser},
+		}, ipmitable.ErrState, ipmitable.ErrNoUser},
+		"to be enabled":  {func(id uint8) error { return tb.Enable(id, true) }, ipmitable.ErrState, ipmitable.ErrNoUser},
 		"to be disabled": {func(id uint8) error { return tb.Enable(id, false) }, nil, nil},
-		"a level":        {func(id uint8) error { return tb.SetAccess(id, nil, 4) }, ipmi.ErrState, ipmi.ErrNoUser},
+		"a level":        {func(id uint8) error { return tb.SetAccess(id, nil, 4) }, ipmitable.ErrState, ipmitable.ErrNoUser},
 		"messaging without a level": {func(id uint8) error {
 			return tb.SetAccess(id, new(uint8(0x10)), 0)
-		}, ipmi.ErrState, ipmi.ErrNoUser},
+		}, ipmitable.ErrState, ipmitable.ErrNoUser},
 		"no level":  {func(id uint8) error { return tb.SetAccess(id, nil, 0) }, nil, nil},
 		"no access": {func(id uint8) error { return tb.SetAccess(id, new(uint8(0)), 0) }, nil, nil},
 		"no name":   {func(id uint8) error { return tb.SetName(id, "") }, nil, nil},
@@ -125,11 +127,11 @@ func TestIPMINoUser(t *testing.T) {
 		wantIs(t, what+" of the null user", c.ask(nullID), c.null)
 		wantIs(t, what+" of an id without a user", c.ask(freeID), c.empty)
 		for _, id := range []uint8{0, 18} {
-			wantIs(t, fmt.Sprintf("%s of the id %d", what, id), c.ask(id), ipmi.ErrRange)
+			wantIs(t, fmt.Sprintf("%s of the id %d", what, id), c.ask(id), ipmitable.ErrRange)
 		}
 	}
-	wantIs(t, "the last id", tb.Enable(17, true), ipmi.ErrNoUser)
-	wantIs(t, "a name for the null user", tb.SetName(nullID, "root"), ipmi.ErrState)
+	wantIs(t, "the last id", tb.Enable(17, true), ipmitable.ErrNoUser)
+	wantIs(t, "a name for the null user", tb.SetName(nullID, "root"), ipmitable.ErrState)
 	if after := w.sim.Save(); len(after.Accounts) != len(before.Accounts) {
 		t.Errorf("there are %d accounts, want the %d there were", len(after.Accounts), len(before.Accounts))
 	}
@@ -148,7 +150,7 @@ func TestIPMIPassword(t *testing.T) {
 		testkit.Must(t, w.table().SetPassword(freeID, second, false))
 		w.wantKey("set", "made", second)
 		w.wantSession("another password", token, false)
-		if w.sim.IPMIStanding(u) != 0 {
+		if w.sim.IPMI().Standing(u) != 0 {
 			t.Error("the IPMI session goes on")
 		}
 		w.failTimes("made", 2)
@@ -157,25 +159,26 @@ func TestIPMIPassword(t *testing.T) {
 	})
 	t.Run("where the family keeps the sessions of Redfish, another ends those of IPMI alone", func(t *testing.T) {
 		ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-		ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
+		is := controller.IPMISettings{Levels: levelsA, Channel: channelA}
 		ws := withReset(writesWith(families[0].forms, nil))
 		ws.KeepSessions = true
-		w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss),
+		w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy),
+			controller.WithSessions(ss), controller.WithIPMI(is),
 			controller.WithWrites(ws))
 		w.enrolled("made", first, "Operator")
 		token, u := w.loggedIn("made", first), w.user("made")
 		testkit.Must(t, w.table().SetPassword(freeID, second, false))
 		w.wantSession("another password", token, true)
-		if w.sim.IPMIStanding(u) != 0 {
+		if w.sim.IPMI().Standing(u) != 0 {
 			t.Error("the IPMI session goes on")
 		}
 	})
 	t.Run("the one it has ends nothing", func(t *testing.T) {
 		w, token, u := opened(t)
 		w.failTimes("made", 2)
-		wantIs(t, "the password it has", w.table().SetPassword(freeID, first, true), ipmi.ErrSamePassword)
+		wantIs(t, "the password it has", w.table().SetPassword(freeID, first, true), ipmitable.ErrSamePassword)
 		w.wantSession("the same password", token, true)
-		if w.sim.IPMIStanding(u) == 0 {
+		if w.sim.IPMI().Standing(u) == 0 {
 			t.Error("the IPMI session ends")
 		}
 		w.failTimes("made", 1)
@@ -187,16 +190,18 @@ func TestIPMIPassword(t *testing.T) {
 		next := ipmiRig(t)
 		testkit.Must(t, next.sim.Restore(d))
 		next.wantKey("restored", "made", "")
-		wantIs(t, "the password it has", next.table().SetPassword(freeID, first, false), ipmi.ErrSamePassword)
+		wantIs(t, "the password it has", next.table().SetPassword(freeID, first, false), ipmitable.ErrSamePassword)
 		next.wantKey("set again", "made", first)
 		next.wantLost()
 	})
 	t.Run("one that the policy refuses changes nothing", func(t *testing.T) {
 		ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-		ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
-		w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, policyB), controller.WithSessions(ss))
+		is := controller.IPMISettings{Levels: levelsA, Channel: channelA}
+		w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, policyB),
+			controller.WithSessions(ss), controller.WithIPMI(is))
 		for _, bad := range []string{"", "pw-1", "pw-of-13-byte", "pw-a\x01bcd", "pw-a\x00bcd"} {
-			wantIs(t, fmt.Sprintf("a password of %d bytes", len(bad)), w.table().SetPassword(adminID, bad, false), ipmi.ErrField)
+			wantIs(t, fmt.Sprintf("a password of %d bytes", len(bad)), w.table().SetPassword(adminID, bad, false),
+				ipmitable.ErrField)
 		}
 		w.wantLogsIn("after the refusals", admin.UserName, admin.Password)
 	})
@@ -215,7 +220,7 @@ func TestIPMIPasswordTest(t *testing.T) {
 	asks("one set over Redfish, in 16 bytes", password, false, nil)
 	asks("one set over Redfish, in 20 bytes", password, true, nil)
 	for range 5 {
-		asks("a wrong one", password+"x", false, ipmi.ErrPassword)
+		asks("a wrong one", password+"x", false, ipmitable.ErrPassword)
 	}
 	w.wantLogsIn("five wrong tests", "made", password)
 	w.failTimes("made", 2)
@@ -228,12 +233,12 @@ func TestIPMIPasswordTest(t *testing.T) {
 	asks("the right one of a disabled account", password, false, nil)
 
 	testkit.Must(t, tb.SetPassword(freeID, wide, true))
-	asks("set in 20 bytes and tested in 16", wide[:16], false, ipmi.ErrPasswordSize)
+	asks("set in 20 bytes and tested in 16", wide[:16], false, ipmitable.ErrPasswordSize)
 	asks("set and tested in 20 bytes", wide, true, nil)
-	asks("a wrong one in 20 bytes", wide[:19], true, ipmi.ErrPassword)
+	asks("a wrong one in 20 bytes", wide[:19], true, ipmitable.ErrPassword)
 	wantIs(t, "the same password in 20 bytes", tb.SetPassword(freeID, password, false), nil)
-	asks("set in 16 bytes and tested in 20", password, true, ipmi.ErrPasswordSize)
-	wantIs(t, "the same password in another size", tb.SetPassword(freeID, password, true), ipmi.ErrSamePassword)
+	asks("set in 16 bytes and tested in 20", password, true, ipmitable.ErrPasswordSize)
+	wantIs(t, "the same password in another size", tb.SetPassword(freeID, password, true), ipmitable.ErrSamePassword)
 	asks("set again in 20 bytes", password, true, nil)
 
 	for what, d := range map[string]controller.Durable{"state handed on": w.sim.Save(),
@@ -241,8 +246,8 @@ func TestIPMIPasswordTest(t *testing.T) {
 		next := ipmiRig(t)
 		testkit.Must(t, next.sim.Restore(d))
 		wantIs(t, what+", in 20 bytes", next.table().TestPassword(freeID, password, true), nil)
-		wantIs(t, what+", in 16 bytes", next.table().TestPassword(freeID, password, false), ipmi.ErrPasswordSize)
-		wantIs(t, what+", a wrong one", next.table().TestPassword(freeID, password+"x", true), ipmi.ErrPassword)
+		wantIs(t, what+", in 16 bytes", next.table().TestPassword(freeID, password, false), ipmitable.ErrPasswordSize)
+		wantIs(t, what+", a wrong one", next.table().TestPassword(freeID, password+"x", true), ipmitable.ErrPassword)
 	}
 	w.changed("made", password+"-b")
 	asks("another one set over Redfish, in 16 bytes", password+"-b", false, nil)
@@ -268,7 +273,7 @@ func TestIPMIEnable(t *testing.T) {
 	w.wantSession("disabled", token, false)
 	w.wantShutOut("disabled", "made", password)
 	testkit.Must(t, w.table().Enable(freeID, true))
-	if !w.enabled(at) || w.sim.IPMIStanding(u) != 0 {
+	if !w.enabled(at) || w.sim.IPMI().Standing(u) != 0 {
 		t.Error("the account does not show as enabled, or a session from before goes on")
 	}
 	w.wantLogsIn("enabled", "made", password)
@@ -300,17 +305,18 @@ func TestIPMIAccess(t *testing.T) {
 		w.wantSession("another role", token, true)
 		w.wantForbidden("a create by a session whose account had a higher role", w.write("POST", acctsPath,
 			newAcct("by-made", password, "ReadOnly"), token))
-		if got := w.sim.IPMIStanding(u); got != ipmi.PrivilegeUser {
+		if got := w.sim.IPMI().Standing(u); got != ipmi.PrivilegeUser {
 			t.Errorf("the IPMI session stands at level %d, want the user's", got)
 		}
 		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeAdministrator))
 		w.wantDone("a delete by a session whose account had a lower role", w.write("DELETE", spare, "", token))
-		if got := w.sim.IPMIStanding(u); got != ipmi.PrivilegeAdministrator {
+		if got := w.sim.IPMI().Standing(u); got != ipmi.PrivilegeAdministrator {
 			t.Errorf("what the account may now is level %d, want the administrator's", got)
 		}
 		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeUser))
 		for _, none := range []ipmi.Privilege{0, ipmi.PrivilegeCallback, ipmi.PrivilegeOEM} {
-			wantIs(t, fmt.Sprintf("the level %d, which no role has", none), w.table().SetAccess(freeID, nil, none), ipmi.ErrState)
+			wantIs(t, fmt.Sprintf("the level %d, which no role has", none), w.table().SetAccess(freeID, nil, none),
+				ipmitable.ErrState)
 		}
 		w.wantAccount("after the refusals", "made", "ReadOnly", true)
 	})
@@ -322,8 +328,8 @@ func TestIPMIAccess(t *testing.T) {
 		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator))
 		w.wantAccount("the level that its role has", "made", "Auditor", true)
 		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeUser))
-		wantIs(t, "the level of two roles", w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator), ipmi.ErrState)
-		wantIs(t, "the level of a role not there", w.table().SetAccess(freeID, nil, ipmi.PrivilegeOEM), ipmi.ErrState)
+		wantIs(t, "the level of two roles", w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator), ipmitable.ErrState)
+		wantIs(t, "the level of a role not there", w.table().SetAccess(freeID, nil, ipmi.PrivilegeOEM), ipmitable.ErrState)
 		w.wantAccount("after the refusals", "made", "ReadOnly", true)
 	})
 	t.Run("no level is the role that has none, and a name's role has the lowest there is", func(t *testing.T) {
@@ -345,7 +351,8 @@ func TestIPMIAccess(t *testing.T) {
 		token := w.loggedIn(viewer.UserName, viewer.Password)
 		before := w.entry(viewerID)
 		for _, level := range []ipmi.Privilege{0, ipmi.PrivilegeOperator, ipmi.PrivilegeAdministrator} {
-			wantIs(t, fmt.Sprintf("the level %d", level), w.table().SetAccess(viewerID, new(uint8(0x20)), level), ipmi.ErrState)
+			wantIs(t, fmt.Sprintf("the level %d", level), w.table().SetAccess(viewerID, new(uint8(0x20)), level),
+				ipmitable.ErrState)
 		}
 		if got := w.entry(viewerID); got != before {
 			t.Errorf("refused, the user is %+v, want %+v", got, before)
@@ -359,7 +366,7 @@ func TestIPMIAccess(t *testing.T) {
 	t.Run("without messaging an account logs in over Redfish alone", func(t *testing.T) {
 		w, token, u := opened(t)
 		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x20)), ipmi.PrivilegeOperator))
-		if !w.user("made").Shut || w.sim.IPMIStanding(u) != 0 || w.entry(freeID).Access != 0x20 {
+		if !w.user("made").Shut || w.sim.IPMI().Standing(u) != 0 || w.entry(freeID).Access != 0x20 {
 			t.Error("the account may use IPMI messaging")
 		}
 		w.wantSession("without messaging", token, true)
@@ -376,7 +383,7 @@ func TestIPMIAccess(t *testing.T) {
 	t.Run("one for callbacks has the callback level over a LAN", func(t *testing.T) {
 		w, _, u := opened(t)
 		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x50)), ipmi.PrivilegeOperator))
-		if a, b := w.user("made").Limit, w.sim.IPMIStanding(u); a != ipmi.PrivilegeCallback || b != ipmi.PrivilegeCallback {
+		if a, b := w.user("made").Limit, w.sim.IPMI().Standing(u); a != ipmi.PrivilegeCallback || b != ipmi.PrivilegeCallback {
 			t.Errorf("a login has the level %d and a session %d, want the callback level", a, b)
 		}
 		if got := w.entry(freeID).Limit; got != ipmi.PrivilegeOperator {
@@ -439,7 +446,7 @@ func TestIPMIName(t *testing.T) {
 		w.wantSession("another name", token, false)
 		w.wantLogsIn("renamed", "Made", password)
 		testkit.Must(t, tb.SetName(freeID, "made"))
-		if w.sim.IPMIStanding(u) != 0 {
+		if w.sim.IPMI().Standing(u) != 0 {
 			t.Error("an IPMI session goes on over two other names")
 		}
 		token = w.loggedIn("made", password)
@@ -466,11 +473,11 @@ func TestIPMIName(t *testing.T) {
 		w := ipmiRig(t)
 		w.enrolled("made", password, "Operator")
 		for _, bad := range []string{"a:b", " a", "a\xff", "a\x01", strings.ToUpper(admin.UserName), "MADE"} {
-			wantIs(t, "a name for a free id", w.table().SetName(freeID+1, bad), ipmi.ErrField)
+			wantIs(t, "a name for a free id", w.table().SetName(freeID+1, bad), ipmitable.ErrField)
 		}
-		wantIs(t, "another's name", w.table().SetName(freeID, admin.UserName), ipmi.ErrField)
-		wantIs(t, "a configured account's name", w.table().SetName(viewerID, "new"), ipmi.ErrState)
-		wantIs(t, "no name for a configured account", w.table().SetName(viewerID, ""), ipmi.ErrState)
+		wantIs(t, "another's name", w.table().SetName(freeID, admin.UserName), ipmitable.ErrField)
+		wantIs(t, "a configured account's name", w.table().SetName(viewerID, "new"), ipmitable.ErrState)
+		wantIs(t, "no name for a configured account", w.table().SetName(viewerID, ""), ipmitable.ErrState)
 		testkit.Must(t, w.table().SetName(viewerID, viewer.UserName))
 		if got := len(w.roster()); got != len(configured)+1 {
 			t.Errorf("there are %d accounts, want %d", got, len(configured)+1)
@@ -480,7 +487,7 @@ func TestIPMIName(t *testing.T) {
 		levels := maps.Clone(levelsA)
 		levels["Auditor"], levels["UserAdmin"], levels["Elsewhere"] = ipmi.PrivilegeUser, 0, ipmi.PrivilegeCallback
 		w := ipmiRigOf(t, levels)
-		wantIs(t, "a name for a free id", w.table().SetName(freeID, "new"), ipmi.ErrState)
+		wantIs(t, "a name for a free id", w.table().SetName(freeID, "new"), ipmitable.ErrState)
 		if got := len(w.roster()); got != len(configured) {
 			t.Errorf("there are %d accounts, want %d", got, len(configured))
 		}
@@ -510,7 +517,10 @@ func TestIPMIGates(t *testing.T) {
 		"disabled":   func() error { return tb.Enable(freeID, false) },
 		"a level":    func() error { return tb.SetAccess(freeID, nil, ipmi.PrivilegeUser) },
 		"the channel": func() error {
-			return tb.SetChannel(func(active, _ *ipmi.ChannelAccess) bool { active.Limit = ipmi.PrivilegeUser; return false })
+			return tb.SetChannel(func(active, _ *ipmitable.ChannelAccess) bool {
+				active.Limit = ipmi.PrivilegeUser
+				return false
+			})
 		},
 	}
 	refused := func(why string, want error) {
@@ -531,11 +541,11 @@ func TestIPMIGates(t *testing.T) {
 		}
 	}
 	w.sim.Lockdown(true)
-	refused("in lockdown", ipmi.ErrState)
+	refused("in lockdown", ipmitable.ErrState)
 	wantIs(t, "in lockdown, a test of a password", tb.TestPassword(freeID, "pw-made-0123", false), nil)
 	w.sim.Lockdown(false)
 	w.sim.Reset()
-	refused("as it boots", ipmi.ErrEnded)
+	refused("as it boots", ipmitable.ErrEnded)
 	w.after(bootPause)
 	for what, f := range writes {
 		wantIs(t, "open again, "+what, f(), nil)
@@ -545,9 +555,10 @@ func TestIPMIGates(t *testing.T) {
 // A controller that takes no writes shows its table, and refuses each write of it.
 func TestIPMINoWrites(t *testing.T) {
 	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
+	is := controller.IPMISettings{Levels: levelsA, Channel: channelA}
 	clk := clock.NewDriven(epoch)
-	sim, err := controller.New(acctTree(acctMap, acctRoles, roomy), direct, null.New(clk), clk, controller.WithSessions(ss))
+	sim, err := controller.New(acctTree(acctMap, acctRoles, roomy), direct, null.New(clk), clk,
+		controller.WithSessions(ss), controller.WithIPMI(is))
 	testkit.Must(t, err)
 	w := &wrig{f: families[0], rig: &rig{t: t, sim: sim, clk: clk}}
 	tb := w.table()
@@ -559,12 +570,12 @@ func TestIPMINoWrites(t *testing.T) {
 		"a password": tb.SetPassword(viewerID, "pw-other-0123", false),
 		"disabled":   tb.Enable(viewerID, false),
 		"an access":  tb.SetAccess(viewerID, new(uint8(0)), ipmi.PrivilegeUser),
-		"the channel": tb.SetChannel(func(_, _ *ipmi.ChannelAccess) bool {
+		"the channel": tb.SetChannel(func(_, _ *ipmitable.ChannelAccess) bool {
 			t.Error("the channel is written")
 			return false
 		}),
 	} {
-		wantIs(t, what, err, ipmi.ErrState)
+		wantIs(t, what, err, ipmitable.ErrState)
 	}
 	if d := sim.Save(); d.Channel != nil {
 		t.Error("it saves a channel")
@@ -573,7 +584,7 @@ func TestIPMINoWrites(t *testing.T) {
 
 func TestIPMINoChannel(t *testing.T) {
 	w := acctRig(t, families[0], acctTree(acctMap, acctRoles, roomy))
-	if active, kept := w.table().Channel(); active != (ipmi.ChannelAccess{}) || kept != active {
+	if active, kept := w.table().Channel(); active != (ipmitable.ChannelAccess{}) || kept != active {
 		t.Errorf("without IPMI the channel is %+v and %+v, want none", active, kept)
 	}
 }
@@ -603,11 +614,12 @@ func TestIPMIRoleUnderUpload(t *testing.T) {
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-			ss.IPMI, ss.Levels, ss.Channel = true, levelsA, channelA
+			is := controller.IPMISettings{Levels: levelsA, Channel: channelA}
 			cfg := updated()
 			ws := withReset(writesWith(families[0].forms, nil))
 			ws.Update = &cfg
-			w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss),
+			w := writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy),
+				controller.WithSessions(ss), controller.WithIPMI(is),
 				controller.WithWrites(ws))
 			for i, name := range []string{"made", "other"} {
 				w.enrolled(name, password, "Administrator")
@@ -645,7 +657,7 @@ func TestIPMIWritesDurable(t *testing.T) {
 			t.Errorf("%s: the users are %+v, want %+v", what, got.Users, want.Users)
 		}
 	}
-	wantIs(t, "a configured password in 20 bytes", tb.SetPassword(viewerID, viewer.Password, true), ipmi.ErrSamePassword)
+	wantIs(t, "a configured password in 20 bytes", tb.SetPassword(viewerID, viewer.Password, true), ipmitable.ErrSamePassword)
 	text, read := snapshotted(t, w.sim.Save())
 	for what, d := range map[string]controller.Durable{"state handed on": w.sim.Save(), "a snapshot": read} {
 		next := ipmiRig(t)
@@ -655,7 +667,7 @@ func TestIPMIWritesDurable(t *testing.T) {
 		next.after(bootPause)
 		check(what+" and a reset", next)
 		next.wantLogsIn("not disabled", viewer.UserName, viewer.Password)
-		wantIs(t, what+", in 16 bytes", next.table().TestPassword(viewerID, viewer.Password, false), ipmi.ErrPasswordSize)
+		wantIs(t, what+", in 16 bytes", next.table().TestPassword(viewerID, viewer.Password, false), ipmitable.ErrPasswordSize)
 		if again, _ := snapshotted(t, next.sim.Save()); again != text {
 			t.Errorf("%s: saved again it is\n%s\nwant\n%s", what, again, text)
 		}
@@ -670,9 +682,9 @@ func TestIPMIWritesDurable(t *testing.T) {
 		}
 		wantDurable(t, ipmiRig(t).sim.Restore(d), "another role")
 		off := acctRig(t, families[0], acctTree(acctMap, acctRoles, roomy))
-		for what, change := range map[string]func(a *controller.Created){
-			"role":  func(a *controller.Created) { a.RoleID = "Operator" },
-			"state": func(a *controller.Created) { a.Enabled = false },
+		for what, change := range map[string]func(a *controller.SavedAccount){
+			"role":  func(a *controller.SavedAccount) { a.RoleID = "Operator" },
+			"state": func(a *controller.SavedAccount) { a.Enabled = false },
 		} {
 			d := off.sim.Save()
 			change(&d.Accounts[0])
@@ -683,9 +695,9 @@ func TestIPMIWritesDurable(t *testing.T) {
 		for what, change := range map[string]func(d *controller.Durable){
 			"a size":    func(d *controller.Durable) { d.Accounts[0].Size = 18 },
 			"an access": func(d *controller.Durable) { d.Accounts[0].Access = new(uint8(0x80)) },
-			"a mode":    func(d *controller.Durable) { d.Channel = &ipmi.ChannelAccess{Mode: 1, Limit: 4} },
-			"a bit":     func(d *controller.Durable) { d.Channel = &ipmi.ChannelAccess{Mode: 0x40, Limit: 4} },
-			"a limit":   func(d *controller.Durable) { d.Channel = &ipmi.ChannelAccess{Mode: 2} },
+			"a mode":    func(d *controller.Durable) { d.Channel = &ipmitable.ChannelAccess{Mode: 1, Limit: 4} },
+			"a bit":     func(d *controller.Durable) { d.Channel = &ipmitable.ChannelAccess{Mode: 0x40, Limit: 4} },
+			"a limit":   func(d *controller.Durable) { d.Channel = &ipmitable.ChannelAccess{Mode: 2} },
 		} {
 			d := read
 			d.Accounts = slices.Clone(read.Accounts)
@@ -693,7 +705,7 @@ func TestIPMIWritesDurable(t *testing.T) {
 			wantDurable(t, ipmiRig(t).sim.Restore(d), "%s that there is not", what)
 		}
 		d := acctRig(t, families[0], acctTree(acctMap, acctRoles, roomy)).sim.Save()
-		d.Channel = &ipmi.ChannelAccess{Mode: 2, Limit: 4}
+		d.Channel = &ipmitable.ChannelAccess{Mode: 2, Limit: 4}
 		wantDurable(t, acctRig(t, families[0], acctTree(acctMap, acctRoles, roomy)).sim.Restore(d), "a channel without IPMI")
 	})
 	w.sim.FactoryDefault()
@@ -714,7 +726,7 @@ func TestIPMISavedForm(t *testing.T) {
 	}
 	testkit.Must(t, w.table().SetPassword(freeID, "pw-other-0123", true))
 	testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0)), ipmi.PrivilegeOperator))
-	testkit.Must(t, w.table().SetChannel(func(_, kept *ipmi.ChannelAccess) bool {
+	testkit.Must(t, w.table().SetChannel(func(_, kept *ipmitable.ChannelAccess) bool {
 		kept.Limit = ipmi.PrivilegeUser
 		return true
 	}))
@@ -760,8 +772,9 @@ func TestIPMISensorsSaved(t *testing.T) {
 	first, second, plain := ipmi.SensorID{LUN: 1, Number: 7}, ipmi.SensorID{Number: 7}, ipmi.SensorID{Number: 8}
 	with := func(sensors ...controller.Sensor) *wrig {
 		ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-		ss.IPMI, ss.Levels, ss.Channel, ss.Sensors = true, levelsA, channelA, sensors
-		return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+		is := controller.IPMISettings{Levels: levelsA, Channel: channelA, Sensors: sensors}
+		return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy),
+			controller.WithSessions(ss), controller.WithIPMI(is))
 	}
 	w := with(controller.Sensor{IDs: []ipmi.SensorID{first}, Full: full, Raw: 88},
 		controller.Sensor{IDs: []ipmi.SensorID{second}, Full: full, Raw: 88},
@@ -804,20 +817,20 @@ func TestIPMISensorsSaved(t *testing.T) {
 
 // What is set for now lasts until the system or the controller is reset, when what is set to be kept comes into force.
 func TestIPMIChannel(t *testing.T) {
-	now, later := ipmi.ChannelAccess{Mode: 0, Limit: 2}, ipmi.ChannelAccess{Mode: 0x32, Limit: 1}
+	now, later := ipmitable.ChannelAccess{Mode: 0, Limit: 2}, ipmitable.ChannelAccess{Mode: 0x32, Limit: 1}
 	set := func(t *testing.T) *wrig {
 		w := ipmiRig(t)
 		if active, kept := w.table().Channel(); active != channelA || kept != channelA {
 			t.Errorf("as stated the channel is %+v and %+v", active, kept)
 		}
-		testkit.Must(t, w.table().SetChannel(func(_, kept *ipmi.ChannelAccess) bool { *kept = later; return true }))
+		testkit.Must(t, w.table().SetChannel(func(_, kept *ipmitable.ChannelAccess) bool { *kept = later; return true }))
 		if active, _ := w.table().Channel(); active != channelA {
 			t.Errorf("what is to be kept is in force as %+v", active)
 		}
-		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmi.ChannelAccess) bool { *active = now; return false }))
+		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 		return w
 	}
-	wants := func(t *testing.T, what string, w *wrig, active, kept ipmi.ChannelAccess) {
+	wants := func(t *testing.T, what string, w *wrig, active, kept ipmitable.ChannelAccess) {
 		t.Helper()
 		if a, k := w.table().Channel(); a != active || k != kept {
 			t.Errorf("%s: %+v and %+v, want %+v and %+v", what, a, k, active, kept)
@@ -825,40 +838,40 @@ func TestIPMIChannel(t *testing.T) {
 	}
 	moved := func(w *wrig, part, region, text string) {
 		w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Power{Computer: part}},
-			machine.Change{Key: machine.Region(part, region), Value: ok(text)})
+			machine.Change{Key: statekey.Region(part, region), Value: ok(text)})
 	}
 	t.Run("a reset of a system, or its power going", func(t *testing.T) {
 		w := set(t)
 		for i, system := range []string{"host", "host2", "host"} {
-			testkit.Must(t, w.table().SetChannel(func(active, _ *ipmi.ChannelAccess) bool { *active = now; return false }))
+			testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 			wants(t, "before one of "+system, w, now, later)
-			moved(w, system, machine.Resets, strconv.Itoa(i+1))
+			moved(w, system, statekey.Resets, strconv.Itoa(i+1))
 			w.m.Forget(w.m.View().Seq())
 			wants(t, "after one of "+system, w, later, later)
 		}
 	})
 	t.Run("what is no reset of a system", func(t *testing.T) {
 		w := set(t)
-		moved(w, "switch", machine.Resets, "1")
-		moved(w, "host", machine.PowerRegion, machine.PowerOn)
-		moved(w, "host", machine.BootProgress, machine.BootNone)
-		moved(w, "host", machine.BootProgressSince, "2026-01-01T00:00:00Z")
+		moved(w, "switch", statekey.Resets, "1")
+		moved(w, "host", statekey.PowerRegion, statekey.PowerOn)
+		moved(w, "host", statekey.BootProgress, statekey.BootNone)
+		moved(w, "host", statekey.BootProgressSince, "2026-01-01T00:00:00Z")
 		w.m.Forget(w.m.View().Seq())
 		wants(t, "after it", w, now, later)
 	})
 	t.Run("one before it was set", func(t *testing.T) {
 		w := ipmiRig(t)
-		moved(w, "host", machine.Resets, "1")
-		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmi.ChannelAccess) bool { *active = now; return false }))
+		moved(w, "host", statekey.Resets, "1")
+		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 		wants(t, "set after it", w, now, channelA)
 	})
 	t.Run("what is set to be kept as it was stated is kept all the same", func(t *testing.T) {
 		w := ipmiRig(t)
-		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmi.ChannelAccess) bool { *active = now; return false }))
+		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 		if w.sim.Save().Channel != nil {
 			t.Error("it saves a channel that was set for now alone")
 		}
-		testkit.Must(t, w.table().SetChannel(func(_, _ *ipmi.ChannelAccess) bool { return true }))
+		testkit.Must(t, w.table().SetChannel(func(_, _ *ipmitable.ChannelAccess) bool { return true }))
 		if got := w.sim.Save().Channel; got == nil || *got != channelA {
 			t.Errorf("it saves the channel %+v, want %+v", got, channelA)
 		}
@@ -868,7 +881,7 @@ func TestIPMIChannel(t *testing.T) {
 		w.sim.Reset()
 		w.after(bootPause)
 		wants(t, "after it", w, later, later)
-		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmi.ChannelAccess) bool { *active = now; return false }))
+		testkit.Must(t, w.table().SetChannel(func(active, _ *ipmitable.ChannelAccess) bool { *active = now; return false }))
 		wants(t, "set after it", w, now, later)
 	})
 	t.Run("a restore", func(t *testing.T) {
@@ -912,16 +925,19 @@ func TestIPMIWritesConcurrent(t *testing.T) {
 	for _, act := range []func(){
 		func() { w.sim.Do(t.Context(), patch) },
 		func() {
-			if err := tb.SetPassword(freeID, "pw-busy-ipmi", false); err != nil && !errors.Is(err, ipmi.ErrSamePassword) {
+			if err := tb.SetPassword(freeID, "pw-busy-ipmi", false); err != nil && !errors.Is(err, ipmitable.ErrSamePassword) {
 				t.Error(err)
 			}
 		},
 		func() { wrote(errors.Join(tb.Enable(freeID, false), tb.Enable(freeID, true))) },
 		func() { wrote(tb.SetAccess(freeID, nil, ipmi.PrivilegeUser)) },
 		func() {
-			wrote(tb.SetChannel(func(active, kept *ipmi.ChannelAccess) bool { *active, *kept = channelA, channelA; return true }))
+			wrote(tb.SetChannel(func(active, kept *ipmitable.ChannelAccess) bool {
+				*active, *kept = channelA, channelA
+				return true
+			}))
 		},
-		func() { w.sim.IPMIStanding(w.user("busy")) },
+		func() { w.sim.IPMI().Standing(w.user("busy")) },
 		func() { tb.Users(); tb.Channel(); w.sim.Save() },
 	} {
 		wg.Go(func() {

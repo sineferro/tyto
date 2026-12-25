@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // stateRules are a deferred boot order the controller reports as asked, and a staged setting dropped at every second

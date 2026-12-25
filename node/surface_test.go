@@ -8,59 +8,15 @@ import (
 	"net"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
-
-// surfacing is an edit giving the levels BMC's set at file the life of its Redfish surface, as a flow mapping.
-func surfacing(file, life string) machines.Change {
-	return machines.Replace(file, levelsReset, levelsReset+"  surface-life: {redfish: "+life+"}\n")
-}
-
-// surfaceRig is the levels machine, its BMC given the surface life at both its levels.
-func surfaceRig(t *testing.T, life string) rig {
-	t.Helper()
-	return levelRig(t, "levels", surfacing(levelsL1, life), surfacing(levelsL2, life))
-}
-
-// surfaceRigs gives the levels machine with its BMC's surface given a life, built once for each life t asks for: building
-// it costs far more than serving a node of it, and a node leaves it as it was.
-func surfaceRigs(t *testing.T) func(life string) rig {
-	t.Helper()
-	built := map[string]rig{}
-	return func(life string) rig {
-		if _, ok := built[life]; !ok {
-			built[life] = surfaceRig(t, life)
-		}
-		return built[life]
-	}
-}
-
-// awaitSurface waits for the node's surface to be in want, and gives its status.
-func awaitSurface(t *testing.T, n *Node, want surf.State) surf.Status {
-	t.Helper()
-	s := n.surfaceNow()
-	for {
-		changed := s.Changed()
-		if st := s.Status(); st.State == want {
-			return st
-		}
-		select {
-		case <-changed:
-		case <-time.After(surfaceWait):
-			t.Fatalf("the surface is %s, never %s", s.Status().State, want)
-		}
-	}
-}
 
 func TestSurfaceCrashedServed(t *testing.T) {
 	rigs := surfaceRigs(t)
@@ -72,7 +28,7 @@ func TestSurfaceCrashedServed(t *testing.T) {
 			wantRefused(t, addr, "crashed")
 			wantHeld(t, addr)
 			wantSet(t, r.n, "up", "")
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Errorf("GET /redfish/v1 after the crash = %d, want 200", got.Status)
 			}
 			if got := r.n.RedfishAddr().String(); got != addr {
@@ -87,9 +43,9 @@ func TestSurfaceCrashedServed(t *testing.T) {
 			wantReset(t, err, "an idle connection of a crashed surface")
 		})
 		t.Run("a node that cannot keep its port resets the connections it takes, and says so", func(t *testing.T) {
-			was := listenShared
-			listenShared = net.Listen // a socket that does not share its port leaves none to keep it with
-			t.Cleanup(func() { listenShared = was })
+			was := holdListener
+			holdListener = func(net.Listener) (*held, error) { return nil, errHold }
+			t.Cleanup(func() { holdListener = was })
 			log := &guardedBuffer{}
 			cfg := rigs(plainLife)
 			cfg.Log = log
@@ -100,7 +56,7 @@ func TestSurfaceCrashedServed(t *testing.T) {
 				t.Errorf("the log tells %d times of the port it could not keep, want once: %q", got, log.String())
 			}
 			wantSet(t, r.n, "up", "")
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Errorf("GET /redfish/v1 after the crash = %d, want 200", got.Status)
 			}
 		})
@@ -135,39 +91,6 @@ func TestSurfaceCrashedServed(t *testing.T) {
 						t.Errorf("failures %+v, want the one of the listener", f)
 					}
 				})
-		}
-	})
-}
-
-func TestBindRedfish(t *testing.T) {
-	t.Parallel()
-	t.Run("sockets bound at once to a port the kernel picks are each given a port of their own", func(t *testing.T) {
-		for range 16 {
-			lns := make([]net.Listener, 256)
-			var wg sync.WaitGroup
-			for i := range lns {
-				wg.Go(func() {
-					ln, err := bindRedfish(testkit.Loopback())
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					lns[i] = ln
-				})
-			}
-			nodetest.Joined(t, &wg)
-			seen := map[string]bool{}
-			for _, ln := range lns {
-				if ln == nil {
-					continue
-				}
-				at := ln.Addr().String()
-				ln.Close()
-				if seen[at] {
-					t.Fatalf("two sockets were bound to %s", at)
-				}
-				seen[at] = true
-			}
 		}
 	})
 }

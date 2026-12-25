@@ -12,18 +12,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/controller/literal"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/platform/literal"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
-// Bound is one property a controller writes from the machine: where it sits in its resource, the key of the
+// BoundProperty is one property a controller writes from the machine: where it sits in its resource, the key of the
 // machine value it shows, the form its surface writes a number in, and whether it shows the value's floor.
-type Bound struct {
+type BoundProperty struct {
 	Pointer string
-	Key     machine.Key
+	Key     statekey.Key
 	Number  profile.Number
 	Floor   bool // the value is floored to an integer before it is written
 	Kind    Kind
@@ -57,107 +58,56 @@ const (
 // resource out; where none may, no read looks for one.
 type Binding struct {
 	Drops  bool
-	At     func(path string) []Bound
+	At     func(path string) []BoundProperty
 	ETag   func(path string) profile.ETag
 	Report func(id string) (machine.Value, time.Time, bool)
 	// Apart is the value each quantity of a place held apart was captured with.
-	Apart map[machine.Key]string
+	Apart map[statekey.Key]string
 }
-
-// Sampled is a view that holds the metric report entries as they stood when it was taken, which a read of it shows in
-// place of the entries' present values.
-type Sampled interface {
-	Sample(id string) (machine.Value, time.Time, bool)
-}
-
-// WithBinding has the controller write the properties b binds from the machine as of each request's view, and
-// tag by b a body they or the pins changed. A binding with no At binds nothing, and one with no ETag tags nothing.
-func WithBinding(b Binding) Option { return func(s *settings) { s.binding = &b } }
 
 // maxScalars bounds the scalars of a body the controller writes into.
 const maxScalars = 1 << 20
 
-// asServed is res, captured at path, as the pins, the store and what the family shows, then the binding as of snap
+// asServed is res, captured at path, as the pins, the store and what the family shows, then the binding as of view
 // make it, with the pointers of the pins applied, whether the store or the family changed it, and whether anything but the
 // clock did. A pin wins over the store, the family and the binding at its place and below it. A body changed is tagged by the
-// rule of the controller that owns it, once.
-func (s *Sim) asServed(path string, res Resource, snap machine.Instant) (_ Resource, pinned []string, kept, changed bool) {
-	if m := s.remembered(snap); m != nil {
-		return s.asServedWith(path, res, heldAt(m.store, path), snap)
-	}
-	ks, _ := s.keptAt(path, snap.Now())
-	return s.asServedWith(path, res, ks, snap)
+// rule of the controller that owns it, once. A defect is as captured, since nothing reads it.
+func (s *Sim) asServed(path string, res Resource, view View) (_ Resource, pinned []string, kept, changed bool) {
+	ks, _ := s.keptAt(path, view)
+	return s.asServedWith(path, res, ks, view)
 }
 
 // asServedWith is asServed with ks as what the controller holds for path.
-func (s *Sim) asServedWith(path string, res Resource, ks []Kept, snap machine.Instant) (_ Resource, pinned []string,
+func (s *Sim) asServedWith(path string, res Resource, ks []StoredValue, view View) (_ Resource, pinned []string,
 	kept, changed bool) {
+	if res.Defect {
+		return res, nil, false, false
+	}
 	was := res.Body
 	if s.pins != nil {
 		res.Body, pinned = s.pins.Over(path, res.Body)
 	}
-	res.Body, kept = s.stored(path, res.Body, ks, pinned, snap)
-	res = s.tagged(path, res, was, s.withReadings(path, res.Body, snap, pinned), snap)
+	res.Body, kept = s.stored(path, res.Body, ks, pinned, view)
+	res = s.tagged(path, res, was, s.withReadings(path, res.Body, view, pinned), view)
 	changed = !bytes.Equal(res.Body, was)
-	res.Body = s.run(path, res.Body, pinned, snap)
+	res.Body = s.run(path, res.Body, pinned, view)
 	return res, pinned, kept, changed
 }
 
-// rendered is res, the capture's answer at path to a query, with the binding written as of snap into the resource
-// and into every object within it that names a bound resource, tagged once where that changed it.
-func (s *Sim) rendered(path string, res Resource, snap machine.Instant) Resource {
-	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, snap, nil), snap)
-	res.Body = s.run(path, res.Body, nil, snap)
-	return res
-}
-
-// tagged is res with body in place of was, the body it was captured with, tagged by the rule of path's controller
-// where they differ, as of snap.
-func (s *Sim) tagged(path string, res Resource, was, body []byte, snap machine.Instant) Resource {
-	if bytes.Equal(body, was) {
+// rendered is res, the capture's answer at path to a query, with the binding written as of view into the resource
+// and into every object within it that names a bound resource, tagged once where that changed it. A defect is as captured.
+func (s *Sim) rendered(path string, res Resource, view View) Resource {
+	if res.Defect {
 		return res
 	}
-	res.Body = body
-	if s.binding == nil || s.binding.ETag == nil {
-		return res
-	}
-	tag := ""
-	at := -1
-	for i, h := range res.Header {
-		if strings.EqualFold(h.Name, "ETag") {
-			tag, at = h.Value, i
-			break
-		}
-	}
-	key := s.tagKey()
-	if m := s.remembered(snap); m != nil {
-		key = m.tagKey
-	}
-	rule := s.binding.ETag(path)
-	fresh := rule.Tag(key, path, tag, was, body)
-	res.Header = slices.Clone(res.Header)
-	switch {
-	case at < 0 && rule.InBody != 0:
-		res.Body = withoutMember(body, tagName)
-	case at < 0:
-	case fresh == "":
-		res.Header = slices.Delete(res.Header, at, at+1)
-		if rule.InBody != 0 {
-			res.Body = withoutMember(body, tagName)
-		}
-	case rule.InBody != 0:
-		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
-		res.Body = repeated(body, fresh)
-	default:
-		res.Header[at] = wire.Header{Name: res.Header[at].Name, Value: fresh}
-		res.Body = retagged(body, tag, fresh)
-	}
+	res = s.tagged(path, res, res.Body, s.withReadings(path, res.Body, view, nil), view)
+	res.Body = s.run(path, res.Body, nil, view)
 	return res
 }
 
 const idSuffix = "/@odata.id"
 
-// withReadings is body, captured at path, with each place the binding holds there written from snap, but those at or
+// withReadings is body, captured at path, with each place the binding holds there written from view, but those at or
 // below a pinned pointer, and a report entry a pin meets left whole. The places are the resource's own, and those of
 // each resource an object below its top names by its @odata.id, an expanded member say, at that object; where two
 // claim one place, the resource's own or the outer object's is written. Each resource's places are looked up once,
@@ -165,21 +115,24 @@ const idSuffix = "/@odata.id"
 // element that links one is looked up too, to leave out those left out, and a collection's count is lessened by those
 // on its other pages. A report entry's stale mark is written where its forms place one and the entry was captured
 // holding it as true or false. A body the controller cannot read is left as it is.
-func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinned []string) []byte {
+func (s *Sim) withReadings(path string, body []byte, view View, pinned []string) []byte {
 	if s.binding == nil || s.binding.At == nil {
 		return body
 	}
 	report := s.binding.Report
-	if f, ok := beneath(snap).(Sampled); ok {
-		report = f.Sample
+	if view.Copy != nil {
+		report = func(id string) (machine.Value, time.Time, bool) {
+			held, ok := view.Copy.Samples[id]
+			return held.Value, held.At, ok
+		}
 	}
-	byID := map[string]map[string]Bound{}
-	places := func(id string) map[string]Bound {
+	byID := map[string]map[string]BoundProperty{}
+	places := func(id string) map[string]BoundProperty {
 		m, ok := byID[id]
 		if !ok {
 			for _, b := range s.binding.At(id) {
 				if m == nil {
-					m = map[string]Bound{}
+					m = map[string]BoundProperty{}
 				}
 				m[b.Pointer] = b
 			}
@@ -189,13 +142,20 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	own := places(path)
 	named := map[string]string{} // the resource each object below the top names, by the object's pointer
-	err := redfish.VisitScalars(body, maxScalars, func(pointer []byte, kind byte, at redfish.Span) error {
-		prefix, ok := bytes.CutSuffix(pointer, []byte(idSuffix))
-		if !ok || len(prefix) == 0 || kind != '"' {
+	type scalar struct {
+		pointer string
+		at      redfish.Span
+	}
+	var scalars []scalar
+	err := rfbody.VisitStrict(body, maxScalars, func(raw []byte, kind byte, at redfish.Span) error {
+		pointer := string(raw)
+		scalars = append(scalars, scalar{pointer, at})
+		prefix, ok := strings.CutSuffix(pointer, idSuffix)
+		if !ok || prefix == "" || kind != '"' {
 			return nil
 		}
 		if id, err := jsontext.AppendUnquote(nil, body[at.Start:at.End]); err == nil {
-			named[string(prefix)] = string(id)
+			named[prefix] = string(id)
 		}
 		return nil
 	})
@@ -210,9 +170,9 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	lits := map[string][]byte{}        // and its literal
 	words := map[string]string{}       // each Status's State and Health to write, by pointer
 	var omit []string                  // the places whose member is left out
-	var listed []Bound                 // members left out of their arrays: of parts absent, or holding a reading dropped
-	err = redfish.VisitScalars(body, maxScalars, func(raw []byte, _ byte, at redfish.Span) error {
-		pointer := string(raw)
+	var listed []BoundProperty         // members left out of their arrays: of parts absent, or holding a reading dropped
+	for _, sc := range scalars {
+		pointer, at := sc.pointer, sc.at
 		lit := body[at.Start:at.End]
 		if strings.HasSuffix(pointer, "/Timestamp") || strings.HasSuffix(pointer, "/Status/State") ||
 			strings.HasSuffix(pointer, "/Status/Health") {
@@ -240,13 +200,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			}
 		}
 		if !found || b.Kind == Member || slices.ContainsFunc(pinned, func(p string) bool { return under(pointer, p) }) {
-			return nil
+			continue
 		}
-		v, ok := snap.Value(b.Key)
+		v, ok := view.Machine.Value(b.Key)
 		if b.Entry != "" && report != nil {
 			entry := pointer[:max(strings.LastIndexByte(pointer, '/'), 0)]
 			if meets(entry, pinned) {
-				return nil
+				continue
 			}
 			if ev, t, known := report(b.Entry); known {
 				v, ok = ev, true
@@ -267,21 +227,17 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			}
 			leaves := b.Invalid.Resource == profile.Dropped || b.Invalid.Resource == profile.Unlisted
 			if el, ok := element(pointer); ok && leaves && !meets(el, pinned) {
-				listed = append(listed, Bound{Pointer: el})
+				listed = append(listed, BoundProperty{Pointer: el})
 			}
 			if b.Invalid.Reading == profile.Omitted {
 				omit = append(omit, pointer)
-				return nil
+				continue
 			}
 		}
-		v.Text = s.shownText(of, b.Key, lit, v.Text, snap)
-		if text, written := s.placed(b, lit, v, ok, snap); written {
+		v.Text = s.shownText(of, b.Key, lit, v.Text, view)
+		if text, written := s.placed(b, lit, v, ok, view); written {
 			cuts = append(cuts, overwrite{at, text, b.Part != ""})
 		}
-		return nil
-	})
-	if err != nil {
-		return body
 	}
 	for p, t := range stamps {
 		if at, ok := spans[p]; ok {
@@ -292,11 +248,11 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	if len(marks) > 0 {
 		at := slices.Sorted(maps.Keys(marks))
-		addrs := make([]redfish.Address, len(at))
+		addrs := make([]rfbody.Address, len(at))
 		for i, p := range at {
-			addrs[i] = redfish.Address{Pointer: p}
+			addrs[i] = rfbody.Address{Pointer: p}
 		}
-		if places, found, err := redfish.LocateAll(body, addrs); err == nil {
+		if places, found, err := rfbody.LocateAll(body, addrs); err == nil {
 			for i, p := range at {
 				if lit := string(body[places[i].Start:places[i].End]); found[i] && (lit == "true" || lit == "false") {
 					cuts = append(cuts, overwrite{places[i], []byte(strconv.FormatBool(marks[p])), false})
@@ -315,10 +271,10 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 			cuts = append(cuts, overwrite{at: at, text: q})
 		}
 	}
-	member := func(prefix string, m map[string]Bound) {
+	member := func(prefix string, m map[string]BoundProperty) {
 		for _, b := range m {
 			b.Pointer = prefix + b.Pointer
-			if b.Kind == Member && !meets(b.Pointer, pinned) && s.gone(b, snap) {
+			if b.Kind == Member && !meets(b.Pointer, pinned) && s.gone(b, view.Machine) {
 				listed = append(listed, b)
 			}
 		}
@@ -329,13 +285,13 @@ func (s *Sim) withReadings(path string, body []byte, snap machine.Instant, pinne
 	}
 	if s.binding.Drops {
 		for at, id := range named {
-			if indexed(at) && !meets(at, pinned) && s.unlisting(id, snap) != 0 {
-				listed = append(listed, Bound{Pointer: at})
+			if indexed(at) && !meets(at, pinned) && s.unlisting(id, view.Machine) != 0 {
+				listed = append(listed, BoundProperty{Pointer: at})
 			}
 		}
 	}
 	// A stale mark stated over a bound place yields to the place's own value, which was cut first.
-	return unlisted(omitted(splice(body, cuts), omit), listed, s.elsewhere(path, body, snap))
+	return unlisted(omitted(splice(body, cuts), omit), listed, s.elsewhere(path, body, view.Machine))
 }
 
 // unlisting is how the resource at path is left out as of snap, or 0 where it is not: its own reading, at its top,
@@ -404,7 +360,7 @@ func memberItems(body []byte) [][]byte {
 	if !ok {
 		return nil
 	}
-	spans, err := redfish.Elements(array)
+	spans, err := rfbody.Elements(array)
 	if err != nil {
 		return nil
 	}
@@ -417,7 +373,7 @@ func memberItems(body []byte) [][]byte {
 
 // memberID is the resource a member names, or "" where it names none.
 func memberID(item []byte) string {
-	f, err := redfish.Fields(item, idSuffix)
+	f, err := rfbody.Fields(item, idSuffix)
 	if err != nil || f[idSuffix].Count != 1 {
 		return ""
 	}
@@ -443,7 +399,7 @@ func omitted(body []byte, pointers []string) []byte {
 		return body
 	}
 	var at []redfish.Span
-	err := redfish.VisitScalars(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
+	err := rfbody.VisitStrict(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
 		if slices.Contains(pointers, string(p)) {
 			at = append(at, span)
 		}
@@ -509,11 +465,13 @@ func escaped(body []byte, i int) bool {
 
 // gone says whether the part b names is absent, by the machine's absent fault, or dark, which a flash left it. A capture
 // lists members whose own state reads Absent, so only a part's absence takes a member out.
-func (s *Sim) gone(b Bound, snap machine.Instant) bool { return b.Part != "" && goneIn(b.Part, snap) }
+func (s *Sim) gone(b BoundProperty, snap machine.Instant) bool {
+	return b.Part != "" && goneIn(b.Part, snap)
+}
 
 func goneIn(part string, snap machine.Instant) bool {
-	for _, fault := range []string{machine.FaultAbsent, machine.FaultDark} {
-		if _, gone := snap.Value(machine.Faulted(part, fault)); gone {
+	for _, fault := range []string{statekey.FaultAbsent, statekey.FaultDark} {
+		if _, gone := snap.Value(statekey.Faulted(part, fault)); gone {
 			return true
 		}
 	}
@@ -524,9 +482,9 @@ func goneIn(part string, snap machine.Instant) bool {
 // and whether it writes one. A state shown by a part reads Absent while the part is absent. A value the machine
 // cannot read is written as a report entry's forms say, or null where b asks for it over a number; any other is left
 // as captured.
-func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machine.Instant) ([]byte, bool) {
+func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, view View) ([]byte, bool) {
 	if b.Part != "" {
-		if lit[0] == '"' && s.gone(b, snap) {
+		if lit[0] == '"' && s.gone(b, view.Machine) {
 			return []byte(`"Absent"`), true
 		}
 		if b.Key == "" {
@@ -534,7 +492,7 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 		}
 	}
 	switch {
-	case !held, b.Apart && s.unmoved(b.Key, snap):
+	case !held, b.Apart && s.unmoved(b.Key, view):
 		return nil, false
 	case v.Validity != machine.Valid && b.Entry != "" && b.Forms.Invalid != "" && lit[0] == '"':
 		q, err := jsontext.AppendQuote(nil, b.Forms.Invalid)
@@ -552,7 +510,7 @@ func (s *Sim) placed(b Bound, lit []byte, v machine.Value, held bool, snap machi
 		if lit[0] != '"' {
 			return nil, false
 		}
-		q, err := jsontext.AppendQuote(nil, Rendered(b.Key, v.Text))
+		q, err := jsontext.AppendQuote(nil, statekey.Rendered(b.Key, v.Text))
 		return q, err == nil
 	}
 	text := v.Text
@@ -608,7 +566,10 @@ func dateIn(lit []byte) (text string, at time.Time, ok bool) {
 }
 
 // stamped is t written as lit, a captured timestamp, was: its count of decimals and its offset, Z where it wrote Z.
-func stamped(lit []byte, t time.Time) ([]byte, bool) {
+func stamped(lit []byte, t time.Time) ([]byte, bool) { return stampedIn(lit, t, nil) }
+
+// stampedIn is stamped in zone, in the offset that lit has for nil.
+func stampedIn(lit []byte, t time.Time, zone *time.Location) ([]byte, bool) {
 	text, was, ok := dateIn(lit)
 	if !ok {
 		return nil, false
@@ -618,18 +579,21 @@ func stamped(lit []byte, t time.Time) ([]byte, bool) {
 		n := strings.IndexAny(text[dot:], "Zz+-")
 		layout += "." + strings.Repeat("0", max(n-1, 0))
 	}
-	zone := "-07:00"
+	form := "-07:00"
 	if strings.HasSuffix(text, "Z") || strings.HasSuffix(text, "z") {
-		zone = "Z07:00"
+		form = "Z07:00"
 	}
-	_, offset := was.Zone()
-	return []byte(`"` + t.In(time.FixedZone("", offset)).Format(layout+zone) + `"`), true
+	if zone == nil {
+		_, offset := was.Zone()
+		zone = time.FixedZone("", offset)
+	}
+	return []byte(`"` + t.In(zone).Format(layout+form) + `"`), true
 }
 
 // unlisted is body with each member of listed left out of its array, and the array's count, where it has one
 // beside it, lessened by those left out, and the count of its Members by those elsewhere besides. Members of one array
 // are rebuilt from those kept, joined as the first two were.
-func unlisted(body []byte, listed []Bound, elsewhere int) []byte {
+func unlisted(body []byte, listed []BoundProperty, elsewhere int) []byte {
 	arrays := map[string][]int{}
 	for _, b := range listed {
 		i := strings.LastIndexByte(b.Pointer, '/')
@@ -647,12 +611,12 @@ func unlisted(body []byte, listed []Bound, elsewhere int) []byte {
 		return cmp.Or(strings.Count(y, "/")-strings.Count(x, "/"), strings.Compare(x, y))
 	})
 	for _, array := range order {
-		spans, found, err := redfish.LocateAll(body, []redfish.Address{{Pointer: array}, {Pointer: array + "@odata.count"}})
+		spans, found, err := rfbody.LocateAll(body, []rfbody.Address{{Pointer: array}, {Pointer: array + "@odata.count"}})
 		if err != nil || !found[0] {
 			continue
 		}
 		at := spans[0]
-		elems, err := redfish.Elements(body[at.Start:at.End])
+		elems, err := rfbody.Elements(body[at.Start:at.End])
 		if err != nil || len(elems) == 0 {
 			continue
 		}
@@ -723,41 +687,12 @@ func splice(body []byte, cuts []overwrite) []byte {
 	return append(out, body[from:]...)
 }
 
-// tagName is the member in which a body repeats its tag.
-const tagName = "@odata.etag"
-
 // topLevel is the value of body's member name, where it has one at its top level.
 func topLevel(body []byte, name string) ([]byte, bool) {
 	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, name)
+	i := rfbody.Index(ms, name)
 	if err != nil || i < 0 {
 		return nil, false
 	}
 	return body[ms[i].Value.Start:ms[i].Value.End], true
-}
-
-// repeated is body with the tag it repeats at its top level, in whatever form, fresh.
-func repeated(body []byte, fresh string) []byte {
-	ms, err := redfish.Members(body)
-	i := redfish.Index(ms, tagName)
-	if err != nil || i < 0 {
-		return body
-	}
-	quoted, err := jsontext.AppendQuote(nil, fresh)
-	if err != nil {
-		return body
-	}
-	return slices.Concat(body[:ms[i].Value.Start], quoted, body[ms[i].Value.End:])
-}
-
-// retagged is body with the tag it repeats at its top level fresh, where it repeats the one it was captured with.
-func retagged(body []byte, captured, fresh string) []byte {
-	tag, ok := topLevel(body, tagName)
-	if !ok {
-		return body
-	}
-	if was, err := jsontext.AppendUnquote(nil, tag); err != nil || string(was) != captured {
-		return body
-	}
-	return repeated(body, fresh)
 }

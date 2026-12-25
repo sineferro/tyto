@@ -1,6 +1,6 @@
 # An account made over Redfish logs in over IPMI. Its password changed over IPMI is the one that Redfish takes from then on,
 # and a wrong one, the old one or that of an account deleted is refused.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [ipmi]
 roles: [system]

@@ -5,7 +5,8 @@ package null
 import (
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -29,10 +30,13 @@ func (m *Machine) Events(uint64) ([]machine.Batch, <-chan struct{}, bool) { retu
 // ClockAt is none: there is no computer.
 func (m *Machine) ClockAt(string, time.Time) time.Duration { return 0 }
 
+// LastChange is none: nothing changes.
+func (m *Machine) LastChange(statekey.Key) uint64 { return 0 }
+
 type view struct{ now time.Time }
 
 func (s view) Now() time.Time { return s.now }
 func (s view) Seq() uint64    { return 0 }
 
 // Value holds no key.
-func (view) Value(machine.Key) (machine.Value, bool) { return machine.Value{}, false }
+func (view) Value(statekey.Key) (machine.Value, bool) { return machine.Value{}, false }

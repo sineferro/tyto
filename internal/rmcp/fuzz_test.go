@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // wantKnown checks that err is exactly one of the package's refusals, in fixed words.

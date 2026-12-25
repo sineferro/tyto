@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // oemSim is a controller that stores every property of one resource, and whose one OEM command sets a place there.
@@ -29,7 +30,8 @@ func oemSim(pointer string, form profile.OEMForm) (*Sim, error) {
 	at := Place{boundsPath, pointer}
 	return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Properties: rules}),
-		WithSessions(Sessions{Seed: []byte("oem"), Profile: logRules, OEM: []OEMCommand{{Set: at, Form: form},
+		WithSessions(Sessions{Seed: []byte("oem"), Profile: logRules}),
+		WithIPMI(IPMISettings{OEM: []OEMCommand{{Set: at, Form: form},
 			{Answer: []OEMField{{TextSource: TextSource{Place: at}, Form: form}}}}}))
 }
 
@@ -53,7 +55,7 @@ func TestOEMWriteKinds(t *testing.T) {
 		{"a text by its words", "/Name", words("a", "true"), "\x02", nil, nil, "/Name", `"true"`},
 		{"one of a list, beside the rest", "/List/0/Of", text, "new", nil, nil, "/List",
 			`[{"Of":"new","Beside":"y"},{"Of":"z"}]`},
-		{"a byte of no word", "/On", words("true", "false"), "\x03", nil, ipmi.ErrField, "/On", "false"},
+		{"a byte of no word", "/On", words("true", "false"), "\x03", nil, ipmitable.ErrField, "/On", "false"},
 		{"a null", "/None", text, "", ErrOEMPlace, nil, "", ""},
 		{"a text for a number", "/Count", text, "", errOEMForm, nil, "", ""},
 		{"a word that is no boolean", "/On", words("false", "tall"), "", errOEMForm, nil, "", ""},
@@ -71,8 +73,8 @@ func TestOEMWriteKinds(t *testing.T) {
 		if err := i.RunOEM(0, []byte(c.value)); !errors.Is(err, c.refused) {
 			t.Errorf("%s: the write ends %v, want %v", c.name, err, c.refused)
 		}
-		body := s.foundAt(boundsPath, s.m.View())
-		at, err := redfish.Locate(body, c.at)
+		body := s.foundAt(boundsPath, Live(s.m.View()))
+		at, err := rfbody.Locate(body, c.at)
 		if err != nil {
 			t.Fatal(err)
 		}

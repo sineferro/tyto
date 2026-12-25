@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // files is a capture of a few bodies, by path.

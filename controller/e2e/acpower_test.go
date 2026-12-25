@@ -7,19 +7,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // fed publishes the node's power region at state, as the machine does when its feed is lost or comes back.
 func (w *wrig) fed(state string) {
 	cause := machine.Command{From: machine.Source{Kind: machine.Operator},
-		Act: machine.Feed{Feed: "feed-a", On: state != machine.ACOff}}
-	w.m.Publish(cause, machine.Change{Key: machine.UnitPower, Value: ok(state)})
+		Act: machine.Feed{Feed: "feed-a", On: state != statekey.ACOff}}
+	w.m.Publish(cause, machine.Change{Key: statekey.UnitPower, Value: ok(state)})
 }
 
 func TestUnpowered(t *testing.T) {
@@ -28,7 +29,7 @@ func TestUnpowered(t *testing.T) {
 			func(t *testing.T) {
 				w := writeRigOn(t, f, tagged(), managing(t, managerAt))
 				token, _ := w.login(admin)
-				w.fed(machine.ACOff)
+				w.fed(statekey.ACOff)
 				if !w.sim.Down() {
 					t.Error("Down is false with no AC")
 				}
@@ -40,7 +41,7 @@ func TestUnpowered(t *testing.T) {
 				w.wantNoCommand("after the requests with no AC")
 				w.wantStore("after the write with no AC")
 				w.wantUnmodelled("after the requests with no AC")
-				w.fed(machine.Standby)
+				w.fed(statekey.Standby)
 				if w.sim.Down() {
 					t.Error("Down is true with AC back")
 				}
@@ -60,7 +61,7 @@ func TestReportsUnpowered(t *testing.T) {
 			f.tick(1)
 			f.clk.Advance(tickAt(3).Sub(f.clk.Now()))
 			f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Feed{Feed: "feed-a"}},
-				machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+				machine.Change{Key: statekey.UnitPower, Value: ok(statekey.ACOff)})
 			for n := 4; n <= 12; n++ {
 				f.tick(n)
 			}
@@ -68,7 +69,8 @@ func TestReportsUnpowered(t *testing.T) {
 				t.Errorf("with no AC since tick 3 the entry holds %+v at %v, want the refresh of tick 1", v, at)
 			}
 			f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator},
-				Act: machine.Feed{Feed: "feed-a", On: true}}, machine.Change{Key: machine.UnitPower, Value: ok(machine.Standby)})
+				Act: machine.Feed{Feed: "feed-a", On: true}}, machine.Change{Key: statekey.UnitPower,
+				Value: ok(statekey.Standby)})
 			if v, at, _ := r.Read("rpt.temp"); !at.Equal(tickAt(1)) || v != f.seen[1][temp] {
 				t.Errorf("as AC comes back the entry holds %+v at %v, want the refresh of tick 1", v, at)
 			}
@@ -80,7 +82,7 @@ func TestReportsUnpowered(t *testing.T) {
 	t.Run("entries made while the machine has no AC take no refresh until it is back", func(t *testing.T) {
 		f := newFeed()
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Feed{Feed: "feed-a"}},
-			machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+			machine.Change{Key: statekey.UnitPower, Value: ok(statekey.ACOff)})
 		r := f.reports(t)
 		_, made, _ := r.Read("rpt.temp")
 		for n := 1; n <= 12; n++ {
@@ -90,7 +92,7 @@ func TestReportsUnpowered(t *testing.T) {
 			t.Errorf("with no AC the entry refreshed at %v, want it held at %v", at, made)
 		}
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator},
-			Act: machine.Feed{Feed: "feed-a", On: true}}, machine.Change{Key: machine.UnitPower, Value: ok(machine.Standby)})
+			Act: machine.Feed{Feed: "feed-a", On: true}}, machine.Change{Key: statekey.UnitPower, Value: ok(statekey.Standby)})
 		f.tick(16)
 		if v, at, _ := r.Read("rpt.temp"); !at.Equal(tickAt(16)) || v != f.seen[16][temp] {
 			t.Errorf("with AC back the entry holds %+v at %v, want the refresh of tick 16", v, at)
@@ -102,13 +104,13 @@ func TestReportsUnpowered(t *testing.T) {
 		f.tick(1)
 		f.clk.Advance(tickAt(3).Sub(f.clk.Now()))
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Feed{Feed: "feed-a"}},
-			machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+			machine.Change{Key: statekey.UnitPower, Value: ok(statekey.ACOff)})
 		r.Read("rpt.temp")
 		for n := 4; n <= 12; n++ {
 			f.tick(n)
 		}
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator},
-			Act: machine.Feed{Feed: "feed-a", On: true}}, machine.Change{Key: machine.UnitPower, Value: ok(machine.Standby)})
+			Act: machine.Feed{Feed: "feed-a", On: true}}, machine.Change{Key: statekey.UnitPower, Value: ok(statekey.Standby)})
 		f.m.Forget(f.m.View().Seq())
 		if v, at, _ := r.Read("rpt.temp"); !at.Equal(tickAt(1)) || v != f.seen[1][temp] {
 			t.Errorf("as AC comes back the entry holds %+v at %v, want the refresh of tick 1", v, at)
@@ -145,7 +147,7 @@ func TestDelayedReadUnpowered(t *testing.T) {
 		}()
 		testkit.Must(t, clk.BlockUntil(1, failsafe))
 		m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Feed{Feed: "feed-a"}},
-			machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+			machine.Change{Key: statekey.UnitPower, Value: ok(statekey.ACOff)})
 		clk.Advance(failsafe)
 		if a := <-got; !a.Unanswered {
 			t.Errorf("a delayed query that waited into an AC loss = %d, want no answer", a.Status)
@@ -158,7 +160,7 @@ func TestDelayedReadUnpowered(t *testing.T) {
 		go func() { got <- r.get("$select=Status") }()
 		testkit.Must(t, r.wall.BlockUntil(1, failsafe))
 		r.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Feed{Feed: "feed-a"}},
-			machine.Change{Key: machine.UnitPower, Value: ok(machine.ACOff)})
+			machine.Change{Key: statekey.UnitPower, Value: ok(statekey.ACOff)})
 		held.Done()
 		if a := <-got; !a.Unanswered {
 			t.Errorf("a query that waited for its token into an AC loss = %d, want no answer", a.Status)

@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -29,7 +30,7 @@ func (w *wrig) takingMedia() *wrig {
 	w.m.Script(func(c machine.Command, s machine.Instant) (machine.Result, []machine.Change) {
 		if a, isMedia := c.Act.(machine.Media); isMedia && w.outcome == machine.Applied {
 			return machine.Result{Outcome: machine.Applied},
-				[]machine.Change{{Key: machine.Attached(a.Computer, a.Slot), Value: ok(a.Image)}}
+				[]machine.Change{{Key: statekey.Attached(a.Computer, a.Slot), Value: ok(a.Image)}}
 		}
 		return w.script(c, s)
 	})

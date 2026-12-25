@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/sineferro/tyto/internal/dirsync"
 )
 
 // wiped says whether the boot environment no longer holds the file's variables, so that a start would write it. One that is
@@ -55,7 +57,7 @@ func (c *Controller) restart() {
 	restarts := r.restarts
 	c.mu.Unlock()
 	if took {
-		r.finish()
+		c.finish(r)
 		c.launch(r.number, restarts, true, false)
 	}
 }
@@ -155,5 +157,6 @@ func swap(from, to string, names []string) error {
 			return err
 		}
 	}
+	_ = dirsync.Sync(to) // the files stand whatever this says
 	return nil
 }

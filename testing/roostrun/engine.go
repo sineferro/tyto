@@ -14,15 +14,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The run's own account and operator token, which only the node it serves knows.
@@ -41,6 +42,7 @@ var (
 	errAct   = errors.New("roostrun: the node refused the operator's act")
 	errNoAct = errors.New("roostrun: the operator API has no such act")
 	errLevel = errors.New("roostrun: bundle refused")
+	errLong  = errors.New("roostrun: the operator API's answer is past the bound")
 )
 
 // served is one node serving a start: stopped by close, on every path out of the run.
@@ -90,7 +92,8 @@ func (s *served) close() {
 // finds of such a node. Where there is no run to make it gives the status and the why of the result instead, and its error
 // is that of a run cut short.
 type bench interface {
-	serve(ctx context.Context, e *engine, s *roost.Scenario, l roost.Launch, rs *admission.Resolved) (Status, string, error)
+	serve(ctx context.Context, e *engine, s *scenariofile.Scenario, l roostdir.Launch, rs *admission.Resolved) (Status, string,
+		error)
 }
 
 // engine is a served machine as the scenario engine sees it: the operator's acts, status and clock over its operator
@@ -129,7 +132,7 @@ func newEngine(w *world, m *machine, tools, own map[string]scenario.Client) *eng
 		// broke a request another had just made on one.
 		admin: &http.Client{Transport: &http.Transport{}, Timeout: time.Minute, CheckRedirect: unfollowed}}
 	e.advance = func(ctx context.Context, body []byte, _ bool) (int, string, error) {
-		return e.operator(ctx, scenario.ClockAdvance, body)
+		return e.operator(ctx, scenariofile.ActClockAdvance, body)
 	}
 	return e
 }
@@ -154,7 +157,7 @@ func (e *engine) close() {
 
 // play runs s on m, served from rs as the world's bench does it, with the clients it runs: what the engine holds is
 // stopped however the run ends.
-func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, l roost.Launch, rs *admission.Resolved,
+func play(ctx context.Context, w *world, s *scenariofile.Scenario, m *machine, l roostdir.Launch, rs *admission.Resolved,
 	tools, own map[string]scenario.Client, res Result) (Result, error) {
 	e := newEngine(w, m, tools, own)
 	defer e.close()
@@ -169,7 +172,7 @@ func play(ctx context.Context, w *world, s *roost.Scenario, m *machine, l roost.
 // driven is the bench of a node whose clock is driven and whose machine is simulated.
 type driven struct{}
 
-func (driven) serve(ctx context.Context, e *engine, s *roost.Scenario, _ roost.Launch, rs *admission.Resolved) (
+func (driven) serve(ctx context.Context, e *engine, s *scenariofile.Scenario, _ roostdir.Launch, rs *admission.Resolved) (
 	Status, string, error) {
 	n, err := serve(ctx, rs, epoch, e.w.levelTo(e.m))
 	if status, why := unserved(err); status != 0 {
@@ -192,7 +195,7 @@ func unserved(err error) (Status, string) {
 }
 
 // schedule loads what s schedules for the machine on the node, and gives the result where it is refused.
-func (e *engine) schedule(s *roost.Scenario) (Status, string) {
+func (e *engine) schedule(s *scenariofile.Scenario) (Status, string) {
 	entries, err := s.ScheduleOf(e.m.name, e.m.roles)
 	loads := make([]node.Entry, len(entries))
 	for i, x := range entries {
@@ -205,7 +208,7 @@ func (e *engine) schedule(s *roost.Scenario) (Status, string) {
 }
 
 // run runs s on the node serving now, and gives its result.
-func (e *engine) run(ctx context.Context, s *roost.Scenario, res Result) (Result, error) {
+func (e *engine) run(ctx context.Context, s *scenariofile.Scenario, res Result) (Result, error) {
 	rep, err := scenario.Run(ctx, s, e.target())
 	res.Captures = e.cur.n.Served()
 	switch {
@@ -253,7 +256,7 @@ func (e *engine) send(ctx context.Context, method, path string, body []byte, lim
 		return 0, nil, err
 	}
 	if int64(len(b)) > limit {
-		return resp.StatusCode, nil, errLevel
+		return resp.StatusCode, nil, errLong
 	}
 	return resp.StatusCode, b, nil
 }
@@ -261,7 +264,7 @@ func (e *engine) send(ctx context.Context, method, path string, body []byte, lim
 // Operate makes the act of the operator API that a scenario names, by its method and path, and gives the status it answered,
 // and the reason where it was refused with one.
 func (e *engine) Operate(ctx context.Context, act string, body []byte) (int, string, error) {
-	if act == scenario.ClockAdvance || act == scenario.WaitAdvance {
+	if act == scenariofile.ActClockAdvance || act == scenario.WaitAdvance {
 		return e.advance(ctx, body, act == scenario.WaitAdvance)
 	}
 	return e.operator(ctx, act, body)
@@ -329,7 +332,7 @@ func (e *engine) Level(ctx context.Context, bundle string) error {
 	if err != nil {
 		return errLevel
 	}
-	if code, _, err := e.Operate(ctx, "level", body); err != nil || code != http.StatusNoContent {
+	if code, _, err := e.Operate(ctx, scenariofile.ActLevel, body); err != nil || code != http.StatusNoContent {
 		return errLevel
 	}
 	return nil

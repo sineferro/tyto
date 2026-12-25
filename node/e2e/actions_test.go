@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // The forms the update machine's set may state: two OEM actions of its system, and properties of the system.
@@ -54,10 +56,12 @@ const mapped = "      - {path: " + oemReset + ", pointer: /ResetType, value: Mai
 	"      - {path: " + oemSystem + ", pointer: /PowerCycle, value: Now, act: ac-cycle, method: POST}\n"
 
 // machineState is what r's node's machine holds.
-func machineState(t *testing.T, r *replay) map[machine.Key]machine.Value {
+func machineState(t *testing.T, r *replay) map[statekey.Key]machine.Value {
 	t.Helper()
 	var snap struct {
-		Machine struct{ State map[machine.Key]machine.Value }
+		Machine struct {
+			State map[statekey.Key]machine.Value
+		}
 	}
 	if err := json.Unmarshal([]byte(snapshotOf(t, r.n)), &snap); err != nil {
 		t.Fatal(err)
@@ -72,7 +76,7 @@ func wantDarkForBoot(t *testing.T, r *replay, boot time.Duration) {
 	r.clk.Advance(boot - 1)
 	r.wantDropped(t, "GET", "/redfish/v1")
 	r.clk.Advance(1)
-	if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+	if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 		t.Errorf("a read once the boot is over = %d, want 200", got.Status)
 	}
 }
@@ -92,7 +96,7 @@ func TestMachineActs(t *testing.T) {
 					m := mappedMachine(t, mapped, acCycles)
 					r, twin := firstModelled(t, m), firstModelled(t, m)
 					before := machineState(t, r)
-					if got := r.fetch(t, c.method, c.path, c.body); got.Status/100 != 2 {
+					if got := r.Fetch(t, c.method, c.path, c.body); got.Status/100 != 2 {
 						t.Fatalf("%s %s = %d %s, want it done", c.method, c.path, got.Status, got.Body)
 					}
 					adminWant(t, twin.n, 204, "POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`)
@@ -108,7 +112,7 @@ func TestMachineActs(t *testing.T) {
 		t.Run("a mapped property written another value is refused in the family's form, and nothing done", func(t *testing.T) {
 			r := firstModelled(t, mappedMachine(t, mapped))
 			before := machineState(t, r)
-			got := r.fetch(t, "PATCH", oemSystem, `{"Oem":{"Vendor":{"Mains":"Other"}}}`)
+			got := r.Fetch(t, "PATCH", oemSystem, `{"Oem":{"Vendor":{"Mains":"Other"}}}`)
 			if got.Status != 400 {
 				t.Errorf("a PATCH of another value = %d %s, want the family's 400", got.Status, got.Body)
 			}
@@ -130,7 +134,7 @@ func TestMachineActs(t *testing.T) {
 					r := firstModelled(t, mappedMachine(t, mapped))
 					bare := firstModelled(t, mappedMachine(t, ""))
 					before := machineState(t, r)
-					got, want := r.fetch(t, c.method, c.path, c.body), bare.fetch(t, c.method, c.path, c.body)
+					got, want := r.Fetch(t, c.method, c.path, c.body), bare.Fetch(t, c.method, c.path, c.body)
 					if got.Status/100 == 2 || got.Status != want.Status || string(got.Body) != string(want.Body) {
 						t.Errorf("%s %s = %d %s, want %d %s as with none mapped", c.method, c.path, got.Status, got.Body,
 							want.Status, want.Body)
@@ -138,7 +142,7 @@ func TestMachineActs(t *testing.T) {
 					if !maps.Equal(machineState(t, r), before) {
 						t.Error("a form not mapped changed the machine")
 					}
-					if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+					if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 						t.Errorf("a read after = %d, want the controller up", got.Status)
 					}
 				})
@@ -150,7 +154,7 @@ func TestMachineActs(t *testing.T) {
 					{"POST", oemReset, cycleBody},
 					{"PATCH", oemSystem, mainsPatch},
 				} {
-					if got := bare.fetch(t, c.method, c.path, c.body); got.Status/100 == 2 {
+					if got := bare.Fetch(t, c.method, c.path, c.body); got.Status/100 == 2 {
 						t.Errorf("%s with none mapped = %d, want it refused", c.method, got.Status)
 					}
 				}
@@ -164,7 +168,7 @@ func TestMachineActs(t *testing.T) {
 			r := firstModelled(t, mappedMachine(t, mapped, unlisted))
 			bare := firstModelled(t, mappedMachine(t, "", unlisted))
 			before := machineState(t, r)
-			got, want := r.fetch(t, "PATCH", oemMains, mainsBody), bare.fetch(t, "PATCH", oemMains, mainsBody)
+			got, want := r.Fetch(t, "PATCH", oemMains, mainsBody), bare.Fetch(t, "PATCH", oemMains, mainsBody)
 			if got.Status != 404 || want.Status != 404 || string(got.Body) != string(want.Body) {
 				t.Errorf("PATCH %s = %d %s, want %d %s as with none mapped, not found", oemMains, got.Status, got.Body,
 					want.Status, want.Body)
@@ -189,9 +193,9 @@ func TestMachineActs(t *testing.T) {
 					r := firstModelled(t, mappedMachine(t, mapped, phases, busy))
 					pushImage(t, r, imageGood)
 					r.clk.Advance(verifyTime)
-					runOf(t, r, controller.RunRunning, controller.PhaseApply)
+					runOf(t, r, update.RunRunning, update.PhaseApply)
 					before := machineState(t, r)
-					if got := r.fetch(t, c.method, c.path, c.body); got.Status != 409 {
+					if got := r.Fetch(t, c.method, c.path, c.body); got.Status != 409 {
 						t.Errorf("%s %s in the apply = %d %s, want the busy form's 409", c.method, c.path, got.Status, got.Body)
 					}
 					if !maps.Equal(machineState(t, r), before) {
@@ -209,17 +213,17 @@ func TestMachineActs(t *testing.T) {
 				r := firstModelled(t, mappedMachine(t, mapped))
 				before := machineState(t, r)
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
-				if got := r.fetch(t, c.method, c.path, c.body); got.Status/100 == 2 {
+				if got := r.Fetch(t, c.method, c.path, c.body); got.Status/100 == 2 {
 					t.Errorf("%s %s under lockdown = %d, want it refused", c.method, c.path, got.Status)
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/unlock", `{"controller":"bmc"}`)
 				reader := controller.Account{UserName: "act-reader", Password: "pw-reader-0123", RoleID: "ReadOnly"}
-				if got := r.fetch(t, "POST", "/redfish/v1/AccountService/Accounts", `{"UserName":"act-reader",`+
+				if got := r.Fetch(t, "POST", "/redfish/v1/AccountService/Accounts", `{"UserName":"act-reader",`+
 					`"Password":"pw-reader-0123","RoleId":"ReadOnly","Enabled":true}`); got.Status/100 != 2 {
 					t.Fatalf("an account create = %d %s", got.Status, got.Body)
 				}
-				r.account = reader
-				if got := r.fetch(t, c.method, c.path, c.body); got.Status != 403 {
+				r.Account = reader
+				if got := r.Fetch(t, c.method, c.path, c.body); got.Status != 403 {
 					t.Errorf("%s %s by a reader = %d, want 403", c.method, c.path, got.Status)
 				}
 				if !maps.Equal(machineState(t, r), before) {

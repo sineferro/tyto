@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The operator listener's sockets are guarded on wall time, as the Redfish listener's are.

@@ -12,10 +12,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -94,7 +95,7 @@ func (m *machine) closeBoots() {
 }
 
 // boot is the node of e's machine on the bundle of l, made and waited for by the first scenario that needs it.
-func (x *Emulated) boot(ctx context.Context, e *engine, l roost.Launch, rs *admission.Resolved) *boot {
+func (x *Emulated) boot(ctx context.Context, e *engine, l roostdir.Launch, rs *admission.Resolved) *boot {
 	m := e.m
 	if b := m.boots[l.Bundle]; b != nil {
 		return b
@@ -285,7 +286,7 @@ func firmwareAdvance(clk clock.Clock) func(context.Context, []byte, bool) (int, 
 
 // serve has the machine's scenarios of l's bundle run on one node, which the machine holds and e does not, and brings it
 // to where each starts.
-func (x *Emulated) serve(ctx context.Context, e *engine, s *roost.Scenario, l roost.Launch, rs *admission.Resolved) (
+func (x *Emulated) serve(ctx context.Context, e *engine, s *scenariofile.Scenario, l roostdir.Launch, rs *admission.Resolved) (
 	Status, string, error) {
 	if pl := rs.Platform(); pl == nil || pl.Emulation["bmc"] == nil {
 		return NotApplicable, whyNoEmulation, nil

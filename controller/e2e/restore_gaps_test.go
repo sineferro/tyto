@@ -32,7 +32,8 @@ func TestRestoreLands(t *testing.T) {
 		{"a value with a newline after it", withBios(`,"Attributes":{}`), "\"Disabled\"\n", false},
 	} {
 		w := writeRigOn(t, families[0], c.tree)
-		err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(biosPending, "/Attributes/QuietBoot", c.value)}})
+		state := controller.Durable{Store: []controller.StoredValue{kept(biosPending, "/Attributes/QuietBoot", c.value)}}
+		err := w.sim.Restore(state)
 		if c.ok != (err == nil) || err != nil && !errors.Is(err, controller.ErrDurable) {
 			t.Errorf("%s: Restore = %v, want taken %v", c.name, err, c.ok)
 			continue

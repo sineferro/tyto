@@ -1,11 +1,10 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [reset, virtual-media]
 roles: [manager]
 with: {iso: "http://media.example.net/os/disk1.iso"}
 machines:
   media: {start: {bundle: b1}}
-  pair: {start: {bundle: b1}}
 steps:
   - session:
       login: admin

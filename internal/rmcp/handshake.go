@@ -13,7 +13,7 @@ import (
 	"hash"
 	"io"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 const keySize = 20
@@ -42,6 +42,15 @@ func integrityHash(i ipmi.Integrity) (newHash func() hash.Hash, size int) {
 		return sha256.New, 16
 	}
 	return nil, 0
+}
+
+// Serves says whether every algorithm of a suite is one that a Handshake and its Cipher compute.
+func Serves(s ipmi.Suite) bool {
+	authentication, _ := authenticationHash(s.Authentication)
+	integrity, _ := integrityHash(s.Integrity)
+	return (authentication != nil || s.Authentication == ipmi.AuthenticationNone) &&
+		(integrity != nil || s.Integrity == ipmi.IntegrityNone) &&
+		(s.Confidentiality == ipmi.ConfidentialityNone || s.Confidentiality == ipmi.ConfidentialityAESCBC128)
 }
 
 // Key is a user's password or a BMC key. It prints as a fixed word, wherever it is held. The zero Key is the null
@@ -79,8 +88,8 @@ func (k Key) IsZero() bool { return k.get == nil }
 func (k Key) null() bool { return k.get == nil || *k.get() == [keySize]byte{} }
 
 // Handshake is what both ends of a session setup know once RAKP Message 1 is answered. Its methods refuse a Suite that
-// ipmi.LookupSuite does not give, and a User over 16 bytes. A Suite that was never set is suite 0, under which every code
-// is empty, and only the empty code verifies.
+// ipmi.LookupSuite does not give or that Serves does not take, and a User over 16 bytes. A Suite that was never set is
+// suite 0, under which every code is empty, and only the empty code verifies.
 type Handshake struct {
 	Suite                                   ipmi.Suite
 	ConsoleID, SystemID                     uint32
@@ -90,7 +99,7 @@ type Handshake struct {
 }
 
 func (h Handshake) check() error {
-	if s, ok := ipmi.LookupSuite(h.Suite.ID); !ok || s != h.Suite {
+	if s, ok := ipmi.LookupSuite(h.Suite.ID); !ok || s != h.Suite || !Serves(s) {
 		return unserved("cipher suite")
 	}
 	if len(h.User) > maxName {

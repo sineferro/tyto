@@ -22,18 +22,21 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/guest/agent"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The journeys of a host run by a real program, a guest of our own in it. They need TYTO_TEST_QEMU to name the program:
@@ -288,8 +291,8 @@ func serveHostOn(t *testing.T, cfg rig, img guest.Image, name string, clk clock.
 	h.real = true
 	n, stop := servingStoppable(t, cfg, clk)
 	h.stop = stop
-	h.replay = &replay{n: n, store: cfg.Capture, account: replayAccount}
-	h.client = wireClient(t, h.n.RedfishAddr().String())
+	h.replay = &replay{Replay: nodetest.Replay{Account: replayAccount}, n: n, store: cfg.Capture}
+	h.Client = wireClient(t, h.n.RedfishAddr().String())
 	return h
 }
 
@@ -496,7 +499,7 @@ func (h *hosted) pid() int {
 // powerOf is the power state the Redfish system shows.
 func (h *hosted) powerOf() string {
 	h.t.Helper()
-	body := string(h.fetch(h.t, "GET", h.system).Body)
+	body := string(h.Fetch(h.t, "GET", h.system).Body)
 	for _, state := range []string{"On", "Off"} {
 		if strings.Contains(body, `"PowerState":"`+state+`"`) {
 			return state
@@ -511,14 +514,14 @@ const countedSystem = "/redfish/v1/Systems/1"
 // reset asks the system for resetType over Redfish.
 func (h *hosted) reset(resetType string) {
 	h.t.Helper()
-	got := h.fetch(h.t, "POST", h.system+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
+	got := h.Fetch(h.t, "POST", h.system+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
 	if got.Status/100 != 2 {
 		h.t.Fatalf("Reset %s = %d %s", resetType, got.Status, got.Body)
 	}
 }
 
 // valueOf is what the machine holds at key.
-func (h *hosted) valueOf(key machine.Key) string {
+func (h *hosted) valueOf(key statekey.Key) string {
 	v, _ := h.n.Machine().View().Value(key)
 	return v.Text
 }
@@ -548,7 +551,7 @@ func (h *hosted) await(what string, pred func(machine.Instant) bool) {
 // reads is a predicate: the region of the computer reads text.
 func reads(region, text string) func(machine.Instant) bool {
 	return func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, region))
+		got, _ := v.Value(statekey.Region(hostComputer, region))
 		return got.Text == text
 	}
 }
@@ -583,7 +586,7 @@ func (h *hosted) chassis(command uint8, data ...byte) []byte {
 	if _, err := s.Command(ctx, ipmi.NetFnApp, 0x3b, operator); err != nil {
 		h.t.Fatalf("the session's privilege: %v", err)
 	}
-	m, err := s.Command(ctx, ipmi.NetFnChassis, command, data...)
+	m, err := s.Command(ctx, ipmitable.NetFnChassis, command, data...)
 	if err != nil {
 		h.t.Fatalf("chassis command %#x: %v", command, err)
 	}

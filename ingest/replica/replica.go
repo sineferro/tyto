@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package replica serves one capture under several identities: each replica swaps the capture's serials, UUIDs, MACs,
-// addresses and names for values of its own.
+// addresses and names for values of its own, in the bodies and the headers of its answers. The path of a resource and the Id
+// that ends it are served as captured even where they hold such a value: links, pins, placements and scenarios name them.
 package replica
 
 import (
@@ -11,6 +12,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"iter"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,10 +20,11 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/sanitize/classed"
 	"github.com/sineferro/tyto/ingest/recorded"
-	"github.com/sineferro/tyto/internal/identity"
-	"github.com/sineferro/tyto/sanitize/classed"
+	"github.com/sineferro/tyto/internal/framing"
 )
 
 // redraws bounds the keys one replica tries before its identity is refused as colliding with another's.
@@ -63,53 +66,76 @@ type found struct {
 // replica is one node's identity: what it serves in place of each identity value of the capture.
 type replica struct {
 	swaps   map[string]string // by the text it replaces, in lower case
+	numbers map[string]string // by the number a member holds as one, each a number too
 	lengths []int             // of the texts swapped, longest first
 	members map[string]bool   // where a short value is swapped wherever it stands
 }
 
-// identities are the identity values the capture's bodies hold: those its classed members hold, and the MACs its
-// other text holds.
+// identities are the identity values the capture's answers hold: those the classed members of its bodies hold, and the MACs
+// and the hosts of URLs that its other text and its headers hold.
 func identities(s recorded.Store) found {
 	f := found{members: map[string]bool{}, present: map[[2]string]bool{}}
-	seen := map[[2]string]bool{}
+	type spelling struct {
+		class  identity.Class
+		text   string
+		number bool
+	}
+	seen := map[spelling]bool{}
 	add := func(o identity.Original) {
-		k := [2]string{string(o.Class), o.Class.Spelling(o.Value)}
+		// A serial of digits alone is one serial as a string and as a number, so it is drawn as a number is in both.
+		o.Number = o.Number || o.Class == identity.Serial && integer(o.Value)
+		k := spelling{o.Class, o.Class.Spelling(o.Value), o.Number}
 		if !seen[k] {
 			seen[k] = true
 			f.values = append(f.values, o)
 		}
 	}
-	for _, body := range bodies(s) {
-		classed.Identities(body, func(o identity.Original, names []string) {
-			if o.Number || !replicated(o.Class) {
+	text := func(member, v string) {
+		for _, m := range macs(member, v) {
+			add(identity.Original{Class: identity.MAC, Value: m})
+		}
+		if i, j, ok := urlHost(v); ok {
+			add(identity.Original{Class: identity.IP, Value: v[i:j]})
+		}
+		for _, w := range strings.FieldsFunc(v, notAddress) {
+			if _, _, _, ok := identity.ParseAddr(w); ok {
+				f.present[identity.IP.Held(w)] = true
+			}
+		}
+	}
+	for _, r := range rewritten(s) {
+		classed.Identities(r.Body, func(o identity.Original, names []string) {
+			if !replicated(o.Class) {
 				return
 			}
-			add(identity.Original{Class: o.Class, Value: o.Value, Prefix: o.Prefix, Domain: o.Domain, Shaped: o.Shaped,
-				Image: o.Image})
+			add(identity.Original{Class: o.Class, Value: o.Value, Prefix: o.Prefix, Domain: o.Domain, Number: o.Number,
+				Shaped: o.Shaped, Image: o.Image})
 			if len(names) > 0 {
 				f.members[names[len(names)-1]] = true
 			}
 		})
-		ts, ok := texts(body)
+		ts, ok := texts(r.Body)
 		if !ok {
-			ts = []text{{start: 0, end: len(body)}}
+			ts = []span{{end: len(r.Body)}}
 		}
 		for _, t := range ts {
-			dec, _ := decoded(body[t.start:t.end], ok)
-			for _, m := range macs(t.member, dec) {
-				add(identity.Original{Class: identity.MAC, Value: m})
+			if !t.number {
+				dec, _ := decoded(r.Body[t.start:t.end], ok)
+				text(t.member, dec)
 			}
-			if i, j, ok := urlHost(dec); ok {
-				add(identity.Original{Class: identity.IP, Value: dec[i:j]})
-			}
-			for _, w := range strings.FieldsFunc(dec, notAddress) {
-				if _, _, _, ok := identity.ParseAddr(w); ok {
-					f.present[identity.IP.Held(w)] = true
-				}
+		}
+		for _, h := range r.Headers {
+			for _, t := range headerTexts(h) {
+				text(t.member, h.Value[t.start:t.end])
 			}
 		}
 	}
 	return f
+}
+
+// integer says whether v is a whole number as JSON writes one, with no sign.
+func integer(v string) bool {
+	return v != "" && strings.Trim(v, "0123456789") == "" && (v[0] != '0' || v == "0")
 }
 
 // urlHost is where an address stands as the host of a URL-valued string v: after a scheme's "//", or at the start of
@@ -157,32 +183,34 @@ func isScheme(v string) bool {
 
 func notAddress(r rune) bool { return !strings.ContainsRune(".:0123456789abcdefABCDEF", r) }
 
-func bodies(s recorded.Store) [][]byte {
-	var out [][]byte
+// rewritten are the answers of the capture that a replica rewrites: every one but a declared defect.
+func rewritten(s recorded.Store) []importer.Resource {
+	var out []importer.Resource
 	for _, list := range [][]importer.Resource{s.Resources(), s.Failures(), s.Queries()} {
 		for _, r := range list {
 			if r.Defect == "" {
-				out = append(out, r.Body)
+				out = append(out, r)
 			}
 		}
 	}
 	for _, p := range s.Probes() {
 		if p.Answer != nil && p.Answer.Defect == "" {
-			out = append(out, p.Answer.Body)
+			out = append(out, *p.Answer)
 		}
 	}
 	return out
 }
 
-// Draw is n views of s, view i serving the identity of node i of deployment in place of the capture's own: its identity
-// depends on the deployment and i alone, never on n. an error where they cannot be told apart.
-func Draw(s recorded.Store, deployment string, n int) ([]recorded.Store, error) {
-	rs, err := replicas(identities(s), deployment, n)
+// Draw is n views of s, each serving the identity of a node of deployment in place of the capture's own, from the node
+// numbered first on: a node's identity depends on the deployment and its number alone, never on first or n. An error where
+// the nodes up to the last cannot be told apart.
+func Draw(s recorded.Store, deployment string, first, n int) ([]recorded.Store, error) {
+	rs, err := replicas(identities(s), deployment, first+n-1)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]recorded.Store, len(rs))
-	for i, r := range rs {
+	out := make([]recorded.Store, n)
+	for i, r := range rs[first-1:] {
 		out[i] = served{s, r}
 	}
 	return out, nil
@@ -243,14 +271,14 @@ func pinned(v identity.Original) bool {
 // replicaKey is the key node i of deployment draws under, on its try-th draw.
 func replicaKey(deployment string, i, try int) []byte {
 	h := hmac.New(sha256.New, []byte(deployment))
-	h.Write(identity.Message("replica", strconv.Itoa(i), strconv.Itoa(try)))
+	h.Write(framing.Message("replica", strconv.Itoa(i), strconv.Itoa(try)))
 	return h.Sum(nil)
 }
 
 // swapped is the replica that serves drew[k] for f.values[k] as written, and in each other notation its class is
 // written in: a MAC's or UUID's, and an address bare, which an IPv4-mapped one holds.
 func swapped(f found, drew []string) *replica {
-	r := &replica{swaps: map[string]string{}, members: f.members}
+	r := &replica{swaps: map[string]string{}, numbers: map[string]string{}, members: f.members}
 	put := func(from, to string) {
 		k := strings.ToLower(from)
 		if _, ok := r.swaps[k]; !ok && k != strings.ToLower(to) {
@@ -259,6 +287,9 @@ func swapped(f found, drew []string) *replica {
 	}
 	for k, v := range f.values {
 		put(v.Value, drew[k])
+		if v.Number {
+			r.numbers[v.Value] = drew[k]
+		}
 		from, err1 := identity.Notations(v.Class, v.Value)
 		to, err2 := identity.Notations(v.Class, drew[k])
 		if err1 == nil && err2 == nil && len(from) == len(to) {
@@ -361,19 +392,20 @@ func paired(v string) (string, bool) {
 	return v[:17], true
 }
 
-// text is a string value of a JSON body, as written between its quotes, and the member it is the value of or an
-// element of.
-type text struct {
+// span is a value that a replica rewrites, as written: a string of a JSON body between its quotes, or a number of one, and
+// the member it is the value of or an element of; or a part of a header's value, and the header's name.
+type span struct {
 	member     string
 	start, end int
+	number     bool
 }
 
-// texts are the string values of a JSON body that a replica rewrites, in order. A member's name, an Id, an OData
-// annotation and a path are never rewritten, so every link still finds what it names. A body that is not one JSON
-// value holds none, and is not one (ok false).
-func texts(body []byte) (_ []text, ok bool) {
+// texts are the strings and the numbers of a JSON body that a replica rewrites, in order. A member's name, an Id, a path and
+// an OData annotation but the entity tag, which the ETag header repeats, are never rewritten, so every link still finds what
+// it names. A body that is not one JSON value holds none, and is not one (ok false).
+func texts(body []byte) (_ []span, ok bool) {
 	d := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	var out []text
+	var out []span
 	var walk func(member string) error
 	walk = func(member string) error {
 		switch d.PeekKind() {
@@ -401,16 +433,20 @@ func texts(body []byte) (_ []text, ok bool) {
 			}
 			_, err = d.ReadToken()
 			return err
-		case '"':
+		case '"', '0':
 			raw, err := d.ReadValue()
 			if err != nil {
 				return err
 			}
-			v := raw[1 : len(raw)-1]
-			if member != "Id" && !strings.Contains(member, "@odata.") && !bytes.HasPrefix(v, []byte("/")) &&
-				!bytes.HasPrefix(v, []byte(`\/`)) {
-				end := int(d.InputOffset()) - 1
-				out = append(out, text{member, end - len(v), end})
+			end, number := int(d.InputOffset()), raw.Kind() == '0'
+			start := end - len(raw)
+			if !number {
+				start, end = start+1, end-1
+			}
+			v := body[start:end]
+			named := member == "Id" || strings.Contains(member, "@odata.") && !strings.HasSuffix(member, "@odata.etag")
+			if !named && !bytes.HasPrefix(v, []byte("/")) && !bytes.HasPrefix(v, []byte(`\/`)) {
+				out = append(out, span{member, start, end, number})
 			}
 			return nil
 		}
@@ -490,23 +526,85 @@ func escapedRune(raw []byte, i int) (rune, int) {
 	return r, i + 6
 }
 
-// sweep is body as the replica serves it. In each string it rewrites, and in a body that is not JSON as one text,
-// each text it swaps standing apart from letters and digits, escapes read as what they write, is replaced in its own
-// case, the longest first; a short one only where it is the whole string, a URL's host, or its member classes it. A
-// body it changes nothing in is body itself.
+// sweep is body as the replica serves it: rewritten in each string and number it holds, or in a body that is not JSON as one
+// text. A body it changes nothing in is body itself.
 func (r *replica) sweep(body []byte) []byte {
 	if len(r.swaps) == 0 {
 		return body
 	}
 	ts, ok := texts(body)
 	if !ok {
-		ts = []text{{start: 0, end: len(body)}}
+		ts = []span{{end: len(body)}}
 	}
+	return r.rewrite(body, ts, ok)
+}
+
+// vocabulary are the headers whose value is a count, a date or a word of HTTP's own, which is no identity however it reads.
+var vocabulary = map[string]bool{"age": true, "allow": true, "cache-control": true, "connection": true,
+	"content-encoding": true, "content-length": true, "content-type": true, "date": true, "expires": true,
+	"keep-alive": true, "last-modified": true, "odata-version": true, "retry-after": true, "transfer-encoding": true,
+	"vary": true}
+
+// located is a path in a header's value, with the scheme and authority of its URL before it, if any.
+var located = regexp.MustCompile(`(?:^|[\s<"'=,;])` +
+	`(?:([A-Za-z][A-Za-z0-9+.-]*://[^/?#\s<>"']*)(?:[/?#][^\s<>"']*)?|(/[^\s<>"']*))`)
+
+// headerTexts are the parts of h's value that a replica rewrites, in order: all of it but its paths, which find resources as
+// a body's links do. The scheme and authority of a URL are a part of their own.
+func headerTexts(h importer.Header) []span {
+	if vocabulary[strings.ToLower(h.Name)] {
+		return nil
+	}
+	var out []span
+	add := func(start, end int) {
+		if start < end {
+			out = append(out, span{member: h.Name, start: start, end: end})
+		}
+	}
+	at := 0
+	for _, m := range located.FindAllStringSubmatchIndex(h.Value, -1) {
+		if url := m[2]; url >= 0 {
+			add(at, url)
+			add(url, m[3])
+		} else {
+			add(at, m[4])
+		}
+		at = m[1]
+	}
+	add(at, len(h.Value))
+	return out
+}
+
+// head is hs as the replica serves them; hs itself where it changes none.
+func (r *replica) head(hs []importer.Header) []importer.Header {
+	out := hs
+	for i, h := range hs {
+		if v := string(r.rewrite([]byte(h.Value), headerTexts(h), false)); v != h.Value {
+			if &out[i] == &hs[i] {
+				out = slices.Clone(hs) // a store may have lent hs
+			}
+			out[i].Value = v
+		}
+	}
+	return out
+}
+
+// rewrite is raw with what the replica swaps replaced in the spans ts, whose escapes are read as what they write where
+// escaped. In a string each text it swaps standing apart from letters and digits is replaced in its own case, the longest
+// first; a short one only where it is the whole string, a URL's host, or its member classes it. A number is replaced whole,
+// a short one only where its member classes it: elsewhere it may count something.
+func (r *replica) rewrite(raw []byte, ts []span, escaped bool) []byte {
 	var out []byte
-	at := 0 // the bytes of body before this are in out
+	at := 0 // the bytes of raw before this are in out
 	for _, t := range ts {
-		raw := body[t.start:t.end]
-		dec, off := decoded(raw, ok)
+		written := raw[t.start:t.end]
+		if t.number {
+			if to, ok := r.numbers[string(written)]; ok && (len(written) >= short || r.members[t.member]) {
+				out, at = append(append(out, raw[at:t.start]...), to...), t.end
+			}
+			continue
+		}
+		dec, off := decoded(written, escaped)
 		hostAt, hostEnd, isURL := urlHost(dec)
 		for i := 0; i < len(dec); i++ {
 			if i > 0 && alnum(dec[i-1]) {
@@ -522,8 +620,8 @@ func (r *replica) sweep(body []byte) []byte {
 				if !hit || n < short && n != len(dec) && !r.members[t.member] && !atHost {
 					continue
 				}
-				out = append(out, body[at:t.start+off.at(i)]...)
-				out = append(out, written(styled(found, to), found, raw, off, i)...)
+				out = append(out, raw[at:t.start+off.at(i)]...)
+				out = append(out, inPlace(styled(found, to), found, written, off, i)...)
 				at = t.start + off.at(i+n)
 				i += n - 1
 				break
@@ -531,15 +629,15 @@ func (r *replica) sweep(body []byte) []byte {
 		}
 	}
 	if out == nil {
-		return body
+		return raw
 	}
-	return append(out, body[at:]...)
+	return append(out, raw[at:]...)
 }
 
-// written is to as it is written in place of found, which stands at i of the text decoded from raw at off: each
+// inPlace is to as it is written in place of found, which stands at i of the text decoded from raw at off: each
 // character to keeps of found, where to keeps found's length, written as found writes it, escapes and all; else a
 // slash escaped if found escapes one.
-func written(to, found string, raw []byte, off offsets, i int) []byte {
+func inPlace(to, found string, raw []byte, off offsets, i int) []byte {
 	if len(to) != len(found) {
 		if bytes.Contains(raw[off.at(i):off.at(i+len(found))], []byte(`\/`)) {
 			to = strings.ReplaceAll(to, "/", `\/`)
@@ -562,28 +660,29 @@ type served struct {
 	r *replica
 }
 
+// answer is x as the replica serves it: a declared defect as captured.
+func (r *replica) answer(x importer.Resource) importer.Resource {
+	if x.Defect == "" {
+		x.Body, x.Headers = r.sweep(x.Body), r.head(x.Headers)
+	}
+	return x
+}
+
 func (s served) swept(rs []importer.Resource) []importer.Resource {
 	for i := range rs {
-		if rs[i].Defect == "" {
-			rs[i].Body = s.r.sweep(rs[i].Body)
-		}
+		rs[i] = s.r.answer(rs[i])
 	}
 	return rs
 }
 
-func (s served) one(r importer.Resource, ok bool) (importer.Resource, bool) {
-	if r.Defect == "" {
-		r.Body = s.r.sweep(r.Body)
-	}
-	return r, ok
-}
+func (s served) one(r importer.Resource, ok bool) (importer.Resource, bool) { return s.r.answer(r), ok }
 
 func (s served) Resources() []importer.Resource { return s.swept(s.Store.Resources()) }
 
 func (s served) Lent() iter.Seq[importer.Resource] {
 	return func(yield func(importer.Resource) bool) {
 		for r := range s.Store.Lent() {
-			if r, _ = s.one(r, true); !yield(r) {
+			if !yield(s.r.answer(r)) {
 				return
 			}
 		}
@@ -606,11 +705,13 @@ func (s served) Query(path, query string) (importer.Resource, bool) {
 
 func (s served) Queries() []importer.Resource { return s.swept(s.Store.Queries()) }
 
+// Probes are the capture's, each with the tag it sent as the replica tags what it asked for.
 func (s served) Probes() []importer.Probe {
 	ps := s.Store.Probes()
-	for i := range ps {
-		if ps[i].Answer != nil && ps[i].Answer.Defect == "" {
-			ps[i].Answer.Body = s.r.sweep(ps[i].Answer.Body)
+	for i, p := range ps {
+		ps[i].Tag = s.r.head([]importer.Header{{Name: "If-None-Match", Value: p.Tag}})[0].Value
+		if p.Answer != nil {
+			*p.Answer = s.r.answer(*p.Answer)
 		}
 	}
 	return ps

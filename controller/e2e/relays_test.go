@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // answering is a relay that answers with its own tag, opens as open says and gives its own not-ready body and depth.
@@ -29,12 +29,12 @@ type answering struct {
 
 func (r *answering) Open(machine.Instant) bool { return r.open }
 
-func (r *answering) Relay(_ context.Context, req *controller.Request, _ machine.Instant) controller.Answer {
+func (r *answering) Relay(_ context.Context, req *controller.Request, _ controller.View) controller.Answer {
 	r.paths, r.frozen = append(r.paths, req.Path), append(r.frozen, req.Frozen())
 	return controller.Answer{Status: 200, Body: []byte(r.tag)}
 }
 
-func (r *answering) Failure(path string, status int, _ machine.Instant) controller.Answer {
+func (r *answering) Failure(path string, status int, _ controller.View) controller.Answer {
 	return controller.Answer{Status: status, Body: []byte("failure of " + r.tag + " at " + path)}
 }
 
@@ -156,7 +156,7 @@ func TestRelaysExpandDepth(t *testing.T) {
 	}
 	r := reader{bodies: bodies}
 	expand := func(a, b *answering) string {
-		reads := controller.WithQueries(controller.Reads{From: r, Bounds: redfish.Bounds{Bodies: 64, Bytes: 1 << 20},
+		reads := controller.WithQueries(controller.Reads{From: r, Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20},
 			Bounded: func() {}, Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{
 				"": {V: profile.Expansion{Levels: 3}}}}})
 		s, _ := twoRelays(t, a, b, bodies, reads)

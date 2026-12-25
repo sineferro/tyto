@@ -8,18 +8,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/node/board"
 )
 
-func deviceRig(t *testing.T, rule string) (*replay, devicePart) {
+func deviceRig(t *testing.T, rule string) (*replay, endpoint.Part) {
 	t.Helper()
 	r := modelServed(t, levelRig(t, "stepped", machines.Replace("platforms/stepped/hardware.yaml",
 		"bios.fw: {realisedBy: host-reset}", "bios.fw: "+rule)))
-	return r, devicePart{n: r.n, id: answerer.BMC, x: platform.RecipeI2C{Of: "bios", Firmware: "fw"}}
+	return r, board.Device(r.n.board(answerer.BMC), answerer.BMC, platform.RecipeI2C{Of: "bios", Firmware: "fw"})
 }
 
 // stillWanted is the answer of a device that has not had to give its update up.
@@ -42,7 +43,7 @@ func TestEmulatedFirmwareDevice(t *testing.T) {
 				t.Error("a second flash of a part that is applying was taken")
 			}
 			r.clk.Advance(30 * time.Second)
-			d.n.Machine().View()
+			r.n.Machine().View()
 			if got := d.State(); got.Applying || got.Pending != "3.1" || got.Active != "3.0" || got.FellBack {
 				t.Errorf("landed: %+v", got)
 			}
@@ -95,18 +96,18 @@ func TestEmulatedFirmwareDevice(t *testing.T) {
 		}
 		t.Run("a part left dark is gone", func(t *testing.T) {
 			r := replaceable(t)
-			d := devicePart{n: r.n, id: answerer.BMC, x: platform.RecipeI2C{Of: "bmc", Firmware: "image"}}
+			d := board.Device(r.n.board(answerer.BMC), answerer.BMC, platform.RecipeI2C{Of: "bmc", Firmware: "image"})
 			if d.State().Gone {
 				t.Fatal("gone before the cut")
 			}
-			brick(t, r)
+			bmcBricked(t, r)
 			if !d.State().Gone {
 				t.Error("a dark part is not gone")
 			}
 		})
 		t.Run("a flash is the device's controller's, which must flash the part", func(t *testing.T) {
-			_, d := deviceRig(t, "{realisedBy: host-reset}")
-			d.id = "hmc"
+			r, _ := deviceRig(t, "{realisedBy: host-reset}")
+			d := board.Device(r.n.board("hmc"), "hmc", platform.RecipeI2C{Of: "bios", Firmware: "fw"})
 			if d.Flash("3.1", stillWanted) {
 				t.Error("a flash from a controller that does not flash the part was taken")
 			}

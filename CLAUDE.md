@@ -6,6 +6,10 @@ held in roosts (repositories of families, sanitizer rule files, platform trees, 
 never code in tyto. Module `github.com/sineferro/tyto`, Go 1.27, unix only (Linux, macOS, the BSDs). Windows is out of
 scope and settled: no Windows code paths, shims, CI, install notes or review findings.
 
+What reads and makes the data is in roost, `github.com/sineferro/roost`, which tyto imports and which never imports tyto:
+the capture, record and sanitize tools, the formats, and packages such as `wire`, `yamlfile`, `exit` and `clock`. A change to
+one of them is made there. To work on both, use a Go workspace outside both; never commit a `replace` or a `go.work`.
+
 Read `docs/concepts.md` first, then the package comment of the package you are changing. `CONTRIBUTING.md` is the human
 version of the rules below. Rules for this machine alone, if any, are in `CLAUDE.local.md` (git-ignored); read it too
 when it exists.
@@ -45,7 +49,7 @@ go test -tags testhooks -race -count=1 $PKGS
 make gate GATES=testing/gates/<file>.txt                               # a gates file; several, space-separated, share one run
 make gate ROOST=<dir> GATES=<file>                                     # only its case lines, on another roost's scenarios
 go test -count=1 ./internal/dev/gatecheck                              # after changing any gates file
-scripts/release-mutants.sh                                             # after changing a !testhooks file or RELEASEALSO
+scripts/release-mutants.sh                                             # after changing a !testhooks file
 make reaper                                                            # after changing internal/qemu: every QEMU under the reaper
 ```
 
@@ -61,7 +65,7 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   cases and the packages they run in. A case line, `NAME T-X-007: scenario [scenario...]`, names one case that the
   scenarios carry, by their names in the test roost. An id has one carrier, never both. `make gate` runs the suites, and
   the scenarios the case lines name on the test roost, and judges each file against both; it runs `tools.txt` by
-  default. CI's unit workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `proxy.txt`, `ipmi.txt`,
+  default. CI's unit workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`,
   `host.txt` and `emulated.txt` with one `make gate-ci FROM=<file>`, which takes the Go cases from the uncached tagged pass
   of `make test COUNT=1 JSONDIR=<dir>` (`<dir>/test-hooks.json`) instead of running them again. `make gate ROOST=<dir>`
   runs only the case lines, on that roost's scenarios of those names: a case whose scenarios the roost lacks is pending,
@@ -69,7 +73,8 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   fails `go test ./internal/dev/gatecheck`. `host-vm.txt` holds the cases only the host journeys carry, which need QEMU;
   `make journeys` judges it, and the unit workflow does not. `emulated.txt` holds the cases of a controller that runs
   its own firmware which need no emulator, and the unit workflow judges it too; `emulated-live.txt` holds those only the
-  live tests carry, a suite for each journey, which need QEMU and the public images and which `make emulation` judges.
+  live tests carry, a suite for each journey or part of one, which need QEMU and the public images and which
+  `make emulation` judges.
 - `$PKGS` is each changed package `$t` (its import path) and every package that depends on it, directly or not, tests
   included:
 
@@ -80,16 +85,16 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 
 - `make check` (lint, spdx, test, race over the whole tree) runs before a merge, not on every change. CI checks lint and
   the short tests on every push; the full tests (the untagged pass, `make test-release`, runs only the tests the tag
-  leaves out and those `RELEASEALSO` names), the gates (judged from the full tests' tagged pass), the race run (two
+  leaves out), the gates (judged from the full tests' tagged pass), the race run (two
   parallel jobs, `make race PART=k/2`, only the packages whose test binaries start goroutines and those `RACEALSO`
   names, with every e2e package named there or in `RACESKIP`) and the build (a job per target, building and checking the
   release binary; the amd64 job of each system but linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`) run on
-  every push to `main` and on every pull request. A release from the releases page re-runs none: its commit must be on
-  `main` and have passed them all. It calls the build with its version stamp and ships the seven binaries with an SBOM
-  and an attestation each.
+  every push to `main` and on every pull request. A release, which a pushed tag starts, re-runs none: its commit must be
+  on `main` and have passed them all. It calls the build with its version stamp and puts the seven binaries, with an SBOM
+  and an attestation each, on a draft release, which the owner publishes.
 - A file only the release build compiles (`!testhooks`) is pinned by the untagged pass alone. `scripts/release-mutants.sh`
   breaks each such file in a copy of the tree and fails unless `make test-release` catches every break: run it when a
-  `!testhooks` file or `RELEASEALSO` changes, and give a new release file a mutant there.
+  `!testhooks` file changes, and give a new release file a mutant there.
 - Fuzz only the targets whose code changed: `go test -tags testhooks -run '^$' -fuzz '^FuzzX$' <pkg>`. `make fuzz` runs
   every target and is for milestones. Seeds always run as ordinary tests.
 - A flaky test is a bug. Fix it, and prove the fix with `-count=500` on that test alone (`-run`).
@@ -98,23 +103,23 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 ## Code standards
 
 - Tight code: no slop, no API without a caller, no knob nothing sets.
-- Standard library first, then the de facto library for the job: Cobra (only in `internal/cli`), `log/slog`, `os.Root`,
-  `go.yaml.in/yaml/v3` through `internal/yamlread`. Custom code needs a stated reason, as `internal/wire` has:
-  `net/http` canonicalises headers and hides the bytes tyto must record and replay. Avoiding a dependency is not a
-  reason.
+- Standard library first, then the de facto library for the job: Cobra (only in `internal/command` and roost's
+  `cli`), `log/slog`, `os.Root`, `go.yaml.in/yaml/v3` through roost's `yamlfile`. Custom code needs a stated reason, as
+  roost's `wire` has: `net/http` canonicalises headers and hides the bytes tyto must replay. Avoiding a dependency is
+  not a reason.
 - The release binary links only the modules in `scripts/release-modules.txt`; `release_test.go` enforces it.
-- No wall clock and no `math/rand` in logic. Time comes through the `clock` package. In tests use `clock.Driven` for
+- No wall clock and no `math/rand` in logic. Time comes through roost's `clock` package. In tests use `clock.Driven` for
   anything that takes a clock, and `testing/synctest` only to bound a timer that cannot be injected.
 - Vendor-neutral core: a difference between machines is a difference in roost data. New behaviour arrives only as a
   capability named for what it does, switched on and parameterised from config, proved on an artificial machine in
   the test roost (`testing/roost/`). Never a branch on a vendor, product or firmware level.
-- New inputs are tyto's own formats. `docs/concepts.md` names the outside forms tyto still reads.
+- New inputs are roost's formats or tyto's own.
 - Comments:
   - Doc comments state an exported item's contract: what it does, what it promises, what it hides.
   - Other comments say why, for choices a reader would not guess.
   - Never narrate how the code works.
 - Errors: package sentinels in fixed words, matched with `errors.Is`, never quoting input. Exit codes come from
-  `internal/exit`: 0 to 5 shared by every command, 6 to 9 left to a program a command runs, and a tool's own from 10 up,
+  roost's `exit`: 0 to 5 shared by every command, 6 to 9 left to a program a command runs, and a tool's own from 10 up,
   defined beside the code that stops with them and listed in the command's help.
 - Plain ASCII in code, comments and docs (no em dashes, curly quotes or arrows) unless the character is test data.
   Lines at most 130 columns (`lll`, tab width 4). Every `.go` file starts with `// SPDX-License-Identifier: BSD-3-Clause`.
@@ -127,10 +132,12 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 - No test passes on a stub's zero values.
 - No tautological test: a test pins behaviour a reader or client relies on, not the code's shape or incidental values.
 - A gate case is a subtest named by its case id, `t.Run("T-CAP-042", ...)`, or a case line naming the scenarios that
-  carry it, and is listed in a `testing/gates/` file. Case ids appear only there and in pull request descriptions. A new
-  case takes the next free number in its suite.
+  carry it, and is listed in a `testing/gates/` file; `go test ./internal/dev/gatecheck` fails for one that is not. Case
+  ids appear only there and in pull request descriptions. A new case takes the next free number in its suite.
 - A case whose fixture is missing is written anyway and reports pending (a skip whose message starts `PENDING`); it is
   never silently skipped.
+- The tests of `x.go` are in `x_test.go`, or `x_<aspect>_test.go`. `x_internal_test.go` is only for tests that need the
+  package's own names where `x_test.go` is an external test (`package p_test`).
 - Tests run with `-tags testhooks`. Hooks never reach the release build.
 - Test helpers never take names the implementation would naturally use (`session`, `usage`); prefer `login`,
   `wantUsage`. Tests share the package.
@@ -150,7 +157,7 @@ exhausting a run.
 - Errors and logs never quote input bytes; they use a fixed vocabulary, locations and counts.
 - Stream bodies under a size cap. Bound every input per item, per link and in total, by count and by bytes: a count
   cap alone once let a chain of large links exhaust memory.
-- One bounded parse path per kind of input: hand-written YAML through `internal/yamlread`, bodies through the strict
+- One bounded parse path per kind of input: hand-written YAML through roost's `yamlfile`, bodies through the strict
   JSON decoder. A second, unbounded decode path, snapshots included, is a hole.
 - Logout and cleanup run on every exit path, panics included (deferred).
 - A run removes only what it made itself, never a parent it found missing. Raw output is never served and never
@@ -178,14 +185,13 @@ exhausting a run.
 - In a copy, never run `git checkout`, `switch`, `stash`, `reset`, `restore`, `clean` or `rebase`: an older revision
   can bring back files the copy left out. Read old versions with `git show <rev>:<path>`. Branch with
   `git branch <name> && git symbolic-ref HEAD refs/heads/<name>`, which starts the branch at the copy's HEAD.
-- Searches name their paths (`git ls-files -- capture internal node ...`, explicit package directories). Never a
+- Searches name their paths (`git ls-files -- controller internal node ...`, explicit package directories). Never a
   whole-tree `grep -r` or `git grep` that relies on an exclusion.
 - Stop only the processes you started, by PID. Never `pkill` or `killall`.
 - Never run `cd` into this repository from a backgrounded command, and leave no files in it.
 - Brief an agent fully: it knows only its prompt. Give it these rules, the scratch directory, the copy recipe, the
   packages it owns and the checks it must pass. Tell it Windows is out of scope.
-- Two agents never edit the same file at once. `node` and `sanitize` are each one test binary: run their tests one at
-  a time.
+- Two agents never edit the same file at once. `node` is one test binary: run its tests one at a time.
 - Never trust an agent's "green": rerun its checks by exit code.
 - Depth scales with the change: a trivial change (Makefile, wrapping, doc tweak) needs only the checks; contained
   logic needs tests first and one review; a new tool, parser, anything guarding raw data, and concurrency get tests

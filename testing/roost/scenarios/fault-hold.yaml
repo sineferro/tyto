@@ -1,5 +1,5 @@
 # A reading held shows its hold where it is shown, through an AC cycle, until it is released.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [thermal]
 with: {signal: fan1.speed0, computer: host}

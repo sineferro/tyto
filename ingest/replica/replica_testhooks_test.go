@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/identity"
-	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/admitted"
 )
 
 // A node draws no address its capture's text holds where no draw swaps it, such as one in free text: serving that
@@ -30,7 +30,7 @@ func TestReplicaPresentAddresses(t *testing.T) {
 			recs = append(recs, rec("/redfish/v1/Managers/1/VirtualMedia/1",
 				`{"@odata.id":"/redfish/v1/Managers/1/VirtualMedia/1","Note":"`+note+`"}`))
 		}
-		return importedFrom(t, nodetest.Dumped(t, recs))
+		return importedFrom(t, admitted.Dumped(t, recs))
 	}
 	// The draw takes the first candidate the options leave free, as the real one redraws.
 	candidates := []string{"192.0.2.84", "192.0.2.85"}

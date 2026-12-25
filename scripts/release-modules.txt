@@ -1,5 +1,6 @@
 # Modules the release binary may link, one path per line. A module not listed fails the release.
 github.com/danielgtaylor/huma/v2
+github.com/sineferro/roost
 github.com/spf13/cobra
 github.com/spf13/pflag
 go.yaml.in/yaml/v3

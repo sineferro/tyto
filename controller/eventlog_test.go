@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/stepclock"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // history is a machine whose events are fixed, and which may have dropped those before them.
@@ -30,9 +31,9 @@ func (h *history) View() machine.Instant { return seqAt(h.at) }
 
 type seqAt uint64
 
-func (s seqAt) Now() time.Time                          { return time.Time{} }
-func (s seqAt) Seq() uint64                             { return uint64(s) }
-func (s seqAt) Value(machine.Key) (machine.Value, bool) { return machine.Value{}, false }
+func (s seqAt) Now() time.Time                           { return time.Time{} }
+func (s seqAt) Seq() uint64                              { return uint64(s) }
+func (s seqAt) Value(statekey.Key) (machine.Value, bool) { return machine.Value{}, false }
 
 // A log takes each machine event once, from those after the last it took; where the machine has dropped some of those,
 // it takes none of what is left and goes on from the machine's present.
@@ -103,17 +104,17 @@ func TestHoldPutsOffTheLogs(t *testing.T) {
 // and entries dated, each id above the one before and below the next.
 func TestCheckLogs(t *testing.T) {
 	at := time.Unix(1, 0)
-	ok := LogKept{Name: "sel", Captured: 0, Next: 3, Entries: []Appended{{ID: 1, At: at}, {ID: 2, At: at}}}
-	if err := (&logbook{}).check([]LogKept{ok}); err != nil {
+	ok := SavedLog{Name: "sel", Captured: 0, Next: 3, Entries: []AppendedEntry{{ID: 1, At: at}, {ID: 2, At: at}}}
+	if err := (&logbook{}).check([]SavedLog{ok}); err != nil {
 		t.Errorf("check of a well formed log = %v, want nil", err)
 	}
-	for name, ks := range map[string][]LogKept{
+	for name, ks := range map[string][]SavedLog{
 		"a log named twice":         {ok, ok},
 		"a negative count captured": {{Name: "sel", Captured: -1, Next: 1}},
 		"no id next":                {{Name: "sel", Next: 0}},
-		"entries out of order":      {{Name: "sel", Next: 3, Entries: []Appended{{ID: 2, At: at}, {ID: 1, At: at}}}},
-		"an entry at the next id":   {{Name: "sel", Next: 2, Entries: []Appended{{ID: 2, At: at}}}},
-		"an entry of no date":       {{Name: "sel", Next: 2, Entries: []Appended{{ID: 1}}}},
+		"entries out of order":      {{Name: "sel", Next: 3, Entries: []AppendedEntry{{ID: 2, At: at}, {ID: 1, At: at}}}},
+		"an entry at the next id":   {{Name: "sel", Next: 2, Entries: []AppendedEntry{{ID: 2, At: at}}}},
+		"an entry of no date":       {{Name: "sel", Next: 2, Entries: []AppendedEntry{{ID: 1}}}},
 	} {
 		if err := (&logbook{}).check(ks); err == nil {
 			t.Errorf("check of %s = nil, want refused", name)
@@ -210,7 +211,7 @@ func TestCapturedLogNewestFirst(t *testing.T) {
 			holds("1"))
 	}
 	s.book.mu.Lock()
-	s.book.append(s.book.logs[0], Appended{Entry: "noted"}, clk.Now())
+	s.book.append(s.book.logs[0], AppendedEntry{Entry: "noted"}, clk.Now())
 	s.book.mu.Unlock()
 	got, _, _ := resourceOf(s.book.logs, "/log/Entries")
 	var ids []string

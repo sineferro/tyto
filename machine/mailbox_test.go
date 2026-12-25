@@ -9,17 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
 var (
-	bootOrder    = machine.Region("host", machine.BootEntries)
-	consumed     = machine.Region("host", machine.BootConsumed)
-	consumedNext = machine.Region("host", machine.BootConsumedNext)
-	slot1        = machine.Attached("host", "VirtualMedia1")
-	slot2        = machine.Attached("host", "VirtualMedia2")
-	hung         = machine.Faulted("host", machine.FaultPostHang)
+	bootOrder    = statekey.Region("host", statekey.BootEntries)
+	consumed     = statekey.Region("host", statekey.BootConsumed)
+	consumedNext = statekey.Region("host", statekey.BootConsumedNext)
+	slot1        = statekey.Attached("host", "VirtualMedia1")
+	slot2        = statekey.Attached("host", "VirtualMedia2")
+	hung         = statekey.Faulted("host", statekey.FaultPostHang)
 )
 
 func order(entries ...string) machine.Command {
@@ -31,11 +32,11 @@ func attach(slot, image string) machine.Command {
 }
 
 func hang(state string) machine.Command {
-	return cmd(operator, machine.Fault{Target: "host", Name: machine.FaultPostHang, Arg: state})
+	return cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultPostHang, Arg: state})
 }
 
 func unhang() machine.Command {
-	return cmd(operator, machine.Fault{Target: "host", Name: machine.FaultPostHang, Clear: true})
+	return cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultPostHang, Clear: true})
 }
 
 // The boot order is mailbox state the firmware reads: a controller writes it whole, and boots keep it.
@@ -74,14 +75,14 @@ func TestMediaAttachment(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 		applied(t, m, attach("VirtualMedia1", "//share.example/iso/a.iso"),
 			attach("VirtualMedia2", "http://images.example/b.iso"))
-		want := map[machine.Key]machine.Value{slot1: valid("//share.example/iso/a.iso"),
+		want := map[statekey.Key]machine.Value{slot1: valid("//share.example/iso/a.iso"),
 			slot2: valid("http://images.example/b.iso")}
 		booted(t, m, clk)
 		if got := read(m.View(), slot1, slot2); !maps.Equal(got, want) {
 			t.Errorf("attachments %+v, want %+v", got, want)
 		}
 		mustDo(t, m, attach("VirtualMedia1", ""), machine.Applied)
-		if got := read(m.View(), slot1, slot2); !maps.Equal(got, map[machine.Key]machine.Value{slot2: want[slot2]}) {
+		if got := read(m.View(), slot1, slot2); !maps.Equal(got, map[statekey.Key]machine.Value{slot2: want[slot2]}) {
 			t.Errorf("after a detach %+v, want only the second slot", got)
 		}
 	})
@@ -121,7 +122,7 @@ func TestConsumedTarget(t *testing.T) {
 			clk.Advance(time.Hour)
 			applied(t, m, hostOff, bootReq(c.target, c.next, c.continuous))
 			booted(t, m, clk)
-			want := map[machine.Key]machine.Value{consumed: valid(c.target)}
+			want := map[statekey.Key]machine.Value{consumed: valid(c.target)}
 			if c.next != "" {
 				want[consumedNext] = valid(c.next)
 			}
@@ -135,7 +136,7 @@ func TestConsumedTarget(t *testing.T) {
 		mustDo(t, m, bootReq("UefiBootNext", "Boot0002", false), machine.Applied)
 		booted(t, m, clk)
 		booted(t, m, clk)
-		want := map[machine.Key]machine.Value{consumed: valid("UefiBootNext"), consumedNext: valid("Boot0002")}
+		want := map[statekey.Key]machine.Value{consumed: valid("UefiBootNext"), consumedNext: valid("Boot0002")}
 		if got := read(m.View(), consumed, consumedNext); !maps.Equal(got, want) {
 			t.Errorf("after a second boot %+v, want the first boot's record %+v", got, want)
 		}
@@ -147,8 +148,8 @@ func TestDisabledRequest(t *testing.T) {
 	m, clk := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 	mustDo(t, m, cmd(bmc, machine.Boot{Computer: "host", Target: "Cd", Mode: "Legacy", Disabled: true}), machine.Applied)
 	booted(t, m, clk)
-	want := map[machine.Key]machine.Value{bootTarget: valid("Cd"), bootMode: valid("Legacy"),
-		bootEnabled: valid(machine.Disabled)}
+	want := map[statekey.Key]machine.Value{bootTarget: valid("Cd"), bootMode: valid("Legacy"),
+		bootEnabled: valid(statekey.Disabled)}
 	if got := read(m.View(), bootTarget, bootMode, bootEnabled, consumed); !maps.Equal(got, want) {
 		t.Errorf("after a boot %+v, want the request held and nothing consumed %+v", got, want)
 	}
@@ -162,12 +163,12 @@ func TestPostHang(t *testing.T) {
 		m, clk := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 		applied(t, m, hang(memInit), bootReq("Pxe", "", false), stageQuiet, hostOn)
 		if got := read(m.View(), quietApplied, quietStaged); !maps.Equal(got,
-			map[machine.Key]machine.Value{quietApplied: valid("Disabled")}) {
+			map[statekey.Key]machine.Value{quietApplied: valid("Disabled")}) {
 			t.Errorf("at the first POST state the settings read %+v, want applied", got)
 		}
 		clk.Advance(time.Hour)
 		got := read(m.View(), hostBoot, bootTarget, consumed)
-		want := map[machine.Key]machine.Value{hostBoot: valid(memInit), bootTarget: valid("Pxe")}
+		want := map[statekey.Key]machine.Value{hostBoot: valid(memInit), bootTarget: valid("Pxe")}
 		if !maps.Equal(got, want) {
 			t.Errorf("an hour into a hung POST %+v, want %+v", got, want)
 		}
@@ -223,9 +224,9 @@ func TestPostHang(t *testing.T) {
 		mustDo(t, m, hang(canary), machine.Invalid)
 		mustDo(t, m, hang(complete), machine.Invalid)
 		mustDo(t, m, hang(""), machine.Invalid)
-		mustDo(t, m, cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultPostHang, Arg: memInit}),
+		mustDo(t, m, cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultPostHang, Arg: memInit}),
 			machine.Invalid)
-		mustDo(t, m, cmd(bmc, machine.Fault{Target: "host", Name: machine.FaultPostHang, Arg: memInit}),
+		mustDo(t, m, cmd(bmc, machine.Fault{Target: "host", Name: statekey.FaultPostHang, Arg: memInit}),
 			machine.Unreachable)
 		if got := read(m.View(), hung); len(got) != 0 {
 			t.Errorf("refused hangs left %+v", got)
@@ -265,7 +266,7 @@ func TestMailboxSnapshot(t *testing.T) {
 	}
 	t.Run("restores whole, and the hang still holds", func(t *testing.T) {
 		m := restoreInto(t, heldPost(t))
-		want := map[machine.Key]machine.Value{bootOrder: valid(`["Boot0002","Boot0001"]`),
+		want := map[statekey.Key]machine.Value{bootOrder: valid(`["Boot0002","Boot0001"]`),
 			slot1: valid("//share.example/a.iso"), consumed: valid("UefiBootNext"), consumedNext: valid("Boot0001"),
 			hung: valid(memInit), hostBoot: valid(memInit)}
 		if got := read(m.View(), bootOrder, slot1, consumed, consumedNext, hung, hostBoot); !maps.Equal(got, want) {
@@ -280,10 +281,10 @@ func TestMailboxSnapshot(t *testing.T) {
 		"a boot order with an empty entry":        withText(t, blob, bootOrder, `["Boot0001",""]`),
 		"an attachment with no image":             withText(t, blob, slot1, ""),
 		"an attachment of no computer": mutate(t, blob, func(v map[string]any) {
-			stateOf(v)[machine.Attached("gpu1", "VirtualMedia1").String()] = map[string]any{"text": "x", "validity": "valid"}
+			stateOf(v)[statekey.Attached("gpu1", "VirtualMedia1").String()] = map[string]any{"text": "x", "validity": "valid"}
 		}),
 		"an attachment to a slot with no name": mutate(t, blob, func(v map[string]any) {
-			stateOf(v)[machine.Attached("host", "").String()] = map[string]any{"text": "x", "validity": "valid"}
+			stateOf(v)[statekey.Attached("host", "").String()] = map[string]any{"text": "x", "validity": "valid"}
 		}),
 		"a hang at no POST state": withText(t, blob, hung, canary),
 		"a hang at boot complete": mutate(t, blob, func(v map[string]any) {
@@ -298,19 +299,19 @@ func TestMailboxSnapshot(t *testing.T) {
 			delete(stateOf(v), hung.String())
 		}),
 		"a failed apply shown on a host that states none": mutate(t, blob, func(v map[string]any) {
-			stateOf(v)[machine.Region("host", machine.ApplyFailed).String()] = map[string]any{"text": "A.1",
+			stateOf(v)[statekey.Region("host", statekey.ApplyFailed).String()] = map[string]any{"text": "A.1",
 				"validity": "valid"}
 		}),
 		"a failed apply armed on a host that states none": mutate(t, blob, func(v map[string]any) {
-			stateOf(v)[machine.Faulted("host", machine.FaultApplyFails).String()] = map[string]any{"text": "A.1",
+			stateOf(v)[statekey.Faulted("host", statekey.FaultApplyFails).String()] = map[string]any{"text": "A.1",
 				"validity": "valid"}
 		}),
 		"a host fault holding text": mutate(t, blob, func(v map[string]any) {
-			stateOf(v)[machine.Faulted("host", machine.FaultUnconsumed).String()] = map[string]any{"text": "x",
+			stateOf(v)[statekey.Faulted("host", statekey.FaultUnconsumed).String()] = map[string]any{"text": "x",
 				"validity": "valid"}
 		}),
 		"an emptying on a host whose settings no part holds": mutate(t, blob, func(v map[string]any) {
-			stateOf(v)[machine.Region("host", machine.SettingsEmptied).String()] = map[string]any{"text": "bios",
+			stateOf(v)[statekey.Region("host", statekey.SettingsEmptied).String()] = map[string]any{"text": "bios",
 				"validity": "valid"}
 		}),
 	} {
@@ -323,7 +324,7 @@ func TestMailboxSnapshot(t *testing.T) {
 		hosts["host"] = h
 		o := rigOpts{state: standby(), hosts: hosts}
 		data := mutate(t, saved(t, build(t, o)), func(v map[string]any) {
-			stateOf(v)[machine.Faulted("host", machine.FaultNoBoot).String()] = map[string]any{"text": "",
+			stateOf(v)[statekey.Faulted("host", statekey.FaultNoBoot).String()] = map[string]any{"text": "",
 				"validity": "valid"}
 		})
 		if err := build(t, o).Restore(bytes.NewReader(data)); !errors.Is(err, machine.ErrSnapshot) {
@@ -334,7 +335,7 @@ func TestMailboxSnapshot(t *testing.T) {
 		clk := clock.NewDriven(epoch)
 		o := rigOpts{state: standby(), hosts: failingHost(true), clk: clk}
 		m := build(t, o)
-		fail := cmd(operator, machine.Fault{Target: "host", Name: machine.FaultApplyFails, Arg: "A.1"})
+		fail := cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultApplyFails, Arg: "A.1"})
 		applied(t, m, fail, stageQuiet)
 		booted(t, m, clk)
 		applied(t, m, fail)
@@ -367,7 +368,7 @@ func TestBootWithOrder(t *testing.T) {
 	if len(b) != before+1 {
 		t.Fatalf("%d batches, want one more", len(b)-before)
 	}
-	want := map[machine.Key]machine.Value{bootTarget: valid("Pxe"), bootOrder: valid(`["Boot0002","Boot0001"]`)}
+	want := map[statekey.Key]machine.Value{bootTarget: valid("Pxe"), bootOrder: valid(`["Boot0002","Boot0001"]`)}
 	if got := read(m.View(), bootTarget, bootOrder); !maps.Equal(got, want) {
 		t.Errorf("after the request %+v, want %+v", got, want)
 	}
@@ -382,18 +383,18 @@ func TestBootWithOrder(t *testing.T) {
 func TestStagedBootOrder(t *testing.T) {
 	m := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
 	mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: map[string]string{
-		machine.BootEntries: `["Boot0003","Boot0001"]`, machine.BootMode: "Legacy"}}), machine.Applied)
+		statekey.BootEntries: `["Boot0003","Boot0001"]`, statekey.BootMode: "Legacy"}}), machine.Applied)
 	if got := read(m.View(), bootOrder, bootMode); len(got) != 0 {
 		t.Errorf("before the POST the mailbox holds %+v", got)
 	}
 	mustDo(t, m, hostOn, machine.Applied)
-	want := map[machine.Key]machine.Value{bootOrder: valid(`["Boot0003","Boot0001"]`), bootMode: valid("Legacy")}
-	if got := read(m.View(), bootOrder, bootMode, machine.Setting("host", machine.BootEntries)); !maps.Equal(got,
+	want := map[statekey.Key]machine.Value{bootOrder: valid(`["Boot0003","Boot0001"]`), bootMode: valid("Legacy")}
+	if got := read(m.View(), bootOrder, bootMode, statekey.Setting("host", statekey.BootEntries)); !maps.Equal(got,
 		want) {
 		t.Errorf("at the first POST state %+v, want %+v", got, want)
 	}
-	for _, bad := range []map[string]string{{machine.BootEntries: "Boot0001"}, {machine.BootEntries: `[""]`},
-		{machine.BootMode: ""}} {
+	for _, bad := range []map[string]string{{statekey.BootEntries: "Boot0001"}, {statekey.BootEntries: `[""]`},
+		{statekey.BootMode: ""}} {
 		mustDo(t, m, cmd(bmc, machine.Stage{Computer: "host", Settings: bad}), machine.Invalid)
 	}
 }
@@ -410,17 +411,17 @@ func failingHost(empties bool) map[string]machine.Host {
 // A failed apply names a message its host states; one that does not, or on no host, is refused, and a clear names none.
 func TestApplyFailsArmed(t *testing.T) {
 	fails := func(target, arg string) machine.Command {
-		return cmd(operator, machine.Fault{Target: target, Name: machine.FaultApplyFails, Arg: arg})
+		return cmd(operator, machine.Fault{Target: target, Name: statekey.FaultApplyFails, Arg: arg})
 	}
 	clear := func(arg string) machine.Command {
-		return cmd(operator, machine.Fault{Target: "host", Name: machine.FaultApplyFails, Arg: arg, Clear: true})
+		return cmd(operator, machine.Fault{Target: "host", Name: statekey.FaultApplyFails, Arg: arg, Clear: true})
 	}
 	m := build(t, rigOpts{state: standby(), hosts: failingHost(true)})
 	for _, arg := range []string{"", "A.2", "kept A.1", "a b"} {
 		mustDo(t, m, fails("host", arg), machine.Invalid)
 	}
 	mustDo(t, m, fails("gpu1", "A.1"), machine.Invalid)
-	armed := machine.Faulted("host", machine.FaultApplyFails)
+	armed := statekey.Faulted("host", statekey.FaultApplyFails)
 	if got := read(m.View(), armed); len(got) != 0 {
 		t.Errorf("refused failures left %+v", got)
 	}
@@ -437,7 +438,7 @@ func TestApplyFailsArmed(t *testing.T) {
 	t.Run("a POST with nothing staged leaves it armed for the next that has", func(t *testing.T) {
 		clk := clock.NewDriven(epoch)
 		m := build(t, rigOpts{state: standby(), hosts: failingHost(false), clk: clk})
-		failed := machine.Region("host", machine.ApplyFailed)
+		failed := statekey.Region("host", statekey.ApplyFailed)
 		applied(t, m, fails("host", "A.1"))
 		booted(t, m, clk)
 		if got := read(m.View(), armed, failed); got[armed] != valid("A.1") || len(got) != 1 {

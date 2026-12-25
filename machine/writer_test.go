@@ -14,9 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // manyHardware is the signal rig with n more GPU signals, each defined by form from its index.
@@ -32,19 +33,20 @@ func noised(i int) string { return fmt.Sprintf("noise(%d, 3)", 40+i%20) }
 
 func constant(i int) string { return fmt.Sprintf("%d", 40+i%20) }
 
-// BenchmarkAdvanceLong is a 4 h advance over 500 signals: noise changes nearly every signal at every tick, and still
-// changes none once the first tick has sampled them.
+// BenchmarkAdvanceLong is an hour's advance over 2,000 signals: noise changes most signals at every tick, and still only
+// the few of the signal rig that draw.
 func BenchmarkAdvanceLong(b *testing.B) {
 	for _, name := range []string{"noise", "still"} {
 		form := map[string]func(int) string{"noise": noised, "still": constant}[name]
 		b.Run(name, func(b *testing.B) {
-			hw := manyHardware(500-len(sigHardware().Signals), form)
+			b.ReportAllocs()
+			hw := manyHardware(2000-len(sigHardware().Signals), form)
 			for range b.N {
 				b.StopTimer()
 				clk := clock.NewDriven(epoch)
 				m := build(b, rigOpts{hw: hw, state: sigOn(), clk: clk})
 				b.StartTimer()
-				clk.Advance(4 * time.Hour)
+				clk.Advance(time.Hour)
 				b.StopTimer()
 				m.Stop()
 				b.StartTimer()
@@ -53,29 +55,16 @@ func BenchmarkAdvanceLong(b *testing.B) {
 	}
 }
 
-func TestState(t *testing.T) {
-	m := build(t, rigOpts{hw: sigHardware(), state: sigOn(), clk: clock.NewDriven(epoch)})
-	in, held := m.State()
-	if want := holding(t, m); len(held) != len(want) || len(want) == 0 {
-		t.Fatalf("the state holds %d keys, want the snapshot's %d", len(held), len(want))
-	}
-	for i, c := range held {
-		if v, ok := in.Value(c.Key); !ok || v != c.Value || c.Gone || i > 0 && held[i-1].Key >= c.Key {
-			t.Errorf("key %d is %+v, want in order what the instant holds, %+v %v", i, c, v, ok)
-		}
-	}
-}
-
 // holding is every key a machine holds, read through a snapshot.
-func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
+func holding(t testing.TB, m *machine.Core) map[statekey.Key]machine.Value {
 	t.Helper()
 	var s struct {
-		State map[machine.Key]struct{ Text, Validity string } `json:"state"`
+		State map[statekey.Key]struct{ Text, Validity string } `json:"state"`
 	}
 	if err := json.Unmarshal(saved(t, m), &s); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	out := make(map[machine.Key]machine.Value, len(s.State))
+	out := make(map[statekey.Key]machine.Value, len(s.State))
 	for k, v := range s.State {
 		out[k] = machine.Value{Text: v.Text, Validity: machine.Validity(v.Validity)}
 	}
@@ -83,7 +72,7 @@ func holding(t testing.TB, m *machine.Core) map[machine.Key]machine.Value {
 }
 
 // fold applies the events of bs to state.
-func fold(state map[machine.Key]machine.Value, bs ...machine.Batch) {
+func fold(state map[statekey.Key]machine.Value, bs ...machine.Batch) {
 	for _, b := range bs {
 		for _, e := range b.Events {
 			if e.Gone {
@@ -155,7 +144,7 @@ func FuzzSteps(f *testing.F) {
 		oracle := holding(t, m)
 		type taken struct {
 			view machine.Instant
-			vals map[machine.Key]machine.Value
+			vals map[statekey.Key]machine.Value
 		}
 		var views []taken
 		var after uint64
@@ -192,29 +181,6 @@ func FuzzSteps(f *testing.F) {
 	})
 }
 
-// A view held across commits reads every key as it did when taken, however many steps the machine takes after.
-func TestHeldView(t *testing.T) {
-	clk := clock.NewDriven(epoch)
-	m := build(t, rigOpts{clk: clk, hw: manyHardware(64, noised), state: sigOn()})
-	clk.Advance(time.Second)
-	held, want := m.View(), holding(t, m)
-	applied(t, m, gpuGone, cmd(operator, machine.SetSignal{Quantity: "psu1.out", Text: "11.5"}))
-	clk.Advance(time.Minute)
-	applied(t, m, gpuBack)
-	clk.Advance(time.Minute)
-	if maps.Equal(holding(t, m), want) {
-		t.Fatal("the machine took no step that changed it")
-	}
-	for k, v := range want {
-		if got, ok := held.Value(k); !ok || got != v {
-			t.Errorf("%s reads %+v, %v; it read %+v", k, got, ok, v)
-		}
-	}
-	if got, ok := held.Value(gpuAbsent); ok {
-		t.Errorf("%s reads %+v, set only after the view was taken", gpuAbsent, got)
-	}
-}
-
 // Readers during a long advance see each step whole: a view stands at the end of a batch and reads what the batches up
 // to it say, and Events hands out whole batches, each following the last. The advance goes in chunks, and each waits
 // until every reader has seen where the last left the machine, so that readers see many steps however few CPUs run.
@@ -223,9 +189,9 @@ func TestReadersSeeWholeSteps(t *testing.T) {
 	hw := manyHardware(100, noised)
 	m := build(t, rigOpts{clk: clk, hw: hw, state: sigOn()})
 	start := holding(t, m)
-	keys := make([]machine.Key, 0, len(hw.Signals))
+	keys := make([]statekey.Key, 0, len(hw.Signals))
 	for id := range hw.Signals {
-		keys = append(keys, machine.Quantity(id))
+		keys = append(keys, statekey.Quantity(id))
 	}
 	type seen struct {
 		seq  uint64
@@ -296,7 +262,7 @@ func TestReadersSeeWholeSteps(t *testing.T) {
 	if len(torn) > 0 {
 		t.Fatal(torn[0])
 	}
-	at := map[uint64]map[machine.Key]machine.Value{0: start}
+	at := map[uint64]map[statekey.Key]machine.Value{0: start}
 	state := maps.Clone(start)
 	for _, b := range allBatches(t, m) {
 		fold(state, b)
@@ -331,11 +297,11 @@ type decliner struct {
 	depth int
 }
 
-func (h *decliner) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool {
+func (h *decliner) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
 	return h.r.IntN(4) != 0
 }
 
-func (h *decliner) Took(_ machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
+func (h *decliner) Took(_ machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	apply func(machine.Command) machine.Result) {
 	if h.depth > 0 || h.r.IntN(3) != 0 {
 		return
@@ -417,5 +383,121 @@ func TestSeededRuns(t *testing.T) {
 				t.Errorf("seeded runs digest to %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+func TestEvents(t *testing.T) {
+	t.Run("the stream keeps only the history it may, and says when it dropped some", func(t *testing.T) {
+		m := build(t, rigOpts{history: 2})
+		for _, v := range []string{"a", "b", "c", "d"} {
+			mustDo(t, m, stageImage("gpu1", v), machine.Applied)
+		}
+		b, more, ok := m.Events(0)
+		if ok || more == nil {
+			t.Errorf("Events(0) ok %v, more %v: want dropped history reported and a channel", ok, more)
+		}
+		wantBatches(t, b, batch(stageImage("gpu1", "c"), epoch, set(gpuStaged, "c")),
+			batch(stageImage("gpu1", "d"), epoch, set(gpuStaged, "d")))
+		if b, _, ok := m.Events(2); !ok || len(b) != 2 {
+			t.Errorf("Events(2) = %d batches, ok %v; want both kept and nothing dropped", len(b), ok)
+		}
+		if b, _, ok := m.Events(1); ok || len(b) != 2 {
+			t.Errorf("Events(1) = %d batches, ok %v; want both kept and the one after 1 reported dropped", len(b), ok)
+		}
+		if b, more, ok := m.Events(100); !ok || len(b) != 0 || more == nil {
+			t.Errorf("Events past the last = %d batches, ok %v, more %v; want none, nothing dropped, a channel", len(b), ok, more)
+		}
+	})
+	t.Run("an after inside a batch returns the batch whole", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		mustDo(t, m, feedOff, machine.Applied)
+		whole := allBatches(t, m)
+		if len(whole) != 1 || len(whole[0].Events) < 4 {
+			t.Fatalf("the feed published %+v, want one cascade of several events", whole)
+		}
+		last := lastSeq(whole[0])
+		if b := since(t, m, 3); len(b) != 1 || len(b[0].Events) != len(whole[0].Events) || b[0].Events[0].Seq != 1 {
+			t.Errorf("Events(3) = %+v, want the whole cascade from 1", b)
+		}
+		if b := since(t, m, last); len(b) != 0 {
+			t.Errorf("Events after the last = %+v, want none", b)
+		}
+	})
+	t.Run("the channel closes when the next batch is published, and not before", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		_, more, ok := m.Events(0)
+		if !ok {
+			t.Fatal("a new machine reports dropped history")
+		}
+		if more == nil {
+			t.Fatal("no channel to wait on")
+		}
+		select {
+		case <-more:
+			t.Fatal("the channel closed with nothing published")
+		default:
+		}
+		mustDo(t, m, cmd(operator, machine.Feed{Feed: "feed-a", On: true}), machine.Applied)
+		select {
+		case <-more:
+			t.Fatal("the channel closed for a command that published nothing")
+		default:
+		}
+		mustDo(t, m, stageImage("gpu1", "x"), machine.Applied)
+		waitMore(t, more)
+	})
+	t.Run("a batch read is the reader's own", func(t *testing.T) {
+		m := build(t, rigOpts{})
+		mustDo(t, m, feedOff, machine.Applied)
+		b := allBatches(t, m)
+		b[0].Events[0].Value = valid(canary)
+		if again := allBatches(t, m); again[0].Events[0].Value == valid(canary) {
+			t.Error("a reader's change to a batch reached the stream")
+		}
+	})
+}
+
+// The last change of each key held is what the whole history tells, however little of it the machine keeps.
+func TestLastChange(t *testing.T) {
+	run := func(history int) *machine.Core {
+		clk := clock.NewDriven(epoch)
+		m := build(t, rigOpts{hw: sigHardware(), state: sigOn(), clk: clk, history: history})
+		clk.Advance(5 * time.Second)
+		applied(t, m, cmd(machine.Source{Kind: machine.Operator}, machine.Feed{Feed: "feed-a"}))
+		clk.Advance(5 * time.Second)
+		applied(t, m, cmd(machine.Source{Kind: machine.Operator}, machine.Feed{Feed: "feed-a", On: true}))
+		clk.Advance(time.Minute)
+		return m
+	}
+	want := map[statekey.Key]uint64{}
+	for _, b := range allBatches(t, run(1<<16)) {
+		for _, e := range b.Events {
+			want[e.Key] = e.Seq
+		}
+	}
+	m := run(1)
+	kept, _, whole := m.Events(0)
+	if power := statekey.Region("host", statekey.PowerRegion); want[power] == 0 {
+		t.Fatalf("the last changes %v tell of none of %s", want, power)
+	}
+	if whole || want[gpuTemp] == 0 || want[gpuTemp] > kept[0].Events[0].Seq || want[fanRPM] == want[gpuTemp] {
+		t.Fatalf("the last changes %v are not both of a history dropped and of one kept", want)
+	}
+	for k := range holding(t, m) {
+		if got := m.LastChange(k); got != want[k] {
+			t.Errorf("the last change of %s is %d, want %d", k, got, want[k])
+		}
+	}
+}
+
+// The machine forgets the changes of a key that is gone, but for a quantity's, so that names that come and go add up to nothing.
+func TestLastChangeGone(t *testing.T) {
+	m := build(t, rigOpts{})
+	k := statekey.Unplugged("host", "eth0")
+	for _, out := range []bool{true, false} {
+		applied(t, m, cmd(machine.Source{Kind: machine.Operator}, machine.Cable{Computer: "host", Port: "eth0", Out: out}))
+		if got := m.LastChange(k); (got != 0) != out {
+			t.Errorf("with the cable out %t its last change is %d", out, got)
+		}
 	}
 }

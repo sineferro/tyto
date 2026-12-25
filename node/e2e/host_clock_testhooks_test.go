@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -53,7 +54,7 @@ func (h *hosted) setRTC(at time.Time) {
 func (h *hosted) redfishTime() time.Time {
 	h.t.Helper()
 	var body struct{ DateTime time.Time }
-	got := h.fetch(h.t, "GET", managerAt)
+	got := h.Fetch(h.t, "GET", managerAt)
 	if got.Status != 200 || json.Unmarshal(got.Body, &body) != nil || body.DateTime.IsZero() {
 		h.t.Fatalf("the manager = %d %s", got.Status, got.Body)
 	}
@@ -84,7 +85,7 @@ func (h *hosted) ipmiTime() time.Time {
 }
 
 // madeAt is when the machine came to hold key, on the node's clock.
-func (h *hosted) madeAt(key machine.Key) time.Time {
+func (h *hosted) madeAt(key statekey.Key) time.Time {
 	h.t.Helper()
 	batches, _, _ := h.n.Machine().Events(0)
 	for _, b := range batches {
@@ -125,7 +126,7 @@ func (h *hosted) clockSet(t *testing.T) {
 	h.use(t)
 	token := tokenOf(t, h.replay)
 	id := scheduled(t, h.n, "8s", "machine-hold", `{"signal":"card1.temp0","value":"99"}`)
-	hold := machine.Held("card1.temp0")
+	hold := statekey.Held("card1.temp0")
 	ahead := h.rtc().AddDate(7, 0, 0)
 	h.setRTC(ahead)
 	// The machine holds a small offset from the jitter of the guest's boots, so that the one that is set is what is waited for.

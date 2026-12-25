@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 // restless is a node that settles and unsettles when the test says, and wakes whoever waits on it each time. It tells

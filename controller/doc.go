@@ -7,34 +7,34 @@
 // the copy a stale surface froze, chosen as the read takes its view (Request.Stale); a write is judged on the machine
 // as it stands and reaches it only through the machine's API, so readiness, lockdown and session limits always apply.
 //
-// The view a read is answered on may be more than the machine's: a stale surface's frozen view takes its place, a view
-// may be a Remembering one, which shows what its controllers held, and a Sampled one, which holds the metric report
-// entries, and an answer of this controller's times it, so that it tells one time throughout. Each is found by a type
-// assertion on the view beneath the timing, so no signature says that a read may answer from a memory.
+// A function that takes a View may answer from what a stale surface copied: the machine, what each controller held of its own
+// and the metric report entries. One that takes a machine.Instant answers from the machine alone, or judges a write.
 //
-// A firmware update hashes its image as it streams and keeps none of it. Where its set states phases, an update that
-// sets versions runs them on the node clock: the transfer is the request itself, the verify takes its stated time, the
-// machine then flashes every image in one act, all or none, and the new images wait for the reset that realises them. A
-// second update is refused in the busy form from the first's transfer to the end of its apply. What else is refused
-// from the verify to the end of the apply is the set's lock, roost data: its own Manager reset, every other write, both
-// or neither, since the Redfish standard requires no lock. The lock judges only requests; an operator's reset of the
-// controller stands for one nothing can refuse. Whether an apply survives is the machine's to say: it ends early only
-// where a power change or a reset reaches the part it writes, as the machine's chart states. A reset of the controller
-// loses its Tasks and abandons the updates still verifying, and reaches the parts it flashes as any reset does.
+// What it does with a firmware image is package update's; how a request reaches that, and what it is answered, is here.
 //
-// An operator's stall holds an update in the phase it names, the phase's effect on the machine held back with it, so
-// that a test can meet a BMC whose update hangs. A clear runs the held phase whole from then; a reset of the controller
-// or a crash abandons an update held before its activate, and ends a stall in activate, whose update goes on.
+// # Files
 //
-// Where the platform states firmware steps, an update that sets versions is judged against them at acceptance, after
-// the image's own rules, on what the machine would hold once everything staged is active, the slots it writes and the
-// images pending or applying included. It is judged from the one bundle the active slots match, else from the node's. A
-// result that is one bundle's is taken where that bundle may follow; any other is judged only by what it changes, so a
-// part off every bundle that the update leaves alone never blocks it (machine/fw's Allowed).
+// Do, in controller.go, is where a request comes in and is the place to begin: it takes a write's turn (turn.go), reads the view
+// (view.go), judges who asks (sessions.go, accounts.go, privilege.go, auth.go) and dispatches, to a relay (relay.go) or here.
+// request.go: what it is handed and gives; requestlog.go: the log of it; recorded.go: the capture that it answers from;
+// options.go: what New takes. From there, by what is asked:
 //
-// Locks are taken in one order. The writer turn comes before any mutex, and none is held while it is waited for. Where a
+//   - a read: query.go, over what a capture's place shows of the machine: binding.go, words.go, cadence.go, wallclock.go and
+//     apart.go; tags.go: the tag it is given; memory.go: what of the controller's own a stale surface copies
+//   - a write: write.go, by the rules of write_rules.go over what write_body.go reads in its body, with settings.go,
+//     readonly.go and advertised.go for what may be set and to what; unmodelled.go: the list of those the model cannot carry
+//     out; errors.go: every refusal
+//   - an update and its Tasks: update.go, task.go; an event: eventlog.go, subscribe.go; a metric report: report.go
+//   - reset.go: the controller's own resets, factory default and lockdown, as an operator or a client asks them
+//   - durable.go and durable_form.go: what outlives a restart, saved and restored; certificate.go: the service certificate
+//   - ipmi.go: what it holds for IPMI, and ipmi_table.go, the table the surface reads and writes; each other ipmi_ file is one
+//     kind of its records or commands
+//
+// # Locks
+//
+// They are taken in one order. The writer turn comes before any mutex, and none is held while it is waited for. Where a
 // mutex is held as another is taken, the first of each of these pairs comes first: a table's and the controller's (wmu),
-// for the configuration store it reads and the request it records; the update state's (updating.mu) and the ledger's; that
-// of the query checks and the logs'. A machine act runs the machine's hooks before it returns, the sensors' among them, so
-// a mutex held over an act, as updating.mu is over a flash, comes before theirs, and no hook may take it.
+// for the configuration store it reads and the request it records; that of the query checks and the logs'. A machine act
+// runs the machine's hooks before it returns, the sensors' among them, so a mutex held over an act, as an update.Runner's is
+// over a flash, comes before theirs, and no hook may take it.
 package controller

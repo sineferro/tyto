@@ -10,21 +10,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // judging is a family's code that judges every value alike and has the machine do nothing.
 type judging Verdict
 
-func (judging) Act(string, []Property, machine.Instant) machine.Act { return nil }
-func (judging) Shown(string, []byte, machine.Instant) []Property    { return nil }
-func (judging) Action(string, []Property, machine.Instant) Acted    { return Acted{} }
-func (j judging) Check(string, Property, machine.Instant) Verdict   { return Verdict(j) }
+func (judging) Act(string, []Property, machine.Instant) machine.Act      { return nil }
+func (judging) Shown(string, []byte, machine.Instant) []Property         { return nil }
+func (judging) Action(string, []Property, machine.Instant) ActionOutcome { return ActionOutcome{} }
+func (j judging) Check(string, Property, machine.Instant) Verdict        { return Verdict(j) }
 
 func addressAt(path string, settable bool) []LANParameter {
 	return []LANParameter{{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: ipmi.DefaultLAN(ipmi.LANAddress),
@@ -41,9 +43,10 @@ func TestLANByPatch(t *testing.T) {
 		return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 			WithWrites(Writes{Forms: writeForms(), Behaviour: judging(v), Settings: settings,
 				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteBound}}}),
-			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, settable)}))
+			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+			WithIPMI(IPMISettings{LANParameters: addressAt(boundsPath, settable)}))
 	}
-	for v, want := range map[Verdict]error{Passed: ipmi.ErrState, NotInList: ipmi.ErrField} {
+	for v, want := range map[Verdict]error{Passed: ipmitable.ErrState, NotInList: ipmitable.ErrField} {
 		s, err := with(v, nil, true)
 		if err != nil {
 			t.Fatal(err)
@@ -72,12 +75,12 @@ func portSim(body string, rules map[string]WriteClass, b Behaviour, rows []strin
 	}
 	return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Behaviour: b, Properties: places}),
-		WithBinding(Binding{At: func(string) (out []Bound) {
+		WithBinding(Binding{At: func(string) (out []BoundProperty) {
 			for _, pointer := range rows {
-				out = append(out, Bound{Pointer: pointer, Key: "power", Kind: Text})
+				out = append(out, BoundProperty{Pointer: pointer, Key: "power", Kind: Text})
 			}
 			return out
-		}}), WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: params}))
+		}}), WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}), WithIPMI(IPMISettings{LANParameters: params}))
 }
 
 func settableAt(pointers ...string) LANParameter {
@@ -178,7 +181,7 @@ func (s showing) Shown(string, []byte, machine.Instant) []Property {
 
 // What the family shows in an array may leave it one that no PATCH could give, which no Set then stores.
 func TestLANUnstorable(t *testing.T) {
-	for value, want := range map[string]error{`[]`: nil, strings.Repeat("[", 6) + strings.Repeat("]", 6): ipmi.ErrState} {
+	for value, want := range map[string]error{`[]`: nil, strings.Repeat("[", 6) + strings.Repeat("]", 6): ipmitable.ErrState} {
 		s, err := portSim(`{"List":[{"Address":"192.0.2.1","Deep":[]}]}`, map[string]WriteClass{"/List": WriteStored},
 			showing{value: value}, nil, settableAt("/List/0/Address"))
 		if err != nil {
@@ -207,24 +210,26 @@ func TestLANOmitted(t *testing.T) {
 	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"Address":"192.0.2.1"}`)}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	unread := map[machine.Key]machine.Value{"address": {Text: "192.0.2.1", Validity: machine.Unpowered}}
+	unread := map[statekey.Key]machine.Value{"address": {Text: "192.0.2.1", Validity: machine.Unpowered}}
 	acts := 0
 	s, err := New(src, testErrs, machinetest.New(clk, unread), clk, WithBootTime("bmc", 0),
 		WithWrites(Writes{Forms: writeForms(), Behaviour: counting{judging(Passed), &acts},
 			Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteBound}}}),
-		WithBinding(Binding{At: func(string) []Bound {
-			return []Bound{{Pointer: "/Address", Key: "address", Kind: Text, Invalid: profile.Invalid{Reading: profile.Omitted}}}
+		WithBinding(Binding{At: func(string) []BoundProperty {
+			return []BoundProperty{{Pointer: "/Address", Key: "address", Kind: Text,
+				Invalid: profile.Invalid{Reading: profile.Omitted}}}
 		}}),
-		WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, true)}))
+		WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+		WithIPMI(IPMISettings{LANParameters: addressAt(boundsPath, true)}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body := string(s.foundAt(boundsPath, s.m.View())); body != "{}" {
+	if body := string(s.foundAt(boundsPath, Live(s.m.View()))); body != "{}" {
 		t.Fatalf("the resource is %s, want its member left out", body)
 	}
 	i := s.IPMITable(t.Context(), func() error { return nil })
-	if err := i.SetLANParameter(ipmi.LANAddress, []byte{192, 0, 2, 2}); !errors.Is(err, ipmi.ErrState) || acts != 1 {
-		t.Errorf("the Set: %v after %d acts, want the machine's refusal, %v", err, acts, ipmi.ErrState)
+	if err := i.SetLANParameter(ipmi.LANAddress, []byte{192, 0, 2, 2}); !errors.Is(err, ipmitable.ErrState) || acts != 1 {
+		t.Errorf("the Set: %v after %d acts, want the machine's refusal, %v", err, acts, ipmitable.ErrState)
 	}
 }
 
@@ -233,16 +238,18 @@ func TestLANDropped(t *testing.T) {
 	src := tree{boundsPath: {Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"Address":"192.0.2.1","Power":"On"}`)}}
 	clk := clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	for validity, want := range map[machine.Validity]error{machine.Valid: nil, machine.Unpowered: ipmi.ErrGone} {
+	for validity, want := range map[machine.Validity]error{machine.Valid: nil, machine.Unpowered: ipmitable.ErrGone} {
 		power := machine.Value{Text: "On", Validity: validity}
-		s, err := New(src, testErrs, machinetest.New(clk, map[machine.Key]machine.Value{"power": power}), clk,
+		s, err := New(src, testErrs, machinetest.New(clk, map[statekey.Key]machine.Value{"power": power}), clk,
 			WithBootTime("bmc", 0),
 			WithWrites(Writes{Forms: writeForms(),
 				Properties: map[Place]WriteRule{{boundsPath, "/Address"}: {Class: WriteStored}}}),
-			WithBinding(Binding{Drops: true, At: func(string) []Bound {
-				return []Bound{{Pointer: "/Power", Key: "power", Kind: Text, Invalid: profile.Invalid{Resource: profile.Dropped}}}
+			WithBinding(Binding{Drops: true, At: func(string) []BoundProperty {
+				return []BoundProperty{{Pointer: "/Power", Key: "power", Kind: Text,
+					Invalid: profile.Invalid{Resource: profile.Dropped}}}
 			}}),
-			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: addressAt(boundsPath, true)}))
+			WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+			WithIPMI(IPMISettings{LANParameters: addressAt(boundsPath, true)}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -268,7 +275,8 @@ func TestLANInterface(t *testing.T) {
 		with := func(p LANParameter) (*Sim, error) {
 			return New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 				WithWrites(Writes{Forms: writeForms(), Manager: manager}),
-				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LANParameters: []LANParameter{p}}))
+				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
+				WithIPMI(IPMISettings{LANParameters: []LANParameter{p}}))
 		}
 		address := LANParameter{Key: "address", Number: ipmi.LANAddress, Data: ipmi.DefaultLAN(ipmi.LANAddress)}
 		s, err := with(address)
@@ -289,7 +297,7 @@ func TestLANInterface(t *testing.T) {
 // A restore ends the IPMI sessions as turning IPMI over LAN off does, whichever way the controller came to be off.
 func TestRestoreEndsSessionsOfSwitchedOff(t *testing.T) {
 	at := Place{boundsPath, "/Enabled"}
-	place := func(on string) []Kept { return []Kept{{Place: at, Value: []byte(on)}} }
+	place := func(on string) []StoredValue { return []StoredValue{{Place: at, Value: []byte(on)}} }
 	for _, c := range []struct {
 		name         string
 		taken, now   string // the switch in the snapshot, and when it is restored
@@ -308,7 +316,7 @@ func TestRestoreEndsSessionsOfSwitchedOff(t *testing.T) {
 			s, err := New(src, testErrs, machinetest.New(clk, nil), clk, WithBootTime("bmc", 0),
 				WithWrites(Writes{Forms: writeForms(), Behaviour: judging(Passed),
 					Properties: map[Place]WriteRule{at: {Class: WriteStored}}}),
-				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules, LAN: at}))
+				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}), WithIPMI(IPMISettings{LAN: at}))
 			if err != nil {
 				t.Fatal(err)
 			}

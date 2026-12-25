@@ -20,7 +20,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/framing"
 )
 
 // ErrDeployment is a CA asked for with no deployment to draw its root from.
@@ -105,7 +105,7 @@ func (d *Device) Sign(msg []byte) []byte { return ed25519.Sign(d.key, msg) }
 // drawn is the 32 bytes drawn under key for words.
 func drawn(key []byte, words ...string) []byte {
 	h := hmac.New(sha256.New, key)
-	h.Write(identity.Message(words...))
+	h.Write(framing.Message(words...))
 	return h.Sum(nil)
 }
 

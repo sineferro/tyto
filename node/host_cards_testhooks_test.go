@@ -6,22 +6,24 @@ package node
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/admitted"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // nic is an interface of the levels machine's system: the members of its body, and where it is under the collection.
 type nic struct{ id, body string }
 
-const nicsAt = nodetest.LevelsSystem + "/EthernetInterfaces"
+const nicsAt = admitted.LevelsSystem + "/EthernetInterfaces"
 
 // cardedRig is the levels machine, its system listing these interfaces in that order, and a host in a virtual machine.
 func cardedRig(t *testing.T, nics ...nic) rig { return paddedRig(t, 0, nics...) }
@@ -99,7 +101,7 @@ func TestHostCards(t *testing.T) {
 			}
 		})
 		t.Run("a system that shows none has one card, its address the default's plus the node's number", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			replicasOf(t, hostCfg(t), "lab")
 			got := fs.opened()
 			if len(got) != 2 {
@@ -119,7 +121,7 @@ func TestHostCards(t *testing.T) {
 			}
 		})
 		t.Run("each replica has the addresses its own tree serves", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			nodes := replicasOf(t, cardedRig(t, nic{"1", `, MACAddress: "02:00:5E:00:10:01"`},
 				nic{"2", `, MACAddress: "02:00:5E:00:10:02"`}), "lab")
 			got := fs.opened()
@@ -130,7 +132,7 @@ func TestHostCards(t *testing.T) {
 				var served []vm.Card
 				for _, id := range []string{"1", "2"} {
 					var body struct{ MACAddress string }
-					testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", nicsAt+"/"+id).Body, &body))
+					testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nicsAt+"/"+id).Body, &body))
 					hw, err := net.ParseMAC(body.MACAddress)
 					testkit.Must(t, err)
 					served = append(served, vm.Card{ID: id, MAC: [6]byte(hw)})
@@ -157,7 +159,7 @@ func TestHostNetwork(t *testing.T) {
 	t.Run("each node's VM has the network with its own number in the tap's name, the settings left alone", func(t *testing.T) {
 		cfg := hostCfg(t)
 		cfg.Host.Network = &vm.Network{Tap: "tap%n", HTTP: ""}
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		replicasOf(t, cfg, "lab")
 		got := fs.opened()
 		if len(got) != 2 || got[0].cfg.Network == nil || got[1].cfg.Network == nil {
@@ -175,6 +177,40 @@ func TestHostNetwork(t *testing.T) {
 		cfg.Host.Network = &vm.Network{TFTP: "/srv", Bootfile: "b.efi", HTTP: "http://192.0.2.1/b"}
 		if got := openedWith(t, cfg).Network; got == nil || *got != *cfg.Host.Network {
 			t.Errorf("network %+v, want %+v", got, cfg.Host.Network)
+		}
+	})
+}
+
+// The settings say where a card leads by the Id of the interface that it stands for, whatever its place among the cards.
+func TestHostCardNetworks(t *testing.T) {
+	two := func(t *testing.T) rig {
+		return cardedRig(t, nic{"b", `, MACAddress: "02:00:5E:00:10:02"`}, nic{"a", `, MACAddress: "02:00:5E:00:10:01"`})
+	}
+	t.Run("T-HOST-084", func(t *testing.T) {
+		cfg := two(t)
+		cfg.Host.Cards = map[string]vm.Network{"a": {Socket: "/r/n%n-a", Peer: "/r/sw-%n", Speed: 25000}}
+		fs := hostsFaked(t)
+		replicasOf(t, cfg, "lab")
+		got := fs.opened()
+		if len(got) != 2 {
+			t.Fatalf("opened %d hosts", len(got))
+		}
+		for i, f := range got {
+			n := strconv.Itoa(i + 1)
+			cards := f.cfg.Cards
+			if len(cards) != 2 || cards[0].ID != "b" || cards[0].Network != nil || cards[1].Network == nil ||
+				*cards[1].Network != (vm.Network{Socket: "/r/n" + n + "-a", Peer: "/r/sw-" + n, Speed: 25000}) {
+				t.Errorf("node %s: cards %+v", n, cards)
+			}
+		}
+	})
+	t.Run("a card that the computer does not have refuses the start, named", func(t *testing.T) {
+		cfg := two(t)
+		cfg.Host.Cards = map[string]vm.Network{"a": {}, "c": {}}
+		hostsFaked(t)
+		_, err := cfg.New(t, clock.NewDriven(epoch))
+		if bad, ok := errors.AsType[*CardError](err); !ok || bad.Port != "c" || !errors.Is(err, ErrHost) {
+			t.Errorf("the start: %v", err)
 		}
 	})
 }

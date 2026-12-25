@@ -10,7 +10,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -61,20 +60,27 @@ func (t *typing) clear() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.text = nil
-	t.ends(func(fd int) {
-		buf := make([]byte, readBuffer)
-		for {
-			n, _, err := unix.Recvfrom(fd, buf, unix.MSG_DONTWAIT)
-			if err != unix.EINTR && (err != nil || n == 0) {
-				return
-			}
+	t.ends(takeBack)
+}
+
+// takeBack takes from the program's end of a stream what the program has not read.
+func takeBack(fd int) {
+	buf := make([]byte, readBuffer)
+	for {
+		n, _, err := unix.Recvfrom(fd, buf, unix.MSG_DONTWAIT)
+		if err != unix.EINTR && (err != nil || n == 0) {
+			return
 		}
-	})
+	}
 }
 
 // ends runs f on the program's end of the stream, unless that is closed, as it is once the process has gone.
 func (t *typing) ends(f func(fd int)) {
-	if rc, err := t.end.SyscallConn(); err == nil {
+	onEnd(t.end, f)
+}
+
+func onEnd(end *os.File, f func(fd int)) {
+	if rc, err := end.SyscallConn(); err == nil {
 		_ = rc.Control(func(fd uintptr) { f(int(fd)) }) //nolint:gosec // a descriptor of ours
 	}
 }
@@ -220,15 +226,4 @@ func (v *VM) say(p *proc, b []byte) {
 	}
 	v.queue = slices.DeleteFunc(v.queue, func(t told) bool { return t.act == nil && len(t.text) == 0 })
 	v.cond.Broadcast()
-}
-
-// lastWordsOf waits, within a bound, for the console of p to be read to its end. It is for a process that has gone or been
-// killed, and without it the text it wrote last would be lost with our end of the console.
-func (v *VM) lastWordsOf(p *proc) {
-	v.mu.Lock()
-	done := p.drained
-	v.mu.Unlock()
-	if done != nil {
-		qemu.LastWords(v.cfg.Clock, done)
-	}
 }

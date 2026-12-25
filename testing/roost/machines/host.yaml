@@ -1,6 +1,6 @@
 # A computer that boots and stops in seconds, with drives, two network interfaces, boot options and a boot order, as a virtual
 # machine is given them. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: host
 platformId: host

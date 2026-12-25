@@ -3,7 +3,7 @@
 # only one kind of host can show, so the same text runs on a host of timers and on a virtual machine. A press of the power
 # button waits a moment, by an advance of the clock (on a virtual machine, its length in real time), for a system that has
 # just started to take it.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [ipmi, reset, boot-override, boot-order, network-links]
 roles: [system]

@@ -1,6 +1,6 @@
 # A client that polls faster than the service allows makes it hang, and it answers again after the hang and the restart.
 # The session makes 40 requests with its login and logout, and the probe is the 41st, which the trigger meets.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [surface-life]
 roles: [system]

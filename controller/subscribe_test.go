@@ -13,9 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // A destination whose events wait past the bound misses the next, and a stream whose client has not read what it was
@@ -30,7 +30,7 @@ func TestSendBounds(t *testing.T) {
 	go func() {
 		defer close(sent)
 		for i := range maxQueued + 1 {
-			snd.send(g, Appended{ID: i + 1, Entry: "e", At: time.Unix(0, 0)})
+			snd.send(g, AppendedEntry{ID: i + 1, Entry: "e", At: time.Unix(0, 0)})
 		}
 	}()
 	select {
@@ -230,9 +230,10 @@ func TestEventReadLooksAtItsOwnPathsAlone(t *testing.T) {
 	looked := &lookedAt{history: history{whole: true}}
 	s := &Sim{src: collections{}, book: &logbook{m: looked, clk: clock.NewDriven(time.Unix(0, 0)),
 		sent: &sender{svc: &Events{Subscriptions: "/subscriptions", Stream: "/stream"}}}}
-	for path, want := range map[string]int{"/elsewhere": 0, "/subscriptions/9": 1} {
+	for path, want := range map[string]int{"/elsewhere": 0, "*": 0, "/subscriptions//": 0, "/subscriptions/9/more": 0,
+		"/subscriptions/9": 1} {
 		looked.events = 0
-		s.eventRead(&Request{Method: "GET", Path: path}, seqAt(0))
+		s.eventRead(&Request{Method: "GET", Path: path}, Live(seqAt(0)))
 		if looked.events != want {
 			t.Errorf("%s: the logs looked %d times, want %d", path, looked.events, want)
 		}

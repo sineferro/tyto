@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/controller/ipmitable"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // A write takes its turn behind the one under way: one whose life ends as it waits is not taken, and one that the turn comes
@@ -25,8 +27,8 @@ func TestIPMIWriteWaits(t *testing.T) {
 		ends bool
 		want error
 	}{
-		"its life ends":             {ends: true, want: ipmi.ErrEnded},
-		"the controller boots then": {by: controller.ByControllerReset, want: ipmi.ErrEnded},
+		"its life ends":             {ends: true, want: ipmitable.ErrEnded},
+		"the controller boots then": {by: controller.ByControllerReset, want: ipmitable.ErrEnded},
 		"the controller goes on":    {},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -71,32 +73,36 @@ func TestIPMIWriteWaits(t *testing.T) {
 // written, as over Redfish.
 func TestIPMIUpdateLock(t *testing.T) {
 	ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel, ss.SOL = true, levelsA, channelA, &solA
+	is := controller.IPMISettings{Levels: levelsA, Channel: channelA, SOL: &solA}
 	for _, locks := range []bool{false, true} {
 		t.Run(fmt.Sprintf("its lock %v", locks), func(t *testing.T) {
 			cfg := phased()
 			cfg.Busy = "busy"
-			cfg.Refusals["busy"] = controller.UpdateRefusal{Now: &profile.Refusal{Status: 409, Form: profile.Redfish,
+			cfg.Refusals["busy"] = update.Refusal{Now: &profile.Refusal{Status: 409, Form: profile.Redfish,
 				Message: "ResourceInUse"}}
 			cfg.Phases.LockWrites = locks
-			f := flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt), controller.WithSessions(ss))
+			f := flashRigOn(t, tagged(), cfg, controller.WithManager(managerAt),
+				controller.WithSessions(ss), controller.WithIPMI(is))
 			set := func() error {
-				return f.table().SetChannel(func(a, _ *ipmi.ChannelAccess) bool { a.Limit = ipmi.PrivilegeUser; return false })
+				return f.table().SetChannel(func(a, _ *ipmitable.ChannelAccess) bool {
+					a.Limit = ipmi.PrivilegeUser
+					return false
+				})
 			}
-			serial := func() error { return f.table().SetSOL(func(*ipmi.SOLSettings) error { return nil }) }
+			serial := func() error { return f.table().SetSOL(func(*ipmitable.SOLSettings) error { return nil }) }
 			f.push(pushURI, imgGood)
-			f.wantRun(t, "in the verify", controller.RunRunning, controller.PhaseVerify)
+			f.wantRun(t, "in the verify", update.RunRunning, update.PhaseVerify)
 			want := error(nil)
 			if locks {
-				want = ipmi.ErrBusy
+				want = ipmitable.ErrBusy
 			}
 			wantIs(t, "the channel set in the verify", set(), want)
 			wantIs(t, "serial over LAN set in the verify", serial(), want)
 			testkit.Must(t, f.table().SetPassword(viewerID, "pw-under-01", false))
 			f.after(verifyFor)
-			f.wantRun(t, "in the apply", controller.RunRunning, controller.PhaseApply)
+			f.wantRun(t, "in the apply", update.RunRunning, update.PhaseApply)
 			f.applyDone("v2")
-			f.settles(t, controller.RunRunning, controller.PhaseActivate)
+			f.settles(t, update.RunRunning, update.PhaseActivate)
 			testkit.Must(t, errors.Join(set(), serial()))
 		})
 	}

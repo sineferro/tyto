@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 const (
@@ -57,7 +57,7 @@ func redumped(t *testing.T, path string, edit func([]answerer.Record) []answerer
 			}
 		}
 	}
-	return nodetest.Dumped(t, recs)
+	return admitted.Dumped(t, recs)
 }
 
 // recordAt is the index of the record at p.

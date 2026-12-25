@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -53,8 +54,8 @@ func wantType(t testing.TB, m *machine.Core, computer, text string, took, runnin
 
 // twins is two computers that are on.
 func twins() rigOpts {
-	return rigOpts{hw: twinHardware(), state: map[machine.Key]machine.Value{nodePower: valid(machine.Main),
-		hostPower: valid(machine.PowerOn), armPower: valid(machine.PowerOn)}}
+	return rigOpts{hw: twinHardware(), state: map[statekey.Key]machine.Value{nodePower: valid(statekey.Main),
+		hostPower: valid(statekey.PowerOn), armPower: valid(statekey.PowerOn)}}
 }
 
 func woken(more <-chan struct{}) bool {
@@ -193,14 +194,14 @@ func TestConsoleTyped(t *testing.T) {
 // A host writes and is typed to only while it runs.
 func TestConsoleRunning(t *testing.T) {
 	const transition = 10 * time.Second
-	opts := func(state map[machine.Key]machine.Value) rigOpts {
+	opts := func(state map[statekey.Key]machine.Value) rigOpts {
 		return rigOpts{state: state, hosts: none(machine.OSDelays), delays: map[string]machine.Delays{"host": {
 			On: transition, Off: transition,
 			Resets: map[machine.ResetClass]time.Duration{machine.HostReset: transition, machine.DCCycle: transition}}}}
 	}
 	for _, c := range []struct {
 		name          string
-		state         map[machine.Key]machine.Value
+		state         map[statekey.Key]machine.Value
 		do            []machine.Command
 		wait          time.Duration
 		during, after bool // whether it runs at wait after do, and once all that do started has ended
@@ -264,7 +265,7 @@ func TestConsoleRunningTold(t *testing.T) {
 		Resets: map[machine.ResetClass]time.Duration{machine.HostReset: transition, machine.DCCycle: transition}}}
 	for _, c := range []struct {
 		name   string
-		state  map[machine.Key]machine.Value
+		state  map[statekey.Key]machine.Value
 		do     machine.Command
 		at     bool // whether it runs as do is applied
 		after  bool

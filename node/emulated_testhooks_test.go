@@ -5,8 +5,6 @@
 package node
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -20,29 +18,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
 const (
-	kib       = 1 << 10
 	emuBound  = 10 * time.Second // what the controller waits for a command of its monitor
 	emuReady  = 3 * time.Minute  // the recipe's bound for the service to answer
-	emuFile   = "platforms/levels/emulation/bmc.yaml"
 	emuNICs   = "/redfish/v1/Managers/BMC/EthernetInterfaces"
-	feedA     = `{"feed":"feed-a"}`
-	hostBody  = `{"computer":"host"}`
-	bmcBody   = `{"controller":"bmc"}`
 	envAt     = 16 * kib
 	envSize   = 4 * kib
 	markedAt  = 100 // a byte of the boot flash that the image's first piece covers
@@ -70,70 +66,6 @@ func emuManager() []machines.Change {
 	}
 }
 
-// emuRig is the levels machine with an emulation file for its BMC that lists the image it writes, run by the fake program;
-// the node's own Redfish and IPMI addresses are any free ones.
-func emuRig(t *testing.T, listed bool, more ...machines.Change) (rig, *qemutest.Program) {
-	t.Helper()
-	p := qemutest.NewProgram(t)
-	img := filepath.Join(t.TempDir(), "image")
-	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
-	sum := sha256.Sum256(emutest.Image())
-	hash := hex.EncodeToString(sum[:])
-	if !listed {
-		other := sha256.Sum256([]byte("another image"))
-		hash = hex.EncodeToString(other[:])
-	}
-	cfg := levelRig(t, "levels", append([]machines.Change{machines.Write(emuFile, emutest.Recipe(hash))}, more...)...)
-	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
-	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
-	return cfg, p
-}
-
-// emuNode is a node that emulates its BMC, served until stop is called or the test ends.
-type emuNode struct {
-	n    *Node
-	p    *qemutest.Program
-	clk  *emutest.Spy
-	stop func()
-	// polls gets a value as the readiness poll of an emulated HMC waits for its next try, where hmcUp served the node.
-	polls chan struct{}
-}
-
-// emuServed serves the node of cfg on a clock of its own, once its emulator's proof has run and gone. A node that opened
-// no emulator at all fails the test at once.
-func emuServed(t *testing.T, cfg rig, p *qemutest.Program) *emuNode {
-	t.Helper()
-	clk := emutest.NewSpy(epoch)
-	n, err := cfg.New(t, clk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.Procs) == 0 {
-		n.Close()
-		t.Fatal("the node opened no emulator")
-	}
-	if proof := p.Next(); proof.Alive() {
-		t.Error("the proof of the command line left its process")
-	}
-	return &emuNode{n: n, p: p, clk: clk, stop: nodetest.Serving(t, n)}
-}
-
-// run is the next process of the emulator, once it has been told to run.
-func (e *emuNode) run(t *testing.T) *qemutest.Proc {
-	t.Helper()
-	f := e.p.Next()
-	f.Await("cont")
-	f.Sync()
-	return f
-}
-
-// up serves cfg and takes the process it runs.
-func emuUp(t *testing.T, cfg rig, p *qemutest.Program) (*emuNode, *qemutest.Proc) {
-	t.Helper()
-	e := emuServed(t, cfg, p)
-	return e, e.run(t)
-}
-
 // resetLater has the operator reset the BMC, off the test's own goroutine, and gives the status it answered.
 func resetLater(t *testing.T, n *Node) <-chan int {
 	t.Helper()
@@ -143,44 +75,6 @@ func resetLater(t *testing.T, n *Node) <-chan int {
 		got <- code
 	}()
 	return got
-}
-
-// awaitFailures returns the failures of n once it lists want of them.
-func awaitFailures(t *testing.T, n *Node, want int) []operator.Failure {
-	t.Helper()
-	deadline := time.Now().Add(failsafe)
-	for {
-		if f := n.Validity().Failures; len(f) >= want {
-			return f
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the node lists %d failures, not %d", len(n.Validity().Failures), want)
-		}
-		runtime.Gosched()
-	}
-}
-
-// awaitLog returns once the log holds text. Nothing announces what the node writes to it, so this gives up the processor
-// until it does.
-func awaitLog(t *testing.T, log *guardedBuffer, text string) {
-	t.Helper()
-	deadline := time.Now().Add(failsafe)
-	for !strings.Contains(log.String(), text) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the log never held %q: %q", text, log.String())
-		}
-		runtime.Gosched()
-	}
-}
-
-// gone fails the test unless the process ends.
-func gone(t *testing.T, f *qemutest.Proc) {
-	t.Helper()
-	select {
-	case <-f.Gone:
-	case <-time.After(failsafe):
-		t.Fatal("the process is not gone")
-	}
 }
 
 func TestEmulatedStart(t *testing.T) {
@@ -210,6 +104,29 @@ func TestEmulatedStart(t *testing.T) {
 			if len(p.Procs) != 0 {
 				t.Error("an emulator ran")
 			}
+		})
+		t.Run("a recipe that tyto cannot play refuses the start of its own level, at its place in the file", func(t *testing.T) {
+			p := qemutest.NewProgram(t)
+			_, first, _ := strings.Cut(emutest.Recipe(strings.Repeat("0", 64)), "recipes:\n")
+			second := strings.Replace(first, "levels: [L1]", "levels: [L2]", 1) +
+				"    i2c: [{bus: b, address: 0x51, kind: clock, chip: ds1338}]\n"
+			m := craftedNamed(t, "levels", machines.Write(emuFile,
+				"apiVersion: roost/v1\nkind: Emulation\nrecipes:\n"+first+second))
+			cfg := modelledCfg(t, m, "b2")
+			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: t.TempDir(), Image: "image"}
+			_, err := cfg.New(t, clock.NewDriven(epoch))
+			ref, ok := errors.AsType[*admission.Refusal](err)
+			why, _ := errors.AsType[*emulated.RecipeError](err)
+			if !ok || ref.Kind != blueprint.KindUnable || ref.Where != emuFile || why == nil ||
+				why.At != "/recipes/1/i2c/0/chip" {
+				t.Errorf("the start = %v, want the chip of the second recipe refused", err)
+			}
+			cfg.Emulate = nil
+			n, err := cfg.New(t, clock.NewDriven(epoch))
+			if err != nil {
+				t.Fatalf("the start with a simulated controller = %v", err)
+			}
+			n.Close()
 		})
 		t.Run("a controller that does not open is ErrEmulated", func(t *testing.T) {
 			cfg, _ := emuRig(t, true)
@@ -254,7 +171,7 @@ func TestEmulatedStart(t *testing.T) {
 			t.Error("the emulator does not run")
 		}
 		e.stop()
-		gone(t, f)
+		processGone(t, f)
 	})
 }
 
@@ -270,7 +187,7 @@ func TestEmulatedSurface(t *testing.T) {
 		if !ok || u.Port == 0 {
 			t.Fatalf("the IPMI address is %v", e.n.IPMIAddr())
 		}
-		c := e.n.bmc.(*emulatedBMC).c
+		c := e.n.bmc.(*emulatedBMC).Emulator()
 		bmc := filepath.Join(cfg.Emulate.Directory, "node-1", "bmc")
 		if f, ok := c.Addr().(*net.UnixAddr); !ok || filepath.Dir(f.Name) != bmc {
 			t.Errorf("the forward is %v", c.Addr())
@@ -304,15 +221,15 @@ func wantPower(t *testing.T, n *Node, wait func()) {
 			t.Errorf("the machine's host.power is %q beside a power read of %q", held["host.power"], power)
 		}
 	}
-	read(machine.PowerOn)
+	read(statekey.PowerOn)
 	operated(t, n, "button-hold", hostBody)
-	read(machine.PoweringOff)
+	read(statekey.PoweringOff)
 	wait()
-	read(machine.PowerOff)
+	read(statekey.PowerOff)
 	operated(t, n, "button-hold", hostBody)
-	read(machine.PoweringOn)
+	read(statekey.PoweringOn)
 	wait()
-	read(machine.PowerOn)
+	read(statekey.PowerOn)
 }
 
 func TestEmulatedPower(t *testing.T) {
@@ -336,7 +253,7 @@ func TestEmulatedPower(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e, f := emuUp(t, cfg, p)
 		operated(t, e.n, "ac-loss", feedA)
-		gone(t, f)
+		processGone(t, f)
 		operated(t, e.n, "ac-restore", feedA)
 		again := e.run(t)
 		if again.PID == f.PID || !again.Alive() {
@@ -347,7 +264,7 @@ func TestEmulatedPower(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e, f := emuUp(t, cfg, p)
 		operated(t, e.n, "ac-cycle", hostBody)
-		gone(t, f)
+		processGone(t, f)
 		again := e.run(t)
 		if again.PID == f.PID || !again.Alive() {
 			t.Errorf("the controller after the cycle is process %d (it was %d), alive %t", again.PID, f.PID, again.Alive())
@@ -375,7 +292,7 @@ func TestEmulatedPower(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e, f := emuUp(t, cfg, p)
 			e.n.opmu.Lock()
-			e.n.bmc.around(act.cuts, act.cycles, func() machine.Result { return machine.Result{Outcome: act.outcome} })
+			e.n.bmc.Around(act.cuts, act.cycles, func() machine.Result { return machine.Result{Outcome: act.outcome} })
 			e.n.opmu.Unlock()
 			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
 			f.Await("system_reset")
@@ -437,7 +354,7 @@ func TestEmulatedWords(t *testing.T) {
 					got[0].Marker != "controller-1" {
 					t.Fatalf("the failures are %+v, want the lost controller with its marker", got)
 				}
-				gone(t, f)
+				processGone(t, f)
 				awaitLog(t, cfg.Log, "controller-1") // listed first, then written: the failure does not announce the line
 			})
 		t.Run("a process that ends by itself is listed once, and a stop of the node is no failure", func(t *testing.T) {
@@ -454,7 +371,7 @@ func TestEmulatedWords(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e, f := emuUp(t, cfg, p)
 			operated(t, e.n, "ac-loss", feedA)
-			gone(t, f)
+			processGone(t, f)
 			e.stop()
 			if got := e.n.Validity().Failures; len(got) != 0 {
 				t.Errorf("the failures are %+v", got)
@@ -464,7 +381,7 @@ func TestEmulatedWords(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e, f := emuUp(t, cfg, p)
 			operated(t, e.n, "ac-loss", feedA)
-			gone(t, f)
+			processGone(t, f)
 			flash, err := os.OpenFile(filepath.Join(emuDir(cfg, 1), "flash0.img"), os.O_WRONLY, 0)
 			testkit.Must(t, err)
 			full, err := ubootenv.Write(ubootenv.Vars{{Name: "fw", Value: strings.Repeat("v", envSize-40)}}, envSize)
@@ -491,7 +408,7 @@ func TestEmulatedWords(t *testing.T) {
 			if strings.Contains(cfg.Log.String(), "answered") {
 				t.Fatalf("the log %q has the service answer before it did", cfg.Log.String())
 			}
-			ln, err := net.Listen("unix", e.n.bmc.(*emulatedBMC).c.Addr().String())
+			ln, err := net.Listen("unix", e.n.bmc.(*emulatedBMC).Emulator().Addr().String())
 			testkit.Must(t, err)
 			hit := make(chan struct{}, 1)
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -519,7 +436,7 @@ func TestEmulatedWords(t *testing.T) {
 		t.Run("a service that answers with no not ready before it is not logged", func(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e := emuServed(t, cfg, p)
-			e.n.bmc.(*emulatedBMC).word(emulated.Word{Kind: emulated.Ready})
+			e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Ready})
 			if strings.Contains(cfg.Log.String(), "answered") {
 				t.Errorf("the log %q has the service answer after a not ready that never was", cfg.Log.String())
 			}
@@ -543,7 +460,7 @@ func TestEmulatedSilent(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e, f := emuUp(t, cfg, p)
 			b := e.n.bmc.(*emulatedBMC)
-			ln, err := net.Listen("unix", b.c.Addr().String())
+			ln, err := net.Listen("unix", b.Emulator().Addr().String())
 			testkit.Must(t, err)
 			var status atomic.Int32
 			status.Store(http.StatusOK)
@@ -563,8 +480,8 @@ func TestEmulatedSilent(t *testing.T) {
 			srv.StartTLS()
 			defer srv.Close()
 			e.clk.AwaitArms(t, emuReady, 1)
-			askedUntil(t, e, hit, func() bool { return b.sf.Status().State == surf.Up })
-			b.word(emulated.Word{Kind: emulated.Silent, Run: b.run + 1})
+			askedUntil(t, e, hit, func() bool { return b.Surface().Status().State == surf.Up })
+			b.Word(emulated.Word{Kind: emulated.Silent, Run: b.Run() + 1})
 			if log := cfg.Log.String(); strings.Contains(log, "has not answered again") || strings.Contains(log, "console.log") {
 				t.Fatalf("the log %q has a silence before the firmware restarted, or of a run that is not the node's", log)
 			}
@@ -578,8 +495,8 @@ func TestEmulatedSilent(t *testing.T) {
 			if got := strings.Count(cfg.Log.String(), "has not answered again"); got != 1 {
 				t.Errorf("logged %d times", got)
 			}
-			if got := e.n.Validity().Failures; len(got) != 0 || b.sf.Status().State != surf.Up {
-				t.Errorf("the node did more than log: failures %+v, surface %v", got, b.sf.Status().State)
+			if got := e.n.Validity().Failures; len(got) != 0 || b.Surface().Status().State != surf.Up {
+				t.Errorf("the node did more than log: failures %+v, surface %v", got, b.Surface().Status().State)
 			}
 			status.Store(http.StatusOK)
 			const again = "the service of the BMC answered again, after it was logged as not answering since its firmware " +
@@ -628,10 +545,6 @@ func envOf(t *testing.T, dir string) map[string]string {
 		out[v.Name] = v.Value
 	}
 	return out
-}
-
-func emuDir(cfg rig, index int) string {
-	return filepath.Join(cfg.Emulate.Directory, fmt.Sprintf("node-%d", index), "bmc")
 }
 
 // emuReplicas binds two replicas of cfg and serves them, until the test ends; each has run its emulator once it returns.
@@ -715,7 +628,7 @@ func TestEmulatedReplicas(t *testing.T) {
 			b[markedAt] = markedWas
 			testkit.Must(t, os.WriteFile(flash, b, 0o600))
 			e.stop()
-			gone(t, f)
+			processGone(t, f)
 			emuUp(t, cfg, p)
 			if got, err := os.ReadFile(flash); err != nil || got[markedAt] != markedWas {
 				t.Errorf("the flash after the second start: byte %#x, %v; want the one the first left", got[markedAt], err)
@@ -736,7 +649,7 @@ func TestPowerRefused(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e, f := emuUp(t, cfg, p)
 		operated(t, e.n, "ac-loss", feedA)
-		gone(t, f)
+		processGone(t, f)
 		refused(t, e.n)
 	})
 	t.Run("a node whose BMC powers no computer", func(t *testing.T) {

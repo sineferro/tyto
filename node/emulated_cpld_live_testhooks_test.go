@@ -28,13 +28,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // liveCPLD is a newer image of the second board than liveCatalina names: the older one has no CPLD updater.
@@ -243,7 +243,7 @@ func configured(t *testing.T, f *liveBMC) updater {
 // bootCounted boots image on the counted machine, its card the CPLD of the second level's file, beside a register file.
 func bootCounted(t *testing.T, qemu, image string) *liveBMC {
 	t.Helper()
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "catalina-cpld.yaml"))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "catalina-cpld.yaml"))
 	testkit.Must(t, err)
 	recipe := regexp.MustCompile(`levels: \[[^\]]*\]\n    `).ReplaceAllString(string(file), "")
 	recipe = strings.Replace(recipe, "of: gpu1, firmware: fw}", "of: card1, firmware: cfg}\n"+
@@ -265,7 +265,7 @@ func bootCounted(t *testing.T, qemu, image string) *liveBMC {
 	done := make(chan error, 1)
 	go func() { done <- n.Serve(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	at := n.bmc.(*emulatedBMC).c.Addr()
+	at := n.bmc.(*emulatedBMC).Emulator().Addr()
 	f := &liveBMC{e: &emuNode{n: n}, base: "https://127.0.0.1",
 		client: &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -344,11 +344,11 @@ func TestLiveCPLD(t *testing.T) {
 	t.Run("T-EMUC-168", func(t *testing.T) {
 		env := liveEnv(t, liveQEMU, liveCPLD)
 		f := bootCounted(t, env[0], env[1])
-		port, ok := f.emulatedOf().Parts()[0].(*i2c.CPLDConfig)
+		port, ok := f.emulatedOf().Parts()[0].Device.(*i2c.CPLDConfig)
 		if !ok {
 			t.Fatal("the first part is no configuration port")
 		}
-		regs := f.emulatedOf().Parts()[1]
+		regs := f.emulatedOf().Parts()[1].Device
 		var target string
 		f.await(t, "the inventory to list the usercode", liveBoot, func() bool {
 			target = f.listed("0000000a")

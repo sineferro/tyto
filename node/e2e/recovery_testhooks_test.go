@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // recoveryTree is the phased update machine over a tree of two bundles of one controller level. The first states the BIOS
@@ -24,7 +24,7 @@ func recoveryTree(second string) []machines.Change {
 		machines.Replace("platforms/update/bundles/b1.yaml", "controllers: {bmc: L1}\n",
 			"controllers: {bmc: L1}\ncomponents: {bios.fw: \"1.0\"}\n"),
 		machines.Write("platforms/update/bundles/b2.yaml",
-			"apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: L1}\ncomponents: {bios.fw: "+second+"}\n"),
+			"apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: L1}\ncomponents: {bios.fw: "+second+"}\n"),
 	}
 }
 
@@ -76,9 +76,9 @@ func TestRecoveryLevel(t *testing.T) {
 		r := levelledIn(t, m.Roost, m.Machine.Platform, asked.through)
 		pushImage(t, r, imageGood)
 		r.clk.Advance(verifyTime)
-		runOf(t, r, controller.RunRunning, controller.PhaseApply)
+		runOf(t, r, update.RunRunning, update.PhaseApply)
 		adminWant(t, r.n, 204, "POST", by[0], by[1])
-		run := runOf(t, r, controller.RunInterrupted, controller.PhaseApply)
+		run := runOf(t, r, update.RunInterrupted, update.PhaseApply)
 		if run.Outcome == nil || run.Outcome.Result != "recovery" {
 			t.Fatalf("the run's outcome is %+v, want recovery", run.Outcome)
 		}

@@ -21,12 +21,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
+	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // hopHeads are a client's login, cookie and hop-by-hop lines, none of which the HMC is given, and one it is.
@@ -143,11 +144,11 @@ func TestEmulatedHMCAsk(t *testing.T) {
 			hmcAnswers(t, e, root)
 			addr := e.n.RedfishAddr().String()
 			token := nodetest.LoginAt(t, addr, replayAccount)
-			if code, size := relayedWith(t, addr, token, "X-Size: "+strconv.Itoa(askMaxBody)+"\r\n"); code != 200 ||
-				size != askMaxBody {
+			if code, size := relayedWith(t, addr, token, "X-Size: "+strconv.Itoa(board.AskMaxBody)+"\r\n"); code != 200 ||
+				size != board.AskMaxBody {
 				t.Errorf("at the cap = %d with %d bytes", code, size)
 			}
-			if code, _ := relayedWith(t, addr, token, "X-Size: "+strconv.Itoa(askMaxBody+1)+"\r\n"); code != 503 {
+			if code, _ := relayedWith(t, addr, token, "X-Size: "+strconv.Itoa(board.AskMaxBody+1)+"\r\n"); code != 503 {
 				t.Errorf("past the cap = %d, want the BMC's own 503", code)
 			}
 		})
@@ -166,15 +167,15 @@ func TestEmulatedHMCAsk(t *testing.T) {
 			hmcAnswers(t, e, root)
 			addr := e.n.RedfishAddr().String()
 			token := nodetest.LoginAt(t, addr, replayAccount)
-			armed := e.clk.Armed(askBound)
+			armed := e.clk.Armed(board.AskBound)
 			done := make(chan int, 1)
 			go func() {
 				code, _ := relayedWith(t, addr, token, "")
 				done <- code
 			}()
 			nodetest.Within(t, arrived)
-			e.clk.AwaitArms(t, askBound, armed+1)
-			e.clk.Advance(askBound)
+			e.clk.AwaitArms(t, board.AskBound, armed+1)
+			e.clk.Advance(board.AskBound)
 			if code := nodetest.Within(t, done); code != 503 {
 				t.Errorf("past the bound = %d, want the BMC's own 503", code)
 			}

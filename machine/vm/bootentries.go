@@ -62,29 +62,33 @@ func (s *store) deviceOf(p efivars.Path) (device, bool) {
 		len(nodes[1].Data) != 2 {
 		return device{}, false
 	}
-	fn, dev := int(nodes[1].Data[0]), int(nodes[1].Data[1])
-	if dev == usbSlot || dev == redirectSlot {
-		return s.usbDevice(dev, fn, nodes[2:])
-	}
-	if len(nodes) == 3 {
-		i := (dev-firstDiskSlot)*slotDisks + fn
-		return device{DeviceDisk, i}, is(nodes[2], typeMessage, subNVMe) && dev >= firstDiskSlot && fn < slotDisks && i < s.disks
-	}
-	if dev != netSlot || fn >= len(s.cards) || !is(nodes[2], typeMessage, subMAC) || len(nodes[2].Data) < 6 ||
-		!bytes.Equal(nodes[2].Data[:6], s.cards[fn].MAC[:]) || !is(nodes[3], typeMessage, subIPv4) {
+	at, ok := guestPCI.places[pciAddress{rootBus, int(nodes[1].Data[1]), int(nodes[1].Data[0])}]
+	if !ok {
 		return device{}, false
 	}
-	if len(nodes) == 4 {
-		return device{DeviceNetwork, fn}, true
+	switch at.device {
+	case mediaUSB, redirectUSB:
+		return s.usbDevice(at.device, nodes[2:])
+	case diskDevice:
+		return device{DeviceDisk, at.index}, len(nodes) == 3 && is(nodes[2], typeMessage, subNVMe) && at.index < s.disks
+	case netCard:
+		if len(nodes) < 4 || at.index >= len(s.cards) || !is(nodes[2], typeMessage, subMAC) || len(nodes[2].Data) < 6 ||
+			!bytes.Equal(nodes[2].Data[:6], s.cards[at.index].MAC[:]) || !is(nodes[3], typeMessage, subIPv4) {
+			return device{}, false
+		}
+		if len(nodes) == 4 {
+			return device{DeviceNetwork, at.index}, true
+		}
+		return device{DeviceHTTP, at.index}, is(nodes[4], typeMessage, subURI)
 	}
-	return device{DeviceHTTP, fn}, is(nodes[4], typeMessage, subURI)
+	return device{}, false
 }
 
 // usbDevice is the device that the nodes of a path past the controller's stand for: the port of a USB device, the logical unit
 // that the mass storage class makes of it, and for an optical disk the boot catalogue's own node, the port being one of an image
 // that the VM has plugged in or one that is joined to an exported port.
-func (s *store) usbDevice(slot, fn int, nodes []efivars.Node) (device, bool) {
-	if fn != 0 || len(nodes) == 0 || len(nodes) > 3 || !is(nodes[0], typeMessage, subUSB) || len(nodes[0].Data) != 2 ||
+func (s *store) usbDevice(on pciDevice, nodes []efivars.Node) (device, bool) {
+	if len(nodes) == 0 || len(nodes) > 3 || !is(nodes[0], typeMessage, subUSB) || len(nodes[0].Data) != 2 ||
 		nodes[0].Data[1] != 0 {
 		return device{}, false
 	}
@@ -96,7 +100,7 @@ func (s *store) usbDevice(slot, fn int, nodes []efivars.Node) (device, bool) {
 		return device{}, false
 	}
 	port := int(nodes[0].Data[0]) + usbPortBase
-	if slot == redirectSlot {
+	if on == redirectUSB {
 		return device{DeviceUSB, MaxMedia + port - usbPortBase}, port <= s.redirects
 	}
 	return s.mediaAt(port)
@@ -122,32 +126,33 @@ func (s *store) redirected(st *efivars.Store) (device, bool) {
 // an HTTP boot's address where the network states one. An image that the VM does not have has none.
 func (s *store) pathOf(d device) (efivars.Path, bool) {
 	root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}}
-	pci := func(slot, fn int) efivars.Node {
-		return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{byte(fn), byte(slot)}} //nolint:gosec // slots of ours
+	pci := func(on pciDevice, index int) efivars.Node {
+		a := guestPCI.at(on, index)
+		return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{byte(a.function), byte(a.slot)}} //nolint:gosec // ours
 	}
 	if d.kind == DeviceCD || d.kind == DeviceUSB {
-		slot, port, ok := redirectSlot, d.index-MaxMedia+usbPortBase, true
+		on, port, ok := redirectUSB, d.index-MaxMedia+usbPortBase, true
 		if d.index < MaxMedia {
-			slot = usbSlot
+			on = mediaUSB
 			port, ok = s.mediaPort(d)
 		}
 		if !ok {
 			return nil, false
 		}
-		return efivars.PathOf(root, pci(slot, 0), efivars.Node{Type: typeMessage, Sub: subUSB,
+		return efivars.PathOf(root, pci(on, 0), efivars.Node{Type: typeMessage, Sub: subUSB,
 			Data: []byte{byte(port - usbPortBase), 0}}), true //nolint:gosec // 1 to 7
 	}
 	if d.kind == DeviceDisk {
 		nvme := efivars.Node{Type: typeMessage, Sub: subNVMe, Data: []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
-		return efivars.PathOf(root, pci(firstDiskSlot+d.index/slotDisks, d.index%slotDisks), nvme), true
+		return efivars.PathOf(root, pci(diskDevice, d.index), nvme), true
 	}
 	card := s.cards[d.index].MAC
 	mac := append(slices.Clone(card[:]), make([]byte, macNode-len(card))...)
 	mac[macNode-1] = 1
-	nodes := []efivars.Node{root, pci(netSlot, d.index), {Type: typeMessage, Sub: subMAC, Data: mac},
+	nodes := []efivars.Node{root, pci(netCard, d.index), {Type: typeMessage, Sub: subMAC, Data: mac},
 		{Type: typeMessage, Sub: subIPv4, Data: make([]byte, 23)}}
 	if d.kind == DeviceHTTP {
-		nodes = append(nodes, efivars.Node{Type: typeMessage, Sub: subURI, Data: []byte(s.http)})
+		nodes = append(nodes, efivars.Node{Type: typeMessage, Sub: subURI, Data: []byte(s.address(d.index))})
 	}
 	return efivars.PathOf(nodes...), true
 }

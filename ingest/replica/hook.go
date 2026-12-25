@@ -4,7 +4,7 @@
 
 package replica
 
-import "github.com/sineferro/tyto/internal/identity"
+import "github.com/sineferro/roost/identity"
 
 // draw draws pseudonyms.
 func draw(key []byte, values []identity.Original, o identity.Options) ([]string, error) {

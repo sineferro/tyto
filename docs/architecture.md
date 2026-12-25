@@ -24,8 +24,9 @@ that hold them.
 
 ## Layers
 
-- **Formats.** Everything tyto writes and reads has one definition, one bounded reader and one writer: capture
-  directories, traces, sanitize reports, rule files, roost files, snapshots. Other code never parses them its own way.
+- **Formats.** Everything tyto writes and reads has one definition, one bounded reader and one writer. Those of capture
+  directories, traces, sanitize reports, rule files and roost files are [roost](https://github.com/sineferro/roost)'s, which tyto
+  imports; snapshots are tyto's own. Other code never parses them its own way.
 - **Loading and admission.** A start either replays a capture on its family, with no platform tree, or models it on a
   tree at one bundle. Before a node starts, its inputs are resolved and checked together: the roost and its families,
   the tree and bundle, which selects each controller's set at the bundle's level, the topology and relays, and the
@@ -36,7 +37,7 @@ that hold them.
   records for the controllers behind it, and holding an answer of every exposed controller. A modelled node then starts
   in the state its capture showed, settled: the machine is stepped in virtual time until nothing is left to change, and
   a capture that no settled state matches is refused. A replayed node has no machine and serves its capture as it is.
-  A refusal is one of a closed set of kinds, each with fixed words and an exit code, and names the place in the roost
+  A refusal is of a kind, roost's or tyto's own, each with fixed words and an exit code, and names the place in the roost
   it refuses, where there is one.
 - **Machine.** The state tyto models a machine as holding, regardless of how it is asked: power, resets, boot settings,
   firmware and keys, its signals and counters, and how its parts are seated, linked and faulted. It is the truth:
@@ -46,7 +47,8 @@ that hold them.
 - **Host backend.** What runs a computer's host: the machine's own timers, or a virtual machine whose guest boots, reads
   the console and sets its clock. The machine gives a backend its orders in order and takes its words as the computer's own
   acts; the backend holds no machine state. The guest's clock is the node's and its console is the computer's.
-  See [host-vm.md](guides/host-vm.md).
+  See [host-vm.md](guides/host-vm.md). A third is a program of the user's, `machine/software`, which has no firmware, so the
+  machine walks the POST and hands over to it. See [host-program.md](guides/host-program.md).
 - **Controllers.** Each answering controller of a node, with its own identity, readiness, answer forms, durable state
   and belief of the machine. The BMC and each relayed controller, which answers on behalf of another, are built the
   same way and run on the node's one clock.
@@ -63,16 +65,15 @@ that hold them.
 - **Operator API.** A separate listener, off the tool under test's network, that observes and steers a run: run
   validity, pinned values, injected faults, the clock and, on a modelled node, physical acts and snapshots. A restore is
   all-or-nothing: every part is checked before any changes, so a refused restore leaves the node as it was.
-- **Capture, record, sanitize.** The tools that turn a real unit into data. Capture is read-only toward the BMC; record
-  relays what a client sends. Both write marked output, and they share the sanitizer, because a trace needs the same
-  scrub as a capture.
-- **Roost tooling.** Creating, checking and authoring roosts, and comparing what they serve with their captures.
-  Scaffold writes a platform tree's repetitive files from a sanitized capture, gaps lists what a capture shows that the
-  roost does not say, and compare serves each set and holds what it serves to the capture it names. A check loads each
-  family with its rule files, holds every set's captures and key to the roost, and starts each platform tree at each
-  bundle on its exposing set's primary capture, then each bundle and switches a scenario starts a machine on, as serve
-  starts a node, so it refuses what a node's start would. It also holds each scenario's operator steps to the operator
-  API; see [data-path.md](data-path.md#serve).
+- **Capture, record, sanitize.** The tools that turn a real unit into data. They are roost's; tyto's command line has
+  them too.
+- **Roost tooling.** Checking a roost's starts, and comparing what they serve with their captures. What writes a roost from a
+  capture, scaffold and gaps, is roost's: tyto gives it the function that starts a node, so that a proposal is held to a
+  start. Compare serves each set and holds what it serves to the capture it names. A check makes
+  roost's check of the data, and then starts each platform tree at each bundle on its exposing set's primary capture,
+  then each bundle and switches a scenario starts a machine on, as serve starts a node, so it refuses what a node's
+  start would. It also holds each scenario's operator steps to the operator API; see [the roost
+  check](reference/roost-check.md).
 - **Scenario engine.** Runs flows as plain data against a node and reports fixed words and indexes.
 
 ## Rules that shape it

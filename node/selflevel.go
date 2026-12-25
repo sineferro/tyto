@@ -9,10 +9,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 )
 
 // watch runs the self-levelling until ctx ends. A panic in it is the crash of the life the node is in, and it goes on from
@@ -41,7 +43,7 @@ func (n *Node) selfLevelling(ctx context.Context) {
 		for _, b := range batches {
 			for _, e := range b.Events {
 				seq = max(seq, e.Seq)
-				changed = changed || e.Key.Class() == machine.SlotKey && e.Key.Slot() == machine.Active
+				changed = changed || e.Key.Class() == statekey.SlotKey && e.Key.Slot() == statekey.Active
 			}
 		}
 		if changed {
@@ -76,7 +78,7 @@ func (mo *model) actives() map[fw.Slot]string {
 	view := mo.m.View()
 	for id, c := range mo.pl.Hardware.Components {
 		for _, f := range c.Firmware {
-			if v, ok := view.Value(machine.Slot(id, f, machine.Active)); ok && v.Validity == machine.Valid {
+			if v, ok := view.Value(statekey.Slot(id, f, statekey.Active)); ok && v.Validity == machine.Valid {
 				out[fw.Slot{Component: id, Firmware: f}] = v.Text
 			}
 		}
@@ -89,7 +91,7 @@ func (mo *model) actives() map[fw.Slot]string {
 func (mo *model) stated() error {
 	for s, v := range fw.Versions(&mo.pl.Hardware, mo.pl.Bundle.Components) {
 		r := mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-			Act: machine.WriteSlot{Component: s.Component, Firmware: s.Firmware, Slot: machine.Active, Version: v}})
+			Act: machine.WriteSlot{Component: s.Component, Firmware: s.Firmware, Slot: statekey.Active, Version: v}})
 		if r.Outcome != machine.Applied {
 			return errStated
 		}
@@ -141,40 +143,11 @@ func (n *Node) activesNow() map[fw.Slot]string {
 // does an act the schedule fires inside an advance, which the advance would wait for. The watch takes those, and an
 // advance settles what it changed once it has stepped the clock.
 func (n *Node) settle() {
-	if n.firing.Load() > 0 || !n.lockToSettle() {
+	if n.sched.inAdvance() || !n.turn.takeUndrained() {
 		return
 	}
-	defer n.unlockLevel()
+	defer n.turn.end()
 	n.judge()
-}
-
-// lockToSettle takes levelmu once no move holds it, or gives up where the move that holds it waits for requests.
-func (n *Node) lockToSettle() bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for !n.levelmu.TryLock() {
-		if n.drains {
-			return false
-		}
-		n.levelled.Wait()
-	}
-	return true
-}
-
-// unlockLevel lets go of levelmu, and wakes a settling that waits for it.
-func (n *Node) unlockLevel() {
-	n.levelmu.Unlock()
-	n.mu.Lock()
-	n.levelled.Broadcast()
-	n.mu.Unlock()
-}
-
-// draining marks a move's wait for the requests under way, from its beginning (on) to its end.
-func (n *Node) draining(on bool) {
-	n.mu.Lock()
-	n.drains = on
-	n.levelled.Broadcast()
-	n.mu.Unlock()
 }
 
 // selfLevel takes into account the active versions the machine holds, waiting for a move in progress, so that a change
@@ -183,8 +156,8 @@ func (n *Node) selfLevel() {
 	if _, unseen := n.unseen(); !unseen {
 		return
 	}
-	n.levelmu.Lock()
-	defer n.unlockLevel()
+	n.turn.take()
+	defer n.turn.end()
 	n.judge()
 }
 
@@ -192,7 +165,7 @@ func (n *Node) selfLevel() {
 // node moves to the one bundle that states them, which the firmware steps do not judge, since the machine holds what it
 // holds. It stays, and says why, where none or several do, or the move fails. A move a crash failed is taken again once
 // the controllers restart; any other is taken again only once the versions change. A node shut down moves no more. It
-// requires levelmu held.
+// requires the turn held.
 func (n *Node) judge() {
 	now, unseen := n.unseen()
 	if !unseen {
@@ -207,7 +180,7 @@ func (n *Node) judge() {
 	case !states(pl.Bundles), len(match) == 1 && match[0] == at:
 		n.took(now, nil)
 	case len(match) != 1:
-		n.took(now, heldRow(now, unstated))
+		n.took(now, heldRow(now, blueprint.Unstated))
 	default:
 		to, err := n.cfg.Level(match[0])
 		if err == nil {
@@ -228,7 +201,7 @@ func (n *Node) judge() {
 }
 
 // placed takes the active versions the node's machine holds as those it has taken into account, at the level an
-// operator's act has just moved it to. It requires levelmu held.
+// operator's act has just moved it to. It requires the turn held.
 func (n *Node) placed() {
 	n.mu.Lock()
 	mo, res := n.model, n.res
@@ -239,7 +212,7 @@ func (n *Node) placed() {
 		n.took(now, nil)
 		return
 	}
-	n.took(now, heldRow(now, unstated))
+	n.took(now, heldRow(now, blueprint.Unstated))
 }
 
 // took makes now the active versions the node has taken into account, and row what says why it runs at a bundle that does not
@@ -277,11 +250,8 @@ func states(bundles map[string]platform.Bundle) bool {
 	return false
 }
 
-// Why a node runs at a bundle that does not state the firmware its machine holds.
-const (
-	unstated = "no capture was taken in this combination"
-	unmoved  = "the move to the bundle that states this combination failed"
-)
+// unmoved is why a node runs at a bundle that does not state the firmware its machine holds, where another does.
+const unmoved = "the move to the bundle that states this combination failed"
 
 // heldRow says why for versions, each named as the operator reads it: "<component>.<firmware> <version>", sorted.
 func heldRow(versions map[fw.Slot]string, why string) *operator.Unvalidated {

@@ -14,12 +14,12 @@ import (
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestLevelAfterInterruptedFlash(t *testing.T) {
@@ -36,7 +36,7 @@ func TestLevelAfterInterruptedFlash(t *testing.T) {
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button", `{"computer":"host"}`)
 	adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1h"}`)
-	if _, marked := m.View().Value(machine.Faulted("bios", machine.FaultFallback)); !marked {
+	if _, marked := m.View().Value(statekey.Faulted("bios", statekey.FaultFallback)); !marked {
 		t.Error("a power-off of the computer that powers the part left its apply running")
 	}
 	snap := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
@@ -48,12 +48,12 @@ func TestLevelAfterInterruptedFlash(t *testing.T) {
 func offWithin(t *testing.T, r *replay) {
 	t.Helper()
 	for range 12 {
-		if strings.Contains(string(r.fetch(t, "GET", levelsHost).Body), `"PowerState":"Off"`) {
+		if strings.Contains(string(r.Fetch(t, "GET", levelsHost).Body), `"PowerState":"Off"`) {
 			return
 		}
 		r.clk.Advance(5 * time.Second)
 	}
-	t.Errorf("the host reads %s, want it off", r.fetch(t, "GET", levelsHost).Body)
+	t.Errorf("the host reads %s, want it off", r.Fetch(t, "GET", levelsHost).Body)
 }
 
 func TestLevelBarrier(t *testing.T) {
@@ -63,11 +63,11 @@ func TestLevelBarrier(t *testing.T) {
 		t.Run("a write under way when the act begins is in the state the new level holds", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			s := stopping(t, "redfish", "drain", "left")
-			off := r.later(t, "POST", reset, forceOff)
-			nodetest.Within(t, s.at["redfish"])
+			off := r.Later(t, "POST", reset, forceOff)
+			nodetest.Within(t, s.At["redfish"])
 			acted := levelLater(r.n, "b2")
-			s.draining(t)
-			s.letAll()
+			s.Draining(t)
+			s.LetAll()
 			if got := nodetest.Within(t, off); got/100 != 2 {
 				t.Errorf("the ForceOff under way = %d, want it answered", got)
 			}
@@ -89,11 +89,11 @@ func TestLevelBarrier(t *testing.T) {
 				defer close(done)
 				got = <-levelLater(r.n, "b2")
 			}()
-			nodetest.Within(t, s.at["stopped"])
+			nodetest.Within(t, s.At["stopped"])
 			if !waiting(t, done, "[chan receive", "node.(*Node).moveTo") {
 				t.Error("the act was answered while the old level still served")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, done)
 			if got != 204 {
 				t.Errorf("the act = %d, want 204", got)
@@ -102,14 +102,14 @@ func TestLevelBarrier(t *testing.T) {
 		t.Run("a request under way holds the act until its answer has gone out", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			s := stopping(t, "sent", "drain", "left")
-			under := r.later(t, "GET", levelsImage)
-			nodetest.Within(t, s.at["sent"])
+			under := r.Later(t, "GET", levelsImage)
+			nodetest.Within(t, s.At["sent"])
 			acted := levelLater(r.n, "b2")
-			s.draining(t)
+			s.Draining(t)
 			if got := nodetest.Within(t, under); got != 200 {
 				t.Errorf("the read under way = %d, want it answered before it lets the act go on", got)
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Fatalf("the act = %d, want 204", got)
 			}
@@ -122,19 +122,19 @@ func TestLevelBarrier(t *testing.T) {
 					t.Fatalf("GET /redfish/v1 = %d", code)
 				}
 				s := stopping(t, "redfish", "drain", "left", "barred")
-				under := r.later(t, "GET", levelsImage)
-				nodetest.Within(t, s.at["redfish"])
+				under := r.Later(t, "GET", levelsImage)
+				nodetest.Within(t, s.At["redfish"])
 				acted := levelLater(r.n, "b2")
-				s.draining(t)
+				s.Draining(t)
 				if _, err := io.WriteString(c, "GET /redfish/v1 HTTP/1.1\r\nHost: bmc\r\n\r\n"); err != nil {
 					t.Fatal(err)
 				}
-				nodetest.Within(t, s.at["barred"])
-				s.movedBut(t, "left")
+				nodetest.Within(t, s.At["barred"])
+				s.MovedBut(t, "left")
 				if status, closed := answerOrClose(t, c, br); !closed {
 					t.Errorf("the request made during the act was answered %d, want the connection closed", status)
 				}
-				s.letAll()
+				s.LetAll()
 				if got := nodetest.Within(t, under); got != 200 {
 					t.Errorf("the read under way = %d, want it answered", got)
 				}
@@ -149,17 +149,17 @@ func TestLevelBarrier(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			armed(t, r.n, `{"kind":"status","method":"GET","path":"`+levelsImage+`","status":503}`)
 			s := stopping(t, "redfish", "drain", "left", "barred")
-			under := r.later(t, "GET", "/redfish/v1")
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", "/redfish/v1")
+			nodetest.Within(t, s.At["redfish"])
 			acted := levelLater(r.n, "b2")
-			s.draining(t)
+			s.Draining(t)
 			c, br := sent(t, r.n.RedfishAddr().String(), levelsImage, "")
-			nodetest.Within(t, s.at["barred"])
-			s.movedBut(t, "left")
+			nodetest.Within(t, s.At["barred"])
+			s.MovedBut(t, "left")
 			if status, closed := answerOrClose(t, c, br); !closed {
 				t.Errorf("the faulted request made during the act was answered %d, want the connection closed", status)
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, under); got != 200 {
 				t.Errorf("the read under way = %d, want it answered", got)
 			}
@@ -171,18 +171,18 @@ func TestLevelBarrier(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			armed(t, r.n, `{"kind":"status","method":"GET","path":"`+levelsImage+`","status":503}`)
 			s := stopping(t, "redfish", "drain", "left")
-			under := r.later(t, "GET", levelsImage)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", levelsImage)
+			nodetest.Within(t, s.At["redfish"])
 			acted := levelLater(r.n, "b2")
-			s.draining(t)
-			s.letAll()
+			s.Draining(t)
+			s.LetAll()
 			if got := nodetest.Within(t, under); got != 503 {
 				t.Errorf("the faulted read under way = %d, want the fault's 503", got)
 			}
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Fatalf("the act = %d, want 204", got)
 			}
-			if !slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool {
+			if !slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool {
 				return q.Path == levelsImage && q.Status == 503
 			}) {
 				t.Errorf("the request log at the new level %+v lacks the faulted read", requestLog(t, r.n))
@@ -194,16 +194,16 @@ func TestLevelBarrier(t *testing.T) {
 			armed(t, r.n, `{"kind":"reset","method":"GET","path":"`+levelsImage+`"}`)
 			s := stopping(t, "left")
 			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["left"])
+			nodetest.Within(t, s.At["left"])
 			c, br := sent(t, r.n.RedfishAddr().String(), levelsImage, "")
 			if status, closed := answerOrClose(t, c, br); !closed {
 				t.Errorf("the faulted request was answered %d, want the connection reset", status)
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Fatalf("the act = %d, want 204", got)
 			}
-			if !slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool {
+			if !slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool {
 				return q.Path == levelsImage && q.Fault == "reset"
 			}) {
 				t.Errorf("the request log at the new level %+v lacks the request the fault broke", requestLog(t, r.n))
@@ -217,25 +217,25 @@ func TestLevelBarrier(t *testing.T) {
 				old := r.n.Sim()
 				s := stopping(t, "left")
 				acted := levelLater(r.n, "b2")
-				nodetest.Within(t, s.at["left"])
+				nodetest.Within(t, s.At["left"])
 				c, br := sent(t, r.n.RedfishAddr().String(), levelsImage, "")
 				if status, closed := answerOrClose(t, c, br); !closed {
 					t.Errorf("the faulted request was answered %d, want the connection closed", status)
 				}
-				s.letAll()
+				s.LetAll()
 				if got := nodetest.Within(t, acted); got != 204 {
 					t.Fatalf("the act = %d, want 204", got)
 				}
 				if slices.ContainsFunc(old.Log(), func(e controller.LogEntry) bool { return e.Path == levelsImage }) {
 					t.Errorf("the request log at the old level %+v holds the request refused", old.Log())
 				}
-				if slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool { return q.Path == levelsImage }) {
+				if slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool { return q.Path == levelsImage }) {
 					t.Errorf("the request log at the new level %+v holds the request refused", requestLog(t, r.n))
 				}
-				if got := r.fetch(t, "GET", levelsImage).Status; got != 503 {
+				if got := r.Fetch(t, "GET", levelsImage).Status; got != 503 {
 					t.Errorf("the faulted read at the new level = %d, want the fault's 503", got)
 				}
-				if !slices.ContainsFunc(requestLog(t, r.n), func(q operator.Request) bool {
+				if !slices.ContainsFunc(requestLog(t, r.n), func(q controller.LogEntry) bool {
 					return q.Path == levelsImage && q.Status == 503 && q.Fault == "status"
 				}) {
 					t.Errorf("the request log at the new level %+v lacks the faulted read it answered", requestLog(t, r.n))
@@ -248,13 +248,13 @@ func TestLevelBarrier(t *testing.T) {
 			node.FailSnapshots(true)
 			t.Cleanup(func() { node.FailSnapshots(false) })
 			s := stopping(t, "redfish", "drain", "left", "barred")
-			under := r.later(t, "POST", reset, forceOff)
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "POST", reset, forceOff)
+			nodetest.Within(t, s.At["redfish"])
 			acted := levelLater(r.n, "b2")
-			s.draining(t)
+			s.Draining(t)
 			c, br := sent(t, addr, levelsImage, token)
-			nodetest.Within(t, s.at["barred"])
-			s.letAll()
+			nodetest.Within(t, s.At["barred"])
+			s.LetAll()
 			if got := nodetest.Within(t, under); got/100 != 2 {
 				t.Errorf("the ForceOff under way = %d, want it answered", got)
 			}
@@ -293,16 +293,16 @@ func TestLevelCarries(t *testing.T) {
 				const near = "/redfish/v1/UpdateService/FirmwareInventory/Near_0"
 				r := modelServed(t, levelRig(t, "pair"))
 				panicsOnce(t, 1, "near")
-				if got := r.fetch(t, "GET", near).Status; got != 503 {
+				if got := r.Fetch(t, "GET", near).Status; got != 503 {
 					t.Fatalf("the near controller's panic answered %d, want 503", got)
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
-				if got := r.fetch(t, "GET", near).Status; got != 503 {
+				if got := r.Fetch(t, "GET", near).Status; got != 503 {
 					t.Errorf("at the new level the near controller answers %d, want it down: 503", got)
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"near"}`)
 				r.clk.Advance(bootOf(t, m, "near"))
-				if got := r.fetch(t, "GET", near).Status; got != 200 {
+				if got := r.Fetch(t, "GET", near).Status; got != 200 {
 					t.Errorf("reset and booted, the near controller answers %d, want 200", got)
 				}
 			})
@@ -314,10 +314,10 @@ func TestLevelOperator(t *testing.T) {
 		t.Run("a second move waits for the first", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			s := stopping(t, "redfish", "drain")
-			under := r.later(t, "GET", "/redfish/v1")
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", "/redfish/v1")
+			nodetest.Within(t, s.At["redfish"])
 			first := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			done := make(chan struct{})
 			var second int
 			go func() {
@@ -327,7 +327,7 @@ func TestLevelOperator(t *testing.T) {
 			if !parked(t, done, "node.(*Node).level") {
 				t.Error("a second move went on while the first waited for the requests under way")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, under)
 			nodetest.Within(t, done)
 			if got := nodetest.Within(t, first); got != 204 || second != 204 {
@@ -340,16 +340,16 @@ func TestLevelOperator(t *testing.T) {
 					"    allAfter: {value: 10s, from: manual}\n")))
 			s := stopping(t, "drain")
 			waiting := r.clk.Waiters()
-			query := r.later(t, "GET", levelsHost+"?$select=Id")
+			query := r.Later(t, "GET", levelsHost+"?$select=Id")
 			testkit.Must(t, r.clk.BlockUntil(waiting+1, failsafe))
 			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			adminWant(t, r.n, 200, "GET", "/admin/v1/status", "")
 			adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"10s"}`)
 			if got := nodetest.Within(t, query); got != 400 {
 				t.Errorf("the query parked on the clock = %d, want its 400 once the clock passed its delay", got)
 			}
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Errorf("the act = %d, want 204", got)
 			}
@@ -365,7 +365,7 @@ func TestLevelOperator(t *testing.T) {
 			r := rig(t)
 			s := stopping(t, "saved")
 			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["saved"])
+			nodetest.Within(t, s.At["saved"])
 			done := make(chan struct{})
 			var sentErr error
 			go func() {
@@ -376,7 +376,7 @@ func TestLevelOperator(t *testing.T) {
 			if !parked(t, done, "node.desyncs.at") {
 				t.Error("an arm was made while the move held the state")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, done)
 			testkit.Must(t, sentErr)
 			if got := nodetest.Within(t, acted); got != 204 {
@@ -390,7 +390,7 @@ func TestLevelOperator(t *testing.T) {
 			r := rig(t)
 			s := stopping(t, "saved")
 			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["saved"])
+			nodetest.Within(t, s.At["saved"])
 			done := make(chan struct{})
 			var sentErr error
 			go func() {
@@ -400,7 +400,7 @@ func TestLevelOperator(t *testing.T) {
 			if !parked(t, done, "node.acted.Advance") {
 				t.Error("the clock stepped while the move held the state")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, done)
 			testkit.Must(t, sentErr)
 			if got := nodetest.Within(t, acted); got != 204 {
@@ -415,12 +415,12 @@ func TestLevelTimeout(t *testing.T) {
 		t.Run("a session timeout set while a move waits for the requests under way reaches the new level", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			s := stopping(t, "redfish", "drain")
-			under := r.later(t, "GET", "/redfish/v1")
-			nodetest.Within(t, s.at["redfish"])
+			under := r.Later(t, "GET", "/redfish/v1")
+			nodetest.Within(t, s.At["redfish"])
 			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			adminWant(t, r.n, 204, "PUT", "/admin/v1/controller/session-timeout", `{"seconds":45}`)
-			s.letAll()
+			s.LetAll()
 			if got := nodetest.Within(t, under); got != 200 {
 				t.Errorf("the read under way = %d, want it answered", got)
 			}
@@ -437,7 +437,7 @@ func TestLevelTimeout(t *testing.T) {
 			r := modelServed(t, levelsRig(t))
 			s := stopping(t, "saved")
 			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.at["saved"])
+			nodetest.Within(t, s.At["saved"])
 			done := make(chan struct{})
 			var sentErr error
 			go func() {
@@ -447,7 +447,7 @@ func TestLevelTimeout(t *testing.T) {
 			if !parked(t, done, "node.(*Node).setTimeout") {
 				t.Error("the session timeout was set while the move held the state")
 			}
-			s.letAll()
+			s.LetAll()
 			nodetest.Within(t, done)
 			testkit.Must(t, sentErr)
 			if got := nodetest.Within(t, acted); got != 204 {

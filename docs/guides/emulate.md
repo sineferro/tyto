@@ -6,7 +6,7 @@ plays the board around it, the power lines, the parts on its buses and the host'
 that it models as it does for the simulated controller.
 
 This guide walks you from an image to a served node. [serve.md](serve.md#run-the-bmc-from-its-firmware-image) is the
-reference for how the node behaves and [the emulation file](../reference/roost.md#emulationcontrolleryaml) for every key.
+reference for how the node behaves and [the emulation file][roost: roost.md#emulationcontrolleryaml] for every key.
 What is described here is tried under QEMU with public OpenBMC images. tyto makes no claim that an image runs, or a board
 answers, as it would on real hardware.
 
@@ -14,7 +14,7 @@ Beside this guide you will want:
 
 - [serve.md](serve.md#run-the-bmc-from-its-firmware-image), how an emulated node serves;
 - [operator.md](operator.md) and [operator-api.json](../reference/operator-api.json), the calls that read and act on the machine;
-- [the roost reference on the emulation file](../reference/roost.md#emulationcontrolleryaml), every key of the emulation file;
+- [the roost reference on the emulation file][roost: roost.md#emulationcontrolleryaml], every key of the emulation file;
 - [the command line reference for `tyto fw`](../reference/cli.md#tyto-fw), the flags of the probe.
 
 ## What you need
@@ -23,7 +23,7 @@ Beside this guide you will want:
   `catalina-bmc` or `gb200nvl-bmc`. tyto ships none and never fetches one.
   [Unpack it](#unpack-the-image) before you give it to tyto.
 - QEMU for Arm, `bin/qemu-system-arm` of the project's
-  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-3` or later, whose patch queue
+  [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-4` or later, whose patch queue
   adds what emulating a BMC needs that upstream QEMU lacks. `.github/workflows/emulation.yml` shows the release CI pins
   and the libraries it needs. Stock QEMU is not enough for most boards.
 - A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.
@@ -37,9 +37,9 @@ Beside this guide you will want:
 
 ## Unpack the image
 
-Published images often come compressed, and `--image` takes the flash image itself, not the download. The two that
-`.github/workflows/emulation.yml` pins come as an `.xz` file and as a `.tar.gz` archive that holds the image among other
-files:
+Published images often come compressed, and `--image` takes the flash image itself, not the download. Of the five
+that `.github/workflows/emulation.yml` pins, three come as an `.xz` file, one as a `.tar.gz` archive that holds the image
+among other files, and one as it is:
 
 ```
 xz -dc image.static.mtd.xz > image-bmc
@@ -133,7 +133,29 @@ Each part of `i2c` is at an address of a bus, and its `kind` says what tyto play
 | `pmbus` | a PMBus power part, which reads signals of a component |
 | `pldm` | a PLDM firmware device reached by MCTP over I2C |
 
-The reference says which chips each kind can be and which other keys it takes.
+The reference says which other keys each kind takes.
+
+### What tyto plays
+
+The reference holds a file to its form. What tyto can do of it is less, and is listed here:
+
+| What the file names | What tyto has |
+|---|---|
+| the `chip` of a `clock` | `nct3018y` |
+| the `chip` of a `pmbus` | `mp5990` and `xdp710`, which take no `shunt`, and `ltc4287`, which needs it; each reads `vin`, `vout`, `iout`, `pin` and `temp` |
+| the `chip` of a `cpld-config` | `lcmxo2-4000hc` and `lcmxo3lf-4300c` |
+| the `rtc` of `clock` | `two-counter` |
+| the `format` of a drive's `holds` | `ffs` |
+| the `pin` of a line | `gpio`, a bank `A` to `Z` or `AA` to `AC`, and a digit 0 to 7 |
+| `console` | `ttyS0` to `ttyS12`, but for the port of the firmware's own console |
+| `i2c` | on the BMC's board alone, not on that of a second controller |
+
+`tyto roost check` refuses a recipe that asks for anything else, whatever level it is for, as does `tyto fw probe
+--emulation`. `tyto serve --emulate` refuses the recipe that it would run; a node with a simulated controller reads none:
+
+```
+tyto roost check: platforms/site/emulation/bmc.yaml is refused: it asks what the simulator cannot do: /recipes/0/i2c/2/chip: a power part that tyto does not play
+```
 
 ## Finding your board's wiring
 
@@ -301,7 +323,11 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 ## Limits
 
 - A link carries all the firmware's connections to its peer over one stream, so it serves one connection at a time:
-  connections open at once mix their bytes.
+  connections open at once mix their bytes. Toward an emulated peer the stream is cut, and the emulator makes it again,
+  once the peer takes nothing for 10 seconds or the BMC's firmware takes nothing of the answer for a minute.
+- A peer cannot refuse a connection over a link. Where an emulated peer's port refuses, or its firmware is not up, tyto
+  drops the stream, but the emulator does not end the firmware's connection: a request there gets no answer and ends at
+  its client's own timeout.
 - A snapshot holds no part's flash, and an emulated node takes no snapshot at all. What the firmware and the parts have
   written stays in the node's directory only.
 - tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish
@@ -341,3 +367,5 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - A large image is read in full to identify it each time a node or a probe starts and at each reset to factory, and
   again to build the drives that are not there yet, at a first start and at each reset to factory, so an image of 16 GiB
   adds that much reading to each.
+
+[roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml

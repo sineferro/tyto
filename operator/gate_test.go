@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sineferro/tyto/operator"
@@ -70,13 +72,76 @@ func fullBackend(called *int) operator.Backend {
 func sampleOf(t *testing.T, path string) (method, body string) {
 	t.Helper()
 	for _, r := range routes {
-		if r.path == path {
+		if at, _, _ := strings.Cut(r.path, "?"); at == path {
 			return r.method, r.body
 		}
 	}
 	t.Fatalf("route %s has no sample body in the routes table", path)
 	return "", ""
 }
+
+// Two nodes of the same routes, whose operations are registered once, each answer for themselves alone.
+func TestNodesApart(t *testing.T) {
+	t.Parallel()
+	t.Run("a request reaches the node it was sent to", func(t *testing.T) {
+		var first, second int
+		hs := []http.Handler{operator.Handler(secret, fullBackend(&first)), operator.Handler(secret, fullBackend(&second))}
+		for _, r := range registered(t) {
+			method, body := sampleOf(t, r.Path)
+			first, second = 0, 0
+			w := send(hs[0], method, r.Path, body)
+			one := first
+			if first, second = 0, 0; send(hs[1], method, r.Path, body).Code != w.Code || first != 0 || second != one {
+				t.Errorf("%s makes %d calls into its own node and %d into another, want %d and none", r.ID, second, first, one)
+			}
+		}
+	})
+	t.Run("the snapshot that one node keeps is not another's", func(t *testing.T) {
+		mine, other := operator.Handler(secret, fullBackend(new(int))), operator.Handler(secret, fullBackend(new(int)))
+		if w := takenAs(mine, "a"); w.Code != 204 {
+			t.Fatalf("the take = %d, want 204", w.Code)
+		}
+		if got := reasonOf(t, "the fetch from another node", takenOf(other, "a"), 409); got != "not-taken" {
+			t.Errorf("the fetch from another node is refused with %q, want not-taken", got)
+		}
+	})
+	t.Run("a node holds one restore's body at a time, and another node's restore waits for none of it", func(t *testing.T) {
+		var held, most atomic.Int32
+		b := fullBackend(nil)
+		b.Restore = func([]byte) error { held.Add(-1); return nil }
+		quiet := fullBackend(nil)
+		quiet.Restore = func([]byte) error { return nil }
+		h, other := operator.Handler(secret, b), operator.Handler(secret, quiet)
+		body := func() io.Reader { // it is held from the first read of it to the end of its restore
+			first := true
+			return readerFunc(func(p []byte) (int, error) {
+				if !first {
+					return 0, io.EOF
+				}
+				first = false
+				if n := held.Add(1); n > most.Load() {
+					most.Store(n)
+				}
+				if w := send(other, "POST", "/admin/v1/restore", `{}`); w.Code != 204 {
+					t.Errorf("another node's restore = %d, want 204", w.Code)
+				}
+				return copy(p, `{}`), nil
+			})
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() { sendFrom(h, "POST", "/admin/v1/restore", body()) })
+		}
+		wg.Wait()
+		if n := most.Load(); n != 1 {
+			t.Errorf("%d bodies of restores were held at once, want 1", n)
+		}
+	})
+}
+
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestBeforeAuthentication(t *testing.T) {
 	t.Parallel()
@@ -194,7 +259,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
 			method, body := sampleOf(t, r.Path)
-			held := strings.HasPrefix(r.ID, "machine") || r.ID == "snapshot" || r.ID == "restore" ||
+			held := strings.HasPrefix(r.ID, "machine") || strings.HasPrefix(r.ID, "snapshot") || r.ID == "restore" ||
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
 			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
 			if held {

@@ -9,7 +9,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/tyto/internal/nodeclock"
 )
 
 const (
@@ -40,7 +41,7 @@ type Wire struct {
 func (w *Wire) Send(ctx context.Context, frame []byte) error {
 	if w.conn == nil {
 		if w.pause > 0 {
-			if err := clock.Wait(ctx, w.Clock, w.pause); err != nil {
+			if err := nodeclock.Wait(ctx, w.Clock, w.pause); err != nil {
 				return err
 			}
 		}

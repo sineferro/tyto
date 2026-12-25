@@ -14,15 +14,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A defect at a path the relayed controller answers is that controller's row of run validity.
@@ -38,7 +38,8 @@ func TestCapturedDefectRelayed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve = %v", err)
 	}
-	if got := rowsOf(servedOf(t, res, 1)[0]); !slices.Equal(got, []string{"satellite: " + at + " duplicate-name from capture"}) {
+	got := capturedDefects(servedOf(t, res, 1)[0].n)
+	if !slices.Equal(got, []string{"satellite: " + at + " duplicate-name from capture"}) {
 		t.Errorf("run validity lists %q, want the relayed controller's row", got)
 	}
 }
@@ -57,7 +58,7 @@ func TestRelayETag(t *testing.T) {
 			table := m.Families(t)
 			r := replaying(t, importedAs(t, dump, m.Machine.Family, table), table)
 			want, _ := r.store.Resource(p)
-			got := r.fetch(t, "GET", p)
+			got := r.Fetch(t, "GET", p)
 			asCaptured(t, "GET "+p, got, want)
 			etag, n := value(got.Headers, "ETag")
 			if !bytes.Contains(got.Body, []byte(name+", changed")) || n != 1 {
@@ -108,14 +109,14 @@ func TestRelayDate(t *testing.T) {
 			if want := given.From != profile.Capture; listed != want {
 				t.Errorf("the validity lists the relay date skew from %s: %v, want %v", given.From, listed, want)
 			}
-			nat, rel := date(t, r.fetch(t, "GET", m.System())), date(t, r.fetch(t, "GET", m.Relayed(0)))
+			nat, rel := date(t, r.Fetch(t, "GET", m.System())), date(t, r.Fetch(t, "GET", m.Relayed(0)))
 			if !nat.Equal(epoch) || !rel.Equal(epoch.Add(-skew)) {
 				t.Errorf("at %v: native Date %v, relayed %v; want the instant and %v before it", epoch, nat, rel, skew)
 			}
 			// A path the relayed controller lacks is answered with its head and its Date.
 			pr := replayMachine(t, m, fixtures.CaptureDirPasses)
 			under := m.Relayed(0) + "/TytoAbsent"
-			got := pr.fetch(t, "GET", under)
+			got := pr.Fetch(t, "GET", under)
 			if got.Status != 404 {
 				t.Errorf("GET %s = %d, want 404", under, got.Status)
 			}
@@ -151,7 +152,7 @@ func TestRelayHead(t *testing.T) {
 			return v
 		}
 		t.Run("open", func(t *testing.T) {
-			head, got := r.fetch(t, "HEAD", path), r.fetch(t, "GET", path)
+			head, got := r.Fetch(t, "HEAD", path), r.Fetch(t, "GET", path)
 			if head.Status != 405 || len(head.Body) != 0 || length(t, head) != "0" || got.Status != 200 || len(got.Body) == 0 {
 				t.Errorf("HEAD %s = %d with %d bytes, length %s; GET = %d with %d bytes; want 405 and no body, then the resource",
 					path, head.Status, len(head.Body), length(t, head), got.Status, len(got.Body))
@@ -159,7 +160,7 @@ func TestRelayHead(t *testing.T) {
 		})
 		t.Run("shut", func(t *testing.T) {
 			pressed(t, r)
-			head, got := r.fetch(t, "HEAD", path), r.fetch(t, "GET", path)
+			head, got := r.Fetch(t, "HEAD", path), r.Fetch(t, "GET", path)
 			if head.Status != 503 || got.Status != 503 || len(got.Body) == 0 || len(head.Body) != 0 ||
 				length(t, head) != strconv.Itoa(len(got.Body)) {
 				t.Errorf("HEAD %s = %d, %d bytes, length %s; GET = %d, %d bytes; want 503 both, HEAD stating the GET length",
@@ -228,7 +229,7 @@ func TestRelayedSourced(t *testing.T) {
 	m := machines.Named(t, "relay")
 	plain := relayedCfg(t, m.Families(t))
 	plain.Platform, plain.Bundle, plain.Seed = m.Machine.Platform, m.Bundles(t)[0], []byte("relayed")
-	plain.roost = m.EditedRoost(t, func(tree string) {
+	plain.Roost = m.EditedRoost(t, func(tree string) {
 		unswitched(t, filepath.Join(tree, "controllers", m.RelayID(t), "L1.yaml"))
 	})
 	if _, ok := listedRows(t, servingOn(t, plain, clock.NewDriven(epoch)))["SATELLITE settings stored"]; ok {
@@ -316,12 +317,12 @@ func TestRelayedControllerID(t *testing.T) {
 		m := relayedAt(t, id)
 		t.Run(id+" serves the relay's capture", func(t *testing.T) {
 			r := firstModelled(t, m)
-			got := r.fetch(t, "GET", m.Relayed(0))
+			got := r.Fetch(t, "GET", m.Relayed(0))
 			if got.Status != 200 {
 				t.Fatalf("GET %s = %d %.200s", m.Relayed(0), got.Status, got.Body)
 			}
 			answeredBy(t, marksOf(m.Families(t), r.store), "GET "+m.Relayed(0), got, answerer.ID(id))
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 {
 				t.Errorf("GET %s = %d, want the BMC's own answer", m.System(), got.Status)
 			}
 		})
@@ -389,7 +390,7 @@ func TestRelaysBeyondOne(t *testing.T) {
 	for name, c := range map[string]struct {
 		changes []machines.Change
 		want    admission.Kind
-	}{"two relays": {two, ""}, "one": {nil, ""}} {
+	}{"two relays": {changes: two}, "one": {}} {
 		t.Run(name, func(t *testing.T) {
 			cfg := capturedCfg(t, machines.CraftedNamed(t, "relay", c.changes...))
 			n, started := cfg.New(t, clock.NewDriven(epoch))

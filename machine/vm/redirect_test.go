@@ -83,7 +83,7 @@ func TestRedirects(t *testing.T) {
 		const redirNo = 0x0a
 		img := edited(firmwareStore(), func(vars []qemutest.NVVar) []qemutest.NVVar {
 			return append(vars, qemutest.Global("Boot000A",
-				qemutest.LoadOption("USB CDROM", qemutest.USBPath(redirectSlot), 'a')))
+				qemutest.LoadOption("USB CDROM", qemutest.USBPath(0x1c), 'a')))
 		})
 		for _, target := range []string{"Cd", "UsbCd", "Usb"} {
 			t.Run(target, func(t *testing.T) {
@@ -110,17 +110,17 @@ func TestRedirects(t *testing.T) {
 				efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{0, byte(slot)}},
 				efivars.Node{Type: typeMessage, Sub: subUSB, Data: []byte{byte(port - 1), 0}})
 		}
-		image, ok := s.deviceOf(usb(usbSlot, 2))
+		image, ok := s.deviceOf(usb(0x1d, 2))
 		if !ok {
 			t.Fatal("the plugged image of port 2 is not found")
 		}
-		if d, ok := s.deviceOf(usb(redirectSlot, 2)); !ok || d == image {
+		if d, ok := s.deviceOf(usb(0x1c, 2)); !ok || d == image {
 			t.Errorf("redirected port 2 is %+v, %v; the image is %+v", d, ok, image)
 		}
-		if d, ok := s.deviceOf(usb(redirectSlot, 3)); ok {
+		if d, ok := s.deviceOf(usb(0x1c, 3)); ok {
 			t.Errorf("port 3, which is not joined, is %+v", d)
 		}
-		if p, ok := s.pathOf(device{DeviceUSB, MaxMedia + 1}); !ok || !bytes.Equal(p, usb(redirectSlot, 2)) {
+		if p, ok := s.pathOf(device{DeviceUSB, MaxMedia + 1}); !ok || !bytes.Equal(p, usb(0x1c, 2)) {
 			t.Errorf("the path of redirected port 2 is %x", p)
 		}
 	})

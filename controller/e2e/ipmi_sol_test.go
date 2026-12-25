@@ -8,36 +8,39 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // solA is how the controller of solRig serves serial over LAN until that is set, and solB another way.
 var (
-	solA = ipmi.SOLSettings{Enabled: true, Level: ipmi.PrivilegeUser, Accumulate: 1, Threshold: 2, Retries: 3, RetryInterval: 4}
-	solB = ipmi.SOLSettings{Level: ipmi.PrivilegeAdministrator, Accumulate: 5, Threshold: 6, Retries: 7, RetryInterval: 8}
+	solA = ipmitable.SOLSettings{Enabled: true, Level: ipmi.PrivilegeUser, Accumulate: 1, Threshold: 2, Retries: 3,
+		RetryInterval: 4}
+	solB = ipmitable.SOLSettings{Level: ipmi.PrivilegeAdministrator, Accumulate: 5, Threshold: 6, Retries: 7, RetryInterval: 8}
 )
 
 func solRig(t *testing.T) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), slices.Clone(configured), families[0].rules)
-	ss.IPMI, ss.Levels, ss.Channel, ss.SOL, ss.Chassis.Computer = true, levelsA, channelA, &solA, "host"
-	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss))
+	is := controller.IPMISettings{Levels: levelsA, Channel: channelA, SOL: &solA, Chassis: controller.Chassis{Computer: "host"}}
+	return writeRigOn(t, families[0], acctTree(acctMap, acctRoles, roomy), controller.WithSessions(ss), controller.WithIPMI(is))
 }
 
-func (w *wrig) wantSOL(what string, want ipmi.SOLSettings) {
+func (w *wrig) wantSOL(what string, want ipmitable.SOLSettings) {
 	w.t.Helper()
 	if got := w.table().SOL(); got != want {
 		w.t.Errorf("%s: %+v, want %+v", what, got, want)
 	}
 }
 
-func (w *wrig) setSOL(to ipmi.SOLSettings) {
+func (w *wrig) setSOL(to ipmitable.SOLSettings) {
 	w.t.Helper()
-	testkit.Must(w.t, w.table().SetSOL(func(s *ipmi.SOLSettings) error { *s = to; return nil }))
+	testkit.Must(w.t, w.table().SetSOL(func(s *ipmitable.SOLSettings) error { *s = to; return nil }))
 }
 
 // What is set of serial over LAN is kept, but for the mark that it is being set, which is of the controller's life and of the
@@ -47,14 +50,14 @@ func TestIPMISerial(t *testing.T) {
 	marked.InProgress = true
 	t.Run("one that is refused changes nothing", func(t *testing.T) {
 		w, why := solRig(t), errors.New("why")
-		wantIs(t, "a change", w.table().SetSOL(func(s *ipmi.SOLSettings) error { *s = solB; return why }), why)
+		wantIs(t, "a change", w.table().SetSOL(func(s *ipmitable.SOLSettings) error { *s = solB; return why }), why)
 		w.wantSOL("after it", solA)
 	})
 	t.Run("in lockdown", func(t *testing.T) {
 		w := solRig(t)
 		w.sim.Lockdown(true)
-		wantIs(t, "a change", w.table().SetSOL(func(*ipmi.SOLSettings) error { return nil }), ipmi.ErrState)
-		wantIs(t, "an access", w.table().SetSOLAccess(viewerID, false), ipmi.ErrState)
+		wantIs(t, "a change", w.table().SetSOL(func(*ipmitable.SOLSettings) error { return nil }), ipmitable.ErrState)
+		wantIs(t, "an access", w.table().SetSOLAccess(viewerID, false), ipmitable.ErrState)
 	})
 	t.Run("a reset of the controller", func(t *testing.T) {
 		w := solRig(t)
@@ -68,7 +71,7 @@ func TestIPMISerial(t *testing.T) {
 		w := solRig(t)
 		w.setSOL(marked)
 		w.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Power{Computer: "host"}},
-			machine.Change{Key: machine.Region("host", machine.Resets), Value: ok("1")})
+			machine.Change{Key: statekey.Region("host", statekey.Resets), Value: ok("1")})
 		w.wantSOL("after it", solB)
 	})
 	t.Run("a factory default", func(t *testing.T) {
@@ -86,8 +89,8 @@ func TestIPMISerial(t *testing.T) {
 		w := solRig(t)
 		w.enrolled("made", "pw-made-0123", "Operator")
 		plain, _ := snapshotted(t, w.sim.Save())
-		w.setSOL(ipmi.SOLSettings{InProgress: true, Enabled: true, Level: solA.Level, Accumulate: 1, Threshold: 2, Retries: 3,
-			RetryInterval: 4})
+		w.setSOL(ipmitable.SOLSettings{InProgress: true, Enabled: true, Level: solA.Level, Accumulate: 1, Threshold: 2,
+			Retries: 3, RetryInterval: 4})
 		if text, _ := snapshotted(t, w.sim.Save()); text != plain || strings.Contains(text, "OL") {
 			t.Errorf("with the mark alone set it saves %s", text)
 		}
@@ -121,8 +124,8 @@ func TestIPMISerial(t *testing.T) {
 	})
 	t.Run("a controller without it", func(t *testing.T) {
 		w := ipmiRig(t)
-		wantIs(t, "a change", w.table().SetSOL(func(*ipmi.SOLSettings) error { return nil }), ipmi.ErrState)
-		w.wantSOL("what it has", ipmi.SOLSettings{})
+		wantIs(t, "a change", w.table().SetSOL(func(*ipmitable.SOLSettings) error { return nil }), ipmitable.ErrState)
+		w.wantSOL("what it has", ipmitable.SOLSettings{})
 		d := w.sim.Save()
 		d.SOL = &solB
 		wantIs(t, "a restore of it", w.sim.Restore(d), controller.ErrDurable)

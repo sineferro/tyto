@@ -8,16 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // nearLast advances n's clock, by itself, to before the last instant a node clock reaches.
 func nearLast(t *testing.T, n *Node, before time.Duration) {
 	t.Helper()
-	for to := clock.Last.Add(-before); n.clk.Now().Before(to); {
+	for to := nodeclock.Last.Add(-before); n.clk.Now().Before(to); {
 		testkit.Must(t, n.clk.Advance(min(to.Sub(n.clk.Now()), 100*365*24*time.Hour)))
 	}
 }
@@ -83,8 +84,8 @@ func TestScheduleBounds(t *testing.T) {
 				t.Fatalf("the schedule holds %+v after the refusal, want nothing", got.Entries)
 			}
 			id := scheduled(t, n, "1m", "clock-scale", scaleAct(2))
-			if e := slotOf(t, n, id); id != 1 || !e.Due.Equal(clock.Last) {
-				t.Errorf("the entry due at the last instant is %d, %+v, want entry 1 due %v", id, e, clock.Last)
+			if e := slotOf(t, n, id); id != 1 || !e.Due.Equal(nodeclock.Last) {
+				t.Errorf("the entry due at the last instant is %d, %+v, want entry 1 due %v", id, e, nodeclock.Last)
 			}
 		})
 	})
@@ -122,7 +123,7 @@ func TestScheduleAt(t *testing.T) {
 	t.Run("an instant further ahead than an entry may wait is refused, and nothing is held", func(t *testing.T) {
 		n := serving(t, rootCfg(t, testkit.Loopback()))
 		last := n.clk.Now().Add(operator.MaxAfter)
-		for _, when := range []time.Time{last.Add(time.Nanosecond), clock.Last} {
+		for _, when := range []time.Time{last.Add(time.Nanosecond), nodeclock.Last} {
 			adminWant(t, n, 400, "POST", "/admin/v1/schedule/add", at(when), "too-late")
 		}
 		if got := scheduleOf(t, n); len(got.Entries) != 0 {
@@ -133,7 +134,7 @@ func TestScheduleAt(t *testing.T) {
 	t.Run("an entry past the last instant the clock reaches is refused", func(t *testing.T) {
 		n := serving(t, rootCfg(t, testkit.Loopback()))
 		nearLast(t, n, time.Minute)
-		adminWant(t, n, 400, "POST", "/admin/v1/schedule/add", at(clock.Last.Add(time.Nanosecond)), "too-late")
+		adminWant(t, n, 400, "POST", "/admin/v1/schedule/add", at(nodeclock.Last.Add(time.Nanosecond)), "too-late")
 	})
 }
 

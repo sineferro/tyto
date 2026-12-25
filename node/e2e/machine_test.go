@@ -17,21 +17,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/identity"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The BMC's own body forms are in use only where its bodies are rebound: a modelled node lists the ETag form no capture
@@ -71,7 +73,7 @@ func TestModelReset(t *testing.T) {
 			})
 			cfg := planted(t, m, bare, map[string]map[string]any{
 				m.System(): {allowable: []string{"On", "ForceOff"}}})
-			got := modelServed(t, cfg).fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceOff"}`)
+			got := modelServed(t, cfg).Fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceOff"}`)
 			if got.Status/100 == 2 {
 				t.Errorf("a reset with no reset capability = %d, want refused", got.Status)
 			}
@@ -103,7 +105,7 @@ func ruleOf(t *testing.T, cfg rig) profile.ETag {
 	if !cfg.Profiles.Has(cfg.Capture.Family()) {
 		t.Fatalf("no profile of family %q", cfg.Capture.Family())
 	}
-	res, err := cfg.resolved(t)
+	res, err := cfg.Resolved(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +123,7 @@ func TestModelTags(t *testing.T) {
 			read := func(r *replay, rule profile.ETag, steps int) (changed int, tags map[string]string, same int) {
 				tags = map[string]string{}
 				for range steps {
-					a := r.fetch(t, "GET", sensor)
+					a := r.Fetch(t, "GET", sensor)
 					tag, _ := value(a.Headers, "ETag")
 					if lastRead(t, requestsAt(t, r.n), sensor).Pinned {
 						t.Error("a body only the binding moved is marked as a pin's")
@@ -206,7 +208,7 @@ func TestModelledIdentity(t *testing.T) {
 					k+1, order)
 			}
 			swap := `{"Boot":{"BootOrder":["Boot000B","Boot000A"]}}`
-			if got := r.fetch(t, "PATCH", m.System(), swap); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", m.System(), swap); got.Status/100 != 2 {
 				t.Fatalf("replica %d: PATCH of its own boot order = %d %s", k+1, got.Status, got.Body)
 			}
 			if got := servedLiteral(t, r, mirror, "/Order"); !strings.HasPrefix(got, `["Device `+bare+`"`) {
@@ -229,11 +231,12 @@ func TestModelUnmodelled(t *testing.T) {
 				t.Fatalf("before any write status lists %+v and %d", rows, over)
 			}
 			sys := m.System()
-			if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"tag-1"}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", sys, `{"AssetTag":"tag-1"}`); got.Status/100 == 2 {
 				t.Fatalf("an unmodelled PATCH = %d, want refused", got.Status)
 			}
 			rows, over := unmodelledOf(t, r.n)
-			if !reflect.DeepEqual(rows, []controller.Unmodelled{{Method: "PATCH", Path: sys, Property: "AssetTag", Count: 1}}) ||
+			if !reflect.DeepEqual(rows,
+				[]controller.UnmodelledWrite{{Method: "PATCH", Path: sys, Property: "AssetTag", Count: 1}}) ||
 				over != 0 {
 				t.Errorf("status lists %+v and %d, want the one write", rows, over)
 			}
@@ -242,7 +245,7 @@ func TestModelUnmodelled(t *testing.T) {
 				for j := range 64 {
 					props = append(props, fmt.Sprintf(`"P%02d_%02d":1`, i, j))
 				}
-				if got := r.fetch(t, "PATCH", sys, "{"+strings.Join(props, ",")+"}"); got.Status/100 == 2 {
+				if got := r.Fetch(t, "PATCH", sys, "{"+strings.Join(props, ",")+"}"); got.Status/100 == 2 {
 					t.Fatalf("PATCH %d = %d", i, got.Status)
 				}
 			}
@@ -264,9 +267,9 @@ func TestModelCannotPin(t *testing.T) {
 		pin   bool
 		want  admission.Kind
 	}{
-		{"a model with pins is refused", true, true, admission.KindPin},
-		{"a model without pins starts", true, false, ""},
-		{"a replay with pins starts", false, true, ""},
+		{"a model with pins is refused", true, true, blueprint.KindPin},
+		{"a model without pins starts", true, false, admission.Kind{}},
+		{"a replay with pins starts", false, true, admission.Kind{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cfg := capturedCfg(t, m)
@@ -278,7 +281,7 @@ func TestModelCannotPin(t *testing.T) {
 			if err == nil {
 				n.Close()
 			}
-			if got := refusalKind(err); got != c.want || (n == nil) != (c.want != "") {
+			if got := refusalKind(err); got != c.want || (n == nil) != (c.want != (admission.Kind{})) {
 				t.Errorf("New = %v, %v; want kind %q", n, err, c.want)
 			}
 		})
@@ -452,7 +455,7 @@ func TestPostCodeFollowsPost(t *testing.T) {
 		r := firstModelled(t, m)
 		shown := func() string {
 			t.Helper()
-			return pointed(t, r.fetch(t, "GET", path).Body, code.Pointer)
+			return pointed(t, r.Fetch(t, "GET", path).Body, code.Pointer)
 		}
 		want := []string{quoted(code.Off)}
 		for i := range posted(t, m) {
@@ -523,7 +526,7 @@ func progressing(t *testing.T, m *machines.M, withTime bool) rig {
 // the body shows none.
 func progressOf(t *testing.T, m *machines.M, r *replay) (state, at string) {
 	t.Helper()
-	got := r.fetch(t, "GET", m.System())
+	got := r.Fetch(t, "GET", m.System())
 	if got.Status != 200 {
 		t.Fatalf("GET the system = %d", got.Status)
 	}
@@ -655,7 +658,7 @@ func TestRelayModelServes(t *testing.T) {
 	t.Run("a bundle's images are what the machine runs and the versions show, not the capture's", func(t *testing.T) {
 		cfg := editedCfg(t, m, "b2", func(tree string) {
 			levels := pl.Bundle.Controllers
-			nodetest.WriteAt(t, tree, "bundles/b2.yaml", "apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: "+
+			nodetest.WriteAt(t, tree, "bundles/b2.yaml", "apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: "+
 				levels[string(answerer.BMC)]+", "+string(m.RelayAnswerer(t))+": "+levels[string(m.RelayAnswerer(t))]+
 				"}\ncomponents: {"+image(bmc)+": \""+bmcImage+"\", "+image(ctl)+": \""+ctlImage+"\", "+image(accel)+": \""+
 				accelImage+"\"}\n")
@@ -667,7 +670,7 @@ func TestRelayModelServes(t *testing.T) {
 					m.Declared(t, path, "/Version"))
 			}
 		}
-		slot := machine.Slot(accel, pl.Hardware.Components[accel].Firmware[0], machine.Active)
+		slot := statekey.Slot(accel, pl.Hardware.Components[accel].Firmware[0], statekey.Active)
 		if v := machineAt(t, r.n, slot); v.Text != accelImage {
 			t.Errorf("the machine runs %s at %+v, want the bundle's %s", accel, v, accelImage)
 		}

@@ -10,8 +10,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -62,7 +64,7 @@ const (
 
 // BootAsked is the boot request that flags ask of computer, as a host's BIOS takes it: none where the flags are not valid, or
 // name a device that DMTF has no word for.
-func BootAsked(computer string, f ipmi.BootFlags) machine.Boot {
+func BootAsked(computer string, f ipmitable.BootFlags) machine.Boot {
 	if !f.Valid {
 		return machine.Boot{Computer: computer}
 	}
@@ -82,7 +84,7 @@ func BootAsked(computer string, f ipmi.BootFlags) machine.Boot {
 type bootOptions struct {
 	system string // the system whose override the flags are, "" where the controller writes none
 	// held is the working state of the options but for Flags, and resets the computer's as it was set.
-	held   ipmi.BootOptions
+	held   ipmitable.BootOptions
 	resets string
 	more   []bootMore
 	aside  *AsideBoot // the store that no boot takes, nil for an empty one
@@ -95,7 +97,7 @@ type bootOptions struct {
 // bootMore is what else a Set of the flags asked for, which holds while the override is of the words that it asked for. A
 // desync may lose or put off the write of those, so that of the override as it was is held beside it.
 type bootMore struct {
-	ipmi.BootMore
+	ipmitable.BootMore
 	of AsideBoot
 }
 
@@ -111,18 +113,18 @@ type BootCount struct {
 // AsideBoot is the boot store that no boot takes, its values in the machine's words.
 type AsideBoot struct{ Enabled, Target, Mode, Next string }
 
-// newBootOptions finds the system whose override the flags are, after s.chassis and the writes are set.
+// newBootOptions finds the system whose override the flags are, after the chassis and the writes are set.
 func (s *Sim) newBootOptions() error {
-	if s.writeRules != nil && s.writeRules.Behaviour != nil && s.chassis.Computer != "" {
+	if s.writeRules != nil && s.writeRules.Behaviour != nil && s.ipmi.chassis.Computer != "" {
 		for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
-			if s.writeRules.Systems[system] == s.chassis.Computer &&
+			if s.writeRules.Systems[system] == s.ipmi.chassis.Computer &&
 				s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
-				s.options.system = system
+				s.ipmi.boot.system = system
 				break
 			}
 		}
 	}
-	if s.chassis.Boot.Split && s.options.system == "" {
+	if s.ipmi.chassis.Boot.Split && s.ipmi.boot.system == "" {
 		return ErrBootStore
 	}
 	return nil
@@ -130,15 +132,15 @@ func (s *Sim) newBootOptions() error {
 
 // bootServed has a bit for each boot option that the controller supports.
 func (s *Sim) bootServed() uint8 {
-	if s.options.system == "" {
+	if s.ipmi.boot.system == "" {
 		return 0
 	}
 	const all = 1<<ipmi.BootProgress | 1<<ipmi.BootClearing | 1<<ipmi.BootAcknowledge | 1<<ipmi.BootFlagsOption
-	return all &^ s.chassis.Boot.Unserved
+	return all &^ s.ipmi.chassis.Boot.Unserved
 }
 
 // BootFlags says whether the controller has boot flags for IPMI.
-func (s *Sim) BootFlags() bool { return s.options.system != "" }
+func (s *Sim) BootFlags() bool { return s.ipmi.boot.system != "" }
 
 // overBoot is a machine whose boot request is the store held aside.
 type overBoot struct {
@@ -147,68 +149,62 @@ type overBoot struct {
 	aside    AsideBoot
 }
 
-func (o overBoot) Value(k machine.Key) (machine.Value, bool) {
-	for item, text := range map[string]string{machine.BootEnabled: o.aside.Enabled, machine.BootTarget: o.aside.Target,
-		machine.BootMode: o.aside.Mode, machine.BootNext: o.aside.Next, machine.BootConsumed: ""} {
-		if k == machine.Region(o.computer, item) {
+func (o overBoot) Value(k statekey.Key) (machine.Value, bool) {
+	for item, text := range map[string]string{statekey.BootEnabled: o.aside.Enabled, statekey.BootTarget: o.aside.Target,
+		statekey.BootMode: o.aside.Mode, statekey.BootNext: o.aside.Next, statekey.BootConsumed: ""} {
+		if k == statekey.Region(o.computer, item) {
 			return machine.Value{Text: text, Validity: machine.Valid}, text != ""
 		}
 	}
 	return o.Instant.Value(k)
 }
 
-// storeOf is snap as the surface has the override of the system at path: with the store held aside, where that is its own, as
-// the memory of a stale surface has it where snap is of one.
-func (s *Sim) storeOf(path string, snap machine.Instant, overIPMI bool) machine.Instant {
+// storeOf is view as the surface has the override of the system at path: with the store held aside, where that is its own.
+func (s *Sim) storeOf(path string, view View, overIPMI bool) machine.Instant {
 	if !s.asideOf(path, overIPMI) {
-		return snap
+		return view.Machine
 	}
-	if m := s.remembered(snap); m != nil {
-		return overBoot{snap, s.chassis.Computer, m.aside}
-	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	return overBoot{snap, s.chassis.Computer, s.options.asideNow()}
+	return overBoot{view.Machine, s.ipmi.chassis.Computer, s.marksAt(view).boot.asideNow()}
 }
 
 // asideOf says whether the surface's store of the override at path is the one that no boot takes.
 func (s *Sim) asideOf(path string, overIPMI bool) bool {
-	b := s.chassis.Boot
-	return b.Split && path == s.options.system && b.Redfish == overIPMI
+	b := s.ipmi.chassis.Boot
+	return b.Split && path == s.ipmi.boot.system && b.Redfish == overIPMI
 }
 
-// asideNow is the store that no boot takes, as it is. It requires Sim.wmu held.
-func (b *bootOptions) asideNow() AsideBoot { return *cmp.Or(b.aside, &AsideBoot{}) }
+// asideNow is the store that no boot takes, as it is.
+func (b bootOptions) asideNow() AsideBoot { return *cmp.Or(b.aside, &AsideBoot{}) }
 
-// flagWords are the words of the override that the flags are, as snap has them.
-func (s *Sim) flagWords(snap machine.Instant) AsideBoot {
-	return s.wordsIn(s.storeOf(s.options.system, snap, true))
+// flagWords are the words of the override that the flags are, as view has them.
+func (s *Sim) flagWords(view View) AsideBoot {
+	return s.wordsIn(s.storeOf(s.ipmi.boot.system, view, true))
 }
 
 // wordsIn are the words of the override in a store, none of which are there once a boot took it.
 func (s *Sim) wordsIn(store machine.Instant) AsideBoot {
 	text := func(item string) string {
-		v, _ := store.Value(machine.Region(s.chassis.Computer, item))
+		v, _ := store.Value(statekey.Region(s.ipmi.chassis.Computer, item))
 		return v.Text
 	}
-	return AsideBoot{text(machine.BootEnabled), text(machine.BootTarget), text(machine.BootMode), text(machine.BootNext)}
+	return AsideBoot{text(statekey.BootEnabled), text(statekey.BootTarget), text(statekey.BootMode), text(statekey.BootNext)}
 }
 
 // asked holds more as what a write of b to the override of the flags asks for too.
-func (s *Sim) asked(b machine.Boot, more ipmi.BootMore) {
-	now, want := s.flagWords(s.m.View()), *asideOfBoot(b)
+func (s *Sim) asked(b machine.Boot, more ipmitable.BootMore) {
+	now, want := s.flagWords(Live(s.m.View())), *asideOfBoot(b)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	s.options.more = append(slices.DeleteFunc(s.options.more, func(m bootMore) bool { return m.of == want || m.of != now }),
+	s.ipmi.boot.more = append(slices.DeleteFunc(s.ipmi.boot.more, func(m bootMore) bool { return m.of == want || m.of != now }),
 		bootMore{more, want})
 }
 
 // moreOf is what else was asked for with an override of the words given.
-func (b *bootOptions) moreOf(words AsideBoot) ipmi.BootMore {
+func (b *bootOptions) moreOf(words AsideBoot) ipmitable.BootMore {
 	if i := slices.IndexFunc(b.more, func(m bootMore) bool { return m.of == words }); i >= 0 {
 		return b.more[i].BootMore
 	}
-	return ipmi.BootMore{}
+	return ipmitable.BootMore{}
 }
 
 // enactProps has the machine carry out a write of the bound properties props at path, or the controller the part of it that
@@ -218,7 +214,7 @@ func (s *Sim) enactProps(path string, props []Property, snap machine.Instant, ov
 	if s.writeRules.Behaviour == nil {
 		return false
 	}
-	return s.enact(path, s.writeRules.Behaviour.Act(path, props, s.storeOf(path, snap, overIPMI)), overIPMI)
+	return s.enact(path, s.writeRules.Behaviour.Act(path, props, s.storeOf(path, Live(snap), overIPMI)), overIPMI)
 }
 
 // enact is enactProps of the act that the write asks for.
@@ -232,39 +228,39 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) bool {
 			return false
 		}
 		s.wmu.Lock()
-		s.options.aside = asideOfBoot(b)
+		s.ipmi.boot.aside = asideOfBoot(b)
 		s.wmu.Unlock()
 	case !s.actOn(act):
 		return false
 	}
-	if boots && !overIPMI && !s.chassis.Boot.Split {
+	if boots && !overIPMI && !s.ipmi.chassis.Boot.Split {
 		s.wmu.Lock()
-		s.options.stop()
+		s.ipmi.boot.stop()
 		s.wmu.Unlock()
-		s.asked(b, ipmi.BootMore{})
+		s.asked(b, ipmitable.BootMore{})
 	}
 	return true
 }
 
 func asideOfBoot(b machine.Boot) *AsideBoot {
-	enabled := machine.Once
+	enabled := statekey.Once
 	switch {
 	case b.Disabled:
-		enabled = machine.Disabled
+		enabled = statekey.Disabled
 	case b.Continuous:
-		enabled = machine.Continuous
+		enabled = statekey.Continuous
 	}
 	return &AsideBoot{Enabled: enabled, Target: b.Target, Mode: b.Mode, Next: b.Next}
 }
 
-// flags are the boot flags as snap has them.
-func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
-	system := s.options.system
+// flags are the boot flags as view has them.
+func (s *Sim) flags(view View) ipmitable.BootFlags {
+	system := s.ipmi.boot.system
 	res, _ := s.src.Captured(system)
 	held := capturedFor(res.Body, []Property{{Pointer: overrideEnabled}, {Pointer: overrideTarget}, {Pointer: overrideMode}})
 	said := map[string]json.RawMessage{overrideEnabled: held[0].value, overrideTarget: held[1].value,
 		overrideMode: held[2].value}
-	for _, p := range s.writeRules.Behaviour.Shown(system, nil, s.storeOf(system, snap, true)) {
+	for _, p := range s.writeRules.Behaviour.Shown(system, nil, s.storeOf(system, view, true)) {
 		said[p.Pointer] = p.Value
 	}
 	text := func(pointer string) (out string) {
@@ -272,7 +268,7 @@ func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
 		return out
 	}
 	enabled, target := text(overrideEnabled), text(overrideTarget)
-	f := ipmi.BootFlags{Valid: enabled == overrideOnce || enabled == overrideAlways, Persistent: enabled == overrideAlways,
+	f := ipmitable.BootFlags{Valid: enabled == overrideOnce || enabled == overrideAlways, Persistent: enabled == overrideAlways,
 		EFI: text(overrideMode) == modeUEFI}
 	for _, d := range bootDevices {
 		if d.target == target {
@@ -282,34 +278,33 @@ func (s *Sim) flags(snap machine.Instant) ipmi.BootFlags {
 	return f
 }
 
-// BootOptions are the boot options, as the controller has them now.
-func (i IPMITable) BootOptions() ipmi.BootOptions {
-	s, snap := i.s, i.s.m.View()
+// BootOptions are the boot options.
+func (i IPMITable) BootOptions() ipmitable.BootOptions {
+	s, view := i.s, i.view()
 	served := s.bootServed()
 	if served == 0 {
-		return ipmi.BootOptions{}
+		return ipmitable.BootOptions{}
 	}
-	flags, words := s.flags(snap), s.flagWords(snap)
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	out := s.options.working(s.chassis.resets(snap))
-	flags.More = s.options.moreOf(words)
+	flags, words := s.flags(view), s.flagWords(view)
+	held := s.marksAt(view)
+	out := held.boot.working(held.chassis.resets(view.Machine))
+	flags.More = held.boot.moreOf(words)
 	out.Served, out.Flags = served, flags
 	return out
 }
 
 // working is the working state of the options, where the computer's resets are as given: any since it was set has ended the
 // setting of options.
-func (b *bootOptions) working(resets string) ipmi.BootOptions {
+func (b *bootOptions) working(resets string) ipmitable.BootOptions {
 	out := b.held
 	out.InProgress = out.InProgress && b.resets == resets
 	return out
 }
 
 // SetBootOption changes a boot option. The flags are a write of the override, which passes what a PATCH of it does, and is
-// refused with ipmi.ErrField where the override does not take them. Those that are not valid disable it, and leave the
+// refused with ipmitable.ErrField where the override does not take them. Those that are not valid disable it, and leave the
 // rest of it as it was where it does not take theirs.
-func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
+func (i IPMITable) SetBootOption(c ipmitable.BootChange) error {
 	return i.writeIdle(false, func() error {
 		s := i.s
 		snap := s.m.View()
@@ -320,20 +315,20 @@ func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
 		}
 		s.wmu.Lock()
 		defer s.wmu.Unlock()
-		b := &s.options
-		resets := s.chassis.resets(snap)
+		b := &s.ipmi.boot
+		resets := s.ipmi.chassis.resets(snap)
 		b.held, b.resets = b.working(resets), resets
 		if v := c.Value; v != nil {
 			switch c.Parameter {
 			case ipmi.BootProgress:
 				if b.held.InProgress && v.InProgress {
-					return ipmi.ErrInProgress
+					return ipmitable.ErrInProgress
 				}
 				b.held.InProgress = v.InProgress
 			case ipmi.BootClearing:
 				b.held.Clearing = v.Clearing
 				switch {
-				case v.Clearing&ipmi.KeepsUncontrolled != 0:
+				case v.Clearing&ipmitable.KeepsUncontrolled != 0:
 					b.halt()
 				case b.count != nil && b.count.Until.IsZero():
 					s.countFor(bootWait)
@@ -351,29 +346,29 @@ func (i IPMITable) SetBootOption(c ipmi.BootChange) error {
 }
 
 // setFlags writes the flags as the override that they say, as of snap, and begins their countdown. It holds the writer turn.
-func (s *Sim) setFlags(f ipmi.BootFlags, snap machine.Instant) error {
+func (s *Sim) setFlags(f ipmitable.BootFlags, snap machine.Instant) error {
 	written := s.override(f, snap)
 	if written == nil {
 		if f.Valid {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		written = []Property{prop(overrideEnabled, overrideDisabled)}
 	}
-	system := s.options.system
-	act := s.writeRules.Behaviour.Act(system, written, s.storeOf(system, snap, true))
+	system := s.ipmi.boot.system
+	act := s.writeRules.Behaviour.Act(system, written, s.storeOf(system, Live(snap), true))
 	if !s.enact(system, act, true) {
-		return ipmi.ErrState
+		return ipmitable.ErrState
 	}
 	if b, boots := act.(machine.Boot); boots {
 		s.asked(b, f.More)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	b := &s.options
+	b := &s.ipmi.boot
 	b.stop()
-	if f.Valid && !s.chassis.Boot.Lasting {
-		b.count = &BootCount{Off: s.chassis.power(snap) == machine.PowerOff, Resets: s.chassis.resets(snap)}
-		if b.held.Clearing&ipmi.KeepsUncontrolled == 0 {
+	if f.Valid && !s.ipmi.chassis.Boot.Lasting {
+		b.count = &BootCount{Off: s.ipmi.chassis.power(snap) == statekey.PowerOff, Resets: s.ipmi.chassis.resets(snap)}
+		if b.held.Clearing&ipmitable.KeepsUncontrolled == 0 {
 			s.countFor(bootWait)
 		}
 	}
@@ -382,7 +377,7 @@ func (s *Sim) setFlags(f ipmi.BootFlags, snap machine.Instant) error {
 
 // override is the write that flags are, nil where the controller takes none that says them. Their EFI bit says nothing to
 // an override that takes one mode alone. A device that DMTF has no word for leaves the target out of it.
-func (s *Sim) override(f ipmi.BootFlags, snap machine.Instant) []Property {
+func (s *Sim) override(f ipmitable.BootFlags, snap machine.Instant) []Property {
 	enabled, modes := overrideOnce, []string{modeLegacy, modeUEFI}
 	switch {
 	case !f.Valid:
@@ -415,7 +410,7 @@ func (s *Sim) override(f ipmi.BootFlags, snap machine.Instant) []Property {
 
 // overrides says whether the override takes each of props, as a PATCH of them would.
 func (s *Sim) overrides(props []Property, snap machine.Instant) bool {
-	system := s.options.system
+	system := s.ipmi.boot.system
 	res, _ := s.src.Captured(system)
 	held := capturedFor(res.Body, props)
 	for i, p := range props {
@@ -434,7 +429,7 @@ func prop(pointer, text string) Property {
 
 // countFor has the countdown of the flags that IPMI set end once d has passed. It requires wmu held, and a d over zero.
 func (s *Sim) countFor(d time.Duration) {
-	b := &s.options
+	b := &s.ipmi.boot
 	b.halt()
 	count := b.count
 	count.Until = s.clk.Now().Add(d)
@@ -445,7 +440,7 @@ func (s *Sim) countFor(d time.Duration) {
 func (s *Sim) countAgain() {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if c := s.options.count; c != nil && !c.Until.IsZero() {
+	if c := s.ipmi.boot.count; c != nil && !c.Until.IsZero() {
 		s.countFor(bootWait)
 	}
 }
@@ -468,7 +463,7 @@ func (b *bootOptions) stop() { b.count = nil }
 func (s *Sim) counting() *BootCount {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.options.count
+	return s.ipmi.boot.count
 }
 
 // counted ends count as its time comes, in the turn of a write, unless a write that had the turn before it ended count. A
@@ -487,10 +482,10 @@ func (s *Sim) invalidate(count *BootCount) {
 		return
 	}
 	snap := s.m.View()
-	if s.chassis.power(snap) != machine.PowerOff && (count.Off || count.Resets != s.chassis.resets(snap)) {
+	if s.ipmi.chassis.power(snap) != statekey.PowerOff && (count.Off || count.Resets != s.ipmi.chassis.resets(snap)) {
 		s.wmu.Lock()
 		defer s.wmu.Unlock()
-		s.options.halt()
+		s.ipmi.boot.halt()
 		return
 	}
 	s.lapse(snap)
@@ -498,14 +493,14 @@ func (s *Sim) invalidate(count *BootCount) {
 
 // lapse clears the valid bit of the flags that IPMI set, as the controller's own act. It holds the writer turn.
 func (s *Sim) lapse(snap machine.Instant) {
-	system := s.options.system
+	system := s.ipmi.boot.system
 	b, _ := s.writeRules.Behaviour.Act(system, []Property{prop(overrideEnabled, overrideDisabled)},
-		s.storeOf(system, snap, true)).(machine.Boot)
+		s.storeOf(system, Live(snap), true)).(machine.Boot)
 	b.Lapses = true
 	s.enact(system, b, true)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	s.options.stop()
+	s.ipmi.boot.stop()
 }
 
 // disarm takes away the override of each system that the controller writes one of, as its factory default does, whoever set
@@ -518,11 +513,11 @@ func (s *Sim) disarm() {
 	for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
 		if s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
 			computer, snap := s.writeRules.Systems[system], s.m.View()
-			if _, stands := snap.Value(machine.Region(computer, machine.BootEnabled)); stands {
-				mode, _ := snap.Value(machine.Region(computer, machine.BootMode))
+			if _, stands := snap.Value(statekey.Region(computer, statekey.BootEnabled)); stands {
+				mode, _ := snap.Value(statekey.Region(computer, statekey.BootMode))
 				target := overrideNone
 				if s.writeRules.BootTargetStays {
-					held, _ := snap.Value(machine.Region(computer, machine.BootTarget))
+					held, _ := snap.Value(statekey.Region(computer, statekey.BootTarget))
 					target = held.Text
 				}
 				s.actOn(machine.Boot{Computer: computer, Target: target, Mode: mode.Text, Disabled: true, Lapses: true})
@@ -531,8 +526,8 @@ func (s *Sim) disarm() {
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	s.options.stop()
-	s.options.more = nil // as flags that asked for more may have had the very words that are left
+	s.ipmi.boot.stop()
+	s.ipmi.boot.more = nil // as flags that asked for more may have had the very words that are left
 }
 
 // LosePower ends the flags that IPMI set, whatever boot has begun, as the controller is about to lose its power, which takes
@@ -549,17 +544,17 @@ type BootKept struct {
 	Aside  *AsideBoot
 	OfIPMI bool
 	Count  *BootCount
-	// ClearCMOS says that the flags ask for a CMOS clear.
-	ClearCMOS bool
+	// More is what else the flags ask for, and Held the options but for Served and Flags. A crash loses the verbosity and Held.
+	More ipmitable.BootMore
+	Held ipmitable.BootOptions
 }
 
-// kept is what a snapshot keeps of the options, whose flags are of the words given, nil for nothing. It requires Sim.wmu held.
-func (b *bootOptions) kept(store BootStore, words AsideBoot) *BootKept {
-	clears := b.moreOf(words).ClearCMOS
-	if b.aside == nil && b.count == nil && !clears {
+// kept is what a durable state keeps of the options, more and held of them as given, nil for nothing. It requires Sim.wmu held.
+func (b *bootOptions) kept(store BootStore, more ipmitable.BootMore, held ipmitable.BootOptions) *BootKept {
+	k := &BootKept{OfIPMI: b.aside != nil && store.Redfish, More: more, Held: held}
+	if b.aside == nil && b.count == nil && *k == (BootKept{}) {
 		return nil
 	}
-	k := &BootKept{OfIPMI: b.aside != nil && store.Redfish, ClearCMOS: clears}
 	if b.aside != nil {
 		k.Aside = new(*b.aside)
 	}
@@ -569,32 +564,36 @@ func (b *bootOptions) kept(store BootStore, words AsideBoot) *BootKept {
 	return k
 }
 
-// fit is k with only what this controller can take: the store of one surface is none of the other's, nor of an override that
+// fit is k with only what a move to this controller leaves, neither the verbosity nor what is Held, and of that what it can
+// take: the store of one surface is none of the other's, nor of an override that
 // refuses a word of it, and flags that it never clears have no countdown.
 func (s *Sim) fit(k *BootKept) *BootKept {
 	if k == nil {
 		return nil
 	}
 	out := *k
+	out.Held, out.More = ipmitable.BootOptions{}, ipmitable.BootMore{ClearCMOS: k.More.ClearCMOS && s.BootFlags()}
 	if !s.takesAside(k) {
-		out.ClearCMOS = out.ClearCMOS && !k.OfIPMI
 		out.Aside, out.OfIPMI = nil, false
 	}
-	out.ClearCMOS = out.ClearCMOS && s.BootFlags()
+	// The countdown and the clear are of the flags, which stay behind with a store that this controller does not have IPMI's in.
+	if out.OfIPMI != k.OfIPMI || k.OfIPMI != s.asideOf(s.ipmi.boot.system, true) {
+		out.Count, out.More = nil, ipmitable.BootMore{}
+	}
 	if !s.counts() {
 		out.Count = nil
 	}
 	return &out
 }
 
-func (s *Sim) counts() bool { return s.options.system != "" && !s.chassis.Boot.Lasting }
+func (s *Sim) counts() bool { return s.ipmi.boot.system != "" && !s.ipmi.chassis.Boot.Lasting }
 
 // keeps says whether the controller could have saved k, at saved.
 func (s *Sim) keeps(k *BootKept, saved time.Time) bool {
 	if k == nil {
 		return true
 	}
-	if k.ClearCMOS && !s.BootFlags() {
+	if k.More != (ipmitable.BootMore{}) && !s.BootFlags() || k.More.Verbosity > 2 || !k.Held.Within(s.bootServed()) {
 		return false
 	}
 	if c := k.Count; c != nil && (!s.counts() || c.Until.Sub(saved) > bootWait) {
@@ -608,8 +607,8 @@ func (s *Sim) takesAside(k *BootKept) bool {
 	if k.Aside == nil {
 		return !k.OfIPMI
 	}
-	enabled := Rendered(machine.Region(s.chassis.Computer, machine.BootEnabled), k.Aside.Enabled)
-	if !s.chassis.Boot.Split || s.chassis.Boot.Redfish != k.OfIPMI || enabled == k.Aside.Enabled {
+	enabled := statekey.Rendered(statekey.Region(s.ipmi.chassis.Computer, statekey.BootEnabled), k.Aside.Enabled)
+	if !s.ipmi.chassis.Boot.Split || s.ipmi.chassis.Boot.Redfish != k.OfIPMI || enabled == k.Aside.Enabled {
 		return false
 	}
 	props := []Property{prop(overrideEnabled, enabled)}
@@ -624,19 +623,19 @@ func (s *Sim) takesAside(k *BootKept) bool {
 
 // restoreBoot puts back what k holds, the countdown with what it had left at saved. It requires Sim.wmu held.
 func (s *Sim) restoreBoot(k *BootKept, left time.Duration) {
-	b := &s.options
+	b := &s.ipmi.boot
 	b.stop()
-	b.held, b.aside, b.more = ipmi.BootOptions{}, nil, nil
+	b.held, b.aside, b.more = ipmitable.BootOptions{}, nil, nil
 	if k == nil {
 		return
 	}
-	b.aside = k.Aside
-	if k.ClearCMOS {
+	b.held, b.resets, b.aside = k.Held, s.ipmi.chassis.resets(s.m.View()), k.Aside
+	if k.More != (ipmitable.BootMore{}) {
 		store := s.m.View()
 		if s.asideOf(b.system, true) {
-			store = overBoot{store, s.chassis.Computer, b.asideNow()}
+			store = overBoot{store, s.ipmi.chassis.Computer, b.asideNow()}
 		}
-		b.more = []bootMore{{ipmi.BootMore{ClearCMOS: true}, s.wordsIn(store)}}
+		b.more = []bootMore{{k.More, s.wordsIn(store)}}
 	}
 	if k.Count != nil {
 		b.count = new(*k.Count)

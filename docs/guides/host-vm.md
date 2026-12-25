@@ -28,7 +28,8 @@ directory: vms
 $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
 ```
 
-`memory`, `processors`, `disk` and `code` and `vars` have defaults, and `network` says where the first network card leads.
+`memory`, `processors`, `disk` and `code` and `vars` have defaults, and `network` or `cards` says where the network cards
+lead.
 [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
 
 Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
@@ -105,9 +106,20 @@ the `network` mapping:
 - `tap`: a tap you made for the node's user beforehand, with no script, as root:
   `ip tuntap add dev tap0 mode tap user USER`. The node refuses to start when the tap is missing and names it. Taps are for Linux.
 
-The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's `machine-cable`
-pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put
-back. See [the network](serve.md#the-guests-network) for the rules.
+`cards`, in place of `network`, says where each card leads, by the `Id` of its EthernetInterface, and the speed that the guest
+reads of it. Beside the choices above a card can be one end of a cable to another machine's: a pair of unix sockets, `socket` and
+`peer`, with no root and no bridge. See [each card of its own](serve.md#each-card-of-its-own).
+
+The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's
+`machine-cable` pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come
+back when it is put back. `machine-link` does the same for a port whose other end is down, and a port is up only where
+neither holds. See [the network](serve.md#the-guests-network) for the rules.
+
+## The state of the machine
+
+With `state-port: true` in the settings file a program in the guest reads the state of its own machine, such as temperatures,
+health, link widths and parts that are gone, as lines of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine
+as it is, and not what the BMC shows. See [the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
 
 ## Media
 
@@ -139,7 +151,7 @@ a second tyto, on the same directory refuses to start. Give the node a new direc
 | --- | --- | --- |
 | `machine-console-write` | 409 `guest-console` | the guest reads its console itself |
 | `clock-advance`, `clock-scale` | 409 `host-vm-clock` | the guest's RTC runs at the real rate |
-| `snapshot`, `restore`, computer on | 409 `host-on`, `snapshot-host-on` | a process is no part of a snapshot |
+| `snapshot`, `snapshot-take`, `restore`, computer on | 409 `host-on`, `snapshot-host-on` | a process is no part of a snapshot |
 
 [operator.md](operator.md#errors) lists the reasons. A move to another firmware level leaves the guest running.
 

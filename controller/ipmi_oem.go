@@ -14,10 +14,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // OEMCommand is what an OEM or group-extension command of IPMI answers and does.
@@ -47,7 +48,7 @@ func (f OEMField) Text(text string) string {
 	if f.Form.Words != nil {
 		return text
 	}
-	return Rendered(f.Key, text)
+	return statekey.Rendered(f.Key, text)
 }
 
 // OEMError is an OEM command that the controller cannot have: its place among them, and the key of it that is at fault.
@@ -74,7 +75,7 @@ var (
 
 // newOEM takes the commands, whose places it judges by the capture.
 func (s *Sim) newOEM(commands []OEMCommand, revision profile.Revision) error {
-	s.oem, s.revision = commands, revision
+	s.ipmi.oem, s.ipmi.revision = commands, revision
 	for n, c := range commands {
 		for m, f := range c.Answer {
 			if f.Place == (Place{}) {
@@ -125,7 +126,7 @@ func (s *Sim) oemHeld(at Place, form profile.OEMForm) (json.RawMessage, error) {
 	if !ok {
 		return nil, ErrOEMPlace
 	}
-	if _, ok = OEMBytes(form, text, s.revision); !ok {
+	if _, ok = OEMBytes(form, text, s.ipmi.revision); !ok {
 		return nil, ErrOEMValue
 	}
 	return values[0], nil
@@ -171,64 +172,55 @@ func literalAs(held json.RawMessage, text string) json.RawMessage {
 	return b
 }
 
-// OEMAnswer is what a command answers now, with zeros for what its sources have no value for.
-func (i IPMITable) OEMAnswer(row int) []byte { return i.s.oemAnswers(i.s.oem[row : row+1])[0] }
-
-// OEMAnswers are those of every command, at one instant.
-func (i IPMITable) OEMAnswers() [][]byte { return i.s.oemAnswers(i.s.oem) }
-
-func (s *Sim) oemAnswers(commands []OEMCommand) [][]byte {
-	snap := s.m.View()
+// OEMAnswer is what a command answers, with zeros for what its sources have no value for.
+func (i IPMITable) OEMAnswer(row int) (out []byte) {
+	s, view, fields := i.s, i.view(), i.s.ipmi.oem[row].Answer
 	var places []Place
-	for _, c := range commands {
-		for _, f := range c.Answer {
-			if f.Place != (Place{}) {
-				places = append(places, f.Place)
-			}
+	for _, f := range fields {
+		if f.Place != (Place{}) {
+			places = append(places, f.Place)
 		}
 	}
-	values, out := s.valuesAt(places, snap), make([][]byte, len(commands))
-	for n, c := range commands {
-		for _, f := range c.Answer {
-			if f.Data != nil {
-				out[n] = append(out[n], f.Data...)
-				continue
-			}
-			field := make([]byte, f.Form.Size())
-			if text, ok := s.oemText(f, values, snap); ok {
-				if b, ok := OEMBytes(f.Form, text, s.revision); ok {
-					field = b
-				}
-			}
-			out[n] = append(out[n], field...)
+	values := s.valuesAt(places, view)
+	for _, f := range fields {
+		if f.Data != nil {
+			out = append(out, f.Data...)
+			continue
 		}
+		field := make([]byte, f.Form.Size())
+		if text, ok := s.oemText(f, values, view); ok {
+			if b, ok := OEMBytes(f.Form, text, s.ipmi.revision); ok {
+				field = b
+			}
+		}
+		out = append(out, field...)
 	}
 	return out
 }
 
 // oemText is what the source of f has, of the values at places and of the machine.
-func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, snap machine.Instant) (string, bool) {
+func (s *Sim) oemText(f OEMField, values map[Place]json.RawMessage, view View) (string, bool) {
 	switch {
 	case f.Part != "":
-		if goneIn(f.Part, snap) {
+		if goneIn(f.Part, view.Machine) {
 			return PartAbsent, true
 		}
 		return PartPresent, true
 	case f.Key == "":
 		return scalar(values[f.Place])
 	}
-	v, ok := snap.Value(f.Key)
-	return f.Text(s.ownText(f.Key, v.Text, snap)), ok && v.Validity == machine.Valid
+	v, ok := view.Machine.Value(f.Key)
+	return f.Text(s.ownText(f.Key, v.Text, view)), ok && v.Validity == machine.Valid
 }
 
-// RunOEM does what a command does: an act as Control does one, refused with ipmi.ErrGuard while the host is in the other state,
-// or a write of the setting that value says, by the PATCH that would.
+// RunOEM does what a command does: an act as Control does one, refused with ipmitable.ErrGuard while the host is in the other
+// state, or a write of the setting that value says, by the PATCH that would.
 func (i IPMITable) RunOEM(row int, value []byte) error {
-	s, c := i.s, i.s.oem[row]
+	s, c := i.s, i.s.ipmi.oem[row]
 	if c.Act != "" {
 		return i.act(c.Act, func(power string) error {
 			if c.Guard != "" && isOn(power) != (c.Guard == profile.HostOn) {
-				return ipmi.ErrGuard
+				return ipmitable.ErrGuard
 			}
 			return nil
 		})
@@ -239,11 +231,11 @@ func (i IPMITable) RunOEM(row int, value []byte) error {
 	}
 	return gate(func() error {
 		if s.writesLocked(false) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
 		text, ok := oemValue(c.Form, value)
 		if !ok {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		held, _ := s.capturedAt([]Place{c.Set})
 		return s.setAt([]Place{c.Set}, []json.RawMessage{literalAs(held[0], text)}, s.m.View())

@@ -1,4 +1,4 @@
-<!-- Generated from the code by go test ./internal/cli/command -run '^TestReferences$' -update. Do not edit. -->
+<!-- Generated from the code by go test ./internal/command -run '^TestReferences$' -update. Do not edit. -->
 
 # Exit codes
 
@@ -28,7 +28,7 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | clean; the marker was removed |
 | 1 | residual findings: the output stays marked, see the report |
-| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix |
+| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped |
 | 5 | internal error |
 
 ## `tyto capture tag`
@@ -91,7 +91,7 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | clean |
 | 1 | residual findings: see the report |
-| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix |
+| 2 | usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped |
 | 5 | internal error |
 
 ## `tyto record summarize`
@@ -159,6 +159,15 @@ A command's `--help` lists the same codes.
 | 0 | done |
 | 2 | usage error: a bad flag or argument, or a directory that is not there or cannot be used |
 | 4 | the roost is refused |
+| 5 | internal error |
+
+## `tyto roost pci`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument, or a directory or listing that is not there or cannot be used |
+| 4 | a listing, the layout or the roost is refused, or the layout is there already |
 | 5 | internal error |
 
 ## `tyto roost scaffold`

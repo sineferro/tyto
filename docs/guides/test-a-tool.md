@@ -11,7 +11,7 @@ puts them together in the order a test uses them.
 ## 1. Start a node
 
 You need a roost with a platform tree to serve, an accounts file and a token. The tyto checkout's test roost,
-`testing/roost`, is artificial and will do; a roost of your own works the same way ([first-roost.md](first-roost.md)).
+`testing/roost`, is artificial and will do; a roost of your own works the same way ([first-roost.md][roost: first-roost.md]).
 Build tyto with `go build -o tyto .` in the checkout, and put it on your path or write `./tyto`. The commands below run from
 the checkout's root, which is where `testing/roost` is.
 
@@ -157,7 +157,7 @@ $ curl -s -H "$AUTH" -d '{"controller": "bmc", "effect": "boot-order"}' $O/desyn
 
 `GET status` then lists what the controller holds apart from the machine. A scenario that arms desync names
 `needs: [desync]`, so it runs only on machines that can. Start the node with `--seed` to repeat the draws of a `probability`
-pattern. The capability's rules are in [capabilities.md](../reference/capabilities.md#desync).
+pattern. The capability's rules are in [capabilities.md][roost: capabilities.md#desync].
 
 ### Make the service hang or crash
 
@@ -177,9 +177,9 @@ machine hangs the service for a minute when a client makes more than forty reque
 surface's state and what began it. Where the set gives `ipmi` a life too, `"surface": "ipmi"` does all this to IPMI over
 LAN, and neither touches the other; but a clean restart ends the sessions of IPMI too.
 [ipmi.md](ipmi.md#a-service-that-hangs-crashes-or-goes-stale) has what a client sees. A tool can recover a stuck Redfish
-service by a Cold Reset over IPMI, unless a load of the controller left both stuck. A scenario names
-`needs: [surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are worked examples. The capability's
-rules are in [capabilities.md](../reference/capabilities.md#surface-life).
+service by a Cold Reset over IPMI, unless a load of the controller left both stuck. A scenario names `needs:
+[surface-life]`; `surface-crash.yaml` and `surface-load.yaml` of the test roost are worked examples. The capability's
+rules are in [capabilities.md][roost: capabilities.md#surface-life].
 
 Boot flags that a tool sets over IPMI stay valid until a boot takes them. Some controllers clear them 60 seconds later. To
 see what a tool does there that is late with its reset, have the family say so and advance the clock past them before the
@@ -245,4 +245,9 @@ find no device to boot, and `controller-apply-fails` fails the next apply of sta
 states. `attestation-arm` puts a symptom on an attested part: measurements unlike the reference, a missing
 certificate, or the recovery image. A controller with an event log appends as the machine's events happen, and one with
 an event service pushes each entry to the destinations the tool subscribes and writes it to the event stream. Each is
-in [operator.md](operator.md), and its roost data in [capabilities.md](../reference/capabilities.md).
+in [operator.md](operator.md), and its roost data in [capabilities.md][roost: capabilities.md].
+
+[roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: capabilities.md#desync]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#desync
+[roost: capabilities.md#surface-life]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#surface-life
+[roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md

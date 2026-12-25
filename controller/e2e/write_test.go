@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func resetBody(resetType string) string { return `{"ResetType":"` + resetType + `"}` }
@@ -82,7 +82,8 @@ func TestComputerSystemReset(t *testing.T) {
 			w := writeRig(t, families[0], controller.WithWrites(writes))
 			w.wantRefusal("Reset On", w.write("POST", reset1, resetBody("On")), families[0].forms.Unsupported)
 			w.wantNoCommand("Reset On")
-			w.wantUnmodelled("Reset On", controller.Unmodelled{Method: "POST", Path: reset1, Property: "ResetType", Count: 1})
+			w.wantUnmodelled("Reset On",
+				controller.UnmodelledWrite{Method: "POST", Path: reset1, Property: "ResetType", Count: 1})
 		})
 	t.Run("with no reset run, a ResetType is still judged first: one not advertised or not a string is refused as such",
 		func(t *testing.T) {
@@ -168,7 +169,7 @@ func TestComputerSystemReset(t *testing.T) {
 		forFamilies(t, func(f family, w *wrig) {
 			w.wantRefusal("Reset FullPowerCycle", w.write("POST", reset2, resetBody("FullPowerCycle")), f.forms.Unsupported)
 			w.wantNoCommand("Reset FullPowerCycle")
-			w.wantUnmodelled("Reset FullPowerCycle", controller.Unmodelled{Method: "POST", Path: reset2,
+			w.wantUnmodelled("Reset FullPowerCycle", controller.UnmodelledWrite{Method: "POST", Path: reset2,
 				Property: "ResetType", Count: 1})
 		})
 	})
@@ -256,7 +257,7 @@ func TestReadinessAndLockdown(t *testing.T) {
 			w.wantCommands("Reset ForceOff in lockdown", resetActs("host")["ForceOff"])
 			w.wantRefusal("PATCH identify in lockdown", w.write("PATCH", sys1, `{"LocationIndicatorActive":true}`),
 				f.forms.NotWritable, "LocationIndicatorActive")
-			w.wantUnmodelled("PATCH identify in lockdown", controller.Unmodelled{Method: "PATCH", Path: sys1,
+			w.wantUnmodelled("PATCH identify in lockdown", controller.UnmodelledWrite{Method: "PATCH", Path: sys1,
 				Property: "LocationIndicatorActive", Count: 1})
 			w.wantRefusal("PATCH identify beside controller state in lockdown", w.write("PATCH", sys1,
 				`{"LocationIndicatorActive":true,"AssetTag":"x"}`), f.forms.Lockdown)
@@ -360,7 +361,7 @@ func TestReadinessAndLockdown(t *testing.T) {
 	t.Run("the unmodelled writes stay listed through a reset and a restore", func(t *testing.T) {
 		w := writeRig(t, families[0])
 		w.write("PATCH", sys1, `{"LocationIndicatorActive":true}`)
-		listed := controller.Unmodelled{Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 1}
+		listed := controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 1}
 		w.sim.Reset()
 		w.after(bootPause)
 		w.wantUnmodelled("after a reset", listed)
@@ -442,8 +443,8 @@ func TestUncapturedTypes(t *testing.T) {
 				body := `{"` + c.pointer[1:] + `":` + c.good + `}`
 				w.wantDone("PATCH "+body, w.write("PATCH", syslog, body))
 				w.wantAt("after "+body, syslog, c.pointer, c.good)
-				if err := writeRig(t, f).sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, c.pointer,
-					c.good)}}); err != nil {
+				state := controller.Durable{Store: []controller.StoredValue{kept(syslog, c.pointer, c.good)}}
+				if err := writeRig(t, f).sim.Restore(state); err != nil {
 					t.Errorf("%s: restore of %s at %s = %v, want it taken as a PATCH is", f.name, c.good, c.pointer, err)
 				}
 				if c.bad == "" {
@@ -451,7 +452,8 @@ func TestUncapturedTypes(t *testing.T) {
 				}
 				body = `{"` + c.pointer[1:] + `":` + c.bad + `}`
 				w.wantRefusal("PATCH "+body, w.write("PATCH", syslog, body), f.forms.NotInList, "SCTP", c.pointer[1:])
-				err := writeRig(t, f).sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, c.pointer, c.bad)}})
+				state = controller.Durable{Store: []controller.StoredValue{kept(syslog, c.pointer, c.bad)}}
+				err := writeRig(t, f).sim.Restore(state)
 				if !errors.Is(err, controller.ErrDurable) {
 					t.Errorf("%s: restore of %s at %s = %v, want ErrDurable as a PATCH is refused", f.name, c.bad,
 						c.pointer, err)
@@ -469,7 +471,7 @@ func TestUnmodelledWrite(t *testing.T) {
 			w.wantAt("after the refusal", sys1, locate, `false`)
 			w.wantNoCommand("the machine-effect PATCH")
 			w.wantStore("the machine-effect PATCH")
-			first := controller.Unmodelled{Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 1}
+			first := controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 1}
 			w.wantUnmodelled("one machine-effect PATCH", first)
 
 			w.wantDone("PATCH a bound property", w.write("PATCH", sys1, `{"Boot":{"BootSourceOverrideTarget":"Hdd"}}`))
@@ -482,15 +484,15 @@ func TestUnmodelledWrite(t *testing.T) {
 			w.wantUnmodelled("the same machine-effect PATCH twice", first)
 			w.write("PATCH", sys1, `{"Oem":{"Vendor":{"Fan":"Full"}},"HostName":"h"}`)
 			w.wantUnmodelled("a PATCH of two unclassified properties", first,
-				controller.Unmodelled{Method: "PATCH", Path: sys1, Property: "Oem/Vendor/Fan", Count: 1},
-				controller.Unmodelled{Method: "PATCH", Path: sys1, Property: "HostName", Count: 1})
+				controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: "Oem/Vendor/Fan", Count: 1},
+				controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: "HostName", Count: 1})
 		})
 	})
 	t.Run("a redirected write is listed under the path the client wrote", func(t *testing.T) {
 		forFamilies(t, func(f family, w *wrig) {
 			w.wantRefusal("PATCH an unknown attribute through the live BIOS", w.write("PATCH", biosLive,
 				`{"Attributes":{"Unknown":"x"}}`), f.forms.NotWritable, "Attributes/Unknown")
-			w.wantUnmodelled("the redirected PATCH", controller.Unmodelled{Method: "PATCH", Path: biosLive,
+			w.wantUnmodelled("the redirected PATCH", controller.UnmodelledWrite{Method: "PATCH", Path: biosLive,
 				Property: "Attributes/Unknown", Count: 1})
 		})
 	})
@@ -508,7 +510,7 @@ func TestWholePatch(t *testing.T) {
 			w.wantNoCommand("the refused PATCHes")
 			w.wantStore("the refused PATCHes")
 			w.wantAt("after the refused PATCHes", sys1, tag, `""`)
-			w.wantUnmodelled("the refused PATCHes", controller.Unmodelled{Method: "PATCH", Path: sys1,
+			w.wantUnmodelled("the refused PATCHes", controller.UnmodelledWrite{Method: "PATCH", Path: sys1,
 				Property: "LocationIndicatorActive", Count: 1})
 			if calls := w.binder.called(); len(calls) != 0 {
 				t.Errorf("%s: refused PATCHes reached the binding: %+v", f.name, calls)
@@ -537,7 +539,7 @@ func TestWholePatch(t *testing.T) {
 			w.wantRefusal("a machine-effect property before a value failure", w.write("PATCH", sys1,
 				`{"LocationIndicatorActive":true,"Boot":{"BootSourceOverrideTarget":"Bogus"}}`), f.forms.NotInList,
 				"Bogus", "Boot/BootSourceOverrideTarget")
-			w.wantUnmodelled("PATCHes refused at any gate record their unclassified properties", controller.Unmodelled{
+			w.wantUnmodelled("PATCHes refused at any gate record their unclassified properties", controller.UnmodelledWrite{
 				Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 2})
 		})
 	})
@@ -597,10 +599,10 @@ func TestFirmwareUploads(t *testing.T) {
 				f.forms.Unsupported)
 			w.wantRefusal("a SimpleUpdate", w.write("POST", simpleURI, simple), f.forms.Unsupported)
 			w.wantNoCommand("the uploads")
-			uploads := []controller.Unmodelled{{Method: "POST", Path: pushURI, Count: 1},
+			uploads := []controller.UnmodelledWrite{{Method: "POST", Path: pushURI, Count: 1},
 				{Method: "POST", Path: multiURI, Count: 1}, {Method: "POST", Path: simpleURI, Count: 1}}
 			w.wantUnmodelled("the uploads", uploads...)
-			w.read(update)
+			w.read(updateService)
 			if after := w.read(inventory); !bytes.Equal(after.Body, before.Body) {
 				t.Errorf("%s: the inventory read %q after the uploads, want %q as before", f.name, after.Body, before.Body)
 			}
@@ -619,14 +621,14 @@ func TestFirmwareUploads(t *testing.T) {
 			w.wantRefusal("an unread push", unread("POST", pushURI, basicFor(admin)), f.forms.Unsupported)
 			w.wantRefusal("an unread multipart push", unread("POST", multiURI, basicFor(admin)), f.forms.Unsupported)
 			w.wantRefusal("an unread PATCH", unread("PATCH", syslog, basicFor(admin)), f.forms.Malformed)
-			w.wantUnmodelled("the unread requests", controller.Unmodelled{Method: "POST", Path: pushURI, Count: 1},
-				controller.Unmodelled{Method: "POST", Path: multiURI, Count: 1})
+			w.wantUnmodelled("the unread requests", controller.UnmodelledWrite{Method: "POST", Path: pushURI, Count: 1},
+				controller.UnmodelledWrite{Method: "POST", Path: multiURI, Count: 1})
 			w.wantStore("the unread requests")
 		})
 	})
 	t.Run("a POST to a path that is no upload is not one, nor another method to an upload's path", func(t *testing.T) {
 		forFamilies(t, func(f family, w *wrig) {
-			if got := w.writeAs("POST", update+"/elsewhere", image, nil); got.Status != 404 {
+			if got := w.writeAs("POST", updateService+"/elsewhere", image, nil); got.Status != 404 {
 				t.Errorf("%s: POST to a path the update service does not name = %d, want 404", f.name, got.Status)
 			}
 			if got := w.write("PATCH", pushURI, `{"A":1}`); got.Status != 404 {
@@ -637,7 +639,7 @@ func TestFirmwareUploads(t *testing.T) {
 	})
 	t.Run("without an update service captured nothing is an upload", func(t *testing.T) {
 		tree := writeTree()
-		delete(tree, update)
+		delete(tree, updateService)
 		w := writeRigOn(t, families[0], tree)
 		if got := w.writeAs("POST", pushURI, image, nil); got.Status != 404 {
 			t.Errorf("a push where no update service is captured = %d, want 404", got.Status)

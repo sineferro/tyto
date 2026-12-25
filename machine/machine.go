@@ -2,7 +2,11 @@
 
 package machine
 
-import "time"
+import (
+	"time"
+
+	"github.com/sineferro/roost/platform/statekey"
+)
 
 // Instant is the machine as of one event sequence number; a protocol request reads exactly one.
 type Instant interface {
@@ -11,11 +15,11 @@ type Instant interface {
 	// Seq is the sequence number of the last event the view includes, 0 before the first.
 	Seq() uint64
 	// Value reads one key of machine state; false when the machine holds nothing under it.
-	Value(key Key) (Value, bool)
+	Value(key statekey.Key) (Value, bool)
 }
 
 // Machine is one node's machine. Do applies one command whole before it returns; it never blocks on the
-// clock, and once the machine's writer has stopped it answers Invalid.
+// clock, and once the machine's writer has stopped it answers Invalid, for the constraint Stopped.
 //
 // Events returns, oldest first, every batch holding an event after seq: a batch is never split, so an after in
 // the middle of one returns that batch whole. It also returns a channel closed once a later batch is published,
@@ -23,11 +27,15 @@ type Instant interface {
 //
 // ClockAt is how far computer's RTC was ahead of the node's clock once every batch of the instant at was applied, whatever
 // of the history was dropped since, as ClockHistory keeps it.
+//
+// LastChange is the sequence number of the last event of key, 0 for one that never changed, whatever of the history was
+// dropped since. A key that is gone and is no quantity's is one that never changed.
 type Machine interface {
 	View() Instant
 	Do(c Command) Result
 	Events(after uint64) (batches []Batch, more <-chan struct{}, ok bool)
 	ClockAt(computer string, at time.Time) time.Duration
+	LastChange(key statekey.Key) uint64
 }
 
 // Value is one piece of machine state: a region's state, a firmware slot's version or a signal's reading.
@@ -53,7 +61,7 @@ var Validities = []Validity{Valid, Unpowered, Absent, Failed, NotSampled}
 
 // Change is one key's new value, or its removal when Gone.
 type Change struct {
-	Key   Key
+	Key   statekey.Key
 	Value Value
 	Gone  bool
 }

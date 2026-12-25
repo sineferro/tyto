@@ -5,9 +5,9 @@ package capability
 import (
 	"encoding/json"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // certificateString is where a certificate resource holds its certificate.
@@ -55,9 +55,9 @@ func (*certified) shown(string, machine.Instant) []controller.Property { return 
 // action replaces the certificate the service presents, which the request names, with the one it gives and its key:
 // the certificate is kept to be read back, and both are served from then on. A refusal quotes no parameter: a client
 // may have put its key in any of them.
-func (c *certified) action(path string, props []controller.Property) controller.Acted {
+func (c *certified) action(path string, props []controller.Property) controller.ActionOutcome {
 	if path != c.replace {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	var bundle, typ, uri string
 	for _, p := range props {
@@ -70,26 +70,27 @@ func (c *certified) action(path string, props []controller.Property) controller.
 		case "/CertificateUri/@odata.id":
 			at = &uri
 		default:
-			return controller.Acted{Verdict: controller.Malformed}
+			return controller.ActionOutcome{Verdict: controller.Malformed}
 		}
 		if p.Value[0] != '"' || json.Unmarshal(p.Value, at) != nil {
 			name := p.Pointer[1:]
 			if at == &uri {
 				name = "CertificateUri"
 			}
-			return controller.Acted{Verdict: controller.TypeError, Property: name, Secret: true}
+			return controller.ActionOutcome{Verdict: controller.TypeError, Property: name, Secret: true}
 		}
 	}
 	switch {
 	case typ != "PEM":
-		return controller.Acted{Verdict: controller.NotInList, Property: "CertificateType", Secret: true}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "CertificateType", Secret: true}
 	case uri != c.path:
-		return controller.Acted{Verdict: controller.NotInList, Property: "CertificateUri", Secret: true}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "CertificateUri", Secret: true}
 	}
-	sv, err := controller.ParseServed([]byte(bundle))
+	sv, err := controller.ParseServiceCertificate([]byte(bundle))
 	if err != nil {
-		return controller.Acted{Verdict: controller.FormatError, Property: "CertificateString", Secret: true}
+		return controller.ActionOutcome{Verdict: controller.FormatError, Property: "CertificateString", Secret: true}
 	}
-	return controller.Acted{Verdict: controller.Passed, Serve: sv,
-		Keep: []controller.Kept{{Place: controller.Place{Path: c.path, Pointer: certificateString}, Value: quoted(sv.Certs)}}}
+	return controller.ActionOutcome{Verdict: controller.Passed, Serve: sv,
+		Keep: []controller.StoredValue{{Place: controller.Place{Path: c.path, Pointer: certificateString},
+			Value: quoted(sv.Certs)}}}
 }

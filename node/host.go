@@ -4,15 +4,18 @@ package node
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/software"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 )
 
 // HostVM says that a node runs the host of the computer its BMC powers as a virtual machine, as package vm does. Node
@@ -23,14 +26,27 @@ type HostVM struct {
 	// Network is where the first of the host's cards leads, with the number of the node in the tap's name where it has "%n"; nil
 	// leaves every card on a network that leads nowhere.
 	Network *vm.Network
+	// Cards is where cards lead by the Id of the EthernetInterface that each stands for, with the node's number as in Network,
+	// which it excludes; a card that it lacks leads nowhere.
+	Cards map[string]vm.Network
+	// StatePort gives the guest a port on which it reads the state of its machine.
+	StatePort bool
+}
+
+// CardError is a card in the settings that the computer does not have. The port is the user's own setting.
+type CardError struct{ Port string }
+
+func (e *CardError) Error() string {
+	return "node: no network card stands for the port " + strconv.Quote(e.Port)
 }
 
 var (
-	// ErrNoHost is a node told to run a host in a virtual machine that is not modelled, or whose BMC powers no computer that
-	// has a host.
-	ErrNoHost = errors.New("node: the node has no host for a virtual machine to run")
-	// ErrHost is a virtual machine that did not open; the error wraps package vm's, which names the step, or ErrStorage.
-	ErrHost = errors.New("node: the host's virtual machine did not open")
+	// ErrNoHost is a node told to run a host, in a virtual machine or by a program, that is not modelled, or whose BMC powers no
+	// computer that has a host.
+	ErrNoHost = errors.New("node: the node has no host to run")
+	// ErrHost is a host that did not open; the error wraps package vm's, which names the step, or package software's, or
+	// ErrStorage.
+	ErrHost = errors.New("node: the host's virtual machine or program did not open")
 	// ErrStorage is a computer whose storage links more than the node follows to find its drives.
 	ErrStorage = errors.New("node: the computer's storage links more than is followed")
 
@@ -38,31 +54,64 @@ var (
 	errHostTime = errors.New("node: the host's RTC is the machine clock, which no scale or advance of the node's moves")
 )
 
-// openHost opens the VM of a node whose settings ask for one, before any listener is bound, and takes it as the node's. The
-// VM is given the identity and the drives of the computer as the capture the node serves shows them, and is not given
-// them again when the node moves to another level.
+// hostBackend is what runs a computer's host, a virtual machine or a program, which the node ends with itself.
+type hostBackend interface {
+	machine.Backend
+	Close()
+}
+
+// openHost opens the VM or the program of a node whose settings ask for one, before any listener is bound, and takes it as
+// the node's. It is given the identity of the computer, and a VM its drives, as the capture the node serves shows them, and
+// is not given them again when the node moves to another level.
 func (n *Node) openHost() error {
 	h := n.cfg.Host
-	if h == nil {
+	if h == nil && n.cfg.HostProgram == "" {
 		return nil
 	}
 	if n.model == nil || !n.model.hosted {
 		return ErrNoHost
 	}
-	id, disks, err := hostIdentity(n.tree, n.model.system())
+	if h == nil {
+		return n.openProgram()
+	}
+	id, disks, err := hostIdentity(n.tree, n.model.made.System())
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
-	options, order := hostOptions(n.tree, n.model.system())
+	cards, err := h.cards(hostCards(n.tree, n.model.made.System(), n.index), n.index)
+	if err != nil {
+		return errors.Join(ErrHost, err)
+	}
+	options, order := hostOptions(n.tree, n.model.made.System())
+	var state func() (map[string]string, <-chan struct{})
+	if h.StatePort {
+		state = n.hostState
+	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
-		Cards: hostCards(n.tree, n.model.system(), n.index), Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, Redirects: n.bmc.usbSockets(), IPMI: n.bmc.hostIPMI(),
+		Cards: cards, Network: h.network(n.index),
+		Options: options, Order: order, RTC: n.rtc, State: state, Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
-	n.vm, n.hostDisks = v, len(disks)
+	n.host, n.hostDisks = v, len(disks)
+	return nil
+}
+
+// openProgram has the node's program be the host's software, which is told the computer's identity and not its drives.
+func (n *Node) openProgram() error {
+	id, _, _ := hostIdentity(n.tree, n.model.made.System())
+	computer := n.model.computer // the crash is told with no lock held, as a move may be replacing the model
+	p, err := software.Open(software.Config{Path: n.cfg.HostProgram, Node: n.index, Computer: computer,
+		Serial: id.Serial, UUID: id.UUID, Tell: n.tell, Crashed: func(how string) {
+			n.log("%s: the software of the host of %s crashed, and the computer stays on: %s",
+				n.failedAs(operator.KindHost, computer), computer, how)
+		}})
+	if err != nil {
+		return errors.Join(ErrHost, err)
+	}
+	n.host = p
 	return nil
 }
 
@@ -75,22 +124,35 @@ func (h *HostVM) network(index int) *vm.Network {
 	return &n
 }
 
-// attachHost has the VM run the host, once the node is bound.
+// cards are the cards of node index's VM, each with where the settings have it lead.
+func (h *HostVM) cards(cards []vm.Card, index int) ([]vm.Card, error) {
+	for _, port := range slices.Sorted(maps.Keys(h.Cards)) {
+		i := slices.IndexFunc(cards, func(c vm.Card) bool { return c.ID == port })
+		if i < 0 {
+			return nil, &CardError{port}
+		}
+		n := h.Cards[port].For(index)
+		cards[i].Network = &n
+	}
+	return cards, nil
+}
+
+// attachHost has the VM or the program run the host, once the node is bound.
 func (n *Node) attachHost() error {
-	if n.vm == nil {
+	if n.host == nil {
 		return nil
 	}
-	if err := n.model.m.Attach(n.model.computer, n.vm); err != nil {
+	if err := n.model.m.Attach(n.model.computer, n.host); err != nil {
 		return errors.Join(ErrHost, err)
 	}
 	return nil
 }
 
-// closeHost closes the VM, once the node's machine has stopped and with no lock held, since what the VM tells waits for
-// the operator's lock. It is safe to call again.
+// closeHost closes the VM or the program, once the node's machine has stopped and with no lock held, since what it tells
+// waits for the operator's lock. It is safe to call again.
 func (n *Node) closeHost() {
-	if n.vm != nil {
-		n.vm.Close()
+	if n.host != nil {
+		n.host.Close()
 	}
 }
 
@@ -121,10 +183,11 @@ func (n *Node) rtc() (time.Time, time.Duration) {
 }
 
 // hostTime refuses, for a node with a VM or an emulated BMC, the act that scales or advances the node's clock, which the
-// guest's RTC and the firmware's own clock cannot follow, and an entry of the schedule that would make the scale.
+// guest's RTC and the firmware's own clock cannot follow, and an entry of the schedule that would make the scale. A program is
+// given no clock of the node's to follow.
 func (n *Node) hostTime() error {
 	switch {
-	case n.vm != nil:
+	case n.cfg.Host != nil:
 		return operator.Conflict("host-vm-clock", errHostTime)
 	case n.cfg.Emulate != nil || n.cfg.EmulateHMC != nil:
 		return operator.Conflict("bmc-emulator-clock", errBMCTime)
@@ -132,19 +195,19 @@ func (n *Node) hostTime() error {
 	return nil
 }
 
-// hostRuns refuses a restore of a node with a VM while the computer the BMC powers is on or changing its power: the VM's
-// process is no part of what a snapshot holds. It requires opmu held.
+// hostRuns refuses a restore of a node with a VM or a program while the computer the BMC powers is on or changing its power:
+// its process is no part of what a snapshot holds. It requires opmu held.
 func (n *Node) hostRuns() error {
-	if n.vm != nil && n.model.m.Powered(n.model.computer) {
+	if n.host != nil && n.model.m.Powered(n.model.computer) {
 		return operator.Conflict("host-on", errHostRuns)
 	}
 	return nil
 }
 
-// holdsHost says whether img, of a node with a VM, holds that computer on or changing its power, which no snapshot of such a
-// node may.
+// holdsHost says whether img, of a node with a VM or a program, holds that computer on or changing its power, which no
+// snapshot of such a node may.
 func (n *Node) holdsHost(img *machine.Image) bool {
-	return n.vm != nil && img.Powered(n.model.computer)
+	return n.host != nil && img.Powered(n.model.computer)
 }
 
 // Settled says whether the machine the node serves has come to rest, as machine.Core.Settled does, and gives a channel that

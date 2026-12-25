@@ -10,10 +10,12 @@ description: Use when changing tyto's Go code, tests, goldens or gates files.
 ## Find your way
 
 - `go list -f '{{.ImportPath}}: {{.Doc}}' ./...` prints every package with its one-line purpose. Read the package
-  comment of the one you change; `docs/architecture.md` has the layers, and `internal/dev/layers/layers_test.go` holds
-  the import rules.
-- `testing/` is test support: `fixtures` (synthetic captures built from a seed), `stubbmc` (a scripted BMC), `roost`
-  (the artificial test roost), `gates` (the gate case lists), `testdata` (public mockups and synthetic files only).
+  comment of the one you change; `docs/architecture.md` has the layers, and depguard's rules in
+  `.golangci.yml` say what each may import.
+- `testing/` is test support: `roost` (the artificial test roost), `gates` (the gate case lists), `testdata` (public
+  mockups only). Synthetic captures (`fixtures`), the scripted BMC (`stubbmc`) and the machines of the
+  test roost (`machines`) come from roost's `testing/`.
+- What reads or makes the data is in roost, a module of its own: `docs/development.md` lists what tyto takes from it.
 - Goldens sit in each package's `testdata/`; the generated references sit in `docs/reference/`.
 
 ## Work in this order
@@ -50,6 +52,8 @@ emulator or an image skips without it, so a green `make test` says nothing of th
 - `make emulation [JOURNEY=sdk|catalina|romulus|gb200nvl|cpld]`: the live tests of a controller run from its own firmware,
   with `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and each journey's variable
   (`make help`) its public image; judged against `emulated-live.txt`, then, for `sdk`, `make scenarios EMULATE=bmc`.
+  `sdk` is the longest: `sdk-emulated` (`./emulated`, `./emulated/probe`), `sdk-power` and `sdk-flash` (`./node`) and
+  `sdk-scenarios` are its parts, which CI runs side by side.
 
 Run the lane a change touches; without its emulator or image, say it was not run.
 
@@ -68,19 +72,18 @@ Regenerate only what the change moves, then `git diff` it and read every line be
 
 | What | Command |
 |---|---|
-| Roost schemas | `go test -tags testhooks ./roost ./platform ./platform/profile ./machine -run '^TestRoostSchema$' -update` |
-| Capability reference | `go test ./platform -run '^TestCapabilityReference$' -update` |
-| CLI and exit-code references | `go test ./internal/cli/command -run '^TestReferences$' -update` |
+| Machine schema | `go test -tags testhooks ./machine -run '^TestRoostSchema$' -update` |
+| CLI and exit-code references | `go test ./internal/command -run '^TestReferences$' -update` |
 | Operator document and encodings | `go test -tags testhooks ./operator -update` |
 
-Node's start, snapshot and derive goldens each take their own flag:
+The goldens of node, and that of what a start derives, each take their own flag:
 
 ```
-go test -tags testhooks ./node -run '^Test(Start|Snapshot|Derive)Golden$' -start.update -snapshot.update -derive.update
+go test -tags testhooks ./node -run '^Test(Start|Snapshot)Golden$' -start.update -snapshot.update
+go test ./node/blueprint -run '^TestDeriveGolden$' -derive.update
 ```
 
-- `TestSchemaDrift` and `TestSchemaReference` (package `roost`) hold `docs/reference/roost.md` and `capabilities.md`
-  to the schema goldens. `roost.md` is hand-written: a new or renamed key needs its row there.
+- The schemas of a roost's files, `roost.md` and `capabilities.md` are in the roost repository, with their tests.
 - `TestHelpIsWhatTheBinaryPrints` holds the CLI reference to the binary's help.
 - Rerun each test without `-update`. A golden that changes on a second run is a nondeterminism bug.
 
@@ -88,7 +91,7 @@ go test -tags testhooks ./node -run '^Test(Start|Snapshot|Derive)Golden$' -start
 
 - Gate cases and their files are described in `CLAUDE.md` ("Test standards", "Verify by exit code"). The next free
   number in a suite:
-  `git grep -ohE 'T-CAP-[0-9]+' -- testing/gates '*.go' | sort -t- -k3n -u | tail -1`.
+  `git grep -ohE 'T-ACCT-[0-9]+' -- testing/gates '*.go' | sort -t- -k3n -u | tail -1`.
 - After editing a gates file: `go test ./internal/dev/gatecheck`, then `make gate GATES=testing/gates/<file>.txt`. The
   gate fails unless every listed case ran and passed.
 

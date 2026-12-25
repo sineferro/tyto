@@ -10,7 +10,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // Cipher protects the packets of one session, in both directions, as its cipher suite says. Like a Key, it prints as a

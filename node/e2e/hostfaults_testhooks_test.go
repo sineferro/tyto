@@ -8,8 +8,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // noBootState is the state the edited hosts end their POST at when they find nothing to boot.
@@ -61,7 +62,7 @@ func clearHost(t *testing.T, r *replay, fault string) {
 // resetTo asks the system m serves for the reset type named, failing unless it is taken.
 func resetTo(t *testing.T, r *replay, m *machines.M, resetType string) {
 	t.Helper()
-	got := r.fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
+	got := r.Fetch(t, "POST", m.System()+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+resetType+`"}`)
 	if got.Status/100 != 2 {
 		t.Fatalf("reset %s = %d %s", resetType, got.Status, got.Body)
 	}
@@ -77,7 +78,7 @@ func hourOn(t *testing.T, r *replay) {
 func overridden(t *testing.T, r *replay, m *machines.M, target string) {
 	t.Helper()
 	body := `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"` + target + `"}}`
-	if got := r.fetch(t, "PATCH", m.System(), body); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", m.System(), body); got.Status/100 != 2 {
 		t.Fatalf("PATCH the override = %d %s", got.Status, got.Body)
 	}
 }
@@ -89,7 +90,7 @@ func biosAt(t *testing.T, r *replay, m *machines.M, settings bool, name string) 
 	if settings {
 		path += "/Settings"
 	}
-	return pointed(t, r.fetch(t, "GET", path).Body, "/Attributes/"+name)
+	return pointed(t, r.Fetch(t, "GET", path).Body, "/Attributes/"+name)
 }
 
 func TestHostFaults(t *testing.T) {
@@ -98,7 +99,7 @@ func TestHostFaults(t *testing.T) {
 		r, m := hostServed(t, "stage")
 		complete := quoted(hostComplete(t, m))
 		armHost(t, r, "settings-unconsumed", "")
-		if got := r.fetch(t, "PATCH", m.System()+"/Bios/Settings", `{"Attributes":{"BootMode":"Hybrid"}}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", m.System()+"/Bios/Settings", `{"Attributes":{"BootMode":"Hybrid"}}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH the settings = %d %s", got.Status, got.Body)
 		}
 		resetTo(t, r, m, "ForceRestart")
@@ -174,7 +175,7 @@ func TestHostFaults(t *testing.T) {
 					t.Errorf("a hang at %q = %d, want 400", state, code)
 				}
 			}
-			if v, held := r.n.Machine().View().Value(machine.Faulted("host", machine.FaultPostHang)); held {
+			if v, held := r.n.Machine().View().Value(statekey.Faulted("host", statekey.FaultPostHang)); held {
 				t.Errorf("refused hangs left the machine hung at %q", v.Text)
 			}
 		})
@@ -182,7 +183,7 @@ func TestHostFaults(t *testing.T) {
 	t.Run("T-FAULT-010", func(t *testing.T) {
 		r, m := hostServed(t, "boot")
 		ignored := func() string {
-			v, _ := r.n.Machine().View().Value(machine.Region("host", bootIgnored))
+			v, _ := r.n.Machine().View().Value(statekey.Region("host", bootIgnored))
 			return v.Text
 		}
 		armHost(t, r, "override-ignored-once", "")
@@ -204,7 +205,7 @@ func TestHostFaults(t *testing.T) {
 		if got := ignored(); got != "" {
 			t.Errorf("the next boot records %q ignored, want none: the fault was spent", got)
 		}
-		if v, _ := r.n.Machine().View().Value(machine.Region("host", machine.BootConsumed)); v.Text != "Hdd" {
+		if v, _ := r.n.Machine().View().Value(statekey.Region("host", statekey.BootConsumed)); v.Text != "Hdd" {
 			t.Errorf("the next boot consumed %q, want the override it honoured, Hdd", v.Text)
 		}
 	})

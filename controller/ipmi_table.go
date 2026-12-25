@@ -7,40 +7,75 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 // nullUser is the IPMI user id of the user without a name, which is disabled and can be given nothing.
 const nullUser = 1
 
 // defaultAccess are the access bits of an account that none were set for.
-const defaultAccess = ipmi.AccessMessaging
+const defaultAccess = ipmitable.AccessMessaging
 
 // IPMITable is the users of IPMI, which are the accounts unless they are a table of their own, and the channel, as the user and
 // channel commands of IPMI read and write them. A write passes the gates that an account write over Redfish does and takes
-// its turn among them. ipmi.ErrEnded refuses it where ctx ends first or the controller is down, as either ends IPMI's sessions
-// or silences it, and ipmi.ErrState on a controller that takes no writes and, but for Control and Identify, in lockdown.
+// its turn among them. ipmitable.ErrEnded refuses it where ctx ends first or the controller is down, as either ends IPMI's
+// sessions or silences it, and ipmitable.ErrState on a controller that takes no writes and, but for Control and Identify, in
+// lockdown.
 type IPMITable struct {
-	s   *Sim
-	ctx context.Context
-	may func() error
+	s     *Sim
+	ctx   context.Context
+	may   func() error
+	stale *Frozen // nil for a surface that is not stale
 }
 
 // IPMITable is the table of a controller that serves IPMI. Each write asks may in its turn, when no other can change an
 // account, whether the one who asked for it still may, and changes nothing where it gives an error, which the write then
 // returns.
 func (s *Sim) IPMITable(ctx context.Context, may func() error) IPMITable {
-	return IPMITable{s, ctx, may}
+	return IPMITable{s: s, ctx: ctx, may: may}
+}
+
+// Stale is i as a surface that went stale with f has it: it reads f, and judges a password and writes as i does.
+func (i IPMITable) Stale(f *Frozen) IPMITable {
+	i.stale = f
+	return i
+}
+
+// view is what a read is answered from.
+func (i IPMITable) view() View {
+	if i.stale != nil {
+		return i.stale.Own
+	}
+	return Live(i.s.m.View())
+}
+
+// memory is that of the controller which a read shows, nil where it shows what the controller holds now.
+func (i IPMITable) memory() *Memory {
+	if i.stale == nil {
+		return nil
+	}
+	return i.s.remembered(i.stale.Own)
 }
 
 // Users are the users, by their ids.
-func (i IPMITable) Users() ipmi.UserTable {
-	t := i.s.users
+func (i IPMITable) Users() ipmitable.UserTable {
+	if m := i.memory(); m != nil {
+		return m.users
+	}
+	return i.s.ipmi.users.userTable()
+}
+
+// userTable is t as IPMI shows it, of no user for a nil one.
+func (t *table) userTable() ipmitable.UserTable {
+	if t == nil {
+		return ipmitable.UserTable{}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := ipmi.UserTable{Max: lastUser}
+	out := ipmitable.UserTable{Max: lastUser}
 	for _, a := range t.accounts {
-		out.Users = append(out.Users, ipmi.UserEntry{ID: a.user, Name: a.name, Enabled: a.enabled, Fixed: a.configured,
+		out.Users = append(out.Users, ipmitable.UserEntry{ID: a.user, Name: a.name, Enabled: a.enabled, Fixed: a.configured,
 			Access: a.access, Limit: t.levelOf(a), NoSOL: a.noSOL})
 	}
 	return out
@@ -53,17 +88,17 @@ func (i IPMITable) write(f func() error) error {
 		locked := i.s.locked
 		i.s.wmu.Unlock()
 		if locked {
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		}
 		return f()
 	})
 }
 
-// writeIdle is write for what an update's lock refuses too, with ipmi.ErrBusy: reset says whether f resets the controller.
+// writeIdle is write for what an update's lock refuses too, with ipmitable.ErrBusy: reset says whether f resets the controller.
 func (i IPMITable) writeIdle(reset bool, f func() error) error {
 	return i.write(func() error {
 		if i.s.writesLocked(reset) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
 		return f()
 	})
@@ -73,15 +108,15 @@ func (i IPMITable) writeIdle(reset bool, f func() error) error {
 func (i IPMITable) turn(f func() error) error {
 	s := i.s
 	if s.writeRules == nil {
-		return ipmi.ErrState
+		return ipmitable.ErrState
 	}
 	if !s.writer.take(i.ctx, writeWaits) {
-		return ipmi.ErrEnded
+		return ipmitable.ErrEnded
 	}
 	defer s.handOn()
 	defer s.writer.give()
 	if s.Down() {
-		return ipmi.ErrEnded
+		return ipmitable.ErrEnded
 	}
 	if err := i.may(); err != nil {
 		return err
@@ -93,14 +128,14 @@ func (i IPMITable) turn(f func() error) error {
 // without a user has changes nothing, which is no error.
 func (i IPMITable) change(id uint8, nothing bool, f func(t *table, a *account) error) error {
 	return i.write(func() error {
-		t := i.s.users
+		t := i.s.ipmi.users
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a, err := t.user(id)
 		switch {
 		case err == nil:
 			return f(t, a)
-		case nothing && !errors.Is(err, ipmi.ErrRange):
+		case nothing && !errors.Is(err, ipmitable.ErrRange):
 			return nil
 		}
 		return err
@@ -111,14 +146,14 @@ func (i IPMITable) change(id uint8, nothing bool, f func(t *table, a *account) e
 func (t *table) user(id uint8) (*account, error) {
 	switch {
 	case id < nullUser || id > lastUser:
-		return nil, ipmi.ErrRange
+		return nil, ipmitable.ErrRange
 	case id == nullUser:
-		return nil, ipmi.ErrState
+		return nil, ipmitable.ErrState
 	}
 	if n := slices.IndexFunc(t.accounts, func(a *account) bool { return a.user == id }); n >= 0 {
 		return t.accounts[n], nil
 	}
-	return nil, ipmi.ErrNoUser
+	return nil, ipmitable.ErrNoUser
 }
 
 // SetName names a user. A name for an id that has none makes an account, disabled, without a password or IPMI messaging, and
@@ -127,22 +162,22 @@ func (t *table) user(id uint8) (*account, error) {
 // user is shown to have, which is cut, is the one it has.
 func (i IPMITable) SetName(id uint8, name string) error {
 	return i.write(func() error {
-		s, t := i.s, i.s.users
+		s, t := i.s, i.s.ipmi.users
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a, err := t.user(id)
 		switch {
-		case errors.Is(err, ipmi.ErrRange):
+		case errors.Is(err, ipmitable.ErrRange):
 			return err
 		case a == nil && name == "" || a != nil && a.shown() == name:
 			return nil
 		case id == nullUser || a != nil && a.configured:
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		case name == "":
 			t.delete(a)
 			return nil
 		case !validName(name) || t.taken(name, a):
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		case a != nil:
 			t.end(a)
 			a.name = name
@@ -164,13 +199,13 @@ func (i IPMITable) SetName(id uint8, name string) error {
 func (i IPMITable) SetPassword(id uint8, password string, wide bool) error {
 	return i.change(id, false, func(t *table, a *account) error {
 		if !t.validPassword(password) {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		set := t.secretOf(password)
 		set.size = sizeOf(wide)
 		if sameSecret(set, a.password) {
 			a.password = set
-			return ipmi.ErrSamePassword
+			return ipmitable.ErrSamePassword
 		}
 		t.setPassword(a, set, i.s.writeRules.KeepSessions)
 		return nil
@@ -188,7 +223,7 @@ func sizeOf(wide bool) uint8 {
 // TestPassword says whether a user has a password, and has it in the size that it was set with, if that was over IPMI. It is
 // no login, so that the lockout is not concerned.
 func (i IPMITable) TestPassword(id uint8, password string, wide bool) error {
-	t := i.s.users
+	t := i.s.ipmi.users
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a, err := t.user(id)
@@ -196,9 +231,9 @@ func (i IPMITable) TestPassword(id uint8, password string, wide bool) error {
 	case err != nil:
 		return err
 	case a.password.size != 0 && a.password.size != sizeOf(wide):
-		return ipmi.ErrPasswordSize
+		return ipmitable.ErrPasswordSize
 	case !sameSecret(t.secretOf(password), a.password):
-		return ipmi.ErrPassword
+		return ipmitable.ErrPassword
 	}
 	return nil
 }
@@ -225,7 +260,7 @@ func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error 
 		switch {
 		case limit == t.levelOf(a):
 		case a.configured:
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		case i.s.split():
 			a.level = limit
 		default:
@@ -243,15 +278,18 @@ func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error 
 }
 
 // Channel is how the channel may be used.
-func (i IPMITable) Channel() (active, kept ipmi.ChannelAccess) {
-	return i.s.channel.access(i.s.lives.Load())
+func (i IPMITable) Channel() (active, kept ipmitable.ChannelAccess) {
+	if m := i.memory(); m != nil {
+		return m.active, m.kept
+	}
+	return i.s.ipmi.channel.access(i.s.lives.Load())
 }
 
 // SetChannel changes how the channel may be used; change says whether it wrote the kept one, if only to what it was. Unlike an
-// account write, a lock that an update has on writes refuses it, with ipmi.ErrBusy.
-func (i IPMITable) SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) error {
+// account write, a lock that an update has on writes refuses it, with ipmitable.ErrBusy.
+func (i IPMITable) SetChannel(change func(active, kept *ipmitable.ChannelAccess) bool) error {
 	return i.writeIdle(false, func() error {
-		i.s.channel.change(i.s.lives.Load(), change)
+		i.s.ipmi.channel.change(i.s.lives.Load(), change)
 		return nil
 	})
 }
@@ -265,7 +303,7 @@ func (s *Sim) roleOf(level ipmi.Privilege) (string, error) {
 		}
 	}
 	if len(found) != 1 {
-		return "", ipmi.ErrState
+		return "", ipmitable.ErrState
 	}
 	return found[0], nil
 }

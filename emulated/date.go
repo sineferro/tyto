@@ -12,8 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/emulated/gdbport"
+	"github.com/sineferro/tyto/internal/nodeclock"
 )
 
 const (
@@ -70,7 +71,7 @@ func (c *Controller) dialPort(ctx context.Context) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
-		if err := clock.Wait(ctx, c.cfg.Clock, redialEvery); err != nil {
+		if err := nodeclock.Wait(ctx, c.cfg.Clock, redialEvery); err != nil {
 			return nil, err
 		}
 	}

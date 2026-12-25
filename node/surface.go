@@ -9,13 +9,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -25,17 +26,18 @@ const redfishSurface = "redfish"
 // surfaceOf is the life of the BMC's Redfish service that its set at the node's level states, up, climbing ld where it is
 // not nil, or none where it states neither a life nor a ladder, or the node replays. A service with a ladder and no life
 // restarts as long as the controller boots.
-func surfaceOf(mo *model, clk clock.Clock, freeze func() any, ld *surf.Ladder) *surf.Surface {
+func surfaceOf(mo *model, clk clock.Clock, freeze func() *controller.Frozen, ld *surf.Ladder) *surf.Surface {
 	if mo == nil {
 		return nil
 	}
+	copied := func() any { return freeze() }
 	if sl := mo.pl.Sets[string(answerer.BMC)].Capabilities.SurfaceLife; sl != nil && sl.Redfish != nil {
-		return surf.New(clk, *sl.Redfish, freeze, ld)
+		return surf.New(clk, *sl.Redfish, copied, ld)
 	}
 	if ld == nil {
 		return nil
 	}
-	return surf.New(clk, platform.Surface{Restart: mo.bootTime(answerer.BMC)}, freeze, ld)
+	return surf.New(clk, platform.Surface{Restart: mo.bootTime(answerer.BMC)}, copied, ld)
 }
 
 // ladder is the load ladder the set of controller id states at the model's level, nil for none or a node that replays.
@@ -52,7 +54,7 @@ func (l *life) ladder(of *platform.Ladder, seed []byte, id answerer.ID) *surf.La
 	if of == nil {
 		return nil
 	}
-	return &surf.Ladder{Of: of, Seed: seedOf(seed, "load", string(id)), Recover: func() {
+	return &surf.Ladder{Of: of, Seed: framing.Seed(seed, "load", string(id)), Recover: func() {
 		l.pmu.Lock()
 		l.pending[id] = true
 		l.pmu.Unlock()
@@ -197,15 +199,15 @@ func (n *Node) surfaceRows(mo *model, truth machine.Instant, out map[string]beli
 		}
 		return
 	}
-	shown := map[answerer.ID]machine.Instant{answerer.BMC: f.Own}
+	shown := map[answerer.ID]machine.Instant{answerer.BMC: f.Own.Machine}
 	for id, r := range l.relays {
-		shown[id] = r.frozenView(f, f.Own)
+		shown[id] = r.frozenView(f).Machine
 	}
 	for id, view := range shown {
 		if b, desyncs := mo.beliefs[id]; desyncs {
-			out[string(id)] = b.Stale(view, mo.shownKeys(id), f.At)
+			out[string(id)] = b.Stale(view, mo.made.ShownKeys(id), f.At)
 		} else {
-			out[string(id)] = belief.StaleReport(string(id), view, truth, mo.shownKeys(id), f.At)
+			out[string(id)] = belief.StaleReport(string(id), view, truth, mo.made.ShownKeys(id), f.At)
 		}
 	}
 }

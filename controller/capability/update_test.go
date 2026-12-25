@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 func TestFirmwareUpdate(t *testing.T) {
@@ -48,14 +49,14 @@ func TestFirmwareUpdate(t *testing.T) {
 	t.Run("a set with nothing to run an update over is refused", func(t *testing.T) {
 		caps := platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{}}
 		for name, ctx := range map[string]capability.Context{"no ledger": {Hardware: &platform.Hardware{}},
-			"no hardware": {Ledger: controller.NewLedger()}} {
+			"no hardware": {Ledger: update.NewLedger()}} {
 			if _, err := capability.New(ctx, caps); !errors.Is(err, capability.ErrConfig) {
 				t.Errorf("New with %s = %v, want ErrConfig", name, err)
 			}
 		}
 	})
 	t.Run("a set that names no bound, task or type takes the defaults", func(t *testing.T) {
-		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
 		s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{}})
 		if err != nil {
 			t.Fatal(err)
@@ -79,14 +80,14 @@ func TestFirmwareUpdate(t *testing.T) {
 			Verify:   platform.VerifyPhase{For: 10 * time.Second, Messages: []string{"V.1"}},
 			Apply:    platform.ApplyPhase{For: 2 * time.Minute},
 			Activate: platform.ActivatePhase{Messages: []string{"W.1"}}}
-		ctx := capability.Context{ID: "", Hardware: hw, Ledger: controller.NewLedger()}
+		ctx := capability.Context{ID: "", Hardware: hw, Ledger: update.NewLedger()}
 		on, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Phases: phases}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		u := on.Writes(controller.Writes{}).Update
-		want := controller.Phases{Transfer: []string{"T.1"}, Verify: controller.PhaseTime{For: 10 * time.Second,
-			Messages: []string{"V.1"}}, Apply: controller.PhaseTime{For: 2 * time.Minute}, Activate: []string{"W.1"}}
+		want := update.Phases{Transfer: []string{"T.1"}, Verify: update.PhaseTime{For: 10 * time.Second,
+			Messages: []string{"V.1"}}, Apply: update.PhaseTime{For: 2 * time.Minute}, Activate: []string{"W.1"}}
 		if u.Phases == nil || !slices.Equal(u.Phases.Transfer, want.Transfer) || u.Phases.Verify.For != want.Verify.For ||
 			!slices.Equal(u.Phases.Verify.Messages, want.Verify.Messages) || u.Phases.Apply.For != want.Apply.For ||
 			!slices.Equal(u.Phases.Activate, want.Activate) {
@@ -94,11 +95,11 @@ func TestFirmwareUpdate(t *testing.T) {
 		}
 		for _, c := range []struct {
 			part, firmware string
-			want           controller.FlashRule
+			want           update.FlashRule
 		}{
-			{"bios", "fw", controller.FlashRule{Apply: time.Minute, Recovery: "BOOT-1"}},
-			{"gpu1", "fw", controller.FlashRule{}},
-			{"nic1", "fw", controller.FlashRule{}},
+			{"bios", "fw", update.FlashRule{Apply: time.Minute, Recovery: "BOOT-1"}},
+			{"gpu1", "fw", update.FlashRule{}},
+			{"nic1", "fw", update.FlashRule{}},
 		} {
 			if got := u.Rule(c.part, c.firmware); got != c.want {
 				t.Errorf("the rule of %s %s is %+v, want %+v", c.part, c.firmware, got, c.want)
@@ -128,7 +129,7 @@ func TestFirmwareUpdate(t *testing.T) {
 		}
 	})
 	t.Run("a set that names a fetch gives it, with its limit by default", func(t *testing.T) {
-		ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+		ctx := capability.Context{Source: capture(), Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
 		for name, c := range map[string]struct {
 			fetch  *platform.UpdateFetch
 			limit  time.Duration
@@ -159,7 +160,7 @@ func TestFirmwareUpdate(t *testing.T) {
 	})
 	t.Run("a set that states how it treats an update's targets gives that form, and one that states nothing none",
 		func(t *testing.T) {
-			ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: controller.NewLedger()}
+			ctx := capability.Context{Hardware: &platform.Hardware{}, Ledger: update.NewLedger()}
 			bad := map[string]platform.UpdateRefusal{"not-flashed": {Now: &profile.Refusal{Status: 400}}}
 			for _, want := range []string{"not-flashed", ""} {
 				s, err := capability.New(ctx, platform.Capabilities{FirmwareUpdate: &platform.FirmwareUpdate{Targets: want,

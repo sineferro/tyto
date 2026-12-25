@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func scaleTo(f string) Entry {

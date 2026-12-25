@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/version"
+	"github.com/sineferro/roost/program/version"
 )
 
 const passing = `{"Action":"run","Package":"m/p","Test":"TestStub"}
@@ -99,6 +99,11 @@ func TestRun(t *testing.T) {
 		}
 		if code, _, _ := runGate([]string{"-suite", "GCY", g}, passing); code != 1 {
 			t.Fatalf("-suite GCY: exit %d, want 1", code)
+		}
+		g = gatesFile(t, "GCX ./p: T-GCX-001\nGCY ./p: T-GCX-002\nGCZ ./p: T-GCZ-001\n")
+		code, out, _ := runGate([]string{"-suite", "GCX", "-suite", "GCY", g}, passing)
+		if code != 0 || out != wantSummary(2, 2) {
+			t.Fatalf("two suites of three: exit %d, stdout %q; want 0 and the cases of both", code, out)
 		}
 	})
 	t.Run("a failed case is listed with the errors its tests reported, so the gate keeps why", func(t *testing.T) {
@@ -200,6 +205,18 @@ func TestFailed(t *testing.T) {
 			t.Fatalf("exit %d, stdout %q; want 0 and the summary of a run that failed nothing", code, out)
 		}
 	})
+	t.Run("a run that holds no package is refused, as one that ended before its first is no run that failed nothing",
+		func(t *testing.T) {
+			for name, in := range map[string]string{"empty": "", "blank": "\n\n", "cut in its first event": passing[:20],
+				"cut after a build": ev("build-output", "", "", "# m/r\n", "", "ImportPath", "m/r") +
+					ev("build-fail", "", "", "", "", "ImportPath", "m/r")} {
+				code, out, errOut := runGate([]string{"-failed"}, in)
+				if code != 1 || out != failedSummary(refusedInput) || errOut == "" {
+					t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1, the summary of a refused input and why", name, code,
+						out, errOut)
+				}
+			}
+		})
 	t.Run("every test that failed of itself is listed with its errors, a gate case or not, and the package", func(t *testing.T) {
 		run := ev("run", "m/p", "TestA", "", "") + ev("run", "m/p", "TestA/T-GCX-001", "", "") +
 			ev("output", "m/p", "TestA/T-GCX-001", "    x_test.go:3: got 3,\n", "error") +

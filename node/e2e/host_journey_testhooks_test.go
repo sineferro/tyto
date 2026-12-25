@@ -5,7 +5,9 @@
 package e2e_test
 
 import (
+	"bytes"
 	"io"
+	"net"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,12 +16,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/clocktest"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -37,7 +42,7 @@ func (h *hosted) act(path, body string) {
 // resets is the count of resets the machine holds for the host.
 func (h *hosted) resets() int {
 	h.t.Helper()
-	text := h.valueOf(machine.Region(hostComputer, machine.Resets))
+	text := h.valueOf(statekey.Region(hostComputer, statekey.Resets))
 	if text == "" {
 		return 0
 	}
@@ -55,7 +60,7 @@ func (h *hosted) booted() {
 	h.settles("on")
 	h.console.wait("ready")
 	h.pid()
-	h.await("a boot that completes", reads(machine.BootProgress, complete))
+	h.await("a boot that completes", reads(statekey.BootProgress, complete))
 }
 
 // use is the test whose subtest runs next: the failures it finds are the subtest's.
@@ -67,13 +72,13 @@ func (h *hosted) use(t *testing.T) {
 func (h *hosted) settles(want string) {
 	h.t.Helper()
 	between := func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, machine.PowerRegion))
+		got, _ := v.Value(statekey.Region(hostComputer, statekey.PowerRegion))
 		return got.Text == want || got.Text != "on" && got.Text != "off"
 	}
 	for {
 		h.await("power "+want+" or on its way", between)
 		v := h.n.Machine().View()
-		if reads(machine.PowerRegion, want)(v) {
+		if reads(statekey.PowerRegion, want)(v) {
 			return
 		}
 		if h.real {
@@ -125,7 +130,7 @@ var journeyDate = time.Date(2029, 6, 1, 0, 0, 0, 0, time.UTC)
 
 // journeyClock is the clock of a journey's node: real time that reads as the reference date at the moment it is made, and
 // runs at the real rate from there: the rate a guest's RTC runs at, which a driven clock does not.
-func journeyClock() clock.Clock { return clock.Shifted(clock.Real(), time.Until(journeyDate)) }
+func journeyClock() clock.Clock { return clocktest.Shifted(clock.Real(), time.Until(journeyDate)) }
 
 // Power over Redfish and AC loss each start and end the guest with the power region. The guest is up when it begins.
 func (h *hosted) powerAndLoss(t *testing.T) {
@@ -151,7 +156,7 @@ func (h *hosted) powerAndLoss(t *testing.T) {
 func (h *hosted) serving() {
 	h.t.Helper()
 	for range 20 {
-		resp, _, err := h.client.Do(h.t.Context(), h.request("GET", h.system, h.extra),
+		resp, _, err := h.Client.Do(h.t.Context(), h.Request("GET", h.system, h.Extra),
 			func(_ *wire.Response, b io.Reader) error { _, err := io.Copy(io.Discard, b); return err })
 		if err == nil && resp.Status != 503 {
 			return
@@ -206,7 +211,7 @@ func (h *hosted) gracefulRestart(t *testing.T) {
 	h.reset("GracefulRestart")
 	h.console.wait("button")
 	h.await("the host going down", func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, machine.PowerRegion))
+		got, _ := v.Value(statekey.Region(hostComputer, statekey.PowerRegion))
 		return got.Text != "on"
 	})
 	h.booted()
@@ -231,7 +236,7 @@ func (h *hosted) selfPower(t *testing.T) {
 	h.console.wait("ready")
 	h.await("the reset counted", func(machine.Instant) bool { return h.resets() == resets+1 })
 	h.powered("On")
-	h.await("the boot done", reads(machine.BootProgress, complete))
+	h.await("the boot done", reads(statekey.BootProgress, complete))
 	if got := h.resets(); got != resets+1 {
 		t.Errorf("the guest's reboot moved the count from %d to %d", resets, got)
 	}
@@ -390,8 +395,12 @@ func TestHostFailJourney(t *testing.T) {
 	t.Run("T-HOST-082", func(t *testing.T) {
 		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace("platforms/counted/hardware.yaml",
 			"noBoot: "+noBootState+"}", "noBoot: "+noBootState+", consolePort: ttyS1}"))
+		site := testkit.SocketDir(t)
+		cfg.Host.Cards = map[string]vm.Network{"2": {Socket: filepath.Join(site, "near"), Peer: filepath.Join(site, "far"),
+			Speed: 25000}}
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		h.booted()
+		leg(t, "T-HOST-086", func(t *testing.T) { h.cabled(t, filepath.Join(site, "far")) })
 		leg(t, "killed guest", h.killedGuest)
 		leg(t, "T-HOST-036", h.secondPortConsole)
 		leg(t, "T-HOST-048", h.nothingToBoot)
@@ -450,4 +459,28 @@ func TestHostLevelJourney(t *testing.T) {
 			t.Errorf("Redfish shows %s after the guest turned itself off, want Off", got)
 		}
 	})
+}
+
+// cabled takes the far end of the cable of the guest's second card, which nobody had until then: a frame that the guest sends
+// comes there, from the card's own address. The guest sends some of its own accord as the card's carrier comes.
+func (h *hosted) cabled(t *testing.T, far string) {
+	h.use(t)
+	end, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: far, Net: "unixgram"})
+	testkit.Must(t, err)
+	defer end.Close()
+	mac, err := net.ParseMAC(h.shown(h.system+"/EthernetInterfaces/2", "MACAddress")[0])
+	testkit.Must(t, err)
+	h.act("cable", `{"computer":"host","port":"2","out":true}`)
+	h.act("cable", `{"computer":"host","port":"2","out":false}`)
+	testkit.Must(t, end.SetReadDeadline(time.Now().Add(failsafe)))
+	frame := make([]byte, 1<<16)
+	for {
+		n, err := end.Read(frame)
+		if err != nil {
+			t.Fatalf("no frame of the card's came: %v", err)
+		}
+		if n >= 14 && bytes.Equal(frame[6:12], mac) {
+			return
+		}
+	}
 }

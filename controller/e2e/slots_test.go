@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -43,7 +43,7 @@ func slotRigged(t *testing.T, tokens, most int) slotRig {
 	served := profile.Value[profile.Rule]{V: profile.Rule{Support: profile.Served}}
 	bodies := map[string]string{slotted: slottedBody, "/m/1": `{"Id":"1"}`, "/m/2": `{"Id":"2"}`, "/m/3": `{"Id":"3"}`}
 	r := reader{bodies: bodies}
-	rd := controller.Reads{From: r, Bounds: redfish.Bounds{Bodies: 64, Bytes: most},
+	rd := controller.Reads{From: r, Bounds: rfbody.Bounds{Bodies: 64, Bytes: most},
 		Bounded: func() { bounded.Add(1) }, Expanding: controller.NewTokens(tokens, wall, patience),
 		Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{"": {V: profile.Expansion{Levels: 1,
 			Refusal: profile.Refusal{Status: slotStatus}}}}, Select: served, Only: served, TopSkip: served}}

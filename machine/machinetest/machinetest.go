@@ -8,7 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -25,19 +26,21 @@ type Machine struct {
 	clk      clock.Clock
 	mu       sync.Mutex
 	script   Script
-	state    map[machine.Key]machine.Value // replaced, never changed, so a view may share it
+	state    map[statekey.Key]machine.Value // replaced, never changed, so a view may share it
 	seq      uint64
 	batches  []machine.Batch
 	commands []machine.Command
 	clocks   machine.ClockHistory
+	changed  map[statekey.Key]uint64 // the sequence number of each key's last event
 	more     chan struct{}
 	forgot   uint64 // the last sequence number dropped from batches
 	stopped  bool
 }
 
 // New returns a machine on clk holding state.
-func New(clk clock.Clock, state map[machine.Key]machine.Value) *Machine {
-	m := &Machine{clk: clk, state: map[machine.Key]machine.Value{}, more: make(chan struct{})}
+func New(clk clock.Clock, state map[statekey.Key]machine.Value) *Machine {
+	m := &Machine{clk: clk, state: map[statekey.Key]machine.Value{}, changed: map[statekey.Key]uint64{},
+		more: make(chan struct{})}
 	maps.Copy(m.state, state)
 	return m
 }
@@ -94,7 +97,11 @@ func (m *Machine) publish(cause machine.Command, changes []machine.Change) {
 	for _, c := range changes {
 		m.seq++
 		b.Events = append(b.Events, machine.Event{Seq: m.seq, Change: c})
+		m.changed[c.Key] = m.seq
 		if c.Gone {
+			if c.Key.Class() != statekey.QuantityKey {
+				delete(m.changed, c.Key)
+			}
 			delete(state, c.Key)
 		} else {
 			state[c.Key] = c.Value
@@ -119,7 +126,10 @@ func (m *Machine) Do(c machine.Command) machine.Result {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.commands = append(m.commands, copyCommand(c))
-	if m.script == nil || m.stopped {
+	switch {
+	case m.stopped:
+		return machine.Result{Outcome: machine.Invalid, Constraint: machine.Stopped}
+	case m.script == nil:
 		return machine.Result{Outcome: machine.Invalid}
 	}
 	res, changes := m.script(c, m.now())
@@ -182,16 +192,23 @@ func (m *Machine) ClockAt(computer string, at time.Time) time.Duration {
 	return m.clocks.At(computer, at, m.now())
 }
 
+// LastChange outlives Forget.
+func (m *Machine) LastChange(key statekey.Key) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.changed[key]
+}
+
 type view struct {
 	now   time.Time
 	seq   uint64
-	state map[machine.Key]machine.Value
+	state map[statekey.Key]machine.Value
 }
 
 func (s view) Now() time.Time { return s.now }
 func (s view) Seq() uint64    { return s.seq }
 
-func (s view) Value(key machine.Key) (machine.Value, bool) {
+func (s view) Value(key statekey.Key) (machine.Value, bool) {
 	v, ok := s.state[key]
 	return v, ok
 }

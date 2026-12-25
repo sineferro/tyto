@@ -1,6 +1,6 @@
 # A BMC over a riser carrying two cards that show their links, an accelerator whose health its processor and its chassis
 # show, and the readings of the accelerator, the inlet and a fan. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: riser
 platformId: riser

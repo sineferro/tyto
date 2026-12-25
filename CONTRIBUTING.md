@@ -11,7 +11,7 @@ You need Go 1.27, `make` and a unix system (Linux, macOS or a BSD). Windows is n
 
 BMC captures, recorded traces, identity maps and sanitizer keys hold real names, addresses, serials and secrets.
 
-- Captures belong in your roost, not in tyto. tyto writes a raw capture or trace only where git ignores it, so it
+- Captures belong in your roost, not in tyto. A raw capture or trace is written only where git ignores it, so a run
   refuses to leave one inside a tyto checkout.
 - Don't attach raw data to an issue or a pull request, and don't paste from it. If you think something leaks, describe
   it by where it is, what kind of value it is, and its length and shape, never the value itself. `docs/security.md`
@@ -26,14 +26,14 @@ To see what we suggest to AI coding agents working on tyto (writing tests first,
 [`CLAUDE.md`](CLAUDE.md); take what helps.
 A few things in tyto work differently from most Go projects, and a change has to respect them:
 
-- **Time.** Code never reads the wall clock or uses `math/rand`. Time comes from the `clock` package, so tests can drive
+- **Time.** Code never reads the wall clock or uses `math/rand`. Time comes from roost's `clock` package, so tests can drive
   it: a test advances a `clock.Driven` once the code under test is waiting (`Driven.BlockUntil`), never by sleeping.
-- **Wire bytes.** `internal/wire` exists because `net/http` rewrites headers that tyto must record and replay byte for
+- **Wire bytes.** roost's `wire` package exists because `net/http` rewrites headers that tyto must replay byte for
   byte. Don't replace it with `net/http`.
 - **Test hooks.** Tests run with the `testhooks` build tag, and again without it, as the release build has no hooks.
 - **The release binary** links only the modules in `scripts/release-modules.txt`; a test enforces it.
 - **Errors** use fixed words, are matched with `errors.Is`, and never quote their input. Exit codes come from
-  `internal/exit`, and each command's help lists its own.
+  roost's `exit`, and each command's help lists its own.
 - **Formatting** that lint and the SPDX check enforce: plain ASCII, lines of at most 130 columns, and every `.go` file
   starting with `// SPDX-License-Identifier: BSD-3-Clause`.
 
@@ -58,21 +58,33 @@ switched on and tuned from configuration, and shown working on an artificial mac
 (`testing/roost/`). Don't branch on a vendor, product or firmware level, and don't put a real product's values, a real
 site or a non-public tool in code, tests, data or docs.
 
+### Two repositories
+
+What reads or makes the data is in [roost](https://github.com/sineferro/roost): the capture, record and sanitize tools,
+the readers of a capture and a roost, and the format's reference pages. A change to one of those goes there. A change
+that needs both, such as a new capability, starts in roost, and tyto then takes the release that has it. To work on both
+at once, join two checkouts in a Go workspace outside both, and commit neither a `replace` nor a `go.work`.
+[`docs/development.md`](docs/development.md#two-repositories) has the steps, and those of taking a release of roost.
+
 ### Malformed input
 
-tyto expects a BMC to malfunction, not to attack it, and it trusts the roost it is given. Code that reads from a BMC
+tyto expects a BMC to malfunction, not to attack it, and it trusts the roost it is given. Code that reads what a BMC sent
 bounds every input by count and by bytes, parses each kind of input one bounded way, never quotes input in an error,
 and cleans up on every exit path. The one hard line: no real secret may leak from realistic BMC output. See
 `docs/security.md`.
 
 ## Checks
 
-CI judges each check by its exit code. To run what CI runs:
+CI judges each check by its exit code. Before a pull request, run:
 
 ```
 make check                                   # lint, SPDX headers, tests with and without testhooks, race, scenarios
-make gate-ci                                 # every gates file CI judges, listed as CIGATES in the Makefile
+make gate-ci                                 # the gates files CI's unit run judges, listed as CIGATES in the Makefile
 ```
+
+CI runs more: the build for every system, the tests of what starts QEMU with it under the reaper, and the emulation lanes,
+which boot guests and firmware. Run `make cross`, `make reaper`, `make journeys` or `make emulation` where a change touches
+what they cover; `make help` says what each needs.
 
 `make scenarios` runs the test roost's scenarios; [`docs/guides/run-scenarios.md`](docs/guides/run-scenarios.md) says how to run
 any roost's. `make fuzz` runs every fuzz target for a while; it is slow, so CI runs only their seeds, as ordinary tests.

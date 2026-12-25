@@ -6,11 +6,12 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -57,10 +58,10 @@ func (e *emulatedBMC) refuse(b *operator.Backend) {
 	b.Log = func(string, string, string) error { return errEmulatedSimulated }
 	b.ApplyFails = func(string, string) error { return errEmulatedSimulated }
 	b.Snapshot = func() ([]byte, error) { return nil, errEmulatedSimulated }
-	b.Requests = func() ([]operator.Request, error) { return nil, errEmulatedSimulated }
+	b.Requests = func() ([]controller.LogEntry, error) { return nil, errEmulatedSimulated }
 	b.RedfishLog = b.Requests
 	if b.IPMILog != nil {
-		b.IPMILog = func() ([]operator.IPMILogged, error) { return nil, errEmulatedSimulated }
+		b.IPMILog = func() ([]controller.IPMILogEntry, error) { return nil, errEmulatedSimulated }
 	}
 	b.Restore = func([]byte) error { return errEmulatedSimulated }
 	if b.Level != nil {
@@ -74,8 +75,8 @@ func (e *emulatedBMC) refuse(b *operator.Backend) {
 		return call(id, c)
 	}
 	b.Desync = refusedDesyncs{b.Desync}
-	b.Updates.Expected, b.Updates.Refusals, b.Updates.Stalls = refusing[controller.Expectation]{},
-		refusing[controller.Arming]{}, refusing[controller.Stalling]{}
+	b.Updates.Expected, b.Updates.Refusals, b.Updates.Stalls = refusing[update.Expectation]{},
+		refusing[update.Arming]{}, refusing[update.Stalling]{}
 	b.Surfaces = refusedSurfaces{b.Surfaces}
 	b.Attestation = refusedAttestation{b.Attestation}
 }

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // Seen is one request as the controller received it, body read whole.
@@ -21,6 +21,7 @@ type Seen struct {
 // Controller is a scripted controller: it records every request and answers each by its script. Safe for
 // concurrent use.
 type Controller struct {
+	Idle
 	script func(context.Context, Seen) controller.Answer
 	mu     sync.Mutex
 	seen   []Seen

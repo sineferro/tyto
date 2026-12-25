@@ -1,6 +1,0 @@
-# Gate cases for the recording proxy, and those of other suites that need its trace.
-# One suite per line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; the packages are the module's, and the suite's cases run in
-# them and in no others. Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-REC ./record ./record/e2e: T-REC-001..008, T-REC-010..014, T-REC-020..024, T-REC-026..028, T-REC-040..047, T-REC-050..054, T-REC-056, T-REC-200..201, T-REC-203..206, T-REC-210..214, T-REC-220..224, T-REC-230, T-REC-232..239
-STUB ./testing/fixtures: T-STUB-213
-SAN ./sanitize ./sanitize/e2e: T-SAN-037, T-SAN-065, T-SAN-200..207

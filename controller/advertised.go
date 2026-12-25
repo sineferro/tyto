@@ -3,10 +3,14 @@
 package controller
 
 import (
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"slices"
+	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
 )
 
 // The bounds on what an action advertises: the bytes of an ActionInfo read, and the values one list holds.
@@ -27,12 +31,12 @@ func Advertised(src Recorded, owner, action, param string) ([]string, bool) {
 	var out []string
 	stated := false
 	at := "/Actions/#" + action + "/"
-	if span, err := redfish.Locate(res.Body, at+param+"@Redfish.AllowableValues"); err == nil {
+	if span, err := rfbody.Locate(res.Body, at+param+"@Redfish.AllowableValues"); err == nil {
 		stated = true
 		out = append(out, valuesIn(res.Body[span.Start:span.End])...)
 	}
 	var link string
-	if span, err := redfish.Locate(res.Body, at+"@Redfish.ActionInfo"); err == nil &&
+	if span, err := rfbody.Locate(res.Body, at+"@Redfish.ActionInfo"); err == nil &&
 		jsonv2.Unmarshal(res.Body[span.Start:span.End], &link) == nil && link != "" {
 		if vals, listed := infoValues(src, link, param); listed {
 			stated = true
@@ -77,4 +81,31 @@ func infoValues(src Recorded, path, param string) ([]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+// Allows says whether the Allow of the headers h lists method; headers with no Allow list none.
+func Allows(h []wire.Header, method string) bool {
+	for _, x := range h {
+		if strings.EqualFold(x.Name, "Allow") {
+			for m := range strings.SplitSeq(x.Value, ",") {
+				if strings.TrimSpace(m) == method {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// advertised says whether the resource owning the action at path advertises it at path.
+func (s *Sim) advertised(path string) bool {
+	owner, act, _ := strings.Cut(path, "/Actions/")
+	tokens := []string{"Actions"}
+	if oem, ok := strings.CutPrefix(act, "Oem/"); ok {
+		tokens, act = append(tokens, "Oem"), oem
+	}
+	res, _ := s.src.Captured(owner)
+	span, err := rfbody.Locate(res.Body, redfish.Pointer(append(tokens, "#"+act, "target")...))
+	var target string
+	return err == nil && json.Unmarshal(res.Body[span.Start:span.End], &target) == nil && target == path
 }

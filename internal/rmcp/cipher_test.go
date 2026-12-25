@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // forged writes a datagram to the console of e's session, protected only as p says whatever the suite, with codes that

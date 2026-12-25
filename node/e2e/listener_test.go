@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 	"github.com/sineferro/tyto/testing/local"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestSlashedRoot(t *testing.T) {
@@ -40,11 +40,11 @@ func TestSlashedRoot(t *testing.T) {
 	}
 	r := replaying(t, s, table)
 	for _, p := range []string{"/redfish/v1/", "/redfish/v1"} {
-		if got := r.fetch(t, "GET", p); got.Status != 200 || string(got.Body) != body {
+		if got := r.Fetch(t, "GET", p); got.Status != 200 || string(got.Body) != body {
 			t.Errorf("GET %s = %d %q, want the captured root", p, got.Status, got.Body)
 		}
 	}
-	if got := r.fetch(t, "GET", "/redfish/v1/Absent"); got.Status != 404 {
+	if got := r.Fetch(t, "GET", "/redfish/v1/Absent"); got.Status != 404 {
 		t.Errorf("GET under the root = %d, want 404", got.Status)
 	}
 }

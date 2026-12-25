@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
+    directories: [/, /testing/clients/bmclib, /testing/clients/goipmi]
     schedule:
       interval: weekly
     groups:

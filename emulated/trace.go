@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
@@ -31,14 +31,14 @@ func Traces(clk clock.Clock, path, event string, sandboxed bool, within time.Dur
 	if sandboxed {
 		args = append([]string{"-sandbox", qemu.Sandbox}, args...)
 	}
-	p, children := qemu.New(path, args, nil)
+	p := qemu.New(path, args, nil)
 	defer p.HangUp()
 	var mu sync.Mutex
 	var list bytes.Buffer
 	p.Cmd.Stdout = qemu.Capped(&mu, &list, maxEvents)
 	bound := clk.NewTimer(within)
 	defer bound.Stop()
-	go p.Run(children)
+	go p.Run()
 	<-p.Started
 	if p.Err != nil {
 		p.Kill()

@@ -18,17 +18,24 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/program/config"
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/config"
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/ingest/placement"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/internal/testca"
+	"github.com/sineferro/tyto/machine/software"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
 )
+
+// Program is tyto, to the commands that name it.
+var Program = config.Program{Name: "tyto", Env: "TYTO_", Other: "ROOST_", Roost: "tyto roost"}
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
 // --config, read from the command line alone. The operator API's token comes from the environment alone, or is drawn
@@ -50,6 +57,10 @@ var Flags = []config.Flag{
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
+	{Name: "node-number", Default: "1", Type: "number", Help: "the number in the deployment of the first node served, whose " +
+		"identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id"},
+	{Name: "place", Type: "name=value", Help: "the value every node shows at a place that the platform's placement names, as " +
+		"slot=12 or slot=12,index=11; one not given shows as captured"},
 	{Name: "test-ca", Default: "false", Type: "bool", Bare: "true", Help: "attest with a test CA whose root is drawn " +
 		"from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed " +
 		"under it; the operator API gives its root"},
@@ -66,12 +77,21 @@ var Flags = []config.Flag{
 		"code and vars (the firmware's code and variables template, both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
-		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password " +
-		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, " +
-		"never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware " +
-		"serves without one); only with a modelled node whose " +
+		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each " +
+		"card leads, by its Id: these, a pair of unix sockets, or nowhere, and the speed it shows), state-port (true for " +
+		"a port on which the guest reads the state of its machine), and hmc-user and hmc-password " +
+		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
+		"relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its " +
+		"firmware serves without one); only with a modelled node whose " +
 		"BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising " +
 		"its privileges, setting its resources and what is obsolete: Linux alone has it"},
+	{Name: "host-program", Help: "a program that the node runs as the software of the host of the computer its BMC " +
+		"powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked " +
+		"up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its " +
+		"environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no " +
+		"sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for " +
+		"it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose " +
+		"BMC powers a computer that has a host; excludes a --vm file that gives qemu"},
 	{Name: "no-sandbox", Default: "false", Type: "bool", Bare: "true", Help: "run the --vm program and the --emulate " +
 		"emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a " +
 		"program built without seccomp; only with --vm or --emulate"},
@@ -97,7 +117,7 @@ var RevisionFlag = config.Flag{Name: "roost-revision", Env: "TYTO_ROOST_REVISION
 // Revision is the revision label the settings eff give, none where they give the empty one.
 func Revision(eff config.Effective) (string, error) {
 	v := eff[RevisionFlag.Name].Val
-	if !roost.ValidRevision(v) {
+	if !provenance.ValidRevision(v) {
 		return "", exit.Usagef("--roost-revision is at most 128 bytes of printable ASCII, with no space")
 	}
 	return v, nil
@@ -132,16 +152,16 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	}
 	sandboxed := (cfg.Host == nil || !cfg.Host.NoSandbox) && (cfg.Emulate == nil || !cfg.Emulate.NoSandbox) &&
 		(cfg.EmulateHMC == nil || !cfg.EmulateHMC.NoSandbox)
-	var r *roost.Roost
+	var r *roostdir.Roost
 	if dir != "" {
-		if r, err = roost.Open(dir); err != nil {
+		if r, err = roostdir.Open(dir); err != nil {
 			return roostRefused(err)
 		}
 		defer r.Close()
 	}
 	var preload []node.Entry
 	if many.scenario != "" {
-		if req, preload, err = scenarioStart(r, many.table, many.scenario, many.machine, req.Pin); err != nil {
+		if req, preload, err = scenarioStart(r, many.table, many.scenario, many.machine); err != nil {
 			return err
 		}
 	}
@@ -161,7 +181,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	cfg.Level = admission.LevelOf(r, req)
 	// Before a node runs a host, whose process a signal that ended this one would leave running where the system does not
 	// end a child with its parent.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, ending()...)
 	defer stop()
 	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
 	if err != nil {
@@ -174,12 +194,12 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 	}
 	if many.inventory != "" {
-		if err := writeInventory(many.inventory, nodes, firstAdministrator(cfg.Accounts)); err != nil {
+		if err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts)); err != nil {
 			closed(nodes)
 			return err
 		}
 	}
-	for _, w := range res.Report().Warnings {
+	for _, w := range nodes[0].Validity().Warnings {
 		fmt.Fprintf(cfg.Log, "tyto serve: %s\n", w)
 	}
 	if many.Count > 1 && !many.Deployed {
@@ -206,6 +226,16 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		return err
 	}
 	return node.ServeAll(ctx, nodes)
+}
+
+// ending are the signals that end a run in order. A hangup is none where the run was started to outlast its terminal, as
+// nohup starts it: asking for the signal would undo that. SIGQUIT is left to Go, which dumps the goroutines.
+func ending() []os.Signal {
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return sigs
 }
 
 // announce tells each node's addresses and then the drawn token, if there is one: on standard output alone, so that no
@@ -252,16 +282,22 @@ type replicaSettings struct {
 	drawn bool
 }
 
+// maxCount is the most nodes of a deployment, and so the last one's number.
 const maxCount, maxSeed = 64, 64
+
+// listenerFlags are the flags that give the addresses of a node's listeners.
+var listenerFlags = map[string]string{node.RedfishListener: "--addr", node.AdminListener: "--admin-addr",
+	node.IPMIListener: "--ipmi-addr"}
 
 // refusedNode is the exit a node that cannot start takes: a refusal as its kind's, a bind failure as a usage error. A program
 // that did not start is told of --no-sandbox where it ran sandboxed.
 func refusedNode(err error, sandboxed bool) error {
 	switch {
 	case errors.Is(err, node.ErrIdentities):
-		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer")
-	case errors.Is(err, node.ErrListen):
-		return exit.Usagef("cannot listen on --addr, --admin-addr or --ipmi-addr")
+		return exit.Usagef("the capture's identities cannot be drawn apart for so many nodes: serve fewer, or from a lower " +
+			"--node-number")
+	case errors.Is(err, node.ErrPlaced):
+		return exit.Usagef("--place: a bmc that --emulate runs from its own firmware shows no place given")
 	case errors.Is(err, node.ErrPort):
 		return exit.Usagef("--count runs a node's ports past 65535")
 	case errors.Is(err, node.ErrAddr):
@@ -269,7 +305,10 @@ func refusedNode(err error, sandboxed bool) error {
 	case errors.Is(err, node.ErrTestCA):
 		return exit.Usagef("--test-ca serves a platform that attests its parts: this one attests none")
 	case errors.Is(err, node.ErrNoHost):
-		return exit.Usagef("--vm runs a host: the node is not modelled or its BMC powers no computer that has one")
+		return exit.Usagef("--vm runs a host, as --host-program does: the node is not modelled or its BMC powers no computer " +
+			"that has one")
+	case errors.Is(err, software.ErrProgram):
+		return exit.Usagef("--host-program: the program is not found or cannot be run")
 	case errors.Is(err, node.ErrHost):
 		return hostRefused(err, sandboxed)
 	case errors.Is(err, node.ErrNoController):
@@ -284,6 +323,12 @@ func refusedNode(err error, sandboxed bool) error {
 		return emulatedRefused(controllerOf(err), err, sandboxed)
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
+	}
+	if e, ok := errors.AsType[*node.ListenError](err); ok {
+		return exit.Usagef("cannot listen on %s", listenerFlags[e.Listener])
+	}
+	if e, ok := errors.AsType[*placement.ValueError](err); ok {
+		return exit.Usagef("--place %s: %v", e.Name, e)
 	}
 	var ref *admission.Refusal
 	if errors.As(err, &ref) {
@@ -316,7 +361,7 @@ func (l *locked) Write(p []byte) (int, error) {
 // The roost is the directory --roost names, not yet opened.
 func settings(env Env, set map[string]string) (cfg node.Config, req admission.Request, dir string, many replicaSettings,
 	err error) {
-	eff, rerr := config.Settings(Flags, set, env.Getenv)
+	eff, rerr := config.Env{Program: Program, Stderr: env.Stderr, Getenv: env.Getenv}.Settings(Flags, set)
 	if errors.Is(rerr, config.ErrFile) {
 		return cfg, req, "", many, exit.Usagef("%v", config.ErrFile)
 	}
@@ -330,13 +375,13 @@ func settings(env Env, set map[string]string) (cfg node.Config, req admission.Re
 	if cfg, many, err = nodeSettings(env, eff); err != nil {
 		return cfg, req, "", many, err
 	}
-	if err := guestSettings(&cfg, eff, many.Count); err != nil {
+	if err := guestSettings(env, &cfg, eff, many.Count); err != nil {
 		return cfg, req, "", many, err
 	}
 	replay := eff["replay"].Val
 	many.scenario, many.machine, many.table = eff["scenario"].Val, eff["machine"].Val, table
-	req = admission.Request{Platform: eff["platform"].Val, Bundle: eff["bundle"].Val, Family: eff["family"].Val,
-		Pin: eff["replay-writes"].Val == "pin"}
+	req = admission.Request{Platform: eff["platform"].Val, Bundle: eff["bundle"].Val, Family: eff["family"].Val}
+	cfg.PinWrites = eff["replay-writes"].Val == "pin"
 	if replay == "" {
 		return cfg, req, eff["roost"].Val, many, nil
 	}
@@ -417,6 +462,16 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if d.From != "" && d.Val == "" {
 		return bad("--deployment-id is empty: name the deployment")
 	}
+	many.First, err = strconv.Atoi(eff["node-number"].Val)
+	if err != nil || many.First < 1 || many.First+many.Count-1 > maxCount {
+		return bad("--node-number is from 1 to 64, and so is the number of the last node of --count")
+	}
+	if many.First > 1 && d.From == "" {
+		return bad("--node-number is a node's in a deployment: name it with --deployment-id")
+	}
+	if cfg.Place, err = placesOf(eff["place"]); err != nil {
+		return cfg, many, err
+	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
 	if on, perr := strconv.ParseBool(eff["test-ca"].Val); perr != nil {
 		return bad("--test-ca is true or false")
@@ -432,8 +487,25 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	return cfg, many, err
 }
 
-// guestSettings adds to cfg the host and the emulated controllers that --vm and --emulate give each of count nodes.
-func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error) {
+// placesOf are the values that --place gives, by the name of the place.
+func placesOf(v config.Value) (map[string]string, error) {
+	if v.From == "" {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for part := range strings.SplitSeq(v.Val, ",") {
+		name, value, named := strings.Cut(part, "=")
+		if _, twice := out[name]; !named || twice || !platform.IsName(name) {
+			return nil, exit.Usagef("--place is name=value, once for each place, as slot=12,index=11; no value holds a comma")
+		}
+		out[name] = value
+	}
+	return out, nil
+}
+
+// guestSettings adds to cfg the host and the emulated controllers that --vm, --host-program and --emulate give each of count
+// nodes.
+func guestSettings(env Env, cfg *node.Config, eff config.Effective, count int) (err error) {
 	replay, platformName := eff["replay"].Val, eff["platform"].Val
 	unsandboxed, perr := strconv.ParseBool(eff["no-sandbox"].Val)
 	switch {
@@ -449,6 +521,9 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return err
 		}
+		if cfg.EmulateHMC != nil && cfg.EmulateHMC.Password != "" && loose(f.Val) {
+			warnLoose(env, "--vm file, which holds hmc-password,")
+		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
 			return exit.Usagef("--vm runs the host of a modelled node: name --platform or --scenario")
@@ -457,14 +532,25 @@ func guestSettings(cfg *node.Config, eff config.Effective, count int) (err error
 			return err
 		}
 	}
+	if p := eff["host-program"]; p.From != "" {
+		switch cfg.HostProgram = p.Val; {
+		case p.Val == "":
+			return exit.Usagef("--host-program is empty: name the program")
+		case replay != "" && platformName == "":
+			return exit.Usagef("--host-program is the software of a modelled node's host: name --platform or --scenario")
+		case cfg.Host != nil:
+			return exit.Usagef("--host-program and the qemu of --vm each run the host: give one of the two")
+		}
+	}
 	if cfg.Emulate != nil && cfg.Generated {
 		// The firmware has its own accounts: a generated one would be a login that does not work.
 		cfg.Accounts, cfg.Generated = nil, false
 	}
 	if cfg.Host != nil {
 		cfg.Host.NoSandbox = unsandboxed
-		if n := cfg.Host.Network; n != nil && count > 1 && !strings.Contains(n.Tap, "%n") && n.Tap != "" {
-			return exit.Usagef("--vm: a tap is one node's: put %%n in its name, for the node's number, to run several")
+		if count > 1 && shares(cfg.Host) {
+			return exit.Usagef("--vm: a tap or a socket is one node's: put %%n in its name, for the node's number, to run " +
+				"several")
 		}
 	}
 	return nil
@@ -566,22 +652,27 @@ func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
 	if v.Val == "" {
 		return nil, false, exit.Usagef("%s is empty: name a file of one user:password:role per line", from)
 	}
-	got, loose, err := readAccounts(v.Val)
+	got, err := readAccounts(v.Val)
 	switch {
 	case errors.Is(err, errCRLF):
 		return nil, false, exit.Usagef("%s ends its lines in CR LF: write them with LF alone", from)
 	case err != nil:
 		return nil, false, exit.Usagef("%s names no file of one user:password:role per line, each role "+
 			"Administrator, Operator or ReadOnly", from)
-	case loose:
-		fmt.Fprintln(env.Stderr, "tyto serve: the accounts file is readable by its group or others")
+	case loose(v.Val):
+		warnLoose(env, "accounts file")
 	}
 	return got, false, nil
 }
 
-// families are tyto's baselines and the families of the roost the setting names, if any.
+// warnLoose tells of a file of credentials, what, that loose says others may read.
+func warnLoose(env Env, what string) {
+	fmt.Fprintf(env.Stderr, "tyto serve: the %s is readable by its group or others\n", what)
+}
+
+// families are the built-in baselines and the families of the roost the setting names, if any.
 func families(v config.Value) (profile.Table, error) {
-	t, err := roost.FamilyTable(v.Val)
+	t, err := roostdir.FamilyTable(v.Val)
 	if err != nil {
 		return profile.Table{}, roostRefused(err)
 	}
@@ -590,7 +681,7 @@ func families(v config.Value) (profile.Table, error) {
 
 // roostRefused is the exit a roost that does not open or load takes.
 func roostRefused(err error) error {
-	if errors.Is(err, roost.ErrNoDir) {
+	if errors.Is(err, roostdir.ErrNoDir) {
 		return exit.Usagef("--roost names no directory")
 	}
 	return refusal(exit.Policy, "--roost is refused: "+strings.TrimPrefix(err.Error(), "roost: "))

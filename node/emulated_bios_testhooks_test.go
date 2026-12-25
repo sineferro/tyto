@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/node/board"
 )
 
 // bmcFirmware plays the controller's answers to what the BIOS asks, and keeps what it was asked.
@@ -35,13 +37,13 @@ func (f *bmcFirmware) ask(ctx context.Context, r emulated.Request) (emulated.Rep
 	f.mu.Lock()
 	fail := f.fail
 	f.mu.Unlock()
-	if r.Cmd == cmdGetBootOptions && r.Data[0] == 5 {
+	if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {
 		select {
 		case f.asked <- struct{}{}:
 		default:
 		}
 	}
-	if r.Cmd == cmdSetBootOptions {
+	if r.Cmd == board.CmdSetBootOptions {
 		defer func() { f.sets <- struct{}{} }()
 	}
 	var reply emulated.Reply
@@ -64,11 +66,11 @@ func (f *bmcFirmware) ask(ctx context.Context, r emulated.Request) (emulated.Rep
 		return reply, nil
 	}
 	switch {
-	case r.Cmd == cmdGetBootOptions && r.Data[0] == 5:
+	case r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5:
 		return emulated.Reply{Data: append([]byte{1, 5}, f.flags...)}, nil
-	case r.Cmd == cmdGetBootOptions && r.Data[0] == 4 && f.acked:
+	case r.Cmd == board.CmdGetBootOptions && r.Data[0] == 4 && f.acked:
 		return emulated.Reply{Data: []byte{1, 4, 0, 0}}, nil
-	case r.Cmd == cmdGetBootOptions:
+	case r.Cmd == board.CmdGetBootOptions:
 		return emulated.Reply{Code: 0x80}, nil
 	}
 	return emulated.Reply{}, nil
@@ -92,20 +94,20 @@ func biosRig(t *testing.T, fw *bmcFirmware, changes ...machines.Change) (*emuNod
 	e, _ := linesRigWith(t, "host", "host", "    kcs: 1\n", changes...)
 	b := e.n.bmc.(*emulatedBMC)
 	fw.asked, fw.sets = make(chan struct{}, 4), make(chan struct{}, 16)
-	b.ask = fw.ask
+	b.AskWith(fw.ask)
 	return e, b
 }
 
 // powerHost has the host's power come on, and the machine hold its start for the BIOS.
 func powerHost(e *emuNode) {
 	e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.On}})
-	e.clk.Advance(step)
+	e.clk.Advance(clockStep)
 }
 
 func requestAt(e *emuNode) (target, enabled, progress string) {
 	v := e.n.Machine().View()
-	get := func(item string) string { x, _ := v.Value(machine.Region("host", item)); return x.Text }
-	return get(machine.BootTarget), get(machine.BootEnabled), get(machine.BootProgress)
+	get := func(item string) string { x, _ := v.Value(statekey.Region("host", item)); return x.Text }
+	return get(statekey.BootTarget), get(statekey.BootEnabled), get(statekey.BootProgress)
 }
 
 func TestBIOSAsk(t *testing.T) {
@@ -117,11 +119,11 @@ func TestBIOSAsk(t *testing.T) {
 			e, _ := biosRig(t, fw)
 			powerHost(e)
 			<-fw.asked
-			until(t, e, "a host that starts", func(v machine.Instant) bool {
+			machineReaches(t, e, "a host that starts", func(v machine.Instant) bool {
 				_, _, p := requestAt(e)
-				return p != machine.BootNone
+				return p != statekey.BootNone
 			})
-			if target, enabled, _ := requestAt(e); target != "Pxe" || enabled != machine.Once {
+			if target, enabled, _ := requestAt(e); target != "Pxe" || enabled != statekey.Once {
 				t.Errorf("the request is %s, %s", target, enabled)
 			}
 			wantSet := [][]byte{{5, 0x20, 0, 0, 0, 0}}
@@ -135,7 +137,7 @@ func TestBIOSAsk(t *testing.T) {
 					t.Fatal("the clear never came")
 				}
 			}
-			if got := fw.sent(cmdSetBootOptions); !slices.EqualFunc(got, wantSet, slices.Equal) {
+			if got := fw.sent(board.CmdSetBootOptions); !slices.EqualFunc(got, wantSet, slices.Equal) {
 				t.Errorf("the firmware was set %v, not %v, with the acknowledge served: %v", got, wantSet, served)
 			}
 			if log := e.n.cfg.Log.(*guardedBuffer).String(); strings.Contains(log, "did not clear") {
@@ -147,9 +149,9 @@ func TestBIOSAsk(t *testing.T) {
 		late, setting, gate := make(chan struct{}), make(chan struct{}, 1), make(chan struct{})
 		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
 			switch {
-			case r.Cmd == cmdGetBootOptions && r.Data[0] == 5:
+			case r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5:
 				<-late
-			case r.Cmd == cmdSetBootOptions:
+			case r.Cmd == board.CmdSetBootOptions:
 				setting <- struct{}{}
 				<-gate
 			}
@@ -158,35 +160,34 @@ func TestBIOSAsk(t *testing.T) {
 		e, _ := biosRig(t, fw)
 		powerHost(e)
 		<-fw.asked
-		e.clk.Advance(machine.BIOSWait - 2*step)
+		e.clk.Advance(machine.BIOSWait - 2*clockStep)
 		close(late)
-		until(t, e, "a host that starts", func(machine.Instant) bool {
+		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
 		if target, _, _ := requestAt(e); target != "Pxe" {
 			t.Fatalf("the request is %q", target)
 		}
 		<-setting
-		e.clk.Advance(2 * step) // the hold's own bound passes while the clear is under way
+		e.clk.Advance(2 * clockStep) // the hold's own bound passes while the clear is under way
 		close(gate)
 		<-fw.sets
-		if got := fw.sent(cmdSetBootOptions); !slices.EqualFunc(got, [][]byte{{5, 0, 0, 0, 0, 0}}, slices.Equal) {
+		if got := fw.sent(board.CmdSetBootOptions); !slices.EqualFunc(got, [][]byte{{5, 0, 0, 0, 0, 0}}, slices.Equal) {
 			t.Errorf("the firmware was set %v", got)
 		}
 	})
 	t.Run("the node's end ends an ask under way and waits for it, unlogged", func(t *testing.T) {
 		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == cmdGetBootOptions && r.Data[0] == 5
+			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5
 		}}
 		e, b := biosRig(t, fw)
 		var asking atomic.Int32
-		firmware := b.ask
-		b.ask = func(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
+		b.AskWith(func(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
 			asking.Add(1)
 			defer asking.Add(-1)
-			return firmware(ctx, r)
-		}
+			return fw.ask(ctx, r)
+		})
 		powerHost(e)
 		<-fw.asked
 		e.stop()
@@ -199,7 +200,7 @@ func TestBIOSAsk(t *testing.T) {
 	})
 	t.Run("a clear the firmware refuses is logged once", func(t *testing.T) {
 		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{Code: 0xd5}, nil, r.Cmd == cmdSetBootOptions
+			return emulated.Reply{Code: 0xd5}, nil, r.Cmd == board.CmdSetBootOptions
 		}}
 		e, _ := biosRig(t, fw)
 		powerHost(e)
@@ -214,7 +215,7 @@ func TestBIOSAsk(t *testing.T) {
 	t.Run("a clear the firmware never answers ends at its own bound of 15 seconds", func(t *testing.T) {
 		const bound = 15 * time.Second
 		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == cmdSetBootOptions
+			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == board.CmdSetBootOptions
 		}}
 		e, _ := biosRig(t, fw)
 		powerHost(e)
@@ -234,15 +235,15 @@ func TestBIOSAsk(t *testing.T) {
 	} {
 		t.Run(name+" starts the host with no request", func(t *testing.T) {
 			fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-				return answer, nil, r.Cmd == cmdGetBootOptions && r.Data[0] == 5
+				return answer, nil, r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5
 			}}
 			e, _ := biosRig(t, fw)
 			powerHost(e)
 			<-fw.asked
 			e.clk.Advance(machine.BIOSWait)
-			until(t, e, "a host that starts", func(machine.Instant) bool {
+			machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 				_, _, p := requestAt(e)
-				return p != machine.BootNone
+				return p != statekey.BootNone
 			})
 			if target, _, _ := requestAt(e); target != "" {
 				t.Errorf("the request is %q", target)
@@ -255,14 +256,14 @@ func TestBIOSAsk(t *testing.T) {
 		e, _ := biosRig(t, fw)
 		powerHost(e)
 		<-fw.asked
-		until(t, e, "a host that starts", func(machine.Instant) bool {
+		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
-		if target, enabled, _ := requestAt(e); target != "Hdd" || enabled != machine.Continuous {
+		if target, enabled, _ := requestAt(e); target != "Hdd" || enabled != statekey.Continuous {
 			t.Errorf("the request is %s, %s", target, enabled)
 		}
-		if got := fw.sent(cmdSetBootOptions); len(got) != 0 {
+		if got := fw.sent(board.CmdSetBootOptions); len(got) != 0 {
 			t.Errorf("the firmware was set %v", got)
 		}
 	})
@@ -273,9 +274,9 @@ func TestBIOSAsk(t *testing.T) {
 			Continuous: true}})
 		powerHost(e)
 		<-fw.asked
-		until(t, e, "a host that starts", func(machine.Instant) bool {
+		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
 		if target, enabled, _ := requestAt(e); target != "" || enabled != "" {
 			t.Errorf("the request of the start before stands: %s, %s", target, enabled)
@@ -284,7 +285,7 @@ func TestBIOSAsk(t *testing.T) {
 	t.Run("an answer that comes after the bound is refused, logged once, and nothing is sent", func(t *testing.T) {
 		late := make(chan struct{})
 		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			if r.Cmd == cmdGetBootOptions && r.Data[0] == 5 {
+			if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {
 				<-late
 				return emulated.Reply{Data: append([]byte{1, 5}, once...)}, nil, true
 			}
@@ -294,16 +295,16 @@ func TestBIOSAsk(t *testing.T) {
 		powerHost(e)
 		<-fw.asked
 		e.clk.Advance(machine.BIOSWait)
-		until(t, e, "a host that starts", func(machine.Instant) bool {
+		machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 			_, _, p := requestAt(e)
-			return p != machine.BootNone
+			return p != statekey.BootNone
 		})
 		close(late)
 		awaitLog(t, e.n.cfg.Log.(*guardedBuffer), "did not tell the host's BIOS")
 		if target, _, _ := requestAt(e); target != "" {
 			t.Errorf("a late answer set the request %q", target)
 		}
-		if got := fw.sent(cmdSetBootOptions); len(got) != 0 {
+		if got := fw.sent(board.CmdSetBootOptions); len(got) != 0 {
 			t.Errorf("the firmware was set %v for a request the machine refused", got)
 		}
 	})
@@ -322,18 +323,18 @@ func TestBIOSAsk(t *testing.T) {
 				Continuous: true}})
 			powerHost(e)
 			<-fw.asked
-			if _, _, p := requestAt(e); p != machine.BootNone {
+			if _, _, p := requestAt(e); p != statekey.BootNone {
 				t.Fatalf("the host started before the answer or the bound: %s", p)
 			}
 			e.clk.Advance(machine.BIOSWait)
-			until(t, e, "a host that starts", func(machine.Instant) bool {
+			machineReaches(t, e, "a host that starts", func(machine.Instant) bool {
 				_, _, p := requestAt(e)
-				return p != machine.BootNone
+				return p != statekey.BootNone
 			})
 			if target, enabled, _ := requestAt(e); target != "" || enabled != "" {
 				t.Errorf("a request of an earlier start stands after the bound: %s, %s", target, enabled)
 			}
-			if got := fw.sent(cmdSetBootOptions); len(got) != 0 {
+			if got := fw.sent(board.CmdSetBootOptions); len(got) != 0 {
 				t.Errorf("the firmware was set %v", got)
 			}
 			awaitLog(t, e.n.cfg.Log.(*guardedBuffer), "did not tell the host's BIOS")
@@ -346,33 +347,33 @@ func TestBIOSAsk(t *testing.T) {
 
 func TestGuestAsk(t *testing.T) {
 	_, b := biosRig(t, &bmcFirmware{})
-	b.ask = func(_ context.Context, r emulated.Request) (emulated.Reply, error) {
+	b.AskWith(func(_ context.Context, r emulated.Request) (emulated.Reply, error) {
 		if r.NetFn != 6 || r.LUN != 2 || r.Cmd != 1 || len(r.Data) != 1 || r.Data[0] != 9 {
 			return emulated.Reply{Code: 0xc1}, nil
 		}
 		return emulated.Reply{Data: []byte{7, 8}}, nil
-	}
-	if code, data := b.guestAsk(context.Background(), 6, 2, 1, []byte{9}); code != 0 || !slices.Equal(data, []byte{7, 8}) {
+	})
+	if code, data := b.HostIPMI().Ask(context.Background(), 6, 2, 1, []byte{9}); code != 0 || !slices.Equal(data, []byte{7, 8}) {
 		t.Errorf("the answer: %d, %v", code, data)
 	}
-	b.ask = func(context.Context, emulated.Request) (emulated.Reply, error) {
+	b.AskWith(func(context.Context, emulated.Request) (emulated.Reply, error) {
 		return emulated.Reply{Code: emulated.CodeTimeout, Data: []byte{1}}, emulated.ErrStalled
-	}
-	if code, data := b.guestAsk(context.Background(), 6, 0, 1, nil); code != emulated.CodeTimeout || len(data) != 0 {
+	})
+	if code, data := b.HostIPMI().Ask(context.Background(), 6, 0, 1, nil); code != emulated.CodeTimeout || len(data) != 0 {
 		t.Errorf("a request that failed is answered %d, %v", code, data)
 	}
 }
 
 // toB2 is a second bundle of the host platform, at the controller's same level, for a move.
-var toB2 = machines.Write("platforms/host/bundles/b2.yaml", "apiVersion: tyto/v1\nkind: Bundle\ncontrollers: {bmc: L1}\n")
+var toB2 = machines.Write("platforms/host/bundles/b2.yaml", "apiVersion: roost/v1\nkind: Bundle\ncontrollers: {bmc: L1}\n")
 
 // selfMove moves the node to bundle as its own levelling does, not through the operator's act.
 func selfMove(t *testing.T, n *Node, bundle string) {
 	t.Helper()
-	if !n.lockToSettle() {
+	if !n.turn.takeUndrained() {
 		t.Fatal("the node drains")
 	}
-	defer n.unlockLevel()
+	defer n.turn.end()
 	to, err := n.cfg.Level(bundle)
 	if err == nil {
 		err = n.moveTo(to, false)
@@ -385,7 +386,7 @@ func selfMove(t *testing.T, n *Node, bundle string) {
 func TestBIOSAcrossLevelMove(t *testing.T) {
 	late := make(chan struct{})
 	fw := &bmcFirmware{flags: []byte{0x80, 1 << 2, 0, 0, 0}, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-		if r.Cmd == cmdGetBootOptions && r.Data[0] == 5 {
+		if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {
 			<-late
 		}
 		return emulated.Reply{}, nil, false
@@ -394,17 +395,17 @@ func TestBIOSAcrossLevelMove(t *testing.T) {
 	powerHost(e)
 	<-fw.asked
 	selfMove(t, e.n, "b2")
-	if _, _, p := requestAt(e); p != machine.BootNone {
+	if _, _, p := requestAt(e); p != statekey.BootNone {
 		t.Fatalf("the host started at the move: %s", p)
 	}
 	close(late)
-	until(t, e, "a host that starts with the answer", func(machine.Instant) bool {
+	machineReaches(t, e, "a host that starts with the answer", func(machine.Instant) bool {
 		target, _, p := requestAt(e)
-		return p != machine.BootNone && target == "Pxe"
+		return p != statekey.BootNone && target == "Pxe"
 	})
 	e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
-	e.clk.Advance(step)
-	until(t, e, "a host that is off", powerIs(machine.PowerOff))
+	e.clk.Advance(clockStep)
+	machineReaches(t, e, "a host that is off", powerIs(statekey.PowerOff))
 	powerHost(e)
 	select {
 	case <-fw.asked:

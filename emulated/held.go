@@ -10,8 +10,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
-	"github.com/sineferro/tyto/platform"
 )
 
 // HeldImage is what one flash that holds a part's firmware was read to hold.

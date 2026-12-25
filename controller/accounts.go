@@ -5,7 +5,6 @@ package controller
 import (
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -16,10 +15,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
 )
 
 const (
@@ -85,8 +85,11 @@ func (t *table) values(at func(Place) (json.RawMessage, bool)) map[string]int {
 }
 
 // policy is the policy in force: the captured one with the store's values in their places.
-func (t *table) policy() policy {
-	p, _ := policyOf(t.values(lookup(t.kept())))
+func (t *table) policy() policy { return t.policyIn(t.kept()) }
+
+// policyIn is the policy with what store holds of it.
+func (t *table) policyIn(store []StoredValue) policy {
+	p, _ := policyOf(t.values(lookup(store)))
 	return p
 }
 
@@ -164,7 +167,7 @@ func topOf(pointer string) (top string, deeper bool) {
 // to U+FFFD.
 func text(v json.RawMessage) (string, bool) {
 	var s string
-	if len(v) == 0 || v[0] != '"' || !redfish.Settable(v) || redfish.Strict(v, len(v), &s) != nil {
+	if len(v) == 0 || v[0] != '"' || !rfbody.Settable(v) || redfish.Strict(v, len(v), &s) != nil {
 		return "", false
 	}
 	return s, true
@@ -435,32 +438,6 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 	return Answer{Status: http.StatusOK, Header: s.dated(h, now), Body: body}
 }
 
-// accountsTag is the tag of body, the account listing served in place of was, captured with the tag captured: by the
-// family's rule where the controller has one, else a digest of its own.
-func (s *Sim) accountsTag(captured string, was, body []byte) string {
-	if s.binding != nil && s.binding.ETag != nil {
-		if tag := s.binding.ETag(s.accts).Tag(s.tagKey(), s.accts, captured, was, body); tag != "" {
-			return tag
-		}
-	}
-	sum := sha256.Sum256(body)
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-// bodyTag is the @odata.etag body holds at its top, as written, and whether it holds one.
-func bodyTag(body []byte) ([]byte, bool) {
-	pairs, err := membersOf(body)
-	if err != nil {
-		return nil, false
-	}
-	for _, p := range pairs {
-		if p.key == tagName {
-			return p.raw, true
-		}
-	}
-	return nil, false
-}
-
 // accountProps are the properties a create takes; the first three it must set.
 var accountProps = []string{"UserName", "Password", "RoleId", "Enabled"}
 
@@ -534,12 +511,12 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 }
 
 // saved are every account as a snapshot keeps it, and the id the next create takes.
-func (t *table) saved() ([]Created, int) {
+func (t *table) saved() ([]SavedAccount, int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var out []Created
+	var out []SavedAccount
 	for _, a := range t.accounts {
-		c := Created{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
+		c := SavedAccount{ID: a.id, UserName: a.name, RoleID: a.role, Configured: a.configured,
 			Enabled: a.enabled, Digest: slices.Clone(a.password.d), Failures: a.failures, Failed: a.failed,
 			LockedUntil: a.lockedTo, User: a.user, Key: a.password.key,
 			HadKey: a.password.lost || !a.password.key.IsZero(), Size: a.password.size, Level: a.level, NoSOL: a.noSOL}
@@ -555,7 +532,7 @@ func (t *table) saved() ([]Created, int) {
 // for any account this controller could not have saved. A configured account cs leaves out is restored as configured. Each
 // lock and failure time moves by since, so that what was left of it carries on. A controller that does not model writes
 // holds no accounts to restore, and answers nil.
-func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Duration) ([]*account, int, error) {
+func (s *Sim) restorableAccounts(t *table, cs []SavedAccount, next int, since time.Duration) ([]*account, int, error) {
 	if t == nil || s.writeRules == nil {
 		if len(cs) > 0 || next != 0 {
 			return nil, 0, ErrDurable
@@ -624,7 +601,7 @@ func (s *Sim) restorableAccounts(t *table, cs []Created, next int, since time.Du
 
 // ranked says whether the account that c keeps, created in t, has what gives it its rights there: a role of this controller,
 // or in a table of IPMI's own a level.
-func (s *Sim) ranked(t *table, c Created) bool {
+func (s *Sim) ranked(t *table, c SavedAccount) bool {
 	if t == s.table {
 		return c.Level == 0 && s.knownRole(c.RoleID)
 	}
@@ -669,11 +646,11 @@ func (a *account) reset() {
 // factoryAccounts leaves only the configured accounts, as configured, in each table, and the IPMI channel and
 // serial over LAN as stated.
 func (s *Sim) factoryAccounts() {
-	s.channel.restore(nil)
-	s.serial.restore(nil)
+	s.ipmi.channel.restore(nil)
+	s.ipmi.serial.restore(nil)
 	s.table.factory()
 	if s.split() {
-		s.users.factory()
+		s.ipmi.users.factory()
 	}
 }
 

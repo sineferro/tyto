@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
 )
 
 // lineFile names every line of the file once: pins G0 to G7 and H0 to H3 of the board's GPIO device.

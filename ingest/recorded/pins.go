@@ -5,10 +5,10 @@ package recorded
 import (
 	"strings"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform/answerer"
 )
 
 // Pins is the pin table p as the controllers answer through it: a path's pins are those of the controller that answers
@@ -41,13 +41,13 @@ func (x pinning) Write(path string, set []controller.Property) bool {
 // throughObjects says whether each property a write sets lies in body through objects alone: a write sets members,
 // and never reaches into an array by an element's place.
 func throughObjects(body []byte, set []controller.Property) bool {
-	var as []redfish.Address
+	var as []rfbody.Address
 	for _, p := range set {
 		for i := strings.LastIndexByte(p.Pointer, '/'); i > 0; i = strings.LastIndexByte(p.Pointer[:i], '/') {
-			as = append(as, redfish.Address{Pointer: p.Pointer[:i]})
+			as = append(as, rfbody.Address{Pointer: p.Pointer[:i]})
 		}
 	}
-	spans, found, err := redfish.LocateAll(body, as)
+	spans, found, err := rfbody.LocateAll(body, as)
 	if err != nil {
 		return false
 	}

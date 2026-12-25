@@ -1,5 +1,5 @@
 # The Redfish service crashes while a client polls it: the poll is refused, and a poll after the restart is answered.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [surface-life]
 roles: [system]

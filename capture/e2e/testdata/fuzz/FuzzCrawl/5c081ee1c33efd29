@@ -1,4 +1,0 @@
-go test fuzz v1
-[]byte("000090\x03")
-byte('¨')
-uint16(360)

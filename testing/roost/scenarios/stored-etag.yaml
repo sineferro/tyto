@@ -1,6 +1,6 @@
 # A stored setting changes its resource's tag: a write under the tag last read is applied, one under a tag the first
 # write made stale is refused, and one under a tag read afterwards is applied.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [stored-settings]
 roles: [manager]

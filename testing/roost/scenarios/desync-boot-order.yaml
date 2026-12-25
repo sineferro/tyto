@@ -1,5 +1,5 @@
 # A boot order the controller accepts and holds back until the next power cycle: a tool that reads it back sees the gap.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [desync, reset, boot-order]
 roles: [system]

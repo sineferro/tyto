@@ -1,6 +1,6 @@
 # A staged setting is judged against the enumeration its platform captured: a value outside it is refused whole, and a
 # string attribute that has none is listed in the status as a gap.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [staged-settings, post-code]
 roles: [system]

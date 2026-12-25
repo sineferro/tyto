@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -39,13 +40,14 @@ type Proc struct {
 	pong       chan struct{}
 	levels     chan bool     // what the fake said a pin it was asked about reads
 	lpc        chan LPCWrite // the bytes the host wrote to the KCS registers
+	Told       chan string   // the lines read from the port of the machine's state, once ReadPort was called
 	Gone       chan struct{} // closed once the connection to it ended, which its end does
 }
 
 func newProc(t *testing.T, conn net.Conn) (*Proc, bool) {
 	f := &Proc{t: t, conn: conn, pong: make(chan struct{}, 1), Gone: make(chan struct{}), typedMore: make(chan struct{}, 1),
 		sawMore: make(chan struct{}, 1), levels: make(chan bool, 1), lpc: make(chan LPCWrite, 1<<12),
-		waitsMore: make(chan struct{}, 1), typedAt: -1}
+		waitsMore: make(chan struct{}, 1), typedAt: -1, Told: make(chan string, 1<<12)}
 	r := bufio.NewReader(conn)
 	line, err := r.ReadBytes('\n')
 	var hello struct {
@@ -87,6 +89,7 @@ func (f *Proc) read(r *bufio.Reader) {
 			WaitsAt  *int
 			Command  string
 			TypedAt  *int
+			Told     string
 			Pin      string
 			Level    bool
 			LPC      string
@@ -121,6 +124,8 @@ func (f *Proc) read(r *bufio.Reader) {
 		case m.LPC != "":
 			f.lpc <- LPCWrite{Channel: m.LPC, Byte: byte(m.Val), //nolint:gosec // a byte, as the test sends it
 				Command: m.CD}
+		case m.Told != "":
+			f.Told <- m.Told
 		case m.Pong:
 			f.pong <- struct{}{}
 		}
@@ -149,6 +154,20 @@ func (f *Proc) have(m map[string]any) {
 func (f *Proc) Event(name, data string) {
 	f.Tell(map[string]any{"send": json.RawMessage(`{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "` + name +
 		`", "data": ` + data + `}`)})
+}
+
+// ReadPort has the fake read the port of the machine's state from now on, as it does while a guest reads it.
+func (f *Proc) ReadPort() { f.Tell(map[string]any{"readPort": true}) }
+
+// AwaitPort returns once something waits at the port to be read.
+func (f *Proc) AwaitPort() { f.have(map[string]any{"awaitPort": true}) }
+
+// WritePort has the guest write text to that port, and returns once the program has.
+func (f *Proc) WritePort(text string) { f.have(map[string]any{"writePort": text}) }
+
+// PortOpen has the program say that the guest opened the port of the machine's state, or closed it.
+func (f *Proc) PortOpen(open bool) {
+	f.Event("VSERPORT_CHANGE", `{"id": "state", "open": `+strconv.FormatBool(open)+`}`)
 }
 
 func (f *Proc) GuestShutdown() { f.Event("SHUTDOWN", `{"guest": true, "reason": "guest-shutdown"}`) }

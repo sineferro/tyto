@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/platform"
 )
 
 // usbSocket is where the emulator listens for the host that joins the exported port of its virtual hub.

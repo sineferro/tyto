@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [system]
 # Machines differ in what a system prints; only the relay machine of this roost has a relay and metric-report, which pins

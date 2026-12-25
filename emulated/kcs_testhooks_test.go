@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
 )
 
 // greets is a monitor's greeting, as a test sends it for a fake that gives none of its own.

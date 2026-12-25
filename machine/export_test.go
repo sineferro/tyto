@@ -8,21 +8,11 @@ import (
 	"strconv"
 )
 
-// The closed words of the snapshot and of a statechart's regions, for the golden.
+// The closed words of the snapshot and of a key, for the golden.
 var (
 	SnapshotMembers = tops
 	SnapshotFormat  = strconv.Itoa(snapshotFormat)
-	ChartRegions    = chartRegions
-	Events          = eventWords
-	Requests        = requestWords
-	ResetClasses    = resetClassWords
-	Regions         = regionWords
-	Items           = itemWords
-	Faults          = faultWords
-	Classes         = classWords
 )
-
-const Propagate = propagateWord
 
 // SetLimits sets the snapshot limits until the function it returns restores them.
 func SetLimits(bytes, entries, text int) func() {
@@ -73,6 +63,13 @@ func SetCables(n int) func() {
 	return func() { maxCables = c }
 }
 
+// SetLinksDown sets how many ports a computer has with a link that is down until the function it returns restores it.
+func SetLinksDown(n int) func() {
+	d := maxLinksDown
+	maxLinksDown = n
+	return func() { maxLinksDown = d }
+}
+
 // SetOrders sets how many orders wait for a backend until the function it returns restores it.
 func SetOrders(n int) func() {
 	o := maxOrders
@@ -120,4 +117,9 @@ func (m *Core) Restore(r io.Reader) error {
 		return err
 	}
 	return m.Install(img, nil)
+}
+
+// SampleAnew has the next tick sample every signal, with nothing kept of the ticks before.
+func (m *Core) SampleAnew() {
+	m.submit(func() { m.samples.by, m.samples.same, m.spare = m.sig.graph.Sampler(), false, scratch{} })
 }

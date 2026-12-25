@@ -5,7 +5,7 @@
 # boot, mounts images in two slots, stages BIOS settings applied at the next POST with a post code, keeps accounts and
 # sessions; its thermal and power move with the clock. With the host off the relay goes dark; at the early level there
 # is no relay, and the BMC writes stubs of its own. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: relayed
 platformId: relay

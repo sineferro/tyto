@@ -3,11 +3,13 @@
 package vm
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
@@ -90,6 +92,73 @@ func TestCommandLine(t *testing.T) {
 				qemutest.ConsoleFD, qmpFD, consoleFD)
 		}
 	})
+}
+
+// The whole command line of a guest that has every device there is, as each of its processes is given it: what the settings
+// are proved with leads its redirected port nowhere, and a boot that finds nothing has the devices of no disk, card or port.
+func TestWholeCommandLine(t *testing.T) {
+	r := newRig(t)
+	s := r.settings()
+	s.Memory, s.Processors, s.NoSandbox = 512, 3, true
+	c := r.disked("S-1", "S-2")
+	c.Cards, c.Network, c.Redirects = cards(MaxCards), &Network{TFTP: r.root, Bootfile: "boot.efi"}, []string{"/e/usb1.sock"}
+	c.SecondPort, c.Identity = true, Identity{Product: "Box 1", ChassisSerial: "CH-1"}
+	c.IPMI = &IPMI{Address: 0x10, Ask: func(context.Context, uint8, uint8, uint8, []byte) (uint8, []byte) { return 0, nil }}
+	c.RTC = func() (time.Time, time.Duration) { return time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC), time.Hour }
+	v, err := Open(s, c)
+	must(t, err)
+	t.Cleanup(v.Close)
+
+	base := func(vars string) []string {
+		return []string{"-serial", "null",
+			"-machine", "q35,accel=" + accelerators(runtime.GOOS), "-cpu", "max", "-m", "512", "-smp", "3",
+			"-nodefaults", "-no-user-config", "-display", "none", "-no-shutdown", "-S",
+			"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + r.code,
+			"-drive", "if=pflash,unit=1,format=raw,file=" + r.dir + "/" + vars,
+			"-chardev", "socket,id=qmp,fd=3", "-object", "monitor-qmp,id=mon0,chardev=qmp",
+			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
+			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d"}
+	}
+	devices := func(redirect string) []string {
+		return []string{
+			"-drive", "if=none,id=disk0,format=raw,file=" + r.dir + "/disk0.raw",
+			"-device", "nvme,drive=disk0,serial=S-1,addr=0x11.0,multifunction=on",
+			"-drive", "if=none,id=disk1,format=raw,file=" + r.dir + "/disk1.raw",
+			"-device", "nvme,drive=disk1,serial=S-2,addr=0x11.1,multifunction=on",
+			"-netdev", "user,id=net0,ipv6=off,tftp=" + r.root + ",bootfile=boot.efi",
+			"-device", "virtio-net-pci,netdev=net0,id=nic0,mac=52:54:00:12:34:56,addr=0x10.0,multifunction=on",
+			"-netdev", "user,id=net1,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net1,id=nic1,mac=52:54:00:12:34:57,addr=0x10.1,multifunction=on",
+			"-netdev", "user,id=net2,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net2,id=nic2,mac=52:54:00:12:34:58,addr=0x10.2,multifunction=on",
+			"-netdev", "user,id=net3,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net3,id=nic3,mac=52:54:00:12:34:59,addr=0x10.3,multifunction=on",
+			"-netdev", "user,id=net4,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net4,id=nic4,mac=52:54:00:12:34:5a,addr=0x10.4,multifunction=on",
+			"-netdev", "user,id=net5,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net5,id=nic5,mac=52:54:00:12:34:5b,addr=0x10.5,multifunction=on",
+			"-netdev", "user,id=net6,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net6,id=nic6,mac=52:54:00:12:34:5c,addr=0x10.6,multifunction=on",
+			"-netdev", "user,id=net7,ipv6=off,restrict=on",
+			"-device", "virtio-net-pci,netdev=net7,id=nic7,mac=52:54:00:12:34:5d,addr=0x10.7,multifunction=on",
+			"-device", "qemu-xhci,id=redir,addr=0x1c,p2=7,p3=7",
+			"-chardev", redirect, "-device", "usb-redir,chardev=redir1,bus=redir.0,port=1"}
+	}
+	last := []string{"-smbios", "type=1,product=Box 1", "-smbios", "type=3,serial=CH-1",
+		"-chardev", "socket,id=ipmi0,path=" + r.dir + "/ipmi.sock,server=on,wait=off",
+		"-device", "ipmi-bmc-extern,id=bmc0,chardev=ipmi0", "-device", "smbus-ipmi,address=0x10,bmc=bmc0",
+		"-rtc", "base=2031-02-03T05:05:06,clock=host"}
+	holds := func(what string, want ...[]string) {
+		t.Helper()
+		if got, want := r.next().Args, slices.Concat(want...); !slices.Equal(got, want) {
+			t.Errorf("%s:\ngot  %q\nwant %q", what, got, want)
+		}
+	}
+	holds("the proof of the settings", base("vars.fd"), devices("null,id=redir1"), last)
+	v.Do(order(backend.Start, 1))
+	holds("a start", base("vars.fd"), devices("socket,id=redir1,path=/e/usb1.sock,reconnect-ms=500"), last)
+	v.Do(backend.Order{Op: backend.Reset, Start: 1, Resets: 1, Boot: backend.Boot{Nothing: true}})
+	holds("a boot that finds nothing", base("vars-none.fd"), last)
 }
 
 // A host whose console is on its second serial port has a first one that leads nowhere, however the program comes to be

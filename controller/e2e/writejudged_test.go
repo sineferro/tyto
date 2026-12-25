@@ -16,12 +16,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 func TestResetTakesPostOnly(t *testing.T) {
@@ -143,8 +143,9 @@ func TestStoredOverlap(t *testing.T) {
 		{Path: syslog, Pointer: "/Facility/0/Unit"}:  {Class: controller.WriteStored},
 	}
 	w := writeRigOn(t, families[0], tree, controller.WithWrites(ws))
-	if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, "/Facility", `[{"Level":3}]`),
-		kept(syslog, "/Facility/0/Level", `5`), kept(syslog, "/Facility/0/Unit", `"u"`)}}); err != nil {
+	state := controller.Durable{Store: []controller.StoredValue{kept(syslog, "/Facility", `[{"Level":3}]`),
+		kept(syslog, "/Facility/0/Level", `5`), kept(syslog, "/Facility/0/Unit", `"u"`)}}
+	if err := w.sim.Restore(state); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := string(w.read(syslog).Body), `{"Facility":[{"Level":3}],"SyslogServer":""}`; got != want {
@@ -161,11 +162,12 @@ func TestRestoreOfFailure(t *testing.T) {
 	ws.Properties = map[controller.Place]controller.WriteRule{{Path: failed, Pointer: "/A"}: {Class: controller.WriteStored},
 		{Path: syslog, Pointer: "/SyslogServer"}: {Class: controller.WriteStored}}
 	w := writeRigOn(t, families[0], tree, controller.WithWrites(ws))
-	if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(failed, "/A", `2`)}}); !errors.Is(err,
+	if err := w.sim.Restore(controller.Durable{Store: []controller.StoredValue{kept(failed, "/A", `2`)}}); !errors.Is(err,
 		controller.ErrDurable) {
 		t.Errorf("restore at a place captured as a failure = %v, want ErrDurable", err)
 	}
-	if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, "/SyslogServer", `"a"`)}}); err != nil {
+	state := controller.Durable{Store: []controller.StoredValue{kept(syslog, "/SyslogServer", `"a"`)}}
+	if err := w.sim.Restore(state); err != nil {
 		t.Errorf("restore at a place captured whole = %v", err)
 	}
 }
@@ -226,8 +228,8 @@ func (a answers) Resource(path string) (controller.Resource, bool) {
 	r, ok := a.Captured(path)
 	return r, ok && r.Status/100 == 2
 }
-func (answers) NotReady(string) ([]byte, bool) { return nil, false }
-func (answers) Expands() []controller.Queried  { return nil }
+func (answers) NotReady(string) ([]byte, bool)    { return nil, false }
+func (answers) Expands() []controller.QueryAnswer { return nil }
 func (a answers) Asked(path, raw string) (controller.Resource, bool) {
 	r, ok := a.asked[path+"?"+raw]
 	return r, ok
@@ -298,7 +300,7 @@ func TestPatchAnnotations(t *testing.T) {
 		w.wantRefusal("PATCH of annotations alone", w.write("PATCH", syslog, `{"@odata.etag":"x"}`), f.forms.Malformed)
 		w.wantRefusal("PATCH of a name that only looks like an annotation", w.write("PATCH", syslog,
 			`{"odata.etag":"x","SyslogServer":"192.0.2.8"}`), f.forms.NotWritable, "odata.etag")
-		w.wantUnmodelled("the look-alike", controller.Unmodelled{Method: "PATCH", Path: syslog, Property: "odata.etag",
+		w.wantUnmodelled("the look-alike", controller.UnmodelledWrite{Method: "PATCH", Path: syslog, Property: "odata.etag",
 			Count: 1})
 	})
 }
@@ -335,8 +337,8 @@ func TestUnmodelledRecorded(t *testing.T) {
 		w := writeRigOn(t, f, fanTree())
 		w.wantRefusal("a read-only property beside unclassified ones", w.write("PATCH", sys1,
 			`{"PowerState":"Off","HostName":"h","LocationIndicatorActive":true}`), f.forms.NotWritable, "PowerState")
-		host := controller.Unmodelled{Method: "PATCH", Path: sys1, Property: "HostName", Count: 1}
-		lia := controller.Unmodelled{Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 1}
+		host := controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: "HostName", Count: 1}
+		lia := controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: "LocationIndicatorActive", Count: 1}
 		w.wantUnmodelled("a PATCH refused as read-only", host, lia)
 		w.write("PATCH", sys1, `{"Boot":{"BootSourceOverrideTarget":"Zip"},"LocationIndicatorActive":true}`)
 		lia.Count = 2
@@ -359,24 +361,25 @@ func TestUnmodelledRecorded(t *testing.T) {
 		w.write("POST", "/redfish/v1/Nothing/Actions/X.Y", `{"A":1}`)
 		w.write("PUT", "/redfish/v1/Nothing", `{"A":1}`)
 		w.wantUnmodelled("an advertised action, one not advertised, writes the replay refuses and writes of nothing",
-			host, lia, controller.Unmodelled{Method: "POST", Path: fanAction, Count: 1},
-			controller.Unmodelled{Method: "POST", Path: syslog, Count: 1},
-			controller.Unmodelled{Method: "PUT", Path: syslog, Count: 1},
-			controller.Unmodelled{Method: "DELETE", Path: syslog, Count: 1})
+			host, lia, controller.UnmodelledWrite{Method: "POST", Path: fanAction, Count: 1},
+			controller.UnmodelledWrite{Method: "POST", Path: syslog, Count: 1},
+			controller.UnmodelledWrite{Method: "PUT", Path: syslog, Count: 1},
+			controller.UnmodelledWrite{Method: "DELETE", Path: syslog, Count: 1})
 	}
 	t.Run("a listed path is cut to what a list entry holds", func(t *testing.T) {
 		w := writeRigOn(t, families[0], fanTree())
 		w.write("PUT", longPath, `{"A":1}`)
-		w.wantUnmodelled("a PUT of a long path", controller.Unmodelled{Method: "PUT", Path: longPath[:256], Count: 1})
+		w.wantUnmodelled("a PUT of a long path", controller.UnmodelledWrite{Method: "PUT", Path: longPath[:256], Count: 1})
 	})
 	t.Run("one path and property by two methods is listed twice", func(t *testing.T) {
 		tree := writeTree()
-		tree[update] = allowing("GET, PATCH", `{"@odata.id":"`+update+`","HttpPushUri":"`+update+`"}`)
+		tree[updateService] = allowing("GET, PATCH", `{"@odata.id":"`+updateService+`","HttpPushUri":"`+updateService+`"}`)
 		w := writeRigOn(t, families[0], tree)
-		w.wantRefusal("an upload", w.writeAs("POST", update, []byte{0, 1}, nil), formsA.Unsupported)
-		w.wantRefusal("a PATCH of the empty name", w.write("PATCH", update, `{"":1}`), formsA.NotWritable)
-		w.wantUnmodelled("an upload and a PATCH of one path", controller.Unmodelled{Method: "POST", Path: update, Count: 1},
-			controller.Unmodelled{Method: "PATCH", Path: update, Count: 1})
+		w.wantRefusal("an upload", w.writeAs("POST", updateService, []byte{0, 1}, nil), formsA.Unsupported)
+		w.wantRefusal("a PATCH of the empty name", w.write("PATCH", updateService, `{"":1}`), formsA.NotWritable)
+		w.wantUnmodelled("an upload and a PATCH of one path",
+			controller.UnmodelledWrite{Method: "POST", Path: updateService, Count: 1},
+			controller.UnmodelledWrite{Method: "PATCH", Path: updateService, Count: 1})
 	})
 	t.Run("a factory default keeps the list, and clears lockdown and the store", func(t *testing.T) {
 		w := writeRig(t, families[0])
@@ -385,7 +388,7 @@ func TestUnmodelledRecorded(t *testing.T) {
 		w.sim.Lockdown(true)
 		w.sim.FactoryDefault()
 		w.after(bootPause)
-		w.wantUnmodelled("after a factory default", controller.Unmodelled{Method: "PATCH", Path: sys1,
+		w.wantUnmodelled("after a factory default", controller.UnmodelledWrite{Method: "PATCH", Path: sys1,
 			Property: "LocationIndicatorActive", Count: 1})
 		w.wantStore("after a factory default")
 		w.wantDone("a PATCH after a factory default in lockdown", w.write("PATCH", syslog, `{"EnableSyslog":true}`))
@@ -396,7 +399,7 @@ func TestEchoedKeys(t *testing.T) {
 	forFamilies(t, func(f family, w *wrig) {
 		long := strings.Repeat("k", 1000)
 		w.wantRefusal("a key of 1000 bytes", w.write("PATCH", sys1, `{"`+long+`":1}`), f.forms.NotWritable, long[:256])
-		w.wantUnmodelled("a key of 1000 bytes", controller.Unmodelled{Method: "PATCH", Path: sys1, Property: long[:256],
+		w.wantUnmodelled("a key of 1000 bytes", controller.UnmodelledWrite{Method: "PATCH", Path: sys1, Property: long[:256],
 			Count: 1})
 		whole := strings.Repeat("\u00e9", 128)
 		w.wantRefusal("a key of 256 bytes", w.write("PATCH", sys1, `{"`+whole+`":1}`), f.forms.NotWritable, whole)
@@ -415,7 +418,7 @@ func TestUnreadWrites(t *testing.T) {
 		w.wantRefusal("an unread PUT of the push URI", unread("PUT", pushURI, admin), f.forms.Malformed)
 		w.wantUnmodelled("an unread PUT of the push URI")
 		w.wantRefusal("an unread POST of the push URI", unread("POST", pushURI, admin), f.forms.Unsupported)
-		w.wantUnmodelled("an unread POST of the push URI", controller.Unmodelled{Method: "POST", Path: pushURI, Count: 1})
+		w.wantUnmodelled("an unread POST of the push URI", controller.UnmodelledWrite{Method: "POST", Path: pushURI, Count: 1})
 		w.wantRefusal("an unread PUT of a system", unread("PUT", sys1, admin), f.forms.Malformed)
 		w.wantRefusal("an unread DELETE of a system", unread("DELETE", sys1, admin), f.forms.Malformed)
 		w.wantRefusal("an unread GET by an administrator", unread("GET", sys1, admin), f.forms.Malformed)
@@ -585,7 +588,7 @@ func TestRestoreValues(t *testing.T) {
 		{"a lone surrogate", `"\ud800"`, false},
 		{"a lone surrogate in an array", `["x","\udc00"]`, false},
 	} {
-		err := writeRig(t, families[0]).sim.Restore(controller.Durable{Store: []controller.Kept{
+		err := writeRig(t, families[0]).sim.Restore(controller.Durable{Store: []controller.StoredValue{
 			kept(syslog, "/Facility", c.value)}})
 		if c.taken && err != nil || !c.taken && !errors.Is(err, controller.ErrDurable) {
 			t.Errorf("restore of %s = %v, want it taken %v", c.what, err, c.taken)
@@ -600,11 +603,12 @@ func TestRestoreValues(t *testing.T) {
 		ws := writesWith(formsA, &recBinder{})
 		ws.Properties = props
 		w := writeRig(t, families[0], controller.WithWrites(ws))
-		if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(gone, "/A", `1`)}}); !errors.Is(err,
+		if err := w.sim.Restore(controller.Durable{Store: []controller.StoredValue{kept(gone, "/A", `1`)}}); !errors.Is(err,
 			controller.ErrDurable) {
 			t.Errorf("restore at a place in no captured resource = %v, want ErrDurable", err)
 		}
-		if err := w.sim.Restore(controller.Durable{Store: []controller.Kept{kept(syslog, "/SyslogTag", `1`)}}); err != nil {
+		state := controller.Durable{Store: []controller.StoredValue{kept(syslog, "/SyslogTag", `1`)}}
+		if err := w.sim.Restore(state); err != nil {
 			t.Errorf("restore at a place the captured resource lacks = %v, want it taken", err)
 		}
 	})
@@ -647,6 +651,6 @@ func TestActionNoCapabilityTakes(t *testing.T) {
 		ws.Resets = resets
 		w := writeRigOn(t, families[0], fanTree(), controller.WithWrites(ws))
 		w.wantRefusal(name, w.writeAs("POST", fanAction, body, nil), families[0].forms.Unsupported)
-		w.wantUnmodelled(name, controller.Unmodelled{Method: "POST", Path: fanAction, Count: 1})
+		w.wantUnmodelled(name, controller.UnmodelledWrite{Method: "POST", Path: fanAction, Count: 1})
 	}
 }

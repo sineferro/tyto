@@ -12,16 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 const stall = 10 * time.Second
 
-type saying struct{}
-
-func (saying) Do(_ context.Context, r *controller.Request) controller.Answer {
+func saying(_ context.Context, r *controller.Request) controller.Answer {
 	if r.Path == "/gone" {
 		return controller.Answer{Unanswered: true}
 	}
@@ -39,7 +37,7 @@ func TestServeStream(t *testing.T) {
 			t.Helper()
 			near, far := net.Pipe()
 			go func() {
-				ServeStream(context.Background(), clock.NewDriven(time.Unix(0, 0)), far, saying{}, stall)
+				ServeStream(context.Background(), clock.NewDriven(time.Unix(0, 0)), far, saying, stall)
 				far.Close()
 			}()
 			defer near.Close()
@@ -79,7 +77,7 @@ func TestServeStream(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				ServeStream(context.Background(), clk, far, saying{}, stall)
+				ServeStream(context.Background(), clk, far, saying, stall)
 			}()
 			if _, err := io.WriteString(near, "GET /a HTTP/1.1\r\n\r\n"); err != nil {
 				t.Fatal(err)

@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
 )
 
 // FuzzSettingsPatch sends any body as an Administrator's PATCH of the account service or the session service. A
@@ -32,7 +32,7 @@ func FuzzSettingsPatch(f *testing.F) {
 		}
 		was := w.read(path).Body
 		var parsed *controller.Write
-		if sets, ok := rf.Sets([]byte(body)); ok {
+		if sets, ok := rfbody.Sets([]byte(body)); ok {
 			parsed = &controller.Write{Props: sets}
 		}
 		got := w.writeAs("PATCH", path, []byte(body), parsed)

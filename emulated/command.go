@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/platform"
 )
 
 const (
@@ -45,11 +45,11 @@ func macString(m [6]byte) string {
 	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5])
 }
 
-// commandLine is the emulator's arguments for r: its storage files in dir, each port's MAC, the socket that the serving
-// port's HTTPS service is forwarded from, and the host:port of its UDP service where packets is not empty. It is a function of
-// its arguments alone. The emulator runs in its seccomp sandbox where sandboxed. more is further TCP services of the serving
-// port, each forwarded from its socket in dir.
-func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https, packets string,
+// commandLine is the emulator's arguments for r and its parts: its storage files in dir, each port's MAC, the socket that the
+// serving port's HTTPS service is forwarded from, and the host:port of its UDP service where packets is not empty. It is a
+// function of its arguments alone. The emulator runs in its seccomp sandbox where sandboxed. more is further TCP services of the
+// serving port, each forwarded from its socket in dir.
+func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][6]byte, https, packets string,
 	sandboxed bool, links []func(context.Context, net.Conn), more []int) ([]string, error) {
 	if r == nil {
 		return nil, ErrSettings
@@ -129,7 +129,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 		args = append(args, "-netdev", "user,id="+id+",restrict=on,net="+l.Net+",host="+l.Peer+forward,
 			"-device", l.As+",netdev="+id+",bus="+l.Bus+kv(l.Options))
 	}
-	parts, err := partArgs(r, dir)
+	played, err := partArgs(parts, r.SSIF, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func commandLine(r *platform.Recipe, dir string, macs map[string][6]byte, https,
 	if err != nil {
 		return nil, err
 	}
-	args = append(append(append(args, parts...), usb...),
+	args = append(append(append(args, played...), usb...),
 		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con")
 	return uartArgs(r, dir, args)

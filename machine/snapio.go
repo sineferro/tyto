@@ -13,8 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/jsonwalk"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The deepest nesting a snapshot may have: the object, its state, and one entry.
@@ -24,12 +25,12 @@ const maxDepth = 3
 const snapshotFormat = 2
 
 type snap struct {
-	Format    int               `json:"format"`
-	SKU       string            `json:"sku"`
-	Seed      uint64            `json:"seed"`
-	Now       time.Time         `json:"now"`
-	State     map[Key]snapValue `json:"state"`
-	Scheduled []snapDue         `json:"scheduled"`
+	Format    int                        `json:"format"`
+	SKU       string                     `json:"sku"`
+	Seed      uint64                     `json:"seed"`
+	Now       time.Time                  `json:"now"`
+	State     map[statekey.Key]snapValue `json:"state"`
+	Scheduled []snapDue                  `json:"scheduled"`
 }
 
 type snapValue struct {
@@ -44,7 +45,8 @@ type snapDue struct {
 }
 
 func (m *Core) encode(now time.Time) ([]byte, error) {
-	s := snap{Format: snapshotFormat, SKU: m.id, Seed: m.seed, Now: now.UTC(), State: map[Key]snapValue{}, Scheduled: []snapDue{}}
+	s := snap{Format: snapshotFormat, SKU: m.id, Seed: m.seed, Now: now.UTC(), State: map[statekey.Key]snapValue{},
+		Scheduled: []snapDue{}}
 	for k, v := range m.head.all() {
 		s.State[k] = snapValue(v)
 	}
@@ -58,7 +60,7 @@ func (m *Core) encode(now time.Time) ([]byte, error) {
 type Image struct {
 	seed  uint64
 	now   time.Time
-	vals  map[Key]Value
+	vals  map[statekey.Key]Value
 	sched []pending
 }
 
@@ -67,12 +69,12 @@ func (img *Image) Saved() time.Time { return img.now }
 
 // Powered says whether the snapshot holds computer on, or with a power or reset transition pending.
 func (img *Image) Powered(computer string) bool {
-	return poweredIn(img.vals[Region(computer, PowerRegion)].Text, img.sched, computer)
+	return poweredIn(img.vals[statekey.Region(computer, statekey.PowerRegion)].Text, img.sched, computer)
 }
 
 // poweredIn says whether a computer whose power region reads power, with sched pending, is on or about to change.
 func poweredIn(power string, sched []pending, computer string) bool {
-	return power == PowerOn || requestIn(sched, computer) >= 0
+	return power == statekey.PowerOn || requestIn(sched, computer) >= 0
 }
 
 // Powered says whether computer is on now, or has a power or reset transition pending: what Image.Powered says of a
@@ -80,13 +82,13 @@ func poweredIn(power string, sched []pending, computer string) bool {
 func (m *Core) Powered(computer string) (on bool) {
 	m.submit(func() {
 		m.drain(m.now())
-		on = poweredIn(m.head.text(Region(computer, PowerRegion)), m.sched.due, computer)
+		on = poweredIn(m.head.text(statekey.Region(computer, statekey.PowerRegion)), m.sched.due, computer)
 	})
 	return on
 }
 
 // Holds says whether the image holds k.
-func (img *Image) Holds(k Key) bool {
+func (img *Image) Holds(k statekey.Key) bool {
 	_, ok := img.vals[k]
 	return ok
 }
@@ -133,6 +135,7 @@ func (m *Core) installWith(img *Image, with func(), rest bool) error {
 // install makes img the machine's state. At rest it is the state of a machine that this one replaces, and otherwise one that an
 // operator puts back, whose boot orders are written with it.
 func (m *Core) install(img *Image, rest bool) {
+	m.samples.same = false
 	now := m.now()
 	old := m.head
 	keys := slices.Collect(maps.Keys(img.vals))
@@ -164,7 +167,7 @@ func (m *Core) install(img *Image, rest bool) {
 	m.seed = img.seed
 	for id, c := range m.computers {
 		c.typed = nil
-		k := Region(id, BootEntries)
+		k := statekey.Region(id, statekey.BootEntries)
 		if !rest && (old.text(k) != "" || m.head.text(k) != "") {
 			c.ordered = true
 		}
@@ -186,7 +189,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}
-	limit := min(maxEntries, len(m.pl.known)+(3+2*maxSettings+maxMedia+maxCables)*len(m.hw.Computers)+maxQuantities)
+	limit := min(maxEntries, len(m.pl.known)+(3+2*maxSettings+maxMedia+maxCables+maxLinksDown)*len(m.hw.Computers)+maxQuantities)
 	w := walker{w: jsonwalk.New(data), limit: limit}
 	err = w.top()
 	if err == nil {
@@ -228,7 +231,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 			return nil, ErrSnapshot
 		case d.Event == evProgress || d.Event == evShutdown || d.Event == evRestart || d.Event == evAsk:
 			host = append(host, d)
-		case twice || !slices.Contains(requestWords, d.Event):
+		case twice || !slices.Contains(platform.Requests, d.Event):
 			return nil, ErrSnapshot
 		default:
 			ends[d.Target] = d.Event
@@ -255,7 +258,7 @@ type walker struct {
 	sku   *string
 	seed  *uint64
 	now   *time.Time
-	vals  map[Key]Value
+	vals  map[statekey.Key]Value
 	sched []pending
 }
 
@@ -362,7 +365,7 @@ func (w *walker) top() error {
 			w.now = &at
 			return nil
 		case k == "state" && kind == '{':
-			w.vals = map[Key]Value{}
+			w.vals = map[statekey.Key]Value{}
 			return w.members(w.entry)
 		case k == "scheduled" && kind == '[':
 			w.sched = []pending{}
@@ -398,8 +401,8 @@ func (w *walker) fields(names ...string) (map[string]string, error) {
 
 func (w *walker) entry(k string) error {
 	// Restore's check refuses any key the machine does not hold, which no text outside the grammar is.
-	key := Key(k)
-	if key.Class() == QuantityKey {
+	key := statekey.Key(k)
+	if key.Class() == statekey.QuantityKey {
 		if w.qs++; w.qs > maxQuantities {
 			return jsonwalk.ErrBound
 		}
@@ -431,4 +434,40 @@ func (w *walker) transition() error {
 	}
 	w.sched = append(w.sched, pending{Due: at, Target: f["target"], Event: f["event"]})
 	return nil
+}
+
+// Save writes the machine as a snapshot, between commands, once every transition due by now is applied. with, if
+// given, runs between the same commands, so that what it reads of the hooks is of the same instant.
+func (m *Core) Save(w io.Writer, with func()) error { return m.save(w, with, false) }
+
+// SaveAtRest is Save for a machine that another is to replace, and leaves m at rest, whether or not it fails: time stands
+// still for it at the snapshot's instant, so that no transition or tick falls due on it that the snapshot holds, and each
+// happens once, on the machine that goes on. At rest m answers reads and takes commands as ever, as of that instant; what a
+// command changes then is lost with m, or kept where Resume ends the rest. TakeBackends leaves m at rest for good.
+func (m *Core) SaveAtRest(w io.Writer, with func()) error { return m.save(w, with, true) }
+
+func (m *Core) save(w io.Writer, with func(), rest bool) error {
+	var b []byte
+	var err error
+	if !m.submit(func() {
+		now := m.now()
+		m.drain(now)
+		if rest {
+			m.sched.still = now
+		}
+		b, err = m.encode(now)
+		if with != nil {
+			with()
+		}
+	}) {
+		return ErrStopped
+	}
+	if err != nil {
+		return err
+	}
+	n, err := w.Write(b)
+	if err == nil && n < len(b) {
+		err = io.ErrShortWrite
+	}
+	return err
 }

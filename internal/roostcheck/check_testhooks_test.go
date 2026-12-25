@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A node's start that fails for no reason of the input is no refusal of a machine: the check ends as the tool's own
@@ -27,13 +27,14 @@ func TestCheckRoostInternalError(t *testing.T) {
 	}
 	t.Run("an error that is no refusal", func(t *testing.T) {
 		inject(errors.New(canary))
-		if _, err := CheckRoost(machines.Own(t)); !errors.Is(err, ErrInternal) || strings.Contains(err.Error(), canary) {
+		_, err := CheckRoost(t.Context(), machines.Own(t))
+		if !errors.Is(err, ErrInternal) || strings.Contains(err.Error(), canary) {
 			t.Errorf("CheckRoost = %v, want the check failed of itself, quoting nothing", err)
 		}
 	})
 	t.Run("a refusal", func(t *testing.T) {
 		inject(admission.Refuse(admission.KindModel, errors.New(canary)))
-		_, err := CheckRoost(machines.Own(t))
+		_, err := CheckRoost(t.Context(), machines.Own(t))
 		var e *exit.Error
 		if !refusedAs(err, admission.KindModel) || errors.As(err, &e) || strings.Contains(err.Error(), canary) {
 			t.Errorf("CheckRoost = %v, want the machine refused as the model, quoting nothing", err)
@@ -44,8 +45,8 @@ func TestCheckRoostInternalError(t *testing.T) {
 // Rows over the bound on stated rows together are refused naming the bound, and no row.
 func TestCheckRoostRowsOver(t *testing.T) {
 	t.Run("T-ROOST-118", func(t *testing.T) {
-		generate.OnRowBound(64)
-		defer generate.OnRowBound(0)
+		quantity.OnRowBound(64)
+		defer quantity.OnRowBound(0)
 		const power = `  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}` + "\n"
 		rows := power
 		for i := range 64 {
@@ -57,7 +58,7 @@ func TestCheckRoostRowsOver(t *testing.T) {
 		}
 		const want = "platforms/stage/bundles/b1.yaml with the capture stagecap is refused: the platform cannot model " +
 			"the capture: the stated rows are more than the bound"
-		if _, err := CheckRoost(dir); !refusedAs(err, admission.KindModel) || err.Error() != want {
+		if _, err := CheckRoost(t.Context(), dir); !refusedAs(err, admission.KindModel) || err.Error() != want {
 			t.Errorf("CheckRoost = %v, want %q", err, want)
 		}
 	})

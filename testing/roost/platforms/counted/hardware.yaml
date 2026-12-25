@@ -3,7 +3,7 @@
 # own reset, which a host reset is to it, and one on neither. The chassis's energy resets on a loss of AC alone, which
 # reaches the chassis though no chart of it takes events, and counts past the range of other readings. Every value is
 # synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-counted
 computers:

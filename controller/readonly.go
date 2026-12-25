@@ -11,7 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // The read-only flags of the DMTF schema versions the modelled families write, vendored from the pinned DSP8010
@@ -62,7 +63,7 @@ var shippedReadOnly = sync.OnceValue(func() readOnlyFlags {
 
 // odataType is the @odata.type body, a captured resource, names, without its "#"; "" for none.
 func odataType(body []byte) string {
-	at, err := redfish.Locate(body, "/@odata.type")
+	at, err := rfbody.Locate(body, "/@odata.type")
 	var typ string
 	if err != nil || redfish.Strict(body[at.Start:at.End], len(body), &typ) != nil {
 		return ""

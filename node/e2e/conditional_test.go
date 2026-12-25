@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 )
 
 // A stale ETag stands in for the tag the body is served under, which a pin may have made fresh: each fresh tag is made
@@ -31,13 +31,13 @@ func TestStaleChangedTag(t *testing.T) {
 		armed(t, r.n, `{"kind":"stale-etag","path":"`+sensor+`"}`)
 		captured := resourceAt(t, r.store, sensor)
 		was := capturedTag(captured.Headers)
-		rule := r.profile.Bodies.ETag.V
+		rule := r.Profile.Bodies.ETag.V
 		staleOf := map[string]string{}
 		for _, v := range []string{"71", "72"} {
 			if code := pinAt(t, r.n, "set", pinJSON("bmc", sensor, "/Reading", "", "", v)); code != 204 {
 				t.Fatalf("pin %s = %d, want 204", v, code)
 			}
-			got := r.fetch(t, "GET", sensor)
+			got := r.Fetch(t, "GET", sensor)
 			tag, _ := value(got.Headers, "ETag")
 			fresh := rule.Tag(nil, "", was, captured.Body, got.Body)
 			if fresh == was || tag == fresh || tag == was || len(tag) != len(fresh) {

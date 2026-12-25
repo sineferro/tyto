@@ -17,17 +17,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
 )
 
 // MaxAccounts is the most accounts a controller holds, those it was configured with included.
 const MaxAccounts = 16
 
 const (
-	sessionsPath  = redfish.StandardSessions
+	sessionsPath  = rfbody.StandardSessions
 	servicePath   = "/redfish/v1/SessionService"
 	administrator = "Administrator"
 )
@@ -60,7 +61,7 @@ type account struct {
 	initial          secret // a configured account's password as configured
 	failures         int
 	failed, lockedTo time.Time
-	user             uint8          // its IPMI user id, 0 where Sessions.IPMI is not set
+	user             uint8          // its IPMI user id, 0 where the controller serves no IPMI
 	access           uint8          // the bits of its access over IPMI
 	noSOL            bool           // it may not activate serial over LAN
 	level            ipmi.Privilege // its highest level over IPMI, where it has no role to give it one
@@ -80,8 +81,8 @@ type session struct {
 type table struct {
 	seed     []byte
 	accounts []*account
-	captured map[string]int // the captured policy values, by name
-	kept     func() []Kept  // the configuration store as it stands
+	captured map[string]int       // the captured policy values, by name
+	kept     func() []StoredValue // the configuration store as it stands
 	nextID   int
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
@@ -103,12 +104,6 @@ type table struct {
 	logBytes int
 	dropped  int    // entries the log gave way to newer ones
 	arrivals uint64 // the requests of every surface that have come
-}
-
-type logged struct {
-	LogEntry
-	came uint64 // its place among the requests of every surface
-	done bool
 }
 
 // ruleSet is the family's session limits and the forms its refusals take, as the controller answers them.
@@ -148,7 +143,8 @@ func ruleSetOf(p profile.Sessions) ruleSet {
 		DeleteOwn: p.DeleteOwnAccount.V}
 }
 
-func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
+// newTable is the table of the accounts, and of the users of IPMI where is, which is nil for none, does not split them.
+func newTable(ss Sessions, is *IPMISettings, src Recorded, now func() time.Time) (*table, error) {
 	r := ruleSetOf(ss.Profile)
 	if len(ss.Accounts) > MaxAccounts {
 		return nil, errRules
@@ -172,7 +168,10 @@ func newTable(ss Sessions, src Recorded, now func() time.Time) (*table, error) {
 	}
 	unknown := derive(unknownLabel, seed, 0)
 	t := &table{seed: seed, rules: r, byKey: map[[32]byte]*session{}, now: now, unknown: secret{d: unknown[:]},
-		ipmi: ss.IPMI && !ss.SplitUsers, levels: ss.Levels, unauthorized: [][]byte{r.Unauthorized.Body}}
+		unauthorized: [][]byte{r.Unauthorized.Body}}
+	if is != nil && !is.SplitUsers {
+		t.ipmi, t.levels = true, is.Levels
+	}
 	if ss.UnauthorizedPath != "" {
 		t.unauthorized = cut(r.Unauthorized.Body, ss.UnauthorizedPath)
 	}
@@ -273,60 +272,6 @@ func (t *table) setTimeout(d time.Duration) error {
 	defer t.mu.Unlock()
 	t.override = d
 	return nil
-}
-
-// arrive logs r as taken now, oldest entries giving way to keep the log within its bounds, and counts those that do.
-// An entry keeps a prefix of each of its method, path and query, so that no few requests, sent before any
-// credential is checked, can push every other one out.
-func (t *table) arrive(r *Request, auth string) *logged {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	clip := func(s string) string { return s[:min(len(s), maxLogField)] }
-	t.arrivals++
-	e := &logged{LogEntry: LogEntry{Method: clip(r.Method), Path: clip(r.Path), RawQuery: clip(r.RawQuery), Auth: auth,
-		At: t.now(), Fault: r.Fault}, came: t.arrivals}
-	t.log = append(t.log, e)
-	t.logBytes += size(e.LogEntry)
-	drop := 0
-	for len(t.log)-drop > maxLog || t.logBytes > maxLogBytes && drop < len(t.log) {
-		t.logBytes -= size(t.log[drop].LogEntry)
-		drop++
-	}
-	t.log = slices.Delete(t.log, 0, drop)
-	t.dropped += drop
-	return e
-}
-
-func size(e LogEntry) int {
-	return len(e.Method) + len(e.Path) + len(e.RawQuery) + len(e.Auth) + len(e.Fault)
-}
-
-func (t *table) finish(e *logged, status int, pinned bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	e.Status, e.Done, e.Pinned, e.done = status, t.now(), pinned, true
-}
-
-func (t *table) entries() []LogEntry {
-	es := t.answered()
-	out := make([]LogEntry, 0, len(es))
-	for _, e := range es {
-		out = append(out, e.LogEntry)
-	}
-	return out
-}
-
-// answered are the entries of the log that are done.
-func (t *table) answered() []logged {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := make([]logged, 0, len(t.log))
-	for _, e := range t.log {
-		if e.done {
-			out = append(out, *e)
-		}
-	}
-	return out
 }
 
 // principal is who a request's credentials name: an account, by its id, with the role it has as they are read.
@@ -524,14 +469,14 @@ func (s *Sim) EndSessions(lost int) {
 }
 
 // SessionCollection is the session collection the capture src holds: the one its root names, as
-// redfish.NamedSessions judges it, else the standard one.
+// rfbody.NamedSessions judges it, else the standard one.
 func SessionCollection(src Recorded) string {
 	for _, p := range []string{"/redfish/v1", "/redfish/v1/"} {
 		root, ok := src.Captured(p)
 		if !ok || root.Status/100 != 2 {
 			continue
 		}
-		named, ok := redfish.NamedSessions(root.Body, func(p string) ([]byte, bool) {
+		named, ok := rfbody.NamedSessions(root.Body, func(p string) ([]byte, bool) {
 			r, ok := src.Captured(p)
 			return r.Body, ok && r.Status/100 == 2
 		})
@@ -796,4 +741,54 @@ func (s *Sim) form(a Answer, path string, now time.Time) Answer {
 // untagged is a resource's head without its ETag, which named the captured body and not the one served.
 func untagged(hs []wire.Header) []wire.Header {
 	return slices.DeleteFunc(slices.Clone(hs), func(h wire.Header) bool { return strings.EqualFold(h.Name, "ETag") })
+}
+
+// Account is one account that may log in.
+type Account struct {
+	UserName, Password, RoleID string
+}
+
+// Sessions are what a controller that authenticates its clients is built with.
+type Sessions struct {
+	Seed     []byte // session ids and tokens derive from it; empty draws one from the system
+	Accounts []Account
+	// Profile is the family's session limits and the forms its refusals take. Its Timeout is the idle timeout, which a
+	// capture's own SessionTimeout takes the place of in the profile the node gives.
+	Profile profile.Sessions
+	// UnauthorizedPath is the path the Unauthorized body names; an answer to another path names that path there.
+	UnauthorizedPath string
+}
+
+// Expire ends the session r's token names, as its idle timeout would, when a token alone is what r presents.
+func (s *Sim) Expire(r *Request) {
+	c := presented(r.Header)
+	if s.table == nil || c.tokens != 1 || c.authorizations != 0 || len(c.token) > maxCredential {
+		return
+	}
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	if sess, ok := s.table.byKey[sha256.Sum256([]byte(c.token))]; ok {
+		s.table.remove(sess)
+	}
+}
+
+// Sessions is how many sessions the table holds live now, those past their timeout expired first.
+func (s *Sim) Sessions() int {
+	if s.table == nil {
+		return 0
+	}
+	s.table.mu.Lock()
+	defer s.table.mu.Unlock()
+	s.table.expire(s.table.now())
+	return len(s.table.live)
+}
+
+var errNoSessions = errors.New("controller: keeps no sessions")
+
+// SetTimeout overrides this unit's session idle timeout, for sessions live and to come.
+func (s *Sim) SetTimeout(d time.Duration) error {
+	if s.table == nil {
+		return errNoSessions
+	}
+	return s.table.setTimeout(d)
 }

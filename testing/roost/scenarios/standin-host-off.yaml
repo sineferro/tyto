@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [host-off]
 with: {signals: "chassis.power0, fan1.speed0"}

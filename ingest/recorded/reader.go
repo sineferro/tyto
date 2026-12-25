@@ -7,12 +7,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // messageID is the MessageId of the first extended-info entry of a Redfish error body, or empty where it has none.
@@ -46,7 +45,7 @@ func (t *Tree) askedBy() map[string][]asked {
 	t.queried.once.Do(func() {
 		t.queried.by = map[string][]asked{}
 		for _, q := range t.store.Queries() {
-			if key, ok := redfish.CanonicalQuery(q.Query); ok {
+			if key, ok := rfbody.CanonicalQuery(q.Query); ok {
 				t.queried.by[key] = append(t.queried.by[key], asked{q.Path, q})
 			}
 		}
@@ -118,20 +117,20 @@ func (r reader) NotReady(path string) ([]byte, bool) {
 }
 
 // Expands are this controller's captured answers to an $expand alone, in path order.
-func (r reader) Expands() []controller.Queried {
-	var out []controller.Queried
+func (r reader) Expands() []controller.QueryAnswer {
+	var out []controller.QueryAnswer
 	for _, a := range r.t.store.Queries() {
-		q, err := redfish.ParseQuery(a.Query)
+		q, err := rfbody.ParseQuery(a.Query)
 		if err != nil || q.Expand == nil || strings.Contains(a.Query, "&") || r.t.Owner(a.Path) != r.c {
 			continue
 		}
-		out = append(out, controller.Queried{Path: a.Path, Query: a.Query, Answer: r.t.resource(a)})
+		out = append(out, controller.QueryAnswer{Path: a.Path, Query: a.Query, Answer: r.t.resource(a)})
 	}
 	return out
 }
 
 func (r reader) Asked(path, raw string) (controller.Resource, bool) {
-	key, ok := redfish.CanonicalQuery(raw)
+	key, ok := rfbody.CanonicalQuery(raw)
 	if !ok || !r.reads(path) {
 		return controller.Resource{}, false
 	}
@@ -147,8 +146,8 @@ func (r reader) Asked(path, raw string) (controller.Resource, bool) {
 // Conditional is the answer of the capture's conditional probe, for the resource it read with the tag it sent.
 func (r reader) Conditional(path, tag string) (controller.Resource, bool) {
 	want := strings.TrimSuffix(r.t.Kept(path), "/")
-	for _, p := range r.t.store.Probes() {
-		if p.ID == capdir.ProbeRootIfNoneMatch && p.Answer != nil && p.Tag != "" && p.Tag == tag && r.t.Owner(p.Target) == r.c &&
+	for _, p := range r.t.conditional {
+		if p.Tag == tag && r.t.Owner(p.Target) == r.c &&
 			strings.TrimSuffix(r.t.Kept(p.Target), "/") == want {
 			return r.t.resource(*p.Answer), true
 		}

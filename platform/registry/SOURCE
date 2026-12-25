@@ -1,5 +1,0 @@
-Base.1.20.4.json: DMTF Redfish Base message registry (DSP8010), copied unmodified from registries/ of
-https://github.com/DMTF/Redfish-Publications/archive/refs/tags/2026.2.tar.gz
-(commit 4f81814e399213c9055863ddaff42791c6b3706a, tarball sha256 6db17d31a91582b50a32e98f2d26fa8495e70b65bc5c4e05429f71085de2cf6c)
-sha256 227ea15ce0b44a514c22666b5516c782a32c17b75a5d7eaa1d9c17b002f2cd44
-licence BSD-3-Clause (LICENSE-DMTF.md)

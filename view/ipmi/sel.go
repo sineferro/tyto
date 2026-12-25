@@ -7,13 +7,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/sel"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 // Log is the controller's event log and the clock that dates it, as the commands of the system event log read and write them.
 type Log interface {
-	EventLog() sel.Log
+	EventLog() ipmitable.EventLog
 	// AddRecord appends the record of an event, under an id and at a time of the log's own.
 	AddRecord(r sel.Record) (id uint16, err error)
 	// DropRecord is refused as AddRecord is, but for a want of room, and stores nothing.
@@ -39,7 +40,7 @@ func (c *call) logInfo(s *session, data []byte) (uint8, []byte) {
 	if len(data) != 0 {
 		return c.e.cfg.codes.Length, nil
 	}
-	var i sel.Info
+	var i ipmitable.EventLogInfo
 	if code := c.ask(s, func(t Table) error { i = t.EventLog().Info(); return nil }); code != 0 {
 		return code, nil
 	}
@@ -109,7 +110,7 @@ func (c *call) addLogEntry(s *session, data []byte) (uint8, []byte) {
 	c.e.logReserved = 0
 	id, drops := r.ID(), c.e.cfg.drops
 	if drops {
-		id = sel.Last
+		id = ipmitable.LastEvent
 	}
 	if code := c.ask(s, func(t Table) (err error) {
 		if drops || !r.OfEvent() {

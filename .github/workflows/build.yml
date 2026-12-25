@@ -19,11 +19,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.ref }}
+  # A commit on main has a group of its own, as a release needs every run of it.
+  group: build-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +43,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # A key is saved once, by the first job to end that has it, so the build has its own.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/build.yml
+          # A release is compiled from its sources alone, and not from what an earlier run left.
+          cache: ${{ inputs.stamp == '' }}
       - name: every package builds, in both tag sets, and vets with the test hooks
         if: matrix.vet
         run: make cross CROSS_OS=${{ matrix.os }} CROSSVET=testhooks
@@ -52,7 +60,7 @@ jobs:
           STAMP: ${{ inputs.stamp }}
         run: |
           flags=()
-          if [ -n "$STAMP" ]; then flags=(-ldflags "-X github.com/sineferro/tyto/internal/version.stamped=$STAMP"); fi
+          if [ -n "$STAMP" ]; then flags=(-ldflags "-X main.stamped=$STAMP"); fi
           CGO_ENABLED=0 go build -trimpath "${flags[@]}" -o "dist/tyto-$GOOS-$GOARCH" .
       - name: no test hooks, only allowlisted modules, and the right version
         env:
@@ -63,5 +71,15 @@ jobs:
         with:
           name: tyto-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/tyto-${{ matrix.os }}-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: the licenses of what the binaries hold
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: scripts/licenses.sh > dist/LICENSES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request' && matrix.os == 'linux' && matrix.arch == 'amd64'
+        with:
+          name: tyto-licenses
+          path: dist/LICENSES.txt
           if-no-files-found: error
           retention-days: 7

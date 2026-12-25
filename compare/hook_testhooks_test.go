@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 )
 
 // A signal that lands once a set has been compared, before its result is reported, still has it reported.

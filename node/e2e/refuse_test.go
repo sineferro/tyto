@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // armedOf are the refusals the node's updates list as armed.
-func armedOf(t *testing.T, r *replay) []controller.ArmedRefusal { return updatesOf(t, r).Armed }
+func armedOf(t *testing.T, r *replay) []update.ArmedRefusal { return updatesOf(t, r).Armed }
 
 // pushed is the status a push of the good image answers: 202 where it was taken, 400 where bad-image refused it.
 func pushed(t *testing.T, r *replay) int { return pushImage(t, r, imageGood).Status }

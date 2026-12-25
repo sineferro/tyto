@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // The images the operator says set one part's firmware, and a bundle's whole combination, of the stepped machine, whose
@@ -59,7 +59,7 @@ func expects(t *testing.T, r *replay, image string, sets string) {
 // realise resets the host and then the BMC, which makes active every image staged for either.
 func realise(t *testing.T, r *replay) {
 	t.Helper()
-	if got := r.fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 		t.Fatalf("ForceRestart = %d %.200s", got.Status, got.Body)
 	}
 	r.clk.Advance(10 * time.Minute)
@@ -81,7 +81,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			}
 		}
 		for i, run := range updatesOf(t, r).Runs {
-			if run.State != controller.RunCompleted || run.By != "" {
+			if run.State != update.RunCompleted || run.By != "" {
 				t.Errorf("run %d is %s by %q, want completed and by none", i, run.State, run.By)
 			}
 		}
@@ -100,7 +100,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			t.Fatalf("push of an image that skips to b3 = %d %.200s, want the steps' refusal, 409", got.Status, got.Body)
 		}
 		run := updatesOf(t, r).Runs[0]
-		if run.State != controller.RunRefused || run.By != "steps" || len(run.Sets) != 0 {
+		if run.State != update.RunRefused || run.By != "steps" || len(run.Sets) != 0 {
 			t.Errorf("the run is %s by %q setting %v, want refused by steps and no version", run.State, run.By, run.Sets)
 		}
 		if c := updateCounts(t, r); c == nil || c.Refused != 1 {
@@ -151,7 +151,7 @@ func TestFirmwareStepsNode(t *testing.T) {
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			r.clk.Advance(10 * time.Minute)
-			if got := r.fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "POST", hostReset, `{"ResetType":"ForceRestart"}`); got.Status/100 != 2 {
 				t.Fatalf("ForceRestart = %d %.200s", got.Status, got.Body)
 			}
 			r.clk.Advance(10 * time.Minute) // the BIOS lands, and the node would move to b2

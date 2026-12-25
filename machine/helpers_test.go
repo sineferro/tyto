@@ -12,9 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 var (
@@ -25,22 +26,22 @@ var (
 	armBMC   = machine.Source{Kind: machine.Controller, ID: "armbmc"}
 	sched    = machine.Source{Kind: machine.Scheduler}
 
-	nodePower  = machine.Region(machine.Unit, machine.PowerRegion)
-	hostPower  = machine.Region("host", machine.PowerRegion)
-	hostBoot   = machine.Region("host", machine.BootProgress)
-	hostSince  = machine.Region("host", machine.BootProgressSince)
-	hostResets = machine.Region("host", machine.Resets)
-	armPower   = machine.Region("arm", machine.PowerRegion)
-	gpuActive  = machine.Slot("gpu1", "fw", machine.Active)
-	gpuStaged  = machine.Slot("gpu1", "fw", machine.Pending)
-	bioActive  = machine.Slot("bios", "fw", machine.Active)
-	bioStaged  = machine.Slot("bios", "fw", machine.Pending)
+	nodePower  = statekey.Region(statekey.Unit, statekey.PowerRegion)
+	hostPower  = statekey.Region("host", statekey.PowerRegion)
+	hostBoot   = statekey.Region("host", statekey.BootProgress)
+	hostSince  = statekey.Region("host", statekey.BootProgressSince)
+	hostResets = statekey.Region("host", statekey.Resets)
+	armPower   = statekey.Region("arm", statekey.PowerRegion)
+	gpuActive  = statekey.Slot("gpu1", "fw", statekey.Active)
+	gpuStaged  = statekey.Slot("gpu1", "fw", statekey.Pending)
+	bioActive  = statekey.Slot("bios", "fw", statekey.Active)
+	bioStaged  = statekey.Slot("bios", "fw", statekey.Pending)
 
 	// The parts of the rig below the node with a power region, in the order a cascade visits them.
 	rigParts = []string{"fan1", "host", "gpu1", "nic1", "nicport", "pex1", "pexport", "sbcard", "psu1"}
 )
 
-func pw(part string) machine.Key { return machine.Region(part, machine.PowerRegion) }
+func pw(part string) statekey.Key { return statekey.Region(part, statekey.PowerRegion) }
 
 func valid(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
 
@@ -58,7 +59,7 @@ func chart(parent string, regions []string, events, guards map[string]string) pl
 //   - sbcard sits on the standby rail: it ignores the host's power-off.
 func rigHardware() *platform.Hardware {
 	const p = "propagate"
-	power := []string{machine.PowerRegion}
+	power := []string{statekey.PowerRegion}
 	return &platform.Hardware{
 		SKU:       "rig",
 		Computers: map[string]platform.Computer{"host": {}},
@@ -78,10 +79,10 @@ func rigHardware() *platform.Hardware {
 		FirmwareRules: map[string]platform.FirmwareRule{"gpu.fw": {RealisedBy: "ac-cycle"},
 			"bios.fw": {RealisedBy: "host-reset"}},
 		Statechart: map[string]platform.Chart{
-			"host": chart("", []string{machine.PowerRegion, machine.BootProgress},
+			"host": chart("", []string{statekey.PowerRegion, statekey.BootProgress},
 				map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p},
 				map[string]string{"power-on": "mirror(psu1.power) == on", "dc-cycle": "mirror(psu1.power) == on"}),
-			"gpu1": chart("host", []string{machine.PowerRegion, "firmware-activation"}, map[string]string{"ac-loss": p,
+			"gpu1": chart("host", []string{statekey.PowerRegion, "firmware-activation"}, map[string]string{"ac-loss": p,
 				"ac-restore": p, "power-on": p, "power-off": p, "dc-cycle": "perst", "ac-cycle": p}, nil),
 			"bios": chart("host", []string{"firmware-activation"},
 				map[string]string{"ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}, nil),
@@ -100,46 +101,46 @@ func rigHardware() *platform.Hardware {
 }
 
 // powered is the rig with AC on, the host booted and every part on.
-func powered() map[machine.Key]machine.Value {
-	s := map[machine.Key]machine.Value{
-		nodePower: valid(machine.Main),
+func powered() map[statekey.Key]machine.Value {
+	s := map[statekey.Key]machine.Value{
+		nodePower: valid(statekey.Main),
 		hostBoot:  valid("SystemHardwareInitializationComplete"),
 		gpuActive: valid("1.0"),
 		bioActive: valid("1.0"),
 	}
 	for _, p := range rigParts {
-		s[pw(p)] = valid(machine.PowerOn)
+		s[pw(p)] = valid(statekey.PowerOn)
 	}
 	return s
 }
 
 // dark is the rig with no AC.
-func dark() map[machine.Key]machine.Value {
-	s := map[machine.Key]machine.Value{
-		nodePower: valid(machine.ACOff),
-		hostBoot:  valid(machine.BootNone),
+func dark() map[statekey.Key]machine.Value {
+	s := map[statekey.Key]machine.Value{
+		nodePower: valid(statekey.ACOff),
+		hostBoot:  valid(statekey.BootNone),
 		gpuActive: valid("1.0"),
 		bioActive: valid("1.0"),
 	}
 	for _, p := range rigParts {
-		s[pw(p)] = valid(machine.PowerOff)
+		s[pw(p)] = valid(statekey.PowerOff)
 	}
 	return s
 }
 
 // standby is the rig with AC on and the host off: only the standby rail's parts are on.
-func standby() map[machine.Key]machine.Value {
+func standby() map[statekey.Key]machine.Value {
 	s := dark()
-	s[nodePower] = valid(machine.Standby)
-	s[pw("fan1")] = valid(machine.PowerOn)
-	s[pw("sbcard")] = valid(machine.PowerOn)
-	s[pw("psu1")] = valid(machine.PowerOn)
+	s[nodePower] = valid(statekey.Standby)
+	s[pw("fan1")] = valid(statekey.PowerOn)
+	s[pw("sbcard")] = valid(statekey.PowerOn)
+	s[pw("psu1")] = valid(statekey.PowerOn)
 	return s
 }
 
 // twinHardware is two computers and nothing else, each with its own controller.
 func twinHardware() *platform.Hardware {
-	c := chart("", []string{machine.PowerRegion}, map[string]string{"ac-loss": "propagate"}, nil)
+	c := chart("", []string{statekey.PowerRegion}, map[string]string{"ac-loss": "propagate"}, nil)
 	return &platform.Hardware{
 		SKU:        "twin",
 		Computers:  map[string]platform.Computer{"host": {}, "arm": {}},
@@ -149,14 +150,14 @@ func twinHardware() *platform.Hardware {
 	}
 }
 
-func twinOff() map[machine.Key]machine.Value {
-	return map[machine.Key]machine.Value{nodePower: valid(machine.Standby), hostPower: valid(machine.PowerOff),
-		armPower: valid(machine.PowerOff)}
+func twinOff() map[statekey.Key]machine.Value {
+	return map[statekey.Key]machine.Value{nodePower: valid(statekey.Standby), hostPower: valid(statekey.PowerOff),
+		armPower: valid(statekey.PowerOff)}
 }
 
 type rigOpts struct {
 	hw      *platform.Hardware
-	state   map[machine.Key]machine.Value
+	state   map[statekey.Key]machine.Value
 	clk     clock.Clock
 	delays  map[string]machine.Delays
 	hosts   map[string]machine.Host
@@ -202,8 +203,8 @@ func mustDo(t testing.TB, m machine.Machine, c machine.Command, want machine.Out
 }
 
 // read reads keys from one view; an absent key reads as the zero Value.
-func read(s machine.Instant, keys ...machine.Key) map[machine.Key]machine.Value {
-	out := map[machine.Key]machine.Value{}
+func read(s machine.Instant, keys ...statekey.Key) map[statekey.Key]machine.Value {
+	out := map[statekey.Key]machine.Value{}
 	for _, k := range keys {
 		if v, ok := s.Value(k); ok {
 			out[k] = v
@@ -238,7 +239,7 @@ func changes(b machine.Batch) []machine.Change {
 	return out
 }
 
-func set(key machine.Key, text string) machine.Change {
+func set(key statekey.Key, text string) machine.Change {
 	return machine.Change{Key: key, Value: valid(text)}
 }
 
@@ -270,7 +271,7 @@ func batch(cause machine.Command, at time.Time, ch ...machine.Change) machine.Ba
 }
 
 // replay applies the events of batches to initial.
-func replay(initial map[machine.Key]machine.Value, batches []machine.Batch) map[machine.Key]machine.Value {
+func replay(initial map[statekey.Key]machine.Value, batches []machine.Batch) map[statekey.Key]machine.Value {
 	out := maps.Clone(initial)
 	for _, b := range batches {
 		for _, e := range b.Events {
@@ -285,7 +286,7 @@ func replay(initial map[machine.Key]machine.Value, batches []machine.Batch) map[
 }
 
 // keysOf is every key initial holds or any batch touches, sorted.
-func keysOf(initial map[machine.Key]machine.Value, batches []machine.Batch) []machine.Key {
+func keysOf(initial map[statekey.Key]machine.Value, batches []machine.Batch) []statekey.Key {
 	k := slices.Collect(maps.Keys(initial))
 	for _, b := range batches {
 		for _, e := range b.Events {
@@ -414,7 +415,7 @@ func (idle) C() <-chan time.Time { return nil }
 func (idle) Stop() bool          { return true }
 
 // wantValue requires key to read text, valid, in m's latest view; why says when.
-func wantValue(t testing.TB, m machine.Machine, key machine.Key, text, why string) {
+func wantValue(t testing.TB, m machine.Machine, key statekey.Key, text, why string) {
 	t.Helper()
 	if v := read(m.View(), key); v[key] != valid(text) {
 		t.Errorf("%s: %s reads %+v, want %s", why, key, v, text)
@@ -480,4 +481,44 @@ func applied(t testing.TB, m machine.Machine, cs ...machine.Command) {
 	for _, c := range cs {
 		mustDo(t, m, c, machine.Applied)
 	}
+}
+
+var press = cmd(operator, machine.Power{Computer: "host", Op: machine.Button})
+
+// nothingPublished requires the machine to have published nothing after seq.
+func nothingPublished(t testing.TB, m machine.Machine, seq uint64, what string) {
+	t.Helper()
+	if b := since(t, m, seq); len(b) != 0 {
+		t.Errorf("%s published %+v", what, b)
+	}
+}
+
+func refusedBy(t testing.TB, m machine.Machine, c machine.Command, constraint string) {
+	t.Helper()
+	if got := m.Do(c); got.Outcome != machine.Refused || got.Constraint != constraint {
+		t.Errorf("Do(%+v) = %+v, want refused by %q", c.Act, got, constraint)
+	}
+}
+
+func with(s map[statekey.Key]machine.Value, key statekey.Key, text string) map[statekey.Key]machine.Value {
+	s[key] = valid(text)
+	return s
+}
+
+var (
+	gpuSerial = statekey.Serial("gpu1")
+	gpuHold   = statekey.Held("gpu1.temp")
+	gpu1Gone  = cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent})
+)
+
+// refusedAll requires each command to answer want and publish nothing.
+func refusedAll(t *testing.T, m *machine.Core, want machine.Outcome, cs ...machine.Command) {
+	t.Helper()
+	seq := m.View().Seq()
+	for _, c := range cs {
+		if got := m.Do(c); got.Outcome != want {
+			t.Errorf("Do(%+v) = %+v, want %s", c, got, want)
+		}
+	}
+	nothingPublished(t, m, seq, "a refused act")
 }

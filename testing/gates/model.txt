@@ -2,14 +2,14 @@
 # A suite's package line: NAME ./pkg [./pkg...]: ENTRY, ENTRY...; its cases are Go subtests run in those packages, and in no others.
 # A case line: NAME T-X-NNN: SCENARIO [SCENARIO...]; the case is carried by those scenarios of the roost, and by no Go test.
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
-MODEL ./admission ./capture ./capture/e2e ./controller/belief ./controller/capability ./controller/e2e ./ingest/generate ./internal/roostcheck ./machine ./node ./node/e2e ./operator ./platform ./roost ./scenario ./serve ./testing/roostrun ./view/https ./view/life: T-MODEL-001..007, T-MODEL-010, T-MODEL-011, T-MODEL-020..024, T-MODEL-030..032, T-MODEL-040..042, T-MODEL-050, T-MODEL-051, T-MODEL-060..062, T-MODEL-072..079, T-MODEL-086..093, T-MODEL-201..212, T-MODEL-214..250, T-MODEL-289..291, T-MODEL-293, T-MODEL-294, T-MODEL-296..299, T-MODEL-303..323, T-MODEL-325..339, T-MODEL-340..352, T-MODEL-353..364, T-MODEL-365..370, T-MODEL-372..375, T-MODEL-376..386, T-MODEL-389, T-MODEL-390, T-MODEL-391, T-MODEL-405..412, T-MODEL-414..416, T-MODEL-421, T-MODEL-422, T-MODEL-423..426, T-MODEL-427, T-MODEL-393..403, T-MODEL-437..447, T-MODEL-448..455, T-MODEL-457..459, T-MODEL-417, T-MODEL-418, T-MODEL-419, T-MODEL-420, T-MODEL-428, T-MODEL-429, T-MODEL-430, T-MODEL-431, T-MODEL-432, T-MODEL-433, T-MODEL-434, T-MODEL-463
+MODEL ./controller/belief ./controller/capability ./controller/e2e ./ingest/generate ./internal/roostcheck ./machine ./node ./node/e2e ./operator ./scenario ./serve ./testing/roostrun ./view/https ./view/life: T-MODEL-001..007, T-MODEL-010..011, T-MODEL-020..024, T-MODEL-030..032, T-MODEL-040..042, T-MODEL-050..051, T-MODEL-060..062, T-MODEL-072..079, T-MODEL-086..093, T-MODEL-201..212, T-MODEL-214..238, T-MODEL-242..250, T-MODEL-289..291, T-MODEL-293..294, T-MODEL-296..299, T-MODEL-303, T-MODEL-310..311, T-MODEL-314, T-MODEL-316..321, T-MODEL-323, T-MODEL-325..335, T-MODEL-337..351, T-MODEL-353..361, T-MODEL-363..370, T-MODEL-372..382, T-MODEL-384..386, T-MODEL-389, T-MODEL-393..403, T-MODEL-411..412, T-MODEL-414, T-MODEL-417..434, T-MODEL-440..444, T-MODEL-446..447, T-MODEL-449..455, T-MODEL-457..459, T-MODEL-463..465
 MODEL T-MODEL-070: relay-acts
 MODEL T-MODEL-071: relay-held-pin
 MODEL T-MODEL-082: client client-boot client-boot-held client-continuous client-controller-reset client-inventory client-inventory-links client-nmi client-odata client-os client-power client-read client-reset-force-on client-reset-force-restart client-reset-force-restart-power client-reset-graceful-restart client-reset-graceful-shutdown client-reset-power-cycle client-service client-telemetry boot-override
 MODEL T-MODEL-083: bios-settings relevel relevel-fresh
 MODEL T-MODEL-084: gofish gofish-power gofish-boot gofish-media
 MODEL T-MODEL-085: bmclib-power bmclib-boot bmclib-media bmclib-media-protocol bmclib-relay
-MODEL T-MODEL-200: boot-override virtual-media network-link provision-accounts bios-settings
+MODEL T-MODEL-200: boot-override virtual-media network-link port-link provision-accounts bios-settings
 MODEL T-MODEL-213: relay-validity
 MODEL T-MODEL-261: pair-readiness pair-operator pair-reset pair-dating pair-attribution pair-far-answering pair-dark-far
 MODEL T-MODEL-262: relay-not-ready relay-reset-type
@@ -39,7 +39,7 @@ MODEL T-MODEL-461: boot-target-kept
 MODEL T-MODEL-462: own-account-deleted
 ACCT ./controller/e2e: T-ACCT-001, T-ACCT-002
 ATTEST ./node/e2e: T-ATTEST-001..003
-SETTING ./node/e2e: T-SETTING-001..003
-UPDATE ./controller/e2e ./node/e2e: T-UPDATE-001..002
-ACTION ./controller/e2e ./node/e2e: T-ACTION-001..002
+SETTING ./node/e2e: T-SETTING-001..004
+UPDATE ./controller/e2e ./node/e2e: T-UPDATE-001..004
+ACTION ./controller/e2e ./node/e2e: T-ACTION-001..003
 LOAD ./node/e2e: T-LOAD-001..006

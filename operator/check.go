@@ -13,9 +13,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/view/fault"
 )
@@ -61,9 +61,10 @@ func buildVocabulary() {
 	for _, r := range bl.steps() {
 		r()
 	}
-	v := &vocabulary{handler: bl.handler(checkToken), bodies: map[string][]variant{}}
-	reg := bl.api.OpenAPI().Components.Schemas
-	for path, item := range bl.api.OpenAPI().Paths {
+	h, api := bl.handler(checkToken)
+	v := &vocabulary{handler: h, bodies: map[string][]variant{}}
+	reg := api.OpenAPI().Components.Schemas
+	for path, item := range api.OpenAPI().Paths {
 		for _, op := range []*huma.Operation{item.Post, item.Put} {
 			if op == nil {
 				continue
@@ -140,10 +141,11 @@ func accepting() Backend {
 		Log:            func(string, string, string) error { return nil },
 		ApplyFails:     func(string, string) error { return nil },
 		Desync:         unarmed{},
-		Updates: &Updates{Expected: takes[controller.Expectation]{}, Refusals: takes[controller.Arming]{},
-			Stalls: takes[controller.Stalling]{}},
+		Updates: &Updates{Expected: takes[update.Expectation]{}, Refusals: takes[update.Arming]{},
+			Stalls: takes[update.Stalling]{}},
 		Surfaces:    unsurfaced{},
 		Level:       func(string) error { return nil },
+		Snapshot:    func() ([]byte, error) { return nil, nil },
 		Schedule:    unscheduled{},
 		Attestation: unattested{},
 		ReadGuard:   time.Minute,

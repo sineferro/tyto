@@ -1,6 +1,6 @@
 # A connection that a fault resets, holds or delays is not answered for as long as the fault lasts, and the next one, once the
 # fault is cleared, is. Nothing here asks what the service answers, only whether it does.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 machines:
   levels: {start: {bundle: b1}}

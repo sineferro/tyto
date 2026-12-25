@@ -1,4 +1,4 @@
-<!-- Generated from the code by go test ./internal/cli/command -run '^TestReferences$' -update. Do not edit. -->
+<!-- Generated from the code by go test ./internal/command -run '^TestReferences$' -update. Do not edit. -->
 
 # CLI reference
 
@@ -6,10 +6,13 @@ Every command's `--help`, as the binary prints it. Flags are command-line spelli
 settings each command also reads from its `--config` file and the environment are in [config.md](config.md),
 and its exit codes in [exit-codes.md](exit-codes.md).
 
+The commands `capture`, `record` and `roost init` are those of [roost](https://github.com/sineferro/roost), where their
+code and their guides are.
+
 ## `tyto`
 
 ```text
-usage: tyto capture [flags], tyto capture sanitize|verify|tag [flags], tyto record [flags], tyto record sanitize|verify|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|scaffold|gaps|compare [flags], tyto fw probe [flags], or tyto --version
+usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci [flags], tyto fw probe [flags], or tyto --version
 
 Usage:
   tyto [flags]
@@ -26,7 +29,7 @@ Available Commands:
 
 Flags:
   -h, --help[=true|false]      help for tyto
-      --version[=true|false]   print the version of this build
+      --version[=true|false]   print the version of this build, then the format it reads
 
 Use "tyto [command] --help" for more information about a command.
 ```
@@ -75,13 +78,13 @@ Usage:
 Available Commands:
   sanitize    Make a capture directory safe to share
   tag         Record the named states, the unit and the family a complete capture directory shows
-  verify      Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps
+  verify      Run the residual scan alone over a sanitized capture directory, IPMI dumps or in-band output
 
 Flags:
       --auth string              session or basic (default "session")
       --config string            YAML file of flag values
       --controller string        the controller's role (default "bmc")
-      --family string            the platform family, of the roost or tyto's own: its seeds are added and its relay systems named
+      --family string            the platform family, of the roost or built in: its seeds are added and its relay systems named
   -h, --help[=true|false]        help for capture
       --insecure[=true|false]    take the target's certificate unverified when nothing pins it
       --key string               a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later
@@ -93,7 +96,7 @@ Flags:
       --out string               the output directory: the sanitized capture, or with --raw the raw one; default: in the roost
       --pass2 string             what the second pass fetches again: default, all or none (default "default")
       --raw[=true|false]         write the raw capture only, and sanitize nothing
-      --resume string            a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it
+      --resume string            a capture directory to go on with; --target is required with it, and only --max-requests, --max-runtime, --tls-fingerprint, --insecure, --roost, --key, --rules, --out, --raw and --config may be given beside them
       --roost string             the roost the run is for; read on each run, never recorded in the capture
       --rules string             names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied; those the --family file names come first
       --state string             the named states the capture shows, comma-separated: at most 8 ids of lower-case words joined by hyphens
@@ -107,23 +110,33 @@ Use "tyto capture [command] --help" for more information about a command.
 ## `tyto capture sanitize`
 
 ```text
-Make a capture directory or a directory of IPMI dumps safe to share.
+Make a capture directory, a directory of IPMI dumps or one of in-band output safe to share.
+
+In-band output is what tools print as root on a server's own operating system: lspci, lspci -vvv, lshw -json,
+dmidecode, and find /sys/devices. A directory of one machine's holds a file for each, named lspci, lspci-vvv, lshw.json,
+dmidecode and sys-devices, or --tools says which file is whose. The output has the tools' names. What no reader knows is
+redacted, and the report's unread member says how much of what shape. The kept member of a clean run's lists the texts that
+came through, for a person to read. Sanitize the machines of a fleet with one --key; two of them may by chance get one MAC
+address, IP address or serial number, so equal ones in two outputs prove nothing.
 
 The output is written marked, scanned where it is written, and loses its marker only when the run finds nothing.
 With --out it is written there. Without it a roost is needed, from --roost or TYTO_ROOST: the output is staged as
 <input name>.sanitized under the roost's captures/raw/, and a clean one is moved with its report to the roost's
 captures/sanitized/<input name>/, while one with findings stays staged, marked, and the run says where. --roost is
 ignored when --out is given. A --metrics-out output is marked by the file beside it named for it with .UNSANITIZED
-added, which comes off with the output's marker. Inside a git work tree --out, --trace-out and --metrics-out must
-be paths git ignores, or the run is refused.
+added, which comes off with the output's marker. Inside a git work tree --out, --report, --trace-out and
+--metrics-out must be paths git ignores, or the run is refused.
+
+SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
+signal ends it at once, and what it wrote stays: remove it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
-name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: denylist, waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
+name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
 
 Exit codes:
   0   clean; the marker was removed
   1   residual findings: the output stays marked, see the report
-  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix
+  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped
   5   internal error
 
 Usage:
@@ -131,17 +144,19 @@ Usage:
 
 Flags:
       --config string        YAML file of flag values
+      --denylist string      a file of words the residual scan reports, one per line
       --emit-map string      a new directory for the identity map, which holds originals: git-ignored, outside the output
   -h, --help[=true|false]    help for sanitize
-      --in string            a capture directory or directory of IPMI dumps; required
+      --in string            a capture directory or directory of IPMI dumps or of in-band output; required
       --key string           a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later
       --map-in string        a directory holding the identity map of an earlier run, whose originals join the sweep
       --metrics string       an exporter /metrics file taken with the input, sanitized with the same mapping
       --metrics-out string   the metrics file's output, a new file; required with --metrics
       --out string           the output, in the input's form; default: staged in the roost and moved into it when clean
-      --report string        the report file; default <output name>.sanitize-report.json beside the output
+      --report string        the report file; default <output name>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored
       --roost string         the roost a default output goes into, required without --out, and whose sanitizer directory holds the rule files --rules names
       --rules string         names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied
+      --tools string         the files of --in that hold in-band output, each as FILE=TOOL, comma-separated, where TOOL is lspci, lspci-vvv, lshw.json, dmidecode or sys-devices; default: the files that have a tool's name
       --trace string         a recorded trace directory taken with the input, sanitized with the same mapping
       --trace-out string     the trace's output, a new directory; required with --trace
 ```
@@ -154,9 +169,9 @@ Record the named states, the unit and the family a capture shows, after it was t
 
 The states replace any the capture records, the unit any unit and the family any family; a flag not given leaves what the
 capture holds. The unit is an opaque label: it follows the same rules as a unit a roost's controller set lists. The family
-is the one the tools read the capture as. A capture that records no family a roost holds, or the wrong one, gets it
-this way before roost gaps or roost scaffold read it. With no roost to look in, tag holds the family to the form of a
-family's name alone: a tool that reads the capture refuses one its roost and tyto lack. Only capture.json changes. A
+is the one the tools read the capture as: one that records none, or the wrong one, is given it this way before they do.
+With no roost to look in, tag holds the family to the form of a family's name alone: a tool that reads the capture
+refuses one that is neither in its roost nor built in. Only capture.json changes. A
 sanitized capture is tagged in place: capture verify reads the report beside it for its rules alone, so a late tag
 changes nothing it holds the capture to, and it scans the states, the unit and the family as it scans every member. A
 roost that lists the capture holds its tags to what it records.
@@ -180,13 +195,16 @@ Flags:
 ## `tyto capture verify`
 
 ```text
-Run the residual scan alone over a sanitized capture directory or directory of IPMI dumps,
-as capture sanitize scans what it writes. Nothing is written.
+Run the residual scan alone over a sanitized capture directory, directory of IPMI dumps or one of
+in-band output, as capture sanitize scans what it writes. Nothing is written. A directory of in-band output that holds any
+other file is refused, and one that still holds its UNSANITIZED marker exits 1, as the run that wrote it had findings.
 
 With the report beside the output, <output name>.sanitize-report.json, the rule files it lists are applied, and --rules,
 if given, must name the same files in the same order. The run exits 2, naming the first file that differs, when a name
-or a file's digest is not the one the report lists. Without the report it says so, and holds no file to a digest.
-TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.
+or a file's digest is not the one the report lists. Without the report it says so, holds no file to a digest,
+and says that it cannot vouch for the output and what it checked: the exit code is the scan's alone. A MAC address in the form of
+a pseudonym is a finding when the report does not list it among those the run wrote; with no list verify says that it cannot
+tell. TYTO_ROOST names the roost whose sanitizer directory holds them, as --roost does.
 
 Exit codes:
   0   clean
@@ -200,7 +218,7 @@ Usage:
 Flags:
       --denylist string     a file of words the residual scan reports, one per line
   -h, --help[=true|false]   help for verify
-      --in string           the sanitized output: a capture directory or directory of IPMI dumps; required
+      --in string           the sanitized output: a capture directory or directory of IPMI dumps or of in-band output; required
       --max-body bytes      the most bytes of one body of a capture directory; raises 64 MiB, up to 1 GiB (default 67108864)
       --max-input bytes     the most bytes a capture directory's files and bodies may total; raises 4 GiB (default 4294967296)
       --roost string        the roost whose sanitizer directory holds the rule files the output was made with
@@ -384,7 +402,7 @@ Flags:
       --debug[=true|false]               write a debug log into the output directory
   -h, --help[=true|false]                help for record
       --insecure-upstream[=true|false]   take the upstream's first certificate and pin it for the run
-      --intent string                    read-only or write; required
+      --intent string                    read-only or write; required. It is stated and not enforced: record verify lists the writes of a read-only run
       --label string                     the label of the run, one path element; required
       --listen string                    the loopback address to listen on (default "127.0.0.1:8443")
       --out string                       the output directory; default captures/raw/<label>-<UTC>/
@@ -425,8 +443,11 @@ Each output is new, at --trace-out or --metrics-out, and is scanned where it is 
 beside the trace output, or beside the metrics output when there is no trace, unless --report names it. A trace
 output keeps its marker and is stamped when the run finds nothing; tyto record verify then removes the marker. A
 metrics output is one file, marked by the file beside it named for it with .UNSANITIZED added, which the run removes
-only when it finds nothing: a run with findings leaves both. Inside a git work tree each output must be a path git
-ignores, or the run is refused.
+only when it finds nothing: a run with findings leaves both. Inside a git work tree each output, and a --report, must be a
+path git ignores, or the run is refused.
+
+SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
+signal ends it at once, and what it wrote stays: remove it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These
@@ -435,7 +456,7 @@ settings are keys of the file alone, with no flag: denylist, waivers, keep-logs,
 Exit codes:
   0   clean
   1   residual findings: see the report
-  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix
+  2   usage error: a bad flag, key, input or path, or a filesystem the operator must fix; or stopped
   5   internal error
 
 Usage:
@@ -449,7 +470,7 @@ Flags:
       --map-in string        a directory holding the identity map of an earlier run, whose originals join the sweep
       --metrics string       an exporter /metrics file
       --metrics-out string   the metrics file's output, a new file; required with --metrics
-      --report string        the report file; default <output name>.sanitize-report.json beside the output
+      --report string        the report file; default <output name>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored
       --roost string         the roost whose sanitizer directory holds the rule files --rules names
       --rules string         names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied
       --trace string         a recorded trace directory
@@ -486,7 +507,9 @@ Scan a trace and every sidecar with the sanitizer's residual scan.
 Findings are listed on standard error by file and place, never by value, and so is each request other than a GET,
 a HEAD, a session's create or its logout that was answered 2xx in a trace declared read-only. On the sanitizer's
 stamped output of a trace, a clean scan removes the marker; the directory must hold only what the trace names, as
-its stamp hashed it.
+its stamp hashed it. Of a trace with no stamp verify says that it cannot vouch for it and what it checked, and the marker
+stays; the exit code is the scan's. A MAC address in the form of a pseudonym is then a finding, unless the report beside the
+trace, <trace directory>.sanitize-report.json, lists it among those the run wrote.
 
 Exit codes:
   0   clean
@@ -511,7 +534,7 @@ captures. capture and serve take one with --roost.
 
   roost.yaml            marks the directory a roost
   .gitignore            keeps captures/raw/ and captures/sanitized/ out of the roost's history
-  families/<name>.yaml  a family: one of tyto's baselines, and what the family supplements it with, and the sanitizer
+  families/<name>.yaml  a family: one of the built-in baselines, and what the family supplements it with, and the sanitizer
                         rule files its captures apply
   sanitizer/<name>.yaml a sanitizer rule file, which may only make sanitizing stricter
   waivers/<capture>.jsonl
@@ -537,6 +560,7 @@ Available Commands:
   compare     Prove that what tyto serves of a roost is what was captured
   gaps        List what a capture shows that the roost does not say
   init        Make a directory a roost
+  pci         Write a platform's PCI layout from listings of its functions
   scaffold    Write a platform tree from a sanitized capture
 
 Flags:
@@ -554,9 +578,13 @@ there, each machine over the platform tree that models it and the profile of its
 start, each tool file and the source directories it names, which are walked but never built or run, and each
 scenario's operator steps and scheduled entries against the operator API: an act it does not have, a body it refuses or
 a status it does not answer is refused with the scenario's file and the step's or entry's index, and a client step that
-names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Nothing outside the layout is
-read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all; a tree whose
-capture the checkout does not hold is listed, one line for its set, and the check goes on.
+names a tool the roost lacks, or checks what the tool's output cannot give, is refused. Each recipe of an emulation
+file that asks for what tyto cannot play, and each IPMI command of a scenario under a cipher suite that tyto does not
+serve, is refused with the file and the pointer, whether or not a node would emulate. Nothing outside the layout is
+read but the sanitized captures the platform trees name, one at a time, within a byte budget for them all, and of every
+other sanitized capture its capture.json, for the sanitizer's stamp; a tree whose capture the checkout does not hold is
+listed, one line for its set, and the check goes on.
+--roost or TYTO_ROOST may name the roost in place of DIR.
 
 A roost that passes is named first on standard output, as "roost sha256:<hex>": the SHA-256 of its tracked content,
 roost.yaml and every file and link under families, goldens, machines, platforms, sanitizer, scenarios and tools, by
@@ -575,6 +603,7 @@ Usage:
 
 Flags:
   -h, --help[=true|false]       help for check
+      --roost string            the roost; the working directory by default (default ".")
       --roost-revision string   an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
 ```
 
@@ -585,20 +614,26 @@ Prove that what tyto serves of the roost at DIR, the working directory by defaul
 The roost is checked first, as roost check checks it, and refused before anything is served. Then each set whose file
 lists captures, or each that --set names, is served as tyto serve serves its tree: its primary capture, the first it
 lists, at the first bundle whose exposing controller takes its templates from the set, on loopback alone, with its time
-held at the instant the capture shows, so that the model answers as captured however long the crawl takes: the capture's
-start, or the latest metric report entry Timestamp it holds where that is later. The other captures a set lists are not
-compared, since no start serves them. tyto's own capture crawls the served node into a private directory it removes,
-under the crawl caps the capture records (a capture that records no member cap followed every member), from the family's
-seeds and each path the capture holds that none of its answers links, which a seed its family named when it was taken
-reached, and what it read is held to the capture the node was built from: every answer as captured, but for what is live
-state: its Date, a DateTime that shows the controller's clock, where both are dates of one form, the session and account
-collections' members, a metric report's times, and the ETag and length that move with them. A read with a query, such as a
-page of a collection, is held to the capture's answer to that same query, in any spelling serve answers alike. A body that
-came content-coded is held decoded, as tyto's capture writes it, and its coding as its Content-Encoding header; its length,
-which coding it again moves, is not compared. Nor is the framing of an answer either side gave chunked alone, a
-Transfer-Encoding of chunked and the Content-Length: they are the transport's, which a client reads either way, and a node
-frames every answer by its length. Another transfer coding, and an answer framed both ways, are not the transport's, and are
-compared. A set is named <tree>/<controller>/<level>, as its file under platforms/<tree>/controllers/ is.
+held at the first whole second past the instant the capture shows, however long the crawl takes: the capture's start, or
+the latest metric report entry Timestamp it holds where that is later. On that second the model has sampled each signal
+the tree states once, so a signal whose definition reads other than was captured is a difference. A signal that draws
+with noise, or reads one that does, is taken to read as captured where its range reaches that; a range that cannot give
+what was captured is a difference. A counter goes on from what was captured, so its rate is not compared. A reading
+captured at another value than the sensor it repeats, as one read a moment later is, is held to neither. The other
+captures a set lists are not compared, since no start serves them. tyto's own capture crawls the served node into a
+private directory it removes, under the crawl caps the capture records (a capture that records no member cap followed
+every member), from the family's seeds and each path the capture holds that none of its answers links, which a seed its
+family named when it was taken reached, and what it read is held to the capture the node was built from: every answer as
+captured, but for what is live state: its Date, a DateTime that shows the controller's clock, where both are dates of
+one form, the session and account collections' members, a metric report's times, and the ETag and length that move with
+them. A read with a query, such as a page of a collection, is held to the capture's answer to that same query, in any
+spelling serve answers alike. A body that came content-coded is held decoded, as tyto's capture writes it, and its
+coding as its Content-Encoding header; its length, which coding it again moves, is not compared. Nor is the framing of
+an answer either side gave chunked alone, a Transfer-Encoding of chunked and the Content-Length: they are the
+transport's, which a client reads either way, and a node frames every answer by its length. Another transfer coding, and
+an answer framed both ways, are not the transport's, and are compared. A set is named <tree>/<controller>/<level>, as
+its file under platforms/<tree>/controllers/ is.
+--roost or TYTO_ROOST may name the roost in place of DIR.
 
 Each set gets a line: "same"; "not compared" and why: its capture is not in this checkout, no bundle serves it, or the
 capture of the served node stopped, and the reason it stopped; or its differences counted by class, then one line each,
@@ -618,6 +653,8 @@ of either side is shown.
              a member of the body, at its pointer
   more       changes of one body past the first 64
   form       the bodies' bytes differ where their JSON does not, or one of them is no JSON
+  outside    what was captured lies outside the range a signal of the tree draws from: the line names the tree's
+             hardware.yaml, and the pointer to the signal's definition in it
 
 It proves that served equals captured, and nothing of the hardware the capture was taken from.
 
@@ -636,6 +673,7 @@ Usage:
 
 Flags:
   -h, --help[=true|false]   help for compare
+      --roost string        the roost; the working directory by default (default ".")
       --set string          the sets to compare, comma-separated, each <tree>/<controller>/<level>; every set that lists captures, by default
 ```
 
@@ -643,7 +681,7 @@ Flags:
 
 ```text
 List what a sanitized capture shows that the roost's family and platform trees do not say. Each capture is
-read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as roost scaffold reads
+read only once its sanitize report verifies, with the --denylist given and the capture's waivers, as tyto roost scaffold reads
 one: --waivers, which names one capture's and so needs --capture, or else the roost's waivers/<capture>.jsonl where it
 holds one. It is read only if its family is one the roost or tyto has; tyto capture tag --family records it on a
 capture that lacks it. Nothing is written. A capture --capture names that cannot be read is refused. With every capture
@@ -667,12 +705,12 @@ and where in that file, or for a measure in the capture, it belongs. The classes
   fingerprint    answers the family's fingerprint names no controller of, but for the known ones below
   image-key      an inventory member naming the BMC's image, under a family with no image key rule
   unkeyed        the BMC's image, at /key/image, or the level of a relayed controller that answered, at /key/relays/<id>,
-                 that the family's key cannot read: roost scaffold refuses the capture until it does
+                 that the family's key cannot read: tyto roost scaffold refuses the capture until it does
   page-size      a collection the capture shows in pages, of a type the family states no page size of
   defect         answers at a path that strict JSON refuses, which the set naming the capture does not declare: serve
                  refuses the capture until it does
   untagged       a capture that no set of any platform tree names
-  unlinked       a set keyed by the image the capture shows that names a machine and no capture: roost compare holds
+  unlinked       a set keyed by the image the capture shows that names a machine and no capture: tyto roost compare holds
                  what the set binds to the machine, not to the capture, so no measure of such a capture is listed
   refused        a capture that cannot be read, with why, in a run over every capture
 
@@ -725,15 +763,15 @@ version's level; where none does, or the names differ in a word that may be a un
 version explains, it is judged. An untagged capture is proposed into the set it fits, one of a controller its tree gives
 the capture's family, keyed by the image the capture shows, or by none where the family reads none, in a tree whose
 captures each show its system and chassis model, with the conditions it shows on that tree, its unit among them, and the
-bodies it breaks declared, where the tree takes the entry, holds every relayed controller the capture shows, and roost
-check would model the capture listed; a set that lists a machine and no capture, and that gaps lists as unlinked, takes
+bodies it breaks declared, where the tree takes the entry, holds every relayed controller the capture shows, and
+tyto roost check would model the capture listed; a set that lists a machine and no capture, and that gaps lists as unlinked, takes
 it as its primary, ahead of the machine, where the capture is keyed by an image and each machine the set lists shows its
 system and chassis model, and the set's unlinked judgement says why where it does not. A capture keyed by an image,
 whose model one tree's captures and machines each show, at a level of its BMC that tree holds no set of, is proposed
 into it as a further level set: the set, keyed by the image, listing the capture and binding its host's power and image,
 the level added to the topology, and a new bundle at it, each relay at the level the capture shows, its components
 judged for you to state, as a firmware's version is the capture's own text, where the tree holds a set of each, takes
-the entry, and roost check would model the capture on the bundle; the three go together or not at all, and it is never
+the entry, and tyto roost check would model the capture on the bundle; the three go together or not at all, and it is never
 proposed into a tree, or a set, of another model. A capture proposed into a set has its measures bound there at once, a
 row sharing the signal a set of another level of the controller binds the place to, where one does by a row of that
 place alone; and a measure at a place that another bundle selecting the set it would go in binds in a set of its own is
@@ -793,6 +831,51 @@ Flags:
   -h, --help[=true|false]   help for init
 ```
 
+## `tyto roost pci`
+
+```text
+Write the PCI layout of a computer of a platform tree from listings of its functions, as its operating system
+gives them: platforms/<platform>/pci/<computer>/<name>.yaml.
+
+Each LISTING is a file in one of three forms, known by its first line:
+
+  functions  a line for each function, as "0000:01:00.0 vendor=0x1234 device=0xabcd class=0x060400 numa=0 root=pci0000:00", the
+             values as sysfs has them; numa and root may be left out, numa may be empty, and any other key is
+             passed over
+  paths      the path of each function below /sys/devices, one to a line, or all that find /sys/devices prints
+  lspci      the output of lspci -nn -vv, or with more v
+
+All are of one computer, and are read together: each gives the facts it has, and two that disagree are refused. At least
+one gives the ids and class of every function. A function's parent is written only where a listing proves it: a path, or the
+bus that lspci says a bridge has on its far side. What lspci read as all ones, of a function that had dropped off the bus,
+is not known: another listing has to give its class. What no listing says is named in the function's unsaid. No serial number,
+network address or other mark of one unit is read or written, but --from is written as given: name no site and no host.
+
+The layout is for the firmware that --firmware names, or, without it, for every bundle, and is then the computer's only one.
+A layout that roost check would refuse is not written, and one that is there is replaced only with --replace.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag or argument, or a directory or listing that is not there or
+      cannot be used
+  4   a listing, the layout or the roost is refused, or the layout is there already
+  5   internal error
+
+Usage:
+  tyto roost pci LISTING... [flags]
+
+Flags:
+      --computer string        the computer of its hardware that was listed; required
+      --firmware string        the firmware the listings were taken at, as <kind>[/<class>].<firmware>=<version>, with commas between
+      --from string            where the listings were taken, in words that the file keeps; required
+  -h, --help[=true|false]      help for pci
+      --name string            the name of the layout, as that of the firmware level; required
+      --parts string           the components that functions are of, as <address>=<component>, with commas between
+      --platform string        the platform tree to write into; required
+      --replace[=true|false]   write in place of a layout of that name
+      --roost string           the roost; the working directory by default (default ".")
+```
+
 ## `tyto roost scaffold`
 
 ```text
@@ -839,7 +922,9 @@ answered, and where it relays a controller the profile of its image does not. A 
 unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never
 written into: if it, or any file to write, is there, nothing is written.
 A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
-roost check exits 0 on what is written.
+Where standard output cannot be written, what was written stays, and each file is named on standard error as
+"wrote <file>".
+tyto roost check exits 0 on what is written.
 
 Exit codes:
   0   done
@@ -890,8 +975,10 @@ POST /admin/v1/machine/ (GET /admin/v1/openapi.json lists every route the node a
 computer's OS answers a graceful request (POST /admin/v1/machine/os {"computer", "response": honours, ignores or
 delays, and "delay" with delays}), the controllers' reset, factory-default, lockdown and unlock
 (POST /admin/v1/controller/...), and GET /admin/v1/snapshot
-and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin. A reset of a
-controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
+and POST /admin/v1/restore of the machine and each controller's durable state, which drops every pin.
+POST /admin/v1/snapshot/take {"name"}, which can be scheduled for an instant, keeps a snapshot until the next, and
+GET /admin/v1/snapshot/taken?name= answers with it.
+A reset of a controller, by the operator or by the BMC's own Manager.Reset, takes it down for its boot: the BMC then drops every
 connection unanswered, sessions ended unless its set has reset-keeps-sessions, and the relayed controller answers
 through the BMC's not-ready form. The controllers' power is the machine's: while its AC is lost every controller is
 dark, the BMC dropping every connection unanswered, writes included, and their sessions end with it; when the AC comes
@@ -911,21 +998,37 @@ process of QEMU that the node starts at the computer's power-on and ends at its 
 OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
 or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
 both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
-each disk file made, 1024 by default), directory (required) and network, and an unknown key is refused. A relative path
-in it is the file's own directory's. Node i uses directory/node-i, locked while it runs, and the program is run once to
-prove the settings before the node listens; a program, firmware or directory that cannot be used ends the start with
-exit 2, naming which. A client's virtual media insert makes the node fetch the address it gave (bounds in the serve
-guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the node serves it. The
-guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node makes them in its
-directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it is. The guest has
-one network card for each EthernetInterface of the computer's system that Redfish shows with a unicast address of its
+each disk file made, 1024 by default), directory (required), network or cards, and state-port. An unknown key is
+refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while it runs, and the
+program is run once to prove the settings before the node listens; a program, firmware or directory that cannot be used
+ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the address it gave
+(bounds in the serve guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the node
+serves it. The guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node makes
+them in its directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it is. The guest
+has one network card for each EthernetInterface of the computer's system that Redfish shows with a unicast address of its
 own, at most 8, each with that address (one card with a default address, made apart for each node, where there is none).
 A card leads nowhere unless the mapping network says where the first does: tap (the name of a tap that you made without
 a script; %n stands for the node's number) or else the user network, unrestricted, with tftp (a directory to serve),
 bootfile (the name in it that a network boot fetches) and http (an http or https address that an HTTP boot fetches
-from); network: {} is the user network alone. The snapshot and restore of the operator API answer 409 while the computer
+from); network: {} is the user network alone. The mapping cards takes its place and says it of each card, by the Id of its
+EthernetInterface: tap, tftp, bootfile and http as above, outside: true for the user network alone, socket and peer for a
+cable (the unix datagram socket of this end and that of the other), and speed, in Mb/s, that the guest reads of the card;
+a card that it leaves out leads nowhere. With state-port: true the guest has a virtio-serial port, tyto.state, on which it
+reads the state of its machine as lines of JSON. The snapshot and restore of the operator API answer 409 while the computer
 is on or changing its power. A host that vanishes unbidden turns the computer off and is listed in status's failures.
 The flag needs a modelled node whose computer has a host.
+
+--host-program names a program that a modelled node runs as the software of that host instead: what an operating system
+and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no
+arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and no other
+variable that begins with TYTO_ reaches it. Its standard streams are the host's serial console. A press of the power
+button and a graceful shutdown or restart are a SIGTERM to it; its end after one, or by itself with status 0, turns the
+computer off. Any other end by itself is a crash: the computer stays on with nothing running, and status's failures list
+it. A reset, a forced off or a power loss kills it, with what it started, and so does the end of tyto. Left running are
+a process of another user, as sudo starts one, a container that a daemon runs for it and, on any system but Linux, a
+process that left its process group. It runs as you do, in no sandbox. The snapshot and restore of the operator API
+answer 409 while the computer is on or changing its power. A program that is not found or may not be run ends the start
+with exit 2.
 
 The operator API's token is read from TYTO_ADMIN_TOKEN only, and holds at least 16 bytes. Where it is not set and
 --admin-addr is a loopback address (127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed
@@ -941,9 +1044,16 @@ plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each n
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
-one record per node, mode 0600: its address, the first Administrator to log in as, and the serials, UUIDs and MACs it
-serves. Every node draws its own IPv4 addresses from the same 508 reserved ones, so --count times the capture's
-addresses may not pass 508.
+one record per node, mode 0600: its number, its address, the first Administrator to log in as, the serials, UUIDs and
+MACs it serves, and what it shows at each place its platform declares. Every node draws its own IPv4 addresses from the
+same 508 reserved ones, so the last node's number times the capture's addresses may not pass 508.
+
+--node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
+node N of one run of them all has. Its addresses are the ones given, whatever its number.
+
+--place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
+place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is
+refused.
 
 Exit codes:
   0   stopped by a signal
@@ -965,11 +1075,14 @@ Flags:
       --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
       --family string             the capture's controller family; the one the capture records, by default; only with --replay
   -h, --help[=true|false]         help for serve
+      --host-program string       a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
       --image controller=FILE     the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
       --inventory string          the file to write each node's record to
       --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
       --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
       --no-sandbox[=true|false]   run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate
+      --node-number number        the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id (default 1)
+      --place name=value          the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured
       --platform string           the platform tree of --roost to model the capture on
       --replay string             the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
       --replay-writes string      what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
@@ -978,5 +1091,5 @@ Flags:
       --scenario string           the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
       --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
-      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, and the speed it shows), state-port (true for a port on which the guest reads the state of its machine), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
 ```

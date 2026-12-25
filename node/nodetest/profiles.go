@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/local"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // SystemsAt is the path of the systems collection.
@@ -128,7 +128,7 @@ func Redumped(t *testing.T, path string, edit func([]answerer.Record) []answerer
 			}
 		}
 	}
-	return Dumped(t, recs)
+	return admitted.Dumped(t, recs)
 }
 
 // Fanned is recs with the resource at from linking target n times, a pad of pad bytes beside, and target's body padded to

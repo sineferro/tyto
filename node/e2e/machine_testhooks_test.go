@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // physicalActs checks m: each act of the machine's physical side operated, its event caused by the operator,
@@ -45,36 +46,36 @@ func physicalActs(t *testing.T, m *machines.M) {
 	bs = operatedBatches(t, n, "hold", holding(signal, "37.75"))
 	causedBy("hold", bs, machine.SetSignal{Quantity: signal, Text: "37.75"})
 	if res := n.Machine().Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-		Act: machine.Fault{Target: accel, Name: machine.FaultAbsent}}); res.Outcome != machine.Applied {
+		Act: machine.Fault{Target: accel, Name: statekey.FaultAbsent}}); res.Outcome != machine.Applied {
 		t.Fatal(res)
 	}
 	bs = operatedBatches(t, n, "reseat", fmt.Sprintf(`{"component":%q}`, accel))
 	causedBy("reseat", bs, machine.Reseat{Component: accel})
-	if _, ok := n.Machine().View().Value(machine.Faulted(accel, machine.FaultAbsent)); ok {
+	if _, ok := n.Machine().View().Value(statekey.Faulted(accel, statekey.FaultAbsent)); ok {
 		t.Error("the reseated accelerator is still off the bus")
 	}
 	bs = operatedBatches(t, n, "firmware", fmt.Sprintf(`{"component":%q,"firmware":%q,"slot":"pending","version":%q}`, accel,
 		image, version))
-	causedBy("firmware", bs, machine.WriteSlot{Component: accel, Firmware: image, Slot: machine.Pending, Version: version})
-	if v := machineAt(t, n, machine.Slot(accel, image, machine.Pending)); v.Text != version {
+	causedBy("firmware", bs, machine.WriteSlot{Component: accel, Firmware: image, Slot: statekey.Pending, Version: version})
+	if v := machineAt(t, n, statekey.Slot(accel, image, statekey.Pending)); v.Text != version {
 		t.Errorf("the written slot holds %+v", v)
 	}
 	bmc := componentOf(t, pl, "bmc")
 	bs = operatedBatches(t, n, "firmware", fmt.Sprintf(`{"component":%q,"firmware":%q,"slot":"pending","version":%q}`, bmc,
 		pl.Hardware.Components[bmc].Firmware[0], "7.7"))
 	causedBy("firmware", bs, machine.WriteSlot{Component: bmc, Firmware: pl.Hardware.Components[bmc].Firmware[0],
-		Slot: machine.Pending, Version: "7.7"})
+		Slot: statekey.Pending, Version: "7.7"})
 	computer := fmt.Sprintf(`{"computer":%q}`, host)
 	bs = operatedBatches(t, n, "button-hold", computer)
 	causedBy("button-hold", bs, machine.Power{Computer: host, Op: machine.ButtonHold})
 	r.clk.Advance(powerOf(t, m))
-	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOff {
+	if v := machineAt(t, n, statekey.Region(host, statekey.PowerRegion)); v.Text != statekey.PowerOff {
 		t.Errorf("the host is %+v after the hold, want off", v)
 	}
 	bs = operatedBatches(t, n, "button", computer)
 	causedBy("button", bs, machine.Power{Computer: host, Op: machine.Button})
 	r.clk.Advance(powerOf(t, m))
-	if v := machineAt(t, n, machine.Region(host, machine.PowerRegion)); v.Text != machine.PowerOn {
+	if v := machineAt(t, n, statekey.Region(host, statekey.PowerRegion)); v.Text != statekey.PowerOn {
 		t.Errorf("the host is %+v after the button, want on", v)
 	}
 	operatedBatches(t, n, "button-hold", computer)
@@ -82,12 +83,12 @@ func physicalActs(t *testing.T, m *machines.M) {
 	bs = operatedBatches(t, n, "ac-cycle", computer)
 	causedBy("ac-cycle", bs, machine.Reset{Target: host, Class: machine.ACCycle})
 	r.clk.Advance(bootOf(t, m, answerer.BMC) + powerOf(t, m))
-	if v := machineAt(t, n, machine.Slot(accel, image, machine.Active)); v.Text != version {
+	if v := machineAt(t, n, statekey.Slot(accel, image, statekey.Active)); v.Text != version {
 		t.Errorf("after the AC cycle the accelerator runs %+v, want the image written", v)
 	}
 	bs = operatedBatches(t, n, "ac-loss", fmt.Sprintf(`{"feed":%q}`, feed))
 	causedBy("ac-loss", bs, machine.Feed{Feed: feed})
-	if v := machineAt(t, n, machine.Region(machine.Unit, machine.PowerRegion)); v.Text != machine.ACOff {
+	if v := machineAt(t, n, statekey.Region(statekey.Unit, statekey.PowerRegion)); v.Text != statekey.ACOff {
 		t.Errorf("the node is %+v after the AC loss", v)
 	}
 	if bs := operatedBatches(t, n, "button", computer); len(bs) != 0 {
@@ -95,7 +96,7 @@ func physicalActs(t *testing.T, m *machines.M) {
 	}
 	bs = operatedBatches(t, n, "ac-restore", fmt.Sprintf(`{"feed":%q}`, feed))
 	causedBy("ac-restore", bs, machine.Feed{Feed: feed, On: true})
-	if v := machineAt(t, n, machine.Region(machine.Unit, machine.PowerRegion)); v.Text != machine.Standby {
+	if v := machineAt(t, n, statekey.Region(statekey.Unit, statekey.PowerRegion)); v.Text != statekey.Standby {
 		t.Errorf("the node is %+v after the AC restore, want standby", v)
 	}
 }
@@ -135,7 +136,7 @@ func TestModelSnapshot(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "metric-report", "relay"}, func(t *testing.T, m *machines.M) {
 			sys, relayed := m.System(), m.RelayID(t)
 			r := modelServed(t, storedAt(t, m))
-			if got := r.fetch(t, "PATCH", sys, `{"AssetTag":"kept-tag"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", sys, `{"AssetTag":"kept-tag"}`); got.Status/100 != 2 {
 				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 			}
 			r.clk.Advance(3 * time.Second)
@@ -167,7 +168,7 @@ func TestModelSnapshot(t *testing.T) {
 			if got := servedLiteral(t, fresh, sys, "/AssetTag"); got != `"kept-tag"` {
 				t.Errorf("after the restore AssetTag reads %s, want the stored value", got)
 			}
-			if got := fresh.fetch(t, "PATCH", sys, `{"AssetTag":"other"}`); got.Status != 403 {
+			if got := fresh.Fetch(t, "PATCH", sys, `{"AssetTag":"other"}`); got.Status != 403 {
 				t.Errorf("a write after the restore = %d, want the lockdown refusal", got.Status)
 			}
 			if got, want := controllersOf(t, snapshotOf(t, fresh.n)), controllersOf(t, snap); got != want {
@@ -228,13 +229,13 @@ func TestRestoreAcrossClocks(t *testing.T) {
 		ahead := modelServed(t, cfg)
 		ahead.clk.Advance(time.Hour)
 		wrong := *ahead
-		wrong.account.Password = "wrong-pw-0000"
+		wrong.Account.Password = "wrong-pw-0000"
 		threshold, err := strconv.Atoi(m.DeclaredMember(t, "/redfish/v1/AccountService", "AccountLockoutThreshold"))
 		if err != nil || threshold <= 0 {
 			t.Fatalf("the account service states no lockout threshold: %v", err)
 		}
 		for range threshold {
-			if got := wrong.fetch(t, "GET", sys); got.Status != 401 {
+			if got := wrong.Fetch(t, "GET", sys); got.Status != 401 {
 				t.Fatalf("a read with a wrong password = %d, want 401", got.Status)
 			}
 		}
@@ -258,7 +259,7 @@ func TestRestoreAcrossClocks(t *testing.T) {
 			t.Errorf("the report entries are dated %s once restored, want %s as saved", got, held)
 		}
 		behind.clk.Advance(time.Second)
-		if got := behind.fetch(t, "GET", sys); got.Status != 200 {
+		if got := behind.Fetch(t, "GET", sys); got.Status != 200 {
 			t.Errorf("a read once what was left of the lock had passed = %d, want 200", got.Status)
 		}
 		behind.clk.Advance(2 * time.Minute)
@@ -271,7 +272,7 @@ func TestRestoreAcrossClocks(t *testing.T) {
 // lockedOut says whether r's account is refused with its own password.
 func lockedOut(t *testing.T, r *replay, path string) bool {
 	t.Helper()
-	return r.fetch(t, "GET", path).Status == 401
+	return r.Fetch(t, "GET", path).Status == 401
 }
 
 // lockout is how long m's accounts stay locked.
@@ -309,7 +310,7 @@ func TestControllerResetBoot(t *testing.T) {
 		r.clk.Advance(bootOf(t, m, answerer.BMC) - time.Nanosecond)
 		r.wantDropped(t, "GET", "/redfish/v1")
 		r.clk.Advance(time.Nanosecond)
-		if got := r.fetch(t, "PATCH", m.System(), `{"AssetTag":"booted"}`).Status; got/100 != 2 {
+		if got := r.Fetch(t, "PATCH", m.System(), `{"AssetTag":"booted"}`).Status; got/100 != 2 {
 			t.Errorf("a write once the BMC has booted = %d, want it applied", got)
 		}
 	})
@@ -318,7 +319,7 @@ func TestControllerResetBoot(t *testing.T) {
 // entryOf is the Timestamp of the report's first entry, as r serves it.
 func entryOf(t *testing.T, r *replay, report string) time.Time {
 	t.Helper()
-	got := r.fetch(t, "GET", report)
+	got := r.Fetch(t, "GET", report)
 	var rep struct {
 		MetricValues []struct{ Timestamp string }
 	}
@@ -367,7 +368,7 @@ func TestModelRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			state := top["machine"].(map[string]any)["state"].(map[string]any)
-			gone := machine.Quantity(counter)
+			gone := statekey.Quantity(counter)
 			if _, ok := state[gone.String()]; !ok {
 				t.Fatalf("the machine holds no %s, the count a report entry shows", gone)
 			}
@@ -426,8 +427,8 @@ func TestModelRestore(t *testing.T) {
 				})
 			}
 			nodetest.Joined(t, &wg)
-			held := machineAt(t, r.n, machine.Held(signal)).Text
-			if v := machineAt(t, r.n, machine.Quantity(signal)).Text; v != held || held != "31" && held != "45" {
+			held := machineAt(t, r.n, statekey.Held(signal)).Text
+			if v := machineAt(t, r.n, statekey.Quantity(signal)).Text; v != held || held != "31" && held != "45" {
 				t.Errorf("after restores at once the signal reads %s held at %s, want one snapshot's whole", v, held)
 			}
 		})
@@ -445,8 +446,8 @@ func TestNodeClockOnQuietMachine(t *testing.T) {
 			r := firstModelled(t, m)
 			adminWant(t, r.n, 204, "PUT", "/admin/v1/controller/session-timeout",
 				fmt.Sprintf(`{"seconds":%d}`, int(timeout.Seconds())))
-			login, _ := json.Marshal(map[string]string{"UserName": r.account.UserName, "Password": r.account.Password})
-			created := r.fetch(t, "POST", "/redfish/v1/SessionService/Sessions", string(login))
+			login, _ := json.Marshal(map[string]string{"UserName": r.Account.UserName, "Password": r.Account.Password})
+			created := r.Fetch(t, "POST", "/redfish/v1/SessionService/Sessions", string(login))
 			token, _ := value(created.Headers, "X-Auth-Token")
 			if created.Status != 201 || token == "" {
 				t.Fatalf("a session create = %d, want 201 with a token", created.Status)
@@ -454,7 +455,7 @@ func TestNodeClockOnQuietMachine(t *testing.T) {
 			withToken := func() int {
 				req := &wire.Request{Method: "GET", Target: m.System(), Proto: "HTTP/1.1",
 					Headers: []wire.Header{{Name: "Host", Value: "bmc"}, {Name: "X-Auth-Token", Value: token}}}
-				return r.send(t, req).Status
+				return r.Send(t, req).Status
 			}
 			lastLog := func() time.Time {
 				l := requestLog(t, r.n)
@@ -463,14 +464,14 @@ func TestNodeClockOnQuietMachine(t *testing.T) {
 				}
 				return l[len(l)-1].At
 			}
-			before := date(t, r.fetch(t, "GET", m.System()))
+			before := date(t, r.Fetch(t, "GET", m.System()))
 			if got := withToken(); got != 200 {
 				t.Fatalf("GET with the session's token = %d, want 200", got)
 			}
 			loggedBefore, seq := lastLog(), r.n.Machine().View().Seq()
 
 			r.clk.Advance(span)
-			after := date(t, r.fetch(t, "GET", m.System()))
+			after := date(t, r.Fetch(t, "GET", m.System()))
 			loggedAfter := lastLog()
 			if got := withToken(); got != 401 {
 				t.Errorf("GET with the session's token after %v = %d, want 401: it idled out", span, got)
@@ -506,21 +507,21 @@ func TestStatusFaultWhereItSits(t *testing.T) {
 	r := firstModelled(t, m)
 	notReady := func(what string) {
 		t.Helper()
-		got := r.fetch(t, "GET", board)
+		got := r.Fetch(t, "GET", board)
 		if _, n := value(got.Headers, "Retry-After"); got.Status != 503 || n != 0 || string(got.Body) != string(m.NotReady(t)) {
 			t.Errorf("%s: the relayed path = %d %q, want the not-ready form, no fault's", what, got.Status, got.Body)
 		}
-		if got := r.fetch(t, "GET", sys); got.Status != 503 {
+		if got := r.Fetch(t, "GET", sys); got.Status != 503 {
 			t.Errorf("%s: the BMC's own path = %d, want its fault's 503", what, got.Status)
 		}
 	}
 	faulted := func(what string) {
 		t.Helper()
-		got := r.fetch(t, "GET", board)
+		got := r.Fetch(t, "GET", board)
 		if after, _ := value(got.Headers, "Retry-After"); got.Status != 429 || after != "5" {
 			t.Errorf("%s: the relayed path = %d, Retry-After %q, want the fault's 429", what, got.Status, after)
 		}
-		if got := r.fetch(t, "GET", board); got.Status != 200 {
+		if got := r.Fetch(t, "GET", board); got.Status != 200 {
 			t.Errorf("%s: the relayed path once the fault's count is used = %d, want 200", what, got.Status)
 		}
 	}
@@ -534,7 +535,7 @@ func TestStatusFaultWhereItSits(t *testing.T) {
 	computer := nodetest.OnlyKey(t, "computers", m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Computers)
 	operated(t, r.n, "button-hold", `{"computer":"`+computer+`"}`)
 	for range 120 {
-		if r.fetch(t, "GET", board).Status == 503 {
+		if r.Fetch(t, "GET", board).Status == 503 {
 			break
 		}
 		r.clk.Advance(time.Second)

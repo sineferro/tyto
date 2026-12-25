@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
 	surf "github.com/sineferro/tyto/view/life"
 
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 )
 
 // darkCrashed is a node whose BMC's own image a cut flash left dark, and whose surface the load of two requests that the
@@ -38,7 +38,7 @@ func darkCrashed(t *testing.T) *replay {
 	adminSend(t, r.n, "POST", "/admin/v1/machine/ac-restore", `{"feed":"feed-a"}`)
 	r.clk.Advance(time.Hour)
 	for range 2 {
-		if _, _, err := r.client.Do(context.Background(), r.request("GET", "/redfish/v1", r.extra), func(_ *wire.Response,
+		if _, _, err := r.Client.Do(context.Background(), r.Request("GET", "/redfish/v1", r.Extra), func(_ *wire.Response,
 			b io.Reader) error {
 			_, err := io.Copy(io.Discard, b)
 			return err
@@ -89,7 +89,7 @@ const oneRequest = "{restart: 45s, triggers: [{when: {requests: 1, within: 1h}, 
 // statusWith is statusOf with a body.
 func statusWith(r *replay, method, path, body string) int {
 	drain := func(_ *wire.Response, b io.Reader) error { _, err := io.Copy(io.Discard, b); return err }
-	resp, _, err := r.client.Do(context.Background(), r.request(method, path, r.extra, body), drain)
+	resp, _, err := r.Client.Do(context.Background(), r.Request(method, path, r.Extra, body), drain)
 	if err != nil {
 		return 0
 	}
@@ -102,12 +102,12 @@ func TestSurfaceStuckServed(t *testing.T) {
 	t.Run("a stuck surface at the node", func(t *testing.T) {
 		t.Run("the controller logs nothing of a request held while stuck", func(t *testing.T) {
 			r := modelServed(t, rigs(oneRequest))
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Fatalf("GET before the hold = %d", got.Status)
 			}
 			logged := len(requestsAt(t, r.n))
 			done := make(chan int, 1)
-			go func() { done <- r.statusOf("GET", "/redfish/v1") }()
+			go func() { done <- r.StatusOf("GET", "/redfish/v1") }()
 			awaitSurface(t, r.n, surf.Stuck) // the request fired the trigger, and meets the state it set
 			if n := len(requestsAt(t, r.n)); n != logged {
 				t.Errorf("the controller logged %d requests while stuck, want the %d before", n, logged)
@@ -127,7 +127,7 @@ func TestSurfaceStuckWrites(t *testing.T) {
 		const reset = levelsHost + "/Actions/ComputerSystem.Reset"
 		t.Run("a write held while stuck is not taken by the machine, and is taken once the surface is up", func(t *testing.T) {
 			r := modelServed(t, rigs(oneRequest))
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Fatalf("GET before the trigger = %d", got.Status)
 			}
 			before := hostPower(t, r)
@@ -154,7 +154,7 @@ func hostPower(t *testing.T, r *replay) string {
 	t.Helper()
 	m := machines.Named(t, "levels")
 	computer := m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Wiring[string(answerer.BMC)].Power
-	v, _ := r.n.Machine().View().Value(machine.Region(computer, machine.PowerRegion))
+	v, _ := r.n.Machine().View().Value(statekey.Region(computer, statekey.PowerRegion))
 	return v.Text
 }
 
@@ -217,7 +217,7 @@ func TestSurfaceEnded(t *testing.T) {
 						return // the controllers have no power to answer with
 					}
 					advancedBy(t, r.n, boot.String())
-					if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+					if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 						t.Errorf("GET /redfish/v1 once the controller booted = %d, want 200", got.Status)
 					}
 				})
@@ -226,12 +226,12 @@ func TestSurfaceEnded(t *testing.T) {
 		t.Run("a reset of the controller counts the load afresh, even of an up surface", func(t *testing.T) {
 			r := modelServed(t, rigs("{restart: 45s, triggers: [{when: {requests: 3, within: 1h}, state: stuck}]}"))
 			for range 3 {
-				r.fetch(t, "GET", "/redfish/v1")
+				r.Fetch(t, "GET", "/redfish/v1")
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			advancedBy(t, r.n, boot.String())
 			for range 3 {
-				if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+				if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 					t.Fatalf("GET after the reset = %d, want 200", got.Status)
 				}
 			}
@@ -395,7 +395,7 @@ func TestSurfaceSelfLevelled(t *testing.T) {
 			t.Errorf("a request held by a stuck surface was answered at the level the node left: %q", line)
 		}
 		wantState(t, r.n, "up")
-		if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+		if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 			t.Errorf("GET /redfish/v1 at the new level = %d, want 200", got.Status)
 		}
 	})

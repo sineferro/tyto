@@ -37,6 +37,7 @@ Reads are `GET` and take no body:
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
+| `snapshot/taken?name=site-7` | the snapshot that the act `snapshot-take` kept under that name ([below](#take-a-snapshot-at-an-instant); a modelled node only) |
 
 On a node whose BMC runs from its firmware image, the three request logs are refused with `bmc-emulated-simulated`: the
 node reads none of the firmware's requests. `snapshot` is refused with it too, and `machine/power`, which reads the
@@ -82,16 +83,18 @@ a JSON object.
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's | 204 | modelled |
-| `machine-firmware` | `{"component", "firmware", "slot", "version"}` | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's nor an image that waited in it | 204 | modelled |
+| `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
 | `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
+| `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
+| `machine-links` | `{"links": [{"component": ..., "width": 4}, {"computer": "host", "port": "eth0", "up": true}, ...]}`: what `machine-link` does, to at most 256 links at one instant, in any order: a port that it puts up makes room for one that it takes down; one that is refused leaves them all as they were | 204 | modelled, parts that are in (409 where one is out), none named twice (400) |
 | `machine-cable` | `{"computer": "host", "port": "eth0", "out": true}`: pulls the network cable out of a port, `false` puts it back; it stays out through power-offs, resets, a loss of AC and a move to another level, and a computer has at most 64 out | 204 | modelled, a port the system's `EthernetInterfaces` name by `Id` (400 for another); a controller with `network-links` shows its interface's `LinkStatus` as `LinkDown` meanwhile |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
@@ -100,6 +103,7 @@ a JSON object.
 | `machine-host-fault` | `{"computer": "host", "fault": ...}`: `post-hang` with `"state"`, a POST state it holds at; `settings-unconsumed`; `override-ignored-once`, whose ignored boot no Redfish resource shows, only the `boot-ignored` item of a snapshot's machine state; `no-bootable-device`, on a host that states `noBoot` | 204 | modelled, a host with a POST |
 | `machine-host-clear` | `{"computer": "host", "fault": ...}`: a host fault, or `settings-apply-fails` | 204 | modelled, a host with a POST; for `settings-apply-fails`, a host whose settings may fail to apply (400 otherwise) |
 | `level` | `{"bundle": "b2"}` | 204 | a modelled node serving a platform tree's own capture |
+| `snapshot-take` | `{"name": "site-7"}`: a snapshot, kept until the next is taken ([below](#take-a-snapshot-at-an-instant)) | 204 | modelled, where `snapshot` is answered (409 as it is otherwise) |
 | `schedule-add` | `{"after": "5m", "act": ..., "body": {...}}`, or `"at"`, an instant, in place of `after` | 200, `{"id": 1, "due": ...}` | any node |
 | `schedule-clear` | `{"id": 1}` or `{"all": true}` | 204 | any node |
 
@@ -167,16 +171,17 @@ refuses a schedule entry of `clock-scale` too, and does not start with a schedul
 
 ### Press and hold a machine's button
 
-The power button of a computer that is off turns it on. Pressed on one that runs, it asks the computer's OS to shut down,
-as a graceful shutdown does, and the OS answers as `machine-os` sets it: it honours the press after its time, delays it,
-or ignores it, and a computer whose OS is not yet up ignores it too. A host run by `--vm` is the exception: the press goes to
-the guest in any state of its boot, and the guest answers it or not. A computer with no host, no OS to ask, turns off at
-once. Holding the button, `machine-button-hold`, turns a computer that runs off whatever its OS does, and one that is off
-on, as pressing it does. Neither is ever refused: where the hardware will not carry it out, it is answered 204 and nothing
-happens. The same holds of the other two buttons of the front panel, `machine-reset-button`, which resets a computer that
-runs as a controller's host reset does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where
-the machine's rules say so; the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the
-button's line, for a quarter of a second, and a hold for five seconds.
+The power button of a computer that is off turns it on. Pressed on one that runs, it asks the computer's OS to shut
+down, as a graceful shutdown does, and the OS answers as `machine-os` sets it: it honours the press after its time,
+delays it, or ignores it, and a computer whose OS is not yet up ignores it too. A host run by `--vm` is the exception:
+the press goes to the guest in any state of its boot, and the guest answers it or not. The program of `--host-program`
+is sent a SIGTERM. A computer with no host, no OS to ask, turns off at once. Holding the button, `machine-button-hold`,
+turns a computer that runs off whatever its OS does, and one that is off on, as pressing it does. Neither is ever
+refused: where the hardware will not carry it out, it is answered 204 and nothing happens. The same holds of the other
+two buttons of the front panel, `machine-reset-button`, which resets a computer that runs as a controller's host reset
+does, and `machine-nmi-button`, an NMI. A controller's request of either is refused where the machine's rules say so;
+the button is not. On a node that runs its BMC's firmware, the firmware sees each press on the button's line, for a
+quarter of a second, and a hold for five seconds.
 
 Neither finishes at once: the host takes the power delay of its model, and the clock has to pass it.
 
@@ -199,6 +204,10 @@ A body that names a computer the machine does not have is refused: `{"computer":
 A snapshot is the machine's state and each controller's durable state, a dark one's included, and, where a controller
 desyncs, what it holds out of step with the machine (below). A restore puts all of them back together, or refuses and
 changes nothing, and drops every pin.
+
+A snapshot holds no firmware update and no task. A restore abandons each update that is not over, whatever its phase, an image
+still being fetched too, and drops every task: nothing of them reaches the machine it put back, and the controller is free
+for another. A flash that the machine was at when the snapshot was taken goes on, with no task to show it.
 
 A snapshot bears secrets: each account's password digest, BIOS settings as they were staged or applied, passwords
 included, and, where a certificate was replaced, the replacement's private key in clear PEM. Keep a snapshot file as
@@ -226,7 +235,7 @@ A restore is one instant to the node's clients: the requests under way are answe
 those that come while it waits for them wait too, then are answered on the state it restored, or on the old one where
 it is refused. A slow client never holds the restore up, nor a move. A request whose body is still streaming in, such
 as a firmware upload, is cut at once. An answer being sent is cut where its client has not read it within one
-[`guard`](../reference/roost.md#profiles-defaults-and-imagesprofile), 10 s unless the profile says otherwise, of when
+[`guard`][roost: roost.md#profiles-defaults-and-imagesprofile], 10 s unless the profile says otherwise, of when
 the restore began to wait; one still being made then is waited for, and has one guard from when it begins to be sent.
 A snapshot the node refuses is refused before that: it waits for nothing and cuts nothing. The operator API stays open
 meanwhile, so a request waiting on the node clock can be let through with a `clock/advance`.
@@ -240,12 +249,13 @@ set back, and a report entry takes its next refresh at the node's now.
 
 A snapshot holds nothing of a console. A restore drops what was typed and not read, and leaves what the host wrote.
 
-A node that runs its host as a virtual machine (`serve --vm`) holds no process in a snapshot, so it answers `snapshot` with 409
+A node that runs its host as a virtual machine (`serve --vm`) or runs a program as its software (`serve --host-program`)
+holds no process in a snapshot, so it answers `snapshot` with 409
 while the computer is on or changing its power (a power-on or power-off waiting, or a reset), and `restore` with 409 under the same
 condition and for a snapshot that holds the computer so. Take it with the computer off, as the example above does.
 
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
-`controller/session-timeout`), `snapshot` and `restore` answer 404.
+`controller/session-timeout`), the calls of snapshots and `restore` answer 404.
 
 ### Move to another bundle
 
@@ -300,7 +310,8 @@ What the move keeps and what it loses:
   new bundle, as below; its counts of attempts, its refused landings and the values it believes only for the rules
   the new bundle has, so that a value believed by a rule the new bundle lacks reads true again), a controller's boot
   under way (a BMC that was booting boots on for the rest of its boot), a
-  relayed controller down after a panic (down until a `controller/reset`), the request logs, the clock, the node's
+  relayed controller down after a panic (down until a `controller/reset`, or a `controller/factory-default`, which also
+  clears what the controller stores), the request logs, the clock, the node's
   identity and accounts, the faults in force, the session timeout the operator set, and the failures and unmodelled
   writes `status` lists.
 - Lost, as in a restart of the controllers: every session and every pin.
@@ -342,18 +353,19 @@ To follow it, read `machine` once, then ask for the changes after its `seq`, and
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. The keys and their values are the machine's own and may change with
 a release of tyto. Read `machine` again where `whole` is false, as the node no longer has every change since then, and where
 `life` is not the one you read it in: events are numbered within a life, which a move to another level or a restart after a
-crash ends.
+crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts its lives and its
+events from the start. A node given a `--seed` has the same one in every run, so leave the flag out where you need to tell.
 
 ### Give a signal a value from outside
 
 Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware file
-gives such a signal [`input`](../reference/roost.md#hardwareyaml), and whoever knows the value sets it:
+gives such a signal [`input`][roost: roost.md#hardwareyaml], and whoever knows the value sets it:
 
 ```
 $ curl -s -H "$AUTH" -d '{"signal": "shelf.output", "value": "3100.5"}' $O/machine/input
@@ -406,11 +418,38 @@ fires one entry at a time, so an advance past an entry waiting behind that move 
 the entry's instant meanwhile: an advance answers once every entry it brought due has been made. An entry with a wait of `0s`
 has been made when its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time,
 so the add waits for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from
-outside does). The most is 256 entries pending, each `schedule-add` within an act's 4 KiB with the entry's body in it, and a
+outside does). The most is 256 entries pending, each with the body its act may have from outside, and a
 wait of none to 720 hours that falls due within the year 9999; the 256 newest finished entries are kept, and `dropped` counts
 those given up. The schedule is the node's, not a life's: a restart after a crash or a move to another level leaves it as it
 is, a snapshot neither holds it nor changes it, and a `restore` leaves it alone. A node that is stopped fires nothing, one
 closed before it serves included.
+
+### Take a snapshot at an instant
+
+`snapshot` is read when its request arrives, and a tool may change the node before that. The act `snapshot-take` takes the
+snapshot and the node keeps it, so it can be [scheduled](#schedule-an-act): a program that drives many nodes gives them all
+one instant, and fetches the snapshots when it likes, with no pause of their clocks, whatever tools go on doing.
+
+```
+$ curl -s -H "$AUTH" -d '{"at": "2026-03-04T12:10:00Z", "act": "snapshot-take", "body": {"name": "site-7"}}' $O/schedule/add
+{"id":2,"due":"2026-03-04T12:10:00Z"}
+$ curl -s -H "$AUTH" "$O/snapshot/taken?name=site-7"
+{"reason":"not-taken"}
+$ curl -s -H "$AUTH" -d '{"by": "10m"}' $O/clock/advance >/dev/null
+$ curl -s -H "$AUTH" "$O/snapshot/taken?name=site-7" -o site-7.json
+```
+
+It is what `snapshot` would have answered at that instant, in the act's turn: it shows what the entries before it did, and
+nothing of those after it. Its `machine.now` is when it was taken, on the node clock. No snapshot holds the schedule, so a node
+restored from one does not take another.
+
+The name is yours, of 1 to 64 characters. The node keeps the last snapshot taken and no other, and a fetch leaves it there, so
+one that was cut off is asked for again. A fetch by any other name answers 409, `not-taken`, as it does until the act has been
+made; so give each snapshot a new name. Where the node refuses a snapshot, the act fails as `snapshot` does, with the same
+status and reason, and so does its fetch; the snapshot before it is then gone too.
+
+What is kept is no part of the node's state: no snapshot holds it, and a restore, a move to another bundle and a restart after a
+crash leave it as it is. It is gone when the node stops. It bears the secrets that any snapshot does.
 
 ### A fault, for one answer
 
@@ -441,7 +480,7 @@ by name: see [what an emulated BMC serves](serve.md#what-an-emulated-bmc-serves)
 ### Desync: a controller that reports state out of step
 
 A controller whose set has the `desync` capability can answer success to a write or an action and then not do it, or
-do it at a later event, as the set's rules say ([capabilities.md](../reference/capabilities.md#desync)). The machine keeps
+do it at a later event, as the set's rules say ([capabilities.md][roost: capabilities.md#desync]). The machine keeps
 the truth, and the controller reports it unless a rule says it reports the value that was asked. `desync-arm` makes the
 next attempt of an effect desync, as the rule for it says:
 
@@ -479,8 +518,7 @@ by `surface-set` or by its triggers. A stuck service keeps the socket open and a
 the kernel and a request waits, on the connection, until the service is up again. A crashed or restarting one refuses
 connections on Linux, as a closed port does, and keeps its port meanwhile: a second tyto, or any program that binds the
 port without sharing it, is refused it. Elsewhere, and wherever the port cannot be kept, a crashed service accepts each
-connection and resets it, and the node's log says so. Two runs started at the same instant on one named port can both
-bind it: the kernel offers no atomic guard against that. A request that waits counts among the connections the service
+connection and resets it, and the node's log says so. A request that waits counts among the connections the service
 is open to, so a stuck service can fill its cap. A request met while stuck or crashed uses none of a protocol fault's
 count. A reset of the controller, an AC cycle or loss, a restore, a move to another level, the node's own restart after
 a panic, and a `replace` that brings back the part holding the controller's own image after a flash left it dark each
@@ -493,7 +531,7 @@ Redfish session, and a login then under way opens none. So does a restart that e
 of its `for`, since a hung process is killed and saves nothing; `up` set over `stuck` lets the same process go on, with
 its sessions. `restarting` set on a service that is not stuck is a clean restart and keeps them, idling on the node clock
 meanwhile. A reset of the controller ends them too, unless its set has the `reset-keeps-sessions` capability, which names
-[the reboots that end them all the same](../reference/capabilities.md#reset-keeps-sessions). Accounts, settings and event
+[the reboots that end them all the same][roost: capabilities.md#reset-keeps-sessions]. Accounts, settings and event
 subscriptions outlast a crash of the service.
 
 A stale service answers every read, a query included, from a copy of what its controller and the controllers it relays
@@ -539,9 +577,14 @@ them, the `StartTime` and `EndTime` of a Task, the timestamps of metric reports,
 IPMI's Get SEL Time, and the place where the set has Redfish show the clock. What is dated already keeps its date, so a Task
 under way as the clock is set back may end before it started. The `DateTime` of a LogService runs with the clock, in its
 captured time zone, where the controller grows the log, unless the set has a client write it by `stored-settings`; the
-resource's `ETag` leaves it out. Any other `DateTime` is served as captured. An answer that the BMC relays has the BMC's
-`Date`, and in its body the times of the controller that it comes from, as a resource of that controller has where the BMC
-answers with it expanded.
+resource's `ETag` leaves it out. The `DateTime` of each Manager in the collection that the service root links runs in the
+same way, on the clock of the controller that answers for the Manager. Where the set has a client write it by
+`stored-settings` and does not set the clock there, it runs until a client writes it, and shows what was written from then
+on. A `DateTime` that runs is in the `DateTimeLocalOffset` that a client stored beside it, at the same instant, so that the two
+agree; one that is no offset, as `east` or `+24:00`, is shown as it was stored and leaves the date in the captured time zone. The
+dates of a log's entries stay in the captured one. Any other `DateTime` is served as captured, as each is by a node that
+replays a capture without a platform. An answer that the BMC relays has the BMC's `Date`, and in its body the times of the
+controller that it comes from, as a resource of that controller has where the BMC answers with it expanded.
 
 What a controller measures goes by the node's clock, which a client does not set: boots, timeouts, lockouts, sessions, a
 report's refreshes and sensors. So a set of the clock ends no session and fires nothing. The operator API and the request
@@ -576,21 +619,20 @@ threshold at or past the family's connection cap is refused as a limit the tree 
 
 ### Firmware updates
 
-A controller whose set has the `firmware-update` capability takes an image pushed to the update service's
-`HttpPushUri` as the body, or to its `MultipartHttpPushUri` as the `UpdateFile` part of a form. It answers 202 with a
-`Location` for the task it made, and the task is read at that path. The image is hashed as it streams and kept nowhere,
-so a client may push far more than memory holds; one over the set's `maxImage` is refused unread, and the connection
-closes. An upload must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the
-connection closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not
-read, such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where
-the set states `targets`, an update writes only the firmware its `Targets` name
-([capabilities.md](../reference/capabilities.md#firmware-update)). What the
-digest names is the operator's expectation, if one states it, else the tree's `images.yaml`: the
-versions the image sets land in the pending slots of the parts the controller flashes, to be realised by the resets the
-hardware states, or the image is refused in the form the set names. Where any digest is stated, an image none names is
-refused; where none is, it is taken and sets no version, and `status` counts it as unmapped. A run's `sets` are the
-slots it wrote, as `<component>.<firmware>`. The counts in `status` are of every update the node has run, those that
-`updates` no longer lists included.
+A controller whose set has the `firmware-update` capability takes an image pushed to the update service's `HttpPushUri`
+as the body, or to its `MultipartHttpPushUri` as the `UpdateFile` part of a form. It answers 202 with a `Location` for
+the task it made, and the task is read at that path. The image is hashed as it streams and kept nowhere, so a client may
+push far more than memory holds; one over the set's `maxImage` is refused unread, and the connection closes. An upload
+must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the connection
+closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not read,
+such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where the set
+states `targets`, an update writes only the firmware its `Targets` name
+([capabilities.md][roost: capabilities.md#firmware-update]). What the digest names is the operator's expectation, if one
+states it, else the tree's `images.yaml`: the versions the image sets land in the pending slots of the parts the
+controller flashes, to be realised by the resets the hardware states, or the image is refused in the form the set names.
+Where any digest is stated, an image none names is refused; where none is, it is taken and sets no version, and `status`
+counts it as unmapped. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in `status` are of
+every update the node has run, those that `updates` no longer lists included.
 
 A set that also states `fetch` takes a `SimpleUpdate` too. Its `ImageURI` is fetched over the protocols `fetch` lists,
 among `HTTP` and `HTTPS`, and the fetch is done before the answer, so the image is judged as a pushed one is and the 202
@@ -613,8 +655,8 @@ $ curl -s -H "$AUTH" -d '{"sha256": "<64 hex>", "refuse": "bad-image"}' $O/updat
 
 Expecting a digest already expected, or more than 64, is a 409, as is any expectation or clear on a node whose
 controllers take no updates; an expectation of a refusal no set states is a 400. A second image pushed while one is read
-is refused as the set's `busy` form. The tasks are lost with the controller's reset, and a level move abandons an image
-still being read; the runs `updates` lists are the node's, and stay, and no task id is given twice.
+is refused as the set's `busy` form. The tasks are lost with the controller's reset and with a restore, and a level move
+abandons an image still being read; the runs `updates` lists are the node's, and stay, and no task id is given twice.
 
 An update can be refused by an act too, as a BMC refuses one for a reason tyto does not model. `update-refuse` arms one of
 the forms the set states under `refusals`, which answers as the roost says it does: an immediate answer, or a task that
@@ -648,19 +690,23 @@ takes time. The 202 comes at the start of the verify, with a running task that s
 messages. After the verify's `for` the images are flashed, in one act of the machine that takes them all or none: each
 firmware is flashed for its rule's `applyFor`, or the apply phase's `for`, counted from the verify's end however the
 clock is advanced. When the flash ends the image waits pending, the run is in `activate`, and the controller is free;
-the reset that realises it completes the run. Until the verify and the apply end the controller is busy, and a second
-update is refused as its `busy` form. A controller reset or a level move during the verify abandons the update; a client
-that goes once it has the 202 abandons nothing. Once it is applying the update is the machine's, and runs on through a
-level move. What takes a part's power ends its flash: a cut of AC, or a power-off or DC cycle that the chart carries to
-the part. So does the controller that flashes it going away, by its own reset or with the unit's AC: a controller is on
-standby power, and a chart that carries a power-off, standby or DC cycle to a part holding a controller's own image is
-refused. A warm reset takes no part's power, and an OS that restarts or shuts down its host takes only what the chart
-carries the power-off to, so a BMC's flash runs on through both. An ended flash leaves what the firmware's `interrupted`
-rule says: the run is `interrupted` and holds the first `outcome`, the task ends in an exception, and `status` counts
-it. A part left `dark` answers nothing, and a controller whose own image it holds is down, through a return of AC and a
-restore of a snapshot, until `replace` brings the part back; `reseat` does not. A part a rule may leave `dark` must have
-its serial bound, or the node refuses the roost. A part left on `fallback` keeps its version and shows a mark a binding
-may read. Without `phases` an update completes at once, as it did.
+the reset that realises it completes the run, and the task with it. A computer that is powered off and then on again
+realises what a DC cycle of it does, as its power comes on. A set whose `task` states `completes: applied` has the
+task `Completed`, at 100 %, as soon as the flash ends, and nothing changes it from then; the run stays in `activate` until
+the client, or the operator, makes the reset. That is what some update clients expect, not what every BMC does. Until the
+verify and the apply end the controller is busy, and a second update is refused as its `busy` form. A controller reset
+or a level move during the verify abandons the update; a client that goes once it has the 202 abandons nothing. Once it
+is applying the update is the machine's, and runs on through a level move. What takes a part's power ends its flash: a
+cut of AC, or a power-off or DC cycle that the chart carries to the part. So does the controller that flashes it going
+away, by its own reset or with the unit's AC: a controller is on standby power, and a chart that carries a power-off,
+standby or DC cycle to a part holding a controller's own image is refused. A warm reset takes no part's power, and an OS
+that restarts or shuts down its host takes only what the chart carries the power-off to, so a BMC's flash runs on
+through both. A part that is taken out loses its power too, and a flash of one that is out is refused. An ended flash leaves what the firmware's `interrupted` rule says: the run is `interrupted` and holds the
+first `outcome`, the task ends in an exception, and `status` counts it. A part left `dark` answers nothing, and a
+controller whose own image it holds is down, through a return of AC and a restore of a snapshot, until `replace` brings
+the part back; `reseat` does not. A part a rule may leave `dark` must have its serial bound, or the node refuses the
+roost. A part left on `fallback` keeps its version and shows a mark a binding may read. Without `phases` an update
+completes at once, as it did.
 
 In such a set a refusal by a task, armed or the image's own, runs as a taken update would until its phase: the 202 holds a
 running task with the `transfer` and `verify` messages, the controller is busy, and its `lock` holds. The task ends in the
@@ -677,12 +723,17 @@ runs until it reaches the phase and then stays there however far the clock goes:
 at the phase's percent (0 in `transfer`, 25 in `verify`, 50 in `apply`, 75 in `activate`) with no end time, its run says
 `"stalled": true`, and the controller is busy, its `lock` holding as the phase's would. Nothing of the stalled phase
 reaches the machine: a stall in `apply` shows the apply's messages and flashes nothing. A stall in `activate` holds the
-run there even once a reset realises its images. Clearing the stall, with `update-stall-clear`, lets the update go on: the
+run there even once a reset realises its images, and the task of a set with `completes: applied` is not completed before
+it ends. Clearing the stall, with `update-stall-clear`, lets the update go on: the
 stalled phase runs whole from the clear. A controller reset or a level move abandons an update stalled in `transfer`,
 `verify` or `apply`, and ends a stall in `activate`, whose update then goes on as it would; so does a crash, whose
 controllers start again as after their reset. A node none of whose
 controllers runs its updates in phases answers 409 to a stall and its clear; `updates` lists what is armed under
 `stalls`.
+
+Each of a task's messages holds its `MessageId` and `Severity`, and its `Message` and `MessageArgs` where they are known: the
+text from the set's `task.messages`, else from the message registry that the capture holds, and the arguments from the set. A
+text with a place that no argument fills is left out, as is all that nothing states.
 
 ### Attestation
 
@@ -725,12 +776,12 @@ another word, is a 400.
 ### Event logs and events
 
 A controller whose set has the `event-log` capability appends to its logs as the machine's events happen, by the model
-the set states ([capabilities.md](../reference/capabilities.md#event-log)), and `controller-log` appends an entry by its
-name. With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and
-written to each client of the service's server-sent event stream. A controller that is down, booting, without AC or
-crashed, logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore
-puts them back, drops the subscriptions clients made and ends every stream. A controller reset and a move to another
-level end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
+the set states ([capabilities.md][roost: capabilities.md#event-log]), and `controller-log` appends an entry by its name.
+With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and written
+to each client of the service's server-sent event stream. A controller that is down, booting, without AC or crashed,
+logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore puts
+them back, drops the subscriptions clients made and ends every stream. A controller reset and a move to another level
+end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
 which lists them beside those of its own capture, less any a client deleted.
 [bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
 
@@ -750,7 +801,7 @@ Two limits, where Redfish has more:
 
 - An array is taken whole, with the objects in it. Redfish has an element `{}` leave the one at its place as it is, null take
   it away, and an object given in part merge into it; here each is stored as given.
-- A resource that [`stored-settings`](../reference/capabilities.md#stored-settings) keeps whole takes no write of a member
+- A resource that [`stored-settings`][roost: capabilities.md#stored-settings] keeps whole takes no write of a member
   within its objects: that has the family's `notWritable` form, unless `pointers` names the member.
 
 A snapshot of an earlier version may hold an object that a client gave as `{}`, which then hid each of its members.
@@ -775,7 +826,7 @@ call in this order, and each step reads nothing the one before refused:
 - **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
 - **405**: The method is not one the path takes; the answer carries `Allow`.
-- **413**: The body is longer than the route reads: 4 KiB for an act.
+- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links` and 20 KiB for `schedule-add`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
@@ -809,7 +860,7 @@ The reasons a client can meet:
 | `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
-| `guest-console` | 409 | The host runs in a virtual machine, whose guest alone writes its console |
+| `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |
 | `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
@@ -822,6 +873,7 @@ The reasons a client can meet:
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |
 | `bundle-snapshot` | 409 | The bundle cannot hold the node's state |
 | `pins-full` | 409 | The pin table has no room |
+| `not-taken` | 409 | The node keeps no snapshot of that name: it has not been taken yet, or another was taken since |
 | `no-reports` | 409 | The controller has no reports to stop or run |
 | `not-logged` | 409 | The log appended nothing: it is full and stops, or its controller is down |
 | `no-desync` | 409 | The controller's set does not desync |
@@ -850,3 +902,11 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 - [test-a-tool.md](test-a-tool.md) puts the acts, faults and pins to use in a test of a tool.
 - [ipmi.md](ipmi.md) is the guide to a node's IPMI over LAN.
 - [scenarios.md](scenarios.md) drives these acts from a scenario, so a run is repeatable.
+
+[roost: capabilities.md#desync]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#desync
+[roost: capabilities.md#event-log]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#event-log
+[roost: capabilities.md#firmware-update]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#firmware-update
+[roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
+[roost: capabilities.md#stored-settings]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#stored-settings
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
+[roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

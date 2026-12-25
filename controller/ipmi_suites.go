@@ -5,7 +5,8 @@ package controller
 import (
 	"slices"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 // SuiteLevels are the highest levels that a Set gave the cipher suites, two in a byte, by the place of a suite among those
@@ -24,8 +25,8 @@ func (l *lanParameters) suiteLevels() *SuiteLevels {
 }
 
 // takesLevels says whether the controller could have saved k: one that offers the same suites, in the same places.
-func (s *Sim) takesLevels(k *SuiteLevels) bool {
-	return k == nil || s.table != nil && s.users.ipmi && slices.Equal(k.Suites, s.params.suites) && validLevels(k.Levels)
+func (i *IPMI) takesLevels(k *SuiteLevels) bool {
+	return k == nil || i.users != nil && i.users.ipmi && slices.Equal(k.Suites, i.params.suites) && validLevels(k.Levels)
 }
 
 func validLevels(levels []byte) bool {
@@ -38,12 +39,12 @@ func validLevels(levels []byte) bool {
 func (s *Sim) setLevels(data []byte) error {
 	switch {
 	case len(data) != 1+ipmi.MostSuites/2:
-		return ipmi.ErrLength
+		return ipmitable.ErrLength
 	case data[0] != 0 || !validLevels(data[1:]):
-		return ipmi.ErrField
+		return ipmitable.ErrField
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	s.params.levels = slices.Clone(data[1:])
+	s.ipmi.params.levels = slices.Clone(data[1:])
 	return nil
 }

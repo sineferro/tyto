@@ -17,10 +17,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/roost"
-	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
@@ -48,7 +48,7 @@ type line struct {
 // digest is the content digest of the roost at dir.
 func digest(t *testing.T, dir string) string {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestServedCaptures(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		r, err := roost.Open(dir)
+		r, err := roostdir.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -554,7 +554,7 @@ func TestEmulate(t *testing.T) {
 		}
 		args, _, _, _ := emulatedArgs(t, settings, map[string]string{"machines/loose.yaml": string(loose)})
 		code, out, errs := gaterun(t, append(args, "-roost", testRoost, "connection-faults")...)
-		if code != 2 || out != "" || !strings.Contains(errs, "machines/loose.yaml "+roost.ErrUnreferenced.Error()) {
+		if code != 2 || out != "" || !strings.Contains(errs, "machines/loose.yaml "+roostdir.ErrUnreferenced.Error()) {
 			t.Errorf("exit %d with output %q and %q", code, out, errs)
 		}
 		noCopy(t, tmp)
@@ -629,12 +629,12 @@ func TestRepoEmulation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, emu, err := emulationOf(t.TempDir(), served, filepath.Join(root, "testing", "emulation"))
+	composed, emu, err := emulationOf(t.Context(), t.TempDir(), served, filepath.Join(root, "testing", "emulation"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(composed)
-	r, err := roost.Open(composed)
+	r, err := roostdir.Open(composed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +643,7 @@ func TestRepoEmulation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs, err := admission.Resolve(r, admission.For(roost.Launch{Tree: o.Platform, Bundle: "b1", Machine: "host"}))
+	rs, err := admission.Resolve(r, admission.For(roostdir.Launch{Tree: o.Platform, Bundle: "b1", Machine: "host"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +721,7 @@ func TestEmulationCopy(t *testing.T) {
 		}
 	}
 	_, _, setup := func() (a, b, c string) { _, a, b, c = emulatedArgs(t, settings, nil); return }()
-	composed, emu, err := emulationOf(parent, served, setup)
+	composed, emu, err := emulationOf(t.Context(), parent, served, setup)
 	if err != nil {
 		t.Fatal(err)
 	}

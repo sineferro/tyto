@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const (

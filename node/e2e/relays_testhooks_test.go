@@ -15,13 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // intervalOf is the duration of an ISO 8601 recurrence interval of whole minutes or seconds, as a declared string.
@@ -59,14 +60,14 @@ func relayedPanicRun(t *testing.T, m *machines.M) {
 	stamp := servedLiteral(t, r, report, "/MetricValues/0/Timestamp")
 
 	armed.Store(true)
-	if got := r.fetch(t, "GET", behind); got.Status != 503 {
+	if got := r.Fetch(t, "GET", behind); got.Status != 503 {
 		t.Errorf("the request the relayed controller panicked in = %d %s, want 503", got.Status, got.Body)
 	}
 	if armed.Load() {
 		t.Fatal("the relayed controller was never entered")
 	}
 	for _, path := range []string{behind, report} {
-		if got := r.fetch(t, "GET", path); got.Status != 503 {
+		if got := r.Fetch(t, "GET", path); got.Status != 503 {
 			t.Errorf("after the panic %s = %d, want it answered as down", path, got.Status)
 		}
 	}
@@ -87,7 +88,7 @@ func relayedPanicRun(t *testing.T, m *machines.M) {
 	if len(faultList(t, r.n)) != 0 {
 		t.Errorf("protocol faults %+v after the panic, want none", faultList(t, r.n))
 	}
-	if _, ok := r.n.Machine().View().Value(machine.Faulted(relayed, machine.FaultAbsent)); ok {
+	if _, ok := r.n.Machine().View().Value(statekey.Faulted(relayed, statekey.FaultAbsent)); ok {
 		t.Error("the machine holds the relayed controller as absent after the panic")
 	}
 
@@ -95,7 +96,7 @@ func relayedPanicRun(t *testing.T, m *machines.M) {
 	if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", reset); code != 204 {
 		t.Fatalf("reset of the relayed controller = %d %s", code, body)
 	}
-	if got := r.fetch(t, "GET", behind); got.Status != 503 || !bytes.Equal(got.Body, m.NotReady(t)) {
+	if got := r.Fetch(t, "GET", behind); got.Status != 503 || !bytes.Equal(got.Body, m.NotReady(t)) {
 		t.Errorf("while the revived controller boots its counters = %d %.200s, want the not-ready form", got.Status,
 			got.Body)
 	}
@@ -137,7 +138,7 @@ func relayedPanicRun(t *testing.T, m *machines.M) {
 				due.Add(interval).UTC().Format(time.RFC3339))
 		}
 	}
-	if got := r.fetch(t, "GET", behind); got.Status != 200 {
+	if got := r.Fetch(t, "GET", behind); got.Status != 200 {
 		t.Errorf("the relayed counters answer %d once it is back, want 200", got.Status)
 	}
 }
@@ -182,15 +183,15 @@ func TestRelayedPanic(t *testing.T) {
 			r, _ := stoppable(t, cfg, clk)
 			t.Cleanup(free) // after the node's own, so that it runs first
 			late := make(chan int, 1)
-			slow := &replay{n: r.n, client: wireClient(t, r.n.RedfishAddr().String()), account: replayAccount}
-			go func() { late <- slow.statusOf("GET", behindPath) }()
+			slow := &replay{Replay: nodetest.ReplayAt(t, r.n.RedfishAddr().String()), n: r.n}
+			go func() { late <- slow.StatusOf("GET", behindPath) }()
 			select {
 			case <-entered:
 			case <-time.After(failsafe):
 				t.Fatal("the slow request never reached the relayed controller")
 			}
 			panicked := make(chan int, 1)
-			go func() { panicked <- r.statusOf("GET", behindPath) }()
+			go func() { panicked <- r.StatusOf("GET", behindPath) }()
 			select {
 			case status := <-panicked:
 				if status != 503 {
@@ -212,7 +213,7 @@ func TestRelayedPanic(t *testing.T) {
 				t.Fatal("the late request was never answered")
 			}
 			clk.Advance(bootOf(t, m, m.RelayAnswerer(t)))
-			if got := r.fetch(t, "GET", behindPath); got.Status != 200 {
+			if got := r.Fetch(t, "GET", behindPath); got.Status != 200 {
 				t.Errorf("after the old controller's late panic the new one answers %d once booted, want it serving", got.Status)
 			}
 			fs := r.n.Validity().Failures
@@ -244,11 +245,11 @@ func TestAlwaysRelayShutForm(t *testing.T) {
 	r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
 	shut := func(why string) {
 		t.Helper()
-		if got := r.fetch(t, "GET", behind); got.Status != 503 || !bytes.Equal(got.Body, m.NotReady(t)) {
+		if got := r.Fetch(t, "GET", behind); got.Status != 503 || !bytes.Equal(got.Body, m.NotReady(t)) {
 			t.Errorf("%s: the relayed counters = %d %.120s, want 503 in the not-ready form", why, got.Status, got.Body)
 		}
 	}
-	if got := r.fetch(t, "GET", behind); got.Status != 200 {
+	if got := r.Fetch(t, "GET", behind); got.Status != 200 {
 		t.Fatalf("with the host off the relayed counters = %d, want them relayed", got.Status)
 	}
 	armed.Store(true)
@@ -279,7 +280,7 @@ func TestRevivedTagSeed(t *testing.T) {
 		r := modelServed(t, cfg)
 		if crash {
 			armed.Store(true)
-			if got := r.fetch(t, "GET", path); got.Status != 503 || armed.Load() {
+			if got := r.Fetch(t, "GET", path); got.Status != 503 || armed.Load() {
 				t.Fatalf("the request the relayed controller was to panic in = %d", got.Status)
 			}
 		}
@@ -287,7 +288,7 @@ func TestRevivedTagSeed(t *testing.T) {
 			t.Fatalf("reset of %s = %d %s", id, code, body)
 		}
 		r.clk.Advance(bootOf(t, m, answerer.ID(id)))
-		got := r.fetch(t, "GET", path)
+		got := r.Fetch(t, "GET", path)
 		return strings.Join(wire.Values(got.Headers, "ETag"), ","), got.Body
 	}
 	reset, body := booted(false)

@@ -21,9 +21,9 @@ $ tyto roost init ~/lab
 $ cp testing/roost/families/relayed.yaml ~/lab/families/
 ```
 
-A roost holds one site's data. A family says how one controller
-family answers. You write it by hand for a real unit, as [first-roost.md](first-roost.md) does; here the family is the
-test roost's own, the one its stand-in unit belongs to.
+A roost holds one site's data. A family says how one controller family answers. You write it by hand for a real unit, as
+[first-roost.md][roost: first-roost.md] does; here the family is the test roost's own, the one its stand-in unit belongs
+to.
 
 ## 2. Start the stand-in unit
 
@@ -36,7 +36,10 @@ admin 127.0.0.1:18444
 ```
 
 The `relay` tree is a BMC with a second controller behind it. The token and the password are examples, fit only for a
-node on loopback; [serve.md](serve.md) says what a node needs. With a real unit you skip this step, and read
+node on loopback; [serve.md](serve.md) says what a node needs. Where another program has one of the two ports, `serve` prints
+no `redfish` line, says `tyto serve: cannot listen on --addr` (or `--admin-addr`) and exits 2: take free ports, and give the
+same ones in the steps after this. Go on only once both lines are there, or the next step captures whatever else listens at
+that address. With a real unit you skip this step, and read
 [security.md](../security.md) first.
 
 ## 3. Capture it
@@ -53,12 +56,12 @@ $ kill %1
 
 The capture is read-only and paced. The config file speeds it up for a node on loopback; leave the pacing at its
 defaults for a real BMC. `--insecure` takes the node's own certificate, made for its run, unverified; pin a real BMC's
-with `--tls-fingerprint` instead. `--family` adds the family's seeds to the crawl and records the family, which a platform tree,
-`roost gaps` and `roost scaffold` need. A capture taken without it, or with the wrong one, gets its family afterwards
-with `tyto capture tag --in DIR --family relayed`, before gaps or scaffold read it. `--raw --out` keeps the raw capture
-under a name of your choosing and sanitizes nothing yet. Without them, `tyto capture` sanitizes as it goes, into a name
-stamped with the time. [capture.md](capture.md) has every flag, and
-how to record the states a unit was in with `--state` or, afterwards, `tyto capture tag`.
+with `--tls-fingerprint` instead. `--family` adds the family's seeds to the crawl and records the family, which a
+platform tree, `tyto roost gaps` and `tyto roost scaffold` need. A capture taken without it, or with the wrong one, gets its
+family afterwards with `tyto capture tag --in DIR --family relayed`, before gaps or scaffold read it. `--raw --out`
+keeps the raw capture under a name of your choosing and sanitizes nothing yet. Without them, `tyto capture` sanitizes as
+it goes, into a name stamped with the time. [capture.md][roost: capture.md] has every flag, and how to record the states
+a unit was in with `--state` or, afterwards, `tyto capture tag`.
 
 A raw capture stays on the machine where it was taken. The roost's `.gitignore` keeps `captures/raw/` out of its history.
 
@@ -68,6 +71,7 @@ A raw capture stays on the machine where it was taken. The roost's `.gitignore` 
 $ tyto capture sanitize --in ~/lab/captures/raw/unit1 --roost ~/lab
 tyto capture sanitize: report /home/you/lab/captures/sanitized/unit1.sanitize-report.json
 tyto capture sanitize: review the report before sharing the output
+tyto capture sanitize: no rule knows what 30 texts of the output hold: read them in the report's kept
 $ tyto capture verify --in ~/lab/captures/sanitized/unit1 --roost ~/lab
 $ echo $?
 0
@@ -93,8 +97,11 @@ platforms/unit1/topology.yaml
 Scaffold writes the repetitive files from the capture, as new files only: the topology, with the relayed controller
 behind the BMC; the hardware; a bundle; a controller set for each controller; and, with `--machine`, the machine, the
 plain data scenarios run on. What the capture cannot give, such as the host's timings and the signals behind its
-readings, is written as a stand-in, and a served node lists each as provisional. [author.md](author.md) says what each
+readings, is written as a stand-in, and a served node lists each as provisional. [author.md][roost: author.md] says what each
 file holds.
+
+A server's PCI functions are in no Redfish capture. `tyto roost pci` writes them into the tree from what `lspci` or sysfs lists
+on the server: [the PCI layout][roost: PCI layout] of roost's guide has the commands. tyto does not serve them yet.
 
 ## 6. List what the roost does not yet say
 
@@ -115,7 +122,7 @@ $ echo $?
 failure. Each line here is a place a file could say more: the capture shows errors and refusals whose form the family
 leaves to its baseline, so they are gaps until you state them, and two counters the capture shows have no signal a
 scaffold can hold a reading in, so no row of the set binds them. The set scaffold wrote lists the capture, and the
-machine beside it, so `gaps` holds the set's bindings to the capture. [author.md](author.md) lists the classes. Closing
+machine beside it, so `gaps` holds the set's bindings to the capture. [author.md][roost: author.md] lists the classes. Closing
 gaps and replacing stand-ins with what you know of the machine is the hand-written part of the loop.
 
 ## 7. Check the roost
@@ -127,7 +134,7 @@ $ echo $?
 0
 ```
 
-`roost check` reads every file and holds each to the rest, as a node would at its start. Run it after every edit. On a
+`tyto roost check` reads every file and holds each to the rest, as a node would at its start. Run it after every edit. On a
 roost that passes it prints one line first, `roost sha256:<hex>`: the digest of the roost's own files, which moves with
 every edit and names, in a report, the roost it was made on. `--roost-revision` adds a label of your own beside it;
 `make scenarios` and `make gate` fill one in from `git describe` of the roost, when the roost is a git work tree of its own.
@@ -153,7 +160,7 @@ $ kill %1
 ```
 $ mkdir ~/lab/scenarios
 $ cat > ~/lab/scenarios/power-button.yaml <<'EOF'
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [system]
 steps:
@@ -196,11 +203,15 @@ unit1/bmc/L1: same
 Compare serves each set as `tyto serve` would, captures the node with tyto's own capture, and holds every answer to the
 capture the set lists first: here the sanitized capture, which the machine beside it was copied from. `same` says tyto
 serves what the capture holds. It says nothing of the hardware the capture was taken from. A difference is reported by
-path, class and count, never by value; [capture.md](capture.md#compare-what-is-served-with-what-was-captured) lists the
-classes.
+path, class and count, never by value; [compare.md](compare.md) lists the classes.
 
 ## Round again
 
 Each pass through the loop leaves the roost saying more: state a gap in the family or the tree, replace a stand-in,
 take another capture in another state, then check, run the scenarios and compare again. When you are done with this
 walk-through, remove `~/lab`, `~/lab-accounts`, `~/lab-fast.yaml` and `~/lab-gates.txt`.
+
+[roost: author.md]: https://github.com/sineferro/roost/blob/main/docs/guides/author.md
+[roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout
+[roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
+[roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md

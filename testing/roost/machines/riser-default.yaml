@@ -1,5 +1,5 @@
 # The riser machine, on the platform that states none of the riser's fault data. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: riser
 platformId: riser-default

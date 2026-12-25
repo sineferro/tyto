@@ -11,24 +11,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 const (
-	gpuApplying = machine.Key("gpu1.fw.applying")
-	gpuDark     = machine.Key("f:gpu1.dark")
-	gpuFallback = machine.Key("f:gpu1.fallback")
-	fruApplying = machine.Key("fru1.fw.applying")
+	gpuApplying = statekey.Key("gpu1.fw.applying")
+	gpuDark     = statekey.Key("f:gpu1.dark")
+	gpuFallback = statekey.Key("f:gpu1.fallback")
+	fruApplying = statekey.Key("fru1.fw.applying")
 )
 
 var (
-	gpuVBIOSActive   = machine.Slot("gpu1", "vbios", machine.Active)
-	gpuVBIOSPending  = machine.Slot("gpu1", "vbios", machine.Pending)
-	gpuVBIOSApplying = machine.Slot("gpu1", "vbios", machine.Applying)
-	gpuSerialKey     = machine.Serial("gpu1")
+	gpuVBIOSActive   = statekey.Slot("gpu1", "vbios", statekey.Active)
+	gpuVBIOSPending  = statekey.Slot("gpu1", "vbios", statekey.Pending)
+	gpuVBIOSApplying = statekey.Slot("gpu1", "vbios", statekey.Applying)
+	gpuSerialKey     = statekey.Serial("gpu1")
 )
 
 // flashRules are the rules of the flash rig's gpu: its firmware fw and vbios both stated, with the outcome o. The gpu
@@ -46,7 +47,7 @@ func flashRules(o platform.FirmwareRule) *platform.Hardware {
 	return hw
 }
 
-func flashState() map[machine.Key]machine.Value {
+func flashState() map[statekey.Key]machine.Value {
 	s := slotState()
 	s[gpuVBIOSActive] = valid("v1")
 	s[gpuSerialKey] = valid("S1")
@@ -78,10 +79,10 @@ func cutAC() machine.Command { return cmd(operator, machine.Feed{Feed: "feed-a"}
 
 func restoreAC() machine.Command { return cmd(operator, machine.Feed{Feed: "feed-a", On: true}) }
 
-func gone(k machine.Key) machine.Change { return machine.Change{Key: k, Gone: true} }
+func gone(k statekey.Key) machine.Change { return machine.Change{Key: k, Gone: true} }
 
 // wantNo requires every key to be held by no one.
-func wantNo(t testing.TB, m machine.Machine, keys ...machine.Key) {
+func wantNo(t testing.TB, m machine.Machine, keys ...statekey.Key) {
 	t.Helper()
 	for k := range read(m.View(), keys...) {
 		t.Errorf("%s is held", k)
@@ -188,10 +189,10 @@ func TestFlashRuns(t *testing.T) {
 				constraint string
 				prepare    func(*testing.T, *machine.Core)
 			}{
-				{"by a part applying", machine.Applying, func(t *testing.T, m *machine.Core) {
+				{"by a part applying", statekey.Applying, func(t *testing.T, m *machine.Core) {
 					mustDo(t, m, flash(bmc, "fru1", "9", time.Minute), machine.Applied)
 				}},
-				{"by a dark part", machine.FaultDark, func(t *testing.T, m *machine.Core) {
+				{"by a dark part", statekey.FaultDark, func(t *testing.T, m *machine.Core) {
 					applied(t, m, flash(bmc, "fru1", "9", time.Minute), cutAC(), restoreAC())
 				}},
 			} {
@@ -199,7 +200,7 @@ func TestFlashRuns(t *testing.T) {
 					hw := flashRules(platform.FirmwareRule{})
 					hw.FirmwareRules["fru.fw"] = platform.FirmwareRule{RealisedBy: fw.None, Interrupted: platform.Dark}
 					state := flashState()
-					state[machine.Serial("fru1")] = valid("F1")
+					state[statekey.Serial("fru1")] = valid("F1")
 					m, _ := driven(t, rigOpts{hw: hw, state: state})
 					c.prepare(t, m)
 					mustDo(t, m, stageImage("gpu1", "8"), machine.Applied)
@@ -253,7 +254,7 @@ func TestFlashGate(t *testing.T) {
 	t.Run("a part of a flasher with no AC", func(t *testing.T) {
 		m, _ := flashRig(t, platform.FirmwareRule{})
 		mustDo(t, m, cutAC(), machine.Applied)
-		if r := m.Do(flash(bmc, "gpu1", "2", time.Second)); r.Outcome != machine.Refused || r.Constraint != machine.ACOff {
+		if r := m.Do(flash(bmc, "gpu1", "2", time.Second)); r.Outcome != machine.Refused || r.Constraint != statekey.ACOff {
 			t.Errorf("Do = %+v, want refused with no AC", r)
 		}
 	})
@@ -264,6 +265,83 @@ func TestFlashGate(t *testing.T) {
 			t.Errorf("Do = %+v, want refused by dark", r)
 		}
 	})
+}
+
+// What a write of an image finds: a part that is out or dark, or an image of the same firmware being applied.
+func TestWriteSlotGate(t *testing.T) {
+	stage := func(from machine.Source, slot string) machine.Command {
+		return cmd(from, machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: slot, Version: "3"})
+	}
+	applying := flashes(bmc, image("gpu1", "fw", "2", time.Minute))
+	for _, c := range []struct {
+		name       string
+		before     []machine.Command
+		constraint string // of a controller's, "" where it is taken
+	}{
+		{"a part that is in", nil, ""},
+		{"a part applying another firmware", []machine.Command{flashes(bmc, image("gpu1", "vbios", "2", time.Minute))}, ""},
+		{"a part applying the firmware", []machine.Command{applying}, statekey.Applying},
+		{"a part that is out", []machine.Command{gpu1Gone}, statekey.FaultAbsent},
+		{"a dark part", []machine.Command{applying, cutAC(), restoreAC()}, statekey.FaultDark},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := rigOpts{hw: flashRules(platform.FirmwareRule{Interrupted: platform.Dark}), state: flashState()}
+			m, _ := driven(t, o)
+			applied(t, m, c.before...)
+			want := machine.Result{Outcome: machine.Refused, Constraint: c.constraint}
+			if c.constraint == "" {
+				want = machine.Result{Outcome: machine.Applied}
+			}
+			if r := m.Do(stage(bmc, statekey.Pending)); r != want {
+				t.Errorf("a controller's write = %+v, want %+v", r, want)
+			}
+			if r := m.Do(flash(bmc, "gpu1", "3", time.Minute)); r != want {
+				t.Errorf("a flash = %+v, want %+v", r, want)
+			}
+			applied(t, m, stage(operator, statekey.Active), stage(operator, statekey.Pending))
+			wantSlot(t, m.View(), "gpu1", "3", "3")
+			restoresInto(t, m, o, "the state the operator's write left")
+		})
+	}
+	t.Run("the operator's pending image takes the place of the one applied, and leaves the part's others", func(t *testing.T) {
+		m, clk := flashRig(t, platform.FirmwareRule{})
+		mustDo(t, m, flashes(bmc, image("gpu1", "fw", "2", time.Minute), image("gpu1", "vbios", "v2", time.Minute)),
+			machine.Applied)
+		mustDo(t, m, stage(operator, statekey.Pending), machine.Applied)
+		wantNo(t, m, gpuApplying, gpuFallback)
+		clk.Advance(time.Minute)
+		wantSlot(t, m.View(), "gpu1", "1", "3")
+		wantValue(t, m, gpuVBIOSPending, "v2", "once its apply ended")
+	})
+}
+
+// A part that is taken out takes its images with it: a flash of it is cut, no reset realises what it holds pending, and the
+// part put in its place has none of them.
+func TestFlashOfPartOut(t *testing.T) {
+	back := cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent, Clear: true})
+	t.Run("a flash under way is cut", func(t *testing.T) {
+		m, clk := flashRig(t, platform.FirmwareRule{})
+		applied(t, m, flash(bmc, "gpu1", "2", time.Minute), gpu1Gone)
+		clk.Advance(time.Hour)
+		wantSlot(t, m.View(), "gpu1", "1", "")
+		wantValue(t, m, gpuFallback, "fallback", "after the part was taken out")
+	})
+	for _, c := range []struct {
+		name string
+		act  machine.Command
+		want string
+	}{
+		{"the part put back has been without power", back, "2"},
+		{"another part has none", cmd(operator, machine.Replace{Component: "gpu1", Serial: "S2"}), "1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, _ := flashRig(t, platform.FirmwareRule{})
+			applied(t, m, flash(bmc, "gpu1", "2", 0), gpu1Gone, reset(operator, machine.ACCycle))
+			wantSlot(t, m.View(), "gpu1", "1", "2")
+			mustDo(t, m, c.act, machine.Applied)
+			wantSlot(t, m.View(), "gpu1", c.want, "")
+		})
+	}
 }
 
 func TestFlashInterrupted(t *testing.T) {
@@ -389,7 +467,7 @@ func TestFlashInterrupted(t *testing.T) {
 				m, _ := flashRig(t, platform.FirmwareRule{})
 				mustDo(t, m, flash(bmc, c.part, "2", time.Minute), machine.Applied)
 				mustDo(t, m, c.c, machine.Applied)
-				_, applying := m.View().Value(machine.Slot(c.part, "fw", machine.Applying))
+				_, applying := m.View().Value(statekey.Slot(c.part, "fw", statekey.Applying))
 				if applying == c.interrupt {
 					t.Errorf("applying %v after it, want an interrupt: %v", applying, c.interrupt)
 				}
@@ -399,7 +477,7 @@ func TestFlashInterrupted(t *testing.T) {
 			for _, op := range []machine.PowerOp{machine.Restart, machine.Shutdown} {
 				t.Run(string(op), func(t *testing.T) {
 					hw := flashRules(platform.FirmwareRule{})
-					hw.Statechart["host"] = chart("", []string{machine.PowerRegion, machine.BootProgress},
+					hw.Statechart["host"] = chart("", []string{statekey.PowerRegion, statekey.BootProgress},
 						map[string]string{"ac-loss": "propagate"}, nil)
 					state := flashState()
 					state[hostBoot] = valid(complete)
@@ -407,10 +485,10 @@ func TestFlashInterrupted(t *testing.T) {
 					mustDo(t, m, flash(bmc, "bmc0", "2", time.Hour), machine.Applied)
 					mustDo(t, m, cmd(bmc, machine.Power{Computer: "host", Op: op}), machine.Applied)
 					clk.Advance(time.Hour - time.Second)
-					if v := read(m.View(), hostPower); op == machine.Shutdown && v[hostPower] != valid(machine.PowerOff) {
+					if v := read(m.View(), hostPower); op == machine.Shutdown && v[hostPower] != valid(statekey.PowerOff) {
 						t.Fatalf("the host is %+v after its OS was asked to shut down, want off", v)
 					}
-					wantValue(t, m, machine.Slot("bmc0", "fw", machine.Applying), "2", "after the OS acted")
+					wantValue(t, m, statekey.Slot("bmc0", "fw", statekey.Applying), "2", "after the OS acted")
 					clk.Advance(time.Second)
 					wantSlot(t, m.View(), "bmc0", "1", "2")
 				})
@@ -440,7 +518,7 @@ func TestFlashInterrupted(t *testing.T) {
 		})
 		t.Run("a reset of a computer that is off reaches nothing", func(t *testing.T) {
 			state := flashState()
-			state[hostPower], state[nodePower] = valid(machine.PowerOff), valid(machine.Standby)
+			state[hostPower], state[nodePower] = valid(statekey.PowerOff), valid(statekey.Standby)
 			m, _ := driven(t, rigOpts{hw: flashRules(platform.FirmwareRule{}), state: state})
 			mustDo(t, m, flash(bmc, "gpu1", "2", time.Minute), machine.Applied)
 			mustDo(t, m, reset(operator, machine.HostReset), machine.Applied)
@@ -499,11 +577,11 @@ func TestFlashSnapshot(t *testing.T) {
 	t.Run("T-MODEL-363", func(t *testing.T) {
 		for _, c := range []struct {
 			name  string
-			state map[machine.Key]machine.Value
+			state map[statekey.Key]machine.Value
 		}{
-			{"an applying slot", map[machine.Key]machine.Value{gpuApplying: valid("2")}},
-			{"a dark part", map[machine.Key]machine.Value{gpuDark: {Validity: machine.Valid}}},
-			{"a fallback mark", map[machine.Key]machine.Value{gpuFallback: valid("fallback")}},
+			{"an applying slot", map[statekey.Key]machine.Value{gpuApplying: valid("2")}},
+			{"a dark part", map[statekey.Key]machine.Value{gpuDark: {Validity: machine.Valid}}},
+			{"a fallback mark", map[statekey.Key]machine.Value{gpuFallback: valid("fallback")}},
 		} {
 			t.Run("the initial state names "+c.name, func(t *testing.T) {
 				state := flashState()
@@ -513,14 +591,14 @@ func TestFlashSnapshot(t *testing.T) {
 		}
 		t.Run("the operator writes no applying slot", func(t *testing.T) {
 			m, _ := flashRig(t, platform.FirmwareRule{})
-			w := machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: machine.Applying, Version: "2"}
+			w := machine.WriteSlot{Component: "gpu1", Firmware: "fw", Slot: statekey.Applying, Version: "2"}
 			mustDo(t, m, cmd(operator, w), machine.Invalid)
 			mustDo(t, m, cmd(bmc, w), machine.Invalid)
 			wantNo(t, m, gpuApplying)
 		})
 		t.Run("the operator sets neither mark as a fault", func(t *testing.T) {
 			m, _ := flashRig(t, platform.FirmwareRule{})
-			for _, name := range []string{machine.FaultDark, machine.FaultFallback} {
+			for _, name := range []string{statekey.FaultDark, statekey.FaultFallback} {
 				mustDo(t, m, cmd(operator, machine.Fault{Target: "gpu1", Name: name}), machine.Invalid)
 			}
 		})
@@ -551,8 +629,8 @@ func TestFlashSnapshot(t *testing.T) {
 			}},
 			{"an applying slot with no AC", func(v map[string]any) {
 				st := v["state"].(map[string]any)
-				st[string(nodePower)] = map[string]any{"text": machine.ACOff, "validity": "valid"}
-				st[string(hostPower)] = map[string]any{"text": machine.PowerOff, "validity": "valid"}
+				st[string(nodePower)] = map[string]any{"text": statekey.ACOff, "validity": "valid"}
+				st[string(hostPower)] = map[string]any{"text": statekey.PowerOff, "validity": "valid"}
 			}},
 			{"a dark part applying", func(v map[string]any) {
 				v["state"].(map[string]any)[string(gpuDark)] = map[string]any{"text": "", "validity": "valid"}
@@ -708,7 +786,7 @@ func TestOutcomeMarks(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		rule platform.FirmwareRule
-		mark machine.Key
+		mark statekey.Key
 	}{
 		{"a recovery", platform.FirmwareRule{Interrupted: platform.Recovery, Recovery: "BOOT-1"}, ""},
 		{"a dark part", platform.FirmwareRule{Interrupted: platform.Dark}, gpuDark},
@@ -745,67 +823,4 @@ func TestDarkNeedsSerial(t *testing.T) {
 	if !errors.Is(err, machine.ErrUnreplaceable) {
 		t.Errorf("New = %v, want the part refused as one no replace brings back", err)
 	}
-}
-
-func TestStandbyPower(t *testing.T) {
-	for _, c := range []struct {
-		name, part string
-		events     map[string]string
-		ok         bool
-	}{
-		{"a power-off down to the part holding the controller's image", "bmc0", map[string]string{"power-off": "propagate"},
-			false},
-		{"standby down to it", "bmc0", map[string]string{"standby": "propagate"}, false},
-		{"a dc cycle down to it", "bmc0", map[string]string{"dc-cycle": "propagate"}, false},
-		{"a host reset it takes as a power-off", "bmc0", map[string]string{"host-reset": "power-off"}, false},
-		{"AC loss down to it", "bmc0", map[string]string{"ac-loss": "propagate"}, true},
-		{"a host reset down to it", "bmc0", map[string]string{"host-reset": "propagate"}, true},
-		{"a power-off it takes as a host reset", "bmc0", map[string]string{"power-off": "host-reset"}, true},
-		{"a power-off down to a part with no controller's image", "fru1", map[string]string{"power-off": "propagate"}, true},
-		{"a power-off it takes as AC loss", "bmc0", map[string]string{"power-off": "ac-loss"}, false},
-		{"a power-off it takes as an AC cycle", "bmc0", map[string]string{"power-off": "ac-cycle"}, false},
-		{"a dc cycle it takes as an AC cycle", "bmc0", map[string]string{"dc-cycle": "ac-cycle"}, false},
-		{"a host reset it takes as AC loss", "bmc0", map[string]string{"host-reset": "ac-loss"}, false},
-		{"a PERST it takes as standby", "bmc0", map[string]string{"perst": "standby"}, false},
-		{"a power-on it takes as an AC cycle", "bmc0", map[string]string{"power-on": "ac-cycle"}, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			hw := flashRules(platform.FirmwareRule{})
-			hw.Statechart[c.part] = chart("host", nil, c.events, nil)
-			_, err := machine.New(machine.Config{SKU: "rig", Hardware: hw, State: flashState(), Clock: clock.NewDriven(epoch),
-				History: 16})
-			if (err == nil) != c.ok || err != nil && !errors.Is(err, machine.ErrStandby) {
-				t.Errorf("New = %v, want taken: %v", err, c.ok)
-			}
-		})
-	}
-	for _, c := range []struct {
-		name   string
-		parent map[string]string
-		ok     bool
-	}{
-		{"a power-off the part above takes as AC loss, passed down", map[string]string{"power-off": "ac-loss"}, false},
-		{"AC loss the part above passes down", map[string]string{"ac-loss": "propagate"}, true},
-		{"a host reset the part above passes down, which takes no power", map[string]string{"host-reset": "propagate"}, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			hw := flashRules(platform.FirmwareRule{})
-			hw.Statechart["fru1"] = chart("host", nil, c.parent, nil)
-			hw.Statechart["bmc0"] = chart("fru1", nil, map[string]string{"ac-loss": "propagate"}, nil)
-			_, err := machine.New(machine.Config{SKU: "rig", Hardware: hw, State: flashState(), Clock: clock.NewDriven(epoch),
-				History: 16})
-			if (err == nil) != c.ok || err != nil && !errors.Is(err, machine.ErrStandby) {
-				t.Errorf("New = %v, want taken: %v", err, c.ok)
-			}
-		})
-	}
-	t.Run("a chart whose parts are each other's parent is refused, not followed for ever", func(t *testing.T) {
-		hw := flashRules(platform.FirmwareRule{})
-		hw.Statechart["fru1"] = chart("bmc0", nil, map[string]string{"ac-loss": "propagate"}, nil)
-		hw.Statechart["bmc0"] = chart("fru1", nil, map[string]string{"ac-loss": "propagate"}, nil)
-		if _, err := machine.New(machine.Config{SKU: "rig", Hardware: hw, State: flashState(), Clock: clock.NewDriven(epoch),
-			History: 16}); err == nil {
-			t.Error("New took a chart with a cycle")
-		}
-	})
 }

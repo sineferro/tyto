@@ -6,17 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 var (
 	epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
-	hostPower = machine.Region("host", machine.PowerRegion)
-	hostOrder = machine.Region("host", machine.BootEntries)
+	hostPower = statekey.Region("host", statekey.PowerRegion)
+	hostOrder = statekey.Region("host", statekey.BootEntries)
 	operator  = machine.Source{Kind: machine.Operator}
 	ctl       = machine.Source{Kind: machine.Controller, ID: "ctl"}
 )
@@ -48,17 +49,18 @@ func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
 			Wiring: map[string]platform.Wiring{"ctl": {Power: "host", Flash: []string{"bios", "bmc"}}, "peer": {Power: "other"}},
 			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset"},
 				"bmc.image": {RealisedBy: "controller-reset"}},
-			Statechart: map[string]platform.Chart{"host": {Regions: []string{machine.PowerRegion, machine.BootProgress},
+			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
 				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}},
-				"other": {Regions: []string{machine.PowerRegion}, ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p,
+				"other": {Regions: []string{statekey.PowerRegion}, ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p,
 					"host-reset": p, "dc-cycle": p, "ac-cycle": p}},
 				"bios": {Parent: "host", Regions: []string{"firmware-activation"},
 					ParentEvents: map[string]string{"host-reset": p, "dc-cycle": p}}}},
-		State: map[machine.Key]machine.Value{machine.UnitPower: valid(machine.Main), hostPower: valid(machine.PowerOn),
-			machine.Region("host", machine.BootProgress): valid("Booted"), hostOrder: valid(orderAB),
-			machine.Slot("bios", "fw", machine.Active): valid("1.0"), machine.Slot("bmc", "image", machine.Active): valid("1.0"),
-			machine.Region("other", machine.PowerRegion):  valid(machine.PowerOff),
-			machine.Slot("bmc", "image", machine.Pending): valid("2.0")},
+		State: map[statekey.Key]machine.Value{statekey.UnitPower: valid(statekey.Main), hostPower: valid(statekey.PowerOn),
+			statekey.Region("host", statekey.BootProgress): valid("Booted"), hostOrder: valid(orderAB),
+			statekey.Slot("bios", "fw", statekey.Active): valid("1.0"), statekey.Slot("bmc", "image",
+				statekey.Active): valid("1.0"),
+			statekey.Region("other", statekey.PowerRegion):  valid(statekey.PowerOff),
+			statekey.Slot("bmc", "image", statekey.Pending): valid("2.0"), statekey.Serial("bios"): valid("SN-1")},
 		Hosts: map[string]machine.Host{"host": {Complete: "Booted", OS: machine.OSHonours,
 			Post: []machine.Step{{State: "Init", For: time.Second}, {State: "Booted"}}}}})
 	if err != nil {

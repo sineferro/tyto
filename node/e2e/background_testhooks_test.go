@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 )
@@ -22,7 +23,7 @@ func TestBackgroundPanic(t *testing.T) {
 	onMove := func(t *testing.T) *atomic.Bool {
 		t.Helper()
 		var armed atomic.Bool
-		t.Cleanup(controller.OnMove(func() {
+		t.Cleanup(update.OnMove(func() {
 			if armed.CompareAndSwap(true, false) {
 				panic("a bug in the update")
 			}
@@ -76,12 +77,12 @@ func TestBackgroundPanic(t *testing.T) {
 				adminWant(t, r.n, 204, "POST", "/admin/v1/machine/remove", `{"component":"psu2"}`)
 			},
 			func(t *testing.T, r *replay) {
-				if got := r.fetch(t, "GET", boardMgr); got.Status != 503 || r.n.Lives() != 0 {
+				if got := r.Fetch(t, "GET", boardMgr); got.Status != 503 || r.n.Lives() != 0 {
 					t.Errorf("the controller that panicked answers %d in life %d, want 503 in the first", got.Status, r.n.Lives())
 				}
 				adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"satellite"}`)
 				r.clk.Advance(10 * time.Minute)
-				if got := r.fetch(t, "GET", boardMgr); got.Status != 200 {
+				if got := r.Fetch(t, "GET", boardMgr); got.Status != 200 {
 					t.Errorf("the controller answers %d after its reset, want 200", got.Status)
 				}
 			}},
@@ -89,7 +90,7 @@ func TestBackgroundPanic(t *testing.T) {
 			func(t *testing.T) *replay { return phasedNode(t, "", "") },
 			func(t *testing.T, r *replay) {
 				pushImage(t, r, imageGood)
-				runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+				runOf(t, r, update.RunRunning, update.PhaseVerify)
 				onMove(t).Store(true)
 				r.clk.Advance(verifyTime)
 			}, nil},
@@ -97,9 +98,9 @@ func TestBackgroundPanic(t *testing.T) {
 			func(t *testing.T) *replay { return phasedNode(t, "", "") },
 			func(t *testing.T, r *replay) {
 				pushImage(t, r, imageGood)
-				runOf(t, r, controller.RunRunning, controller.PhaseVerify)
+				runOf(t, r, update.RunRunning, update.PhaseVerify)
 				r.clk.Advance(verifyTime)
-				runOf(t, r, controller.RunRunning, controller.PhaseApply)
+				runOf(t, r, update.RunRunning, update.PhaseApply)
 				onMove(t).Store(true)
 				r.clk.Advance(applyTime)
 			}, nil},

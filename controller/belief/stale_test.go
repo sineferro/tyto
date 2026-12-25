@@ -7,75 +7,56 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // fixed is an instant of fixed values.
-type fixed map[machine.Key]machine.Value
+type fixed map[statekey.Key]machine.Value
 
 func (fixed) Now() time.Time { return time.Time{} }
 func (fixed) Seq() uint64    { return 7 }
-func (h fixed) Value(k machine.Key) (machine.Value, bool) {
+func (h fixed) Value(k statekey.Key) (machine.Value, bool) {
 	v, ok := h[k]
 	return v, ok
 }
 
-func TestFrozen(t *testing.T) {
-	t.Run("a frozen view is dated by the clock, holds its samples, and keeps the beliefs under Truth", func(t *testing.T) {
+func TestTruthOfACopy(t *testing.T) {
+	t.Run("a view over a truth that goes on is dated by the clock, and keeps the beliefs apart from it", func(t *testing.T) {
 		w := worldOf(t, "s", asked(rule("boot-order", platform.DesyncDropped)))
 		w.arm("boot-order", 1)
 		w.write("b", "a")
-		view := w.b.View()
-		if v, _ := view.Value(hostOrder); v.Text != orderBA {
-			t.Fatalf("the controller sees %s, want the order it believes", v.Text)
-		}
-		samples := map[string]belief.Sample{"e": {Value: valid("5"), At: epoch}}
-		f := belief.Frozen(view, w.clk, samples, nil)
+		view := w.b.Beliefs().Over(controller.Ongoing(w.core.View(), w.clk))
 		w.clk.Advance(time.Hour)
-		if got := f.Now(); !got.Equal(w.clk.Now()) {
-			t.Errorf("a frozen view is dated %s, want the clock's %s", got, w.clk.Now())
-		}
-		if v, _ := f.Value(hostOrder); v.Text != orderBA {
-			t.Errorf("a frozen view shows %s, want the belief it held", v.Text)
-		}
-		s, ok := f.(controller.Sampled)
-		if !ok {
-			t.Fatal("a frozen view holds no samples")
-		}
-		if v, at, known := s.Sample("e"); !known || v.Text != "5" || !at.Equal(epoch) {
-			t.Errorf("sample e = %+v %s %v, want the 5 it held", v, at, known)
-		}
-		if _, _, known := s.Sample("other"); known {
-			t.Error("a frozen view knows an entry it holds none of")
-		}
-		truth := belief.Truth(f)
-		if v, _ := truth.Value(hostOrder); v.Text != orderAB {
-			t.Errorf("the truth under a frozen view shows %s, want the machine's %s", v.Text, orderAB)
-		}
-		if !truth.Now().Equal(w.clk.Now()) {
-			t.Error("the truth under a frozen view is not dated by the clock")
-		}
-		if _, ok := truth.(controller.Sampled); !ok {
-			t.Error("the truth under a frozen view lost its samples")
+		for what, c := range map[string]struct {
+			snap machine.Instant
+			want string
+		}{"the view": {view, orderBA}, "the truth beneath it": {belief.Truth(view), orderAB}} {
+			if v, _ := c.snap.Value(hostOrder); v.Text != c.want {
+				t.Errorf("%s shows %s, want %s", what, v.Text, c.want)
+			}
+			if got := c.snap.Now(); !got.Equal(w.clk.Now()) {
+				t.Errorf("%s is dated %s, want the clock's %s", what, got, w.clk.Now())
+			}
 		}
 	})
 }
 
 func TestStaleReport(t *testing.T) {
 	since := epoch.Add(time.Minute)
-	key := func(n int) machine.Key { return machine.Region("c"+strconv.Itoa(n), machine.PowerRegion) }
+	key := func(n int) statekey.Key { return statekey.Region("c"+strconv.Itoa(n), statekey.PowerRegion) }
 	t.Run("a controller with no belief lists what the copy shows otherwise, each by stale", func(t *testing.T) {
 		copy := fixed{hostPower: valid("on"), hostOrder: valid("x"), key(1): valid("1")}
 		truth := fixed{hostPower: valid("off"), hostOrder: valid("x"), key(2): valid("2")}
-		got := belief.StaleReport("bmc", copy, truth, []machine.Key{hostPower, hostOrder, key(1), key(2), key(3)}, since)
+		got := belief.StaleReport("bmc", copy, truth, []statekey.Key{hostPower, hostOrder, key(1), key(2), key(3)}, since)
 		if got.Controller != "bmc" || len(got.Differs) != 3 || got.Unlisted != 0 {
 			t.Fatalf("report %+v, want three rows", got)
 		}
 		for i, want := range []struct {
-			key           machine.Key
+			key           statekey.Key
 			truth, belief *string
 		}{{key(1), nil, text("1")}, {key(2), text("2"), nil}, {hostPower, text("off"), text("on")}} {
 			d := got.Differs[i]
@@ -90,7 +71,7 @@ func TestStaleReport(t *testing.T) {
 	})
 	t.Run("rows past the most listed are counted, and a copy that is the truth lists none", func(t *testing.T) {
 		copy, truth := fixed{}, fixed{}
-		var keys []machine.Key
+		var keys []statekey.Key
 		for i := range 300 {
 			keys = append(keys, key(i))
 			truth[key(i)] = valid("1")
@@ -112,7 +93,7 @@ func TestStaleReport(t *testing.T) {
 			t.Fatalf("report %+v, want the one belief", own)
 		}
 		held := w.b.View()
-		keys := []machine.Key{hostOrder}
+		keys := []statekey.Key{hostOrder}
 		rep := w.b.Stale(held, keys, since)
 		if len(rep.Differs) != 1 || rep.Differs[0].Cause.By == belief.ByStale || rep.Differs[0].Cause.ID != id ||
 			len(rep.Armed) != 1 {
@@ -127,7 +108,7 @@ func TestStaleReport(t *testing.T) {
 		}
 		w.operate(machine.Power{Computer: "host", Op: machine.Off})
 		w.clk.Advance(time.Minute)
-		gone := w.b.Stale(held, []machine.Key{hostPower}, since)
+		gone := w.b.Stale(held, []statekey.Key{hostPower}, since)
 		var power *belief.Differ
 		for i := range gone.Differs {
 			if gone.Differs[i].Key == hostPower.String() {

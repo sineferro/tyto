@@ -1,5 +1,5 @@
 # One computer, a BMC and two relayed controllers, each flashed through its own controller. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-pair
 computers:

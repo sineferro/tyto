@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
@@ -106,7 +106,7 @@ func Image() []byte {
 // Recipe is an emulation file of a controller at the level L1 that lists the image of the SHA-256 listed: two flashes, the
 // first with the environment in its middle, and two network ports, the environment taking the address of each.
 func Recipe(listed string) string {
-	return "apiVersion: tyto/v1\nkind: Emulation\nrecipes:\n  - levels: [L1]\n    images: [{sha256: " + listed + "}]\n" +
+	return "apiVersion: roost/v1\nkind: Emulation\nrecipes:\n  - levels: [L1]\n    images: [{sha256: " + listed + "}]\n" +
 		"    machine: {type: ast2600-evb}\n    storage:\n" +
 		"      - {as: flash, size: 32KiB, pieces: [{at: 4KiB}, {at: 0, length: 1KiB}]}\n" +
 		"      - {as: flash, index: 2, size: 8KiB}\n" +

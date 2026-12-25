@@ -22,14 +22,16 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // site is a web server an image is fetched from, on loopback, which counts the requests it saw.
@@ -120,11 +122,11 @@ func simpleBody(image, protocol string) string {
 
 // fetching is the update rig's update service, taking SimpleUpdates over HTTP and HTTPS. dials counts the connections
 // the controller opens.
-func fetching(t testing.TB, dials *atomic.Int32, mutate ...func(*controller.Update)) func() controller.Update {
+func fetching(t testing.TB, dials *atomic.Int32, mutate ...func(*update.Config)) func() update.Config {
 	needsHooks(t)
-	return func() controller.Update {
+	return func() update.Config {
 		u := updated()
-		u.Fetch = &controller.Fetch{Protocols: []string{"HTTP", "HTTPS"}, Limit: time.Minute}
+		u.Fetch = &update.Fetch{Protocols: []string{"HTTP", "HTTPS"}, Limit: time.Minute}
 		dialing(u.Fetch, func(ctx context.Context, network, addr string) (net.Conn, error) {
 			dials.Add(1)
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
@@ -179,7 +181,7 @@ func arrived(t *testing.T, ch <-chan struct{}) {
 
 // wantFailed fails unless a is the answer to an update whose fetch failed, as the roost states it where it states
 // nothing: a Task that ended in an exception in the transfer, and a run that was refused there and has no digest.
-func wantFailed(t *testing.T, what string, a controller.Answer, l *controller.Ledger) {
+func wantFailed(t *testing.T, what string, a controller.Answer, l *update.Ledger) {
 	t.Helper()
 	loc, state, status, msgs := taskOf(t, a)
 	if loc != tasks+"/1" || state != "Exception" || status != "Critical" ||
@@ -187,12 +189,12 @@ func wantFailed(t *testing.T, what string, a controller.Answer, l *controller.Le
 		t.Errorf("%s: the Task is %q %s %s %q, want %s/1 Exception Critical Update.1.0.TransferFailed", what, loc, state, status,
 			msgs, tasks)
 	}
-	wantRun(t, what, l, controller.Run{Target: "simple-update", State: "refused", Phase: "transfer", Task: tasks + "/1"})
+	wantRun(t, what, l, update.Run{Target: "simple-update", State: "refused", Phase: "transfer", Task: tasks + "/1"})
 }
 
 // wantNoTrace fails if anything the controller shows holds one of the needles: the answer, the ledger, the
 // Task, or the unmodelled list.
-func wantNoTrace(t *testing.T, what string, w *wrig, l *controller.Ledger, a controller.Answer, needles ...string) {
+func wantNoTrace(t *testing.T, what string, w *wrig, l *update.Ledger, a controller.Answer, needles ...string) {
 	t.Helper()
 	led, _ := json.Marshal(l.Report())
 	un, _ := json.Marshal(w.sim.Unmodelled())
@@ -225,7 +227,7 @@ func TestSimpleUpdate(t *testing.T) {
 		t.Run("a served image is judged as a pushed one is", func(t *testing.T) {
 			var dials atomic.Int32
 			srv := serve(t, true, plain(served(imgGood)))
-			eachUpdate(t, fetching(t, &dials), func(f family, w *wrig, l *controller.Ledger) {
+			eachUpdate(t, fetching(t, &dials), func(f family, w *wrig, l *update.Ledger) {
 				body := `{"ImageURI":"` + srv.uri("fw.bin") + `","TransferProtocol":"HTTPS","Username":"` + leak +
 					`","Password":"` + leak + `","Targets":["/redfish/v1/UpdateService/FirmwareInventory/BMC"],"Oem":{"x":1}}`
 				a := w.simple(body)
@@ -234,8 +236,8 @@ func TestSimpleUpdate(t *testing.T) {
 					t.Errorf("%s: the Task is %q %s %s, want %s/1 Completed OK", f.name, loc, state, status, tasks)
 				}
 				w.wantCommands("a fetched image the catalogue names", machine.WriteSlot{Component: "gpu1", Firmware: "firmware",
-					Slot: machine.Pending, Version: "v2"})
-				wantRun(t, f.name, l, controller.Run{Target: "simple-update", State: "completed", Phase: "done",
+					Slot: statekey.Pending, Version: "v2"})
+				wantRun(t, f.name, l, update.Run{Target: "simple-update", State: "completed", Phase: "done",
 					SHA256: hexOf(imgGood), Task: loc, Sets: map[string]string{"gpu1.firmware": "v2"}})
 				select {
 				case <-srv.closed:
@@ -337,7 +339,7 @@ func TestSimpleUpdate(t *testing.T) {
 					var dials atomic.Int32
 					srv := serve(t, true, plain(tc.handler))
 					image := srv.uri(cmp.Or(tc.path, "fw.bin"))
-					cfg := fetching(t, &dials, func(u *controller.Update) {
+					cfg := fetching(t, &dials, func(u *update.Config) {
 						if tc.limit > 0 {
 							u.Fetch.Limit = tc.limit
 						}
@@ -378,7 +380,7 @@ func TestSimpleUpdate(t *testing.T) {
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		}))
-		cfg := fetching(t, &dials, func(u *controller.Update) { u.FetchFailed, u.TooLarge = "bad-image", "verify-fail" })()
+		cfg := fetching(t, &dials, func(u *update.Config) { u.FetchFailed, u.TooLarge = "bad-image", "verify-fail" })()
 		w := updateRig(t, families[0], cfg)
 		for _, image := range []string{srv.uri("fw.bin"), huge.uri("fw.bin")} {
 			w.wantRefusal("a failed fetch", w.simple(simpleBody(image, "HTTPS")),
@@ -388,7 +390,7 @@ func TestSimpleUpdate(t *testing.T) {
 			got[0].Task != "" {
 			t.Errorf("the ledger holds %+v, want two runs refused in the transfer with no Task", got)
 		}
-		cfg = fetching(t, &dials, func(u *controller.Update) { u.FetchFailed = "verify-fail" })()
+		cfg = fetching(t, &dials, func(u *update.Config) { u.FetchFailed = "verify-fail" })()
 		w = updateRig(t, families[0], cfg)
 		_, state, _, msgs := taskOf(t, w.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")))
 		if state != "Exception" || !slices.Equal(msgs, []string{"Update.1.0.VerificationFailed"}) {
@@ -400,14 +402,14 @@ func TestSimpleUpdate(t *testing.T) {
 		for _, tc := range []struct {
 			what   string
 			image  []byte
-			mutate func(*controller.Update)
+			mutate func(*update.Config)
 		}{
 			{"one the catalogue sets", imgGood, nil},
 			{"one the catalogue refuses", imgBad, nil},
-			{"one nothing names where digests are stated", imgOther, func(u *controller.Update) { u.Mismatch = "verify-fail" }},
-			{"one nothing names where none is stated", imgOther, func(u *controller.Update) { u.Catalogue = nil }},
-			{"one an expectation refuses over the catalogue", imgGood, func(u *controller.Update) {
-				if _, err := u.Ledger.Expect(controller.Expectation{SHA256: hexOf(imgGood), Refuse: "bad-image"}); err != nil {
+			{"one nothing names where digests are stated", imgOther, func(u *update.Config) { u.Mismatch = "verify-fail" }},
+			{"one nothing names where none is stated", imgOther, func(u *update.Config) { u.Catalogue = nil }},
+			{"one an expectation refuses over the catalogue", imgGood, func(u *update.Config) {
+				if _, err := u.Ledger.Expect(update.Expectation{SHA256: hexOf(imgGood), Refuse: "bad-image"}); err != nil {
 					t.Fatal(err)
 				}
 			}},
@@ -493,10 +495,10 @@ func TestSimpleUpdate(t *testing.T) {
 				format(long[:256])},
 			{"no protocol, and a scheme none names", simpleBody("ftp://192.0.2.1/fw.bin", ""), format("ftp://192.0.2.1/fw.bin")},
 		} {
-			eachUpdate(t, fetching(t, &dials), func(f family, w *wrig, l *controller.Ledger) {
+			eachUpdate(t, fetching(t, &dials), func(f family, w *wrig, l *update.Ledger) {
 				want, args := tc.want(f)
 				w.wantRefusal(tc.what, w.simple(tc.body), want, args...)
-				wantRun(t, f.name+": "+tc.what, l, controller.Run{Target: "simple-update", State: "refused", Phase: "transfer"})
+				wantRun(t, f.name+": "+tc.what, l, update.Run{Target: "simple-update", State: "refused", Phase: "transfer"})
 				w.wantNoCommand(tc.what)
 			})
 		}
@@ -513,7 +515,7 @@ func TestSimpleUpdate(t *testing.T) {
 		if _, state, _, _ := taskOf(t, w.simple(simpleBody(srv.uri("fw.bin"), ""))); state != "Completed" {
 			t.Errorf("an image named by its http scheme: the Task is %s, want Completed", state)
 		}
-		cfg = fetching(t, &dials, func(u *controller.Update) { u.Fetch.Protocols = []string{"HTTPS"} })()
+		cfg = fetching(t, &dials, func(u *update.Config) { u.Fetch.Protocols = []string{"HTTPS"} })()
 		w = updateRig(t, families[0], cfg)
 		w.wantRefusal("an http address where only HTTPS is taken", w.simple(simpleBody(srv.uri("fw.bin"), "")),
 			families[0].forms.Format, srv.uri("fw.bin"), "ImageURI")
@@ -533,7 +535,7 @@ func TestSimpleUpdate(t *testing.T) {
 			secure := serve(t, true, plain(func(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, insecure.uri("fw.bin"), http.StatusFound)
 			}))
-			cfg := fetching(t, &dials, func(u *controller.Update) { u.Fetch.Protocols = tc.protocols })()
+			cfg := fetching(t, &dials, func(u *update.Config) { u.Fetch.Protocols = tc.protocols })()
 			w := updateRig(t, families[0], cfg)
 			if _, state, _, _ := taskOf(t, w.simple(simpleBody(secure.uri("fw.bin"), "HTTPS"))); state != tc.want ||
 				insecure.hits.Load() != tc.hits {
@@ -583,7 +585,7 @@ func TestSimpleUpdate(t *testing.T) {
 	t.Run("a refusal before the update begins fetches nothing and leaves no run", func(t *testing.T) {
 		var dials atomic.Int32
 		srv := serve(t, true, plain(served(imgGood)))
-		eachUpdate(t, fetching(t, &dials), func(f family, w *wrig, l *controller.Ledger) {
+		eachUpdate(t, fetching(t, &dials), func(f family, w *wrig, l *update.Ledger) {
 			body := simpleBody(srv.uri("fw.bin"), "HTTPS")
 			for what, h := range map[string]struct {
 				who  []wire.Header
@@ -649,7 +651,7 @@ func TestSimpleUpdate(t *testing.T) {
 			t.Errorf("a SimpleUpdate whose body broke off answered %d %s, want none", a.Status, a.Body)
 		}
 		wantRun(t, "a body that broke off", cfg.Ledger,
-			controller.Run{Target: "simple-update", State: "abandoned", Phase: "transfer"})
+			update.Run{Target: "simple-update", State: "abandoned", Phase: "transfer"})
 		if dials.Load() != 0 {
 			t.Errorf("%d connections for a body that broke off, want none", dials.Load())
 		}
@@ -660,7 +662,7 @@ func TestSimpleUpdate(t *testing.T) {
 		w := updateRig(t, families[0], fetching(t, &dials)())
 		w.wantRefusal("a buffered SimpleUpdate", w.write("POST", simpleURI, simpleBody("https://192.0.2.1/fw.bin", "HTTPS")),
 			families[0].forms.Unsupported)
-		w.wantUnmodelled("a buffered SimpleUpdate", controller.Unmodelled{Method: "POST", Path: simpleURI, Count: 1})
+		w.wantUnmodelled("a buffered SimpleUpdate", controller.UnmodelledWrite{Method: "POST", Path: simpleURI, Count: 1})
 		spy := relaySpy{Controller: controllertest.New(func(context.Context, controllertest.Seen) controller.Answer {
 			return controller.Answer{Status: 200}
 		})}
@@ -680,7 +682,7 @@ func TestSimpleUpdate(t *testing.T) {
 		}
 		w.wantRefusal("a SimpleUpdate", w.write("POST", simpleURI, `{"ImageURI":"https://192.0.2.1/fw.bin"}`),
 			families[0].forms.Unsupported)
-		w.wantUnmodelled("a SimpleUpdate", controller.Unmodelled{Method: "POST", Path: simpleURI, Count: 1})
+		w.wantUnmodelled("a SimpleUpdate", controller.UnmodelledWrite{Method: "POST", Path: simpleURI, Count: 1})
 	})
 }
 
@@ -699,7 +701,7 @@ func format(image string) func(family) (profile.Value[profile.Refusal], []string
 }
 
 func TestSimpleUpdateHolds(t *testing.T) {
-	waiting := func(t *testing.T) (*site, controller.Update, *wrig) {
+	waiting := func(t *testing.T) (*site, update.Config, *wrig) {
 		srv := serve(t, true, stalled(served(imgGood)))
 		cfg := fetching(t, new(atomic.Int32))()
 		return srv, cfg, updateRig(t, families[0], cfg)
@@ -737,7 +739,7 @@ func TestSimpleUpdateHolds(t *testing.T) {
 			t.Errorf("a fetch the reset overtook answered %+v, want none", a)
 		}
 		wantRun(t, "a reset mid-fetch", cfg.Ledger,
-			controller.Run{Target: "simple-update", State: "abandoned", Phase: "transfer"})
+			update.Run{Target: "simple-update", State: "abandoned", Phase: "transfer"})
 		w.after(bootPause)
 		for _, c := range w.m.Commands() {
 			if _, wrote := c.Act.(machine.WriteSlot); wrote {
@@ -758,7 +760,7 @@ func TestSimpleUpdateHolds(t *testing.T) {
 			t.Errorf("a fetch whose request ended answered %+v, want none", a)
 		}
 		wantRun(t, "a cancelled fetch", cfg.Ledger,
-			controller.Run{Target: "simple-update", State: "abandoned", Phase: "transfer"})
+			update.Run{Target: "simple-update", State: "abandoned", Phase: "transfer"})
 		w.wantNoCommand("a cancelled fetch")
 		taskOf(t, w.push(pushURI, imgGood)) // and the claim is let go
 	})
@@ -808,7 +810,7 @@ func TestSimpleUpdateStalledServer(t *testing.T) {
 	const fetches = 8
 	// A fetch dials at most once; each dial says it began, and then whether it connected.
 	closed, began, left := make(chan struct{}, fetches), make(chan struct{}, fetches), make(chan bool, fetches)
-	cfg := fetching(t, new(atomic.Int32), func(u *controller.Update) { u.Fetch.Limit = 20 * time.Millisecond })()
+	cfg := fetching(t, new(atomic.Int32), func(u *update.Config) { u.Fetch.Limit = 20 * time.Millisecond })()
 	var held1st atomic.Bool
 	held1st.Store(true)
 	dialing(cfg.Fetch, func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -903,10 +905,10 @@ func TestSimpleUpdateImage(t *testing.T) {
 			w.Header().Set("Content-Encoding", "gzip")
 			_, _ = w.Write(packed.Bytes())
 		}))
-		cfg := fetching(t, new(atomic.Int32), func(u *controller.Update) { u.Catalogue = nil })()
+		cfg := fetching(t, new(atomic.Int32), func(u *update.Config) { u.Catalogue = nil })()
 		w := updateRig(t, families[0], cfg)
 		taskOf(t, w.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")))
-		wantRun(t, "an encoded image", cfg.Ledger, controller.Run{Target: "simple-update", State: "completed", Phase: "done",
+		wantRun(t, "an encoded image", cfg.Ledger, update.Run{Target: "simple-update", State: "completed", Phase: "done",
 			SHA256: hexOf(packed.Bytes()), Unmapped: true, Task: tasks + "/1"})
 	})
 	t.Run("an image sent in chunks is taken whole", func(t *testing.T) {
@@ -943,12 +945,12 @@ func TestSimpleUpdateImage(t *testing.T) {
 		}
 	})
 	t.Run("an update whose fetch is not stated as it can be run is refused when it is built", func(t *testing.T) {
-		for name, mutate := range map[string]func(*controller.Update){
-			"nothing amiss":             func(*controller.Update) {},
-			"no protocol":               func(u *controller.Update) { u.Fetch.Protocols = nil },
-			"a protocol it cannot read": func(u *controller.Update) { u.Fetch.Protocols = []string{"HTTP", "FTP"} },
-			"no limit":                  func(u *controller.Update) { u.Fetch.Limit = 0 },
-			"a failure form not stated": func(u *controller.Update) { u.FetchFailed = "nowhere" },
+		for name, mutate := range map[string]func(*update.Config){
+			"nothing amiss":             func(*update.Config) {},
+			"no protocol":               func(u *update.Config) { u.Fetch.Protocols = nil },
+			"a protocol it cannot read": func(u *update.Config) { u.Fetch.Protocols = []string{"HTTP", "FTP"} },
+			"no limit":                  func(u *update.Config) { u.Fetch.Limit = 0 },
+			"a failure form not stated": func(u *update.Config) { u.FetchFailed = "nowhere" },
 		} {
 			u := fetching(t, new(atomic.Int32), mutate)()
 			w := withReset(writesWith(formsA, nil))
@@ -970,7 +972,7 @@ type handover struct {
 	streamed *bool
 }
 
-func (h handover) Relay(_ context.Context, r *controller.Request, _ machine.Instant) controller.Answer {
+func (h handover) Relay(_ context.Context, r *controller.Request, _ controller.View) controller.Answer {
 	*h.streamed = r.Stream != nil
 	return controller.Answer{Status: 200}
 }

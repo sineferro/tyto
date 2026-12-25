@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/testing/stepclock"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // dropped is how often each class was dropped, as the log names it once.

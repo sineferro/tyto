@@ -53,19 +53,25 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"runtime"
 	"syscall"
 
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/program/version"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/guest"
-	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
+// stamped is the version that make gives with -ldflags -X.
+var stamped string
+
 func main() {
+	version.Set(stamped)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
@@ -74,9 +80,6 @@ func main() {
 
 // errTooMany is a run that served more captures than its report may name.
 var errTooMany = errors.New("the run served more captures than its report may name")
-
-// name is the form of a scenario's name, as a roost's files have it.
-var name = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("gaterun", flag.ContinueOnError)
@@ -126,11 +129,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		vmHost = &roostrun.VMHost{QEMU: *qemu}
 	}
-	if !roost.ValidRevision(*revision) {
+	if !provenance.ValidRevision(*revision) {
 		return fail(2, "-roost-revision is at most 128 bytes of printable ASCII, with no space")
 	}
 	for _, n := range fs.Args() {
-		if !name.MatchString(n) {
+		if !naming.Valid(n) {
 			return fail(2, "a scenario name is letters, digits, dots, dashes and underscores")
 		}
 	}
@@ -138,7 +141,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() > 0 {
 		only = fs.Args()
 	}
-	digest, err := roost.DigestOf(*dir)
+	digest, err := roostdir.DigestOf(*dir)
 	if err != nil {
 		return fail(2, "the roost does not open, or its content cannot be digested:", err)
 	}
@@ -160,11 +163,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return fail(2, "-emulate runs only on tyto's test roost, testing/roost")
 		}
 		var composed string
-		if composed, emu, err = emulationOf(os.TempDir(), served, *setup); err != nil {
+		if composed, emu, err = emulationOf(ctx, os.TempDir(), served, *setup); err != nil {
 			return fail(2, err)
 		}
 		defer func() { _ = os.RemoveAll(composed) }()
-		overlay, err := roost.DigestOf(composed)
+		overlay, err := roostdir.DigestOf(composed)
 		if err != nil {
 			return fail(2, "the roost with the files over it cannot be digested:", err)
 		}
@@ -179,7 +182,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	out := &report{w: stdout, json: *asJSON}
 	if !out.json {
-		out.write("scenarios: " + roost.Provenance(digest, *revision) + ran + "\n")
+		out.write("scenarios: " + provenance.Line(digest, *revision) + ran + "\n")
 	}
 	err = roostrun.Run(ctx, roostrun.Options{Roost: served, Scenarios: only, VM: vmHost, Emulated: emu}, out.add)
 	out.finish()

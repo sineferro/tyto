@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // TestResetReachesTheMachine pins that a controller's own reset is the machine's BMC reset for that controller, so
@@ -59,7 +60,7 @@ func TestResetReachesTheMachine(t *testing.T) {
 }
 
 // TestResetOfAnUnwiredController pins that a machine refusing the controller's own reset, but for a node with no
-// power, is a fault, and that one with no power is not.
+// power or a machine that has stopped, is a fault, and that those are none.
 func TestResetOfAnUnwiredController(t *testing.T) {
 	for _, c := range []struct {
 		what   string
@@ -68,7 +69,8 @@ func TestResetOfAnUnwiredController(t *testing.T) {
 	}{
 		{"an unknown controller", machine.Result{Outcome: machine.Invalid}, true},
 		{"another refusal", machine.Result{Outcome: machine.Refused, Constraint: "transition"}, true},
-		{"a node with no power", machine.Result{Outcome: machine.Refused, Constraint: machine.ACOff}, false},
+		{"a node with no power", machine.Result{Outcome: machine.Refused, Constraint: statekey.ACOff}, false},
+		{"a machine that has stopped", machine.Result{Outcome: machine.Invalid, Constraint: machine.Stopped}, false},
 		{"applied", machine.Result{Outcome: machine.Applied}, false},
 	} {
 		t.Run(c.what, func(t *testing.T) {

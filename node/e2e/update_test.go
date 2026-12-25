@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -32,18 +32,18 @@ const (
 // pushImage sends image to the update service's push URI as a client does, as the body of a request.
 func pushImage(t *testing.T, r *replay, image string) *wire.Response {
 	t.Helper()
-	req := r.request("POST", pushURI, r.extra)
+	req := r.Request("POST", pushURI, r.Extra)
 	req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 		wire.Header{Name: "Content-Length", Value: fmt.Sprint(len(image))})
 	req.Body = strings.NewReader(image)
-	return r.send(t, req)
+	return r.Send(t, req)
 }
 
 // updatesOf is the ledger of the node's updates as the operator API serves it.
-func updatesOf(t *testing.T, r *replay) controller.UpdateReport {
+func updatesOf(t *testing.T, r *replay) update.Report {
 	t.Helper()
 	code, b := adminGet(t, r.n, "/admin/v1/updates", adminSecret)
-	var got controller.UpdateReport
+	var got update.Report
 	if err := json.Unmarshal(b, &got); code != 200 || err != nil {
 		t.Fatalf("updates = %d %q (%v), want 200 and a report", code, b, err)
 	}
@@ -51,10 +51,10 @@ func updatesOf(t *testing.T, r *replay) controller.UpdateReport {
 }
 
 // updateCounts is the updates member of the node's status, none where it has none.
-func updateCounts(t *testing.T, r *replay) *controller.UpdateCounts {
+func updateCounts(t *testing.T, r *replay) *update.Counts {
 	t.Helper()
 	code, b := adminGet(t, r.n, "/admin/v1/status", adminSecret)
-	var got struct{ Updates *controller.UpdateCounts }
+	var got struct{ Updates *update.Counts }
 	if err := json.Unmarshal(b, &got); code != 200 || err != nil {
 		t.Fatalf("status = %d %q (%v), want 200 and a JSON body", code, b, err)
 	}
@@ -71,13 +71,13 @@ func TestUpdateNode(t *testing.T) {
 			if got.Status != 202 || loc == "" {
 				t.Fatalf("push of an image the images name = %d, Location %q, want 202 and a Location", got.Status, loc)
 			}
-			task := r.fetch(t, "GET", loc)
+			task := r.Fetch(t, "GET", loc)
 			var tk struct{ TaskState, TaskStatus string }
 			if err := json.Unmarshal(task.Body, &tk); task.Status != 200 || err != nil || tk.TaskState != "Completed" {
 				t.Errorf("the Task = %d %s (%v), want a completed one", task.Status, task.Body, err)
 			}
 			rep := updatesOf(t, r)
-			if len(rep.Runs) != 1 || rep.Runs[0].State != controller.RunCompleted || rep.Runs[0].Task != loc ||
+			if len(rep.Runs) != 1 || rep.Runs[0].State != update.RunCompleted || rep.Runs[0].Task != loc ||
 				rep.Runs[0].Sets["bmc.image"] != "IMG-ALPHA-STD-L2.bin" {
 				t.Errorf("the ledger holds %+v, want one completed run that set the BMC image", rep.Runs)
 			}
@@ -94,7 +94,7 @@ func TestUpdateNode(t *testing.T) {
 			}
 			got := pushImage(t, r, imageNone)
 			loc, _ := wire.Get(got.Headers, "Location")
-			task := r.fetch(t, "GET", loc)
+			task := r.Fetch(t, "GET", loc)
 			if got.Status != 202 || !strings.Contains(string(task.Body), "Exception") ||
 				!strings.Contains(string(task.Body), "ImageVerificationFailed") {
 				t.Errorf("push of an image no digest names = %d, Task %s, want a Task that ends in an exception", got.Status,
@@ -134,7 +134,7 @@ func TestUpdateNode(t *testing.T) {
 				t.Fatalf("reset = %d", code)
 			}
 			r.clk.Advance(bootOf(t, m, "bmc"))
-			if got := r.fetch(t, "GET", loc); got.Status != 404 {
+			if got := r.Fetch(t, "GET", loc); got.Status != 404 {
 				t.Errorf("the Task after the reset = %d, want 404", got.Status)
 			}
 			if rep := updatesOf(t, r); len(rep.Runs) != 1 {
@@ -171,18 +171,18 @@ func settled(t *testing.T, r *replay) {
 }
 
 func TestUpdateAcrossLevels(t *testing.T) {
-	update := func(t *testing.T) *replay { return levelledOf(t, machines.Named(t, "uplevels"), nil) }
+	uplevelled := func(t *testing.T) *replay { return levelledOf(t, machines.Named(t, "uplevels"), nil) }
 	t.Run("a move abandons an upload under way rather than wait for it", func(t *testing.T) {
-		r := update(t)
+		r := uplevelled(t)
 		c, _ := raw(t, r.n)
-		req := r.request("POST", pushURI, r.extra)
+		req := r.Request("POST", pushURI, r.Extra)
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
 		testkit.Must(t, wire.WriteRequestHead(c, req))
 		_, err := io.WriteString(c, "0123456789") // and then nothing: a client stalled mid-image
 		testkit.Must(t, err)
 		running(t, r)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`) // within the failsafe: the upload stalls past it
-		if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != controller.RunAbandoned {
+		if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned {
 			t.Errorf("the ledger holds %+v after the move, want the upload abandoned", rep.Runs)
 		}
 		if got := pushImage(t, r, imageGood); got.Status != 202 {
@@ -190,17 +190,17 @@ func TestUpdateAcrossLevels(t *testing.T) {
 		}
 	})
 	t.Run("a scheduled move fired by a lone advance abandons an upload under way rather than wait for it", func(t *testing.T) {
-		r := update(t)
+		r := uplevelled(t)
 		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`)
 		c, _ := raw(t, r.n)
-		req := r.request("POST", pushURI, r.extra)
+		req := r.Request("POST", pushURI, r.Extra)
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
 		testkit.Must(t, wire.WriteRequestHead(c, req))
 		_, err := io.WriteString(c, "0123456789")
 		testkit.Must(t, err)
 		running(t, r)
 		adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"2m"}`)
-		if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != controller.RunAbandoned {
+		if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned {
 			t.Errorf("the ledger holds %+v after the scheduled move, want the upload abandoned", rep.Runs)
 		}
 		if got := pushImage(t, r, imageGood); got.Status != 202 {
@@ -208,7 +208,7 @@ func TestUpdateAcrossLevels(t *testing.T) {
 		}
 	})
 	t.Run("a Task id is never given twice, across a level that takes no updates", func(t *testing.T) {
-		r := update(t)
+		r := uplevelled(t)
 		first, _ := wire.Get(pushImage(t, r, imageGood).Headers, "Location")
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b3"}`)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
@@ -217,7 +217,7 @@ func TestUpdateAcrossLevels(t *testing.T) {
 		}
 	})
 	t.Run("expectations and moves run concurrently", func(t *testing.T) {
-		r := update(t)
+		r := uplevelled(t)
 		stop, done := make(chan struct{}), make(chan struct{})
 		go func() {
 			defer close(done)
@@ -244,7 +244,7 @@ func TestUpdateAcrossLevels(t *testing.T) {
 		nodetest.Within(t, done)
 	})
 	t.Run("an expectation names a refusal a set states, and a node that takes no updates clears none", func(t *testing.T) {
-		r := update(t)
+		r := uplevelled(t)
 		expect := func(want int, n int, refuse string, because ...string) {
 			t.Helper()
 			adminWant(t, r.n, want, "POST", "/admin/v1/update/expect", fmt.Sprintf(`{"sha256":"%064x","refuse":"%s"}`, n, refuse),
@@ -269,7 +269,7 @@ func simpleOf(t *testing.T, r *replay) string {
 	var svc struct {
 		Actions map[string]struct{ Target string }
 	}
-	got := r.fetch(t, "GET", "/redfish/v1/UpdateService")
+	got := r.Fetch(t, "GET", "/redfish/v1/UpdateService")
 	if err := json.Unmarshal(got.Body, &svc); err != nil || svc.Actions["#UpdateService.SimpleUpdate"].Target == "" {
 		t.Fatalf("the update service = %d %.200s (%v), want a SimpleUpdate action", got.Status, got.Body, err)
 	}
@@ -302,24 +302,24 @@ func TestSimpleUpdateNode(t *testing.T) {
 			})
 			r := firstModelled(t, m)
 			simple := simpleOf(t, r)
-			got := r.fetch(t, "POST", simple, simpleBody(srv, imageGood))
+			got := r.Fetch(t, "POST", simple, simpleBody(srv, imageGood))
 			loc, _ := wire.Get(got.Headers, "Location")
-			task := r.fetch(t, "GET", loc)
+			task := r.Fetch(t, "GET", loc)
 			if got.Status != 202 || !strings.Contains(string(task.Body), "Completed") {
 				t.Fatalf("a SimpleUpdate of an image the images name = %d, Task %s, want 202 and a completed one", got.Status,
 					task.Body)
 			}
-			got = r.fetch(t, "POST", simple, simpleBody(srv, "missing"))
+			got = r.Fetch(t, "POST", simple, simpleBody(srv, "missing"))
 			loc, _ = wire.Get(got.Headers, "Location")
-			task = r.fetch(t, "GET", loc)
+			task = r.Fetch(t, "GET", loc)
 			if got.Status != 202 || !strings.Contains(string(task.Body), "Update.1.0.TransferFailed") ||
 				strings.Contains(string(task.Body), srv.Listener.Addr().String()) {
 				t.Errorf("a SimpleUpdate of an image the server lacks = %d, Task %s, want a Task that ended in a failed transfer",
 					got.Status, task.Body)
 			}
 			rep := updatesOf(t, r)
-			if len(rep.Runs) != 2 || rep.Runs[0].Target != "simple-update" || rep.Runs[0].State != controller.RunCompleted ||
-				rep.Runs[0].Sets["bmc.image"] != "IMG-ALPHA-STD-L2.bin" || rep.Runs[1].State != controller.RunRefused ||
+			if len(rep.Runs) != 2 || rep.Runs[0].Target != "simple-update" || rep.Runs[0].State != update.RunCompleted ||
+				rep.Runs[0].Sets["bmc.image"] != "IMG-ALPHA-STD-L2.bin" || rep.Runs[1].State != update.RunRefused ||
 				rep.Runs[1].Phase != "transfer" {
 				t.Errorf("the ledger holds %+v, want a completed SimpleUpdate and one refused in the transfer", rep.Runs)
 			}
@@ -333,7 +333,7 @@ func TestSimpleUpdateNode(t *testing.T) {
 			r := firstModelled(t, m)
 			for _, body := range []string{`{"ImageURI":"https://192.0.2.1/x","TransferProtocol":"FTP"}`,
 				`{"ImageURI":"not an address"}`, `{}`} {
-				if got := r.fetch(t, "POST", simpleOf(t, r), body); got.Status != 400 {
+				if got := r.Fetch(t, "POST", simpleOf(t, r), body); got.Status != 400 {
 					t.Errorf("a SimpleUpdate of %s = %d %.200s, want 400", body, got.Status, got.Body)
 				}
 			}
@@ -353,7 +353,7 @@ func stalledFetch(t *testing.T, r *replay) (c *tls.Conn, entered, gone chan stru
 	})
 	c, _ = raw(t, r.n)
 	body := simpleBody(srv, "image")
-	req := r.request("POST", simpleOf(t, r), r.extra, body)
+	req := r.Request("POST", simpleOf(t, r), r.Extra, body)
 	testkit.Must(t, wire.WriteRequestHead(c, req))
 	_, err := io.WriteString(c, body)
 	testkit.Must(t, err)
@@ -367,7 +367,7 @@ func stalledFetch(t *testing.T, r *replay) (c *tls.Conn, entered, gone chan stru
 
 func TestSimpleUpdateAcrossLevels(t *testing.T) {
 	t.Parallel()
-	update := func(t *testing.T) *replay { return levelledOf(t, machines.Named(t, "uplevels"), nil) }
+	uplevelled := func(t *testing.T) *replay { return levelledOf(t, machines.Named(t, "uplevels"), nil) }
 	for what, end := range map[string]func(t *testing.T, r *replay){
 		"a move": func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
@@ -386,7 +386,7 @@ func TestSimpleUpdateAcrossLevels(t *testing.T) {
 		},
 	} {
 		t.Run(what+" abandons a fetch under way rather than wait for it", func(t *testing.T) {
-			r := update(t)
+			r := uplevelled(t)
 			c, _, gone := stalledFetch(t, r)
 			running(t, r)
 			end(t, r)
@@ -399,7 +399,7 @@ func TestSimpleUpdateAcrossLevels(t *testing.T) {
 			if b, _ := io.ReadAll(c); len(b) != 0 {
 				t.Errorf("an abandoned SimpleUpdate was answered %.100q, want nothing", b)
 			}
-			if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != controller.RunAbandoned ||
+			if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned ||
 				rep.Runs[0].Target != "simple-update" {
 				t.Errorf("the ledger holds %+v, want the SimpleUpdate abandoned", rep.Runs)
 			}
@@ -427,7 +427,7 @@ func TestSimpleUpdateClientGone(t *testing.T) {
 	})
 	c, _ := raw(t, r.n)
 	body := simpleBody(srv, "stalled")
-	testkit.Must(t, wire.WriteRequestHead(c, r.request("POST", simpleOf(t, r), r.extra, body)))
+	testkit.Must(t, wire.WriteRequestHead(c, r.Request("POST", simpleOf(t, r), r.Extra, body)))
 	_, err := io.WriteString(c, body)
 	testkit.Must(t, err)
 	select {
@@ -443,11 +443,11 @@ func TestSimpleUpdateClientGone(t *testing.T) {
 		t.Fatal("the fetch went on after its client went")
 	}
 	settled(t, r)
-	if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != controller.RunAbandoned ||
+	if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned ||
 		rep.Runs[0].Task != "" || len(rep.Runs[0].Sets) != 0 {
 		t.Errorf("the ledger holds %+v, want the SimpleUpdate abandoned with no Task and no slot written", rep.Runs)
 	}
-	if got := r.fetch(t, "POST", simpleOf(t, r), simpleBody(srv, imageGood)); got.Status != 202 {
+	if got := r.Fetch(t, "POST", simpleOf(t, r), simpleBody(srv, imageGood)); got.Status != 202 {
 		t.Errorf("a SimpleUpdate once the first client went = %d %.200s, want taken", got.Status, got.Body)
 	}
 }

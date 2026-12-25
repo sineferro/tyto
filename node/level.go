@@ -8,9 +8,10 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -30,8 +31,8 @@ import (
 // steps do not let follow the one the node is at, and a level that cannot hold the node's state, are conflicts, and any
 // other failure the node's.
 func (n *Node) level(bundle string) error {
-	n.levelmu.Lock()
-	defer n.unlockLevel()
+	n.turn.take()
+	defer n.turn.end()
 	n.mu.Lock()
 	at, pl := n.res.Bundle(), n.res.Platform()
 	n.mu.Unlock()
@@ -79,14 +80,21 @@ var errShutdown = errors.New("node: the node was shut down while it waited for t
 // Where stated, the active slots of the firmware the new bundle states hold the versions it states, as an operator's move
 // leaves them; a move the slots made finds them so already.
 func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
-	tree := treeOf(res, n.cfg)
-	mo, err := modelOf(res, tree, n.clk, n.index, n.cfg.Seed, n.ledger, n.att)
+	own, tree, places, err := treesOf(res, n.cfg)
+	if err != nil {
+		return err
+	}
+	bp, err := blueprint.Of(res, own, writeClasses())
+	if err != nil {
+		return err
+	}
+	mo, err := n.modelOf(bp, res, tree)
 	if err != nil {
 		return err
 	}
 	old := n.lifeNow()
 	number := old.number + 1
-	l, lim, v, err := n.compose(res, tree, mo, number)
+	l, made, err := n.compose(res, tree, mo, number)
 	if err != nil {
 		mo.m.Stop()
 		return err
@@ -96,16 +104,16 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 		mo.m.Stop()
 		return err
 	}
-	caps := capturesWith(n.Served(), c)
-	open := old.door.close(func() { n.draining(true) })
-	n.draining(false)
+	v, caps := made.Validity(l.ctl), capturesWith(n.Served(), c)
+	open := old.door.close(func() { n.turn.draining(true) })
+	n.turn.draining(false)
 	defer open(false)
 	was, served, err := func() (*model, bool, error) {
 		n.opmu.Lock()
 		defer n.opmu.Unlock()
 		return n.swap(old, l, mo, number, stated, func() {
 			v.Exposure = n.validity.Exposure
-			n.res, n.tree, n.limits, n.validity, n.captures = res, tree, lim, v, caps
+			n.res, n.tree, n.places, n.limits, n.validity, n.captures = res, tree, places, made.Limits, v, caps
 		})
 	}()
 	if err != nil {
@@ -165,7 +173,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 	served := old.serving
 	n.mu.Unlock()
 	n.dropPins()
-	n.bmc.rehome()
+	n.bmc.Rehome()
 	old.stopSurfaces()
 	n.poke()
 	return was, served, nil

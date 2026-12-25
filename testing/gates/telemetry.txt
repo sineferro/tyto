@@ -4,7 +4,7 @@
 # Ranges are PREFIX-a..b. Read by internal/dev/gatecheck.
 TELEM ./controller/e2e ./node/e2e: T-TELEM-001..007
 FAULT ./node/e2e: T-FAULT-001, T-FAULT-004..011
-FAULT T-FAULT-002: fault-absent fault-condition fault-freeze fault-hold fault-link fault-range
+FAULT T-FAULT-002: fault-absent fault-condition fault-freeze fault-hold fault-link fault-links fault-range
 FAULT T-FAULT-003: fault-misseat
 EVENT ./node/e2e: T-EVENT-001..004, T-EVENT-006..007
 EVENT T-EVENT-005: event-absent

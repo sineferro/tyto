@@ -15,12 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -50,7 +51,7 @@ func liveEnv(t *testing.T, names ...string) []string {
 // liveRecipe is an emulation file of testdata for every level, without what stands under the key drop.
 func liveRecipe(t *testing.T, name, drop string) string {
 	t.Helper()
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", name))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", name))
 	testkit.Must(t, err)
 	var out []string
 	in := false
@@ -77,12 +78,15 @@ func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNo
 		changes = append(changes, machines.Write("platforms/relay/emulation/"+id+".yaml", file))
 	}
 	cfg := levelRig(t, "relay", changes...)
-	dir := filepath.Join(t.TempDir(), "e")
+	dir := filepath.Join(testkit.SocketDir(t), "e")
 	of := func(id string) *EmulatedBMC {
 		if images[id] == "" {
 			return nil
 		}
 		e := &EmulatedBMC{QEMU: qemu, Directory: dir, Image: images[id], record: emutest.Record(t, id)}
+		if id == "bmc" {
+			e.forwards = []int{22} // for a journey that acts at the BMC's shell
+		}
 		if id == string(hmcID) {
 			e.User, e.Password, _ = strings.Cut(os.Getenv(liveHMCAccount), ":")
 		}
@@ -106,7 +110,8 @@ func liveNode(t *testing.T, qemu string, files, images map[string]string) *emuNo
 // firmwareUp waits for the firmware of c to have answered.
 func firmwareUp(t *testing.T, e *emuNode, c *emulatedBMC) {
 	t.Helper()
-	(&liveBMC{e: e}).await(t, "the firmware of the "+c.name(), liveBoot, func() bool { return c.sf.Status().State == surf.Up })
+	(&liveBMC{e: e}).await(t, "the firmware of the "+string(c.id), liveBoot,
+		func() bool { return c.Surface().Status().State == surf.Up })
 }
 
 func TestLiveHMC(t *testing.T) {
@@ -155,11 +160,11 @@ func TestLiveHMC(t *testing.T) {
 				map[string]string{"hmc": env[1]})
 			firmwareUp(t, e, e.n.behind)
 			addr := e.n.RedfishAddr().String()
-			// The BMC gives the firmware askBound to answer, longer than nodetest.GetWith waits.
+			// The BMC gives the firmware board.AskBound to answer, longer than nodetest.GetWith waits.
 			req, err := http.NewRequest("GET", "https://"+addr+hmcPath, http.NoBody)
 			testkit.Must(t, err)
 			req.Header.Set("X-Auth-Token", nodetest.LoginAt(t, addr, replayAccount))
-			client := &http.Client{Timeout: 2 * askBound, Transport: &http.Transport{DisableKeepAlives: true,
+			client := &http.Client{Timeout: 2 * board.AskBound, Transport: &http.Transport{DisableKeepAlives: true,
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the node's own certificate
 			resp, err := client.Do(req)
 			testkit.Must(t, err)
@@ -176,8 +181,8 @@ func TestLiveHMC(t *testing.T) {
 				t.Errorf("relayed = %d with the HMC's account given", code)
 			}
 		})
-		// No public image with a link aggregates its HMC: with both emulated, each firmware answers and the BMC's link is
-		// spliced to the HMC emulator's forward of the port it names, whatever the HMC's firmware does with it there.
+		// No public image with a link aggregates its HMC, so the request is made at the BMC's shell: it is spliced to the HMC
+		// emulator's forward of the port the link names, whatever the HMC's firmware does with it there.
 		t.Run("both emulated, each firmware answers and the BMC's link is spliced to the forward of the HMC's port",
 			func(t *testing.T) {
 				env := liveEnv(t, liveQEMU, liveCatalina, liveHMC)
@@ -188,19 +193,22 @@ func TestLiveHMC(t *testing.T) {
 					default:
 					}
 				}
-				splicingLinks.set(note)
-				defer splicingLinks.set(nil)
+				board.OnSpliced(note)
+				defer board.OnSpliced(nil)
 				e := liveNode(t, env[0], map[string]string{"bmc": liveRecipe(t, "catalina.yaml", "i2c"),
 					"hmc": liveRecipe(t, "gb200nvl.yaml", "")}, map[string]string{"bmc": env[1], "hmc": env[2]})
 				firmwareUp(t, e, e.n.bmc.(*emulatedBMC))
 				firmwareUp(t, e, e.n.behind)
-				select {
-				case port := <-spliced:
-					if port != 80 {
-						t.Errorf("the link reached the HMC's port %d, want 80", port)
-					}
-				case <-time.After(liveBoot):
-					t.Error("the BMC's link was never spliced to the HMC's forward")
+				f := &liveBMC{e: e}
+				kept, try := f.shell(t)
+				defer kept.close()
+				f.await(t, "the splice of the BMC's link to the HMC's forward", liveSettle*3, func() bool {
+					out, err := try("curl -sS -m 5 http://172.31.13.251/redfish/v1 2>&1; echo") // the link's peer
+					t.Logf("asked over the link: %q, %v", out, err)
+					return len(spliced) > 0
+				})
+				if port := <-spliced; port != 80 {
+					t.Errorf("the link reached the HMC's port %d, want 80", port)
 				}
 			})
 	})

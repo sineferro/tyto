@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -72,64 +72,64 @@ func (r *relay) Queries() profile.Queries { return r.queries }
 // booting: one that answers nothing leaves the BMC answering, never dropping the connection itself. A relayed controller
 // with a load ladder counts each request it is relayed, and answers through the BMC's not-ready form in any state its
 // load reached but slow, whose delay the node waited out before the BMC took the request.
-func (r *relay) Relay(ctx context.Context, req *controller.Request, snap machine.Instant) controller.Answer {
-	ask := func(rc *controller.Sim) controller.Answer { return rc.Answer(ctx, req, r.viewOf(req, snap)) }
+func (r *relay) Relay(ctx context.Context, req *controller.Request, view controller.View) controller.Answer {
+	ask := func(rc *controller.Sim) controller.Answer { return rc.Answer(ctx, req, r.viewOf(req, view)) }
 	if r.load == nil {
-		return r.guard(req.Path, snap, ask)
+		return r.guard(req.Path, view, ask)
 	}
 	if st := r.load.Status(); st.State != surf.Up && st.State != surf.Slow {
 		r.load.Answered(true)
-		return r.bmc.Shut(req.Path, snap)
+		return r.bmc.Shut(req.Path, view.Machine)
 	}
-	a := r.guard(req.Path, snap, ask)
+	a := r.guard(req.Path, view, ask)
 	if !a.Standin && !a.Unanswered {
 		r.load.Answered(a.Status != http.StatusNotFound)
 	}
 	return a
 }
 
-// viewOf is the view the relayed controller answers req on: as of a stale surface's copy where req reads from one, else
-// as view makes it of snap.
-func (r *relay) viewOf(req *controller.Request, snap machine.Instant) machine.Instant {
+// viewOf is the view the relayed controller answers req on, given the exposing controller's: as of a stale surface's copy
+// where req reads from one, else as r.view makes it.
+func (r *relay) viewOf(req *controller.Request, view controller.View) controller.View {
 	if f := req.Frozen(); f != nil {
-		return r.frozenView(f, snap)
+		return r.frozenView(f)
 	}
-	return r.view(snap)
+	return view.With(r.view(view.Machine))
 }
 
 // frozenView is the view the relayed controller shows from the copy f: its own as f holds it where it keeps a view of its
-// own, else as view makes it of snap, the exposing controller's view in f.
-func (r *relay) frozenView(f *controller.Frozen, snap machine.Instant) machine.Instant {
+// own, else as r.view makes it of the exposing controller's view in f.
+func (r *relay) frozenView(f *controller.Frozen) controller.View {
 	if v, ok := f.Relayed[string(r.id)]; ok {
 		return v
 	}
-	return r.view(snap)
+	return f.Own.With(r.view(f.Own.Machine))
 }
 
 // Failure is the owner's error at status for path, dated as Relay dates the owner's answers.
-func (r *relay) Failure(path string, status int, snap machine.Instant) controller.Answer {
-	return r.guard(path, snap, func(rc *controller.Sim) controller.Answer { return rc.Failure(path, status) })
+func (r *relay) Failure(path string, status int, view controller.View) controller.Answer {
+	return r.guard(path, view, func(rc *controller.Sim) controller.Answer { return rc.Failure(path, status) })
 }
 
 // guard runs ask against the current relayed controller and dates its answer. The BMC answers its not-ready form instead
 // when the controller is down, panics or answers nothing.
-func (r *relay) guard(path string, snap machine.Instant, ask func(*controller.Sim) controller.Answer) (a controller.Answer) {
+func (r *relay) guard(path string, view controller.View, ask func(*controller.Sim) controller.Answer) (a controller.Answer) {
 	rc, down := r.current()
 	dated := func() controller.Answer {
 		a := ask(rc)
-		a.Header = controller.Dated(a.Header, r.bmc.Time(snap).Add(-r.skew))
+		a.Header = controller.Dated(a.Header, r.bmc.Time(view).Add(-r.skew))
 		return a
 	}
 	if r.rebuild == nil {
 		return dated()
 	}
 	if down || rc.Down() {
-		return r.bmc.Shut(path, snap)
+		return r.bmc.Shut(path, view.Machine)
 	}
-	defer caught(func() { r.crashed(rc); a = r.bmc.Shut(path, snap) })
+	defer caught(func() { r.crashed(rc); a = r.bmc.Shut(path, view.Machine) })
 	crashPoint(r.n.index, string(r.id))
 	if a = dated(); a.Unanswered {
-		return r.bmc.Shut(path, snap)
+		return r.bmc.Shut(path, view.Machine)
 	}
 	return a
 }
@@ -181,10 +181,11 @@ func (r *relay) crashed(rc *controller.Sim) {
 	r.n.log("%s: a panic in its relayed controller; it is down until it is reset", marker)
 }
 
-// revive brings a down relayed controller back as after its reset: composed again and booting, with the durable state
-// the old one held where it can be taken, its reports refreshing from the first due once it has booted, following the
-// machine until ctx ends. The writes the old one listed as unmodelled stay listed.
-func (r *relay) revive(ctx context.Context) error {
+// revive brings a down relayed controller back as after its reset, or its reset to factory where factory: composed again and
+// booting, with the durable state the old one held where it can be taken and the reset keeps it, its reports refreshing
+// from the first due once it has booted, following the machine until ctx ends. The writes the old one listed as unmodelled stay
+// listed.
+func (r *relay) revive(ctx context.Context, factory bool) error {
 	rc, err := r.rebuild()
 	if err != nil {
 		return err
@@ -203,6 +204,6 @@ func (r *relay) revive(ctx context.Context) error {
 	r.mu.Lock()
 	r.rc, r.down = rc, false
 	r.mu.Unlock()
-	rc.Reset()
+	reset(rc, factory)
 	return nil
 }

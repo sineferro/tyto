@@ -9,9 +9,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The bounds on a saved state beside those on what a wrapper holds: entries a belief or an act's list holds, and bytes
@@ -66,11 +67,11 @@ type pendingForm struct {
 	Until   string                    `json:"until"`
 	At      time.Time                 `json:"at"`
 	Act     map[string]map[string]any `json:"act"`
-	Targets []machine.Key             `json:"targets"`
+	Targets []statekey.Key            `json:"targets"`
 }
 
 type rowForm struct {
-	Key      machine.Key      `json:"key"`
+	Key      statekey.Key     `json:"key"`
 	Text     string           `json:"text"`
 	Validity machine.Validity `json:"validity"`
 	Gone     bool             `json:"gone"`
@@ -187,7 +188,7 @@ func Read(w *jsonwalk.Walk) (*State, error) {
 		},
 		"overlay": func() error {
 			return w.Elements(maxList, func() error {
-				r, k := &row{}, machine.Key("")
+				r, k := &row{}, statekey.Key("")
 				var validity string
 				c := &r.cause
 				err := w.Object(map[string]func() error{"key": func() (err error) { k, err = key(w); return err },
@@ -221,12 +222,12 @@ func Read(w *jsonwalk.Walk) (*State, error) {
 	return s, nil
 }
 
-func key(w *jsonwalk.Walk) (machine.Key, error) {
+func key(w *jsonwalk.Walk) (statekey.Key, error) {
 	s, err := w.Text(maxText)
 	if err != nil {
 		return "", err
 	}
-	k, err := machine.ParseKey(s)
+	k, err := statekey.Parse(s)
 	if err != nil {
 		return "", jsonwalk.ErrShape
 	}
@@ -361,7 +362,7 @@ func (b *Machine) Fit(s *State) {
 	ruled := func(effect string) bool { _, ok := b.rules[effect]; return ok }
 	maps.DeleteFunc(s.attempts, func(effect string, _ int) bool { return b.rules[effect].Pattern == nil })
 	s.refused = slices.DeleteFunc(s.refused, func(r Refusal) bool { return !ruled(r.Effect) })
-	maps.DeleteFunc(s.overlay, func(_ machine.Key, r *row) bool { return !ruled(r.cause.Effect) })
+	maps.DeleteFunc(s.overlay, func(_ statekey.Key, r *row) bool { return !ruled(r.cause.Effect) })
 }
 
 // Pending says whether s holds what is still to land, an armed entry or a deferred effect, which a level without its
@@ -414,7 +415,7 @@ func (b *Machine) Load(s *State) {
 		return
 	}
 	shift := b.clk.Now().Sub(s.now)
-	h := held{overlay: make(map[machine.Key]*row, len(s.overlay)), attempts: maps.Clone(s.attempts), dropped: s.dropped,
+	h := held{overlay: make(map[statekey.Key]*row, len(s.overlay)), attempts: maps.Clone(s.attempts), dropped: s.dropped,
 		overflow: s.overflow, refused: slices.Clone(s.refused)}
 	for _, e := range s.armed {
 		c := *e

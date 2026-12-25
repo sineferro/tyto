@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // rtcRig is a controller of the computer "host", whose resource /a shows when the machine says the host's boot progress last
@@ -25,8 +26,8 @@ type rtcRig struct {
 	clk   *clock.Driven
 	m     *machinetest.Machine
 	s     *Sim
-	since machine.Key
-	rtc   machine.Key
+	since statekey.Key
+	rtc   statekey.Key
 
 	reports *Reports // of one entry, due every 100 s
 }
@@ -39,10 +40,10 @@ var rtcLog = EventLog{"log", "/log", "/log/Entries", platform.LogModel{Capacity:
 func newRTCRig(t *testing.T) *rtcRig {
 	t.Helper()
 	clk := clock.NewDriven(time.Unix(2000, 0))
-	r := &rtcRig{t: t, clk: clk, since: machine.Region("host", machine.BootProgressSince),
-		rtc: machine.Region("host", machine.ClockOffset)}
-	r.m = machinetest.New(clk, map[machine.Key]machine.Value{r.since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid},
-		machine.Quantity("heat"): {Text: "1", Validity: machine.Valid}})
+	r := &rtcRig{t: t, clk: clk, since: statekey.Region("host", statekey.BootProgressSince),
+		rtc: statekey.Region("host", statekey.ClockOffset)}
+	r.m = machinetest.New(clk, map[statekey.Key]machine.Value{r.since: {Text: "1970-01-01T00:10:00Z", Validity: machine.Valid},
+		statekey.Quantity("heat"): {Text: "1", Validity: machine.Valid}})
 	var err error
 	r.reports, err = NewReports(r.m, clk, []Entry{{ID: "/r", Of: "heat", Every: 100 * time.Second, Captured: time.Unix(1900, 0)}})
 	testkit.Must(t, err)
@@ -50,14 +51,15 @@ func newRTCRig(t *testing.T) *rtcRig {
 	src["/a"] = Resource{Status: 200, Body: []byte(`{"Since":"then"}`)}
 	src["/ntp"] = Resource{Status: 200, Body: []byte(`{"On":false}`)}
 	r.s, err = New(src, testErrs, r.m, clk, WithBootTime("bmc", 10*time.Second), WithClockOf("host"), WithReports(r.reports),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}},
-			Devices: []Device{{ID: 1, Image: func(read func(string) string) []byte { return []byte(read("since")) },
-				Sources: map[string]TextSource{"since": {Key: r.since}}}},
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}, Devices: []Device{{ID: 1,
+			Image:   func(read func(string) string) []byte { return []byte(read("since")) },
+			Sources: map[string]TextSource{"since": {Key: r.since}}}},
 			OEM: []OEMCommand{{Answer: []OEMField{{TextSource: TextSource{Key: r.since},
 				Form: profile.OEMForm{Text: new(40)}}}}}}),
-		WithBinding(Binding{At: func(path string) []Bound {
+		WithBinding(Binding{At: func(path string) []BoundProperty {
 			if path == "/a" {
-				return []Bound{{Pointer: "/Since", Key: r.since, Kind: Text}}
+				return []BoundProperty{{Pointer: "/Since", Key: r.since, Kind: Text}}
 			}
 			return nil
 		}}),
@@ -67,7 +69,7 @@ func newRTCRig(t *testing.T) *rtcRig {
 }
 
 // publishes has the machine say that key is text.
-func (r *rtcRig) publishes(key machine.Key, text string) {
+func (r *rtcRig) publishes(key statekey.Key, text string) {
 	r.m.Publish(machine.Command{}, machine.Change{Key: key, Value: machine.Value{Text: text, Validity: machine.Valid}})
 }
 
@@ -83,7 +85,8 @@ func (r *rtcRig) withNTP(on string, stored bool) *Sim {
 	src["/ntp"] = Resource{Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"On":` + on + `}`)}
 	s, err := New(src, testErrs, r.m, clock.NewDriven(time.Unix(2000, 0)), WithBootTime("bmc", 0), WithClockOf("host"),
-		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules, SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
+		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
+		WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
 		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog},
 			Properties: rules}))
 	testkit.Must(r.t, err)
@@ -116,14 +119,14 @@ func (r *rtcRig) wantLog(what string, want ...int64) {
 
 func (r *rtcRig) wantTime(what string, want int64) {
 	r.t.Helper()
-	if got := r.s.Time(r.m.View()).Unix(); got != want {
+	if got := r.s.Time(Live(r.m.View())).Unix(); got != want {
 		r.t.Errorf("%s: the clock is at %d, want %d", what, got, want)
 	}
 }
 
 func (r *rtcRig) wantSince(what, want string) {
 	r.t.Helper()
-	got := r.s.Answer(r.t.Context(), &Request{Method: http.MethodGet, Path: "/a"}, r.m.View())
+	got := r.s.Answer(r.t.Context(), &Request{Method: http.MethodGet, Path: "/a"}, Live(r.m.View()))
 	if string(got.Body) != `{"Since":"`+want+`"}` {
 		r.t.Errorf("%s: the answer is %s, want %s", what, got.Body, want)
 	}
@@ -163,7 +166,7 @@ func TestClockMachine(t *testing.T) {
 	})
 	t.Run("a view is timed once, however the RTC is set while an answer is made on it", func(t *testing.T) {
 		r := newRTCRig(t)
-		timed := r.s.timing(r.m.View())
+		timed := r.s.timing(Live(r.m.View()))
 		r.holds("3600")
 		if got := r.s.Time(timed).Unix(); got != 2000 {
 			t.Errorf("a view that was timed before the set tells %d, want 2000", got)
@@ -178,7 +181,7 @@ func TestClockMachine(t *testing.T) {
 		r.wantTime("a new controller", 5600)
 		r.publishes("fan.power", "off")
 		r.wantLog("a new controller", 5600)
-		if got := made("true").Time(r.m.View()).Unix(); got != 2000 {
+		if got := made("true").Time(Live(r.m.View())).Unix(); got != 2000 {
 			t.Errorf("a new controller under NTP has its clock at %d, want 2000", got)
 		}
 	})
@@ -221,7 +224,7 @@ func TestClockMachine(t *testing.T) {
 			WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{oneLog}}))
 		testkit.Must(t, err)
 		r.holds("3600")
-		if got := bare.Time(r.m.View()).Unix(); got != 2000 {
+		if got := bare.Time(Live(r.m.View())).Unix(); got != 2000 {
 			t.Errorf("the clock is at %d, want 2000", got)
 		}
 	})
@@ -231,7 +234,7 @@ func TestClockMachine(t *testing.T) {
 // machine has dropped: nothing here reads the clock between a set of the RTC and what is checked.
 func TestClockUnread(t *testing.T) {
 	t.Parallel()
-	const fan = machine.Key("fan.power")
+	const fan = statekey.Key("fan.power")
 	t.Run("the machine's dates", func(t *testing.T) {
 		r := newRTCRig(t)
 		r.holds("3600")
@@ -355,7 +358,7 @@ func TestClockReadAcrossSets(t *testing.T) {
 	r.clk.Advance(time.Second)
 	r.holds("3600")
 	r.s.setClock(func(time.Time) time.Duration { return time.Minute })
-	if view, at := r.s.Time(snap).Unix(), r.s.clock.tell(snap.Now()).Unix(); view != 2060 || at != 2060 {
+	if view, at := r.s.Time(Live(snap)).Unix(), r.s.clock.tell(snap.Now()).Unix(); view != 2060 || at != 2060 {
 		t.Errorf("a view and an instant of before the sets tell %d and %d, want 2060", view, at)
 	}
 	late := newRTCRig(t)

@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 type key struct{}

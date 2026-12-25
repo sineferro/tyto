@@ -7,8 +7,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 type answers = profile.Writes
@@ -91,9 +92,10 @@ func TestUpdateWords(t *testing.T) {
 	for message, want := range map[string]bool{"InternalError": true, "ServiceDisabled": false, "LicenseRequired": false,
 		"PropertyValueNotInList": true, "NoSuchMessage": false} {
 		now := wording(message).V
-		u := Update{Ledger: NewLedger(), Slots: func(map[string]string) []machine.WriteSlot { return nil }, MaxImage: 1,
-			Collection: "c", Type: "t", Refusals: map[string]UpdateRefusal{"x": {Now: &now}}}
-		if got := u.valid(); got != want {
+		u := update.Config{Ledger: update.NewLedger(), MaxImage: 1,
+			Slots:      func(map[string]string) []machine.WriteSlot { return nil },
+			Collection: "c", Type: "t", Refusals: map[string]update.Refusal{"x": {Now: &now}}}
+		if got := answersUpdates(&u); got != want {
 			t.Errorf("%s: taken %v, want %v", message, got, want)
 		}
 	}

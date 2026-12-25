@@ -15,10 +15,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // ErrConfig is a set of capabilities the capture or its parameters cannot run.
@@ -42,7 +44,7 @@ type Context struct {
 	// platform names, and the ledger of the node's updates.
 	Hardware *platform.Hardware
 	Images   []platform.ImageEntry
-	Ledger   *controller.Ledger
+	Ledger   *update.Ledger
 	// Steps, Bundles and Bundle are what judges an update by the platform's firmware steps: the graph, every bundle of the
 	// tree by name, and the bundle the node is at. Without Steps an update is judged by nothing.
 	Steps   *platform.Steps
@@ -62,7 +64,7 @@ type Set struct {
 	post   *post
 	reset  *reset
 	acts   *machineActs
-	update *controller.Update
+	update *update.Config
 	attest *attest
 	logs   []controller.EventLog
 	events *controller.Events
@@ -375,20 +377,20 @@ func (s *Set) Shown(path string, _ []byte, snap machine.Instant) []controller.Pr
 }
 
 // Form implements controller.FormActor: the form the machine acts state of method at path.
-func (s *Set) Form(method, path string, props []controller.Property, _ machine.Instant) controller.Acted {
+func (s *Set) Form(method, path string, props []controller.Property, _ machine.Instant) controller.ActionOutcome {
 	if s.acts == nil {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	return s.acts.form(method, path, props)
 }
 
 // actor is a part that carries out actions.
 type actor interface {
-	action(path string, props []controller.Property) controller.Acted
+	action(path string, props []controller.Property) controller.ActionOutcome
 }
 
 // Action implements controller.Behaviour: the action of the first capability that takes it.
-func (s *Set) Action(path string, props []controller.Property, snap machine.Instant) controller.Acted {
+func (s *Set) Action(path string, props []controller.Property, snap machine.Instant) controller.ActionOutcome {
 	if s.attest != nil {
 		if acted := s.attest.action(path, props, snap); acted.Verdict != controller.Unjudged {
 			return acted
@@ -401,7 +403,7 @@ func (s *Set) Action(path string, props []controller.Property, snap machine.Inst
 			}
 		}
 	}
-	return controller.Acted{}
+	return controller.ActionOutcome{}
 }
 
 // body is the captured body at path, decoded into v; false for one the capture does not hold whole.
@@ -438,12 +440,37 @@ func ManagerOf(src controller.Recorded, system string) string {
 	return sys.Links.ManagedBy[0].ID
 }
 
-// item is the machine's text at the region item of computer, "" for none valid.
-func item(snap machine.Instant, computer, name string) string {
-	return text(snap, machine.Region(computer, name))
+// Managers are the managers that the service root of src lists, in its order; none where it lists none.
+func Managers(src controller.Recorded) []string {
+	var root struct{ Managers ref }
+	if !body(src, "/redfish/v1", &root) {
+		return nil
+	}
+	out, _ := members(src, root.Managers.ID)
+	return out
 }
 
-func text(snap machine.Instant, key machine.Key) string {
+// ResetManager is the first of managers whose resource in src advertises a reset; "" for none.
+func ResetManager(src controller.Recorded, managers []string) string {
+	for _, path := range managers {
+		var m struct {
+			Actions struct {
+				Reset *struct{} `json:"#Manager.Reset"`
+			}
+		}
+		if body(src, path, &m) && m.Actions.Reset != nil {
+			return path
+		}
+	}
+	return ""
+}
+
+// item is the machine's text at the region item of computer, "" for none valid.
+func item(snap machine.Instant, computer, name string) string {
+	return text(snap, statekey.Region(computer, name))
+}
+
+func text(snap machine.Instant, key statekey.Key) string {
 	v, ok := snap.Value(key)
 	if !ok || v.Validity != machine.Valid {
 		return ""

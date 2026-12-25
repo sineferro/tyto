@@ -13,8 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -47,7 +49,7 @@ type reading struct {
 
 // Dating is a date that a machine key holds, by the reference, and what the controller's clock was as it was stamped.
 type Dating struct {
-	Key       machine.Key
+	Key       statekey.Key
 	At, Shown time.Time
 }
 
@@ -71,13 +73,13 @@ func (c *wallClock) at(at time.Time) reading {
 }
 
 // on is the clock as of view. A copy is read on the clock as it goes on, not as it was copied.
-func (c *wallClock) on(view machine.Instant) reading {
-	if _, copied := view.(Remembering); copied {
-		return c.at(view.Now())
+func (c *wallClock) on(view View) reading {
+	if view.Copy != nil {
+		return c.at(view.Machine.Now())
 	}
 	r := c.held()
-	if view.Seq() >= r.seq {
-		r.machine = c.offset(view)
+	if view.Machine.Seq() >= r.seq {
+		r.machine = c.offset(view.Machine)
 	}
 	return r
 }
@@ -110,14 +112,14 @@ func (r reading) tell(at time.Time) time.Time {
 
 // date is a date that a machine key holds: an instant on the reference, and the offset of the machine clock then.
 type date struct {
-	key     machine.Key
+	key     statekey.Key
 	at      time.Time
 	machine time.Duration
 }
 
 // dateOf is the date that text, the machine's at key, is, and false for none.
-func (c *wallClock) dateOf(key machine.Key, text string) (date, bool) {
-	if key.Class() != machine.RegionKey || key.Name() != machine.BootProgressSince {
+func (c *wallClock) dateOf(key statekey.Key, text string) (date, bool) {
+	if key.Class() != statekey.RegionKey || key.Name() != statekey.BootProgressSince {
 		return date{}, false
 	}
 	at, ahead, ok := machine.StampOf(text, c.computer())
@@ -125,7 +127,7 @@ func (c *wallClock) dateOf(key machine.Key, text string) (date, bool) {
 }
 
 // dates are the dates that view holds at keys.
-func (c *wallClock) dates(view machine.Instant, keys []machine.Key) []date {
+func (c *wallClock) dates(view machine.Instant, keys []statekey.Key) []date {
 	var out []date
 	for _, k := range keys {
 		v, _ := view.Value(k)
@@ -158,7 +160,7 @@ func (r reading) datings(ds []date, next reading) []Dating {
 
 // turn has the clock be ahead of the machine clock by so much from now on, or the reference where ref is set. Each date that
 // view, the machine now, holds at keys stays as it is told now.
-func (c *wallClock) turn(ahead time.Duration, ref bool, view machine.Instant, keys []machine.Key) {
+func (c *wallClock) turn(ahead time.Duration, ref bool, view machine.Instant, keys []statekey.Key) {
 	next := reading{ahead: ahead, ref: ref, machine: c.offset(view), set: view.Now(), seq: view.Seq()}
 	next.dated = c.held().datings(c.dates(view, keys), next)
 	c.now.Store(&next)
@@ -167,7 +169,7 @@ func (c *wallClock) turn(ahead time.Duration, ref bool, view machine.Instant, ke
 // kept is how far ahead the clock is of the machine clock, with each date that view holds at keys, none for a clock that
 // tells them all as the machine clock has them. One that NTP has is kept as it would go on were NTP off, since what takes it
 // may have none.
-func (c *wallClock) kept(view machine.Instant, keys []machine.Key) (time.Duration, []Dating) {
+func (c *wallClock) kept(view machine.Instant, keys []statekey.Key) (time.Duration, []Dating) {
 	r := c.held()
 	ds := c.dates(view, keys)
 	if r.ref {
@@ -181,45 +183,6 @@ func (c *wallClock) kept(view machine.Instant, keys []machine.Key) (time.Duratio
 		out[i] = Dating{Key: d.key, At: d.at, Shown: c.held().dating(d)}
 	}
 	return r.ahead, out
-}
-
-// timed is a view that tells one time however long an answer is made on it: what the controller of told showed as it was taken.
-type timed struct {
-	machine.Instant
-	of   *Sim
-	told reading
-}
-
-// Beneath is the view that v times.
-func (v timed) Beneath() machine.Instant { return v.Instant }
-
-// timing is snap as an answer of this controller's is made on it.
-func (s *Sim) timing(snap machine.Instant) machine.Instant {
-	snap = beneath(snap)
-	return timed{Instant: snap, of: s, told: s.clock.on(snap)}
-}
-
-func beneath(snap machine.Instant) machine.Instant {
-	if v, ok := snap.(timed); ok {
-		return v.Instant
-	}
-	return snap
-}
-
-// readingAt is the clock as it is set for an answer that is made on snap.
-func (s *Sim) readingAt(snap machine.Instant) reading {
-	if v, ok := snap.(timed); ok && v.of == s {
-		return v.told
-	}
-	return s.clock.on(beneath(snap))
-}
-
-// Time is the time on the controller's clock as of snap, the reference's for no controller.
-func (s *Sim) Time(snap machine.Instant) time.Time {
-	if s == nil {
-		return snap.Now()
-	}
-	return s.readingAt(snap).tell(snap.Now())
 }
 
 // dated is Dated by the controller's clock, at now on the reference.
@@ -265,7 +228,7 @@ func behind(a, b time.Duration) time.Duration {
 // it off to set the clock, so that the set is kept; where no PATCH could store it off, it stays on and has the clock.
 func (s *Sim) SetTime(at time.Time) {
 	if s.ntpOn(s.storeNow(), s.m.View()) {
-		off := []Kept{{Place: s.ntpAt, Value: json.RawMessage("false")}}
+		off := []StoredValue{{Place: s.ntpAt, Value: json.RawMessage("false")}}
 		if _, err := s.restorable(off); err != nil {
 			return
 		}
@@ -285,7 +248,7 @@ func (s *Sim) unsynchronise() {
 
 // ntpClock has the clock follow NTP as it stands in store as of snap: the reference's while it is on, and where it is not
 // and the reference's still, going on from there.
-func (s *Sim) ntpClock(store []Kept, snap machine.Instant) {
+func (s *Sim) ntpClock(store []StoredValue, snap machine.Instant) {
 	switch {
 	case s.ntpOn(store, snap):
 		s.synchronise()
@@ -295,11 +258,11 @@ func (s *Sim) ntpClock(store []Kept, snap machine.Instant) {
 }
 
 // datedKeys are the keys of the machine that hold a date which the controller shows.
-func (s *Sim) datedKeys() []machine.Key {
-	var out []machine.Key
+func (s *Sim) datedKeys() []statekey.Key {
+	var out []statekey.Key
 	if s.writeRules != nil {
 		for _, computer := range slices.Compact(slices.Sorted(maps.Values(s.writeRules.Systems))) {
-			out = append(out, machine.Region(computer, machine.BootProgressSince))
+			out = append(out, statekey.Region(computer, statekey.BootProgressSince))
 		}
 	}
 	return out
@@ -328,33 +291,29 @@ func (s *Sim) owner(path string) *Sim {
 	return s
 }
 
-// shownText is v, the text at key as of snap, as the resource at path shows it: a date by the reference as the clock of the
+// shownText is v, the text at key as of view, as the resource at path shows it: a date by the reference as the clock of the
 // controller that the resource is of had it, in the form of the captured date lit, in UTC to the second where lit is none.
-func (s *Sim) shownText(path string, key machine.Key, lit []byte, v string, snap machine.Instant) string {
+func (s *Sim) shownText(path string, key statekey.Key, lit []byte, v string, view View) string {
 	o := s.owner(path)
 	d, ok := o.clock.dateOf(key, v)
 	if !ok {
 		return v
 	}
-	told := o.readingAt(snap)
-	if m := o.remembered(snap); m != nil {
-		told = m.clock
-	}
-	shown := told.dating(d)
+	shown := o.setAsOf(view).dating(d)
 	if q, ok := stamped(lit, shown); ok {
 		return string(q[1 : len(q)-1])
 	}
 	return shown.UTC().Format(time.RFC3339)
 }
 
-// ownText is v, the text at key as of snap, as what the controller tells of itself has it, which no capture gives a form: a
+// ownText is v, the text at key as of view, as what the controller tells of itself has it, which no capture gives a form: a
 // date by its clock, and v as it is where that is the date the machine holds.
-func (s *Sim) ownText(key machine.Key, v string, snap machine.Instant) string {
+func (s *Sim) ownText(key statekey.Key, v string, view View) string {
 	d, ok := s.clock.dateOf(key, v)
 	if !ok {
 		return v
 	}
-	shown := s.readingAt(snap).dating(d)
+	shown := s.setAsOf(view).dating(d)
 	if shown.Equal(d.at) {
 		held, _, _ := strings.Cut(v, " ")
 		return held
@@ -366,25 +325,39 @@ func (s *Sim) ownText(key machine.Key, v string, snap machine.Instant) string {
 type shownClock struct {
 	at       Place
 	captured json.RawMessage
+	stores   bool // a client may have a value stored there, which then stands in place of the clock
 }
 
 // owns says whether pl is the place that shows the clock.
 func (c shownClock) owns(pl Place) bool { return c.at != (Place{}) && c.at == pl }
 
-// newRunning has the date of the service of each log that the controller grows show the clock, beside the place that a client
-// sets it at: where the capture holds one there that no one else writes, the machine, a capability or a client.
-func (s *Sim) newRunning() {
+// newRunning has the clock be shown, beside the place that a client sets it at, by the date of each of managers that is the
+// controller's own and of the service of each log that it grows: where the capture holds one there that no one else writes, the
+// machine, a capability or, of a log's service, a client. What a client had stored at a manager's stays until it is gone.
+func (s *Sim) newRunning(managers []string) {
 	if s.shows.at != (Place{}) {
 		s.running = append(s.running, s.shows)
+	}
+	show := func(path string, captured []byte, stores bool) {
+		pl := Place{path, "/DateTime"}
+		if _, _, dates := dateIn(captured); dates && s.unbound(pl) && !s.shows.owns(pl) {
+			s.running = append(s.running, shownClock{pl, captured, stores})
+		}
+	}
+	stored := func(path string) bool {
+		return s.writeRules != nil && s.writeRules.Properties[Place{path, "/DateTime"}].Class == WriteStored
+	}
+	for _, path := range managers {
+		if date, held := s.capturedAt([]Place{{path, "/DateTime"}}); held {
+			show(path, date[0], stored(path))
+		}
 	}
 	if s.book == nil {
 		return
 	}
 	for _, g := range s.book.logs {
-		pl := Place{g.Service, "/DateTime"}
-		_, _, dates := dateIn(g.dated)
-		if dates && s.unbound(pl) && s.writeRules.Properties[pl].Class != WriteStored {
-			s.running = append(s.running, shownClock{pl, g.dated})
+		if !stored(g.Service) {
+			show(g.Service, g.dated, false)
 		}
 	}
 }
@@ -398,13 +371,41 @@ func (s *Sim) Running() []Place {
 	return out
 }
 
-// run is body, the answer at path as of snap, with the time in each place that shows the clock of the controller that the
-// resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It comes after
-// the entity tag is drawn, which leaves the time out.
-func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instant) []byte {
-	if s.route == nil && !slices.ContainsFunc(s.running, func(c shownClock) bool {
-		return c.at.Path == path || bytes.Contains(body, []byte(c.at.Path))
-	}) {
+// mayRun says whether body, the answer at path, could hold a place that shows a clock, this controller's or a relayed one's:
+// not where it names none of their resources. A name may be written with escapes.
+func (s *Sim) mayRun(path string, body []byte) bool {
+	if s.route != nil && len(s.relays) == 0 {
+		return true
+	}
+	named := func(c shownClock) bool {
+		return c.at.Path == path || bytes.Contains(body, []byte(c.at.Path)) || bytes.IndexByte(body, '\\') >= 0
+	}
+	return slices.ContainsFunc(s.running, named) || slices.ContainsFunc(s.relays, func(r Relayer) bool {
+		o := r.Owner()
+		return o != nil && slices.ContainsFunc(o.running, named)
+	})
+}
+
+// zoneOf is the zone of offset, the DateTimeLocalOffset that a client stored beside a DateTime, and nil for one that is none.
+func zoneOf(offset json.RawMessage) *time.Location {
+	var text string
+	if json.Unmarshal(offset, &text) != nil {
+		return nil
+	}
+	at, err := time.Parse("-07:00", text)
+	_, ahead := at.Zone()
+	if err != nil || max(ahead, -ahead) >= int((24*time.Hour).Seconds()) {
+		return nil
+	}
+	return time.FixedZone("", ahead)
+}
+
+// run is body, the answer at path as of view, with the time in each place that shows the clock of the controller that the
+// resource there is of, in its own resource and in each that it holds whole, but in what one of pinned holds. It is in the
+// offset that a client stored beside it, and else in the captured one. It comes after the entity tag is drawn, which leaves the
+// time out.
+func (s *Sim) run(path string, body []byte, pinned []string, view View) []byte {
+	if !s.mayRun(path, body) {
 		return body
 	}
 	var shown []Property
@@ -414,16 +415,21 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 			if c.at.Path != id {
 				continue
 			}
-			now := o.Time(snap)
-			if m := o.remembered(snap); m != nil {
+			stored := lookup(o.storeAt(view))
+			if _, held := stored(c.at); held && c.stores {
+				continue
+			}
+			now := o.Time(view)
+			if m := o.remembered(view); m != nil {
 				now = m.at
 			}
-			v, _ := stamped(c.captured, now)
+			offset, _ := stored(Place{id, c.at.Pointer + "LocalOffset"})
+			v, _ := stampedIn(c.captured, now, zoneOf(offset))
 			shown = append(shown, Property{Pointer: prefix + c.at.Pointer, Value: v})
 		}
 	}
 	shows("", path)
-	if err := redfish.VisitScalars(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
+	if err := rfbody.VisitStrict(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
 		if prefix, ok := strings.CutSuffix(string(pointer), idSuffix); ok {
 			if id, err := jsontext.AppendUnquote(nil, body[at.Start:at.End]); err == nil {
 				shows(prefix, string(id))
@@ -433,10 +439,10 @@ func (s *Sim) run(path string, body []byte, pinned []string, snap machine.Instan
 	}); err != nil || len(shown) == 0 {
 		return body
 	}
-	var ks []Kept
+	var ks []StoredValue
 	for i, there := range capturedFor(body, shown) {
 		if there.isValue { // which a bare link has not
-			ks = append(ks, Kept{Place{path, shown[i].Pointer}, shown[i].Value})
+			ks = append(ks, StoredValue{Place{path, shown[i].Pointer}, shown[i].Value})
 		}
 	}
 	out, _ := spliced(body, ks, pinned)

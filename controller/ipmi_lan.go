@@ -12,8 +12,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -83,7 +84,7 @@ func (s *Sim) newLANParameters(stated []LANParameter) error {
 		} else if err := s.lanFault(p); err != nil {
 			return &LANError{p.Key, err}
 		}
-		s.params.list = append(s.params.list, p)
+		s.ipmi.params.list = append(s.ipmi.params.list, p)
 	}
 	return nil
 }
@@ -169,12 +170,12 @@ func (s *Sim) patchable(pl Place) bool {
 	}
 	// Of an array a Set stores what else the capture holds in it, which a write may be too short or too shallow for.
 	if at != pl {
-		if _, err := s.restorable([]Kept{{at, unit.Value}}); err != nil {
+		if _, err := s.restorable([]StoredValue{{at, unit.Value}}); err != nil {
 			return false
 		}
 	}
 	// A row of the set shows the machine's value over a stored one.
-	return s.binding == nil || s.binding.At == nil || !slices.ContainsFunc(s.binding.At(pl.Path), func(b Bound) bool {
+	return s.binding == nil || s.binding.At == nil || !slices.ContainsFunc(s.binding.At(pl.Path), func(b BoundProperty) bool {
 		return under(b.Pointer, pl.Pointer) || under(pl.Pointer, b.Pointer)
 	})
 }
@@ -184,7 +185,7 @@ func (s *Sim) patchable(pl Place) bool {
 func unitOf(body []byte, pointer string) Property {
 	unit := pointer
 	for p := parentOf(pointer); p != ""; p = parentOf(p) {
-		if at, err := redfish.Locate(body, p); err == nil && body[at.Start] == '[' {
+		if at, err := rfbody.Locate(body, p); err == nil && body[at.Start] == '[' {
 			unit = p
 		}
 	}
@@ -194,42 +195,40 @@ func unitOf(body []byte, pointer string) Property {
 }
 
 // LANPlaced is the parameters that New was given, each with the place that the controller found for it.
-func (s *Sim) LANPlaced() []LANParameter { return slices.Clone(s.params.list) }
+func (i *IPMI) LANPlaced() []LANParameter { return slices.Clone(i.params.list) }
 
-// LANParameters are the parameters of the LAN configuration, as the controller has them now. A place whose value is none that its
+// LANParameters are the parameters of the LAN configuration. A place whose value is none that its
 // parameter may have, or that is gone, reads as zeros, but that the mask of no address is one of every bit unless it is stated.
 // The levels of the cipher suites are there only where they were set.
-func (i IPMITable) LANParameters() ipmi.LANParameters {
-	s, snap := i.s, i.s.m.View()
-	s.wmu.Lock()
-	setting, levels := s.params.goesOn(s.chassis.resets(snap)), s.params.levels
-	s.wmu.Unlock()
-	out := s.lanNow(snap)
-	out[ipmi.LANProgress] = ipmi.LANParameter{Data: []byte{ipmi.LANComplete}, Settable: true}
-	if setting {
-		out[ipmi.LANProgress].Data[0] = ipmi.LANSetting
+func (i IPMITable) LANParameters() ipmitable.LANParameters {
+	s, view := i.s, i.view()
+	held := s.marksAt(view)
+	out := s.lanNow(view)
+	out[ipmi.LANProgress] = ipmitable.LANParameter{Data: []byte{ipmitable.LANComplete}, Settable: true}
+	if held.params.goesOn(held.chassis.resets(view.Machine)) {
+		out[ipmi.LANProgress].Data[0] = ipmitable.LANSetting
 	}
-	if levels != nil {
-		out[ipmi.LANSuiteLevels] = ipmi.LANParameter{Data: append([]byte{0}, levels...), Settable: true}
+	if levels := held.params.levels; levels != nil {
+		out[ipmi.LANSuiteLevels] = ipmitable.LANParameter{Data: append([]byte{0}, levels...), Settable: true}
 	}
-	if s.params.tells {
-		out[ipmi.LANBadPasswords] = ipmi.LANParameter{Data: s.badPasswords()}
+	if s.ipmi.params.tells {
+		out[ipmi.LANBadPasswords] = ipmitable.LANParameter{Data: s.badPasswords(view)}
 	}
 	return out
 }
 
-// lanNow is the parameters that a set may state, as of snap.
-func (s *Sim) lanNow(snap machine.Instant) ipmi.LANParameters {
-	out := ipmi.LANParameters{}
+// lanNow is the parameters that a set may state, as of view.
+func (s *Sim) lanNow(view View) ipmitable.LANParameters {
+	out := ipmitable.LANParameters{}
 	none, fixed := make([]byte, 4), false
 	shown := map[string][]byte{}
-	for _, p := range s.params.list {
+	for _, p := range s.ipmi.params.list {
 		data := p.Data
 		fixed = fixed || p.Number == ipmi.LANMask && p.Stated && len(p.At) == 0
 		if len(p.At) > 0 {
 			path := p.At[0].Path
 			if _, ok := shown[path]; !ok {
-				shown[path] = s.foundAt(path, snap)
+				shown[path] = s.foundAt(path, view)
 			}
 			data = make([]byte, len(p.Data))
 			if values, held := valuesOf(shown[path], p.At); held {
@@ -238,7 +237,7 @@ func (s *Sim) lanNow(snap machine.Instant) ipmi.LANParameters {
 				}
 			}
 		}
-		out[p.Number] = ipmi.LANParameter{Data: data, Settable: p.Settable}
+		out[p.Number] = ipmitable.LANParameter{Data: data, Settable: p.Settable}
 	}
 	if mask := out[ipmi.LANMask]; !fixed && bytes.Equal(mask.Data, none) && bytes.Equal(out[ipmi.LANAddress].Data, none) {
 		mask.Data = bytes.Repeat([]byte{0xff}, 4)
@@ -251,10 +250,10 @@ func (s *Sim) lanNow(snap machine.Instant) ipmi.LANParameters {
 func (l *lanParameters) goesOn(resets string) bool { return l.setting && l.resets == resets }
 
 // badPasswords is the data of the threshold of bad passwords: the policy that locks an account, its times in tens of seconds.
-func (s *Sim) badPasswords() []byte {
+func (s *Sim) badPasswords(view View) []byte {
 	out := make([]byte, 6)
-	p := s.users.policy()
-	if !s.params.locks || p.threshold <= 0 || p.duration <= 0 {
+	p := s.ipmi.users.policyIn(s.storeAt(view))
+	if !s.ipmi.params.locks || p.threshold <= 0 || p.duration <= 0 {
 		return out
 	}
 	tens := func(d time.Duration) uint16 {
@@ -270,34 +269,34 @@ func (s *Sim) badPasswords() []byte {
 }
 
 // SetLANParameter sets a parameter that is settable. One at a place is a write of it, which passes what a PATCH does and is
-// refused with ipmi.ErrField where a Set or Redfish does not take the value, and with ipmi.ErrGone where nothing is there that
-// would hold it. Data of another size is refused with ipmi.ErrLength. While DHCP gives the address, ipmi.ErrState refuses it,
-// its mask and its gateway, whatever the data.
+// refused with ipmitable.ErrField where a Set or Redfish does not take the value, and with ipmitable.ErrGone where nothing is
+// there that would hold it. Data of another size is refused with ipmitable.ErrLength. While DHCP gives the address,
+// ipmitable.ErrState refuses it, its mask and its gateway, whatever the data.
 func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 	return i.writeIdle(false, func() error {
 		s := i.s
 		snap := s.m.View()
 		if number == ipmi.LANProgress {
-			return s.setProgress(data, s.chassis.resets(snap))
+			return s.setProgress(data, s.ipmi.chassis.resets(snap))
 		}
 		if number == ipmi.LANSuiteLevels {
 			return s.setLevels(data)
 		}
-		n := slices.IndexFunc(s.params.list, func(p LANParameter) bool { return p.Number == number && p.Settable })
+		n := slices.IndexFunc(s.ipmi.params.list, func(p LANParameter) bool { return p.Number == number && p.Settable })
 		if n < 0 {
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		}
-		p := s.params.list[n]
+		p := s.ipmi.params.list[n]
 		if slices.Contains([]uint8{ipmi.LANAddress, ipmi.LANMask, ipmi.LANGateway}, number) &&
-			bytes.Equal(s.lanNow(snap)[ipmi.LANSource].Data, []byte{ipmi.LANSourceDHCP}) {
-			return ipmi.ErrState
+			bytes.Equal(s.lanNow(Live(snap))[ipmi.LANSource].Data, []byte{ipmi.LANSourceDHCP}) {
+			return ipmitable.ErrState
 		}
 		if len(data) != len(p.Data) {
-			return ipmi.ErrLength
+			return ipmitable.ErrLength
 		}
 		values, ok := ipmi.WriteLAN(number, data)
 		if !ok {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		return s.setAt(p.At, values, snap)
 	})
@@ -307,25 +306,25 @@ func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 // each parameter is in force as it is set.
 func (s *Sim) setProgress(data []byte, resets string) error {
 	if len(data) != 1 {
-		return ipmi.ErrLength
+		return ipmitable.ErrLength
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	goesOn := s.params.goesOn(resets)
+	goesOn := s.ipmi.params.goesOn(resets)
 	switch data[0] {
-	case ipmi.LANComplete:
-		s.params.setting = false
-	case ipmi.LANSetting:
+	case ipmitable.LANComplete:
+		s.ipmi.params.setting = false
+	case ipmitable.LANSetting:
 		if goesOn {
-			return ipmi.ErrInProgress
+			return ipmitable.ErrInProgress
 		}
-		s.params.setting, s.params.resets = true, resets
-	case ipmi.LANCommitted:
+		s.ipmi.params.setting, s.ipmi.params.resets = true, resets
+	case ipmitable.LANCommitted:
 		if !goesOn {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 	default:
-		return ipmi.ErrField
+		return ipmitable.ErrField
 	}
 	return nil
 }
@@ -334,20 +333,21 @@ func (s *Sim) setProgress(data []byte, resets string) error {
 // the values and for the pins, which are of Redfish's view alone.
 func (s *Sim) setAt(at []Place, values []json.RawMessage, snap machine.Instant) error {
 	path := at[0].Path
-	body := s.foundAt(path, snap)
+	body := s.foundAt(path, Live(snap))
 	if slices.ContainsFunc(at, func(pl Place) bool { return !lands(body, pl.Pointer) }) {
-		return ipmi.ErrGone // a PATCH of the array that had the object has since left it out, or the family drops the resource
+		// A PATCH of the array that had the object has since left it out, or the family drops the resource.
+		return ipmitable.ErrGone
 	}
-	set := make([]Kept, len(at))
+	set := make([]StoredValue, len(at))
 	for i, pl := range at {
-		set[i] = Kept{pl, values[i]}
+		set[i] = StoredValue{pl, values[i]}
 	}
 	body, _ = spliced(body, set, nil)
 	var props []Property
 	for _, pl := range at {
 		unit := unitOf(body, pl.Pointer)
-		if !redfish.Settable(unit.Value) {
-			return ipmi.ErrState // the machine or the family shows in the array what no PATCH could give
+		if !rfbody.Settable(unit.Value) {
+			return ipmitable.ErrState // the machine or the family shows in the array what no PATCH could give
 		}
 		props = append(props, unit) // twice where one array holds two, whose value is the same then
 	}
@@ -356,7 +356,7 @@ func (s *Sim) setAt(at []Place, values []json.RawMessage, snap machine.Instant) 
 	case bad == nil:
 		return nil
 	case bad.machine:
-		return ipmi.ErrState
+		return ipmitable.ErrState
 	}
-	return ipmi.ErrField
+	return ipmitable.ErrField
 }

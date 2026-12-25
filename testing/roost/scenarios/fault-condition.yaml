@@ -1,6 +1,6 @@
 # A critical condition on a part shows in each resource that shows its health. An AC cycle ends it where the platform
 # says so, and a replace ends it everywhere; a BMC's reset leaves it.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [accelerator, accelchassis]
 with: {part: accel1, computer: host, controller: bmc, serial: SYN-ACC-0002, cycled: Critical}

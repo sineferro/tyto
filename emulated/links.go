@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/platform"
 )
 
 // redialMillis is how long the emulator waits before it connects a link's socket again once it was closed.
@@ -88,7 +88,7 @@ func (c *Controller) acceptLink(ln net.Listener, k int) {
 			return // by Close or by a failed Open
 		}
 		if err != nil {
-			if clock.Wait(c.quitCtx, c.cfg.Clock, acceptPause) != nil {
+			if nodeclock.Wait(c.quitCtx, c.cfg.Clock, acceptPause) != nil {
 				return
 			}
 			continue

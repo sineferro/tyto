@@ -9,22 +9,23 @@ import (
 	"net"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // shape is v with each letter and digit as one class, so two values of one format read alike.
@@ -74,6 +75,49 @@ func TestModelReplicas(t *testing.T) {
 	})
 }
 
+// Replicas share what their platform and capture say, and neither an identity nor an act on one is another's.
+func TestReplicasApart(t *testing.T) {
+	t.Parallel()
+	machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
+		part, serialAt := machines.Replaceable(t, m.PlatformAt(t, m.Bundles(t)[0]))
+		nodes := replicasOf(t, identified(t, m), "lab")
+		one, other := nodes[0], nodes[1]
+		was, others := identityOf(t, m, one), identityOf(t, m, other)
+		if len(was) == 0 || was[serialAt] == others[serialAt] {
+			t.Fatalf("both replicas show the serial %s at the part, want each its own", was[serialAt])
+		}
+		const last = "SN-REPLACED-LAST"
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for i := range 200 {
+				serial := last
+				if i < 199 {
+					serial = fmt.Sprintf("SN-REPLACED-%d", i)
+				}
+				if got := one.n.model.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
+					Act: machine.Replace{Component: part, Serial: serial}}); got.Outcome != machine.Applied {
+					t.Errorf("Replace = %+v", got)
+				}
+			}
+		}()
+		for changing := true; changing; {
+			select {
+			case <-done:
+				changing = false
+			default:
+			}
+			if got := identityOf(t, m, other); !maps.Equal(got, others) {
+				t.Fatalf("beside a first replica that changed, the second shows %v, want its own %v", got, others)
+			}
+		}
+		was[serialAt] = `"` + last + `"`
+		if got := identityOf(t, m, one); !maps.Equal(got, was) {
+			t.Errorf("after its part is replaced the first replica shows %v, want %v", got, was)
+		}
+	})
+}
+
 func TestModelListeners(t *testing.T) {
 	t.Run("T-MODEL-074", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
@@ -88,9 +132,9 @@ func TestModelListeners(t *testing.T) {
 					return bind(network, addr)
 				}
 			}
-			was, wasShared := listen, listenShared
-			listen, listenShared = recorded(was), recorded(wasShared)
-			t.Cleanup(func() { listen, listenShared = was, wasShared })
+			was := listen
+			listen = recorded(was)
+			t.Cleanup(func() { listen = was })
 			cfg := modelledCfg(t, m, m.Bundles(t)[0])
 			modelServed(t, cfg)
 			mu.Lock()
@@ -100,14 +144,6 @@ func TestModelListeners(t *testing.T) {
 			}
 		})
 	})
-}
-
-// editedCfg is capturedCfg modelled on a copy of m's platform tree that edit has changed, at bundle.
-func editedCfg(t *testing.T, m *machines.M, bundle string, edit func(tree string)) rig {
-	t.Helper()
-	cfg := capturedCfg(t, m)
-	cfg.roost, cfg.Platform, cfg.Bundle = m.EditedRoost(t, edit), m.Machine.Platform, bundle
-	return cfg
 }
 
 // A host and a controller run on the timings the hardware states, listed as stated; where it states none, on the
@@ -191,25 +227,11 @@ func TestPostStateWords(t *testing.T) {
 		t.Errorf("the host's POST %+v, want it to start at Init", post)
 	}
 	n.Close()
-	for _, state := range []string{machine.BootNone, "None"} {
-		if n, err := posted(state).New(t, clock.NewDriven(epoch)); refusalKind(err) != admission.KindModel || n != nil {
-			t.Errorf("a POST state %s: %v, want the model refused", state, err)
+	for _, state := range []string{statekey.BootNone, "None"} {
+		if n, err := posted(state).New(t, clock.NewDriven(epoch)); refusalKind(err) != admission.KindPlatform || n != nil {
+			t.Errorf("a POST state %s: %v, want the tree refused", state, err)
 		}
 	}
-}
-
-// derivedRows are the rows Derive gives in, by name.
-func derivedRows(t *testing.T, in generate.Inputs) map[string]string {
-	t.Helper()
-	d, err := generate.Derive(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, s := range d.Rows {
-		out[s.Name] = fmt.Sprint(s.Value)
-	}
-	return out
 }
 
 // Each row is absent on a machine that lacks what it stands in for: the scenarios have the machines that have it list it.
@@ -231,27 +253,6 @@ func TestStandInRows(t *testing.T) {
 			if strings.HasSuffix(name, " settings stored") && !m.Has("stored-settings") {
 				t.Errorf("with no stored settings the node lists %q", name)
 			}
-		}
-		if !m.Has("host-off") {
-			return
-		}
-		pl := *r.n.model.pl
-		pl.Hardware.Signals = map[string]platform.Signal{}
-		gating := 0
-		for id, s := range r.n.model.pl.Hardware.Signals {
-			if strings.HasPrefix(s.From, "on(") {
-				gating++
-			} else {
-				pl.Hardware.Signals[id] = s
-			}
-		}
-		if gating == 0 {
-			t.Fatal("the platform gates no signal by the host's power")
-		}
-		in := inputsOf(r.n.res, r.n.tree)
-		in.Platform = &pl
-		if v, ok := derivedRows(t, in)["host-off readings"]; ok {
-			t.Errorf("with no signal gated by the host's power the node lists %q", v)
 		}
 	})
 }
@@ -300,7 +301,7 @@ func TestAliasesAreTheFamilys(t *testing.T) {
 			cfg := rig{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(), AdminToken: adminSecret,
 				Seed:    []byte("aliases"),
 				Capture: importedAs(t, dump, m.Machine.Family, table), Profiles: table, Platform: m.Machine.Platform,
-				Bundle: m.Bundles(t)[0], roost: m.Roost}
+				Bundle: m.Bundles(t)[0], Roost: m.Roost}
 			return len(servingOn(t, cfg, clock.NewDriven(epoch)).model.b.Table.Quantities)
 		}
 		// A family that names the member its legacy sensors are joined by has them joined without the pointer asked for;
@@ -315,6 +316,29 @@ func TestAliasesAreTheFamilys(t *testing.T) {
 		without, with := bound(m.Families(t), ""), bound(m.Families(t), number)
 		if a, b := quantities(with), quantities(without); a == 0 || b <= a {
 			t.Errorf("%d quantities bound with the family's number pointer and %d without it, want more without", a, b)
+		}
+	})
+}
+
+func TestSamples(t *testing.T) {
+	t.Parallel()
+	t.Run("a copy keeps the entries it may, each within its bytes", func(t *testing.T) {
+		var held []controller.ReportValue
+		for i := range maxSamples + 5 {
+			held = append(held, controller.ReportValue{ID: strconv.Itoa(i), Value: machine.Value{Text: "1"}})
+		}
+		wide := controller.ReportValue{ID: "wide", Value: machine.Value{Text: strings.Repeat("9", maxSampleText+1)}}
+		held = append([]controller.ReportValue{wide}, held...)
+		held[1].Value.Text = strings.Repeat("9", maxSampleText)
+		got := samplesOf(held)
+		if len(got) != maxSamples {
+			t.Errorf("%d samples, want %d", len(got), maxSamples)
+		}
+		if _, ok := got["wide"]; ok {
+			t.Error("a value past its bytes was kept")
+		}
+		if _, ok := got["0"]; !ok {
+			t.Error("a value of exactly the bytes was dropped")
 		}
 	})
 }

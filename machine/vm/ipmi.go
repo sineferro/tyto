@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi/bmcext"
+	"github.com/sineferro/tyto/internal/bmcext"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 

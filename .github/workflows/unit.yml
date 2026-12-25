@@ -9,7 +9,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: unit-${{ github.ref }}
+  # A commit on main has a group of its own, as a release needs every run of it.
+  group: unit-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   test:
@@ -35,6 +36,8 @@ jobs:
       - name: test (with and without test hooks)
         env:
           TYTO_TEST_IPMITOOL: ipmitool
+          # A pinned client that cannot be fetched fails its tests, which would skip without it.
+          TYTO_TEST_FETCH: 1
         run: |
           # The CPUs the run has and the GOMAXPROCS Go takes from them, a cgroup's quota included, which set how many
           # test processes run at once.

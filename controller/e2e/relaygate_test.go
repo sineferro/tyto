@@ -14,12 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // bootGated is a relay to owner that is open while host is on at its boot complete, as a node's is: the controller
@@ -34,11 +35,11 @@ func (g bootGated) Open(snap machine.Instant) bool {
 	return machine.BootComplete(snap, g.host, g.complete)
 }
 
-func (g bootGated) Relay(ctx context.Context, r *controller.Request, snap machine.Instant) controller.Answer {
-	return g.owner.Answer(ctx, r, snap)
+func (g bootGated) Relay(ctx context.Context, r *controller.Request, view controller.View) controller.Answer {
+	return g.owner.Answer(ctx, r, view)
 }
 
-func (g bootGated) Failure(path string, status int, _ machine.Instant) controller.Answer {
+func (g bootGated) Failure(path string, status int, _ controller.View) controller.Answer {
 	return g.owner.Failure(path, status)
 }
 
@@ -79,8 +80,8 @@ const (
 )
 
 var (
-	hostPower = machine.Region("host", machine.PowerRegion)
-	hostBoot  = machine.Region("host", machine.BootProgress)
+	hostPower = statekey.Region("host", statekey.PowerRegion)
+	hostBoot  = statekey.Region("host", statekey.BootProgress)
 )
 
 func hostAt(power, boot string) []machine.Change {
@@ -146,9 +147,9 @@ func TestHostGate(t *testing.T) {
 		}
 
 		clk := clock.NewDriven(epoch)
-		m := machinetest.New(clk, map[machine.Key]machine.Value{
-			hostPower: {Text: machine.PowerOff, Validity: machine.Valid},
-			hostBoot:  {Text: machine.BootNone, Validity: machine.Valid}})
+		m := machinetest.New(clk, map[statekey.Key]machine.Value{
+			hostPower: {Text: statekey.PowerOff, Validity: machine.Valid},
+			hostBoot:  {Text: statekey.BootNone, Validity: machine.Valid}})
 		reads := &atomic.Int32{}
 		gpu := controller.Resource{Status: 200, Body: []byte(`{"Id":"GPU_1"}`), Header: []wire.Header{{Name: "ETag",
 			Value: `"0A1B2C3D"`}, {Name: "Date", Value: "x"}}}
@@ -196,16 +197,16 @@ func TestHostGate(t *testing.T) {
 		}
 		shut("host off")
 		clk.Advance(time.Second)
-		m.Publish(machine.Command{}, hostAt(machine.PoweringOn, machine.BootNone)...)
+		m.Publish(machine.Command{}, hostAt(statekey.PoweringOn, statekey.BootNone)...)
 		shut("powering on")
-		m.Publish(machine.Command{}, hostAt(machine.PowerOn, booting)...)
+		m.Publish(machine.Command{}, hostAt(statekey.PowerOn, booting)...)
 		shut("through POST")
 		clk.Advance(time.Second)
-		m.Publish(machine.Command{}, hostAt(machine.PowerOn, complete)...)
+		m.Publish(machine.Command{}, hostAt(statekey.PowerOn, complete)...)
 		open("at boot complete")
-		m.Publish(machine.Command{}, hostAt(machine.PoweringOff, complete)...)
+		m.Publish(machine.Command{}, hostAt(statekey.PoweringOff, complete)...)
 		shut("powering off")
-		m.Publish(machine.Command{}, hostAt(machine.PowerOff, machine.BootNone)...)
+		m.Publish(machine.Command{}, hostAt(statekey.PowerOff, statekey.BootNone)...)
 		shut("off again")
 		if got := bmc.Do(context.Background(), &controller.Request{Method: "GET", Path: "/redfish/v1"}); got.Status != 200 {
 			t.Errorf("the BMC's own resource with the host off = %d, want 200", got.Status)

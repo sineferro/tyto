@@ -9,14 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
-
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 const namedSessions = "/redfish/v1/Sessions"

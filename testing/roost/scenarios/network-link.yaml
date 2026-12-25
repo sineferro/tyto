@@ -1,7 +1,7 @@
 # A pulled cable shows its interface's link down, and only that interface's, until the operator or the schedule puts it back,
 # through a move to another level. An interface whose captured body states no link status is left as captured, and a port the
 # system does not list is refused.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [network-links]
 roles: [system]

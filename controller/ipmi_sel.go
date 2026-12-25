@@ -11,10 +11,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/sel"
+	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // SEL is the log that is the system event log of IPMI, by its model's name, the place that shows the controller's clock, and the
@@ -95,7 +95,7 @@ func (s *Sim) newSEL(c SEL) error {
 		unitOf(res.Body, c.ClockAt.Pointer).Pointer != c.ClockAt.Pointer { // in an array, which a PATCH gives whole
 		return ErrClockPlace
 	}
-	s.shows = shownClock{c.ClockAt, held.value}
+	s.shows = shownClock{at: c.ClockAt, captured: held.value}
 	return nil
 }
 
@@ -148,7 +148,7 @@ func (e *logEntry) record(r sel.Record) {
 const entryCreated = "ResourceEvent.1.0.ResourceCreated"
 
 // modelOf is what a says as a model states it.
-func (g *grown) modelOf(a Appended) platform.LogEntry {
+func (g *grown) modelOf(a AppendedEntry) platform.LogEntry {
 	if a.Record == nil {
 		return g.Model.Entries[a.Entry]
 	}
@@ -163,7 +163,7 @@ func (g *grown) modelOf(a Appended) platform.LogEntry {
 }
 
 // record is the record of a, of no id and no time of the log's yet, and whether it has one.
-func (g *grown) record(a Appended) (sel.Record, bool) {
+func (g *grown) record(a AppendedEntry) (sel.Record, bool) {
 	if a.Record != nil {
 		return *a.Record, true
 	}
@@ -192,8 +192,8 @@ func (l *recorded) newest(kept int) time.Time {
 type selNow struct{ grown }
 
 // Info is what Get SEL Info tells.
-func (l *selNow) Info() sel.Info {
-	out := sel.Info{Added: l.history.Added, Erased: l.history.Erased, Overflow: l.history.Overflow}
+func (l *selNow) Info() ipmitable.EventLogInfo {
+	out := ipmitable.EventLogInfo{Added: l.history.Added, Erased: l.history.Erased, Overflow: l.history.Overflow}
 	for i := range l.kept + len(l.added) {
 		if _, ok := l.at(i); ok {
 			out.Entries++
@@ -207,9 +207,9 @@ func (l *selNow) Entry(id uint16) (r sel.Record, next uint16, ok bool) {
 	n := l.kept + len(l.added)
 	var i int
 	switch id {
-	case sel.First:
+	case ipmitable.FirstEvent:
 		i = l.from(0)
-	case sel.Last:
+	case ipmitable.LastEvent:
 		for i = n - 1; i >= 0; i-- {
 			if _, ok := l.at(i); ok {
 				break
@@ -226,7 +226,7 @@ func (l *selNow) Entry(id uint16) (r sel.Record, next uint16, ok bool) {
 	}
 	after, more := l.at(l.from(i + 1))
 	if !more {
-		return r, sel.Last, true
+		return r, ipmitable.LastEvent, true
 	}
 	return r, after.ID(), true
 }
@@ -269,7 +269,7 @@ func (l *selNow) place(id uint16) int {
 	if n := len(l.added); n > 0 && id != 0 {
 		last := l.added[n-1].ID
 		want := last - (last-int(id)+recordIDs)%recordIDs
-		if i, ok := slices.BinarySearchFunc(l.added, want, func(a Appended, id int) int { return a.ID - id }); ok {
+		if i, ok := slices.BinarySearchFunc(l.added, want, func(a AppendedEntry, id int) int { return a.ID - id }); ok {
 			return l.kept + i
 		}
 	}
@@ -284,11 +284,16 @@ func (b *logbook) sel() *grown {
 	if b == nil {
 		return nil
 	}
-	return first(b.logs, func(g *grown) bool { return g.sel != nil })
+	return selOf(b.logs)
 }
 
-// EventLog is the system event log as the controller has it now. The controller has one.
-func (i IPMITable) EventLog() sel.Log {
+func selOf(logs []*grown) *grown { return first(logs, func(g *grown) bool { return g.sel != nil }) }
+
+// EventLog is the system event log. The controller has one.
+func (i IPMITable) EventLog() ipmitable.EventLog {
+	if m := i.memory(); m != nil {
+		return &selNow{*selOf(m.logs)}
+	}
 	b := i.s.book
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -297,12 +302,12 @@ func (i IPMITable) EventLog() sel.Log {
 }
 
 // AddRecord appends the record of an event to the system event log, which Redfish then shows, and gives its id. It is refused
-// with ipmi.ErrFull where the log is full and stops.
+// with ipmitable.ErrFull where the log is full and stops.
 func (i IPMITable) AddRecord(r sel.Record) (id uint16, err error) {
 	err = i.logWrite(func(b *logbook) error {
 		g := b.sel()
-		if !b.append(g, Appended{Record: &r}, b.clk.Now()) {
-			return ipmi.ErrFull
+		if !b.append(g, AppendedEntry{Record: &r}, b.clk.Now()) {
+			return ipmitable.ErrFull
 		}
 		id = recordID(g.next - 1)
 		return nil
@@ -330,17 +335,22 @@ func (i IPMITable) logWrite(f func(b *logbook) error) error {
 }
 
 // Clock is the time on the controller's clock.
-func (i IPMITable) Clock() time.Time { return i.s.Clock() }
+func (i IPMITable) Clock() time.Time {
+	if m := i.memory(); m != nil {
+		return m.at
+	}
+	return i.s.Clock()
+}
 
 // SetClock sets the controller's clock, which Redfish shows and the logs are dated on. What is dated already stays so. It is
-// refused with ipmi.ErrState while NTP is on, and then with ipmi.ErrField where t is zero, for no time.
+// refused with ipmitable.ErrState while NTP is on, and then with ipmitable.ErrField where t is zero, for no time.
 func (i IPMITable) SetClock(t time.Time) error {
 	return i.writeIdle(false, func() error {
 		if i.s.ntpOn(i.s.storeNow(), i.s.m.View()) {
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		}
 		if t.IsZero() {
-			return ipmi.ErrField
+			return ipmitable.ErrField
 		}
 		i.s.setClock(t.Sub)
 		return nil
@@ -350,11 +360,11 @@ func (i IPMITable) SetClock(t time.Time) error {
 // ntpOn says whether NTP is on as of snap with what store holds, as the controller has it whatever Redfish's view of that is
 // pinned to, and as captured where a PATCH of the array that had the member has left it out. Where no place says so it is off.
 // While it is on the controller's clock is the node's, and no client sets it.
-func (s *Sim) ntpOn(store []Kept, snap machine.Instant) bool {
+func (s *Sim) ntpOn(store []StoredValue, snap machine.Instant) bool {
 	if s.ntpAt == (Place{}) {
 		return false
 	}
-	v, shown := s.valueWith(s.ntpAt, heldAt(store, s.ntpAt.Path), snap)
+	v, shown := s.valueWith(s.ntpAt, heldAt(store, s.ntpAt.Path), Live(snap))
 	if !shown {
 		captured, _ := s.capturedAt([]Place{s.ntpAt}) // which newSEL saw there
 		v = captured[0]
@@ -370,8 +380,8 @@ func instantOf(v json.RawMessage) (time.Time, bool) {
 }
 
 // setsClock sets the clock where one of ks, which were judged, is at its place, and gives the others.
-func (s *Sim) setsClock(ks []Kept) []Kept {
-	i := slices.IndexFunc(ks, func(k Kept) bool { return s.shows.owns(k.Place) })
+func (s *Sim) setsClock(ks []StoredValue) []StoredValue {
+	i := slices.IndexFunc(ks, func(k StoredValue) bool { return s.shows.owns(k.Place) })
 	if i < 0 {
 		return ks
 	}

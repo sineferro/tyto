@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -26,17 +27,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/atrest"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 )
 
 func TestLimitsFor(t *testing.T) {
@@ -114,8 +114,8 @@ func (l *leaping) AfterFunc(d time.Duration, f func()) clock.Timer {
 	return l.Clock.AfterFunc(d, f)
 }
 
-// A set's node answers as at its capture's instant, however long the run takes: the sensors a model samples over time
-// read as captured.
+// A set's node answers as at its first sample past its capture's instant, however long the run takes: the sensors a model
+// samples over time read as captured.
 func TestRunHeld(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
@@ -181,8 +181,8 @@ func TestHeldAt(t *testing.T) {
 	})
 }
 
-// A set whose capture holds a report entry other than its quantity read is served as captured: the entry, which the
-// unit served until its next refresh, and its quantity alike.
+// A set whose capture holds a report entry other than its quantity read is the same: the unit served the entry until its next
+// refresh.
 func TestRunHeldAtEntries(t *testing.T) {
 	t.Parallel()
 	dir := machines.Crafted(t, machines.Replace("machines/relay.yaml", `MetricValue: "24.500000"`, `MetricValue: "25.000000"`))
@@ -194,7 +194,7 @@ func TestRunHeldAtEntries(t *testing.T) {
 }
 
 // A reading beside the DataSourceUri of a sensor, captured at another value than the sensor's, read at another instant
-// of the crawl, is served as captured at the capture's instant.
+// of the crawl, is no difference.
 func TestRunHeldApart(t *testing.T) {
 	t.Parallel()
 	dir := machines.Crafted(t, machines.Replace("machines/counted.yaml", "CardTemp, Reading: 40.0}", "CardTemp, Reading: 41.0}"))
@@ -243,6 +243,10 @@ func TestRunInterrupted(t *testing.T) {
 	}
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
 		t.Errorf("the run left %v behind (%v)", left, err)
+	}
+	// Ended before, it ends in the check of the roost, and never comes to the set that the roost lacks.
+	if code := exit.Code(Run(ctx, dir, []string{"no/such/set"}, io.Discard, clock.Real())); code != int(ExitInterrupted) {
+		t.Errorf("a run that had ended exits %d, want %d", code, ExitInterrupted)
 	}
 }
 
@@ -536,28 +540,28 @@ func TestRunAsCrawled(t *testing.T) {
 	})
 	t.Run("T-ROOST-094", func(t *testing.T) {
 		const systems = "/redfish/v1/Systems"
-		n := redfish.DefaultMaxMembers + 2
-		dir := stageEdited(t, func(capture string, lines []capdir.Request) []capdir.Request {
+		n := capture.DefaultMaxMembers + 2
+		dir := stageEdited(t, func(captured string, lines []capdir.Request) []capdir.Request {
 			i := systemsLine(t, lines)
 			like := lines[i]
 			var held struct{ Members []json.RawMessage }
-			b, err := os.ReadFile(filepath.Join(capture, like.Body.File))
+			b, err := os.ReadFile(filepath.Join(captured, like.Body.File))
 			testkit.Must(t, err)
 			testkit.Must(t, json.Unmarshal(b, &held))
 			members := []string{string(held.Members[0])}
 			for k := range n {
 				members = append(members, `{"@odata.id": "`+systems+`/x`+strconv.Itoa(k)+`"}`)
 			}
-			rewritten(t, capture, &lines[i], []byte(`{"@odata.id": "`+systems+`", "Name": "Systems", "Members@odata.count": `+
+			rewritten(t, captured, &lines[i], []byte(`{"@odata.id": "`+systems+`", "Name": "Systems", "Members@odata.count": `+
 				strconv.Itoa(n+1)+`, "Members": [`+strings.Join(members, ",")+`]}`))
 			for k := range n {
 				at := systems + "/x" + strconv.Itoa(k)
-				lines = added(t, capture, lines, like, at, systems, `{"@odata.id": "`+at+`", "Name": "S"}`)
+				lines = added(t, captured, lines, like, at, systems, `{"@odata.id": "`+at+`", "Name": "S"}`)
 			}
-			file := filepath.Join(capture, "capture.json")
+			file := filepath.Join(captured, "capture.json")
 			data, err := os.ReadFile(file)
 			testkit.Must(t, err)
-			uncapped := strings.Replace(string(data), `"maxMembers":`+strconv.Itoa(redfish.DefaultMaxMembers)+`,`, "", 1)
+			uncapped := strings.Replace(string(data), `"maxMembers":`+strconv.Itoa(capture.DefaultMaxMembers)+`,`, "", 1)
 			if uncapped == string(data) {
 				t.Fatal("the capture records no member cap to take out")
 			}
@@ -664,7 +668,7 @@ func diffedStandIn(t *testing.T, held, served map[string]string, broken string, 
 		t.Fatal(err)
 	}
 	lim := limitsFor(nil, len(recs))
-	dir, err := atrest.Open("", filepath.Join(t.TempDir(), "capture"), "compare", clock.Real().Now())
+	dir, err := capture.MakeDir(filepath.Join(t.TempDir(), "capture"), "compare", clock.Real().Now())
 	if err != nil {
 		t.Fatal(err)
 	}

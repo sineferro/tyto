@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
 const failsafe = 30 * time.Second
@@ -65,6 +65,65 @@ func (s *spliced) ended(t *testing.T) {
 	case <-s.done:
 	case <-time.After(failsafe):
 		t.Fatal("Splice did not return")
+	}
+}
+
+// told is a driven clock that tells of each timer armed or stopped, and knows when the last was armed.
+type told struct {
+	*clock.Driven
+	moved chan struct{} // holds one word, that a timer was armed or stopped
+
+	mu    sync.Mutex // held over each arm and advance, so that armed is the time that the timer took
+	armed time.Time
+}
+
+type toldTimer struct {
+	clock.Timer
+	c *told
+}
+
+func (c *told) tell() {
+	select {
+	case c.moved <- struct{}{}:
+	default:
+	}
+}
+
+func (c *told) AfterFunc(d time.Duration, f func()) clock.Timer {
+	defer c.tell()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.armed = c.Now()
+	return toldTimer{c.Driven.AfterFunc(d, f), c}
+}
+
+func (t toldTimer) Stop() bool {
+	defer t.c.tell()
+	return t.Timer.Stop()
+}
+
+func (c *told) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Driven.Advance(d)
+}
+
+// writes says whether a write has begun since the clock was last advanced.
+func (c *told) writes() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.armed.Equal(c.Now())
+}
+
+func (c *told) until(t *testing.T, what string, so func() bool) {
+	t.Helper()
+	bound := time.After(failsafe)
+	for !so() {
+		select {
+		case <-c.moved:
+		case <-bound:
+			t.Fatal(what)
+		}
 	}
 }
 
@@ -131,36 +190,67 @@ func TestSplice(t *testing.T) {
 			t.Errorf("the client read %v, not a reset", err)
 		}
 	})
-	t.Run("a firmware that takes nothing of what it is sent for the half-open bound resets both", func(t *testing.T) {
-		clk := clock.NewDriven(epoch)
-		cl, relayed := pair(t)
-		up, hung := net.Pipe() // a write to up waits until hung reads, which it never does
-		t.Cleanup(func() { hung.Close() })
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			Splice(context.Background(), clk, relayed, func(context.Context) (net.Conn, error) { return up, nil }, time.Minute)
-		}()
-		if _, err := cl.Write([]byte("a body")); err != nil {
+	for _, side := range []string{"firmware", "client"} {
+		t.Run("a "+side+" that takes nothing of what it is sent for the half-open bound resets both", func(t *testing.T) {
+			clk := clock.NewDriven(epoch)
+			sender, sent := pair(t)
+			stuck, hung := net.Pipe() // a write to stuck waits until hung reads, which it never does
+			t.Cleanup(func() { hung.Close() })
+			client, up := net.Conn(sent), stuck
+			if side == "client" {
+				client, up = stuck, sent
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				Splice(context.Background(), clk, client, func(context.Context) (net.Conn, error) { return up, nil }, time.Minute)
+			}()
+			if _, err := sender.Write([]byte("a body")); err != nil {
+				t.Fatal(err)
+			}
+			if err := clk.BlockUntil(1, failsafe); err != nil {
+				t.Fatal(err)
+			}
+			clk.Advance(59 * time.Second)
+			select {
+			case <-done:
+				t.Fatal("Splice returned before the bound")
+			default:
+			}
+			clk.Advance(time.Second)
+			select {
+			case <-done:
+			case <-time.After(failsafe):
+				t.Fatal("Splice did not return")
+			}
+			if _, err := sender.Read(make([]byte, 1)); err == nil || err == io.EOF {
+				t.Errorf("the other side read %v, not a reset", err)
+			}
+		})
+	}
+	t.Run("a client that reads slowly has the whole of a long answer, and one that is only quiet stays", func(t *testing.T) {
+		clk := &told{Driven: clock.NewDriven(epoch), moved: make(chan struct{}, 1)}
+		s := splice(t, clk, time.Minute)
+		_ = s.client.SetReadBuffer(64 << 10)
+		const step, steps = 256 << 10, 40
+		go func() { _, _ = s.firmware.Write(make([]byte, step*steps)) }()
+		b := make([]byte, step)
+		for i := range steps {
+			if _, err := io.ReadFull(s.client, b); err != nil {
+				t.Fatalf("after %d reads, 50 seconds apart: %v", i, err)
+			}
+			if i < steps-10 { // while more is left than the two sockets hold
+				clk.until(t, "no write followed what the client read", clk.writes)
+				clk.Advance(50 * time.Second)
+			}
+		}
+		clk.until(t, "the last write did not end", func() bool { return clk.Waiters() == 0 })
+		clk.Advance(time.Hour)
+		if _, err := s.firmware.Write([]byte{7}); err != nil {
 			t.Fatal(err)
 		}
-		if err := clk.BlockUntil(1, failsafe); err != nil {
-			t.Fatal(err)
-		}
-		clk.Advance(59 * time.Second)
-		select {
-		case <-done:
-			t.Fatal("Splice returned before the bound")
-		default:
-		}
-		clk.Advance(time.Second)
-		select {
-		case <-done:
-		case <-time.After(failsafe):
-			t.Fatal("Splice did not return")
-		}
-		if _, err := cl.Read(make([]byte, 1)); err == nil || err == io.EOF {
-			t.Errorf("the client read %v, not a reset", err)
+		if _, err := io.ReadFull(s.client, b[:1]); err != nil || b[0] != 7 {
+			t.Errorf("after an hour with nothing sent the client read %v, %v", b[0], err)
 		}
 	})
 	t.Run("a way that fails resets both", func(t *testing.T) {

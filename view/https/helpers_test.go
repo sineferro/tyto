@@ -15,10 +15,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/controller/controllertest"
 )
 
 // seen is one request as the scripted controller received it, body read in full.
@@ -30,6 +31,7 @@ type seen struct {
 
 // scripted answers every request with the same answer and records what it was asked.
 type scripted struct {
+	controllertest.Idle
 	answer controller.Answer
 	mu     sync.Mutex
 	asked  []seen
@@ -106,7 +108,7 @@ func startedWith(t *testing.T, c Controller, ln net.Listener, clk clock.Clock, l
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, c, clk, lim, func() { t.Error("a connection's answer panicked") })
+		done <- serve(ctx, ln, cert, c, nil, nil, clk, lim, func() { t.Error("a connection's answer panicked") })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -126,7 +128,7 @@ func serving(t *testing.T, ln net.Listener, c Controller, lim Limits) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, cert, c, lim, func() {}) }()
+	go func() { done <- Serve(ctx, ln, cert, c, nil, nil, lim, func() {}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

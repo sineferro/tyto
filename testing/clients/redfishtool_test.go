@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // pinned is the pinned client, installed once for the package's tests: an install is a venv and a pip run.
@@ -33,7 +33,7 @@ var pinned struct {
 	err  error
 }
 
-// pinnedTool is the pinned client; a test skips where it cannot be fetched.
+// pinnedTool is the pinned client; unfetched ends a test where it cannot be fetched.
 func pinnedTool(t *testing.T) clients.Redfishtool {
 	t.Helper()
 	pinned.once.Do(func() {
@@ -42,8 +42,7 @@ func pinnedTool(t *testing.T) clients.Redfishtool {
 		pinned.tool, pinned.err = clients.InstallRedfishtool(ctx, filepath.Join(filepath.Dir(probeBin), "rft"))
 	})
 	if errors.Is(pinned.err, clients.ErrUnfetched) {
-		msg := pinned.err.Error()
-		t.Skipf("the pinned redfishtool cannot be fetched: %s", msg[:min(len(msg), 300)])
+		unfetched(t, "redfishtool", pinned.err)
 	}
 	if pinned.err != nil {
 		t.Fatal(pinned.err)

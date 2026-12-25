@@ -2,7 +2,7 @@
 # a periodic metric report but one; a card temperature on a sensor, a legacy thermal member and a listed reading, and a reset
 # that restarts the host, which resets the card. The chassis and the card show their serial and part numbers. Every value is
 # synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: counted
 platformId: counted

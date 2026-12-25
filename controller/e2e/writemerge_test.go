@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -149,23 +149,24 @@ func TestRestoreObjects(t *testing.T) {
 	const at = protocolsAt
 	for _, c := range []struct {
 		name  string
-		store []controller.Kept
+		store []controller.StoredValue
 		want  []string // what reads otherwise than captured, nil where the store is refused
 	}{
-		{"an object and a member kept after it", []controller.Kept{kept(at, "/NTP", `{}`), kept(at, "/NTP/On", `false`)},
+		{"an object and a member kept after it", []controller.StoredValue{kept(at, "/NTP", `{}`), kept(at, "/NTP/On", `false`)},
 			[]string{"/NTP/On", `false`}},
-		{"a member kept before an object", []controller.Kept{kept(at, "/NTP/Auth/Mode", `"MD5"`), kept(at, "/NTP/Auth", `{ }`)},
+		{"a member kept before an object",
+			[]controller.StoredValue{kept(at, "/NTP/Auth/Mode", `"MD5"`), kept(at, "/NTP/Auth", `{ }`)},
 			[]string{"/NTP/Auth/Mode", `"MD5"`}},
-		{"objects over a null and over nothing", []controller.Kept{kept(at, "/Alias", `{}`), kept(at, "/Added", `{}`)},
+		{"objects over a null and over nothing", []controller.StoredValue{kept(at, "/Alias", `{}`), kept(at, "/Added", `{}`)},
 			[]string{}},
-		{"an object with members", []controller.Kept{kept(at, "/NTP", `{"On":false,"Auth":{"Mode":"MD5","Key":"b"}}`)},
+		{"an object with members", []controller.StoredValue{kept(at, "/NTP", `{"On":false,"Auth":{"Mode":"MD5","Key":"b"}}`)},
 			[]string{"/NTP/On", `false`, "/NTP/Auth/Mode", `"MD5"`, "/NTP/Auth/Key", `"b"`}},
-		{"a member that may not be set", []controller.Kept{kept(at, "/NTP", `{"Port":1}`)}, nil},
-		{"a member of another type", []controller.Kept{kept(at, "/NTP", `{"On":1}`)}, nil},
-		{"a member twice", []controller.Kept{kept(at, "/NTP", `{"On":true}`), kept(at, "/NTP/On", `false`)}, nil},
-		{"an object without a member twice", []controller.Kept{kept(at, "/NTP", `{}`), kept(at, "/NTP", `{}`)}, nil},
-		{"an object where none may be set", []controller.Kept{kept(at, "/Oem", `{}`)}, nil},
-		{"an object over a text", []controller.Kept{kept(at, "/HostName", `{}`)}, nil},
+		{"a member that may not be set", []controller.StoredValue{kept(at, "/NTP", `{"Port":1}`)}, nil},
+		{"a member of another type", []controller.StoredValue{kept(at, "/NTP", `{"On":1}`)}, nil},
+		{"a member twice", []controller.StoredValue{kept(at, "/NTP", `{"On":true}`), kept(at, "/NTP/On", `false`)}, nil},
+		{"an object without a member twice", []controller.StoredValue{kept(at, "/NTP", `{}`), kept(at, "/NTP", `{}`)}, nil},
+		{"an object where none may be set", []controller.StoredValue{kept(at, "/Oem", `{}`)}, nil},
+		{"an object over a text", []controller.StoredValue{kept(at, "/HostName", `{}`)}, nil},
 	} {
 		w := nestedRig(t)
 		err := w.sim.Restore(controller.Durable{Store: c.store})
@@ -202,7 +203,7 @@ func FuzzPatchMerges(f *testing.F) {
 	f.Fuzz(func(t *testing.T, first, second string) {
 		whole, parts := nestedRig(t), nestedRig(t)
 		for _, body := range []string{first, second} {
-			if _, ok := rf.Sets([]byte(body)); !ok || body == "" {
+			if _, ok := rfbody.Sets([]byte(body)); !ok || body == "" {
 				continue
 			}
 			was, leaves := string(whole.read(protocolsAt).Body), leavesOf(t, "", body)

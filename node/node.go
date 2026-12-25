@@ -4,9 +4,7 @@ package node
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -20,19 +18,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"
-	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/tyto/controller/update"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
-	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/framing"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
+	"github.com/sineferro/tyto/internal/unixsocket"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/machine/vm"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"
@@ -46,14 +48,20 @@ type Config struct {
 	AdminToken  string
 	Seed        []byte // every draw of the node derives from it; empty draws one for the node, which status reports
 	Accounts    []controller.Account
-	Generated   bool           // Accounts is the one account serve generated for want of any given
-	TestCA      *testca.CA     // the test CA the node's attested parts sign with; nil serves their evidence as captured
-	Index       int            // the node's number among its replicas, from 1; 0 is a lone node's 1
-	Log         io.Writer      // where the node writes its crash markers; nil for nowhere
-	view        recorded.Store // the capture under the node's own identity; nil serves it as captured
+	Generated   bool       // Accounts is the one account serve generated for want of any given
+	TestCA      *testca.CA // the test CA the node's attested parts sign with; nil serves their evidence as captured
+	Index       int        // the node's number in its deployment, from 1; 0 is a lone node's 1
+	Log         io.Writer  // where the node writes its crash markers; nil for nowhere
+	// Place are the values the node shows at the places its platform declares, by name; one not given shows as captured.
+	Place map[string]string
+	view  *recorded.Tree // the capture under the node's own identity; nil serves it as captured
+	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
+	blueprint func() (*blueprint.Blueprint, error)
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool
+	// PinWrites has a replay store a write as an operator pin, where the family refuses it. A modelled node cannot.
+	PinWrites bool
 	// Level resolves a bundle of the node's platform tree, for the operator's act that moves the node to it: the start
 	// of that bundle, admission.ErrNoBundle for one the tree lacks. A node without it has no such act. It is called with the
 	// node's acts held off, once a call.
@@ -65,6 +73,10 @@ type Config struct {
 	// Host runs the host of the computer the BMC powers as a virtual machine, which only a modelled node whose BMC
 	// powers a computer that has a host can; nil leaves it to the timers, and nothing of a VM is touched.
 	Host *HostVM
+
+	// HostProgram is a program of the user's that is that host's software instead, as package software runs it: a path, or a
+	// name looked up on the path of programs; empty for none. A node has one of the two at most.
+	HostProgram string
 
 	// Emulate runs the BMC's own firmware image in an emulator, which only a modelled node whose platform has an emulation
 	// file for its BMC can; nil leaves the BMC to the simulated controller.
@@ -85,7 +97,22 @@ var (
 	ErrListen = errors.New("node: cannot listen on an address")
 	ErrAddr   = errors.New("node: an address is empty")
 	ErrTestCA = errors.New("node: a test CA for a node that attests nothing")
+	ErrPlaced = errors.New("node: a place for a node whose BMC runs its own firmware")
 )
+
+// The listeners of a node, as a ListenError names them.
+const (
+	RedfishListener = "redfish"
+	AdminListener   = "admin"
+	IPMIListener    = "ipmi"
+)
+
+// ListenError is ErrListen at a node's start, and which listener could not be bound.
+type ListenError struct{ Listener string }
+
+func (e *ListenError) Error() string { return ErrListen.Error() + ": " + e.Listener }
+
+func (e *ListenError) Unwrap() error { return ErrListen }
 
 // Node is one node, listening once New returns. Serve must be called to serve it and release its listeners.
 //
@@ -96,7 +123,7 @@ var (
 // again as after an AC restore, keeping nothing. Either way the node's listeners, certificate, clock, identity, operator
 // overrides and run validity carry on.
 type Node struct {
-	// Who waits for more than one of a node's locks takes them in the order levelmu, opmu, mu. Its fields stand by their guard.
+	// The fields stand by their guard; the package comment has the order of the locks.
 
 	// Set before the node serves, and fixed from then on.
 	redfish, admin net.Listener
@@ -104,37 +131,38 @@ type Node struct {
 	unserved       *surf.Surface // what the IPMI socket suits at a level that serves none
 	cert           tls.Certificate
 	token          string
-	clk            *clock.Scaled
+	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
-	faults         *fault.Table       // kept across lives, as the operator set them
-	pins           *pins.Pins         // operator state: a restart keeps them
-	ledger         *controller.Ledger // the firmware updates the controllers took, and the images expected
-	vm             vm.Host            // the virtual machine that runs the host, nil for none
-	hostDisks      int                // the drives the VM was given
-	bmc            bmc                // how the node drives the controller that answers as its BMC
-	behind         *emulatedBMC       // the emulated controller behind it, nil for none
-	att            attestation        // what the controllers attest with, and the symptoms the operator armed
-	sched          *schedule          // operator state: a restart keeps it, and a snapshot does not hold it
-	levels         bool               // the node levels itself: modelled, with a tree to move in
-	retry          chan struct{}      // wakes the watch of the node's firmware after a restart
-	levelled       *sync.Cond         // on mu: signalled as a move or a restore begins to drain, and as it ends
+	faults         *fault.Table   // kept across lives, as the operator set them
+	pins           *pins.Pins     // operator state: a restart keeps them
+	ledger         *update.Ledger // the firmware updates the controllers took, and the images expected
+	host           hostBackend    // the virtual machine or the program that runs the host, nil for none
+	hostDisks      int            // the drives the VM was given
+	bmc            bmc            // how the node drives the controller that answers as its BMC
+	behind         *emulatedBMC   // the emulated controller behind it, nil for none
+	// att is what the controllers attest with, which outlives each life and each model: the test CA, the node's number, the
+	// symptoms the operator armed, which a restart keeps and a snapshot does not hold, and the machine's state as the node
+	// first started, which the captured measurements are of. The parts stay the ones measured then across a level move.
+	att    capability.Attesting
+	sched  *schedule     // operator state: a restart keeps it, and a snapshot does not hold it
+	levels bool          // the node levels itself: modelled, with a tree to move in
+	retry  chan struct{} // wakes the watch of the node's firmware after a restart
 
 	// Safe for use without a lock of the node's.
 	refusedExpands atomic.Int64  // expands refused at the node's own bounds
 	solLost        atomic.Uint64 // the characters that serial over LAN lost
-	firing         atomic.Int32  // the schedule's firings an advance makes, whose acts the advance settles
 	apiOnce        sync.Once
 	api            http.Handler
 
-	// opmu serialises the operator's acts, calls, snapshots and restores, and each restart. levelmu serialises the level
-	// moves and restores, which hold opmu only to take the state.
-	opmu, levelmu sync.Mutex
+	turn *turn
+	opmu sync.Mutex
 
 	// Guarded by mu; those of the node's level are written by a move with opmu held too, so that either reads them.
 	mu       sync.Mutex
 	res      *admission.Resolved
 	tree     *recorded.Tree
+	places   *placement.Placement // which tree shows
 	limits   https.Limits
 	validity operator.Validity
 	captures []operator.Captured // the roost's sanitized captures the node has served, in the order served
@@ -146,17 +174,15 @@ type Node struct {
 	gates    []*gate // its sockets', while the node serves
 	failures []operator.Failure
 	crashes  int
-	timeout  time.Duration         // the operator's session timeout override; 0 for none
-	carried  []operator.Unmodelled // the unmodelled writes of the lives before this one
-	unlisted int                   // and those that found no room
+	timeout  time.Duration                // the operator's session timeout override; 0 for none
+	carried  []controller.UnmodelledWrite // the unmodelled writes of the lives before this one
+	unlisted int                          // and those that found no room
 	// dropped and ipmiDropped are the entries of each request log that the controllers of the lives before this one gave way.
 	dropped, ipmiDropped int
 	// seen is the active firmware versions the node last took into account, and held the status row of those that its bundle
-	// does not state, nil for none; both are set under levelmu too, by a move or a self-levelling.
-	seen map[fw.Slot]string
-	held *operator.Unvalidated
-	// drains says a move or a restore waits for the requests under way.
-	drains bool
+	// does not state, nil for none; both are set in the turn too, by a move or a self-levelling.
+	seen   map[fw.Slot]string
+	held   *operator.Unvalidated
 	served context.Context // Serve's: a node it has ended moves no more
 }
 
@@ -165,13 +191,7 @@ const MinToken = 16
 
 // New builds the node of a start resolved and binds its listeners.
 func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
-	if len(cfg.AdminToken) < MinToken || !made(r) {
-		return nil, ErrConfig
-	}
-	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
-		return nil, ErrAddr
-	}
-	n, err := start(r, cfg, clk)
+	n, err := unopened(r, cfg, clk)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +200,17 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		return nil, err
 	}
 	return n, nil
+}
+
+// unopened is the node that New builds, before it opens anything. Nodes of one start may be built side by side.
+func unopened(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
+	if len(cfg.AdminToken) < MinToken || !made(r) || cfg.Host != nil && cfg.HostProgram != "" {
+		return nil, ErrConfig
+	}
+	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
+		return nil, ErrAddr
+	}
+	return start(r, cfg, clk)
 }
 
 // open starts what the node runs outside its model and binds its listeners. Close releases what one that failed made.
@@ -206,6 +237,9 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if !made(r) {
 		return nil, ErrConfig
 	}
+	if cfg.PinWrites && r.Platform() != nil {
+		return nil, admission.Refuse(blueprint.KindPin, nil)
+	}
 	if err := started(); err != nil {
 		return nil, err
 	}
@@ -215,18 +249,29 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 			return nil, ErrConfig
 		}
 	}
-	n := &Node{clk: clock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1), tree: treeOf(r, cfg),
-		ledger: controller.NewLedger()}
+	own, tree, places, err := treesOf(r, cfg)
+	if err != nil {
+		return nil, err
+	}
+	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminToken, cfg: cfg, res: r, index: max(cfg.Index, 1),
+		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn()}
 	n.bmc = &simBMC{n}
-	n.att = attestation{ca: cfg.TestCA, node: max(cfg.Index, 1), armed: capability.NewArmed()}
+	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
-	n.sched = newSchedule(n)
+	n.sched = newSchedule(n.scheduling())
 	if r.Platform() != nil {
-		var err error
-		if n.model, err = modelOf(r, n.tree, n.clk, n.index, cfg.Seed, n.ledger, n.att); err != nil {
+		derive := cfg.blueprint
+		if derive == nil {
+			derive = func() (*blueprint.Blueprint, error) { return blueprint.Of(r, own, writeClasses()) }
+		}
+		bp, err := derive()
+		if err != nil {
 			return nil, err
 		}
-		n.att.start = n.model.att.start
+		if n.model, err = n.modelOf(bp, r, n.tree); err != nil {
+			return nil, err
+		}
+		n.att = n.model.made.Attesting
 	}
 	if cfg.TestCA != nil && !n.attestsAny() {
 		n.Close()
@@ -237,7 +282,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 
 // bind composes the node's first life and binds its listeners.
 func (n *Node) bind(clk clock.Clock) error {
-	l, lim, v, err := n.compose(n.res, n.tree, n.model, 0)
+	l, made, err := n.compose(n.res, n.tree, n.model, 0)
 	if err != nil {
 		return err
 	}
@@ -246,8 +291,8 @@ func (n *Node) bind(clk clock.Clock) error {
 		return err
 	}
 	n.captures = capturesWith(nil, c)
-	n.life, n.limits, n.validity = l.begin(0), lim, v
-	n.levelled, n.retry = sync.NewCond(&n.mu), make(chan struct{}, 1)
+	n.life, n.limits, n.validity = l.begin(0), made.Limits, made.Validity(l.ctl)
+	n.retry = make(chan struct{}, 1)
 	if n.levels = n.model != nil && n.cfg.Level != nil && n.cfg.view == nil; n.levels {
 		n.seen = n.model.actives()
 	}
@@ -261,7 +306,7 @@ func (n *Node) bind(clk clock.Clock) error {
 		return err
 	}
 	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
-		return ErrListen
+		return &ListenError{AdminListener}
 	}
 	n.validity.Exposure = operator.Exposed(n.admin.Addr())
 	return nil
@@ -270,13 +315,13 @@ func (n *Node) bind(clk clock.Clock) error {
 // bindSurfaces binds the sockets of the surfaces the node serves: its Redfish one and, for a platform that serves IPMI, or
 // a node whose BMC is emulated and has an address for it, its IPMI one.
 func (n *Node) bindSurfaces() (err error) {
-	if n.redfish, err = bindRedfish(n.cfg.RedfishAddr); err != nil {
-		return ErrListen
+	if n.redfish, err = listen("tcp", n.cfg.RedfishAddr); err != nil {
+		return &ListenError{RedfishListener}
 	}
 	if wantsIPMI(n.res, n.cfg) {
 		pc, err := boundPackets(n.cfg.IPMIAddr)
 		if err != nil {
-			return ErrListen
+			return &ListenError{IPMIListener}
 		}
 		n.ipmi, n.unserved = packets{pc}, surf.New(n.clk, platform.Surface{}, nil, nil)
 		_ = n.unserved.Set(surf.Crashed, 0) // which is a state to set
@@ -291,27 +336,31 @@ func wantsIPMI(r *admission.Resolved, cfg Config) bool {
 
 // lifeSeed is the seed of the node's life number: its own for each node and life, so no two hand out one session's token.
 func (n *Node) lifeSeed(number int) []byte {
-	h := hmac.New(sha256.New, n.cfg.Seed)
-	h.Write(identity.Message("node", strconv.Itoa(n.index), strconv.Itoa(number)))
-	return h.Sum(nil)
+	return framing.Seed(n.cfg.Seed, "node", strconv.Itoa(n.index), strconv.Itoa(number))
 }
 
-// treeOf is the capture of r as cfg's node serves it: with the node's own identity where it has one.
-func treeOf(r *admission.Resolved, cfg Config) *recorded.Tree {
-	if cfg.view != nil {
-		return recorded.New(cfg.view)
+// treesOf is the capture of r under the identity of cfg's node, which is the captured one unless the node has its own, and as
+// the node serves it: with the values given at the platform's places over that, which places are.
+func treesOf(r *admission.Resolved, cfg Config) (own, served *recorded.Tree, places *placement.Placement, err error) {
+	var declared platform.Placement
+	if pl := r.Platform(); pl != nil {
+		declared = pl.Placement
 	}
-	return recorded.New(r.Store())
+	if places, err = placement.New(declared, cfg.Place); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(cfg.Place) > 0 && cfg.Emulate != nil {
+		return nil, nil, nil, ErrPlaced
+	}
+	if own = cfg.view; own == nil {
+		own = recorded.New(r.Store())
+	}
+	return own, places.Under(own), places, nil
 }
 
 // faultSeed is the seed a node's fault draws take from the node's seed, its own for each node.
-func faultSeed(seed []byte, index int) []byte { return seedOf(seed, "faults", strconv.Itoa(index)) }
-
-// seedOf is the seed for the draws named by words, taken from the node's seed.
-func seedOf(seed []byte, words ...string) []byte {
-	h := hmac.New(sha256.New, seed)
-	h.Write(identity.Message(words...))
-	return h.Sum(nil)
+func faultSeed(seed []byte, index int) []byte {
+	return framing.Seed(seed, "faults", strconv.Itoa(index))
 }
 
 // Close releases a node that will not be served, one that New could not finish among them.
@@ -327,10 +376,11 @@ func (n *Node) Close() {
 	}
 	n.closeHost()
 	n.closeHMC()
-	n.bmc.close()
+	n.bmc.Close()
 }
 
-// listenAdmin binds a TCP address or, given unix:<path>, a socket only its owner may open.
+// listenAdmin binds a TCP address or, given unix:<path>, a socket only its owner may open, in place of one there that a
+// program which was killed left.
 func listenAdmin(addr string) (net.Listener, error) {
 	path, ok := strings.CutPrefix(addr, "unix:")
 	if !ok {
@@ -342,7 +392,7 @@ func listenAdmin(addr string) (net.Listener, error) {
 	if strings.HasPrefix(path, "@") {
 		return nil, ErrListen // an abstract socket has no file and no mode, so any local user may connect to it
 	}
-	return listenSocket(path)
+	return unixsocket.Listen(path, listenSocket)
 }
 
 func (n *Node) log(format string, a ...any) {

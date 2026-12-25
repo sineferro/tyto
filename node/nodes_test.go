@@ -9,12 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/fixtures"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 func TestNodeAddresses(t *testing.T) {
@@ -52,7 +56,7 @@ func TestPairReplay(t *testing.T) {
 	r := replayMachine(t, m, fixtures.CrawlDir)
 	marks := marksOf(m.Families(t), r.store)
 	for id, p := range map[answerer.ID]string{nearID: nearPath, farID: farPath} {
-		got := r.fetch(t, "GET", p)
+		got := r.Fetch(t, "GET", p)
 		if got.Status != 200 {
 			t.Errorf("GET %s = %d, want 200", p, got.Status)
 		}
@@ -71,8 +75,8 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewDriven(epoch)
 	ok := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
-	a, b := machine.Quantity("near.q"), machine.Quantity("far.q")
-	mach := machinetest.New(clk, map[machine.Key]machine.Value{a: ok("0"), b: ok("0")})
+	a, b := statekey.Quantity("near.q"), statekey.Quantity("far.q")
+	mach := machinetest.New(clk, map[statekey.Key]machine.Value{a: ok("0"), b: ok("0")})
 	reports := func(id, of string) *controller.Reports {
 		rep, err := controller.NewReports(mach, clk, []controller.Entry{{ID: id, Of: of, Every: time.Second, Captured: epoch}})
 		if err != nil {
@@ -82,7 +86,7 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	}
 	near := &relay{id: nearID, rep: reports("n", "near.q")}
 	far := &relay{id: farID, rep: reports("f", "far.q")}
-	n := &Node{clk: clock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
+	n := &Node{clk: nodeclock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
 	near.n, far.n = n, n
 	near.crashed(nil)
 	for i := 1; i <= 3; i++ {
@@ -99,5 +103,27 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	}
 	if far.down || !near.down {
 		t.Errorf("down: near %v, far %v; want near alone", near.down, far.down)
+	}
+}
+
+// A node bound alone under its number is that node to all that tells nodes apart, on the addresses it was given.
+func TestFirstReplica(t *testing.T) {
+	cfg := identified(t, machines.Named(t, "counted"))
+	cfg.Seed = []byte("seed")
+	bound := func(first, count int) *Node {
+		t.Helper()
+		nodes, err := cfg.Bind(t, Replicas{Count: count, First: first, Deployment: "lab", Deployed: true}, clock.NewDriven(epoch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			nodetest.Serving(t, n)
+		}
+		return nodes[count-1]
+	}
+	alone, among := bound(3, 1), bound(1, 3)
+	if alone.index != 3 || among.index != 3 || alone.att.Node != 3 || !slices.Equal(alone.lifeSeed(1), among.lifeSeed(1)) {
+		t.Errorf("the third node alone is numbered %d and attests as %d; want 3, and the draws that it has among three",
+			alone.index, alone.att.Node)
 	}
 }

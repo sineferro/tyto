@@ -19,15 +19,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/node/board"
 )
 
 // The journey of a firmware device: the image with a PLDM daemon finds the device on its bus and updates it. Nothing in the
@@ -35,12 +36,10 @@ import (
 // administrator would.
 const (
 	livePLDMImage = "TYTO_TEST_GB200NVL_IMAGE"
-	// liveRecord, where set, is a directory that keeps the emulator's I2C trace of the journey, and of a failed one the
-	// BMC's own journal.
+	// liveRecord, where set, is a directory that keeps the BMC's own journal of a failed journey.
 	liveRecord = emutest.RecordDir
-
-	// The account that the image's documentation gives.
-	shellUser, shellPassword = "root", "0penBmc"
+	// liveTraceI2C, as 1, has the emulator write its I2C events there too, which slows a journey that keeps short timeouts.
+	liveTraceI2C = "TYTO_TEST_TRACE_I2C"
 
 	journeyVersion = "3.1" // one that the machine's firmware steps take from 3.0
 	journeyImage   = 64 << 10
@@ -76,7 +75,7 @@ const endpointRecord = `{"Name": "tyto endpoint", "Type": "Board", "Probe": "TRU
 // that part behind the file's device.
 func journeyRig(t *testing.T) rig {
 	t.Helper()
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "gb200nvl-pldm.yaml"))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "gb200nvl-pldm.yaml"))
 	testkit.Must(t, err)
 	body := string(file)
 	for old, to := range map[string]string{"  - levels: [\"20250702\"]\n    machine:": "  - machine:", "of: gpu1,": "of: bios,"} {
@@ -183,7 +182,7 @@ func TestPLDMJourneyParts(t *testing.T) {
 		}) {
 			t.Fatal("the node's recipe has no device of the part")
 		}
-		d := devicePart{n: r.n, id: answerer.BMC, x: platform.RecipeI2C{Of: "bios", Firmware: "fw"}}
+		d := board.Device(r.n.board(answerer.BMC), answerer.BMC, platform.RecipeI2C{Of: "bios", Firmware: "fw"})
 		if !d.Allowed(journeyVersion) || !d.Flash(journeyVersion, stillWanted) {
 			t.Fatal("the version is not taken")
 		}
@@ -215,7 +214,7 @@ func TestEmulatedLivePLDM(t *testing.T) {
 	t.Run("T-EMUC-130", func(t *testing.T) {
 		qemu, image := liveSettings(t, livePLDMImage)
 		record := os.Getenv(liveRecord)
-		if record != "" {
+		if record != "" && os.Getenv(liveTraceI2C) == "1" {
 			qemu = traced(t, qemu, record)
 		}
 		sum := func() [32]byte {
@@ -309,7 +308,7 @@ func TestEmulatedLivePLDM(t *testing.T) {
 		had := software()
 		x, _ := n.recipeFor(answerer.BMC)
 		at := slices.IndexFunc(x.I2C, func(p platform.RecipeI2C) bool { return p.Kind == platform.PartPLDM })
-		device := devicePart{n: n, id: answerer.BMC, x: x.I2C[at]}
+		device := board.Device(n.board(answerer.BMC), answerer.BMC, x.I2C[at])
 		if got := device.State(); got.Active == journeyVersion || got.Pending != "" {
 			t.Fatalf("before the update: %+v", got)
 		}

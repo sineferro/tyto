@@ -1,0 +1,21 @@
+# Many links are set by one act, from outside or from the schedule, and shown where their parts show them. An act that names
+# one link too wide, or one part that is not there, leaves the others as they were.
+apiVersion: roost/v1
+kind: Scenario
+roles: [card, narrowcard]
+with: {part: card1, narrow: card2}
+schedule:
+  - {after: 10m, act: machine-links, body: {links: [{component: "{part}", width: 16}, {component: "{narrow}", width: 1}]}}
+steps:
+  - operator: {act: machine-links, body: {links: [{component: "{part}", width: 4}, {component: "{narrow}", width: 0}]}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 4}}}}
+  - {request: {login: admin, method: GET, path: "{narrowcard}", expect: {at: {/PCIeInterface/LanesInUse: 0}}}}
+  - operator: {act: machine-links, body: {links: [{component: "{part}", width: 8}, {component: "{narrow}", width: 2}]},
+      expect: {status: 400}}
+  - operator: {act: machine-links, body: {links: [{component: "{part}", width: 8}, {component: nothing, width: 1}]},
+      expect: {status: 400}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 4}}}}
+  - operator: {act: clock-advance, body: {by: 11m}}
+  - {request: {login: admin, method: GET, path: "{card}", expect: {at: {/PCIeInterface/LanesInUse: 16}}}}
+  - {request: {login: admin, method: GET, path: "{narrowcard}", expect: {at: {/PCIeInterface/LanesInUse: 1}}}}
+  - wait: {operatorStatus: true, polls: 1, expect: {excludes: [scheduleFailed]}}

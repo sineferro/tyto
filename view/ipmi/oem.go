@@ -6,7 +6,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
@@ -14,7 +15,7 @@ import (
 type OEM interface {
 	// OEMAnswer is what the command answers after its group, of as many bytes as fit an answer with it.
 	OEMAnswer(row int) []byte
-	// RunOEM does what a command Runs, with the bytes of the request that follow its Data. ipmi.ErrGuard refuses it with the
+	// RunOEM does what a command Runs, with the bytes of the request that follow its Data. ipmitable.ErrGuard refuses it with the
 	// command's Guard.
 	RunOEM(row int, value []byte) error
 }
@@ -42,7 +43,7 @@ func (c *call) oem(m rmcp.Message) (e entry, ok bool) {
 		code := c.ask(s, func(t Table) error {
 			if row.Runs {
 				if err := t.RunOEM(n, data[len(row.Group)+len(row.Data):]); err != nil {
-					guarded = errors.Is(err, ipmi.ErrGuard)
+					guarded = errors.Is(err, ipmitable.ErrGuard)
 					return err
 				}
 			}

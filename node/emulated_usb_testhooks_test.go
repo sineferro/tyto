@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // usbRig is emuRig whose emulation file exports two ports of the firmware's virtual hub.
@@ -48,7 +48,7 @@ func listened(t *testing.T, e *emuNode) []string {
 func TestEmulatedUSB(t *testing.T) {
 	t.Run("T-EMUC-071", func(t *testing.T) {
 		t.Run("the host's virtual machine is given the sockets its controller listens at, in order", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			cfg, p := usbRig(t)
 			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
 			e := emuServed(t, cfg, p)
@@ -65,7 +65,7 @@ func TestEmulatedUSB(t *testing.T) {
 			}
 		})
 		t.Run("a BMC whose file states no usb gives the host none", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			cfg, p := emuRig(t, true)
 			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program"}, Directory: t.TempDir()}
 			emuServed(t, cfg, p)
@@ -89,7 +89,7 @@ func TestEmulatedUSB(t *testing.T) {
 		t.Cleanup(func() { openVMWith(nil) })
 		cfg, p := usbRig(t)
 		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
-		res, err := cfg.resolved(t)
+		res, err := cfg.Resolved(t)
 		testkit.Must(t, err)
 		for try := 1; try <= 2; try++ {
 			// A directory still held is waited for, so the open is bounded here.
@@ -111,7 +111,7 @@ func TestEmulatedUSB(t *testing.T) {
 			}
 		}
 		for len(p.Procs) > 0 {
-			gone(t, <-p.Procs)
+			processGone(t, <-p.Procs)
 		}
 	})
 }

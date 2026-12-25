@@ -125,8 +125,8 @@ func TestAccountReach(t *testing.T) {
 					f.name, m)
 			}
 			w.wantLogsIn("the account after PUT and POST", "put-a", "pw-put-012")
-			w.wantUnmodelled("PUT and POST on a member", controller.Unmodelled{Method: "PUT", Path: loc, Count: 1},
-				controller.Unmodelled{Method: "POST", Path: loc, Count: 1})
+			w.wantUnmodelled("PUT and POST on a member", controller.UnmodelledWrite{Method: "PUT", Path: loc, Count: 1},
+				controller.UnmodelledWrite{Method: "POST", Path: loc, Count: 1})
 		})
 	})
 	t.Run("a DELETE of the collection is refused and listed; one of a configured account is the model's refusal",
@@ -138,7 +138,8 @@ func TestAccountReach(t *testing.T) {
 			}
 			w.wantUnmodelled("a DELETE of a configured account")
 			wantStatus(t, w.write("DELETE", acctsPath, ""), http.StatusMethodNotAllowed, "DELETE of the collection")
-			w.wantUnmodelled("a DELETE of the collection", controller.Unmodelled{Method: "DELETE", Path: acctsPath, Count: 1})
+			w.wantUnmodelled("a DELETE of the collection",
+				controller.UnmodelledWrite{Method: "DELETE", Path: acctsPath, Count: 1})
 			w.wantLogsIn("an account after a DELETE of the collection", admin2.UserName, admin2.Password)
 		})
 	t.Run("a map silent on the account entities, or saying NoAuth, leaves them to ConfigureUsers", func(t *testing.T) {
@@ -168,6 +169,20 @@ func TestAccountReach(t *testing.T) {
 			w.wantDone(name+": UserAdmin's delete", w.write("DELETE", loc, "", basicFor(keeper)))
 		}
 	})
+	t.Run("a map that needs an empty set of privileges for a create or a delete grants it to no one", func(t *testing.T) {
+		none := []privSet{{Privilege: []string{}}}
+		w := acctRig(t, families[0], acctTree(withEntity("ManagerAccountCollection", map[string][]privSet{"POST": none}),
+			acctRoles, policyA))
+		for _, who := range []controller.Account{viewer, admin} {
+			w.wantForbidden(who.UserName+"'s create", w.enrol(who, "no-"+who.UserName, "pw-n-01234", "ReadOnly"))
+		}
+		w = acctRig(t, families[0], acctTree(withEntity("ManagerAccount", map[string][]privSet{"DELETE": none}), acctRoles,
+			policyA))
+		loc := w.enrolled("tgt-a", "pw-t-01234", "ReadOnly")
+		for _, who := range []controller.Account{viewer, admin} {
+			w.wantForbidden(who.UserName+"'s delete", w.write("DELETE", loc, "", basicFor(who)))
+		}
+	})
 	t.Run("with no map, ConfigureUsers manages the accounts it covers and each account its own password", func(t *testing.T) {
 		w := acctRig(t, families[0], acctTree(nil, acctRoles, policyA))
 		low := w.enrolled("low-a", "pw-low-0123", "ReadOnly")
@@ -192,7 +207,7 @@ func TestAccountReach(t *testing.T) {
 					what, path string
 					by         controller.Account
 				}
-				counts := map[controller.Unmodelled]int{}
+				counts := map[controller.UnmodelledWrite]int{}
 				for _, r := range []reach{{"its own account", self, controller.Account{UserName: "self-r",
 					Password: "pw-r-01234"}}, {"another account by an Administrator", other, admin},
 					{"an Administrator's own account", own, admin}} {
@@ -204,7 +219,7 @@ func TestAccountReach(t *testing.T) {
 					} {
 						w.wantPropRefusal(r.what+": "+c.body, w.write("PATCH", r.path, c.body, basicFor(r.by)),
 							f.forms.NotWritable, c.prop)
-						counts[controller.Unmodelled{Method: "PATCH", Path: r.path, Property: c.prop}]++
+						counts[controller.UnmodelledWrite{Method: "PATCH", Path: r.path, Property: c.prop}]++
 					}
 					for _, body := range []string{`{}`, `{"@odata.etag":"x"}`} {
 						w.wantRefusal(r.what+": "+body, w.write("PATCH", r.path, body, basicFor(r.by)), f.forms.Malformed)
@@ -214,9 +229,9 @@ func TestAccountReach(t *testing.T) {
 				}
 				w.wantForbidden("a ReadOnly account's Locked on another", w.write("PATCH", other, `{"Locked":false}`,
 					basicRaw("self-r:pw-r-01234")))
-				got := map[controller.Unmodelled]int{}
+				got := map[controller.UnmodelledWrite]int{}
 				for _, u := range w.sim.Unmodelled() {
-					got[controller.Unmodelled{Method: u.Method, Path: u.Path, Property: u.Property}] = u.Count
+					got[controller.UnmodelledWrite{Method: u.Method, Path: u.Path, Property: u.Property}] = u.Count
 				}
 				if len(got) != len(counts) {
 					t.Errorf("%s: unmodelled %v, want %v", f.name, got, counts)

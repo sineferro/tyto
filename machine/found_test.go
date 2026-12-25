@@ -6,14 +6,15 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 func TestFound(t *testing.T) {
 	var (
-		slot    = machine.Slot("bios", "fw", machine.Active)
-		emptied = machine.Region("host", machine.SettingsEmptied)
+		slot    = statekey.Slot("bios", "fw", statekey.Active)
+		emptied = statekey.Region("host", statekey.SettingsEmptied)
 	)
 	found := func(version string, valid bool) machine.Command {
 		return cmd(bmc, machine.Found{Component: "bios", Firmware: "fw", Version: version, Valid: valid})
@@ -25,10 +26,11 @@ func TestFound(t *testing.T) {
 		h.SettingsPart, h.SettingsFirmware = "bios", "fw"
 		hosts["host"] = h
 		hw := rigHardware()
+		hw.Wiring["bmc"] = platform.Wiring{Power: "host", Flash: []string{"bios"}}
 		hw.Wiring["sensing"] = platform.Wiring{Power: "host", Flash: []string{"gpu1"}}
 		o := rigOpts{hw: hw, state: standby(), hosts: hosts}
 		m := build(t, o)
-		applied(t, m, cmd(operator, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: machine.Active, Version: "1.0"}),
+		applied(t, m, cmd(operator, machine.WriteSlot{Component: "bios", Firmware: "fw", Slot: statekey.Active, Version: "1.0"}),
 			stageQuiet)
 		return m, o
 	}
@@ -99,16 +101,16 @@ func TestFound(t *testing.T) {
 		m, _ := rig(t)
 		on := cmd(bmc, machine.Power{Computer: "host", Op: machine.On})
 		seq := m.View().Seq()
-		for _, seen := range []string{machine.PowerOn, machine.PoweringOff, ""} {
+		for _, seen := range []string{statekey.PowerOn, statekey.PoweringOff, ""} {
 			if r := m.DoSeen(on, "host", seen); r.Outcome != machine.Refused || r.Constraint != machine.Moved {
 				t.Errorf("DoSeen from %q of a computer that is off = %+v, want refused by %q", seen, r, machine.Moved)
 			}
 		}
 		nothingPublished(t, m, seq, "an order decided on another power")
-		if r := m.DoSeen(on, "host", machine.PowerOff); r.Outcome != machine.Applied {
+		if r := m.DoSeen(on, "host", statekey.PowerOff); r.Outcome != machine.Applied {
 			t.Fatalf("DoSeen from the power the computer has = %+v", r)
 		}
-		if v, _ := m.View().Value(machine.Region("host", machine.PowerRegion)); v.Text == machine.PowerOff {
+		if v, _ := m.View().Value(statekey.Region("host", statekey.PowerRegion)); v.Text == statekey.PowerOff {
 			t.Error("the order decided on the power the computer has was not taken")
 		}
 	})
@@ -148,10 +150,10 @@ func TestFound(t *testing.T) {
 	})
 	t.Run("T-EMUC-169", func(t *testing.T) {
 		m := build(t, rigOpts{hw: flashRules(platform.FirmwareRule{}), state: flashState(), supplied: []string{"gpu1"}})
-		supplied := machine.Region("gpu1", machine.Supplies)
+		supplied := statekey.Region("gpu1", statekey.Supplies)
 		wantNo(t, m, supplied)
 		absent := func(clear bool) machine.Command {
-			return cmd(operator, machine.Fault{Target: "gpu1", Name: machine.FaultAbsent, Clear: clear})
+			return cmd(operator, machine.Fault{Target: "gpu1", Name: statekey.FaultAbsent, Clear: clear})
 		}
 		for _, step := range []struct {
 			name string
@@ -172,7 +174,7 @@ func TestFound(t *testing.T) {
 			{"a DC cycle", cmd(operator, machine.Reset{Target: "host", Class: machine.DCCycle}), "4"},
 		} {
 			mustDo(t, m, step.do, machine.Applied)
-			wantNo(t, m, machine.Region("bios", machine.Supplies)) // a part the machine was not told to count
+			wantNo(t, m, statekey.Region("bios", statekey.Supplies)) // a part the machine was not told to count
 			v, held := m.View().Value(supplied)
 			if v.Text != step.want || held != (step.want != "") {
 				t.Errorf("after %s the count is %q, held %v, want %q", step.name, v.Text, held, step.want)

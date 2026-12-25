@@ -1,5 +1,5 @@
 # A machine whose Redfish service can crash and hang: a crash by the operator or a schedule, a hang by too many requests. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: surface

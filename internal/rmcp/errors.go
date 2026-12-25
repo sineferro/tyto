@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
-// What is wrong with a datagram, or with the values and keys that one is made of, beside what internal/ipmi refuses.
+// What is wrong with a datagram, or with the values and keys that one is made of, beside what roost's ipmi refuses.
 var (
 	// ErrTooLong refuses a datagram longer than the limit it is read under.
 	ErrTooLong = errors.New("ipmi: datagram over the limit")

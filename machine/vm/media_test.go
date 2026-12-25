@@ -997,7 +997,7 @@ func TestMediaBootTargets(t *testing.T) {
 		}
 		// A port that no image holds, a function that is not the first and a wrong interface are no device of ours.
 		root := efivars.Node{Type: typeACPI, Sub: subACPI, Data: []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}}
-		pci := func(fn byte) efivars.Node { return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{fn, usbSlot}} }
+		pci := func(fn byte) efivars.Node { return efivars.Node{Type: typePCI, Sub: subPCI, Data: []byte{fn, 0x1d}} }
 		usb := func(port, iface byte) efivars.Node {
 			return efivars.Node{Type: typeMessage, Sub: subUSB, Data: []byte{port, iface}}
 		}

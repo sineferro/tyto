@@ -12,16 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/build"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
-	rf "github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/build"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 var epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -129,9 +131,9 @@ func bmcAt(t *testing.T, mach *machines.M, bundle string, tune ...tuning) *bmc {
 		t.Fatal(err)
 	}
 	valid := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
-	state[machine.Region(machine.Unit, machine.PowerRegion)] = valid(machine.Standby)
-	state[machine.Region(computer, machine.PowerRegion)] = valid(machine.PowerOff)
-	state[machine.Region(computer, machine.BootProgress)] = valid(machine.BootNone)
+	state[statekey.Region(statekey.Unit, statekey.PowerRegion)] = valid(statekey.Standby)
+	state[statekey.Region(computer, statekey.PowerRegion)] = valid(statekey.PowerOff)
+	state[statekey.Region(computer, statekey.BootProgress)] = valid(statekey.BootNone)
 	clk := clock.NewDriven(epoch)
 	m, err := machine.New(machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, Clock: clk, History: 1 << 12,
 		State: state, Delays: map[string]machine.Delays{computer: {On: powerOn}}, Hosts: hosts})
@@ -154,7 +156,7 @@ func bmcAt(t *testing.T, mach *machines.M, bundle string, tune ...tuning) *bmc {
 	}
 	cs, err := capability.New(capability.Context{ID: "bmc", Source: own, Paths: paths, System: system, Computer: computer,
 		Post: post, Complete: complete, Enumerations: enumsOf(caps), Hardware: &pl.Hardware, Images: pl.Images.Entries,
-		Ledger: controller.NewLedger()}, caps)
+		Ledger: update.NewLedger()}, caps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +185,7 @@ func (b *bmc) send(method, path, body string, who controller.Account) controller
 	b.t.Helper()
 	r := &controller.Request{Method: method, Path: path, Body: []byte(body), Header: []wire.Header{basic(who)}}
 	if method != "GET" {
-		if sets, ok := rf.Sets([]byte(body)); ok {
+		if sets, ok := rfbody.Sets([]byte(body)); ok {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}
@@ -255,7 +257,7 @@ func (b *bmc) wantRefused(what string, a controller.Answer, f profile.Value[prof
 }
 
 // mailbox is what the machine holds at key, "" for nothing.
-func (b *bmc) mailbox(key machine.Key) string {
+func (b *bmc) mailbox(key statekey.Key) string {
 	v, _ := b.m.View().Value(key)
 	return v.Text
 }
@@ -273,7 +275,7 @@ func (b *bmc) boot() {
 	b.t.Helper()
 	b.power(machine.On)
 	b.clk.Advance(time.Hour)
-	if got := b.mailbox(machine.Region("host", machine.BootProgress)); got != complete {
+	if got := b.mailbox(statekey.Region("host", statekey.BootProgress)); got != complete {
 		b.t.Fatalf("boot progress %q an hour after power-on, want boot complete", got)
 	}
 	b.power(machine.Off)

@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 const (
@@ -207,11 +207,11 @@ func (relaySpy) Queries() profile.Queries { return profile.Queries{} }
 
 func (relaySpy) Owner() *controller.Sim { return nil }
 
-func (s relaySpy) Relay(ctx context.Context, r *controller.Request, _ machine.Instant) controller.Answer {
+func (s relaySpy) Relay(ctx context.Context, r *controller.Request, _ controller.View) controller.Answer {
 	return s.Do(ctx, r)
 }
 
-func (s relaySpy) Failure(path string, status int, _ machine.Instant) controller.Answer {
+func (s relaySpy) Failure(path string, status int, _ controller.View) controller.Answer {
 	return controller.Answer{Status: status, Body: []byte("relayed failure at " + path)}
 }
 

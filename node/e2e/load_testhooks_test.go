@@ -25,12 +25,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -71,7 +71,7 @@ func laddered(t *testing.T, ladders map[string]string) (*machines.M, rig) {
 	t.Helper()
 	m := machines.Named(t, "relay")
 	cfg := modelledCfg(t, m, m.Bundles(t)[0])
-	cfg.roost = m.EditedRoost(t, func(tree string) {
+	cfg.Roost = m.EditedRoost(t, func(tree string) {
 		for controller, ladder := range ladders {
 			at := filepath.Join(tree, "controllers", controller, "L1.yaml")
 			b, err := os.ReadFile(at)
@@ -119,7 +119,7 @@ const root = "/redfish/v1"
 // answeredAtOnce sends GET path and fails unless it is answered with want before the node clock moves.
 func answeredAtOnce(t *testing.T, r *replay, path string, want int) *wire.Response {
 	t.Helper()
-	got := r.fetch(t, "GET", path)
+	got := r.Fetch(t, "GET", path)
 	if got.Status != want {
 		t.Fatalf("GET %s = %d %s, want %d", path, got.Status, got.Body, want)
 	}
@@ -132,10 +132,10 @@ func slowly(t *testing.T, r *replay, method, path string, delay time.Duration, b
 	t.Helper()
 	waiting := r.clk.Waiters()
 	got := make(chan *wire.Response, 1)
-	req := r.request(method, path, r.extra, body...)
+	req := r.Request(method, path, r.Extra, body...)
 	go func() {
 		var b []byte
-		resp, _, err := r.client.Do(context.Background(), req, func(_ *wire.Response, in io.Reader) error {
+		resp, _, err := r.Client.Do(context.Background(), req, func(_ *wire.Response, in io.Reader) error {
 			var err error
 			b, err = io.ReadAll(in)
 			return err
@@ -545,12 +545,12 @@ func TestLoadUnserved(t *testing.T) {
 			reader := controller.Account{UserName: "load-reader", Password: "pw-reader-0123", RoleID: "ReadOnly"}
 			cfg.Accounts = append(cfg.Accounts, reader)
 			r := modelServed(t, cfg)
-			r.account = reader
+			r.Account = reader
 			for range 2 {
 				if got := tried(t, r.n.RedfishAddr().String(), "/redfish/v1/Systems"); got != 401 {
 					t.Fatalf("GET Systems with no credentials = %d, want 401", got)
 				}
-				if got := r.fetch(t, "POST", managerResetAt, `{"ResetType":"GracefulRestart"}`); got.Status != 403 {
+				if got := r.Fetch(t, "POST", managerResetAt, `{"ResetType":"GracefulRestart"}`); got.Status != 403 {
 					t.Fatalf("a manager reset by a reader = %d, want 403", got.Status)
 				}
 			}
@@ -585,7 +585,7 @@ func TestLoadRelayedRestored(t *testing.T) {
 			r := modelServed(t, cfg)
 			snap := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
 			answeredAtOnce(t, r, relayed, 200)
-			r.fetch(t, "GET", relayed)
+			r.Fetch(t, "GET", relayed)
 			state := "stuck"
 			if recovers == "1" {
 				nodetest.Within(t, recovering)
@@ -677,7 +677,7 @@ func TestLoadRelayed(t *testing.T) {
 				answeredAtOnce(t, r, relayed, 200)
 				answeredAtOnce(t, r, relayed, 200)
 				waiting := r.clk.Waiters()
-				wrote := r.later(t, "PATCH", relayed, `{"AssetTag":"x"}`)
+				wrote := r.Later(t, "PATCH", relayed, `{"AssetTag":"x"}`)
 				testkit.Must(t, r.clk.BlockUntil(waiting+1, surfaceWait))
 				reset := operatorLater(r.n, "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 				if code := nodetest.Within(t, reset); code != 204 {
@@ -730,7 +730,7 @@ func TestLoadRelayed(t *testing.T) {
 				r, held := slowOwner(t)
 				before := len(requestLog(t, r.n))
 				waiting := r.clk.Waiters()
-				wrote := r.later(t, "PATCH", relayed, `{"AssetTag":"x"}`)
+				wrote := r.Later(t, "PATCH", relayed, `{"AssetTag":"x"}`)
 				testkit.Must(t, r.clk.BlockUntil(waiting+1, surfaceWait))
 				setSurface(t, r, "stuck", "")
 				r.clk.Advance(slowDelay)
@@ -746,7 +746,7 @@ func TestLoadRelayed(t *testing.T) {
 			t.Run("silent once the wait is over: the request is held", func(t *testing.T) {
 				r, held := slowOwner(t)
 				waiting := r.clk.Waiters()
-				got := r.later(t, "GET", relayed)
+				got := r.Later(t, "GET", relayed)
 				testkit.Must(t, r.clk.BlockUntil(waiting+1, surfaceWait))
 				dialled(t, r, 1)
 				awaitSurface(t, r.n, surf.Silent)
@@ -820,11 +820,11 @@ func TestLoadLast(t *testing.T) {
 			m, cfg := laddered(t, map[string]string{"bmc": "{last: {when: {requests: 2, within: 1h}, recovers: 1}}"})
 			recovered := recoveries(t)
 			r := modelServed(t, cfg)
-			token := loginAt(t, r.n.RedfishAddr().String(), r.account)
+			token := loginAt(t, r.n.RedfishAddr().String(), r.Account)
 			tokened := func() *wire.Response {
-				req := r.request("GET", m.System(), []wire.Header{{Name: "X-Auth-Token", Value: token}})
+				req := r.Request("GET", m.System(), []wire.Header{{Name: "X-Auth-Token", Value: token}})
 				req.Headers = withoutAuthorization(req.Headers)
-				return r.send(t, req)
+				return r.Send(t, req)
 			}
 			if got := tokened(); got.Status != 200 {
 				t.Fatalf("the session = %d, want it taken", got.Status)
@@ -892,8 +892,8 @@ func TestLoadLast(t *testing.T) {
 				stage(t, r)
 				answeredAtOnce(t, r, levelSystem, 200)
 				r.wantDropped(t, "GET", levelSystem)
-				nodetest.Within(t, s.at["recovered"])
-				s.let["recovered"]()
+				nodetest.Within(t, s.At["recovered"])
+				s.Let["recovered"]()
 				if at := r.n.Bundle(); at != "b1" {
 					t.Fatalf("the node is at %s with its watch held, want b1", at)
 				}

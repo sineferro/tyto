@@ -3,12 +3,11 @@
 package node
 
 import (
-	"maps"
 	"time"
 
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // The most one expand may inline: bodies looked up, and bytes answered. Past either it is refused, as is any answer
@@ -21,22 +20,8 @@ const (
 	expandWait   = 10 * time.Second
 )
 
-// reached is rules with each type's levels marked captured where the capture holds an expand of a resource of that
-// type, answered 2xx by r's controller, that reaches them: that depth is the capture's, not the profile's.
-func reached(rules map[string]profile.Value[profile.Expansion], r controller.Reader) (
-	out map[string]profile.Value[profile.Expansion]) {
-	out = maps.Clone(rules)
-	for _, c := range r.Expands() {
-		q, err := redfish.ParseQuery(c.Query)
-		res, ok := r.Resource(c.Path)
-		if err != nil || q.Expand == nil || !ok || res.Defect || c.Answer.Status/100 != 2 {
-			continue
-		}
-		name := redfish.TypeOf(res.Body)
-		if e, ok := out[name]; ok && name != "" && q.Expand.Levels >= e.V.Levels {
-			e.From = profile.Capture
-			out[name] = e
-		}
-	}
-	return out
+// expands are the bounds that the controllers of one life hold every expand to.
+func (n *Node) expands() controller.Reads {
+	return controller.Reads{Bounds: rfbody.Bounds{Bodies: expandBodies, Bytes: expandBytes},
+		Bounded: func() { n.refusedExpands.Add(1) }, Expanding: controller.NewTokens(expandSlots, clock.Real(), expandWait)}
 }

@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	tyto "github.com/sineferro/tyto/internal/cli/command"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/marker"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/marker"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	tyto "github.com/sineferro/tyto/internal/command"
 )
 
 // captureOf runs tyto capture, as the binary parses it, on args with only the node's account in its environment, and
@@ -67,7 +67,7 @@ func TestCapturedNodeSanitizes(t *testing.T) {
 			cfg := planted(t, m, modelledCfg(t, m, m.Bundles(t)[0]),
 				map[string]map[string]any{m.System(): {"/SerialNumber": plantedSystemSerial}})
 			r := modelServed(t, cfg)
-			if got := r.fetch(t, "GET", m.System()); got.Status != 200 || !bytes.Contains(got.Body, []byte(plantedSystemSerial)) {
+			if got := r.Fetch(t, "GET", m.System()); got.Status != 200 || !bytes.Contains(got.Body, []byte(plantedSystemSerial)) {
 				t.Fatalf("GET %s = %d %.200q, want the node to serve the planted serial", m.System(), got.Status, got.Body)
 			}
 			dir := filepath.Join(t.TempDir(), "roost")

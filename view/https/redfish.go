@@ -24,10 +24,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/tlscert"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"
 )
@@ -38,54 +38,28 @@ const maxBody = 1 << 20
 // Controller is what the view renders: the controller that answers on this listener.
 type Controller interface {
 	Do(ctx context.Context, r *controller.Request) controller.Answer
-}
-
-// Streamer is a controller that reads the bodies of some requests itself, as they arrive, which the view then does not
-// buffer: the controller gets Request.Stream, exactly Request.Length bytes. A body declared longer than limit is not
-// read: it is handed over unread, as one past the buffering cap is. Do reads Request.Stream on its own goroutine and
-// never after it returns.
-type Streamer interface {
-	Controller
-	// Streams says whether the body of a request of method to path is streamed, and the most bytes it may hold.
+	// Streams says whether the controller reads the body of a request of method to path itself, as it arrives, and the most
+	// bytes it may hold. The view does not buffer such a body: Do gets Request.Stream, exactly Request.Length bytes, reads it
+	// on its own goroutine and never after it returns. A body declared longer than limit is handed over unread, as one
+	// past the buffering cap is.
 	Streams(method, path string) (limit int64, ok bool)
-}
-
-// Delayer is a controller that delays some requests before it is asked, beyond the delay of a slow surface: those it
-// relays to a controller that is slow itself. Delay is how long r waits, on the clock given.
-type Delayer interface {
+	// Delay is how long r waits before the controller is asked, on the clock given, beyond the delay of a slow surface: that of
+	// a request it relays to a controller that is slow itself.
 	Delay(r *controller.Request) (time.Duration, clock.Clock)
-}
-
-// Certified is a controller that may present a certificate of its own in place of the one the listener serves with.
-type Certified interface {
 	// Certificate is the certificate a new connection is presented; nil for the listener's.
 	Certificate() *tls.Certificate
-}
+	// Down says whether the controller is down, answering nothing.
+	Down() bool
 
-// Faultable is a controller that protocol faults can reach: they are decided here, and what they do to a session or
-// the request log is done by the controller.
-type Faultable interface {
-	Controller
+	// What follows does for a protocol fault, which is decided here, what it does to a session or the request log.
+
 	// Taken logs r, marked with its fault, as answered with status in the controller's place; 0 for no answer.
 	Taken(r *controller.Request, status int)
 	// Failure is the error the controller that answers path gives at status, in its own form.
 	Failure(path string, status int) controller.Answer
 	// Expire ends the session r presents, as its idle timeout would.
 	Expire(r *controller.Request)
-	// Down says whether the controller is down, answering nothing.
-	Down() bool
 }
-
-// Option is a setting of Serve.
-type Option func(*options)
-
-type options struct {
-	faults  *fault.Table
-	surface Surface
-}
-
-// WithFaults has the listener apply the faults fs holds, changed while it serves; the controller must be Faultable.
-func WithFaults(fs *fault.Table) Option { return func(o *options) { o.faults = fs } }
 
 // Surface is the life of the surface the listener serves, which says what the listener does with the connections and
 // requests it meets: a stuck surface reads and answers nothing, a silent one takes connections and requests and answers
@@ -104,10 +78,6 @@ type Surface interface {
 	// Wait waits out a slow surface's delay d, and reports false where ctx ended first.
 	Wait(ctx context.Context, d time.Duration) bool
 }
-
-// WithSurface has the listener serve as s says, which may change while it serves. Nothing of the surface's state reaches
-// the controller: a request held or reset is never asked of it.
-func WithSurface(s Surface) Option { return func(o *options) { o.surface = s } }
 
 // Certificate makes the listener's self-signed certificate, valid from now. Clients of a BMC do not verify it.
 func Certificate(now time.Time) (tls.Certificate, error) {
@@ -151,30 +121,23 @@ func (l Limits) resolved() Limits {
 	return out
 }
 
-// Serve answers HTTPS on ln until ctx ends, then closes ln and every connection. Running out of descriptors is
-// waited out on wall time, as the socket guard runs: a node clock that stands still must not stop the listener. A
-// panic while a connection is answered is recovered there: that connection closes unanswered and crashed is called,
-// for whoever supervises the listener to decide what else ends.
-func Serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, lim Limits, crashed func(),
-	opts ...Option) error {
-	return serve(ctx, ln, cert, c, clock.Real(), lim.resolved(), crashed, opts...)
+// Serve answers HTTPS on ln until ctx ends, then closes ln and every connection. It applies the faults that faults holds and
+// serves as surface says, either nil for none and both free to change while it serves. Nothing of the surface's state reaches
+// the controller: a request held or reset is never asked of it. Running out of descriptors is waited out on
+// wall time, as the socket guard runs: a node clock that stands still must not stop the listener. A panic while a
+// connection is answered is recovered there: that connection closes unanswered and crashed is called, for whoever
+// supervises the listener to decide what else ends.
+func Serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, faults *fault.Table, surface Surface,
+	lim Limits, crashed func()) error {
+	return serve(ctx, ln, cert, c, faults, surface, clock.Real(), lim.resolved(), crashed)
 }
 
 // serve is Serve with the clock its backoff waits on.
-func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, clk clock.Clock, lim Limits,
-	crashed func(), opts ...Option) (err error) {
-	var o options
-	for _, opt := range opts {
-		opt(&o)
-	}
+func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, faults *fault.Table, surface Surface,
+	clk clock.Clock, lim Limits, crashed func()) (err error) {
 	var fl *faulting
-	if o.faults != nil {
-		fc, ok := c.(Faultable)
-		if !ok {
-			ln.Close()
-			return errFaultable
-		}
-		fl = &faulting{fs: o.faults, c: fc}
+	if faults != nil {
+		fl = &faulting{fs: faults, c: c}
 	}
 	conf := presenting(c, cert)
 	var (
@@ -206,11 +169,11 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 			err = nil
 		}
 	}()
-	if o.surface != nil {
+	if surface != nil {
 		// Stopped before the wait for the connections, whatever ends the accept loop.
 		watching, unwatch := context.WithCancel(ctx)
 		defer unwatch()
-		wg.Go(func() { sweep(watching, o.surface, &mu, open) })
+		wg.Go(func() { sweep(watching, surface, &mu, open) })
 	}
 	wait := time.Duration(0)
 	for {
@@ -236,7 +199,7 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 			raw.Close()
 			continue
 		}
-		lv := lived{sf: o.surface}
+		lv := lived{sf: surface}
 		if lv.sf != nil {
 			// Read under the lock the sweep reads under, so that a restart is either the sweep's or this connection's.
 			lv.gen = lv.sf.Status().Restarts
@@ -313,9 +276,11 @@ func transient(err error) bool {
 
 // connection is one connection the listener serves.
 type connection struct {
-	raw   net.Conn // the socket under conn
-	conn  *tls.Conn
-	br    *bufio.Reader // reads conn, once its handshake is done
+	raw  net.Conn // the socket under conn
+	conn *tls.Conn
+	br   *bufio.Reader // reads conn, once its handshake is done
+	// bw writes conn, from the first answer on. An answer that fails ends the connection, so bw is empty before the next.
+	bw    *bufio.Writer
 	c     Controller
 	fl    *faulting // nil for a listener with no faults
 	lv    lived
@@ -600,10 +565,8 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 			waits = append(waits, func(ctx context.Context) bool { return cn.lv.sf.Wait(ctx, now.Step.Delay) })
 		}
 	}
-	if dl, ok := cn.c.(Delayer); ok {
-		if d, on := dl.Delay(r); d > 0 {
-			waits = append(waits, func(ctx context.Context) bool { return life.Wait(ctx, on, d) })
-		}
+	if d, on := cn.c.Delay(r); d > 0 {
+		waits = append(waits, func(ctx context.Context) bool { return life.Wait(ctx, on, d) })
 	}
 	if err := cn.slowed(ctx, waits, streamed); err != nil {
 		return err
@@ -649,7 +612,10 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 	if a.Waited != nil {
 		a.Waited(wr.hurry)
 	}
-	w := bufio.NewWriterSize(cn.conn, 16<<10)
+	if cn.bw == nil {
+		cn.bw = bufio.NewWriterSize(cn.conn, 16<<10)
+	}
+	w := cn.bw
 	parts := append([][]byte{a.Body}, a.Parts...)
 	if r.Method == http.MethodHead {
 		parts = nil
@@ -855,10 +821,6 @@ func presenting(c Controller, cert tls.Certificate) *tls.Config {
 		conf.SetSessionTicketKeys([][32]byte{key})
 		return conf
 	}
-	cc, ok := c.(Certified)
-	if !ok {
-		return withCert(&cert)
-	}
 	var (
 		mu      sync.Mutex
 		shown   *tls.Certificate
@@ -867,7 +829,7 @@ func presenting(c Controller, cert tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if own := cc.Certificate(); own != shown {
+		if own := c.Certificate(); own != shown {
 			shown, current = own, withCert(cmp.Or(own, &cert))
 		}
 		return current, nil

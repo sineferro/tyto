@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/platform"
 )
 
 // patience is how long an interface's answer is waited for once the firmware took the request. A firmware under load was

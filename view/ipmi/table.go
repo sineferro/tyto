@@ -6,12 +6,13 @@ import (
 	"bytes"
 	"errors"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 // Table is what the commands read and write: the users, the channel's settings, the device, the chassis, its boot options, the
 // sensors, the FRU inventory devices, the LAN configuration, the event log, serial over LAN and the OEM commands. Its errors are
-// those of the ipmi package that say what is wrong with such a request. Where a write changes nothing it succeeds, but for a
+// those of ipmitable, which say what is wrong with such a request. Where a write changes nothing it succeeds, but for a
 // password that the user has already.
 type Table interface {
 	Chassis
@@ -22,7 +23,7 @@ type Table interface {
 	Log
 	Serial
 	OEM
-	Users() ipmi.UserTable
+	Users() ipmitable.UserTable
 	// SetName names a user, or takes the user away where the name is empty.
 	SetName(id uint8, name string) error
 	// SetPassword sets the password of a user, and TestPassword says whether it has it; wide is the size of 20 bytes.
@@ -32,10 +33,10 @@ type Table interface {
 	// SetAccess sets the highest level of a user, zero for no access, and its access bits where they are not nil.
 	SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error
 	// Channel is how the channel may be used: now, and once the system is reset.
-	Channel() (active, kept ipmi.ChannelAccess)
+	Channel() (active, kept ipmitable.ChannelAccess)
 	// SetChannel changes both at once; change says whether it wrote the one that is kept, if only to what it was. It gives
 	// the one in force as Channel has it with the change made, whatever comes after.
-	SetChannel(change func(active, kept *ipmi.ChannelAccess) bool) (active ipmi.ChannelAccess, err error)
+	SetChannel(change func(active, kept *ipmitable.ChannelAccess) bool) (active ipmitable.ChannelAccess, err error)
 }
 
 // The completion codes that IPMI fixes for the user and channel commands.
@@ -83,7 +84,7 @@ func (c *call) ask(s *session, f func(t Table) error) uint8 {
 	var err error
 	may := c.may(s)
 	c.outside(func() { err = f(c.e.cfg.table(may)) })
-	if errors.Is(err, ipmi.ErrEnded) {
+	if errors.Is(err, ipmitable.ErrEnded) {
 		c.silent = true
 		return failed
 	}
@@ -91,12 +92,12 @@ func (c *call) ask(s *session, f func(t Table) error) uint8 {
 	for _, r := range []struct {
 		err  error
 		code uint8
-	}{{nil, 0}, {ipmi.ErrLevel, codes.Privilege}, {ipmi.ErrBusy, codes.Busy}, {ipmi.ErrState, codes.State},
-		{ipmi.ErrRange, codes.Range}, {ipmi.ErrNoUser, codes.Absent}, {ipmi.ErrLength, codes.Length},
-		{ipmi.ErrField, codes.Field},
-		{ipmi.ErrSamePassword, codes.SamePassword}, {ipmi.ErrPassword, wrongPassword},
-		{ipmi.ErrPasswordSize, wrongPasswordSize}, {ipmi.ErrInProgress, settingAlready},
-		{ipmi.ErrFull, codes.Full}} {
+	}{{nil, 0}, {ipmitable.ErrLevel, codes.Privilege}, {ipmitable.ErrBusy, codes.Busy}, {ipmitable.ErrState, codes.State},
+		{ipmitable.ErrRange, codes.Range}, {ipmitable.ErrNoUser, codes.Absent}, {ipmitable.ErrLength, codes.Length},
+		{ipmitable.ErrField, codes.Field},
+		{ipmitable.ErrSamePassword, codes.SamePassword}, {ipmitable.ErrPassword, wrongPassword},
+		{ipmitable.ErrPasswordSize, wrongPasswordSize}, {ipmitable.ErrInProgress, settingAlready},
+		{ipmitable.ErrFull, codes.Full}} {
 		if errors.Is(err, r.err) {
 			return r.code
 		}
@@ -112,9 +113,9 @@ func (c *call) may(s *session) func() error {
 		limit := s.standing()
 		switch {
 		case limit == 0, e.cfg.ended != nil && e.cfg.ended() > ended:
-			return ipmi.ErrEnded
+			return ipmitable.ErrEnded
 		case min(limit, e.channel().Limit) < needs:
-			return ipmi.ErrLevel
+			return ipmitable.ErrLevel
 		}
 		return nil
 	}
@@ -151,7 +152,7 @@ func (c *call) channelAccess(s *session, data []byte) (uint8, []byte) {
 	if !e.onlyThisChannel(data[0]) || data[1]&0x3f != 0 || which != settingKept && which != settingActive {
 		return e.cfg.codes.Field, nil
 	}
-	var a ipmi.ChannelAccess
+	var a ipmitable.ChannelAccess
 	code := c.ask(s, func(t Table) error {
 		active, kept := t.Channel()
 		if a = active; which == settingKept {
@@ -178,18 +179,18 @@ func (c *call) setChannelAccess(s *session, data []byte) (uint8, []byte) {
 		ofLimit != 0 && (limit < ipmi.PrivilegeCallback || limit > ipmi.PrivilegeOEM) {
 		return e.cfg.codes.Field, nil
 	}
-	if m := mode & ipmi.ModeMask; ofMode != 0 && m != ipmi.ModeDisabled && m != ipmi.ModeAlwaysAvailable {
+	if m := mode & ipmitable.ModeMask; ofMode != 0 && m != ipmitable.ModeDisabled && m != ipmitable.ModeAlwaysAvailable {
 		return modeUnserved, nil
 	}
-	var now ipmi.ChannelAccess
+	var now ipmitable.ChannelAccess
 	code := c.ask(s, func(t Table) (err error) {
-		if active, kept := t.Channel(); mode&ipmi.ModeNoUserAuth != 0 &&
-			(ofMode == settingActive && active.Mode&ipmi.ModeNoUserAuth == 0 ||
-				ofMode == settingKept && kept.Mode&ipmi.ModeNoUserAuth == 0) {
-			return ipmi.ErrField // authentication that is always there can be turned off by no one
+		if active, kept := t.Channel(); mode&ipmitable.ModeNoUserAuth != 0 &&
+			(ofMode == settingActive && active.Mode&ipmitable.ModeNoUserAuth == 0 ||
+				ofMode == settingKept && kept.Mode&ipmitable.ModeNoUserAuth == 0) {
+			return ipmitable.ErrField // authentication that is always there can be turned off by no one
 		}
-		now, err = t.SetChannel(func(active, kept *ipmi.ChannelAccess) bool {
-			settings := map[byte]*ipmi.ChannelAccess{settingActive: active, settingKept: kept}
+		now, err = t.SetChannel(func(active, kept *ipmitable.ChannelAccess) bool {
+			settings := map[byte]*ipmitable.ChannelAccess{settingActive: active, settingKept: kept}
 			if a := settings[ofMode]; a != nil {
 				a.Mode = mode
 			}
@@ -208,12 +209,12 @@ func (c *call) setChannelAccess(s *session, data []byte) (uint8, []byte) {
 }
 
 // userOf gives the user of an id, the zero entry for one that has none, and the table; or the code that refuses the id.
-func (c *call) userOf(s *session, id uint8) (ipmi.UserEntry, ipmi.UserTable, uint8) {
-	var users ipmi.UserTable
-	var u ipmi.UserEntry
+func (c *call) userOf(s *session, id uint8) (ipmitable.UserEntry, ipmitable.UserTable, uint8) {
+	var users ipmitable.UserTable
+	var u ipmitable.UserEntry
 	code := c.ask(s, func(t Table) error {
 		if users = t.Users(); id == 0 || id > users.Max {
-			return ipmi.ErrRange
+			return ipmitable.ErrRange
 		}
 		for _, e := range users.Users {
 			if e.ID == id {
@@ -274,7 +275,7 @@ func (c *call) setUserAccess(s *session, data []byte) (uint8, []byte) {
 	}
 	var bits *uint8
 	if data[0]&0x80 != 0 {
-		bits = new(data[0] & ipmi.AccessBits)
+		bits = new(data[0] & ipmitable.AccessBits)
 	}
 	return c.ask(s, func(t Table) error { return t.SetAccess(data[1], bits, limit) }), nil
 }

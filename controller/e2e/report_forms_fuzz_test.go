@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // FuzzEntryForms holds a report entry's writer to its word: whatever the captured entry, its stale mark's place and
@@ -73,17 +74,19 @@ func FuzzEntryForms(f *testing.F) {
 		if !valid {
 			v.Validity = machine.Unpowered
 		}
-		row := controller.Bound{Pointer: "/MetricValues/0/MetricValue", Key: "q0", Entry: "e0",
+		row := controller.BoundProperty{Pointer: "/MetricValues/0/MetricValue", Key: "q0", Entry: "e0",
 			Stamp: "/MetricValues/0/Timestamp", Forms: forms,
 			Kind:   []controller.Kind{controller.Number, controller.Bool, controller.Text}[kind%3],
 			Number: []profile.Number{profile.AsCaptured, profile.Shortest, profile.IntString}[number%3]}
 		stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		src := held{answers: map[string]controller.Resource{report: {Status: 200, Body: []byte(body)}}, head: own}
 		clk := clock.NewDriven(epoch)
-		s, err := controller.New(src, wrapped, machinetest.New(clk, map[machine.Key]machine.Value{}), clk,
+		s, err := controller.New(src, wrapped, machinetest.New(clk, map[statekey.Key]machine.Value{}), clk,
 			controller.WithBinding(controller.Binding{
 				Report: func(string) (machine.Value, time.Time, bool) { return v, stamp, true },
-				At:     func(path string) []controller.Bound { return map[string][]controller.Bound{report: {row}}[path] }}))
+				At: func(path string) []controller.BoundProperty {
+					return map[string][]controller.BoundProperty{report: {row}}[path]
+				}}))
 		if err != nil {
 			t.Fatal(err)
 		}

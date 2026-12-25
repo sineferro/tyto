@@ -17,11 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 )
 
 // Events is the event service that sends what the logs append: its subscriptions and its server-sent event stream, ""
@@ -44,6 +43,7 @@ const (
 	maxSubscribe   = 4 << 10
 	maxDestination = 1 << 10
 	maxContext     = 256
+	maxHead        = 32 << 10 // of a destination's answer
 	maxPushAnswer  = 4 << 10
 )
 
@@ -176,7 +176,7 @@ func (snd *sender) dropped() {
 }
 
 // event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one.
-func (snd *sender) event(g *grown, a Appended, id int, with string) []byte {
+func (snd *sender) event(g *grown, a AppendedEntry, id int, with string) []byte {
 	m := g.modelOf(a)
 	type record struct {
 		EventType         string            `json:"EventType"`
@@ -202,7 +202,7 @@ func (snd *sender) event(g *grown, a Appended, id int, with string) []byte {
 
 // send queues the event of a, appended to g, for each subscription and each stream. A subscription whose queue is full
 // misses it; a stream whose client has not read what it was sent ends. It requires the logbook's mutex held.
-func (snd *sender) send(g *grown, a Appended) {
+func (snd *sender) send(g *grown, a AppendedEntry) {
 	id := snd.nextID
 	snd.nextID++
 	for _, sub := range snd.subs {
@@ -414,9 +414,9 @@ func (snd *sender) destination(sub *subscription) []byte {
 	return b
 }
 
-// eventRead is the answer to a GET of the subscription collection, a subscription, or the stream, as of snap; false for
+// eventRead is the answer to a GET of the subscription collection, a subscription, or the stream, as of view; false for
 // any other path. The stream answers, past its bound, in the family's general error, 503.
-func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
+func (s *Sim) eventRead(r *Request, view View) (Answer, bool) {
 	b := s.book
 	if b == nil || b.sent == nil || r.Method != http.MethodGet {
 		return Answer{}, false
@@ -427,13 +427,13 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 	if !collection && !member && !streamed {
 		return Answer{}, false
 	}
-	now := snap.Now()
+	now := view.Machine.Now()
 	head := s.dated(typed(s.src.Head(), profile.Redfish), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sync()
 	subs, captured := snd.subs, snd.captured
-	if m := s.remembered(snap); m != nil {
+	if m := s.remembered(view); m != nil {
 		subs, captured = m.subs, m.captured
 	}
 	if collection {
@@ -446,7 +446,7 @@ func (s *Sim) eventRead(r *Request, snap machine.Instant) (Answer, bool) {
 		}
 		c, _ := s.src.Captured(snd.svc.Subscriptions)
 		res := s.tagged(p, Resource{Status: http.StatusOK, Header: c.Header, Body: c.Body}, c.Body,
-			withMembers(snd.shell, items), snap)
+			withMembers(snd.shell, items), view)
 		return Answer{Status: http.StatusOK, Header: s.dated(res.Header, now), Body: res.Body}, true
 	}
 	if member {

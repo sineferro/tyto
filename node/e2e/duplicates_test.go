@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 const (
@@ -24,7 +24,7 @@ type shownAs struct{ Name, ID string }
 // memberAs is the body r serves at path, read as JSON, and the identity it shows.
 func memberAs(t *testing.T, r *replay, path string) (map[string]any, shownAs) {
 	t.Helper()
-	got := r.fetch(t, "GET", path)
+	got := r.Fetch(t, "GET", path)
 	var body map[string]any
 	if got.Status != 200 || json.Unmarshal(got.Body, &body) != nil {
 		t.Fatalf("GET %s = %d %.200s, want a JSON body", path, got.Status, got.Body)
@@ -48,7 +48,7 @@ func repeats(t *testing.T, r *replay) map[shownAs]int {
 		if json.Unmarshal(res.Body, &list) != nil || list.Members == nil {
 			continue
 		}
-		got := r.fetch(t, "GET", res.Path)
+		got := r.Fetch(t, "GET", res.Path)
 		testkit.Must(t, json.Unmarshal(got.Body, &list))
 		for _, m := range list.Members {
 			_, who := memberAs(t, r, m.ID)
@@ -82,7 +82,7 @@ func TestDuplicateNameAndID(t *testing.T) {
 			}
 			first, one := memberAs(t, r, firstCard)
 			second, two := memberAs(t, r, secondCard)
-			list := r.fetch(t, "GET", "/redfish/v1/Chassis/1/PCIeDevices").Body
+			list := r.Fetch(t, "GET", "/redfish/v1/Chassis/1/PCIeDevices").Body
 			pin := func(act, pointer, value string) {
 				body := `{"controller":"bmc","path":"` + secondCard + `","pointer":"` + pointer + `"`
 				if value != "" {
@@ -100,7 +100,7 @@ func TestDuplicateNameAndID(t *testing.T) {
 			if again, _ := memberAs(t, r, firstCard); !reflect.DeepEqual(pinned, second) || !reflect.DeepEqual(again, first) {
 				t.Errorf("pinned, the members show %v and %v beyond the pins, want %v and %v", again, pinned, first, second)
 			}
-			if got := r.fetch(t, "GET", "/redfish/v1/Chassis/1/PCIeDevices").Body; string(got) != string(list) {
+			if got := r.Fetch(t, "GET", "/redfish/v1/Chassis/1/PCIeDevices").Body; string(got) != string(list) {
 				t.Errorf("pinned, the collection shows %s, want %s", got, list)
 			}
 			var pins []string

@@ -1,6 +1,6 @@
 # Only the stored machine runs this: no other machine of the roost has a stored setting that starts at the offset below.
 # The pair machine needs a start to be judged, and is then not applicable.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [stored-settings]
 roles: [manager]

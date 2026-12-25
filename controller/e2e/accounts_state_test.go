@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func jsonString(s string) string {
@@ -81,7 +81,7 @@ func TestAccountDigests(t *testing.T) {
 				}
 				w.wantNoDigest(fmt.Sprintf("answer %d", n), append([]byte(head.String()), a.Body...))
 			}
-			if !slices.ContainsFunc(w.sim.Save().Accounts, func(c controller.Created) bool {
+			if !slices.ContainsFunc(w.sim.Save().Accounts, func(c controller.SavedAccount) bool {
 				return c.UserName == "dig-a" && len(c.Digest) > 0
 			}) {
 				t.Fatalf("%s: the save holds no digest of the created account to look for", f.name)
@@ -326,11 +326,11 @@ func TestAccountsDurable(t *testing.T) {
 			other := acctRig(t, families[1], acctTree(acctMap, acctRoles, policyB))
 			other.enrolled("spare-z", "pw-spare-01", "Operator")
 			otherDigest := other.sim.Save().Accounts[len(configured)].Digest
-			for what, change := range map[string]func(c *controller.Created){
-				"its role":          func(c *controller.Created) { c.RoleID = "ReadOnly" },
-				"its password":      func(c *controller.Created) { c.Digest = slices.Clone(otherDigest) },
-				"its id":            func(c *controller.Created) { c.ID = "99" },
-				"its enabled state": func(c *controller.Created) { c.Enabled = false },
+			for what, change := range map[string]func(c *controller.SavedAccount){
+				"its role":          func(c *controller.SavedAccount) { c.RoleID = "ReadOnly" },
+				"its password":      func(c *controller.SavedAccount) { c.Digest = slices.Clone(otherDigest) },
+				"its id":            func(c *controller.SavedAccount) { c.ID = "99" },
+				"its enabled state": func(c *controller.SavedAccount) { c.Enabled = false },
 			} {
 				w := acctRig(t, families[1], acctTree(acctMap, acctRoles, policyB))
 				w.enrolled("keep-a", "pw-keep-01", "Operator")
@@ -374,7 +374,7 @@ func TestAccountsDurable(t *testing.T) {
 				viewer.Password)
 			w.failTimes(admin.UserName, 3)
 			left := w.sim.Save()
-			left.Accounts = slices.DeleteFunc(left.Accounts, func(c controller.Created) bool {
+			left.Accounts = slices.DeleteFunc(left.Accounts, func(c controller.SavedAccount) bool {
 				return c.UserName == admin2.UserName || c.UserName == admin.UserName
 			})
 			testkit.Must(t, w.sim.Restore(left))
@@ -389,7 +389,7 @@ func TestAccountsDurable(t *testing.T) {
 		good := w.sim.Save()
 		edit := func(mod func(d *controller.Durable)) controller.Durable {
 			d := good
-			d.Accounts = make([]controller.Created, len(good.Accounts))
+			d.Accounts = make([]controller.SavedAccount, len(good.Accounts))
 			for i, c := range good.Accounts {
 				c.Digest = slices.Clone(c.Digest)
 				d.Accounts[i] = c
@@ -397,7 +397,7 @@ func TestAccountsDurable(t *testing.T) {
 			mod(&d)
 			return d
 		}
-		find := func(d *controller.Durable, name string) *controller.Created {
+		find := func(d *controller.Durable, name string) *controller.SavedAccount {
 			for i := range d.Accounts {
 				if d.Accounts[i].UserName == name {
 					return &d.Accounts[i]
@@ -406,28 +406,28 @@ func TestAccountsDurable(t *testing.T) {
 			t.Fatalf("the save holds no %s: %+v", name, good.Accounts)
 			return nil
 		}
-		set := func(mod func(c *controller.Created)) controller.Durable {
+		set := func(mod func(c *controller.SavedAccount)) controller.Durable {
 			return edit(func(d *controller.Durable) { mod(find(d, "base-b")) })
 		}
 		baseA := find(&good, "base-a").ID
 		for what, d := range map[string]controller.Durable{
-			"a name twice":                       set(func(c *controller.Created) { c.UserName = "base-a" }),
-			"a name in another case twice":       set(func(c *controller.Created) { c.UserName = "BASE-A" }),
-			"a configured account's name":        set(func(c *controller.Created) { c.UserName = admin.UserName }),
-			"an id twice":                        set(func(c *controller.Created) { c.ID = baseA }),
-			"an empty id":                        set(func(c *controller.Created) { c.ID = "" }),
-			"an id holding a slash":              set(func(c *controller.Created) { c.ID = "a/b" }),
-			"a negative id":                      set(func(c *controller.Created) { c.ID = "-1" }),
-			"an empty name":                      set(func(c *controller.Created) { c.UserName = "" }),
-			"a name holding a control":           set(func(c *controller.Created) { c.UserName = "ba\u0007se" }),
-			"a name holding a format character":  set(func(c *controller.Created) { c.UserName = "base\u200b-b" }),
-			"a name holding a colon":             set(func(c *controller.Created) { c.UserName = "ba:se" }),
-			"a role the controller lacks":        set(func(c *controller.Created) { c.RoleID = "Nobody" }),
-			"no digest":                          set(func(c *controller.Created) { c.Digest = nil }),
-			"a short digest":                     set(func(c *controller.Created) { c.Digest = c.Digest[:len(c.Digest)-1] }),
-			"a long digest":                      set(func(c *controller.Created) { c.Digest = append(c.Digest, 0) }),
-			"a negative failure count":           set(func(c *controller.Created) { c.Failures = -1 }),
-			"a lockout count past any threshold": set(func(c *controller.Created) { c.Failures = 1 << 21 }),
+			"a name twice":                       set(func(c *controller.SavedAccount) { c.UserName = "base-a" }),
+			"a name in another case twice":       set(func(c *controller.SavedAccount) { c.UserName = "BASE-A" }),
+			"a configured account's name":        set(func(c *controller.SavedAccount) { c.UserName = admin.UserName }),
+			"an id twice":                        set(func(c *controller.SavedAccount) { c.ID = baseA }),
+			"an empty id":                        set(func(c *controller.SavedAccount) { c.ID = "" }),
+			"an id holding a slash":              set(func(c *controller.SavedAccount) { c.ID = "a/b" }),
+			"a negative id":                      set(func(c *controller.SavedAccount) { c.ID = "-1" }),
+			"an empty name":                      set(func(c *controller.SavedAccount) { c.UserName = "" }),
+			"a name holding a control":           set(func(c *controller.SavedAccount) { c.UserName = "ba\u0007se" }),
+			"a name holding a format character":  set(func(c *controller.SavedAccount) { c.UserName = "base\u200b-b" }),
+			"a name holding a colon":             set(func(c *controller.SavedAccount) { c.UserName = "ba:se" }),
+			"a role the controller lacks":        set(func(c *controller.SavedAccount) { c.RoleID = "Nobody" }),
+			"no digest":                          set(func(c *controller.SavedAccount) { c.Digest = nil }),
+			"a short digest":                     set(func(c *controller.SavedAccount) { c.Digest = c.Digest[:len(c.Digest)-1] }),
+			"a long digest":                      set(func(c *controller.SavedAccount) { c.Digest = append(c.Digest, 0) }),
+			"a negative failure count":           set(func(c *controller.SavedAccount) { c.Failures = -1 }),
+			"a lockout count past any threshold": set(func(c *controller.SavedAccount) { c.Failures = 1 << 21 }),
 			"more accounts than it holds": edit(func(d *controller.Durable) {
 				for n := len(d.Accounts); n <= controller.MaxAccounts; n++ {
 					c := *find(d, "base-b")
@@ -438,7 +438,7 @@ func TestAccountsDurable(t *testing.T) {
 			"a created account under a configured account's id": edit(func(d *controller.Durable) {
 				find(d, "base-b").ID = find(d, admin.UserName).ID
 			}),
-			"a configured account the controller was not configured with": set(func(c *controller.Created) {
+			"a configured account the controller was not configured with": set(func(c *controller.SavedAccount) {
 				c.Configured = true
 			}),
 			"a configured account under another role": edit(func(d *controller.Durable) {
@@ -462,8 +462,8 @@ func TestAccountsDurable(t *testing.T) {
 }
 
 // madeOf is the created accounts d holds.
-func madeOf(d controller.Durable) []controller.Created {
-	return slices.DeleteFunc(slices.Clone(d.Accounts), func(c controller.Created) bool { return c.Configured })
+func madeOf(d controller.Durable) []controller.SavedAccount {
+	return slices.DeleteFunc(slices.Clone(d.Accounts), func(c controller.SavedAccount) bool { return c.Configured })
 }
 
 func TestAccountsBounds(t *testing.T) {

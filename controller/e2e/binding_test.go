@@ -13,13 +13,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -30,13 +31,13 @@ const (
 )
 
 // boundSim is a controller answering readingsPath with b, its readings the machine's values.
-func boundSim(t *testing.T, values map[machine.Key]string, b controller.Binding) *controller.Sim {
+func boundSim(t *testing.T, values map[statekey.Key]string, b controller.Binding) *controller.Sim {
 	t.Helper()
 	return capturedAs(t, values, b, readingsBody, hdr("ETag", capturedTag, "OData-Version", "4.0"))
 }
 
 // capturedAs is boundSim with readingsPath captured as body under head.
-func capturedAs(t *testing.T, values map[machine.Key]string, b controller.Binding, body string, head []wire.Header,
+func capturedAs(t *testing.T, values map[statekey.Key]string, b controller.Binding, body string, head []wire.Header,
 ) *controller.Sim {
 	t.Helper()
 	clk := clock.NewDriven(epoch)
@@ -50,16 +51,16 @@ func capturedAs(t *testing.T, values map[machine.Key]string, b controller.Bindin
 }
 
 // readable is values as readings the machine holds and can read.
-func readable(values map[machine.Key]string) map[machine.Key]machine.Value {
-	out := map[machine.Key]machine.Value{}
+func readable(values map[statekey.Key]string) map[statekey.Key]machine.Value {
+	out := map[statekey.Key]machine.Value{}
 	for k, v := range values {
 		out[k] = machine.Value{Text: v, Validity: machine.Valid}
 	}
 	return out
 }
 
-func binding(e profile.ETag, bs ...controller.Bound) controller.Binding {
-	return controller.Binding{ETag: func(string) profile.ETag { return e }, At: func(path string) []controller.Bound {
+func binding(e profile.ETag, bs ...controller.BoundProperty) controller.Binding {
+	return controller.Binding{ETag: func(string) profile.ETag { return e }, At: func(path string) []controller.BoundProperty {
 		if path == readingsPath {
 			return bs
 		}
@@ -75,19 +76,20 @@ var lower24 = profile.ETag{Digits: 24}
 
 func TestBinding(t *testing.T) {
 	asCaptured, shortest := profile.AsCaptured, profile.Shortest
-	all := []controller.Bound{{Pointer: "/A", Key: "a", Number: asCaptured}, {Pointer: "/B", Key: "b", Number: asCaptured},
+	all := []controller.BoundProperty{{Pointer: "/A", Key: "a", Number: asCaptured},
+		{Pointer: "/B", Key: "b", Number: asCaptured},
 		{Pointer: "/C", Key: "c", Number: asCaptured}, {Pointer: "/D", Key: "d", Number: shortest}}
 	t.Run("a bound property is written from the machine in its form; every other byte is as captured", func(t *testing.T) {
 		for _, c := range []struct {
 			name   string
-			values map[machine.Key]string
+			values map[statekey.Key]string
 			want   string
 		}{
-			{"moved", map[machine.Key]string{"a": "53", "b": "12.2", "c": "42", "d": "42.000"},
+			{"moved", map[statekey.Key]string{"a": "53", "b": "12.2", "c": "42", "d": "42.000"},
 				`"A":53, "B":12.20,"C":"42.000000","D":42,`},
-			{"rounded half away from zero", map[machine.Key]string{"a": "52.5", "b": "-9.995", "c": "38.6", "d": "-0.50"},
+			{"rounded half away from zero", map[statekey.Key]string{"a": "52.5", "b": "-9.995", "c": "38.6", "d": "-0.50"},
 				`"A":53, "B":-10.00,"C":"38.600000","D":-0.5,`},
-			{"no negative zero", map[machine.Key]string{"a": "-0.4", "b": "-0.001", "c": "-0.000000", "d": "-0.000"},
+			{"no negative zero", map[statekey.Key]string{"a": "-0.4", "b": "-0.001", "c": "-0.000000", "d": "-0.000"},
 				`"A":0, "B":0.00,"C":"0.000000","D":0,`},
 		} {
 			got := get(boundSim(t, c.values, binding(lower24, all...)), readingsPath)
@@ -99,11 +101,12 @@ func TestBinding(t *testing.T) {
 		}
 	})
 	t.Run("a value the machine does not hold, or a literal no form writes, is as captured", func(t *testing.T) {
-		values := map[machine.Key]string{"g": "4", "h": "5", "i": "6", "f": "7"}
-		s := boundSim(t, values, binding(lower24, controller.Bound{Pointer: "/A", Key: "absent", Number: asCaptured},
-			controller.Bound{Pointer: "/I", Key: "i", Number: asCaptured},
-			controller.Bound{Pointer: "/F", Key: "f", Number: shortest}, controller.Bound{Pointer: "/Z", Key: "g"},
-			controller.Bound{Pointer: "/C", Key: "i", Number: shortest}))
+		values := map[statekey.Key]string{"g": "4", "h": "5", "i": "6", "f": "7"}
+		s := boundSim(t, values, binding(lower24, controller.BoundProperty{Pointer: "/A", Key: "absent", Number: asCaptured},
+			controller.BoundProperty{Pointer: "/I", Key: "i", Number: asCaptured},
+			controller.BoundProperty{Pointer: "/F", Key: "f", Number: shortest},
+			controller.BoundProperty{Pointer: "/Z", Key: "g"},
+			controller.BoundProperty{Pointer: "/C", Key: "i", Number: shortest}))
 		if got := get(s, readingsPath); string(got.Body) != readingsBody || !reflect.DeepEqual(without(got.Header, "Date"),
 			hdr("ETag", capturedTag, "OData-Version", "4.0")) {
 			t.Errorf("%v %s, want the captured head and body", got.Header, got.Body)
@@ -111,7 +114,7 @@ func TestBinding(t *testing.T) {
 	})
 	t.Run("a value the machine holds but cannot read is as captured", func(t *testing.T) {
 		clk := clock.NewDriven(epoch)
-		m := machinetest.New(clk, map[machine.Key]machine.Value{"a": {Text: "45", Validity: machine.Unpowered},
+		m := machinetest.New(clk, map[statekey.Key]machine.Value{"a": {Text: "45", Validity: machine.Unpowered},
 			"b": {Text: "13.01", Validity: machine.Valid}})
 		src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(readingsBody),
 			Header: hdr("ETag", capturedTag)}}, head: own}
@@ -124,11 +127,11 @@ func TestBinding(t *testing.T) {
 		}
 	})
 	t.Run("a place held apart shows its captured literal until its quantity first moves, then the machine's", func(t *testing.T) {
-		apart := binding(lower24, controller.Bound{Pointer: "/A", Key: "a", Number: asCaptured, Apart: true}, all[1])
-		apart.Apart = map[machine.Key]string{"a": "50"}
+		apart := binding(lower24, controller.BoundProperty{Pointer: "/A", Key: "a", Number: asCaptured, Apart: true}, all[1])
+		apart.Apart = map[statekey.Key]string{"a": "50"}
 		rig := func(a string) (*controller.Sim, *machinetest.Machine) {
 			clk := clock.NewDriven(epoch)
-			m := machinetest.New(clk, readable(map[machine.Key]string{"a": a, "b": "12.18"}))
+			m := machinetest.New(clk, readable(map[statekey.Key]string{"a": a, "b": "12.18"}))
 			src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(readingsBody),
 				Header: hdr("ETag", capturedTag, "OData-Version", "4.0")}}, head: own}
 			s, err := controller.New(src, wrapped, m, clk, controller.WithBinding(apart))
@@ -161,7 +164,7 @@ func TestBinding(t *testing.T) {
 		shows(started, `"A":53, "B":12.18,`, "at a start at another value")
 
 		moved := s.Save()
-		if !slices.Equal(moved.Moved, []machine.Key{"a"}) {
+		if !slices.Equal(moved.Moved, []statekey.Key{"a"}) {
 			t.Errorf("saved %v as moved, want a", moved.Moved)
 		}
 		restored, _ := rig("50")
@@ -181,33 +184,49 @@ func TestBinding(t *testing.T) {
 		shows(away, `"A":53, "B":12.18,`, "restored from a state that lists no move, the machine away from the captured value")
 
 		fitted, _ := rig("50")
-		testkit.Must(t, fitted.Restore(fitted.Fit(controller.Durable{Moved: []machine.Key{"a", "b"}})))
+		testkit.Must(t, fitted.Restore(fitted.Fit(controller.Durable{Moved: []statekey.Key{"a", "b"}})))
 		shows(fitted, `"A":50, "B":12.18,`, "restored from another level's state that moved a and b")
 
-		// Where the machine dropped the history, whether the quantity moved and came back is unknown, so it is taken as moved.
+		// What the machine has dropped of its history, unread, takes no quantity from its captured literal but one that moved.
 		dropped, dm := rig("50")
+		other := func() {
+			dm.Publish(machine.Command{}, machine.Change{Key: "c", Value: machine.Value{Text: "1", Validity: machine.Valid}})
+			dm.Forget(dm.View().Seq())
+		}
+		other()
+		if got := get(dropped, readingsPath); string(got.Body) != readingsBody || valueOf(got, "ETag") != capturedTag {
+			t.Errorf("never moved, past a dropped history: %s under %q, want the captured body and tag", got.Body,
+				valueOf(got, "ETag"))
+		}
+		held := dropped.Save()
+		if len(held.Moved) != 0 {
+			t.Errorf("never moved, past a dropped history: saved %v as moved, want none", held.Moved)
+		}
 		set(dm, "53")
 		set(dm, "50")
-		dm.Forget(dm.View().Seq())
-		shows(dropped, `"A":50, "B":12.18,`, "past a dropped history")
+		other()
+		shows(dropped, `"A":50, "B":12.18,`, "moved and back, past a dropped history")
+		testkit.Must(t, dropped.Restore(held))
+		other()
+		shows(dropped, `"A":52, "B":12.18,`, "past a history dropped since a restore")
 
 		plain, _ := rig("50")
-		for name, ks := range map[string][]machine.Key{"a key held apart by no place": {"b"}, "a key twice": {"a", "a"}} {
+		for name, ks := range map[string][]statekey.Key{"a key held apart by no place": {"b"}, "a key twice": {"a", "a"}} {
 			if err := plain.Restore(controller.Durable{Moved: ks}); !errors.Is(err, controller.ErrDurable) {
 				t.Errorf("%s: restored with %v", name, err)
 			}
 		}
-		if err := boundSim(t, map[machine.Key]string{"a": "50"}, binding(lower24, all[0])).Restore(
-			controller.Durable{Moved: []machine.Key{"a"}}); !errors.Is(err, controller.ErrDurable) {
+		if err := boundSim(t, map[statekey.Key]string{"a": "50"}, binding(lower24, all[0])).Restore(
+			controller.Durable{Moved: []statekey.Key{"a"}}); !errors.Is(err, controller.ErrDurable) {
 			t.Errorf("a controller holding no place apart restored a moved key with %v", err)
 		}
-		bare := boundSim(t, map[machine.Key]string{"a": "50"}, binding(lower24, all[0]))
-		if err := bare.Restore(bare.Fit(controller.Durable{Moved: []machine.Key{"a"}})); err != nil {
+		bare := boundSim(t, map[statekey.Key]string{"a": "50"}, binding(lower24, all[0]))
+		if err := bare.Restore(bare.Fit(controller.Durable{Moved: []statekey.Key{"a"}})); err != nil {
 			t.Errorf("a controller holding no place apart refused another level's moved key, fitted, with %v", err)
 		}
 	})
 	t.Run("a changed body is tagged by the rule, in its head and where it repeats its tag", func(t *testing.T) {
-		values := map[machine.Key]string{"a": "53", "b": "12.18", "c": "38.375", "d": "38.375"}
+		values := map[statekey.Key]string{"a": "53", "b": "12.18", "c": "38.375", "d": "38.375"}
 		for _, e := range []profile.ETag{lower24, {Digits: 10, Upper: true}} {
 			got := get(boundSim(t, values, binding(e, all...)), readingsPath)
 			tag := e.Tag(nil, "", capturedTag, []byte(readingsBody), got.Body)
@@ -220,7 +239,7 @@ func TestBinding(t *testing.T) {
 		}
 	})
 	t.Run("a body the machine leaves as captured keeps its captured tag", func(t *testing.T) {
-		values := map[machine.Key]string{"a": "52", "b": "12.180", "c": "38.375000", "d": "38.3750"}
+		values := map[statekey.Key]string{"a": "52", "b": "12.180", "c": "38.375000", "d": "38.3750"}
 		got := get(boundSim(t, values, binding(lower24, all...)), readingsPath)
 		if string(got.Body) != readingsBody || !reflect.DeepEqual(without(got.Header, "Date"),
 			hdr("ETag", capturedTag, "OData-Version", "4.0")) {
@@ -228,7 +247,7 @@ func TestBinding(t *testing.T) {
 		}
 	})
 	t.Run("a body's own tag is rewritten only where it repeats the captured head's", func(t *testing.T) {
-		values := map[machine.Key]string{"a": "53"}
+		values := map[statekey.Key]string{"a": "53"}
 		other := strings.Replace(readingsBody, `\"capturedtag01\"`, `\"othertag02\"`, 1)
 		for name, c := range map[string]struct {
 			body string
@@ -246,7 +265,7 @@ func TestBinding(t *testing.T) {
 		}
 	})
 	t.Run("a batch's stamp stays, and a form of no digits drops the tag", func(t *testing.T) {
-		values := map[machine.Key]string{"a": "53"}
+		values := map[statekey.Key]string{"a": "53"}
 		kept := get(boundSim(t, values, binding(profile.ETag{Kept: true, Digits: 24}, all[0])), readingsPath)
 		if !reflect.DeepEqual(without(kept.Header, "Date"), hdr("ETag", capturedTag, "OData-Version", "4.0")) ||
 			string(kept.Body) == readingsBody {
@@ -258,8 +277,9 @@ func TestBinding(t *testing.T) {
 		}
 	})
 	t.Run("a path with nothing bound is as captured, whatever the machine holds", func(t *testing.T) {
-		s := boundSim(t, map[machine.Key]string{"a": "53"}, controller.Binding{ETag: func(string) profile.ETag { return lower24 },
-			At: func(string) []controller.Bound { return nil }})
+		s := boundSim(t, map[statekey.Key]string{"a": "53"},
+			controller.Binding{ETag: func(string) profile.ETag { return lower24 },
+				At: func(string) []controller.BoundProperty { return nil }})
 		if got := get(s, readingsPath); string(got.Body) != readingsBody {
 			t.Errorf("%s, want the captured body", got.Body)
 		}
@@ -283,10 +303,11 @@ func TestBindingUnderPins(t *testing.T) {
 	const body = `{"Fan":{"Reading":5},"A":52,"@odata.etag":"\"capturedtag01\""}`
 	src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(body),
 		Header: hdr("ETag", capturedTag)}}, head: own}
-	b := binding(lower24, controller.Bound{Pointer: "/Fan/Reading", Key: "f"}, controller.Bound{Pointer: "/A", Key: "a"})
+	b := binding(lower24, controller.BoundProperty{Pointer: "/Fan/Reading", Key: "f"},
+		controller.BoundProperty{Pointer: "/A", Key: "a"})
 	sim := func(pin stubPins) *controller.Sim {
 		clk := clock.NewDriven(epoch)
-		m := machinetest.New(clk, readable(map[machine.Key]string{"a": "53", "f": "6"}))
+		m := machinetest.New(clk, readable(map[statekey.Key]string{"a": "53", "f": "6"}))
 		s, err := controller.New(src, wrapped, m, clk, controller.WithBinding(b), controller.WithPins(pin, false))
 		if err != nil {
 			t.Fatal(err)
@@ -337,11 +358,11 @@ func TestBindingIntString(t *testing.T) {
 		{"a whole value floored", true, "-3.000", `"A":"-3","B":"-3","C":"x","D":"-3"`},
 		{"a negative zero floored", true, "-0.000", `"A":"0","B":"0","C":"x","D":"0"`},
 	} {
-		var bs []controller.Bound
+		var bs []controller.BoundProperty
 		for _, p := range []string{"/A", "/B", "/C", "/D"} {
-			bs = append(bs, controller.Bound{Pointer: p, Key: "v", Number: profile.IntString, Floor: c.floor})
+			bs = append(bs, controller.BoundProperty{Pointer: p, Key: "v", Number: profile.IntString, Floor: c.floor})
 		}
-		got := get(capturedAs(t, map[machine.Key]string{"v": c.v}, binding(lower24, bs...), body, nil), readingsPath)
+		got := get(capturedAs(t, map[statekey.Key]string{"v": c.v}, binding(lower24, bs...), body, nil), readingsPath)
 		want := `{"@odata.id":"/redfish/v1/Chassis/1/Sensors/Readings",` + c.want + "}"
 		if string(got.Body) != want {
 			t.Errorf("%s: %s, want %s", c.name, got.Body, want)
@@ -356,8 +377,8 @@ func taggedSim(t *testing.T, e profile.ETag, body string, head []wire.Header, op
 	clk := clock.NewDriven(epoch)
 	src := held{answers: map[string]controller.Resource{readingsPath: {Status: 200, Body: []byte(body), Header: head}},
 		head: own}
-	opts = append(opts, controller.WithBinding(binding(e, controller.Bound{Pointer: "/A", Key: "a"})))
-	s, err := controller.New(src, wrapped, machinetest.New(clk, readable(map[machine.Key]string{"a": "53"})), clk, opts...)
+	opts = append(opts, controller.WithBinding(binding(e, controller.BoundProperty{Pointer: "/A", Key: "a"})))
+	s, err := controller.New(src, wrapped, machinetest.New(clk, readable(map[statekey.Key]string{"a": "53"})), clk, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

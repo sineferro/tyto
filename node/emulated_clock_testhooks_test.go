@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/gdbport"
@@ -23,8 +25,6 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -75,7 +75,7 @@ func (e *emuNode) firmwareSets(t *testing.T, f *qemutest.Proc, by time.Duration)
 	f.Sync()
 	f.Monitor(answer(5 * time.Second))
 	confirming, set := make(chan struct{}, 1), make(chan struct{}, 1)
-	c := e.n.bmc.(*emulatedBMC).c
+	c := e.n.bmc.(*emulatedBMC).Emulator()
 	c.OnConfirm(func() { confirming <- struct{}{} })
 	c.OnTimeSet(func() { set <- struct{}{} })
 	e.clk.Advance(5 * time.Second)
@@ -108,7 +108,7 @@ func TestEmulatedClock(t *testing.T) {
 			f.FirmwareReset()
 			wroteNext(t, port, e.n.clk.Now().Add(by), "a reset")
 			operated(t, e.n, "ac-loss", feedA)
-			gone(t, f)
+			processGone(t, f)
 			e.clk.Advance(time.Minute)
 			operated(t, e.n, "ac-restore", feedA)
 			e.run(t)
@@ -118,7 +118,7 @@ func TestEmulatedClock(t *testing.T) {
 	t.Run("the node's date is written", func(t *testing.T) {
 		t.Run("the machine clock is what the firmware is given, with the controller's own offset from it", func(t *testing.T) {
 			// Only a computer in a virtual machine has a guest that sets its RTC.
-			hosts := hosted(t)
+			hosts := hostsFaked(t)
 			p := qemutest.NewProgram(t)
 			img := filepath.Join(t.TempDir(), "image")
 			testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
@@ -173,7 +173,7 @@ func TestEmulatedHMCClock(t *testing.T) {
 			a, b := rtcWords(e.clk.Now().Add(5*time.Second + ahead + by))
 			f.Monitor(fmt.Sprintf("000000001e781000: 0x%08x 0x%08x\r\n", a, b))
 			confirming := make(chan struct{}, 1)
-			e.n.behind.c.OnConfirm(func() { confirming <- struct{}{} })
+			e.n.behind.Emulator().OnConfirm(func() { confirming <- struct{}{} })
 			armed := e.clk.Armed(5 * time.Second)
 			e.clk.Advance(5 * time.Second)
 			for {
@@ -225,7 +225,7 @@ func TestEmulatedFlash(t *testing.T) {
 		e, f := emuUp(t, cfg, p)
 		want := scribbled(t, cfg)
 		operated(t, e.n, "ac-loss", feedA)
-		gone(t, f)
+		processGone(t, f)
 		e.stop()
 		holds(t, cfg, want, "the flash after an AC loss is not what the firmware wrote")
 	})
@@ -239,7 +239,7 @@ func TestEmulatedFlash(t *testing.T) {
 			scribbled(t, cfg)
 			before := e.startedRun()
 			adminWant(t, e.n, 204, "POST", factory, bmcBody)
-			gone(t, f)
+			processGone(t, f)
 			e.run(t)
 			holds(t, cfg, want, "the flash is not as it was first made")
 			if e.startedRun() == before {
@@ -252,7 +252,7 @@ func TestEmulatedFlash(t *testing.T) {
 			want, err := os.ReadFile(flash(cfg))
 			testkit.Must(t, err)
 			operated(t, e.n, "ac-loss", feedA)
-			gone(t, f)
+			processGone(t, f)
 			scribbled(t, cfg)
 			adminWant(t, e.n, 204, "POST", factory, bmcBody)
 			operated(t, e.n, "ac-restore", feedA)
@@ -274,13 +274,13 @@ func TestEmulatedFlash(t *testing.T) {
 			e, f := emuUp(t, cfg, p)
 			e.answers()
 			b := e.n.bmc.(*emulatedBMC)
-			b.word(emulated.Word{Kind: emulated.NotReady})
+			b.Word(emulated.Word{Kind: emulated.NotReady})
 			adminWant(t, e.n, 204, "POST", factory, bmcBody)
-			if b.sf.Status().State != surf.Crashed {
+			if b.Surface().Status().State != surf.Crashed {
 				t.Error("the sockets still suit a firmware that is being reset")
 			}
-			gone(t, f)
-			b.word(emulated.Word{Kind: emulated.Ready})
+			processGone(t, f)
+			b.Word(emulated.Word{Kind: emulated.Ready})
 			if strings.Contains(cfg.Log.String(), "answered, after it was logged as not ready") {
 				t.Error("the reset to factory left the failure to be answered")
 			}
@@ -288,7 +288,8 @@ func TestEmulatedFlash(t *testing.T) {
 		t.Run("a level move and a snapshot are refused by name", func(t *testing.T) {
 			cfg, p := emuRig(t, true)
 			e, _ := emuUp(t, cfg, p)
-			for _, c := range [][3]string{{"POST", "level", `{"bundle":"b2"}`}, {"GET", "snapshot", ""}} {
+			for _, c := range [][3]string{{"POST", "level", `{"bundle":"b2"}`}, {"GET", "snapshot", ""},
+				{"POST", "snapshot/take", `{"name":"a"}`}, {"GET", "snapshot/taken?name=a", ""}} {
 				code, got := nodetest.AdminSend(t, e.n, c[0], "/admin/v1/"+c[1], c[2])
 				if code != 409 || got != nodetest.Refused("bmc-emulated-simulated") {
 					t.Errorf("%s = %d %q", c[1], code, got)

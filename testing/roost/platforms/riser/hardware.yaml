@@ -2,7 +2,7 @@
 # riser that sits badly trains its cards' links at half their width, and a reseat of it while the host is on leaves it
 # sitting badly again. A condition on a part ends at an AC cycle, and the accelerator's chassis keeps the health a
 # condition gave it after the condition ends, until an AC cycle. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-riser
 computers:

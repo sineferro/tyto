@@ -16,78 +16,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
-
-// fakeHost stands in for the virtual machine of a node: it records the orders its host is given and how it was opened.
-type fakeHost struct {
-	*machinetest.Backend
-	set    vm.Settings
-	cfg    vm.Config
-	closed atomic.Int32
-	unmet  []string
-}
-
-func (f *fakeHost) Close() { f.closed.Add(1) }
-
-func (f *fakeHost) Unmet() []string { return f.unmet }
-
-// fakes are the hosts the nodes of a test opened, in order.
-type fakes struct {
-	mu    sync.Mutex
-	hosts []*fakeHost
-}
-
-// hosted has every node the test starts open a fake in place of a virtual machine, until the test ends.
-func hosted(t *testing.T) *fakes {
-	t.Helper()
-	fs := &fakes{}
-	openVMWith(func(s vm.Settings, c vm.Config) (vm.Host, error) {
-		f := &fakeHost{Backend: machinetest.NewBackend(), set: s, cfg: c}
-		fs.mu.Lock()
-		defer fs.mu.Unlock()
-		fs.hosts = append(fs.hosts, f)
-		return f, nil
-	})
-	t.Cleanup(func() { openVMWith(nil) })
-	return fs
-}
-
-func (fs *fakes) opened() []*fakeHost {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	return append([]*fakeHost(nil), fs.hosts...)
-}
-
-// hostCfg is the levels machine's settings with a host in a virtual machine.
-func hostCfg(t *testing.T) rig {
-	t.Helper()
-	cfg := levelsRig(t)
-	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
-	return cfg
-}
-
-const computer = "host"
-
-// hostSettled advances the node's base clock past every transition that waits on it: the operator's advance is refused for
-// a node whose host runs.
-func hostSettled(t *testing.T, r *replay) {
-	t.Helper()
-	r.clk.Advance(time.Hour)
-}
-
-func (f *fakeHost) tell(a machine.Act) machine.Result { return f.cfg.Tell(a) }
 
 func TestHostOpens(t *testing.T) {
 	t.Run("a node with no settings opens none, and a snapshot of it holds the computer on", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		r := modelServed(t, levelsRig(t))
 		adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
 		if n := len(fs.opened()); n != 0 {
@@ -95,22 +36,23 @@ func TestHostOpens(t *testing.T) {
 		}
 	})
 	t.Run("a node opens one in its own directory, for the computer its BMC powers, with the settings", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		cfg := hostCfg(t)
 		modelServed(t, cfg)
 		got := fs.opened()
 		if len(got) != 1 {
 			t.Fatalf("opened %d hosts", len(got))
 		}
-		if want := filepath.Join(cfg.Host.Directory, "node-1"); got[0].cfg.Directory != want || got[0].cfg.Computer != computer ||
-			got[0].set != cfg.Host.Settings || got[0].cfg.Tell == nil || got[0].cfg.Clock == nil {
+		if want := filepath.Join(cfg.Host.Directory, "node-1"); got[0].cfg.Directory != want ||
+			got[0].cfg.Computer != theComputer || got[0].set != cfg.Host.Settings || got[0].cfg.Tell == nil ||
+			got[0].cfg.Clock == nil {
 			t.Errorf("opened %+v with %+v", got[0].cfg, got[0].set)
 		}
 	})
 	t.Run("the console is on the second serial port where the platform says so, and else on the first", func(t *testing.T) {
 		for stated, second := range map[string]bool{"": false, "hosts: {host: {consolePort: ttyS0}}\n": false,
 			"hosts: {host: {consolePort: ttyS1}}\n": true} {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			cfg := levelRig(t, "levels", machines.Replace("platforms/levels/hardware.yaml", "wiring:\n", stated+"wiring:\n"))
 			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program"}, Directory: t.TempDir()}
 			modelServed(t, cfg)
@@ -120,14 +62,14 @@ func TestHostOpens(t *testing.T) {
 		}
 	})
 	t.Run("a host is given its start once the node is bound, the computer being on", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		modelServed(t, hostCfg(t))
 		if got := fs.opened()[0].Orders(t, 1); got[0].Op != "start" || got[0].Start != 1 {
 			t.Errorf("the host was given %+v", got)
 		}
 	})
 	t.Run("two nodes use two directories", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		cfg := hostCfg(t)
 		cfg.RedfishAddr, cfg.AdminAddr = testkit.Loopback(), testkit.Loopback()
 		nodes, err := cfg.Bind(t, Replicas{Count: 2}, clock.NewDriven(epoch))
@@ -142,7 +84,7 @@ func TestHostOpens(t *testing.T) {
 		}
 	})
 	t.Run("a node that is not modelled has no host", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		cfg := capturedCfg(t, machines.Named(t, "levels"))
 		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program"}, Directory: t.TempDir()}
 		if _, err := cfg.New(t, clock.NewDriven(epoch)); !errors.Is(err, ErrNoHost) {
@@ -153,7 +95,7 @@ func TestHostOpens(t *testing.T) {
 		}
 	})
 	t.Run("a computer without a host has none to run", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		cfg := levelRig(t, "levels", machines.Replace("platforms/levels/hardware.yaml", "regions: [power, boot-progress]",
 			"regions: [power]"))
 		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program"}, Directory: t.TempDir()}
@@ -173,7 +115,7 @@ func TestHostOpens(t *testing.T) {
 		}
 	})
 	t.Run("a Check opens none", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		if err := hostCfg(t).Check(t); err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +141,7 @@ func closeAll(nodes []*Node) {
 
 func TestHostEnds(t *testing.T) {
 	t.Run("Serve returning closes the host once, after the machine stopped", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		n, err := hostCfg(t).New(t, clock.NewDriven(epoch))
 		if err != nil {
 			t.Fatal(err)
@@ -216,7 +158,7 @@ func TestHostEnds(t *testing.T) {
 		}
 	})
 	t.Run("Close of a node that was never served closes it", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		n, err := hostCfg(t).New(t, clock.NewDriven(epoch))
 		if err != nil {
 			t.Fatal(err)
@@ -227,7 +169,7 @@ func TestHostEnds(t *testing.T) {
 		}
 	})
 	t.Run("a bind that fails closes it", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		taken, err := net.Listen("tcp", testkit.Loopback())
 		if err != nil {
 			t.Fatal(err)
@@ -246,21 +188,21 @@ func TestHostEnds(t *testing.T) {
 
 func TestHostTell(t *testing.T) {
 	t.Run("a guest's off is the computer's own word, and turns it off once its power-off has run", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		r := modelServed(t, hostCfg(t))
 		h := fs.opened()[0]
-		if res := h.tell(machine.GuestOff{Computer: computer, Start: 1}); res.Outcome != machine.Applied {
+		if res := h.tell(machine.GuestOff{Computer: theComputer, Start: 1}); res.Outcome != machine.Applied {
 			t.Fatalf("the guest's off = %+v", res)
 		}
 		hostSettled(t, r)
-		if got := string(r.fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
+		if got := string(r.Fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
 			t.Errorf("the computer reads %s, want it off", got)
 		}
 	})
 	t.Run("a word of a start that does not run is refused as stale, and lists nothing", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		r := modelServed(t, hostCfg(t))
-		res := fs.opened()[0].tell(machine.GuestOff{Computer: computer, Start: 9, Lost: true})
+		res := fs.opened()[0].tell(machine.GuestOff{Computer: theComputer, Start: 9, Lost: true})
 		if res.Outcome != machine.Refused {
 			t.Errorf("a stale word = %+v, want it refused", res)
 		}
@@ -269,16 +211,16 @@ func TestHostTell(t *testing.T) {
 		}
 	})
 	t.Run("a host that was lost is listed, with its marker, and the log names it", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		cfg := hostCfg(t)
 		cfg.Log = &guardedBuffer{}
 		r := modelServed(t, cfg)
-		lost := machine.GuestOff{Computer: computer, Start: 1, Lost: true}
+		lost := machine.GuestOff{Computer: theComputer, Start: 1, Lost: true}
 		if res := fs.opened()[0].tell(lost); res.Outcome != machine.Applied {
 			t.Fatalf("the lost host = %+v", res)
 		}
 		f := r.n.Validity().Failures
-		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != computer || f[0].Marker != "host-1" {
+		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != theComputer || f[0].Marker != "host-1" {
 			t.Fatalf("the failures are %+v, want the lost host with its marker", f)
 		}
 		if log := cfg.Log.String(); !strings.Contains(log, "host-1") {
@@ -286,9 +228,9 @@ func TestHostTell(t *testing.T) {
 		}
 	})
 	t.Run("a guest that turns itself off is no failure", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		r := modelServed(t, hostCfg(t))
-		fs.opened()[0].tell(machine.GuestOff{Computer: computer, Start: 1})
+		fs.opened()[0].tell(machine.GuestOff{Computer: theComputer, Start: 1})
 		if f := r.n.Validity().Failures; len(f) != 0 {
 			t.Errorf("the failures are %+v", f)
 		}
@@ -299,7 +241,7 @@ func TestHostTell(t *testing.T) {
 // in a new process.
 func TestHostLost(t *testing.T) {
 	t.Run("T-HOST-016", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		r := modelServed(t, cfg)
 		p.Next()
 		host := p.Next()
@@ -308,32 +250,32 @@ func TestHostLost(t *testing.T) {
 			m := r.n.Machine()
 			for {
 				_, more, _ := m.Events(m.View().Seq())
-				got, _ := m.View().Value(machine.Region(computer, machine.PowerRegion))
+				got, _ := m.View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 				if got.Text == want {
 					return
 				}
-				if got.Text != machine.PowerOn && got.Text != machine.PowerOff {
+				if got.Text != statekey.PowerOn && got.Text != statekey.PowerOff {
 					hostSettled(t, r)
 					continue
 				}
 				nodetest.Within(t, more)
 			}
 		}
-		power(machine.PowerOn)
+		power(statekey.PowerOn)
 		host.Die()
-		power(machine.PowerOff)
+		power(statekey.PowerOff)
 		// The machine shows the computer off before the node lists the loss; the node does both under its operator's lock.
 		r.n.opmu.Lock()
 		r.n.opmu.Unlock() //nolint:staticcheck // the lock is taken only to wait for the word that holds it to finish
 		f := r.n.Validity().Failures
-		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != computer || f[0].Marker != "host-1" {
+		if len(f) != 1 || f[0].Kind != operator.KindHost || f[0].Unit != theComputer || f[0].Marker != "host-1" {
 			t.Fatalf("the failures are %+v, want the lost host with its marker", f)
 		}
-		on := machine.Command{From: replayBMC, Act: machine.Power{Computer: computer, Op: machine.On}}
+		on := machine.Command{From: bmcSource, Act: machine.Power{Computer: theComputer, Op: machine.On}}
 		if got := r.n.Machine().Do(on); got.Outcome != machine.Applied {
 			t.Fatalf("the power-on = %+v", got)
 		}
-		power(machine.PowerOn)
+		power(statekey.PowerOn)
 		next := p.Next()
 		if next.PID == host.PID || !next.Alive() {
 			t.Errorf("the power-on ran process %d, alive %v, after the lost %d", next.PID, next.Alive(), host.PID)
@@ -344,12 +286,21 @@ func TestHostLost(t *testing.T) {
 func TestHostRefusals(t *testing.T) {
 	t.Run("T-HOST-018", func(t *testing.T) {
 		t.Run("a snapshot is refused while the computer is on", func(t *testing.T) {
-			hosted(t)
+			hostsFaked(t)
 			r := modelServed(t, hostCfg(t))
 			adminWant(t, r.n, 409, "GET", "/admin/v1/snapshot", "", "host-on")
 		})
+		t.Run("one scheduled while the computer is on fails as the request does, and its fetch says why", func(t *testing.T) {
+			hostsFaked(t)
+			r := modelServed(t, hostCfg(t))
+			id := scheduled(t, r.n, "0s", "snapshot-take", `{"name":"a"}`)
+			if e := slotOf(t, r.n, id); e.State != "failed" || e.Status != 409 || e.Reason != "host-on" {
+				t.Errorf("the entry is %+v, want failed with 409 host-on", e)
+			}
+			adminWant(t, r.n, 409, "GET", "/admin/v1/snapshot/taken?name=a", "", "host-on")
+		})
 		t.Run("a snapshot is refused in a transition, and taken once the computer is off", func(t *testing.T) {
-			hosted(t)
+			hostsFaked(t)
 			r := modelServed(t, hostCfg(t))
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
 			adminWant(t, r.n, 409, "GET", "/admin/v1/snapshot", "", "host-on")
@@ -357,7 +308,7 @@ func TestHostRefusals(t *testing.T) {
 			adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
 		})
 		t.Run("a snapshot is refused for the transition it holds, though that ended before the answer", func(t *testing.T) {
-			hosted(t)
+			hostsFaked(t)
 			r := modelServed(t, hostCfg(t))
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
 			var once sync.Once
@@ -371,7 +322,7 @@ func TestHostRefusals(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", off)
 		})
 		t.Run("a restore is refused while the computer is on, and for a snapshot that holds it on", func(t *testing.T) {
-			hosted(t)
+			hostsFaked(t)
 			bare := modelServed(t, levelsRig(t))
 			on := adminOf(t, bare.n, "GET", "/admin/v1/snapshot")
 			adminWant(t, bare.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
@@ -386,7 +337,7 @@ func TestHostRefusals(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", off)
 		})
 		t.Run("a restore refused for the host never shuts the door on the requests under way", func(t *testing.T) {
-			hosted(t)
+			hostsFaked(t)
 			bare := modelServed(t, levelsRig(t))
 			on := adminOf(t, bare.n, "GET", "/admin/v1/snapshot")
 			adminWant(t, bare.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
@@ -403,25 +354,25 @@ func TestHostRefusals(t *testing.T) {
 				}
 				s := stopping(t, "redfish", "drain")
 				under := r.readLater(t, levelsHost)
-				nodetest.Within(t, s.at["redfish"])
+				nodetest.Within(t, s.At["redfish"])
 				select {
 				case code := <-restoreLater(r.n, c.snap):
 					if code != 409 {
 						t.Errorf("%s: the restore = %d, want 409", name, code)
 					}
-				case <-s.at["drain"]:
+				case <-s.At["drain"]:
 					t.Errorf("%s: the restore waited for the request under way, which it would cut", name)
 				case <-time.After(failsafe):
 					t.Fatalf("%s: the restore never answered", name)
 				}
-				s.letAll()
+				s.LetAll()
 				if got := nodetest.Within(t, under); got == "" {
 					t.Errorf("%s: the request under way was cut", name)
 				}
 			}
 		})
 		t.Run("a computer powered on while a restore waits for the requests under way refuses it", func(t *testing.T) {
-			hosted(t)
+			hostsFaked(t)
 			bare := modelServed(t, levelsRig(t))
 			adminWant(t, bare.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
 			hostSettled(t, bare)
@@ -431,11 +382,11 @@ func TestHostRefusals(t *testing.T) {
 			hostSettled(t, r)
 			s := stopping(t, "redfish", "drain")
 			under := r.readLater(t, levelsHost)
-			nodetest.Within(t, s.at["redfish"])
+			nodetest.Within(t, s.At["redfish"])
 			restored := restoreLater(r.n, off)
-			nodetest.Within(t, s.at["drain"])
+			nodetest.Within(t, s.At["drain"])
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button", `{"computer":"host"}`)
-			s.letAll()
+			s.LetAll()
 			if code := nodetest.Within(t, restored); code != 409 {
 				t.Errorf("the restore = %d, want 409", code)
 			}
@@ -449,15 +400,9 @@ func TestHostRefusals(t *testing.T) {
 	})
 }
 
-// adminOf is the body the operator listener answers 200 to.
-func adminOf(t *testing.T, n *Node, method, path string) string {
-	t.Helper()
-	return adminWant(t, n, 200, method, path, "")
-}
-
 func TestHostLevel(t *testing.T) {
 	t.Run("a word told while the move holds the machine waits, and lands on the new one", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		cfg := hostCfg(t)
 		r := modelServed(t, cfg)
 		h := fs.opened()[0]
@@ -471,7 +416,7 @@ func TestHostLevel(t *testing.T) {
 				once.Do(func() {
 					go func() {
 						close(started)
-						told <- h.tell(machine.GuestOff{Computer: computer, Start: 1})
+						told <- h.tell(machine.GuestOff{Computer: theComputer, Start: 1})
 					}()
 					<-started
 				})
@@ -485,7 +430,7 @@ func TestHostLevel(t *testing.T) {
 			t.Fatal("the move left the node's machine as it was")
 		}
 		hostSettled(t, r)
-		if got := string(r.fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
+		if got := string(r.Fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
 			t.Errorf("the new machine reads %s: the word did not reach it", got)
 		}
 		if got := h.Orders(t, 2); len(got) != 2 || got[0].Op != "start" || got[1].Op != "kill" || got[0].Start != 1 ||
@@ -494,7 +439,7 @@ func TestHostLevel(t *testing.T) {
 		}
 	})
 	t.Run("the backend goes on with the new machine: an act of the operator after the move orders it", func(t *testing.T) {
-		fs := hosted(t)
+		fs := hostsFaked(t)
 		r := modelServed(t, hostCfg(t))
 		h := fs.opened()[0]
 		h.Orders(t, 1)
@@ -531,21 +476,21 @@ func unfitLevels(t *testing.T, cfg rig) rig {
 func TestHostLevelInTransition(t *testing.T) {
 	for _, unit := range []string{"machine saved", "installed"} {
 		t.Run("the power-off of a graceful restart, at "+unit+", powers the computer on again", func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			r := modelServed(t, hostCfg(t))
 			h := fs.opened()[0]
 			h.Orders(t, 1)
 			asked := machine.Command{From: machine.Source{Kind: machine.Operator},
-				Act: machine.Power{Computer: computer, Op: machine.Restart}}
+				Act: machine.Power{Computer: theComputer, Op: machine.Restart}}
 			if res := r.n.Machine().Do(asked); res.Outcome != machine.Applied {
 				t.Fatalf("the restart = %+v", res)
 			}
-			h.tell(machine.GuestOff{Computer: computer, Start: 1})
+			h.tell(machine.GuestOff{Computer: theComputer, Start: 1})
 			passing(t, r, unit)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			hostSettled(t, r)
 			wantHostOrders(t, h, "start 1", "press 1", "kill 1", "start 2")
-			if got := string(r.fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"On"`) {
+			if got := string(r.Fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"On"`) {
 				t.Errorf("the computer reads %s, want it on", got)
 			}
 		})
@@ -578,7 +523,7 @@ func TestHostLevelInTransition(t *testing.T) {
 		},
 	} {
 		t.Run("the power-off ends on the old machine where the move fails: "+name, func(t *testing.T) {
-			fs := hosted(t)
+			fs := hostsFaked(t)
 			cfg := hostCfg(t)
 			if strings.Contains(name, "unfit") {
 				cfg = unfitLevels(t, cfg)
@@ -611,7 +556,7 @@ func wantHostOrders(t *testing.T, h *fakeHost, want ...string) {
 // A move between levels, an order, a guest's word and an operator's act at the same time never wait on one another for
 // good, and no word or order goes to the machine the move left.
 func TestHostLevelRace(t *testing.T) {
-	fs := hosted(t)
+	fs := hostsFaked(t)
 	r := modelServed(t, hostCfg(t))
 	h := fs.opened()[0]
 	h.Orders(t, 1)
@@ -629,9 +574,9 @@ func TestHostLevelRace(t *testing.T) {
 		for _, off := range []bool{false, true} {
 			wg.Go(func() {
 				n := start.Load()
-				var a machine.Act = machine.GuestReset{Computer: computer, Start: n}
+				var a machine.Act = machine.GuestReset{Computer: theComputer, Start: n}
 				if off {
-					a = machine.GuestOff{Computer: computer, Start: n}
+					a = machine.GuestOff{Computer: theComputer, Start: n}
 				}
 				res := h.tell(a)
 				if res.Outcome != machine.Applied && res.Outcome != machine.Refused {
@@ -663,10 +608,10 @@ func TestHostLevelRace(t *testing.T) {
 		t.Fatal(*s)
 	}
 	hostSettled(t, r)
-	on := strings.Contains(string(r.fetch(t, "GET", levelsHost).Body), `"PowerState":"On"`)
+	on := strings.Contains(string(r.Fetch(t, "GET", levelsHost).Body), `"PowerState":"On"`)
 	power := func(op machine.PowerOp) {
 		r.n.Machine().Do(machine.Command{From: machine.Source{Kind: machine.Operator},
-			Act: machine.Power{Computer: computer, Op: op}})
+			Act: machine.Power{Computer: theComputer, Op: op}})
 	}
 	if !on {
 		power(machine.On)
@@ -705,12 +650,12 @@ func TestHostLevelRace(t *testing.T) {
 
 func TestHostReasons(t *testing.T) {
 	t.Run("T-HOST-034", func(t *testing.T) {
-		hosted(t)
+		hostsFaked(t)
 		r := modelServed(t, hostCfg(t))
 		adminWant(t, r.n, 409, "POST", "/admin/v1/machine/console-write", `{"computer":"host","text":"x"}`, "guest-console")
 	})
 	t.Run("a schedule entry that was refused lists its reason, and the log says it", func(t *testing.T) {
-		hosted(t)
+		hostsFaked(t)
 		cfg := hostCfg(t)
 		r := modelServed(t, cfg)
 		var atLine string

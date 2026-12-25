@@ -1,5 +1,5 @@
 # The boot machine, whose override keeps its target once a boot took a one-time override. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: kept-target

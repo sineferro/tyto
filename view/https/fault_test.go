@@ -19,9 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/tyto/controller/controllertest"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -34,6 +35,7 @@ type step struct {
 // reachable is a scripted controller that faults can reach: it records, in order, each request it answered with the
 // fault it was marked with, each it was told a fault took, and each session it was told to end.
 type reachable struct {
+	controllertest.Idle
 	mu      sync.Mutex
 	answer  controller.Answer
 	failure controller.Answer
@@ -114,7 +116,7 @@ func rigged(t *testing.T, seed string, lim Limits) *rig {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, c, clk, lim, func() { t.Error("an answer panicked") }, WithFaults(fs))
+		done <- serve(ctx, ln, cert, c, fs, nil, clk, lim, func() { t.Error("an answer panicked") })
 	}()
 	var once sync.Once
 	var served error
@@ -880,20 +882,6 @@ func faultAdd(t *testing.T) {
 			}
 		})
 	})
-}
-
-func TestFaultableRequired(t *testing.T) {
-	fs := tableOn(t, "s")
-	cert, err := Certificate(epoch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln := listening(t)
-	err = serve(context.Background(), ln, cert, &scripted{}, clock.NewDriven(epoch), defaults, func() {}, WithFaults(fs))
-	if !errors.Is(err, errFaultable) || !ln.wasClosed() {
-		t.Errorf("serve with faults and a controller they cannot reach = %v, closed %v; want refused and closed", err,
-			ln.wasClosed())
-	}
 }
 
 var staleSeeds = []string{`"0a1b2c3d"`, `W/"Ab12"`, `"1"`, `""`, `W/""`, `abc`, `"x-y_z"`, `"ABCDEF"`, `"9"`, `"z"`, `"-"`}

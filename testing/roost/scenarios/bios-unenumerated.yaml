@@ -1,6 +1,6 @@
 # A staged setting whose platform captured no enumeration is staged whatever string it holds, and the gap is listed in
 # the status with no value.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [staged-settings, post-code]
 roles: [system]

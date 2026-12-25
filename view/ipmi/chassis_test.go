@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -25,18 +26,18 @@ const (
 	chassisIdentify  = 0x04
 )
 
-func (d *desk) Revision() ipmi.Revision    { return d.revision }
-func (d *desk) Chassis() ipmi.ChassisState { return d.chassis }
-func (d *desk) Reset() error               { return d.ask("reset") }
+func (d *desk) Revision() ipmi.Revision         { return d.revision }
+func (d *desk) Chassis() ipmitable.ChassisState { return d.chassis }
+func (d *desk) Reset() error                    { return d.ask("reset") }
 
-func (d *desk) Control(c ipmi.ChassisControl) error { return d.ask("control %d", c) }
+func (d *desk) Control(c ipmitable.ChassisControl) error { return d.ask("control %d", c) }
 
 func (d *desk) Identify(on bool, lasts time.Duration) error {
 	return d.ask("identify %v %v", on, lasts)
 }
 
 // stocked is a device of which every field is.
-var stocked = ipmi.Device{ID: 0x21, Revision: 3, Support: 0xbf, Manufacturer: 0x0a0b0c, Product: 0x1234,
+var stocked = ipmitable.Device{ID: 0x21, Revision: 3, Support: 0xbf, Manufacturer: 0x0a0b0c, Product: 0x1234,
 	Auxiliary: &[4]byte{4, 3, 2, 1}}
 
 // chassisCases are requests of the device and chassis commands to a desk, with what is answered and what the desk is asked.
@@ -129,18 +130,18 @@ func TestChassisStatus(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		ipmi.ChassisState
+		ipmitable.ChassisState
 		want []byte
 	}{
-		{"off", ipmi.ChassisState{}, []byte{0x60, 0, 0x40, 0}},
-		{"on", ipmi.ChassisState{On: true}, []byte{0x61, 0, 0x40, 0}},
-		{"to stay off", ipmi.ChassisState{Restore: ipmi.RestoreOff}, []byte{0, 0, 0x40, 0}},
-		{"to be as it was", ipmi.ChassisState{Restore: ipmi.RestoreLast}, []byte{0x20, 0, 0x40, 0}},
-		{"to go on", ipmi.ChassisState{On: true, Restore: ipmi.RestoreOn}, []byte{0x41, 0, 0x40, 0}},
-		{"after a loss of AC", ipmi.ChassisState{ACFailed: true}, []byte{0x60, 1, 0x40, 0}},
-		{"put on over IPMI", ipmi.ChassisState{On: true, ByIPMI: true}, []byte{0x61, 0x10, 0x40, 0}},
-		{"lit for a time", ipmi.ChassisState{Identify: ipmi.IdentifyTimed}, []byte{0x60, 0, 0x50, 0}},
-		{"lit", ipmi.ChassisState{Identify: ipmi.IdentifyForced}, []byte{0x60, 0, 0x60, 0}},
+		{"off", ipmitable.ChassisState{}, []byte{0x60, 0, 0x40, 0}},
+		{"on", ipmitable.ChassisState{On: true}, []byte{0x61, 0, 0x40, 0}},
+		{"to stay off", ipmitable.ChassisState{Restore: ipmitable.RestoreOff}, []byte{0, 0, 0x40, 0}},
+		{"to be as it was", ipmitable.ChassisState{Restore: ipmitable.RestoreLast}, []byte{0x20, 0, 0x40, 0}},
+		{"to go on", ipmitable.ChassisState{On: true, Restore: ipmitable.RestoreOn}, []byte{0x41, 0, 0x40, 0}},
+		{"after a loss of AC", ipmitable.ChassisState{ACFailed: true}, []byte{0x60, 1, 0x40, 0}},
+		{"put on over IPMI", ipmitable.ChassisState{On: true, ByIPMI: true}, []byte{0x61, 0x10, 0x40, 0}},
+		{"lit for a time", ipmitable.ChassisState{Identify: ipmitable.IdentifyTimed}, []byte{0x60, 0, 0x50, 0}},
+		{"lit", ipmitable.ChassisState{Identify: ipmitable.IdentifyForced}, []byte{0x60, 0, 0x60, 0}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -206,7 +207,7 @@ func TestChassisRefusals(t *testing.T) {
 	for _, c := range []struct {
 		err  error
 		code uint8
-	}{{ipmi.ErrBusy, 0xcf}, {ipmi.ErrState, 0xcd}, {ipmi.ErrLevel, 0xd6}} {
+	}{{ipmitable.ErrBusy, 0xcf}, {ipmitable.ErrState, 0xcd}, {ipmitable.ErrLevel, 0xd6}} {
 		d.err = c.err
 		for _, w := range []struct {
 			netFn, command uint8

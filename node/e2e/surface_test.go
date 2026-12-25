@@ -12,15 +12,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/wire"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const lifeOf = "  surface-life: {redfish: {restart: 45s}}\n"
@@ -120,14 +121,14 @@ func TestSurfaceStale(t *testing.T) {
 			r := surfaced(t, m)
 			held, other := swapped(t, r, m)
 			tagOf := func() string {
-				tag, n := value(r.fetch(t, "GET", m.System()).Headers, "ETag")
+				tag, n := value(r.Fetch(t, "GET", m.System()).Headers, "ETag")
 				if n != 1 {
 					t.Fatalf("the system carries %d ETags, want one", n)
 				}
 				return tag
 			}
 			patch := func(order, tag string) *wire.Response {
-				return r.send(t, r.request("PATCH", m.System(), slices.Concat(r.extra,
+				return r.Send(t, r.Request("PATCH", m.System(), slices.Concat(r.Extra,
 					[]wire.Header{{Name: "If-Match", Value: tag}}),
 					`{"Boot":{"BootOrder":`+order+`}}`))
 			}
@@ -178,7 +179,7 @@ func TestSurfaceStuckEnds(t *testing.T) {
 			if row := wantState(t, r.n, "up"); !row.Since.Equal(epoch.Add(2*time.Minute + 45*time.Second)) {
 				t.Errorf("status lists %+v, want up from 2m45s", row)
 			}
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Errorf("GET /redfish/v1 after the restart = %d, want 200", got.Status)
 			}
 		})
@@ -187,7 +188,7 @@ func TestSurfaceStuckEnds(t *testing.T) {
 			wantSet(t, r.n, "stuck", "2m")
 			advancedBy(t, r.n, "2m45s")
 			wantState(t, r.n, "up")
-			if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 				t.Errorf("GET /redfish/v1 = %d, want 200", got.Status)
 			}
 		})
@@ -257,13 +258,13 @@ func TestSurfaceRestored(t *testing.T) {
 			r := modelServed(t, rigs("{restart: 45s, triggers: [{when: {requests: 3, within: 1h}, state: stuck}]}"))
 			snap := snapshotOf(t, r.n)
 			for range 3 {
-				r.fetch(t, "GET", "/redfish/v1")
+				r.Fetch(t, "GET", "/redfish/v1")
 			}
 			wantSet(t, r.n, "crashed", "")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 			wantState(t, r.n, "up")
 			for range 3 {
-				if got := r.fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+				if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
 					t.Fatalf("GET after the restore = %d, want 200", got.Status)
 				}
 			}
@@ -395,6 +396,15 @@ func TestSurfacePort(t *testing.T) {
 				cfg.RedfishAddr = addr
 				r := modelServed(t, cfg)
 				port := strconv.Itoa(r.n.RedfishAddr().(*net.TCPAddr).Port)
+				// A connection that the listener took holds the port beside it, and is no reason to let go of it.
+				for _, h := range hosts {
+					c, err := net.Dial("tcp", net.JoinHostPort(h, port))
+					testkit.Must(t, err)
+					defer c.Close()
+				}
+				if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 { // on a later connection, so those are taken
+					t.Fatalf("GET /redfish/v1 = %d, want 200", got.Status)
+				}
 				wantSet(t, r.n, "crashed", "")
 				for _, h := range hosts {
 					wantRefused(t, net.JoinHostPort(h, port), "crashed")
@@ -420,6 +430,38 @@ func TestSurfacePort(t *testing.T) {
 					n.Close()
 				}
 				t.Errorf("a second node on the port of one %s = %v, want ErrListen", state, err)
+			}
+		}
+	})
+	t.Run("of nodes started at once on one port, one has it, and it alone can keep it", func(t *testing.T) {
+		cfg := rigs(plainLife)
+		for range 50 {
+			ln, err := net.Listen("tcp", testkit.Loopback())
+			testkit.Must(t, err)
+			cfg.RedfishAddr = ln.Addr().String()
+			testkit.Must(t, ln.Close())
+			nodes, errs := make([]*node.Node, 2), make([]error, 2)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range nodes {
+				wg.Go(func() {
+					<-start
+					nodes[i], errs[i] = cfg.New(t, clock.NewDriven(epoch))
+				})
+			}
+			close(start)
+			nodetest.Joined(t, &wg)
+			bound := 0
+			for i, n := range nodes {
+				if n != nil {
+					bound++
+					n.Close()
+				} else if e, ok := errors.AsType[*node.ListenError](errs[i]); !ok || e.Listener != node.RedfishListener {
+					t.Fatalf("the node refused = %v, want its Redfish listener's refusal", errs[i])
+				}
+			}
+			if bound != 1 {
+				t.Fatalf("%d nodes have the port, want 1", bound)
 			}
 		}
 	})

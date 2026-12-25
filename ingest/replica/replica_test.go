@@ -6,16 +6,20 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"iter"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/identity"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/local"
 )
@@ -205,17 +209,18 @@ func importedFrom(t *testing.T, dir string) *importer.Store {
 	return s
 }
 
-// sweeper is the replica the sweep tests use: a serial, a MAC, two names, an address and a short name its member
-// classes.
+// sweeper is the replica the sweep tests use: a serial, a MAC, two names, an address, a short name its member classes, and
+// a serial that is a number.
 func sweeper() *replica {
 	f := valuesOf(identity.Original{Class: identity.Serial, Value: "SN-004217"}, identity.Original{Class: identity.MAC,
 		Value: "02:5A:3C:AA:BB:CC"}, identity.Original{Class: identity.Name, Value: "bmc-07.lab"},
 		identity.Original{Class: identity.IP, Value: "10.1.2.3/24"}, identity.Original{Class: identity.Name,
 			Value: "pacific"}, identity.Original{Class: identity.Serial, Value: "AbCdEf-99"},
-		identity.Original{Class: identity.IP, Value: "9.8.7.6"})
-	f.members["HostName"] = true
+		identity.Original{Class: identity.IP, Value: "9.8.7.6"},
+		identity.Original{Class: identity.Serial, Value: "400718", Number: true})
+	f.members["HostName"], f.members["SerialNumber"] = true, true
 	return swapped(f, []string{"QX-778109", "02:5A:3C:5A:01:02", "host-2.dom-3.invalid", "192.0.2.9/24", "host-4",
-		"XyZwVu-11", "198.51.100.6"})
+		"XyZwVu-11", "198.51.100.6", "935526"})
 }
 
 func TestReplicaSweep(t *testing.T) {
@@ -242,10 +247,15 @@ func TestReplicaSweep(t *testing.T) {
 		{`{"SN-004217":"SN-004217"}`, `{"SN-004217":"QX-778109"}`},                                         // a name is kept
 		{`{"Id":"SN-004217","@odata.id":"/x/SN-004217"}`, `{"Id":"SN-004217","@odata.id":"/x/SN-004217"}`}, // links resolve
 		{`{"A@Redfish.AllowableValues":["SN-004217"]}`, `{"A@Redfish.AllowableValues":["QX-778109"]}`},
-		{`{"@odata.etag":"SN-004217","A@odata.type":"SN-004217"}`, `{"@odata.etag":"SN-004217","A@odata.type":"SN-004217"}`},
+		{`{"@odata.etag":"W/\"SN-004217\"","A@odata.type":"SN-004217"}`, // the tag its ETag header repeats
+			`{"@odata.etag":"W/\"QX-778109\"","A@odata.type":"SN-004217"}`},
 		{`{"Link":"/redfish/v1/SN-004217","Esc":"\/a\/SN-004217"}`, `{"Link":"/redfish/v1/SN-004217","Esc":"\/a\/SN-004217"}`},
 		{`{"A":"SN-0042171 XSN-004217 SN-004217x"}`, `{"A":"SN-0042171 XSN-004217 SN-004217x"}`}, // standing apart only
 		{`{"N":12,"B":true,"Z":null}`, `{"N":12,"B":true,"Z":null}`},
+		// a number is swapped whole, where its member classes it, and as the string of the same digits is
+		{`{"SerialNumber": 400718 ,"P":{"SerialNumber":[400718,"400718"]}}`,
+			`{"SerialNumber": 935526 ,"P":{"SerialNumber":[935526,"935526"]}}`},
+		{`{"Hours":400718,"SerialNumber":4007181,"Id":400718}`, `{"Hours":400718,"SerialNumber":4007181,"Id":400718}`},
 		// a short address is swapped at a URL's host, and where it stands elsewhere only as any short value is
 		{`{"Image":"http://9.8.7.6:80/a.iso","S":"9.8.7.6/a.iso","V":"[9.8.7.6]"}`,
 			`{"Image":"http://198.51.100.6:80/a.iso","S":"198.51.100.6/a.iso","V":"[9.8.7.6]"}`},
@@ -273,13 +283,50 @@ func TestReplicaSweep(t *testing.T) {
 	}
 }
 
-// everywhere is a store that answers every lookup with a body holding a serial the sweeper swaps, a declared defect
-// where defect is set.
+// A header is swept as a body's string is, but for the path of a URL, which finds a resource, and for a header whose value is
+// of HTTP's own vocabulary.
+func TestReplicaHeaders(t *testing.T) {
+	r := sweeper()
+	for _, c := range []struct{ name, in, want string }{
+		{"X-Unit", "SN-004217", "QX-778109"},
+		{"X-Unit", "pacific", "host-4"},
+		{"X-Unit", "at pacific", "at pacific"}, // short, in a member no rule classes
+		{"X-Nodes", "<SN-004217>, <SN-004218>, <SN-004217>", "<QX-778109>, <SN-004218>, <QX-778109>"},
+		{"ETag", `W/"SN-004217"`, `W/"QX-778109"`},
+		{"ETag", `"3f2a7c1e"`, `"3f2a7c1e"`},
+		{"WWW-Authenticate", `Basic realm="bmc-07.lab"`, `Basic realm="host-2.dom-3.invalid"`},
+		{"Location", "/redfish/v1/Chassis/SN-004217", "/redfish/v1/Chassis/SN-004217"},
+		{"Location", "https://9.8.7.6/redfish/v1/Chassis/SN-004217", "https://198.51.100.6/redfish/v1/Chassis/SN-004217"},
+		{"Location", "https://bmc-07.lab:8443?next=/x", "https://host-2.dom-3.invalid:8443?next=/x"},
+		{"Link", `</redfish/v1/SN-004217>; rel=up; title="SN-004217", <https://bmc-07.lab/SN-004217>; rel=self`,
+			`</redfish/v1/SN-004217>; rel=up; title="QX-778109", <https://host-2.dom-3.invalid/SN-004217>; rel=self`},
+		{"Refresh", "0; url=https://bmc-07.lab/ui/SN-004217", "0; url=https://host-2.dom-3.invalid/ui/SN-004217"},
+		{"X-See", `at="/ui/SN-004217" /ui/SN-004217 SN-004217`, `at="/ui/SN-004217" /ui/SN-004217 QX-778109`},
+		{"Content-Length", "400718", "400718"},
+		{"X-Serial", "400718", "935526"},
+	} {
+		got := r.head([]importer.Header{{Name: c.name, Value: c.in}})
+		if len(got) != 1 || got[0] != (importer.Header{Name: c.name, Value: c.want}) {
+			t.Errorf("%s: %s is served as %+v, want %s", c.name, c.in, got, c.want)
+		}
+	}
+	lent := []importer.Header{{Name: "Server", Value: "x"}, {Name: "X-Unit", Value: "SN-004217"}}
+	if got := r.head(lent); got[1].Value != "QX-778109" || lent[1].Value != "SN-004217" {
+		t.Errorf("served %+v and left the store %+v, want the store's headers as they were", got, lent)
+	}
+	if got := r.head(lent[:1]); &got[0] != &lent[0] {
+		t.Error("headers with nothing to swap were copied")
+	}
+}
+
+// everywhere is a store that answers every lookup with a body and a header holding a serial the sweeper swaps, a declared
+// defect where defect is set.
 type everywhere struct{ defect redfish.Fault }
 
 func (e everywhere) one() importer.Resource {
 	return importer.Resource{Path: "/p", Status: 200, Body: []byte(`{"A":"SN-004217","MACAddress":"02:5A:3C:AA:BB:CC"}`),
-		Defect: e.defect}
+		Headers: []importer.Header{{Name: "Content-Type", Value: "application/json"}, {Name: "X-Unit", Value: "SN-004217"}},
+		Defect:  e.defect}
 }
 func (everywhere) Defects() map[string]redfish.Fault                { return nil }
 func (e everywhere) Resources() []importer.Resource                 { return []importer.Resource{e.one()} }
@@ -291,7 +338,7 @@ func (everywhere) Alias(string) (string, bool)                      { return "",
 func (e everywhere) Query(string, string) (importer.Resource, bool) { return e.one(), true }
 func (e everywhere) Probes() []importer.Probe {
 	a := e.one()
-	return []importer.Probe{{ID: "p", Answer: &a}, {ID: "unanswered"}}
+	return []importer.Probe{{ID: "p", Tag: `"SN-004217"`, Answer: &a}, {ID: "unanswered"}}
 }
 func (e everywhere) Queries() []importer.Resource { return []importer.Resource{e.one()} }
 
@@ -299,8 +346,8 @@ func TestReplicaServed(t *testing.T) {
 	s := served{everywhere{}, sweeper()}
 	want := `{"A":"QX-778109","MACAddress":"02:5A:3C:5A:01:02"}`
 	check := func(what string, r importer.Resource) {
-		if string(r.Body) != want {
-			t.Errorf("%s serves %s, want %s", what, r.Body, want)
+		if string(r.Body) != want || r.Headers[1].Value != "QX-778109" {
+			t.Errorf("%s serves %s under %+v, want %s and its serial", what, r.Body, r.Headers, want)
 		}
 	}
 	check("Resources", s.Resources()[0])
@@ -312,6 +359,13 @@ func TestReplicaServed(t *testing.T) {
 	check("Probes", *s.Probes()[0].Answer)
 	if s.Probes()[1].Answer != nil {
 		t.Error("an unanswered probe gained an answer")
+	}
+	if got := s.Probes()[0].Tag; got != `"QX-778109"` {
+		t.Errorf("the probe sent %s, want the tag as the replica gives it", got)
+	}
+	head := recorded.New(everywhere{}).Under(s).Source(answerer.BMC).Head()
+	if len(head) != 2 || head[1].Value != "QX-778109" {
+		t.Errorf("answers no capture holds are headed %+v, want the replica's own serial", head)
 	}
 	for what, get := range map[string]func() (importer.Resource, bool){
 		"Resource": func() (importer.Resource, bool) { return s.Resource("/p") },
@@ -333,8 +387,9 @@ func TestReplicaDefect(t *testing.T) {
 	s := served{broken, sweeper()}
 	for what, r := range map[string]importer.Resource{"Resources": s.Resources()[0], "Failures": s.Failures()[0],
 		"Queries": s.Queries()[0], "Probes": *s.Probes()[0].Answer} {
-		if string(r.Body) != `{"A":"SN-004217","MACAddress":"02:5A:3C:AA:BB:CC"}` {
-			t.Errorf("%s serves %s, want the defect as captured", what, r.Body)
+		if string(r.Body) != `{"A":"SN-004217","MACAddress":"02:5A:3C:AA:BB:CC"}` ||
+			r.Headers[1].Value != "SN-004217" {
+			t.Errorf("%s serves %s under %+v, want the defect as captured", what, r.Body, r.Headers)
 		}
 	}
 	if got := identities(everywhere{}).values; len(got) == 0 {
@@ -363,8 +418,67 @@ func TestReplicatedClasses(t *testing.T) {
 	replicated("unlisted")
 }
 
+// A GUID of 16 hex digits stays one, as a tool that parses it needs, and stays apart from node to node.
+func TestReplicaGUID(t *testing.T) {
+	const guid = "9c63c003004f1a2b"
+	guids := found{values: []identity.Original{{Class: identity.Serial, Value: guid}}}
+	seen := map[string]bool{guid: true}
+	for i, r := range drawnFor(t, guids, "deployment-a", 8) {
+		got := r.swaps[guid]
+		if _, err := strconv.ParseUint(got, 16, 64); err != nil || len(got) != len(guid) || seen[got] {
+			t.Errorf("node %d serves %q for the GUID %s, want another 16 hex digits of its own", i+1, got, guid)
+		}
+		seen[got] = true
+	}
+}
+
+// single is a store of one answer.
+type single struct {
+	everywhere
+	r importer.Resource
+}
+
+func (s single) Resources() []importer.Resource { return []importer.Resource{s.r} }
+func (single) Failures() []importer.Resource    { return nil }
+func (single) Queries() []importer.Resource     { return nil }
+func (single) Probes() []importer.Probe         { return nil }
+
+// A serial that is a number is drawn as a number of as many digits, each node's its own, and as a string of its digits is.
+// The host of a header's URL and a MAC in one are drawn too, where no body holds them.
+func TestReplicaOwnNumbersAndHeaders(t *testing.T) {
+	s := single{r: importer.Resource{Path: "/p", Status: 200,
+		Body: []byte(`{"SerialNumber":700300400500,"Label":"700300400500",` +
+			`"Unclassed":700300400500}`),
+		Headers: []importer.Header{{Name: "Location", Value: "https://10.20.30.40/p"},
+			{Name: "X-Port", Value: "02:5A:3C:AA:BB:CC"}}}}
+	views, err := Draw(s, "deployment-n", 1, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{"700300400500": true, "https://10.20.30.40/p": true, "02:5A:3C:AA:BB:CC": true}
+	for i, v := range views {
+		r := v.Resources()[0]
+		var got struct {
+			SerialNumber, Unclassed json.Number
+			Label                   string
+		}
+		if err := json.Unmarshal(r.Body, &got); err != nil {
+			t.Fatalf("node %d serves %s: %v", i+1, r.Body, err)
+		}
+		if len(got.SerialNumber) != 12 || got.SerialNumber.String() != got.Label || got.Unclassed != got.SerialNumber {
+			t.Errorf("node %d serves %s, want one number of 12 digits throughout", i+1, r.Body)
+		}
+		for _, value := range []string{got.Label, r.Headers[0].Value, r.Headers[1].Value} {
+			if seen[value] {
+				t.Errorf("node %d serves %s, which is the capture's or an earlier node's", i+1, value)
+			}
+			seen[value] = true
+		}
+	}
+}
+
 func TestDraw(t *testing.T) {
-	views, err := Draw(everywhere{}, "deployment-d", 3)
+	views, err := Draw(everywhere{}, "deployment-d", 1, 3)
 	if err != nil || len(views) != 3 {
 		t.Fatalf("Draw = %d views, %v; want 3", len(views), err)
 	}

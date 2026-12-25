@@ -8,7 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // ErrSettle is a machine that does not settle within the steps Settle takes, or whose act is refused.
@@ -23,17 +24,17 @@ var maxSettleSteps = 1 << 12
 // Settle runs cfg's machine from every region at its chart's start and AC lost, through acts, in virtual time it advances
 // itself to each transition due until none is left. It returns the regions' values it settled at and the regions no
 // event changed. cfg's clock is not used, and its state is read only for what is not a region.
-func Settle(cfg Config, acts []Command) (map[Key]Value, []Key, error) {
+func Settle(cfg Config, acts []Command) (map[statekey.Key]Value, []statekey.Key, error) {
 	clk := &settleClock{now: time.Unix(0, 0).UTC()}
 	cfg.Clock, cfg.History = clk, 1<<16
 	given := cfg.State
-	cfg.State = make(map[Key]Value, len(given)+1)
+	cfg.State = make(map[statekey.Key]Value, len(given)+1)
 	for k, v := range given {
-		if k.Class() != RegionKey {
+		if k.Class() != statekey.RegionKey {
 			cfg.State[k] = v
 		}
 	}
-	cfg.State[UnitPower] = Value{Text: ACOff, Validity: Valid}
+	cfg.State[statekey.UnitPower] = Value{Text: statekey.ACOff, Validity: Valid}
 	m, err := newCore(cfg)
 	if err != nil {
 		return nil, nil, err
@@ -58,7 +59,7 @@ func Settle(cfg Config, acts []Command) (map[Key]Value, []Key, error) {
 // value than the settle gives is ErrMidBoot, but for the boot progress of a computer it holds off. It also returns the
 // regions neither the settle nor cfg.State moved, each at its start. computer may be empty. A config with no hardware is
 // ErrConfig.
-func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
+func Start(cfg Config, computer string) (map[statekey.Key]Value, []statekey.Key, error) {
 	if cfg.Hardware == nil {
 		return nil, nil, ErrConfig
 	}
@@ -69,7 +70,7 @@ func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
 			acts = append(acts, Command{From: op, Act: Feed{Feed: id, On: true}})
 		}
 	}
-	if on := cfg.State[Region(computer, PowerRegion)]; computer != "" && on.Text == PowerOn {
+	if on := cfg.State[statekey.Region(computer, statekey.PowerRegion)]; computer != "" && on.Text == statekey.PowerOn {
 		acts = append(acts, Command{From: op, Act: Power{Computer: computer, Op: On}})
 	}
 	settled, untouched, err := Settle(cfg, acts)
@@ -78,7 +79,7 @@ func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
 	}
 	vals := maps.Clone(cfg.State)
 	if vals == nil {
-		vals = map[Key]Value{}
+		vals = map[statekey.Key]Value{}
 	}
 	for k, v := range settled {
 		was, bound := cfg.State[k]
@@ -90,30 +91,31 @@ func Start(cfg Config, computer string) (map[Key]Value, []Key, error) {
 		}
 		vals[k] = v
 	}
-	return vals, slices.DeleteFunc(untouched, func(k Key) bool { _, bound := cfg.State[k]; return bound }), nil
+	return vals, slices.DeleteFunc(untouched, func(k statekey.Key) bool { _, bound := cfg.State[k]; return bound }), nil
 }
 
 // stale says whether k is the boot progress of a computer state holds off: a BMC leaves the last boot's progress in
 // place when the host goes off, so it is served as captured.
-func stale(state map[Key]Value, k Key) bool {
-	return k.Class() == RegionKey && k.Name() == BootProgress && state[Region(k.Owner(), PowerRegion)].Text == PowerOff
+func stale(state map[statekey.Key]Value, k statekey.Key) bool {
+	return k.Class() == statekey.RegionKey && k.Name() == statekey.BootProgress &&
+		state[statekey.Region(k.Owner(), statekey.PowerRegion)].Text == statekey.PowerOff
 }
 
 // settled is the value of each region the machine holds, and the regions no event changed.
-func (m *Core) settled() (map[Key]Value, []Key, error) {
+func (m *Core) settled() (map[statekey.Key]Value, []statekey.Key, error) {
 	m.flush()
-	regions := append([]Key{UnitPower}, m.pl.regions...)
-	out := make(map[Key]Value, len(regions))
+	regions := append([]statekey.Key{statekey.UnitPower}, m.pl.regions...)
+	out := make(map[statekey.Key]Value, len(regions))
 	for _, k := range regions {
 		out[k], _ = m.head.Value(k)
 	}
-	moved := map[Key]bool{}
+	moved := map[statekey.Key]bool{}
 	for _, b := range m.pub.hist {
 		for _, e := range b.Events {
 			moved[e.Key] = true
 		}
 	}
-	var still []Key
+	var still []statekey.Key
 	for _, k := range regions {
 		if !moved[k] {
 			still = append(still, k)
@@ -138,3 +140,31 @@ type idle struct{}
 
 func (idle) C() <-chan time.Time { return nil }
 func (idle) Stop() bool          { return false }
+
+// Settled says whether the machine, as last published, has come to rest: no transition is scheduled, and no computer whose
+// host a backend runs is on with its boot progress short of its end (boot complete, or the host's no-boot state). It also
+// gives a channel closed at the machine's next change, shown or of its rest alone, which a caller waits on for the state to
+// move; nil once the machine has stopped.
+func (m *Core) Settled() (settled bool, changed <-chan struct{}) {
+	m.pub.mu.Lock()
+	defer m.pub.mu.Unlock()
+	return m.pub.rest, m.pub.restMore
+}
+
+// atRest is the writer's own reading of the state it last published.
+func (m *Core) atRest() bool {
+	if len(m.sched.due) > 0 {
+		return false
+	}
+	for c, h := range m.hosts {
+		if m.computers[c].att == nil {
+			continue
+		}
+		at := m.head.text(statekey.Region(c, statekey.BootProgress))
+		ended := at == h.Complete || h.NoBoot != "" && at == h.NoBoot
+		if m.head.text(statekey.Region(c, statekey.PowerRegion)) == statekey.PowerOn && len(h.Post) > 0 && !ended {
+			return false
+		}
+	}
+	return true
+}

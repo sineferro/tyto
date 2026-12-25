@@ -3,18 +3,20 @@
 package forward
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 )
 
-// Pipe carries c to the connection dial opens and back, byte for byte, until either end ends, ctx does, or the far end
-// takes nothing for stall, and closes both. It dials at c's first byte, so that a c that is only held open holds no
-// connection of the far end's.
-func Pipe(ctx context.Context, clk clock.Clock, c net.Conn, dial Dial, stall time.Duration) {
+// Pipe carries c to the connection dial opens and back, byte for byte, until either end ends, ctx does, the far end takes
+// nothing for forth or c nothing for back, and closes both. It dials at c's first byte, so that a c that is only held open
+// holds no connection of the far end's.
+func Pipe(ctx context.Context, clk clock.Clock, c net.Conn, dial Dial, forth, back time.Duration) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -53,28 +55,9 @@ func Pipe(ctx context.Context, clk clock.Clock, c net.Conn, dial Dial, stall tim
 	defer wg.Wait()
 	wg.Go(func() {
 		defer closeAll()
-		back := make([]byte, 32<<10)
-		for {
-			n, err := far.Read(back)
-			if n > 0 {
-				if _, werr := c.Write(back[:n]); werr != nil {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
+		_ = towards(clk, c, far, back, closeAll)
 	})
 	defer closeAll()
-	for n > 0 {
-		// The near end is the emulator's, whose machine stops while nothing takes what it writes.
-		bound := clk.AfterFunc(stall, closeAll)
-		_, werr := far.Write(buf[:n])
-		bound.Stop()
-		if werr != nil || err != nil {
-			return
-		}
-		n, err = c.Read(buf)
-	}
+	// The near end is the emulator's, whose machine stops while nothing takes what it writes.
+	_ = towards(clk, far, io.MultiReader(bytes.NewReader(buf[:n]), c), forth, closeAll)
 }

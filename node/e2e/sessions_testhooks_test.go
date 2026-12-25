@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // wallNode serves a on the wall clock, returning the node and a stop that ends it.
@@ -167,23 +167,23 @@ func TestBadCredentials(t *testing.T) {
 				t.Fatalf("%s: the capture holds no invalid-token probe", ref.Name)
 			}
 			anon := *r
-			anon.account = controller.Account{}
+			anon.Account = controller.Account{}
 			for _, token := range []string{"tyto-probe-invalid-token", "0123456789abcdef0123456789abcdef"} {
 				asCaptured(t, ref.Name+": GET "+p.Target+" with an invalid token",
 					fetchWith(t, &anon, "GET", p.Target, wire.Header{Name: "X-Auth-Token", Value: token}), *p.Answer)
 			}
 			login := func(password string) *wire.Response {
 				t.Helper()
-				return anon.fetch(t, "POST", sessionsAt,
-					fmt.Sprintf(`{"UserName": %q, "Password": %q}`, r.account.UserName, password))
+				return anon.Fetch(t, "POST", sessionsAt,
+					fmt.Sprintf(`{"UserName": %q, "Password": %q}`, r.Account.UserName, password))
 			}
-			refusal := r.profile.Sessions.LoginRefused.V
+			refusal := r.Profile.Sessions.LoginRefused.V
 			var want []string
 			for _, h := range refusal.Headers {
 				want = append(want, h[0]+": "+h[1])
 			}
 			// The form names no length; the listener frames the body with its own.
-			got := login(r.account.Password + "-wrong")
+			got := login(r.Account.Password + "-wrong")
 			framed := slices.DeleteFunc(head(got.Headers), func(h string) bool {
 				return h == fmt.Sprintf("Content-Length: %d", len(got.Body))
 			})
@@ -192,7 +192,7 @@ func TestBadCredentials(t *testing.T) {
 			if n := r.n.Sim().Sessions(); n != 0 {
 				t.Errorf("%s: %d sessions after a refused login, want none", ref.Name, n)
 			}
-			if got := login(r.account.Password); got.Status != 201 {
+			if got := login(r.Account.Password); got.Status != 201 {
 				t.Errorf("%s: a login with the right password = %d, want 201", ref.Name, got.Status)
 			}
 		}

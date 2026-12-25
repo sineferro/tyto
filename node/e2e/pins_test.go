@@ -21,11 +21,11 @@ import (
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 )
 
 const pinnedNumber = "250"
@@ -55,9 +55,9 @@ func TestPins(t *testing.T) {
 				}
 			}
 			for _, p := range []string{sys, counter} {
-				servedAs(t, r, "pinned GET "+p, r.fetch(t, "GET", p), resourceAt(t, s, p), want[p])
+				servedAs(t, r, "pinned GET "+p, r.Fetch(t, "GET", p), resourceAt(t, s, p), want[p])
 			}
-			r.fetch(t, "GET", chassis)
+			r.Fetch(t, "GET", chassis)
 			rows := requestsAt(t, r.n)
 			if !lastRead(t, rows, sys).Pinned || !lastRead(t, rows, counter).Pinned || lastRead(t, rows, chassis).Pinned {
 				t.Errorf("the log marks %+v, %+v and %+v; want the two pinned reads marked and no other",
@@ -74,7 +74,7 @@ func TestPins(t *testing.T) {
 				}
 			}
 			for _, p := range []string{sys, counter} {
-				asCaptured(t, "GET "+p+" once cleared", r.fetch(t, "GET", p), resourceAt(t, s, p))
+				asCaptured(t, "GET "+p+" once cleared", r.Fetch(t, "GET", p), resourceAt(t, s, p))
 			}
 			rows = requestsAt(t, r.n)
 			if lastRead(t, rows, sys).Pinned || lastRead(t, rows, counter).Pinned {
@@ -91,14 +91,14 @@ func TestPins(t *testing.T) {
 				t.Fatalf("pin = %d, want 204", code)
 			}
 			nat := resourceAt(t, s, sys)
-			servedAs(t, r, "GET "+sys, r.fetch(t, "GET", sys), nat, pinnedBody(t, nat.Body, "Name", name, `"Pinned"`))
+			servedAs(t, r, "GET "+sys, r.Fetch(t, "GET", sys), nat, pinnedBody(t, nat.Body, "Name", name, `"Pinned"`))
 			others := 0
 			for _, res := range append(s.Resources(), s.Failures()...) {
 				if res.Path == sys || strings.TrimSuffix(res.Path, "/") == sessionsAt {
 					continue
 				}
 				others++
-				asCaptured(t, "GET "+res.Path+" beside the pin", r.fetch(t, "GET", res.Path), res)
+				asCaptured(t, "GET "+res.Path+" beside the pin", r.Fetch(t, "GET", res.Path), res)
 			}
 			if others == 0 {
 				t.Fatal("the capture holds no other resource")
@@ -153,7 +153,7 @@ func TestReportPins(t *testing.T) {
 						t.Fatalf("%s: pin %s = %d, want 204", order.name, p, code)
 					}
 				}
-				servedAs(t, r, order.name+": GET the report", r.fetch(t, "GET", report), resourceAt(t, r.store, report),
+				servedAs(t, r, order.name+": GET the report", r.Fetch(t, "GET", report), resourceAt(t, r.store, report),
 					order.want)
 			}
 		})
@@ -213,7 +213,7 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 	capped := cappedAt(m.Families(t), m.Machine.Family, limit)
 	settings := func(c *rig) { c.PinWrites, c.Seed, c.Profiles = true, []byte("serial-seed"), capped }
 	r := pinnedOn(t, m, nil, settings)
-	basic := r.credentials()
+	basic := r.Credentials()
 	login, _ := json.Marshal(map[string]string{"UserName": replayAccount.UserName, "Password": replayAccount.Password})
 	const clients, rounds = 8, 12
 	var (
@@ -321,7 +321,7 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 		if row.Query != "" {
 			target += "?" + row.Query
 		}
-		got, err := fetchAs(t.Context(), serial.client, row.Method, target, body, basic...)
+		got, err := fetchAs(t.Context(), serial.Client, row.Method, target, body, basic...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +330,7 @@ func pinnedWriteOrder(t *testing.T, m *machines.M) {
 		}
 	}
 	for _, p := range []string{sys, sessionsAt} {
-		at, once := r.fetch(t, "GET", p), serial.fetch(t, "GET", p)
+		at, once := r.Fetch(t, "GET", p), serial.Fetch(t, "GET", p)
 		if at.Status != 200 || !bytes.Equal(at.Body, once.Body) {
 			t.Errorf("GET %s = %d %q at once, %d %q serially; want the same", p, at.Status, at.Body, once.Status,
 				once.Body)
@@ -350,7 +350,7 @@ func TestPinnedWriteShapes(t *testing.T) {
 	s := qryRaw(t)
 	r := replayingOn(t, s, qryServed(t), func(c *rig) { c.PinWrites = true })
 	t.Run("a PATCH's properties are pinned in the order the body gives them", func(t *testing.T) {
-		got := r.fetch(t, "PATCH", qrySystem, `{"PowerState":"Off","AssetTag":"t","Name":"s","IndicatorLED":"Lit"}`)
+		got := r.Fetch(t, "PATCH", qrySystem, `{"PowerState":"Off","AssetTag":"t","Name":"s","IndicatorLED":"Lit"}`)
 		if got.Status != 204 {
 			t.Fatalf("PATCH = %d", got.Status)
 		}
@@ -369,7 +369,7 @@ func TestPinnedWriteShapes(t *testing.T) {
 			{qrySystem, `{"Boot":{"BootOrder":{"1":"Boot0003"}}}`},
 			{sessionsAt, `{"Name":"x"}`},
 		} {
-			if got := r.fetch(t, "PATCH", w.path, w.body); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", w.path, w.body); got.Status/100 == 2 {
 				t.Errorf("PATCH %s %s = %d, want refused", w.path, w.body, got.Status)
 			}
 		}
@@ -378,7 +378,7 @@ func TestPinnedWriteShapes(t *testing.T) {
 		if n := len(pinsOf(t, statusBlock(t, r.n)["pins"])); n != before {
 			t.Errorf("%d pins after the refusals, want %d", n, before)
 		}
-		if got := r.fetch(t, "PATCH", qrySystem, `{"Boot":{"BootOrder":["Boot000B","Boot000A"]}}`); got.Status != 204 {
+		if got := r.Fetch(t, "PATCH", qrySystem, `{"Boot":{"BootOrder":["Boot000B","Boot000A"]}}`); got.Status != 204 {
 			t.Errorf("a PATCH of the whole array = %d, want 204", got.Status)
 		}
 	})
@@ -404,18 +404,18 @@ func TestPinnedReplayWrites(t *testing.T) {
 				PinWrites: true}, node.Replicas{Count: 1})
 			addr, admin := rf[0], admins[0]
 			r := replayingOn(t, s, table, nil)
-			r.client = wireClient(t, addr)
+			r.Client = wireClient(t, addr)
 			nat, rel := resourceAt(t, s, sys), resourceAt(t, s, board)
 			for _, w := range []struct{ path, body string }{
 				{sys, `{"PowerState":` + pinnedState + `}`},
 				{board, `{"PowerState":"Off"}`},
 			} {
-				if got := r.fetch(t, "PATCH", w.path, w.body); got.Status/100 != 2 {
+				if got := r.Fetch(t, "PATCH", w.path, w.body); got.Status/100 != 2 {
 					t.Fatalf("PATCH %s = %d %q, want it stored as a pin", w.path, got.Status, got.Body)
 				}
 			}
-			servedAs(t, r, "GET "+sys, r.fetch(t, "GET", sys), nat, pinnedBody(t, nat.Body, "PowerState", state, pinnedState))
-			servedAs(t, r, "GET "+board, r.fetch(t, "GET", board), rel,
+			servedAs(t, r, "GET "+sys, r.Fetch(t, "GET", sys), nat, pinnedBody(t, nat.Body, "PowerState", state, pinnedState))
+			servedAs(t, r, "GET "+board, r.Fetch(t, "GET", board), rel,
 				pinnedBody(t, rel.Body, "PowerState", boardState, `"Off"`))
 			pins := pinsOf(t, nodetest.StatusBlock(t, nodetest.TCPAdmin(admin))["pins"])
 			if len(pins) != 2 || pins[0].Controller != string(answerer.BMC) || pins[0].Path != sys ||
@@ -440,17 +440,17 @@ func TestPinnedReplayWrites(t *testing.T) {
 		machines.Each(t, nil, func(t *testing.T, m *machines.M) {
 			r := pinnedOn(t, m, nil, func(c *rig) { c.PinWrites = true })
 			s, sys := r.store, m.System()
-			if got := r.fetch(t, "PATCH", sys, `{"NoSuchProperty":1}`); got.Status != 405 {
+			if got := r.Fetch(t, "PATCH", sys, `{"NoSuchProperty":1}`); got.Status != 405 {
 				t.Errorf("PATCH of a property the resource lacks = %d, want the family's refusal", got.Status)
 			}
-			anon := &replay{store: s, client: wireClient(t, r.n.RedfishAddr().String())}
-			if got := anon.fetch(t, "PATCH", sys, `{"Name":"Pinned"}`); got.Status != 401 {
+			anon := &replay{Replay: nodetest.Replay{Client: wireClient(t, r.n.RedfishAddr().String())}, store: s}
+			if got := anon.Fetch(t, "PATCH", sys, `{"Name":"Pinned"}`); got.Status != 401 {
 				t.Errorf("PATCH without credentials = %d, want 401", got.Status)
 			}
 			if pins := pinsOf(t, statusBlock(t, r.n)["pins"]); len(pins) != 0 {
 				t.Errorf("status lists %+v, want no pin", pins)
 			}
-			asCaptured(t, "GET "+sys, r.fetch(t, "GET", sys), resourceAt(t, s, sys))
+			asCaptured(t, "GET "+sys, r.Fetch(t, "GET", sys), resourceAt(t, s, sys))
 			for _, row := range requestsAt(t, r.n) {
 				if row.Pinned {
 					t.Errorf("%s %s is marked, but no pin was set", row.Method, row.Path)

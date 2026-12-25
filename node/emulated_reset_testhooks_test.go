@@ -11,23 +11,24 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
+	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // ownReset has the firmware f reset the board of its own, and waits until the node has taken it.
 func ownReset(t *testing.T, _ *emuNode, f *qemutest.Proc) {
 	t.Helper()
 	taken := make(chan struct{}, 1)
-	onRestartTaken(func() { taken <- struct{}{} })
-	defer onRestartTaken(nil)
+	board.OnRestartTaken(func() { taken <- struct{}{} })
+	defer board.OnRestartTaken(nil)
 	f.FirmwareReset()
 	nodetest.Within(t, taken)
 }
@@ -35,7 +36,7 @@ func ownReset(t *testing.T, _ *emuNode, f *qemutest.Proc) {
 // An image that waits for its controller's reset becomes active as an emulated controller is reset, by the operator or by its
 // own firmware, as it does with a simulated one. One the part is still applying goes on: the part has its own power.
 func TestEmulatedResetRealises(t *testing.T) {
-	flashed := func(t *testing.T, rule string) (*emuNode, *qemutest.Proc, devicePart) {
+	flashed := func(t *testing.T, rule string) (*emuNode, *qemutest.Proc, endpoint.Part) {
 		t.Helper()
 		p := qemutest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
@@ -47,7 +48,7 @@ func TestEmulatedResetRealises(t *testing.T) {
 		cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 		cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
 		e, f := emuUp(t, cfg, p)
-		d := devicePart{n: e.n, id: answerer.BMC, x: platform.RecipeI2C{Of: "bios", Firmware: "fw"}}
+		d := board.Device(e.n.board(answerer.BMC), answerer.BMC, platform.RecipeI2C{Of: "bios", Firmware: "fw"})
 		if !d.Flash("3.1", stillWanted) {
 			t.Fatal("the part refused the image")
 		}

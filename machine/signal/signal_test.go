@@ -3,21 +3,16 @@
 package signal_test
 
 import (
-	"errors"
 	"maps"
-	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
+	grammar "github.com/sineferro/roost/platform/signal"
 	"github.com/sineferro/tyto/machine/signal"
 )
-
-// canary marks text a refusal must never quote.
-const canary = "zq9canary"
 
 func compiled(t testing.TB, defs map[string]string) *signal.Graph {
 	t.Helper()
@@ -46,7 +41,7 @@ func sampledAfter(g *signal.Graph, seed uint64, tick int64, live, on func(string
 		}
 	}
 	out := map[string]string{}
-	for i, text := range g.Sample(signal.Sampling{Seed: seed, At: tick, Live: alive, On: on, Held: holds, Last: was}) {
+	for i, text := range g.Sampler().Sample(signal.Sampling{Seed: seed, At: tick, Live: alive, On: on, Held: holds, Last: was}) {
 		if text != "" {
 			out[order[i]] = text
 		}
@@ -60,142 +55,6 @@ func everything(string) bool { return true }
 func dark(string) bool { return false }
 
 func lit(string) bool { return true }
-
-func TestCompile(t *testing.T) {
-	t.Run("the order puts each signal after what it reads, and lists what each reads", func(t *testing.T) {
-		g := compiled(t, map[string]string{
-			"psu1.out":   "noise(12.0, 0.25)",
-			"gpu1.temp":  "noise(sum(psu1.out, 28), 2)",
-			"gpu1.power": "sum( gpu1.temp , psu1.out,-1 )",
-			"amb":        "21",
-		})
-		if got, want := g.Order(), []string{"amb", "psu1.out", "gpu1.temp", "gpu1.power"}; !slices.Equal(got, want) {
-			t.Errorf("Order = %v, want %v", got, want)
-		}
-		for id, want := range map[string][]string{"amb": nil, "psu1.out": nil, "gpu1.temp": {"psu1.out"},
-			"gpu1.power": {"gpu1.temp", "psu1.out"}} {
-			if got := g.Inputs(id); !slices.Equal(got, want) {
-				t.Errorf("Inputs(%s) = %v, want %v", id, got, want)
-			}
-		}
-	})
-	t.Run("noise that reaches the edge of the range is taken", func(t *testing.T) {
-		g := compiled(t, map[string]string{"a.x": "noise(-999999999, 0.999999)"})
-		for tick := range int64(20) {
-			v, err := strconv.ParseFloat(sampled(g, 1, tick, everything, dark, nil)["a.x"], 64)
-			if err != nil || v < -999999999.999999 {
-				t.Fatalf("tick %d: %v, %v; want a number in range", tick, v, err)
-			}
-		}
-	})
-	t.Run("a definition the graph cannot evaluate is refused, unquoted", func(t *testing.T) {
-		deep := strings.Repeat("sum(", 9) + "1" + strings.Repeat(")", 9)
-		deepOn := strings.Repeat("sum(", 8) + "on(host.power, 1, 2)" + strings.Repeat(")", 8)
-		for name, def := range map[string]string{
-			"empty":                                   "",
-			"blank":                                   "   ",
-			"an unknown function":                     canary + "(1)",
-			"an unknown signal":                       "sum(" + canary + ", 1)",
-			"trailing text":                           "noise(1, 1) " + canary,
-			"an unclosed call":                        "sum(1, 2",
-			"a stray close":                           "1)",
-			"an empty argument":                       "sum(1, , 2)",
-			"a call with no arguments":                "sum()",
-			"a bare function name":                    "noise",
-			"noise of one argument":                   "noise(1)",
-			"a noise amplitude that is not a number":  "noise(1, amb)",
-			"a negative noise amplitude":              "noise(1, -1)",
-			"two noises in one signal":                "sum(noise(1, 1), noise(2, 1))",
-			"a number too long":                       "1234567890",
-			"too many decimals":                       "1.1234567",
-			"a number with no digits after the point": "1.",
-			"an exponent of two whole digits":         "12e3",
-			"an exponent led by a zero":               "0.5e3",
-			"a zero in exponent form":                 "0e0",
-			"an exponent of no digits":                "1e",
-			"an exponent of four digits":              "1e0001",
-			"an exponent past the bound":              "1e401",
-			"an exponent past the bound below":        "1e-401",
-			"a zero exponent with a minus":            "1e-00",
-			"an exponent after too many decimals":     "1.00000000000000001e-9",
-			"no digits between a dot and an e":        "1.e3",
-			"an exponent signed twice":                "1e+-3",
-			"an exponent with text after it":          "1e3 x",
-			"an exponent in a sum":                    "sum(1.5e-254, 1)",
-			"an exponent after 7 decimals in a sum":   "sum(1.2345678e-9, 1)",
-			"an exponent of a capital E in a sum":     "sum(1E3, 1)",
-			"an exponent below zero in a sum":         "sum(-1.5e-9, 1)",
-			"an exponent in noise":                    "noise(1.5e-9, 0)",
-			"an exponent as an amplitude":             "noise(1, 1.5e-9)",
-			"an exponent in on":                       "on(host.power, 1.5e-9, 0)",
-			"a counter of an exponent":                "counter(1.5e-9)",
-			"a plus sign":                             "+1",
-			"calls nested too deep":                   deep,
-			"too many arguments":                      "sum(1, 2, 3, 4, 5, 6, 7, 8, 9)",
-			"a sum out of range":                      "sum(" + strings.Repeat("999999999, ", 7) + "999999999)",
-			"a reference to itself":                   "sum(x.self, 1)",
-			"a non-ASCII byte":                        "sum(1, \xff)",
-			"a quote":                                 `"1"`,
-			"a function the graph does not model yet": "thermal(1, 2)",
-			"a definition too long, and only that":    "sum(1," + strings.Repeat(" ", 300) + "1)",
-			"noise that could leave the range":        "noise(999999999, 1)",
-			"a number run into a name":                "sum(1a, 2)",
-			"on with no comma after its region":       "on(host.power 11, 2)",
-			"on of four arguments":                    "on(host.power, 1, 2, 3)",
-			"on of a region that is not a name":       "on(1, 2, 3)",
-			"on of a region that is a call":           "on(sum(1), 2, 3)",
-			"on nested too deep":                      deepOn,
-			"on that could leave the range":           "sum(on(host.power, 999999999, 0), 999999999)",
-			"two noises across on's branches":         "on(host.power, noise(1, 1), noise(2, 1))",
-			"a counter of no rate":                    "counter()",
-			"a counter of two rates":                  "counter(1, 2)",
-			"a counter inside a sum":                  "sum(counter(1), 1)",
-			"a counter inside on":                     "on(host.power, counter(1), 0)",
-			"noise of a counter":                      "noise(counter(1), 1)",
-			"a counter of a counter":                  "counter(counter(1))",
-			"a rate that could leave the range":       "counter(sum(999999999, 999999999))",
-		} {
-			t.Run(name, func(t *testing.T) {
-				defs := map[string]string{"amb": "21", "x.self": def}
-				if name != "a reference to itself" {
-					defs = map[string]string{"amb": "21", "x.y": def}
-				}
-				g, err := signal.Compile(defs)
-				if !errors.Is(err, signal.ErrDefinition) || g != nil {
-					t.Fatalf("Compile = %v, %v; want refused", g, err)
-				}
-				if got, want := errors.Is(err, signal.ErrExponent), strings.Contains(name, "xponent"); got != want {
-					t.Errorf("Compile = %v; want ErrExponent: %v", err, want)
-				}
-				if strings.Contains(err.Error(), canary) || def != "" && strings.Contains(err.Error(), def) {
-					t.Errorf("the refusal %q quotes the definition", err)
-				}
-			})
-		}
-	})
-	t.Run("of two refusals, the one of the id first in byte order is given, every run", func(t *testing.T) {
-		defs := map[string]string{"a.x": "sum(1.5e-254, 1)", "b.x": "sum(1a, 2)"}
-		for range 64 {
-			if _, err := signal.Compile(defs); !errors.Is(err, signal.ErrExponent) {
-				t.Fatalf("Compile = %v; want a.x's refusal, ErrExponent", err)
-			}
-		}
-	})
-	t.Run("a cycle through several signals is refused", func(t *testing.T) {
-		_, err := signal.Compile(map[string]string{"a.x": "sum(b.x, 1)", "b.x": "sum(c.x, 1)", "c.x": "sum(a.x, 1)",
-			"d.x": "1"})
-		if !errors.Is(err, signal.ErrDefinition) {
-			t.Errorf("Compile of a cycle = %v; want refused", err)
-		}
-	})
-	t.Run("a signal id that is not a plain dotted name is refused", func(t *testing.T) {
-		for _, id := range []string{"", "a b", "a(b)", "1a", "a,b"} {
-			if _, err := signal.Compile(map[string]string{id: "1"}); !errors.Is(err, signal.ErrDefinition) {
-				t.Errorf("Compile with id %q = %v; want refused", id, err)
-			}
-		}
-	})
-}
 
 func TestFixed(t *testing.T) {
 	t.Run("a whole definition in exponent form is the signal's text, as written, at every tick", func(t *testing.T) {
@@ -216,15 +75,6 @@ func TestFixed(t *testing.T) {
 			t.Errorf("Zero = %q; want none, as it is no counter", zero)
 		}
 	})
-	t.Run("no signal may read one, whatever reads it", func(t *testing.T) {
-		for _, def := range []string{"a.x", "sum(a.x, 1)", "noise(a.x, 1)", "on(host.power, 1, a.x)", "counter(a.x)"} {
-			g, err := signal.Compile(map[string]string{"a.x": "1.5e-254", "a.r": def})
-			if !errors.Is(err, signal.ErrExponent) || g != nil {
-				t.Errorf("Compile of %s = %v, %v; want ErrExponent", def, g, err)
-			}
-			compiled(t, map[string]string{"a.x": "1.5", "a.r": def})
-		}
-	})
 	t.Run("held it reads its held text, and whatever offset it is given it reads its own", func(t *testing.T) {
 		g := compiled(t, map[string]string{"a.x": "1.5e-254"})
 		for _, held := range []string{"2.5e+300", "7.5"} {
@@ -232,7 +82,7 @@ func TestFixed(t *testing.T) {
 				t.Errorf("held at %s it reads %q", held, got)
 			}
 		}
-		got := g.Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true}, On: dark, Offset: map[int]string{0: "1"},
+		got := g.Sampler().Sample(signal.Sampling{Seed: 1, At: 5, Live: []bool{true}, On: dark, Offset: map[int]string{0: "1"},
 			Last: []string{"2.5e+300"}})
 		if !slices.Equal(got, []string{"1.5e-254"}) {
 			t.Errorf("offset by 1, and last read held, it reads %v, want its own text", got)
@@ -240,38 +90,25 @@ func TestFixed(t *testing.T) {
 	})
 }
 
-// FuzzCompile holds a definition to its graph: a fixed one reads its own text, which is a number that is not zero, and
-// is read by no other; any other, where it compiles, reads a plain number or nothing.
-func FuzzCompile(f *testing.F) {
-	for _, def := range []string{"1.5e-254", "-9.99E+400", "1e401", "1e-00", " 2.50e+007\t", "12e3", "0e0", "1e", "1.e3",
-		"1e99999999999999999999", "sum(1e3, 1)", "noise(1, 1e3)", "24.50", "noise(40, 2)", "on(host.power, 1, -2.5)",
-		"counter(2)", "sum(a.k, 1)", "", "1e3 x", "1.00000000000000001e-9"} {
+// FuzzSample holds a definition that parses to what its signal reads: one fixed in exponent form its own text, which it can be
+// held at and which takes no offset, and any other a plain number or nothing.
+func FuzzSample(f *testing.F) {
+	for _, def := range []string{"1.5e-254", "-9.99E+400", " 2.50e+007\t", "24.50", "noise(40, 2)", "on(host.power, 1, -2.5)",
+		"counter(2)", "sum(a.k, 1)", "noise(sum(a.k, -0.5), 0.125)"} {
 		f.Add(def)
 	}
 	f.Fuzz(func(t *testing.T, def string) {
 		g, err := signal.Compile(map[string]string{"a.x": def, "a.k": "2"})
-		text, fixed := signal.Fixed(def)
 		if err != nil {
-			if !errors.Is(err, signal.ErrDefinition) || fixed && len(def) <= 256 {
-				t.Fatalf("%q, fixed %v: %v", def, fixed, err)
-			}
 			return
 		}
 		got := sampled(g, 1, 5, everything, lit, nil)["a.x"]
-		if !fixed {
-			if got != "" && !decimal.MatchString(got) {
-				t.Fatalf("%q reads %q, no plain number", def, got)
+		if text, fixed := grammar.Fixed(def); fixed {
+			if got != text || !g.Takes("a.x", text) || g.Shifts("a.x", "1", "") {
+				t.Fatalf("%q reads %q; want its own text, which it can be held at, and no offset taken", def, got)
 			}
-			return
-		}
-		if got != text || text != strings.Trim(def, " \t") || !g.Takes("a.x", text) || g.Shifts("a.x", "1", "") {
-			t.Fatalf("%q reads %q; want its own text, which it can be held at, and no offset taken", def, got)
-		}
-		if n, ok := new(big.Rat).SetString(text); !ok || n.Sign() == 0 {
-			t.Fatalf("%q is no number but zero", text)
-		}
-		if _, err := signal.Compile(map[string]string{"a.x": def, "a.r": "a.x"}); err == nil {
-			t.Fatalf("a signal reads %q", def)
+		} else if got != "" && !decimal.MatchString(got) {
+			t.Fatalf("%q reads %q, no plain number", def, got)
 		}
 	})
 }
@@ -291,19 +128,6 @@ func TestOn(t *testing.T) {
 		temp, _ := strconv.Atoi(got["gpu1.temp"])
 		if lit := sampled(g, 1, 5, everything, lit, nil); lit["psu1.load"] != strconv.Itoa(temp+200) {
 			t.Errorf("with the host on the load is %q, want the temperature's draw %d plus 200", lit["psu1.load"], temp)
-		}
-	})
-	t.Run("a region is not a signal: it is no input, and the graph lists it", func(t *testing.T) {
-		g := compiled(t, map[string]string{"psu1.load": "on(host.power, sum(gpu1.temp, 1), on(node.power, 2, 0))",
-			"gpu1.temp": "40", "psu1.in": "on(host.power, 1, 0)"})
-		if got := g.Inputs("psu1.load"); !slices.Equal(got, []string{"gpu1.temp"}) {
-			t.Errorf("Inputs = %v, want only the signal it reads", got)
-		}
-		if got := g.Regions(); !slices.Equal(got, []string{"host.power", "node.power"}) {
-			t.Errorf("Regions = %v, want each region named, sorted, once", got)
-		}
-		if got := compiled(t, map[string]string{"a.x": "1"}).Regions(); len(got) != 0 {
-			t.Errorf("a graph naming no region lists %v", got)
 		}
 	})
 	t.Run("a signal reading one left out is left out whichever branch on takes", func(t *testing.T) {
@@ -331,6 +155,21 @@ func TestGated(t *testing.T) {
 			t.Errorf("Gated = %v, want the fan alone, none of the host's", got)
 		}
 	})
+}
+
+func TestMoving(t *testing.T) {
+	g := compiled(t, map[string]string{"a.level": "4", "a.sum": "sum(a.level, 1)", "a.on": "on(host.power, a.sum, 0)",
+		"a.fixed": "1.5e-9", "b.draw": "noise(a.level, 1)", "b.reader": "sum(b.draw, a.level)",
+		"b.branch": "on(host.power, 0, noise(1, 1))", "b.count": "counter(0)", "b.last": "b.reader"})
+	order := g.Order()
+	var got []string
+	for _, i := range g.Moving() {
+		got = append(got, order[i])
+	}
+	slices.Sort(got)
+	if want := []string{"b.branch", "b.count", "b.draw", "b.last", "b.reader"}; !slices.Equal(got, want) {
+		t.Errorf("the signals that move are %v, want those that draw or count and what reads them, %v", got, want)
+	}
 }
 
 func TestSample(t *testing.T) {
@@ -513,12 +352,6 @@ func TestCounter(t *testing.T) {
 		none := func(string) bool { return false }
 		if got := sampledAfter(g, 1, 5, none, dark, nil, map[string]string{"a.c": "4"}); len(got) != 0 {
 			t.Errorf("Sample = %v; want it left out", got)
-		}
-	})
-	t.Run("a sum over a counter is refused: a count may reach the top of the range", func(t *testing.T) {
-		if _, err := signal.Compile(map[string]string{"a.c": "counter(1)", "a.s": "sum(a.c, 1)"}); !errors.Is(err,
-			signal.ErrDefinition) {
-			t.Errorf("Compile = %v; want refused", err)
 		}
 	})
 	t.Run("Zero is the text a counter resets to, in its decimals; no other signal has one", func(t *testing.T) {

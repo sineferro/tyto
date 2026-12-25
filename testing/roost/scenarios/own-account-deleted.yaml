@@ -1,6 +1,6 @@
 # Where its family lets an account delete itself, an account logged in as itself deletes itself: the deletion is done,
 # the account is gone, and its session ends with it.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [satmgr]
 with: {user: self-r, password: pw-self-4567, role: Administrator}

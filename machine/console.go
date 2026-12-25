@@ -5,6 +5,7 @@ package machine
 import (
 	"slices"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -156,8 +157,8 @@ func (m *Core) TakeConsoles(from *Core) {
 
 // running says whether computer's host runs: it has power, and no reset holds it.
 func (m *Core) running(computer string) bool {
-	power := m.head.text(Region(computer, PowerRegion))
-	return power == PoweringOff || power == PowerOn && requestIn(m.sched.due, computer) < 0
+	power := m.head.text(statekey.Region(computer, statekey.PowerRegion))
+	return power == statekey.PoweringOff || power == statekey.PowerOn && requestIn(m.sched.due, computer) < 0
 }
 
 // console does to the consoles what tx holds for them.

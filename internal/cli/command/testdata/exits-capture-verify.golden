@@ -1,5 +1,0 @@
-Exit codes:
-  0   clean
-  1   residual findings, each named on standard error
-  2   usage error: a bad flag, input or path, or a filesystem the operator must fix
-  5   internal error

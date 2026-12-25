@@ -1,5 +1,5 @@
 # A machine that only replays: no platform tree, at level L1 of the family's image line. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: levels
 platformId: replay

@@ -23,10 +23,11 @@ const (
 	battery = 0x07 // the status bits that say the battery holds the time; a driver refuses a time where they read 0
 )
 
-// Clock is a real-time clock of the NCT3018Y kind. It tells the time it is given, in the years 2000 to 2099. A write transfer
-// that leaves its time registers holding a valid time gives it back at its stop; one that leaves none, or is cut off, gives
-// nothing, and each start reads the time it is given again, so that no time is held from one transfer to the next. The bits of
-// those registers that the chip ignores are ignored. Its alarms, control and clock-out keep what is written and do nothing.
+// Clock is a real-time clock of the NCT3018Y kind. It tells the time it is given, in the years 2000 to 2099. A write
+// transfer that leaves its time registers holding a valid time gives it back at its stop, or at the repeated start that ends
+// it; one that leaves none, or is cut off, gives nothing, and each start reads the time it is given again, so that no time
+// is held from one transfer to the next. The bits of those registers that the chip ignores are ignored. Its alarms, control
+// and clock-out keep what is written and do nothing.
 type Clock struct {
 	now func() time.Time
 	set func(time.Time)
@@ -40,8 +41,11 @@ type Clock struct {
 	written bool // a time register was written since the start
 }
 
-// NewClock is a chip that tells what now says, and gives set each time a write of the firmware stops. It does not answer where
-// now is nil; where set is nil, what is written is dropped. Both return without waiting.
+// HasClock says whether the clock chip of that name is played: the one whose registers a Clock has.
+func HasClock(name string) bool { return name == "nct3018y" }
+
+// NewClock is a chip that tells what now says, and gives set the time each write of the firmware leaves, once it has ended.
+// It does not answer where now is nil; where set is nil, what is written is dropped. Both return without waiting.
 func NewClock(now func() time.Time, set func(time.Time)) *Clock { return &Clock{now: now, set: set} }
 
 // Start follows Device.
@@ -90,6 +94,9 @@ func (c *Clock) Stop() {
 		c.take()
 	}
 }
+
+// Repeat ends a write as Stop does: a chip that had what was written has it whether or not the bus was let go.
+func (c *Clock) Repeat() { c.Stop() }
 
 // timeBits are the bits of each time register that the chip keeps.
 var timeBits = [chipRegs]byte{regSecond: 0x7f, regMinute: 0x7f, regHour: 0x3f, regDay: 0x3f, regMonth: 0x1f, regYear: 0xff}

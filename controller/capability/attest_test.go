@@ -16,11 +16,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/spdmtest"
 )
 
@@ -83,9 +84,9 @@ func sha384Pair() neutral {
 }
 
 // stateOf is gpu1 holding serial with version active.
-func stateOf(serial, version string) map[machine.Key]string {
-	return map[machine.Key]string{machine.Serial("gpu1"): serial, machine.Slot("gpu1", "fw", machine.Active): version,
-		machine.Serial("gpu2"): "T1", machine.Slot("gpu2", "fw", machine.Active): "1.0"}
+func stateOf(serial, version string) map[statekey.Key]string {
+	return map[statekey.Key]string{statekey.Serial("gpu1"): serial, statekey.Slot("gpu1", "fw", statekey.Active): version,
+		statekey.Serial("gpu2"): "T1", statekey.Slot("gpu2", "fw", statekey.Active): "1.0"}
 }
 
 // The part's state as captured, and as its firmware moves.
@@ -197,7 +198,7 @@ func measurementAt(i int) string {
 }
 
 // digestsAt are the measurements s shows at integrityAt from state, by their place in the capture.
-func digestsAt(t *testing.T, s *capability.Set, state map[machine.Key]string, n int) [][]byte {
+func digestsAt(t *testing.T, s *capability.Set, state map[statekey.Key]string, n int) [][]byte {
 	t.Helper()
 	got := shownAt(s, integrityAt, snapOf(state))
 	out := make([][]byte, n)
@@ -311,7 +312,7 @@ func TestAttestationCertificate(t *testing.T) {
 
 // evidenceOf is what a requester that trusts gpu's device as serial holds reads of s's answer to body at sign.
 func evidenceOf(t *testing.T, s *capability.Set, ca *testca.CA, part, serial, sign, body string,
-	state map[machine.Key]string) (spdmtest.Evidence, map[string]any) {
+	state map[statekey.Key]string) (spdmtest.Evidence, map[string]any) {
 	t.Helper()
 	var props []controller.Property
 	var members map[string]json.RawMessage
@@ -452,7 +453,7 @@ func FuzzAttestationCapture(f *testing.F) {
 				}
 				continue
 			}
-			for _, snap := range []map[machine.Key]string{asCaptured, flashed} {
+			for _, snap := range []map[statekey.Key]string{asCaptured, flashed} {
 				shownAt(s, integrityAt, snapOf(snap))
 				shownAt(s, certAt, snapOf(snap))
 				if a := s.Action(signAt, nil, snapOf(snap)); a.Verdict == controller.Passed && !json.Valid(a.Body) {
@@ -469,7 +470,7 @@ type counted struct {
 	reads *int
 }
 
-func (c counted) Value(k machine.Key) (machine.Value, bool) {
+func (c counted) Value(k statekey.Key) (machine.Value, bool) {
 	*c.reads++
 	return c.Instant.Value(k)
 }

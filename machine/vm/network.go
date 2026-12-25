@@ -4,39 +4,48 @@ package vm
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
-)
+	"strings"
 
-// The guest's network cards: one function each of the slot netSlot, from the first on.
-const (
-	netSlot = 0x10
-	// MaxCards is the most network cards a VM holds, the eight functions of one slot.
-	MaxCards = 8
+	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/internal/unixsocket"
 )
 
 // Card is a network card of the guest: the resource that the machine shows it as, and its MAC address.
 type Card struct {
 	ID  string
 	MAC [6]byte
+	// Network is where the card leads; nil leaves that to Config.Network.
+	Network *Network
 }
 
 // ValidMAC says whether mac is an address that a card may have: a unicast one, and not all zeros.
 func ValidMAC(mac [6]byte) bool { return mac[0]&1 == 0 && mac != [6]byte{} }
 
-// Network is where the guest's first card leads. The other cards lead nowhere, whichever it is.
+// Network is where a card of the guest leads: with none of the fields but Speed, the program's own network, which reaches
+// what the machine that runs it reaches.
 type Network struct {
-	// Tap names a tap that the first card is on, which exists already, made for the user, and takes no script. "%n" in it is
-	// the node's number once a node has it. It excludes the rest.
+	// Tap names a tap that the card is on, which exists already, made for the user, and takes no script. "%n" in it is the
+	// node's number once a node has it. It excludes the rest.
 	Tap string
-	// TFTP is a directory that the first card's network serves by TFTP, Bootfile the name in it that a PXE boot is told to
-	// fetch.
+	// TFTP is a directory that the card's network serves by TFTP, Bootfile the name in it that a PXE boot is told to fetch.
 	TFTP, Bootfile string
 	// HTTP is the address of an HTTP boot, which the boot entry that the VM makes for it has.
 	HTTP string
+	// Socket and Peer are the two ends of a cable, unix datagram sockets that carry a frame each time: the program makes Socket
+	// and takes there what the card gets, and what the card sends goes to Peer, which the other end makes and which need not be
+	// there. "%n" in them is as in Tap. They exclude the rest.
+	Socket, Peer string
+	// Nowhere leaves the card on a network that leads nowhere. It excludes the rest.
+	Nowhere bool
+	// Speed is the speed that the guest reads of the card, in Mb/s, and slows nothing; 0 has it read none.
+	Speed int
 }
 
 const (
@@ -56,15 +65,34 @@ type TapError struct{ Name string }
 
 func (e *TapError) Error() string { return "vm: tap " + strconv.Quote(e.Name) + " cannot be opened" }
 
-// Check says whether n can be used, with ErrSettings if not. A tap's name is checked as it will be with a node's number of up
-// to two digits, which is as many as a deployment has.
+// SocketError is a card's socket that cannot be made: its directory is not there, or what is in its place is no socket, or
+// one that another has open, which the program would take away. The path is the user's own setting.
+type SocketError struct{ Path string }
+
+func (e *SocketError) Error() string {
+	return "vm: socket " + strconv.Quote(e.Path) + " cannot be made"
+}
+
+// Check says whether n can be used, with ErrSettings if not. A tap's name and a socket's path are checked as they will be with
+// a node's number of up to two digits, which is as many as a deployment has.
 func (n Network) Check() error {
-	ok := true
+	const numbered = 64
+	last := n.For(numbered)
+	kinds := 0
+	for _, is := range []bool{n.Tap != "", n.Socket != "" || n.Peer != "", n.Nowhere,
+		n.TFTP != "" || n.Bootfile != "" || n.HTTP != ""} {
+		if is {
+			kinds++
+		}
+	}
+	ok := kinds <= 1 && n.Speed >= 0 && n.Speed <= math.MaxInt32
 	switch {
 	case n.Tap != "":
-		ok = hasTaps && n.TFTP == "" && n.Bootfile == "" && n.HTTP == "" && tapName.MatchString(n.For(64).Tap)
+		ok = ok && hasTaps && tapName.MatchString(last.Tap)
+	case n.Socket != "" || n.Peer != "":
+		ok = ok && socketPath(last.Socket) && socketPath(last.Peer) && filepath.Clean(last.Socket) != filepath.Clean(last.Peer)
 	case n.Bootfile != "":
-		ok = n.TFTP != "" && fileName.MatchString(n.Bootfile)
+		ok = ok && n.TFTP != "" && fileName.MatchString(n.Bootfile)
 	}
 	if n.TFTP != "" {
 		fi, err := os.Stat(n.TFTP)
@@ -79,17 +107,26 @@ func (n Network) Check() error {
 	return nil
 }
 
-// For is n as the node numbered index has it: "%n" in the tap's name is the number.
-func (n Network) For(index int) Network {
-	name := make([]byte, 0, len(n.Tap))
-	for i := 0; i < len(n.Tap); i++ {
-		if n.Tap[i] == '%' && i+1 < len(n.Tap) && n.Tap[i+1] == 'n' {
-			name, i = strconv.AppendInt(name, int64(index), 10), i+1
-			continue
+func socketPath(s string) bool { return filepath.IsAbs(s) && len(s) <= qemu.MaxSocket }
+
+// open says whether what n names outside can be had: its tap opens, or its socket can be made.
+func (n Network) open() error {
+	switch {
+	case n.Tap != "":
+		return openTap(n.Tap)
+	case n.Socket != "":
+		dir, err := os.Stat(filepath.Dir(n.Socket))
+		if err != nil || !dir.IsDir() || !unixsocket.Free(n.Socket) {
+			return &SocketError{n.Socket}
 		}
-		name = append(name, n.Tap[i])
 	}
-	n.Tap = string(name)
+	return nil
+}
+
+// For is n as the node numbered index has it: "%n" in the tap's name and the sockets' paths is the number.
+func (n Network) For(index int) Network {
+	number := func(s string) string { return strings.ReplaceAll(s, "%n", strconv.Itoa(index)) }
+	n.Tap, n.Socket, n.Peer = number(n.Tap), number(n.Socket), number(n.Peer)
 	return n
 }
 
@@ -107,27 +144,44 @@ func validURL(s string) bool {
 	return true
 }
 
-// networkArgs are the guest's cards: each a device of its own on a network of its own, at its function of the slot, all
-// leading nowhere but the first where n says it leads somewhere.
-func networkArgs(cards []Card, n *Network) []string {
+// networkOf is where the card c, the guest's i-th, leads, and nil where it leads nowhere: what the card says, or for the first
+// card that says nothing, first.
+func networkOf(i int, c Card, first *Network) *Network {
+	if c.Network == nil && i == 0 {
+		return first
+	}
+	return c.Network
+}
+
+// networkArgs are the guest's cards: each a device of its own on a network of its own.
+func networkArgs(cards []Card, first *Network) []string {
 	var args []string
 	for i, c := range cards {
 		dev := "net" + strconv.Itoa(i)
-		back := "user,id=" + dev + ",ipv6=off,restrict=on"
-		if i == 0 && n != nil {
-			back = n.first(dev)
+		back, speed := "user,id="+dev+",ipv6=off,restrict=on", ""
+		if n := networkOf(i, c, first); n != nil {
+			if !n.Nowhere {
+				back = n.backend(dev)
+			}
+			if n.Speed != 0 {
+				speed = ",speed=" + strconv.Itoa(n.Speed) + ",duplex=full"
+			}
 		}
 		args = append(args, "-netdev", back, "-device",
-			fmt.Sprintf("virtio-net-pci,netdev=%s,id=nic%d,mac=%s,addr=0x%x.%d,multifunction=on",
-				dev, i, net.HardwareAddr(c.MAC[:]), netSlot, i))
+			fmt.Sprintf("virtio-net-pci,netdev=%s,id=nic%d,mac=%s", dev, i, net.HardwareAddr(c.MAC[:]))+speed+
+				guestPCI.option(netCard, i))
 	}
 	return args
 }
 
-// first is the network of the first card, with id.
-func (n Network) first(id string) string {
-	if n.Tap != "" {
+// backend is the program's network with id for a card that n leads somewhere.
+func (n Network) backend(id string) string {
+	switch {
+	case n.Tap != "":
 		return "tap,id=" + id + ",ifname=" + quote(n.Tap) + ",script=no,downscript=no"
+	case n.Socket != "":
+		return "dgram,id=" + id + ",local.type=unix,local.path=" + quote(n.Socket) +
+			",remote.type=unix,remote.path=" + quote(n.Peer)
 	}
 	user := "user,id=" + id + ",ipv6=off"
 	if n.TFTP != "" {
@@ -137,4 +191,52 @@ func (n Network) first(id string) string {
 		user += ",bootfile=" + quote(n.Bootfile)
 	}
 	return user
+}
+
+// checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used, whose tap cannot
+// be opened or whose socket cannot be made, or that has the tap or the socket of another card.
+func checkNetwork(c Config) error {
+	seen := map[[6]byte]bool{}
+	for _, card := range c.Cards {
+		if !ValidMAC(card.MAC) || seen[card.MAC] {
+			return ErrSettings
+		}
+		seen[card.MAC] = true
+	}
+	if c.Network != nil {
+		if err := c.Network.Check(); err != nil {
+			return err
+		}
+	}
+	held := map[string]bool{}
+	for i, card := range c.Cards[:min(len(c.Cards), MaxCards)] {
+		n := networkOf(i, card, c.Network)
+		if n == nil {
+			continue
+		}
+		if err := n.Check(); err != nil {
+			return err
+		}
+		own := n.Tap // a path has a slash, which a tap's name has not
+		if n.Socket != "" {
+			own = filepath.Clean(n.Socket)
+		}
+		if own != "" {
+			if held[own] {
+				return ErrShared
+			}
+			held[own] = true
+		}
+		if err := n.open(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func httpOf(n *Network) string {
+	if n == nil {
+		return ""
+	}
+	return n.HTTP
 }

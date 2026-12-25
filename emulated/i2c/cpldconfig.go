@@ -122,6 +122,12 @@ type CPLDConfig struct {
 	seams        cpldSeams
 }
 
+// HasCPLD says whether the configuration port of the CPLD of that name is played.
+func HasCPLD(name string) bool {
+	_, ok := cpldChips[name]
+	return ok
+}
+
 // NewCPLDConfig is a blank part of chip, and false for a chip that is not played. It calls reconfigured, which must return
 // at once and not call the part, after the firmware has had it configure itself again.
 func NewCPLDConfig(chip string, reconfigured func()) (*CPLDConfig, bool) {

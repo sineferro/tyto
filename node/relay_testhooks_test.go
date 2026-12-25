@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A relayed controller that is down answers a write sent to it as the BMC's not-ready form, so nothing reaches it, and
@@ -33,13 +33,13 @@ func TestRelayedHalt(t *testing.T) {
 		rep, id := relayedEntry(t, r, relayed)
 		_, held, _ := rep.Read(id)
 		armed.Store(true)
-		if got := r.fetch(t, "GET", behind); got.Status != 503 {
+		if got := r.Fetch(t, "GET", behind); got.Status != 503 {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		// A relayed controller has no manager reset of its own, so a write is the request that could reach it: one that got
 		// through to a down controller would be answered by it, not in the BMC's not-ready form.
 		want := m.NotReady(t)
-		if got := r.fetch(t, "POST", behind, `{"ResetType":"ForceRestart"}`); got.Status != 503 || !bytes.Equal(got.Body, want) {
+		if got := r.Fetch(t, "POST", behind, `{"ResetType":"ForceRestart"}`); got.Status != 503 || !bytes.Equal(got.Body, want) {
 			t.Errorf("a write sent to the down relayed controller = %d %.200s, want the not-ready form", got.Status, got.Body)
 		}
 		clk.Advance(10 * bootOf(t, m, m.RelayAnswerer(t)))
@@ -89,7 +89,7 @@ func TestHaltBeforeListed(t *testing.T) {
 		_, held, _ := rep.Read(id)
 		armed.Store(true)
 		panicked := make(chan int, 1)
-		go func() { panicked <- r.statusOf("GET", behind) }()
+		go func() { panicked <- r.StatusOf("GET", behind) }()
 		select {
 		case <-listed:
 		case <-time.After(failsafe):
@@ -143,11 +143,11 @@ func TestRelayedPanicEndsUpdates(t *testing.T) {
 		}
 		clk := clock.NewDriven(epoch)
 		r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
-		if got := r.fetch(t, "GET", behind); got.Status != 200 || len(seenNow()) != 0 {
+		if got := r.Fetch(t, "GET", behind); got.Status != 200 || len(seenNow()) != 0 {
 			t.Fatalf("a relayed read = %d, ending %v, want 200 and nothing ended", got.Status, seenNow())
 		}
 		armed.Store(true)
-		if got := r.fetch(t, "GET", behind); got.Status != 503 {
+		if got := r.Fetch(t, "GET", behind); got.Status != 503 {
 			t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 		}
 		if got, want := seenNow(), []string{"ending", "listed"}; !slices.Equal(got, want) {
@@ -164,13 +164,14 @@ func TestRelayedPanicEndsUpdates(t *testing.T) {
 }
 
 // A relayed controller's own crash and reset keep its durable state, as a crash of the node does; where taking that state
-// panics, the reset brings the controller back as composed.
+// panics, the reset brings the controller back as composed, and so does a reset to factory, which gives the state up.
 func TestRelayedResetKeeps(t *testing.T) {
 	for _, c := range []struct {
-		name, at string // at is where taking what the controller hands on panics, if anywhere
-		want     string
-		failures int
-	}{{"kept", "", "2048", 1}, {"torn state", "keeping", "1024", 2}, {"torn writes and log", "handing", "1024", 2}} {
+		name, call, at string // at is where taking what the controller hands on panics, if anywhere
+		want           string
+		failures       int
+	}{{"kept", "reset", "", "2048", 1}, {"to factory", "factory-default", "", "1024", 1},
+		{"torn state", "reset", "keeping", "1024", 2}, {"torn writes and log", "reset", "handing", "1024", 2}} {
 		t.Run(c.name, func(t *testing.T) {
 			m, dimm := pointedRelay(t)
 			relayed := m.RelayID(t)
@@ -185,15 +186,15 @@ func TestRelayedResetKeeps(t *testing.T) {
 			})
 			clk := clock.NewDriven(epoch)
 			r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clk)
-			if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
 				t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 			}
 			armed.Store(true)
-			if got := r.fetch(t, "GET", dimm); got.Status != 503 {
+			if got := r.Fetch(t, "GET", dimm); got.Status != 503 {
 				t.Fatalf("the request the relayed controller panicked in = %d, want 503", got.Status)
 			}
 			reset := `{"controller":"` + relayed + `"}`
-			if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", reset); code != 204 {
+			if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/"+c.call, reset); code != 204 {
 				t.Fatalf("reset of the relayed controller = %d %s", code, body)
 			}
 			clk.Advance(2 * bootOf(t, m, m.RelayAnswerer(t)))

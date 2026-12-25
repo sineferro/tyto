@@ -1,0 +1,10 @@
+# The public gb200nvl OpenBMC image on the emulator's gb200nvl-bmc machine, a stand-in for a controller behind the BMC: the
+# image whole at the start of a 64 MiB flash, its web server on the one port.
+apiVersion: roost/v1
+kind: Emulation
+recipes:
+  - machine: {type: gb200nvl-bmc}
+    storage:
+      - {as: flash, size: 64MiB, pieces: [{at: 0}]}
+    network: [{port: eth0, serves: true}]
+    ready: {within: 3m}

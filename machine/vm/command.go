@@ -3,7 +3,6 @@
 package vm
 
 import (
-	"fmt"
 	"strconv"
 	"time"
 
@@ -14,14 +13,6 @@ import (
 const (
 	qmpFD     = 3
 	consoleFD = 4
-)
-
-// The disks' PCI addresses: eight functions to a slot, as a slot holds no more, from firstDiskSlot on.
-const (
-	firstDiskSlot = 0x11
-	slotDisks     = 8
-	// MaxDisks is the most disks a VM holds: eight in each slot from 0x11 to 0x18, which no other device has.
-	MaxDisks = 8 * slotDisks
 )
 
 // accelerators is the list the machine is asked to try, best first, with software emulation always last.
@@ -39,7 +30,7 @@ func quote(s string) string { return qemu.Quote(s) }
 
 // commandLine is the arguments of the program: a PC with its monitor on descriptor 3 and its serial port on 4, no
 // default devices, no display, stopped until told to go, and still there once its guest has shut down, and sandboxed if
-// asked. Each disk is an NVMe controller of its own, from the address 0x11.0 on, clear of the devices above it.
+// asked. Each disk is an NVMe controller of its own.
 func commandLine(goos, code, vars string, disks []drive, memory, processors int, sandboxed bool) []string {
 	args := []string{
 		"-machine", "q35,accel=" + accelerators(goos), "-cpu", "max",
@@ -49,7 +40,8 @@ func commandLine(goos, code, vars string, disks []drive, memory, processors int,
 		"-drive", "if=pflash,unit=1,format=raw,file=" + quote(vars),
 		"-chardev", "socket,id=qmp,fd=" + strconv.Itoa(qmpFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd=" + strconv.Itoa(consoleFD), "-serial", "chardev:con",
-		"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
+		"-device", "virtio-rng-pci" + guestPCI.option(rngDevice, 0),
+		"-device", "qemu-xhci,id=usb" + guestPCI.option(mediaUSB, 0),
 	}
 	if sandboxed {
 		// Nothing the program is given spawns: a tap is opened with no script.
@@ -58,8 +50,7 @@ func commandLine(goos, code, vars string, disks []drive, memory, processors int,
 	for i, d := range disks {
 		id := "disk" + strconv.Itoa(i)
 		args = append(args, "-drive", "if=none,id="+id+",format=raw,file="+quote(d.path),
-			"-device", "nvme,drive="+id+",serial="+quote(d.serial)+
-				fmt.Sprintf(",addr=0x%x.%d,multifunction=on", firstDiskSlot+i/slotDisks, i%slotDisks))
+			"-device", "nvme,drive="+id+",serial="+quote(d.serial)+guestPCI.option(diskDevice, i))
 	}
 	return args
 }

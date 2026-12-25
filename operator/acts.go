@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -63,9 +63,26 @@ type (
 		Signal string `json:"signal" minLength:"1"`
 		By     string `json:"by" minLength:"1"`
 	}
+	// linkBody is a link: a part's and the width it trains at, or that of a computer's network port and whether it is up. Its
+	// schema is one of the two shapes below it.
 	linkBody struct {
+		Component string `json:"component"`
+		Width     int    `json:"width"`
+		Computer  string `json:"computer"`
+		Port      string `json:"port"`
+		Up        bool   `json:"up"`
+	}
+	partLink struct {
 		Component string `json:"component" minLength:"1"`
 		Width     int    `json:"width" minimum:"0" maximum:"64"`
+	}
+	portLink struct {
+		Computer string `json:"computer" minLength:"1"`
+		Port     string `json:"port" minLength:"1"`
+		Up       bool   `json:"up"`
+	}
+	linksBody struct {
+		Links []linkBody `json:"links" minItems:"1" nullable:"false"`
 	}
 	cableBody struct {
 		Computer string `json:"computer" minLength:"1"`
@@ -124,12 +141,41 @@ func (hostFaultBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Sche
 
 // A clear also disarms a failed apply, which its own act arms.
 func (hostClearBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	return faultsOf(s, append(slices.Clone(machine.HostFaults), machine.FaultApplyFails))
+	return faultsOf(s, append(slices.Clone(machine.HostFaults), statekey.FaultApplyFails))
+}
+
+func (linksBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["links"].MaxItems = new(maxLinks)
+	return s
 }
 
 func faultsOf(s *huma.Schema, faults []string) *huma.Schema {
 	s.Properties["fault"].Enum = words2any(faults)
 	return s
+}
+
+func (linkBody) Schema(r huma.Registry) *huma.Schema {
+	return oneOf(r, reflect.TypeFor[partLink](), reflect.TypeFor[portLink]())
+}
+
+func (b linkBody) act() machine.Act {
+	if b.Port != "" {
+		return machine.PortLink{Computer: b.Computer, Port: b.Port, Down: !b.Up}
+	}
+	return machine.Link{Component: b.Component, Width: b.Width}
+}
+
+func (b linksBody) act() machine.Act {
+	var all machine.Links
+	for _, l := range b.Links {
+		switch a := l.act().(type) {
+		case machine.Link:
+			all.Links = append(all.Links, a)
+		case machine.PortLink:
+			all.Ports = append(all.Ports, a)
+		}
+	}
+	return all
 }
 
 // refreshes are the calls a reports body's refresh makes.
@@ -189,11 +235,14 @@ func post(path string) huma.Operation {
 }
 
 // act registers a machine act of the body B, when the node has a machine.
-func act[B any](bl *builder, name string, of func(B) machine.Act) {
+func act[B any](bl *builder, name string, of func(B) machine.Act) { actOf(bl, name, maxActBytes, of) }
+
+// actOf is act for a body of max bytes.
+func actOf[B any](bl *builder, name string, max int64, of func(B) machine.Act) {
 	if bl.b.Act == nil {
 		return
 	}
-	add(bl, post("machine/"+name), maxActBytes, func(_ context.Context, in *named[B]) (*ack, error) {
+	add(bl, post("machine/"+name), max, func(_ context.Context, in *named[B]) (*ack, error) {
 		return nil, Carried(bl.b.Act(of(in.Body)))
 	})
 }
@@ -221,10 +270,11 @@ func (bl *builder) acts() {
 	act(bl, "freeze", func(b signalBody) machine.Act { return machine.Freeze{Quantity: b.Signal} })
 	act(bl, "offset", func(b offsetBody) machine.Act { return machine.Offset{Quantity: b.Signal, By: b.By} })
 	act(bl, "remove", func(b componentBody) machine.Act {
-		return machine.Fault{Target: b.Component, Name: machine.FaultAbsent}
+		return machine.Fault{Target: b.Component, Name: statekey.FaultAbsent}
 	})
 	act(bl, "misseat", func(b componentBody) machine.Act { return machine.Misseat{Component: b.Component} })
-	act(bl, "link", func(b linkBody) machine.Act { return machine.Link{Component: b.Component, Width: b.Width} })
+	act(bl, "link", linkBody.act)
+	actOf(bl, "links", maxLinksBytes, linksBody.act)
 	act(bl, "cable", func(b cableBody) machine.Act {
 		return machine.Cable{Computer: b.Computer, Port: b.Port, Out: b.Out}
 	})
@@ -296,41 +346,6 @@ func (bl *builder) acts() {
 	if bl.b.Level != nil {
 		add(bl, post("level"), maxActBytes, func(_ context.Context, in *named[levelBody]) (*ack, error) {
 			return nil, bl.b.Level(in.Body.Bundle)
-		})
-	}
-	if bl.b.Snapshot != nil {
-		op := huma.Operation{Method: http.MethodGet, Path: "snapshot", Metadata: map[string]any{"refusals": []int{
-			http.StatusConflict}}, Responses: map[string]*huma.Response{"200": {Description: "The node's snapshot",
-			Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{}}}}}}
-		add(bl, op, 0,
-			func(context.Context, *struct{}) (*huma.StreamResponse, error) {
-				s, err := bl.b.Snapshot()
-				if err != nil {
-					return nil, err
-				}
-				return &huma.StreamResponse{Body: func(ctx huma.Context) {
-					ctx.SetHeader("Content-Type", "application/json")
-					_, _ = ctx.BodyWriter().Write(s)
-					_, _ = ctx.BodyWriter().Write([]byte{'\n'})
-				}}, nil
-			})
-	}
-	if bl.b.Restore != nil {
-		if bl.b.RestoreBytes <= 0 {
-			panic("operator: Backend.RestoreBytes is not positive")
-		}
-		var restoring sync.Mutex // one restore body is held at a time
-		op := post("restore")
-		op.SkipValidateBody = true
-		op.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
-			"application/json": {Schema: &huma.Schema{}}}}
-		op.Middlewares = huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
-			restoring.Lock()
-			defer restoring.Unlock()
-			next(ctx)
-		}}
-		add(bl, op, int64(bl.b.RestoreBytes), func(_ context.Context, in *struct{ RawBody []byte }) (*ack, error) {
-			return nil, bl.b.Restore(in.RawBody)
 		})
 	}
 }

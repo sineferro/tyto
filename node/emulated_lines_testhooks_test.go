@@ -15,14 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -34,15 +35,6 @@ const (
 	pinHostReady, pinSIOGood, pinSIOOn  = "gpioG7", "gpioH4", "gpioH5"
 	pinPost, pinPowerBtn                = "gpioH0", "gpioH1"
 	pinResetBtn, pinNMIBtn              = "gpioH2", "gpioH3"
-
-	linesFile = "    lines:\n" +
-		"      power-out: {pin: gpioG0, active: low}\n      reset-out: {pin: gpioG1, active: low}\n" +
-		"      nmi-out: {pin: gpioG2, active: high}\n      power-good: {pin: gpioG4, active: high}\n" +
-		"      sio-s5: {pin: gpioG5, active: low}\n      host-ready: {pin: gpioG7, active: high}\n" +
-		"      sio-power-good: {pin: gpioH4, active: high}\n      sio-on-control: {pin: gpioH5, active: low}\n" +
-		"      post-complete: {pin: gpioH0, active: low}\n" +
-		"      power-button: {pin: gpioH1, active: low}\n      reset-button: {pin: gpioH2, active: low}\n" +
-		"      nmi-button: {pin: gpioH3, active: high}\n"
 )
 
 // linesRig is a node of the platform that runs the emulator of its BMC, whose file names the lines above, and the process it
@@ -74,119 +66,11 @@ func linesRigOf(t *testing.T, platform, machine, tail string, changes ...machine
 	return e, f
 }
 
-// until returns once want holds of the machine, which it looks at again at each batch the machine publishes.
-func until(t *testing.T, e *emuNode, what string, want func(machine.Instant) bool) {
-	t.Helper()
-	m := e.n.Machine()
-	failed := time.After(failsafe)
-	for {
-		view := m.View()
-		if want(view) {
-			return
-		}
-		_, more, _ := m.Events(view.Seq())
-		if m.View().Seq() != view.Seq() {
-			continue
-		}
-		select {
-		case <-more:
-		case <-failed:
-			t.Fatalf("the machine never showed %s", what)
-		}
-	}
-}
-
-func powerIs(state string) func(machine.Instant) bool {
-	return func(v machine.Instant) bool {
-		x, _ := v.Value(machine.Region("host", machine.PowerRegion))
-		return x.Text == state
-	}
-}
-
 func bootIs(state string) func(machine.Instant) bool {
 	return func(v machine.Instant) bool {
-		x, _ := v.Value(machine.Region("host", machine.BootProgress))
+		x, _ := v.Value(statekey.Region("host", statekey.BootProgress))
 		return x.Text == state
 	}
-}
-
-// ordersOf counts what the controller told the machine to do, by the act.
-func ordersOf(e *emuNode, act machine.Act) int {
-	batches, _, _ := e.n.Machine().Events(0)
-	n := 0
-	for _, b := range batches {
-		if b.Cause.From.Kind == machine.Controller && b.Cause.Act == act {
-			n++
-		}
-	}
-	return n
-}
-
-// takenLine is a word of a line that the node took, and the act it ordered of the machine for it, nil for none.
-type takenLine struct {
-	emulated.Word
-	act machine.Act
-}
-
-// lineLog is the words of lines that the node takes, from its making to the end of the test.
-type lineLog struct {
-	mu    sync.Mutex
-	taken []takenLine
-	more  chan struct{} // closed, and made anew, at each word taken
-}
-
-func logLines(t *testing.T) *lineLog {
-	l := &lineLog{more: make(chan struct{})}
-	onLineTaken(func(w emulated.Word, a machine.Act) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.taken = append(l.taken, takenLine{w, a})
-		close(l.more)
-		l.more = make(chan struct{})
-	})
-	t.Cleanup(func() { onLineTaken(nil) })
-	return l
-}
-
-// await is the first word of kind k that the node took, once it has.
-func (l *lineLog) await(t *testing.T, k emulated.Kind) takenLine { return l.awaitPast(t, k, 0) }
-
-// awaitPast is the first word of kind k that the node took after the first n of them, once it has.
-func (l *lineLog) awaitPast(t *testing.T, k emulated.Kind, n int) takenLine {
-	t.Helper()
-	failed := time.After(failsafe)
-	for {
-		l.mu.Lock()
-		var of []takenLine
-		for _, x := range l.taken {
-			if x.Kind == k {
-				of = append(of, x)
-			}
-		}
-		more := l.more
-		l.mu.Unlock()
-		if len(of) > n {
-			return of[n]
-		}
-		select {
-		case <-more:
-		case <-failed:
-			t.Fatalf("the node never took a word of kind %d", k)
-		}
-	}
-}
-
-// count is how many words of kind k the node has taken.
-func (l *lineLog) count(k emulated.Kind) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	n := 0
-	for _, x := range l.taken {
-		if x.Kind == k {
-			n++
-		}
-	}
-	return n
 }
 
 // tookOf is a hook on the machine that counts the commands of the controller it took by their act, those that changed
@@ -202,10 +86,10 @@ func countTaken(e *emuNode) *tookOf {
 	return h
 }
 
-func (*tookOf) Take(machine.Command, []machine.Change, []machine.Key, time.Time) bool { return true }
-func (*tookOf) Shown()                                                                {}
+func (*tookOf) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
+func (*tookOf) Shown()                                                                 {}
 
-func (h *tookOf) Took(c machine.Command, _ time.Time, _ []machine.Key, _ machine.Instant,
+func (h *tookOf) Took(c machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	_ func(machine.Command) machine.Result) {
 	if c.From.Kind == machine.Controller && reflect.TypeOf(c.Act).Comparable() { // the BIOS's answer holds a slice
 		h.mu.Lock()
@@ -223,9 +107,9 @@ func (h *tookOf) of(a machine.Act) int {
 // failedPower is a view of the machine in which the host's power region reads on but is not valid.
 type failedPower struct{ machine.Instant }
 
-func (v failedPower) Value(k machine.Key) (machine.Value, bool) {
-	if k == machine.Region("host", machine.PowerRegion) {
-		return machine.Value{Text: machine.PowerOn, Validity: machine.Failed}, true
+func (v failedPower) Value(k statekey.Key) (machine.Value, bool) {
+	if k == statekey.Region("host", statekey.PowerRegion) {
+		return machine.Value{Text: statekey.PowerOn, Validity: machine.Failed}, true
 	}
 	return v.Instant.Value(k)
 }
@@ -266,10 +150,6 @@ var railsGone = []machines.Change{
 		"  psu1: {regions: [power], parentEvents: {ac-loss: propagate, ac-restore: power-on}}\nhosts:\n"),
 }
 
-// the machine's delays are a second to turn the host on or off and a second for each of two POST states, and two for its OS
-// to stop; no step of the clock is more than a second, so that no command of the emulator's monitor times out in one.
-const step = time.Second
-
 func TestEmulatedLines(t *testing.T) {
 	press := machine.Power{Computer: "host", Op: machine.Button}
 	hold := machine.Power{Computer: "host", Op: machine.ButtonHold}
@@ -290,21 +170,21 @@ func TestEmulatedLines(t *testing.T) {
 		if f.Pin(pinPowerGood) || f.Pin(pinHostReady) {
 			t.Error("power good or host ready is asserted while the host powers on")
 		}
-		e.clk.Advance(step)
+		e.clk.Advance(clockStep)
 		f.AwaitPin(pinPowerGood, true)
 		goodFollows(true)
 		if !f.Pin(pinPost) {
 			t.Error("POST is complete as the host comes on")
 		}
-		e.clk.Advance(step)
-		e.clk.Advance(step)
+		e.clk.Advance(clockStep)
+		e.clk.Advance(clockStep)
 		f.AwaitPin(pinPost, false)
 		adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button-hold", hostBody)
 		f.AwaitPin(pinPost, true)
 		if !f.Pin(pinPowerGood) {
 			t.Error("power good is released while the host powers off")
 		}
-		e.clk.Advance(step)
+		e.clk.Advance(clockStep)
 		f.AwaitPin(pinPowerGood, false)
 		goodFollows(false)
 		f.AwaitPin(pinS5, false)
@@ -381,11 +261,11 @@ func TestEmulatedLines(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				words := logLines(t)
 				pressUntilHeld(t, e, f, words)
-				until(t, e, "the host powering on", powerIs(machine.PoweringOn))
+				machineReaches(t, e, "the host powering on", powerIs(statekey.PoweringOn))
 				for range 5 {
-					e.clk.Advance(step)
+					e.clk.Advance(clockStep)
 				}
-				until(t, e, "the host on", powerIs(machine.PowerOn))
+				machineReaches(t, e, "the host on", powerIs(statekey.PowerOn))
 				if w := words.await(t, emulated.PowerOutHeld); w.act != nil {
 					t.Errorf("the hold of the press that started the host ordered %+v", w.act)
 				}
@@ -400,21 +280,21 @@ func TestEmulatedLines(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				words := logLines(t)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-				e.clk.Advance(step)
-				until(t, e, "the host on", powerIs(machine.PowerOn))
+				e.clk.Advance(clockStep)
+				machineReaches(t, e, "the host on", powerIs(statekey.PowerOn))
 				e.n.Machine().Do(machine.Command{From: byOperator(),
 					Act: machine.OS{Computer: "host", Response: machine.OSIgnores}})
 				f.AwaitPin(pinPowerGood, true)
 				pressUntilHeld(t, e, f, words)
-				if powerIs(machine.PowerOn)(e.n.Machine().View()) != true {
+				if powerIs(statekey.PowerOn)(e.n.Machine().View()) != true {
 					t.Fatal("the press at its start turned the computer off")
 				}
 				for range 4 {
-					e.clk.Advance(step)
+					e.clk.Advance(clockStep)
 				}
-				until(t, e, "the host off", powerIs(machine.PoweringOff))
-				e.clk.Advance(step)
-				until(t, e, "the host off", powerIs(machine.PowerOff))
+				machineReaches(t, e, "the host off", powerIs(statekey.PoweringOff))
+				e.clk.Advance(clockStep)
+				machineReaches(t, e, "the host off", powerIs(statekey.PowerOff))
 				if n := ordersOf(e, hold); n != 1 {
 					t.Errorf("the controller held the button %d times, want once", n)
 				}
@@ -423,22 +303,22 @@ func TestEmulatedLines(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				words := logLines(t)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-				e.clk.Advance(step)
-				until(t, e, "the host on", powerIs(machine.PowerOn))
+				e.clk.Advance(clockStep)
+				machineReaches(t, e, "the host on", powerIs(statekey.PowerOn))
 				// the press is to reach a booted host whose OS would not turn it off, so that only a hold could
 				e.n.Machine().Do(machine.Command{From: byOperator(),
 					Act: machine.OS{Computer: "host", Response: machine.OSIgnores}})
 				for range 2 {
-					e.clk.Advance(step)
+					e.clk.Advance(clockStep)
 				}
-				until(t, e, "the host booted", bootIs("OSRunning"))
+				machineReaches(t, e, "the host booted", bootIs("OSRunning"))
 				f.AwaitPin(pinPowerGood, true)
 				pressUntilHeld(t, e, f, words)
-				e.clk.Advance(3 * step)
+				e.clk.Advance(3 * clockStep)
 				f.SetPin(pinPowerOut, true)
 				poll(t, e)
 				for range 4 {
-					e.clk.Advance(step)
+					e.clk.Advance(clockStep)
 				}
 				poll(t, e)
 				if n := ordersOf(e, hold); n != 0 || !e.n.Machine().Powered("host") {
@@ -449,8 +329,8 @@ func TestEmulatedLines(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				words, took := logLines(t), countTaken(e)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-				e.clk.Advance(step)
-				until(t, e, "the host on", powerIs(machine.PowerOn))
+				e.clk.Advance(clockStep)
+				machineReaches(t, e, "the host on", powerIs(statekey.PowerOn))
 				f.SetPin(pinResetOut, false)
 				f.SetPin(pinNMIOut, true)
 				for range 3 {
@@ -469,10 +349,10 @@ func TestEmulatedLines(t *testing.T) {
 				e, _ := linesRig(t, "host", "host")
 				words := logLines(t)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-				until(t, e, "the host powering on", powerIs(machine.PoweringOn))
+				machineReaches(t, e, "the host powering on", powerIs(statekey.PoweringOn))
 				b, run := e.n.bmc.(*emulatedBMC), e.startedRun()
-				b.word(emulated.Word{Kind: emulated.PowerOut, Run: run})
-				b.word(emulated.Word{Kind: emulated.PowerOutHeld, Run: run})
+				b.Word(emulated.Word{Kind: emulated.PowerOut, Run: run})
+				b.Word(emulated.Word{Kind: emulated.PowerOutHeld, Run: run})
 				hold := machine.Power{Computer: "host", Op: machine.ButtonHold}
 				if w := words.await(t, emulated.PowerOutHeld); w.act != hold {
 					t.Errorf("the hold ordered %+v, want the button held", w.act)
@@ -494,12 +374,12 @@ func TestEmulatedLines(t *testing.T) {
 					if c.stop {
 						operated(t, e.n, "ac-loss", feedA)
 					}
-					b.word(emulated.Word{Kind: emulated.NMIOut, Run: run + c.next})
-					b.word(emulated.Word{Kind: emulated.Ready, Run: run + c.next})
+					b.Word(emulated.Word{Kind: emulated.NMIOut, Run: run + c.next})
+					b.Word(emulated.Word{Kind: emulated.Ready, Run: run + c.next})
 					if w := words.await(t, emulated.NMIOut); w.act != nil {
 						t.Errorf("the word ordered %+v", w.act)
 					}
-					if c.stop && b.sf.Status().State == surf.Up {
+					if c.stop && b.Surface().Status().State == surf.Up {
 						t.Error("the stopped run's answer set the node's sockets up")
 					}
 				})
@@ -509,14 +389,11 @@ func TestEmulatedLines(t *testing.T) {
 			e, f := linesRig(t, "host", "host")
 			adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
 			for range 3 {
-				e.clk.Advance(step)
+				e.clk.Advance(clockStep)
 			}
 			f.AwaitPin(pinPowerGood, true)
 			f.AwaitPin(pinPost, false)
-			b, mo := e.n.bmc.(*emulatedBMC), e.n.modelNow()
-			b.stopFeed() // so that no push of the machine's own view comes after the one below
-			b.fed.Wait()
-			b.pushLines(mo, failedPower{mo.m.View()})
+			e.n.bmc.(*emulatedBMC).ShowLast(failedPower{e.n.Machine().View()})
 			f.AwaitPin(pinPowerGood, false)
 			f.AwaitPin(pinPost, true)
 		})
@@ -526,14 +403,14 @@ func TestEmulatedLines(t *testing.T) {
 				words := logLines(t)
 				e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
 				for range 5 {
-					e.clk.Advance(step)
+					e.clk.Advance(clockStep)
 				}
 				f.AwaitPin(pinS5, false)
 				e.n.Machine().Do(machine.Command{From: byOperator(),
-					Act: machine.Condition{Component: "psu1", Health: machine.HealthCritical}})
+					Act: machine.Condition{Component: "psu1", Health: statekey.HealthCritical}})
 				pressUntilHeld(t, e, f, words)
 				for range 6 {
-					e.clk.Advance(step)
+					e.clk.Advance(clockStep)
 				}
 				poll(t, e)
 				if f.Pin(pinS5) || f.Pin(pinPowerGood) || !f.Pin(pinPost) {
@@ -546,10 +423,10 @@ func TestEmulatedLines(t *testing.T) {
 			t.Run("a power good lost under a running host is served as it is", func(t *testing.T) {
 				e, f := linesRig(t, "host", "host")
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-				e.clk.Advance(step)
+				e.clk.Advance(clockStep)
 				f.AwaitPin(pinPowerGood, true)
 				e.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Power{Computer: "host", Op: machine.Off}})
-				e.clk.Advance(step)
+				e.clk.Advance(clockStep)
 				f.AwaitPin(pinPowerGood, false)
 				f.AwaitPin(pinS5, false)
 				if n := ordersOf(e, press) + ordersOf(e, hold); n != 0 {
@@ -581,8 +458,8 @@ func TestFrontPanelActs(t *testing.T) {
 		if m.View().Seq() != seq {
 			t.Error("a front panel button changed a host in the middle of a power change")
 		}
-		clk.Advance(step)
-		clk.Advance(step)
+		clk.Advance(clockStep)
+		clk.Advance(clockStep)
 	})
 	t.Run("the reset button resets a host that runs, and the NMI button reaches it", func(t *testing.T) {
 		seq := m.View().Seq()

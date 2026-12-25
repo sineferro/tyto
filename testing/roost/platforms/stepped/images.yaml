@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Images
 images:
   - {sha256: db3e924818a753ece69121176a214a468788efa045894796078fd1802c6d710f, sets: {bmc.image: IMG-ALPHA-STD-L2.bin, bios.fw: "3.1"}}

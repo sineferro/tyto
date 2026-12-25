@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Emulation
 # The SDK image as the BMC of the test roost's host platform, for the scenarios that run on an emulated BMC. It has no
 # part on an I2C bus: the platform has no signal that would feed one.

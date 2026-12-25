@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/sel"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -28,28 +29,28 @@ const (
 
 // logDesk is an event log of records, each the next one's neighbour.
 type logDesk struct {
-	info    sel.Info
+	info    ipmitable.EventLogInfo
 	records []sel.Record
 	clock   time.Time
 }
 
-func (l logDesk) Info() sel.Info { return l.info }
+func (l logDesk) Info() ipmitable.EventLogInfo { return l.info }
 
 func (l logDesk) Entry(id uint16) (r sel.Record, next uint16, ok bool) {
 	for n, r := range l.records {
-		if r.ID() != id && (id != sel.First || n != 0) && (id != sel.Last || n != len(l.records)-1) {
+		if r.ID() != id && (id != ipmitable.FirstEvent || n != 0) && (id != ipmitable.LastEvent || n != len(l.records)-1) {
 			continue
 		}
 		if n+1 < len(l.records) {
 			return r, l.records[n+1].ID(), true
 		}
-		return r, sel.Last, true
+		return r, ipmitable.LastEvent, true
 	}
 	return r, 0, false
 }
 
-func (d *desk) EventLog() sel.Log { return d.log }
-func (d *desk) Clock() time.Time  { return d.log.clock }
+func (d *desk) EventLog() ipmitable.EventLog { return d.log }
+func (d *desk) Clock() time.Time             { return d.log.clock }
 
 func (d *desk) AddRecord(r sel.Record) (uint16, error) { return 0x1234, d.ask("add %x", r) }
 func (d *desk) DropRecord() error                      { return d.ask("drop") }
@@ -57,14 +58,14 @@ func (d *desk) ClearLog() error                        { return d.ask("clear") }
 
 func (d *desk) SetClock(t time.Time) error {
 	if t.IsZero() {
-		return cmp.Or(d.err, ipmi.ErrField)
+		return cmp.Or(d.err, ipmitable.ErrField)
 	}
 	return d.ask("clock %d", t.Unix())
 }
 
 func logDeskOf() *desk {
 	d := deskOf()
-	d.log = logDesk{clock: time.Unix(0x01020304, 5), info: sel.Info{Entries: 0x102,
+	d.log = logDesk{clock: time.Unix(0x01020304, 5), info: ipmitable.EventLogInfo{Entries: 0x102,
 		Added: time.Unix(0x0a0b0c0d, 0), Erased: time.Unix(0x11223344, 0)},
 		records: []sel.Record{{5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {7, 0, 0xc0}}}
 	return d
@@ -155,7 +156,7 @@ func TestLogCommands(t *testing.T) {
 func TestLogInfoLimits(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
-	d.log.info = sel.Info{Entries: 1 << 16, Overflow: true}
+	d.log.info = ipmitable.EventLogInfo{Entries: 1 << 16, Overflow: true}
 	r := tabled(t, d, view.Config{SEL: true})
 	s := r.login(r.console(1), as("root"))
 	m, err := s.Command(r.ctx, storage, getLogInfo)
@@ -225,7 +226,7 @@ func TestLogReservation(t *testing.T) {
 	run("a part of a sensor record under its own", 0, getRecord, sensors[0], sensors[1], 0, 0, 1, 4)
 	uses("the one before", 0xc5, first)
 	uses("the one after", 0, second)
-	d.err = ipmi.ErrState
+	d.err = ipmitable.ErrState
 	run("a clear that is refused", 0xd5, clearLog, second[0], second[1], 'C', 'L', 'R', 0xaa)
 	d.asked, d.err = nil, nil
 	uses("a clear having been refused", 0, second)
@@ -241,7 +242,7 @@ func TestLogReservation(t *testing.T) {
 		kind byte
 		err  error
 		code uint8
-	}{{"stored", 2, nil, 0}, {"dropped", 3, nil, 0}, {"refused", 2, ipmi.ErrState, 0xd5}} {
+	}{{"stored", 2, nil, 0}, {"dropped", 3, nil, 0}, {"refused", 2, ipmitable.ErrState, 0xd5}} {
 		held := run("one before an add", 0, reserveLog)
 		run("an add, short", 0xc7, addLogEntry, record(2)[:15]...)
 		uses("an add having been no request of one", 0, held)
@@ -270,7 +271,7 @@ func TestLogRefusals(t *testing.T) {
 	for _, c := range []struct {
 		err  error
 		code uint8
-	}{{ipmi.ErrFull, 0xd0}, {ipmi.ErrState, 0xd5}, {ipmi.ErrBusy, 0xc0}} {
+	}{{ipmitable.ErrFull, 0xd0}, {ipmitable.ErrState, 0xd5}, {ipmitable.ErrBusy, 0xc0}} {
 		d.err = c.err
 		m, err := s.Command(r.ctx, storage, reserveLog)
 		wantErr(t, "a reservation", err, nil)

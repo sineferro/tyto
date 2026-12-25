@@ -13,29 +13,32 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // crawled is when the synthetic captures were taken.
 var crawled = time.Date(2025, 12, 1, 8, 0, 0, 0, time.UTC)
 
 // inputs are s's resources as Generate reads them.
-func inputs(s *importer.Store) []generate.Resource {
-	var out []generate.Resource
+func inputs(s *importer.Store) []quantity.Resource {
+	var out []quantity.Resource
 	for _, r := range s.Resources() {
-		out = append(out, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
+		out = append(out, quantity.Resource{Path: r.Path, Body: r.Body, Controller: string(cmp.Or(r.Controller, answerer.BMC))})
 	}
 	return out
 }
@@ -47,7 +50,7 @@ func written(b generate.Binding, p profile.Profile) controller.Binding {
 	for _, r := range b.Rows {
 		relayed[r.Path] = r.Controller == string(relayIn(p))
 	}
-	return controller.Binding{At: func(path string) []controller.Bound { return at[path] },
+	return controller.Binding{At: func(path string) []controller.BoundProperty { return at[path] },
 		Apart: b.Bind(p, func(string) string { return "" }).Apart,
 		ETag: func(path string) profile.ETag {
 			if relayed[path] {
@@ -81,9 +84,9 @@ func answer(r importer.Resource) controller.Resource {
 
 // render is the answer captured at path served through binding with the machine holding state.
 func render(t testing.TB, path string, captured controller.Resource, binding controller.Binding,
-	state map[machine.Key]string) controller.Answer {
+	state map[statekey.Key]string) controller.Answer {
 	t.Helper()
-	vals := map[machine.Key]machine.Value{}
+	vals := map[statekey.Key]machine.Value{}
 	for k, v := range state {
 		vals[k] = machine.Value{Text: v, Validity: machine.Valid}
 	}
@@ -99,7 +102,7 @@ func render(t testing.TB, path string, captured controller.Resource, binding con
 // scalars are body's scalars by pointer, each its JSON kind and its literal.
 func scalars(body []byte) (map[string]string, bool) {
 	out := map[string]string{}
-	err := redfish.VisitScalars(body, 1<<20, func(p []byte, kind byte, at redfish.Span) error {
+	err := rfbody.VisitScalars(body, 1<<20, func(p []byte, kind byte, at redfish.Span) error {
 		out[string(p)] = string(kind) + string(body[at.Start:at.End])
 		return nil
 	})
@@ -183,7 +186,7 @@ func craftedAnswers(bodies map[string]string) []one {
 }
 
 // roundTripOf generates the binding of rs, requires rows on each of the surfaces, and holds the round trip over answers.
-func roundTripOf(t *testing.T, rs []generate.Resource, answers []one, surfaces ...profile.Surface) {
+func roundTripOf(t *testing.T, rs []quantity.Resource, answers []one, surfaces ...profile.Surface) {
 	t.Helper()
 	b, err := generate.Generate(rs, nil, nums)
 	if err != nil {
@@ -218,17 +221,17 @@ func TestRoundTrip(t *testing.T) {
 		})
 	})
 	t.Run("T-MODEL-003", func(t *testing.T) {
-		check := func(t *testing.T, rs []generate.Resource, answers []one) map[string]int {
+		check := func(t *testing.T, rs []quantity.Resource, answers []one) map[string]int {
 			b, err := generate.Generate(rs, nil, nums)
 			if err != nil {
 				t.Fatal(err)
 			}
-			kinds := map[machine.Key]generate.Kind{}
+			kinds := map[statekey.Key]quantity.Kind{}
 			for _, r := range b.Rows {
 				k, _ := r.Source.Key()
 				kinds[k] = r.Kind
 			}
-			changed := map[machine.Key]string{}
+			changed := map[statekey.Key]string{}
 			for k, v := range b.State {
 				changed[k] = other(kinds[k], v)
 			}
@@ -242,7 +245,7 @@ func TestRoundTrip(t *testing.T) {
 					t.Errorf("%s changed shape", a.path)
 					continue
 				}
-				rows := map[string]generate.Row{}
+				rows := map[string]quantity.Row{}
 				for _, row := range b.Rows {
 					if row.Path == a.path {
 						rows[row.Pointer] = row
@@ -267,9 +270,9 @@ func TestRoundTrip(t *testing.T) {
 					// as captured.
 					rowKey, _ := row.Source.Key()
 					_, valued := b.State[rowKey]
-					spelt := row.Kind != generate.Bool || slices.Contains([]string{"true", "false", `"0"`, `"1"`, `"true"`,
+					spelt := row.Kind != quantity.Bool || slices.Contains([]string{"true", "false", `"0"`, `"1"`, `"true"`,
 						`"false"`}, was[p][1:])
-					if !valued || !spelt || row.Rule == generate.MemberRule || row.Rule == generate.WildcardRule {
+					if !valued || !spelt || row.Rule == quantity.MemberRule || row.Rule == quantity.WildcardRule {
 						exempt++
 						continue
 					}
@@ -279,7 +282,7 @@ func TestRoundTrip(t *testing.T) {
 					}
 					movedAt++
 					k := string(kinds[rowKey])
-					if strings.ContainsAny(was[p], "eE") && (k == string(generate.Gauge) || k == string(generate.Counter)) {
+					if strings.ContainsAny(was[p], "eE") && (k == string(quantity.Gauge) || k == string(quantity.Counter)) {
 						k = "exponent"
 					}
 					movedKinds[k]++
@@ -288,7 +291,7 @@ func TestRoundTrip(t *testing.T) {
 			if unbound == 0 || movedAt == 0 {
 				t.Errorf("%d bodies with no bound place, %d bound places moved; want each", unbound, movedAt)
 			}
-			for _, k := range []string{string(generate.Gauge), string(generate.Counter)} {
+			for _, k := range []string{string(quantity.Gauge), string(quantity.Counter)} {
 				if movedKinds[k] == 0 {
 					t.Errorf("no bound %s place moved; want one", k)
 				}
@@ -301,7 +304,7 @@ func TestRoundTrip(t *testing.T) {
 			maps.Copy(bodies, everyKind)
 			moved := check(t, resources(bodies, nil), craftedAnswers(bodies))
 			// Each kind that is no gauge or counter, and an exponent, moves too.
-			for _, k := range []string{string(generate.Bool), string(generate.Enum), string(generate.Duration), "exponent"} {
+			for _, k := range []string{string(quantity.Bool), string(quantity.Enum), string(quantity.Duration), "exponent"} {
 				if moved[k] == 0 {
 					t.Errorf("no bound %s place moved; want one", k)
 				}
@@ -327,15 +330,15 @@ var everyKind = func() map[string]string {
 }()
 
 // other is a value of kind other than v: a bool's opposite, a string with more text, a number with more digits.
-func other(k generate.Kind, v string) string {
+func other(k quantity.Kind, v string) string {
 	switch {
-	case k == generate.Bool && v == "true":
+	case k == quantity.Bool && v == "true":
 		return "false"
-	case k == generate.Bool:
+	case k == quantity.Bool:
 		return "true"
-	case k == generate.Duration && v != "PT9S":
+	case k == quantity.Duration && v != "PT9S":
 		return "PT9S"
-	case k == generate.Duration:
+	case k == quantity.Duration:
 		return "PT8S"
 	case platform.Decimal.MatchString(v):
 		return "9" + strings.TrimPrefix(v, "-")
@@ -344,13 +347,13 @@ func other(k generate.Kind, v string) string {
 }
 
 func TestRows(t *testing.T) {
-	var rs []generate.Resource
+	var rs []quantity.Resource
 	for p, body := range capture {
 		c := "bmc"
 		if strings.Contains(p, "RELAY_") {
 			c = relayID
 		}
-		rs = append(rs, generate.Resource{Path: p, Body: []byte(body), Controller: c})
+		rs = append(rs, quantity.Resource{Path: p, Body: []byte(body), Controller: c})
 	}
 	b, err := generate.Generate(rs, nil, nums)
 	if err != nil {
@@ -358,19 +361,20 @@ func TestRows(t *testing.T) {
 	}
 	t.Run("one row per place of every quantity, its rule, surface, source, controller, stamp, held value and kind, by place",
 		func(t *testing.T) {
-			want := map[string]generate.Row{}
-			for _, q := range generate.Aliases(rs, nums).Quantities {
+			want := map[string]quantity.Row{}
+			for _, q := range quantity.Aliases(rs, nums).Quantities {
 				for _, p := range q.Places {
-					form := generate.BySurface
+					form := quantity.BySurface
 					if p.Surface == 0 {
-						form = generate.AsCaptured
+						form = quantity.AsCaptured
 					}
 					c := "bmc"
 					if strings.Contains(p.Path, "RELAY_") {
 						c = relayID
 					}
-					want[p.Path+"#"+p.Pointer] = generate.Row{Path: p.Path, Pointer: p.Pointer, Controller: c, Rule: p.Rule,
-						Source: generate.Source(machine.Quantity(q.ID())), Surface: p.Surface, Form: form, At: p.At, Held: p.Held,
+					want[p.Path+"#"+p.Pointer] = quantity.Row{Path: p.Path, Pointer: p.Pointer, Controller: c, Rule: p.Rule,
+						Source: quantity.Source(statekey.Quantity(q.ID())), Surface: p.Surface, Form: form, At: p.At,
+						Held: p.Held,
 						Kind: q.Kind}
 				}
 			}
@@ -385,20 +389,20 @@ func TestRows(t *testing.T) {
 					t.Errorf("row %s after %s; want them by place", r.Place(), b.Rows[i-1].Place())
 				}
 			}
-			rules := map[generate.Placement]bool{}
+			rules := map[quantity.Placement]bool{}
 			for _, r := range b.Rows {
 				rules[r.Rule] = true
 			}
-			for _, r := range []generate.Placement{bySensor, byNumber, bySource, byProperty, asTarget, unjoined} {
+			for _, r := range []quantity.Placement{bySensor, byNumber, bySource, byProperty, asTarget, unjoined} {
 				if !rules[r] {
 					t.Errorf("no row of rule %s", r)
 				}
 			}
 		})
 	t.Run("the state is each quantity's authoritative value, a number only where it is decimal", func(t *testing.T) {
-		want := map[machine.Key]string{}
-		for id, w := range wantTable {
-			want[machine.Quantity(id)] = w.value
+		want := map[statekey.Key]string{}
+		for _, q := range b.Table.Quantities {
+			want[statekey.Quantity(q.ID())] = q.Value
 		}
 		if !maps.Equal(b.State, want) {
 			t.Errorf("state %v,\nwant %v", b.State, want)
@@ -421,10 +425,10 @@ func TestState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[machine.Key]string{
-		machine.Quantity(metrics + "#/Link"): "LinkUp", machine.Quantity(metrics + "#/On"): "true",
-		machine.Quantity(metrics + "#/Busy"): "PT1S", machine.Quantity(metrics + "#/Speed"): "1e3",
-		machine.Quantity(listed + "#/TemperatureReadingsCelsius/1/Reading"): "-4.50",
+	want := map[statekey.Key]string{
+		statekey.Quantity(metrics + "#/Link"): "LinkUp", statekey.Quantity(metrics + "#/On"): "true",
+		statekey.Quantity(metrics + "#/Busy"): "PT1S", statekey.Quantity(metrics + "#/Speed"): "1e3",
+		statekey.Quantity(listed + "#/TemperatureReadingsCelsius/1/Reading"): "-4.50",
 	}
 	if !maps.Equal(b.State, want) {
 		t.Errorf("state %v,\nwant %v: a null or non-decimal reading has no value", b.State, want)
@@ -438,15 +442,15 @@ func TestState(t *testing.T) {
 // form, and floors where the row says so.
 func TestBounds(t *testing.T) {
 	p := tierOne(0)
-	b := generate.Binding{Rows: []generate.Row{
-		{Path: "/a", Pointer: "/R", Controller: "bmc", Source: "q:a", Surface: profile.SensorReading, Form: generate.BySurface},
-		{Path: "/b", Pointer: "/R", Controller: relayID, Source: "q:b", Surface: profile.SensorReading, Form: generate.BySurface},
+	b := generate.Binding{Rows: []quantity.Row{
+		{Path: "/a", Pointer: "/R", Controller: "bmc", Source: "q:a", Surface: profile.SensorReading, Form: quantity.BySurface},
+		{Path: "/b", Pointer: "/R", Controller: relayID, Source: "q:b", Surface: profile.SensorReading, Form: quantity.BySurface},
 		{Path: "/b", Pointer: "/S", Controller: relayID, Source: "q:c", Surface: profile.SensorReading,
-			Form: generate.AsCaptured},
-		{Path: "/c", Pointer: "/D", Controller: "bmc", Source: "q:d", Form: generate.IntString, Transform: generate.Floor},
-		{Path: "/c", Pointer: "/E", Controller: "bmc", Source: "q:e", Form: generate.Shortest},
+			Form: quantity.AsCaptured},
+		{Path: "/c", Pointer: "/D", Controller: "bmc", Source: "q:d", Form: quantity.IntString, Transform: quantity.Floor},
+		{Path: "/c", Pointer: "/E", Controller: "bmc", Source: "q:e", Form: quantity.Shortest},
 	}}
-	want := map[string][]controller.Bound{
+	want := map[string][]controller.BoundProperty{
 		"/a": {{Pointer: "/R", Key: "q:a", Number: profile.AsCaptured, Null: true}},
 		"/b": {{Pointer: "/R", Key: "q:b", Number: profile.Shortest, Null: true},
 			{Pointer: "/S", Key: "q:c", Number: profile.AsCaptured, Null: true}},
@@ -497,7 +501,7 @@ func TestRoundTripOfDisagreeingCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	roundTrip(t, craftedAnswers(bodies), b)
-	vals := map[machine.Key]machine.Value{}
+	vals := map[statekey.Key]machine.Value{}
 	for k, v := range b.State {
 		vals[k] = machine.Value{Text: v, Validity: machine.Valid}
 	}
@@ -508,7 +512,7 @@ func TestRoundTripOfDisagreeingCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sensor := machine.Quantity(cpuTemp + "#/Reading")
+	sensor := statekey.Quantity(cpuTemp + "#/Reading")
 	for _, to := range []string{"60", b.State[sensor]} {
 		m.Publish(machine.Command{}, machine.Change{Key: sensor, Value: machine.Value{Text: to, Validity: machine.Valid}})
 		got := s.Do(context.Background(), &controller.Request{Method: "GET", Path: metrics})

@@ -1,7 +1,7 @@
 # A part pulled off the bus shows absent where its presence is shown, and its readings cannot be read; a reseat puts it
 # back, and an AC cycle does not. A riser pulled takes the cards it carries with it, their links down and refusing a
 # width, and a reseat of it brings them back, seated as the platform states for a reseat with the host on.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 roles: [accelerator, card, thermal]
 with: {part: accel1, computer: host, riser: riser, reseated: 16}

@@ -13,9 +13,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/testing/guest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -145,14 +145,14 @@ func imageAt(t *testing.T, path string, data []byte) string {
 func (h *hosted) insert(slot, address string) {
 	h.t.Helper()
 	body, _ := json.Marshal(map[string]string{"Image": address, "TransferProtocolType": "HTTP"})
-	if got := h.fetch(h.t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", string(body)); got.Status/100 != 2 {
+	if got := h.Fetch(h.t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", string(body)); got.Status/100 != 2 {
 		h.t.Fatalf("InsertMedia %s = %d %s", slot, got.Status, got.Body)
 	}
 }
 
 func (h *hosted) eject(slot string) {
 	h.t.Helper()
-	if got := h.fetch(h.t, "POST", slot+"/Actions/VirtualMedia.EjectMedia", `{}`); got.Status/100 != 2 {
+	if got := h.Fetch(h.t, "POST", slot+"/Actions/VirtualMedia.EjectMedia", `{}`); got.Status/100 != 2 {
 		h.t.Fatalf("EjectMedia %s = %d %s", slot, got.Status, got.Body)
 	}
 }
@@ -229,7 +229,7 @@ func (h *hosted) linked(name, state string) {
 }
 
 // A cable that the operator pulls is a carrier that the guest loses on that card alone, and a link that Redfish shows down;
-// put back, both are up again.
+// put back, both are up again. So it is with a link whose other end is down, and one that is both has neither until both end.
 func (h *hosted) cable(t *testing.T) {
 	h.use(t)
 	testkit.Must(t, h.n.Host().Type("macs\n"))
@@ -251,6 +251,15 @@ func (h *hosted) cable(t *testing.T) {
 	if got := h.linkOf("1"); got != "LinkUp" {
 		t.Errorf("Redfish shows the link %s with the cable back", got)
 	}
+	h.act("link", `{"computer":"host","port":"1","up":false}`)
+	h.linked(first, "down")
+	h.act("cable", `{"computer":"host","port":"1","out":true}`)
+	h.act("link", `{"computer":"host","port":"1","up":true}`)
+	if got := h.linkOf("1"); got != "LinkDown" {
+		t.Errorf("Redfish shows the link %s with its other end up and the cable out", got)
+	}
+	h.act("cable", `{"computer":"host","port":"1","out":false}`)
+	h.linked(first, "up")
 	// A cable that is out while the host is off is out in the guest that comes after it.
 	h.act("cable", `{"computer":"host","port":"2","out":true}`)
 	h.linked(second, "down")

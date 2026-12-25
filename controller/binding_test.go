@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package controller
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/machinetest"
+)
+
+func TestWrittenScalars(t *testing.T) {
+	for _, c := range []struct {
+		what, body, v string
+		kind          Kind
+		want          string
+	}{
+		{"a bool is not written as a string", `{"0":true}`, "0", Text, `{"0":true}`},
+		{"a number and a quoted number are each written in their own form", `{"A":44,"B":"41.625000"}`, "45.5", Number,
+			`{"A":46,"B":"45.500000"}`},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+				"q": {Text: c.v, Validity: machine.Valid}})
+			at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+			var bs []BoundProperty
+			for _, p := range []string{"/0", "/A", "/B"} {
+				bs = append(bs, BoundProperty{Pointer: p, Key: "q", Kind: c.kind})
+			}
+			s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return bs },
+				Report: func(string) (machine.Value, time.Time, bool) {
+					return machine.Value{Text: c.v, Validity: machine.Valid}, at, true
+				}}}
+			if got := string(s.withReadings("/x", []byte(c.body), Live(m.View()), nil)); got != c.want {
+				t.Errorf("written %s = %s, want %s", c.body, got, c.want)
+			}
+		})
+	}
+}
+
+// A defect is served as captured, whatever the binding holds for its places, since strict JSON reads none of it.
+func TestDefectUnbound(t *testing.T) {
+	t.Parallel()
+	const twice = `{"A":44,"B":1,"B":2}`
+	m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+		"q": {Text: "45.5", Validity: machine.Valid}})
+	s := &Sim{binding: &Binding{At: func(string) []BoundProperty { return []BoundProperty{{Pointer: "/A", Key: "q"}} }}}
+	for body, want := range map[string]string{twice: twice, `{"A":44,"B":1}`: `{"A":46,"B":1}`} {
+		res := Resource{Status: 200, Body: []byte(body), Defect: body == twice}
+		served, _, _, changed := s.asServedWith("/x", res, nil, Live(m.View()))
+		if string(served.Body) != want || changed != (body != want) {
+			t.Errorf("%s is served as %s, changed %v; want %s", body, served.Body, changed, want)
+		}
+		if got := s.rendered("/x", res, Live(m.View())); string(got.Body) != want {
+			t.Errorf("%s, the answer to a query, is written as %s; want %s", body, got.Body, want)
+		}
+	}
+}

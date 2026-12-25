@@ -5,14 +5,15 @@ package ipmi
 import (
 	"bytes"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 // LAN is the parameters of the LAN configuration but those of the engine's own, which are what it offers a login. It has the
 // levels of the cipher suites only where a Set gave them.
 type LAN interface {
-	LANParameters() ipmi.LANParameters
-	// SetLANParameter sets a settable parameter. It refuses data of another size than it has with ipmi.ErrLength.
+	LANParameters() ipmitable.LANParameters
+	// SetLANParameter sets a settable parameter. It refuses data of another size than it has with ipmitable.ErrLength.
 	SetLANParameter(number uint8, data []byte) error
 }
 
@@ -21,8 +22,8 @@ type LAN interface {
 const parameterReadOnly = 0x82
 
 var lanCommands = map[Command]entry{
-	{ipmi.NetFnTransport, 0x01}: {ipmi.PrivilegeAdministrator, (*call).setLANParameter},
-	{ipmi.NetFnTransport, 0x02}: {ipmi.PrivilegeOperator, (*call).lanParameter},
+	{ipmitable.NetFnTransport, 0x01}: {ipmi.PrivilegeAdministrator, (*call).setLANParameter},
+	{ipmitable.NetFnTransport, 0x02}: {ipmi.PrivilegeOperator, (*call).lanParameter},
 }
 
 // ownLAN is the data of a parameter that says what the engine offers a login, nil for any other. The levels of the suites are in
@@ -53,21 +54,21 @@ func (s *settings) ownLAN(number uint8) []byte {
 }
 
 // lanNow is a parameter as it is, or the code that refuses one that there is not.
-func (c *call) lanNow(s *session, number uint8) (ipmi.LANParameter, uint8) {
+func (c *call) lanNow(s *session, number uint8) (ipmitable.LANParameter, uint8) {
 	own := c.e.cfg.ownLAN(number)
 	if own != nil && number != ipmi.LANSuiteLevels {
-		return ipmi.LANParameter{Data: own}, 0
+		return ipmitable.LANParameter{Data: own}, 0
 	}
-	var all ipmi.LANParameters
+	var all ipmitable.LANParameters
 	if code := c.ask(s, func(t Table) error { all = t.LANParameters(); return nil }); code != 0 {
-		return ipmi.LANParameter{}, code
+		return ipmitable.LANParameter{}, code
 	}
 	p, ok := all[number]
 	switch {
 	case ok:
 		return p, 0
 	case own != nil:
-		return ipmi.LANParameter{Data: own, Settable: true}, 0
+		return ipmitable.LANParameter{Data: own, Settable: true}, 0
 	}
 	return p, parameterUnserved
 }

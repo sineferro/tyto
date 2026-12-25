@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package blueprint
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/tyto/controller"
+)
+
+// DeviceError is a FRU inventory device of the BMC's that is stated to have what the machine or the capture does not: the set by
+// its id, the device's place in it, and the key of it that is at fault.
+type DeviceError struct {
+	Set    string
+	Device int
+	Key    string
+	Err    error
+}
+
+func (e *DeviceError) Error() string {
+	return fmt.Sprintf("controllers/%s.yaml: /ipmi/fru/%d/%s: %v", e.Set, e.Device, e.Key, e.Err)
+}
+
+func (e *DeviceError) Unwrap() error { return e.Err }
+
+var errNoTextAt = errors.New("a place at which the capture holds no text")
+
+// ipmiDevices are the FRU inventory devices of the BMC at the model's level, none where it serves no IPMI. own is its capture.
+func (mo *Model) ipmiDevices(own controller.Recorded) ([]controller.Device, []profile.Sourced, error) {
+	set := mo.ipmi()
+	if set == nil {
+		return nil, nil, nil
+	}
+	devices, err := set.Devices()
+	if err != nil {
+		return nil, nil, modelRefused(stepIPMI, err)
+	}
+	refused := func(n int, key string, err error) error {
+		return modelRefused(stepIPMI, &DeviceError{mo.pl.Sets[string(answerer.BMC)].ID, n, key, err})
+	}
+	var out []controller.Device
+	for n, d := range devices {
+		c := controller.Device{ID: d.ID, Part: d.Part, Image: d.Image, Sources: map[string]controller.TextSource{}}
+		for _, b := range d.Bound {
+			if c.Sources[b.Source], err = mo.textSource(b.Source, own); err != nil {
+				return nil, nil, refused(n, b.At, err)
+			}
+		}
+		out = append(out, c)
+	}
+	return out, deviceRows(devices, set), nil
+}
+
+// textSource is where a text is read that a device is bound to. It refuses one that no area can hold as the level starts: what
+// a part brings later, which may be as bad, stops no node that recovers or moves.
+func (mo *Model) textSource(source string, own controller.Recorded) (s controller.TextSource, err error) {
+	var text string
+	if strings.HasPrefix(source, "/") {
+		s.Place = placeOf(&source)
+		if text, err = textAt(own, s.Place); err != nil {
+			return s, err
+		}
+	} else {
+		s.Key, _ = quantity.Source(source).Key()
+		if !mo.Machine.MayHold(s.Key) {
+			return s, errNoSource
+		}
+		text = mo.start[s.Key]
+	}
+	if !records.Holds(text) {
+		return s, platform.ErrUnfit
+	}
+	return s, nil
+}
+
+// textAt is the text that own holds at a place.
+func textAt(own controller.Recorded, at controller.Place) (text string, err error) {
+	res, ok := own.Captured(at.Path)
+	if !ok || res.Status/100 != 2 {
+		return "", errNoTextAt
+	}
+	span, err := rfbody.Locate(res.Body, at.Pointer)
+	if err != nil || res.Body[span.Start] != '"' || json.Unmarshal(res.Body[span.Start:span.End], &text) != nil {
+		return "", errNoTextAt
+	}
+	return text, nil
+}
+
+// locatesOwn says whether l is of a device of the controller's own, which are those of its first unit.
+func locatesOwn(l *records.FRULocator) bool {
+	const ownAddress = 0x20
+	return l.Logical && l.AccessAddress == ownAddress && l.LUN == 0 && l.Channel == 0
+}

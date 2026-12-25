@@ -1,4 +1,4 @@
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: ControllerSet
 capturedIn: bmc/L1
 capabilities:

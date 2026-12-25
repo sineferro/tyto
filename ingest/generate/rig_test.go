@@ -13,19 +13,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // relayID is the relayed controller's id in the profiles and captures the tests make; a machine's own is its family's.
@@ -101,7 +103,7 @@ type rig struct {
 // writes by and, for the platform's machine, the platform and the rows it states beside the platform's own.
 type recipe struct {
 	store  *importer.Store
-	inputs []generate.Resource
+	inputs []quantity.Resource
 	owner  func(path string) answerer.ID
 	// queried is the controller that answered a query's answer; it is the owner of the path where the capture says no more.
 	queried func(importer.Resource) answerer.ID
@@ -144,13 +146,13 @@ func compose(t *testing.T, sp recipe, scripted bool, seed uint64) *rig {
 			t.Fatal(err)
 		}
 	}
-	vals := map[machine.Key]machine.Value{}
+	vals := map[statekey.Key]machine.Value{}
 	for k, v := range initial {
 		vals[k] = machine.Value{Text: v, Validity: machine.Valid}
 	}
 	if scripted {
 		// The host is up, so the relay is open: a scripted machine holds what the capture was taken with.
-		vals["host.power"] = machine.Value{Text: machine.PowerOn, Validity: machine.Valid}
+		vals["host.power"] = machine.Value{Text: statekey.PowerOn, Validity: machine.Valid}
 		vals["host.boot-progress"] = machine.Value{Text: complete, Validity: machine.Valid}
 	}
 	r := &rig{clk: clock.NewDriven(crawled.Add(time.Hour)), b: b, store: sp.store, p: sp.p, owned: sp.owner,
@@ -188,7 +190,7 @@ func compose(t *testing.T, sp recipe, scripted bool, seed uint64) *rig {
 	cb.Report = reports.Read
 	read := func(q profile.Queries) controller.Option {
 		return controller.WithQueries(controller.Reads{Queries: q, From: storeReads{r},
-			Bounds: redfish.Bounds{Bodies: 1 << 10, Bytes: 16 << 20}, Bounded: func() {}})
+			Bounds: rfbody.Bounds{Bodies: 1 << 10, Bytes: 16 << 20}, Bounded: func() {}})
 	}
 	relay := r.p.Relays[string(rid)]
 	r.relayCtl, err = controller.New(source{r, rid}, relay.Errors, r.m, r.clk, controller.WithBinding(cb),
@@ -277,15 +279,15 @@ func (g gated) Open(s machine.Instant) bool {
 	return machine.BootComplete(s, g.host, g.complete)
 }
 
-func (g gated) Relay(ctx context.Context, req *controller.Request, s machine.Instant) controller.Answer {
-	a := g.owner.Answer(ctx, req, s)
-	a.Header = controller.Dated(a.Header, s.Now().Add(-g.skew))
+func (g gated) Relay(ctx context.Context, req *controller.Request, view controller.View) controller.Answer {
+	a := g.owner.Answer(ctx, req, view)
+	a.Header = controller.Dated(a.Header, view.Machine.Now().Add(-g.skew))
 	return a
 }
 
-func (g gated) Failure(path string, status int, s machine.Instant) controller.Answer {
+func (g gated) Failure(path string, status int, view controller.View) controller.Answer {
 	a := g.owner.Failure(path, status)
-	a.Header = controller.Dated(a.Header, s.Now().Add(-g.skew))
+	a.Header = controller.Dated(a.Header, view.Machine.Now().Add(-g.skew))
 	return a
 }
 
@@ -305,7 +307,7 @@ func (x storeReads) Resource(path string) (controller.Resource, bool) {
 
 func (storeReads) NotReady(string) ([]byte, bool) { return nil, false }
 
-func (storeReads) Expands() []controller.Queried { return nil }
+func (storeReads) Expands() []controller.QueryAnswer { return nil }
 
 func (x storeReads) Asked(path, raw string) (controller.Resource, bool) {
 	r, ok := x.r.store.Query(path, raw)
@@ -335,7 +337,7 @@ func (r *rig) get(t *testing.T, target string) controller.Answer {
 func (r *rig) set(kv ...string) {
 	var cs []machine.Change
 	for i := 0; i < len(kv); i += 2 {
-		k, err := machine.ParseKey(kv[i])
+		k, err := statekey.Parse(kv[i])
 		if err != nil {
 			panic(err)
 		}
@@ -348,7 +350,7 @@ func (r *rig) set(kv ...string) {
 func (r *rig) hold(t *testing.T, signal, text string) {
 	t.Helper()
 	if r.script != nil {
-		r.set(machine.Quantity(signal).String(), text)
+		r.set(statekey.Quantity(signal).String(), text)
 		return
 	}
 	r.do(t, machine.SetSignal{Quantity: signal, Text: text})
@@ -363,7 +365,7 @@ func (r *rig) do(t *testing.T, act machine.Act) {
 }
 
 // region is a region's state as the machine holds it.
-func (r *rig) region(key machine.Key) string {
+func (r *rig) region(key statekey.Key) string {
 	v, _ := r.m.View().Value(key)
 	return v.Text
 }
@@ -373,7 +375,7 @@ func (r *rig) off(t *testing.T) {
 	t.Helper()
 	r.do(t, machine.Power{Computer: "host", Op: machine.Off})
 	r.clk.Advance(time.Second)
-	if r.region("host.power") != machine.PowerOff {
+	if r.region("host.power") != statekey.PowerOff {
 		t.Fatalf("host power %s after power off", r.region("host.power"))
 	}
 }
@@ -503,10 +505,10 @@ func craftedStore(t *testing.T, bodies map[string]string) *importer.Store {
 func craftedRecipe(t *testing.T, bodies map[string]string, stated ...platform.StatedRow) recipe {
 	t.Helper()
 	s := craftedStore(t, bodies)
-	var rs []generate.Resource
+	var rs []quantity.Resource
 	for _, r := range s.Resources() {
 		if r.Path != "/redfish/v1" {
-			rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(relayedBy(r.Path))})
+			rs = append(rs, quantity.Resource{Path: r.Path, Body: r.Body, Controller: string(relayedBy(r.Path))})
 		}
 	}
 	return recipe{store: s, inputs: rs, owner: relayedBy, p: tierOne(3 * time.Second), stated: stated}
@@ -525,9 +527,9 @@ func machineRecipe(t *testing.T, m *machines.M) recipe {
 		}
 		return cmp.Or(r.Controller, answerer.BMC)
 	}
-	var rs []generate.Resource
+	var rs []quantity.Resource
 	for _, r := range s.Resources() {
-		rs = append(rs, generate.Resource{Path: r.Path, Body: r.Body, Controller: string(owner(r.Path))})
+		rs = append(rs, quantity.Resource{Path: r.Path, Body: r.Body, Controller: string(owner(r.Path))})
 	}
 	p := tierOne(0)
 	relay, id := p.Relays[relayID], m.RelayID(t)

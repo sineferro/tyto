@@ -1,4 +1,4 @@
-<!-- Generated from the code by go test ./internal/cli/command -run '^TestReferences$' -update. Do not edit. -->
+<!-- Generated from the code by go test ./internal/command -run '^TestReferences$' -update. Do not edit. -->
 
 # Settings
 
@@ -6,7 +6,9 @@ Each setting of a command, and where it may be given. A value is taken from the 
 then the environment, then the `--config` file, then the default. The file is one YAML mapping of setting names
 to values, at most 1 MiB, and an unknown or repeated key is refused. A credential is read from the environment alone.
 A fixed setting is no setting: its default always stands. A `TYTO_` variable whose name no command
-reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests.
+reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong to the tests. The program
+roost reads `ROOST_` variables: where one is set, and nothing gives tyto the same setting, tyto says so on
+standard error and goes on without it.
 
 ## `tyto capture`
 
@@ -37,7 +39,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `max-unhealthy` | fixed | `10m` | cumulative unhealthy time that stops the run |
 | `probe-timeout` | fixed | `270s` | time allowed to each probe |
 | `no-probes` | flag, file | `false` | send no probe |
-| `family` | flag, file |  | the platform family, of the roost or tyto's own: its seeds are added and its relay systems named |
+| `family` | flag, file |  | the platform family, of the roost or built in: its seeds are added and its relay systems named |
 | `roost` | flag, `TYTO_ROOST`, file |  | the roost the run is for; read on each run, never recorded in the capture |
 | `log-pages` | file | `2` | pages fetched after the first, per log entry collection |
 | `log-entries` | file | `20` | entry resources fetched per log entry collection |
@@ -56,20 +58,21 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `raw` | flag |  | write the raw capture only, and sanitize nothing |
 | `insecure` | flag |  | take the target's certificate unverified when nothing pins it |
 | `config` | flag |  | YAML file of flag values |
-| `resume` | flag |  | a capture directory to go on with; only the caps, the pin and the sanitize settings may be given with it |
+| `resume` | flag |  | a capture directory to go on with; --target is required with it, and only --max-requests, --max-runtime, --tls-fingerprint, --insecure, --roost, --key, --rules, --out, --raw and --config may be given beside them |
 
 ## `tyto capture sanitize`
 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
-| `in` | flag, file |  | a capture directory or directory of IPMI dumps; required |
+| `in` | flag, file |  | a capture directory or directory of IPMI dumps or of in-band output; required |
+| `tools` | flag, file |  | the files of --in that hold in-band output, each as FILE=TOOL, comma-separated, where TOOL is lspci, lspci-vvv, lshw.json, dmidecode or sys-devices; default: the files that have a tool's name |
 | `out` | flag, file |  | the output, in the input's form; default: staged in the roost and moved into it when clean |
 | `roost` | flag, `TYTO_ROOST`, file |  | the roost a default output goes into, required without --out, and whose sanitizer directory holds the rule files --rules names |
 | `key` | flag, `TYTO_KEY`, file |  | a file of 32 random bytes, private to its owner, outside any git work tree; optional: without it the run draws a key and throws it away, so its pseudonyms cannot be matched later |
 | `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
-| `denylist` | file |  | a file of words the residual scan reports, one per line |
+| `denylist` | flag, file |  | a file of words the residual scan reports, one per line |
 | `waivers` | file |  | a file of waivers for residual findings |
-| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
+| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
 | `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
 | `time-shift` | file | `0s` | shift every timestamp by this duration |
@@ -97,7 +100,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
-| `in` | flag |  | the sanitized output: a capture directory or directory of IPMI dumps; required |
+| `in` | flag |  | the sanitized output: a capture directory or directory of IPMI dumps or of in-band output; required |
 | `roost` | flag, `TYTO_ROOST` |  | the roost whose sanitizer directory holds the rule files the output was made with |
 | `rules` | flag |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied; default: those the output's report lists |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line |
@@ -124,7 +127,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | ------- | -------- | ------- | ------- |
 | `upstream` | flag, file |  | https://host[:port] of the BMC; required |
 | `label` | flag, file |  | the label of the run, one path element; required |
-| `intent` | flag, file |  | read-only or write; required |
+| `intent` | flag, file |  | read-only or write; required. It is stated and not enforced: record verify lists the writes of a read-only run |
 | `listen` | flag, file | `127.0.0.1:8443` | the loopback address to listen on |
 | `out` | flag, file |  | the output directory; default captures/raw/\<label\>-\<UTC\>/ |
 | `path-rules` | file |  | a YAML file listing patterns that template a path segment |
@@ -155,7 +158,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `rules` | flag, file |  | names of rule files, embedded in the binary or in the roost's sanitizer directory, comma-separated; base is always applied |
 | `denylist` | file |  | a file of words the residual scan reports, one per line |
 | `waivers` | file |  | a file of waivers for residual findings |
-| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output |
+| `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
 | `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
 | `time-shift` | file | `0s` | shift every timestamp by this duration |
@@ -176,6 +179,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `roost-revision` | flag, `TYTO_ROOST_REVISION` |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
 
 ## `tyto roost compare`
@@ -183,6 +187,7 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | Setting | Given by | Default | Meaning |
 | ------- | -------- | ------- | ------- |
 | `set` | flag |  | the sets to compare, comma-separated, each \<tree\>/\<controller\>/\<level\>; every set that lists captures, by default |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 
 ## `tyto roost gaps`
 
@@ -194,6 +199,19 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
 | `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
+
+## `tyto roost pci`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
+| `platform` | flag |  | the platform tree to write into; required |
+| `computer` | flag |  | the computer of its hardware that was listed; required |
+| `name` | flag |  | the name of the layout, as that of the firmware level; required |
+| `from` | flag |  | where the listings were taken, in words that the file keeps; required |
+| `firmware` | flag |  | the firmware the listings were taken at, as \<kind\>[/\<class\>].\<firmware\>=\<version\>, with commas between |
+| `parts` | flag |  | the components that functions are of, as \<address\>=\<component\>, with commas between |
+| `replace` | flag |  | write in place of a layout of that name |
 
 ## `tyto roost scaffold`
 
@@ -221,6 +239,8 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own |
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
 | `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |
+| `node-number` | flag, file | `1` | the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id |
+| `place` | flag, file |  | the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured |
 | `test-ca` | flag, file | `false` | attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root |
 | `inventory` | flag, file |  | the file to write each node's record to |
 | `replay-writes` | flag, file | `refuse` | what a write does: refuse, as the family refuses it, or pin, stored as an operator pin |
@@ -228,7 +248,8 @@ reads is refused, naming it, except those that begin `TYTO_TEST_`, which belong 
 | `bundle` | flag, file |  | the bundle of the --platform tree the node runs; the tree's only one, by default |
 | `scenario` | flag, file |  | the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family |
 | `machine` | flag, file |  | the machine the scenario starts; the only one it applies to, by default; only with --scenario |
-| `vm` | flag, file |  | YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it |
+| `vm` | flag, file |  | YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, and the speed it shows), state-port (true for a port on which the guest reads the state of its machine), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it |
+| `host-program` | flag, file |  | a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu |
 | `no-sandbox` | flag, file | `false` | run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate |
 | `emulate` | flag, file |  | the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox |
 | `image` | flag, file |  | the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning |

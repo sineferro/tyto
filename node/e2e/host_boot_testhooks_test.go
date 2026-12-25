@@ -15,11 +15,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/testing/guest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // The boot options that the counted machine shows as a host in the program, and the device that each stands for.
@@ -90,7 +91,7 @@ const slirpHost = "10.0.2.2"
 // patchBoot writes the system's Boot over Redfish.
 func (h *hosted) patchBoot(members string) {
 	h.t.Helper()
-	if got := h.fetch(h.t, "PATCH", h.system, `{"Boot":{`+members+`}}`); got.Status/100 != 2 {
+	if got := h.Fetch(h.t, "PATCH", h.system, `{"Boot":{`+members+`}}`); got.Status/100 != 2 {
 		h.t.Fatalf("PATCH the boot with %s = %d %s", members, got.Status, got.Body)
 	}
 }
@@ -108,7 +109,7 @@ func (h *hosted) bootShown() (b struct {
 	h.t.Helper()
 	var sys struct{ Boot any }
 	sys.Boot = &b
-	testkit.Must(h.t, json.Unmarshal(h.fetch(h.t, "GET", h.system).Body, &sys))
+	testkit.Must(h.t, json.Unmarshal(h.Fetch(h.t, "GET", h.system).Body, &sys))
 	return b
 }
 
@@ -247,11 +248,11 @@ func (h *hosted) continuousBoot(t *testing.T) {
 // in process 3, and the request that works is of process 4.
 func (h *hosted) ignoredBoot(t *testing.T) {
 	h.use(t)
-	armHost(t, h.replay, machine.FaultIgnoreOverride, "")
+	armHost(t, h.replay, statekey.FaultIgnoreOverride, "")
 	h.override("Once", "Pxe")
 	h.reset("ForceRestart")
 	h.bootedFrom("with the request ignored", "disk0")
-	if got := h.valueOf(machine.Region(hostComputer, machine.BootIgnored)); got != "Pxe" {
+	if got := h.valueOf(statekey.Region(hostComputer, statekey.BootIgnored)); got != "Pxe" {
 		t.Errorf("the machine says it ignored %q", got)
 	}
 	h.override("Once", "Pxe")
@@ -265,14 +266,14 @@ func (h *hosted) setupBoot(t *testing.T) {
 	h.override("Once", "BiosSetup")
 	h.reset("ForceRestart")
 	h.await("the request taken", func(v machine.Instant) bool {
-		got, _ := v.Value(machine.Region(hostComputer, machine.BootConsumed))
+		got, _ := v.Value(statekey.Region(hostComputer, statekey.BootConsumed))
 		return got.Text == "BiosSetup"
 	})
 	h.pid()
 	if got := h.console.firmware(); !strings.Contains(got, "FvFile(") {
 		t.Errorf("the firmware last started %q", got)
 	}
-	if got := h.valueOf(machine.Region(hostComputer, machine.BootProgress)); got == complete {
+	if got := h.valueOf(statekey.Region(hostComputer, statekey.BootProgress)); got == complete {
 		t.Error("the boot is complete in the setup")
 	}
 	h.reset("ForceRestart")
@@ -328,11 +329,11 @@ func (h *hosted) orderByGuest(t *testing.T) {
 // A host armed to find nothing to boot shows the platform's no-boot state, and boots once the fault is cleared.
 func (h *hosted) nothingToBoot(t *testing.T) {
 	h.use(t)
-	armHost(t, h.replay, machine.FaultNoBoot, "")
+	armHost(t, h.replay, statekey.FaultNoBoot, "")
 	h.reset("ForceRestart")
-	h.await("the no-boot state", reads(machine.BootProgress, noBootState))
+	h.await("the no-boot state", reads(statekey.BootProgress, noBootState))
 	h.pid()
-	clearHost(t, h.replay, machine.FaultNoBoot)
+	clearHost(t, h.replay, statekey.FaultNoBoot)
 	h.reset("ForceRestart")
 	h.bootedFrom("once it is cleared", "disk0")
 }

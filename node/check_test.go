@@ -14,15 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/admitted"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/testca"
-	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // checkErr is Check's verdict on the start of a node of m modelled at bundle, with the switches on turned on in the capture.
@@ -82,7 +81,7 @@ func TestCheckAgreesWithBind(t *testing.T) {
 		return checked
 	}
 	var mu sync.Mutex
-	reached := map[admission.Kind]bool{}
+	reached := map[string]bool{}
 	t.Run("crafted", func(t *testing.T) {
 		for _, c := range machines.ModelCases() {
 			t.Run(c.Name, func(t *testing.T) {
@@ -101,9 +100,9 @@ func TestCheckAgreesWithBind(t *testing.T) {
 					if got := agree(t, res, err); got != nil {
 						refused = true
 						mu.Lock()
-						reached[refusalKind(got)] = true
+						reached[refusalKind(got).String()] = true
 						mu.Unlock()
-						if refusalKind(got) != admission.Kind(c.Refusal) {
+						if refusalKind(got).String() != string(c.Refusal) {
 							t.Errorf("at %s the start is refused as %q, want %q", s.Bundle, refusalKind(got), c.Refusal)
 						}
 					}
@@ -116,7 +115,7 @@ func TestCheckAgreesWithBind(t *testing.T) {
 		}
 	})
 	for _, k := range []machines.Refusal{machines.Model, machines.Writes, machines.Relays, machines.Join, machines.Templates} {
-		if !reached[admission.Kind(k)] {
+		if !reached[string(k)] {
 			t.Errorf("no crafted case reaches %q", k)
 		}
 	}
@@ -151,7 +150,7 @@ func TestCheckRefusesWhatResolveDidNotMake(t *testing.T) {
 		}
 	}
 	t.Run("one Resolve made is a start", func(t *testing.T) {
-		res, err := rootCfg(t, testkit.Loopback()).resolved(t)
+		res, err := rootCfg(t, testkit.Loopback()).Resolved(t)
 		if err != nil || Check(res) != nil || bound(t, res) != nil {
 			t.Errorf("a resolved start is refused: %v", err)
 		}
@@ -248,7 +247,7 @@ func TestNewRefusedStops(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := modelledCfg(t, m, m.Bundles(t)[0])
-			res, err := r.resolved(t)
+			res, err := r.Resolved(t)
 			testkit.Must(t, err)
 			cfg := r.config()
 			c.edit(&cfg)
@@ -300,20 +299,20 @@ func TestRelayedStoredPointers(t *testing.T) {
 	if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "1024" {
 		t.Fatalf("CapacityMiB is %s before the write, want 1024", got)
 	}
-	if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
 		t.Fatalf("PATCH of the pointed property = %d %s, want it taken", got.Status, got.Body)
 	}
 	if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "2048" {
 		t.Errorf("CapacityMiB is %s after the write, want 2048", got)
 	}
-	if got := r.fetch(t, "PATCH", dimm, `{"Name":"x"}`); got.Status/100 == 2 {
+	if got := r.Fetch(t, "PATCH", dimm, `{"Name":"x"}`); got.Status/100 == 2 {
 		t.Errorf("PATCH of a property no pointer names = %d, want it refused", got.Status)
 	}
 	if got := servedLiteral(t, r, dimm, "/Name"); got != `"Dimm"` {
 		t.Errorf("Name is %s, want it unchanged", got)
 	}
 	snap := snapshotOf(t, r.n)
-	if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":4096}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":4096}`); got.Status/100 != 2 {
 		t.Fatalf("PATCH after the snapshot = %d %s, want it taken", got.Status, got.Body)
 	}
 	if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
@@ -322,24 +321,6 @@ func TestRelayedStoredPointers(t *testing.T) {
 	if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "2048" {
 		t.Errorf("CapacityMiB is %s after the restore, want the 2048 the snapshot holds", got)
 	}
-}
-
-// pointedRelay is the relay machine with its relayed controller's memory module writable at CapacityMiB, a stored
-// setting named by pointer, and the module's path.
-func pointedRelay(t *testing.T) (*machines.M, string) {
-	t.Helper()
-	const dimm = "/redfish/v1/Systems/Board_0/Memory/Dimm_0"
-	return craftedRelay(t,
-		machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "{resources: ["+dimm+"]}",
-			"{pointers: [{pointer: /CapacityMiB, kind: number}]}"),
-		machines.Replace("machines/relay.yaml", "    path: "+dimm+"\n    style: relay\n    allow: GET\n",
-			"    path: "+dimm+"\n    style: relay\n    allow: GET, PATCH\n")), dimm
-}
-
-// craftedRelay is the relay machine of a test roost made with changes.
-func craftedRelay(t *testing.T, changes ...machines.Change) *machines.M {
-	t.Helper()
-	return machines.CraftedNamed(t, "relay", changes...)
 }
 
 // Only a family that gives no form for a write is the writes refusal: any other failure of a controller to build is no
@@ -363,30 +344,7 @@ func TestControllerFailureIsNoRefusal(t *testing.T) {
 	if err := started(controller.MaxAccounts); err != nil {
 		t.Fatalf("New with %d accounts = %v, want it to start", controller.MaxAccounts, err)
 	}
-	if err := started(controller.MaxAccounts + 1); err == nil || refusalKind(err) != "other" {
+	if err := started(controller.MaxAccounts + 1); err == nil || refusalKind(err).String() != "other" {
 		t.Errorf("New with %d accounts = %v, want an error that is no refusal", controller.MaxAccounts+1, err)
-	}
-}
-
-// A model reads the bodies the capture holds, not copies of them, so that a start of a large capture holds it once.
-func TestInputsShareTheCapture(t *testing.T) {
-	t.Parallel()
-	m := machines.Named(t, "relay")
-	res, err := modelledCfg(t, m, m.Bundles(t)[0]).resolved(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := map[string]*byte{}
-	for r := range res.Store().Lent() {
-		held[r.Path] = &r.Body[0]
-	}
-	in := inputsOf(res, recorded.New(res.Store())).Resources
-	if len(in) == 0 {
-		t.Fatal("the model reads nothing: the case below tests nothing")
-	}
-	for _, r := range in {
-		if &r.Body[0] != held[r.Path] {
-			t.Errorf("%s: the model reads a copy of the body", r.Path)
-		}
 	}
 }

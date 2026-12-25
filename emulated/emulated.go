@@ -24,11 +24,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/internal/atrest"
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/tyto/internal/dirlock"
 )
 
 // The failures of Open, each a fixed word.
@@ -115,7 +114,7 @@ type Config struct {
 type Controller struct {
 	cfg   Config
 	args  []string
-	parts []i2c.Device
+	parts []Part
 	// reconfigured holds that a CPLD configured itself again, until the node looks.
 	reconfigured chan struct{}
 	lock         *os.File
@@ -173,6 +172,9 @@ func Open(cfg Config) (*Controller, error) {
 		slices.ContainsFunc(cfg.Recipe.Storage, func(s platform.RecipeStorage) bool { return s.Index == nil }) {
 		return nil, ErrSettings
 	}
+	if err := Playable("", cfg.Recipe); err != nil {
+		return nil, err
+	}
 	// The emulator runs in the directory, so that a name it is handed is the controller's file and none of ours.
 	var err error
 	if cfg.Directory, err = filepath.Abs(cfg.Directory); err != nil {
@@ -203,7 +205,7 @@ func Open(cfg Config) (*Controller, error) {
 	for _, port := range cfg.Forwards {
 		forwards[port] = &net.UnixAddr{Name: forwardSocket(cfg.Directory, port), Net: "unix"}
 	}
-	if _, err := commandLine(cfg.Recipe, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
+	if _, err := commandLine(cfg.Recipe, parts, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
 		cfg.Forwards); err != nil {
 		return nil, err
 	}
@@ -219,7 +221,7 @@ func Open(cfg Config) (*Controller, error) {
 	if err := os.MkdirAll(cfg.Directory, 0o700); err != nil {
 		return nil, ErrDirectory
 	}
-	lock, err := atrest.Lock(cfg.Clock, cfg.Directory, true)
+	lock, err := dirlock.Lock(cfg.Clock, cfg.Directory, true)
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		return nil, ErrInUse
@@ -308,8 +310,8 @@ func (c *Controller) command() error {
 	if a := c.PacketAddr(); a != nil {
 		packets = a.String()
 	}
-	args, err := commandLine(c.cfg.Recipe, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox, c.cfg.Links,
-		c.cfg.Forwards)
+	args, err := commandLine(c.cfg.Recipe, c.parts, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox,
+		c.cfg.Links, c.cfg.Forwards)
 	if err != nil {
 		return err
 	}
@@ -347,7 +349,9 @@ func resolve(addr string) (*net.UDPAddr, error) {
 
 // Start launches the emulator unless one runs. It returns at once, with the number of the run it launches, which that
 // run's words carry: a word of a run before it is one that the run's end has made out of date. Where one runs when the
-// order is carried out, no run bears the number, and the next start's is the one after it.
+// order is carried out, no run bears the number, and the next start's is the one after it. A run whose process has died runs
+// until its loss is taken: a Start before that launches nothing, and the word of the loss comes after it. One made once Lost
+// is true, or the word was told, launches.
 func (c *Controller) Start() uint64 { return c.order(start) }
 
 // Stop kills the emulator, keeping the storage. It returns at once.
@@ -414,7 +418,7 @@ func (c *Controller) removeSockets() {
 	for _, a := range c.forwards {
 		paths = append(paths, a.Name)
 	}
-	for i := range wired(c.cfg.Recipe) {
+	for i := range c.parts {
 		paths = append(paths, socketPath(dir, i), controllerPath(dir, i))
 	}
 	for _, p := range paths {

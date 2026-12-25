@@ -216,6 +216,27 @@ func TestScheduleAdd(t *testing.T) {
 	})
 }
 
+// The acts' vocabulary, which an entry is judged by, is built as the first node with a schedule starts, so that no add waits for
+// it, and once for the nodes of a process. It is the process's, which a case running beside it could build: it runs alone.
+func TestScheduleReady(t *testing.T) {
+	operator.Forget()
+	b := scheduling(&planned{})
+	b.Schedule = nil
+	handler(secret, b)
+	if operator.Vocabulary() != nil {
+		t.Error("a node without a schedule built the vocabulary that only a schedule needs")
+	}
+	handler(secret, scheduling(&planned{}))
+	first := operator.Vocabulary()
+	if first == nil {
+		t.Fatal("a node with a schedule left the vocabulary to its first add")
+	}
+	handler(secret, scheduling(&planned{}))
+	if operator.Vocabulary() != first {
+		t.Error("a second node built a vocabulary of its own")
+	}
+}
+
 func TestScheduleClear(t *testing.T) {
 	t.Parallel()
 	t.Run("the clear route", func(t *testing.T) {

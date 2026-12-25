@@ -21,15 +21,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/testca"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
 	"github.com/sineferro/tyto/testing/spdmtest"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // attestedPart is the part the attest machine's platform measures, as the platform states it.
@@ -93,7 +93,7 @@ func integrityIn(t *testing.T, body []byte) integrity {
 // servedIntegrity is the integrity resource at path as r serves it.
 func servedIntegrity(t *testing.T, r *replay, path string) integrity {
 	t.Helper()
-	got := r.fetch(t, "GET", path)
+	got := r.Fetch(t, "GET", path)
 	if got.Status != 200 {
 		t.Fatalf("GET %s = %d", path, got.Status)
 	}
@@ -171,7 +171,7 @@ func TestMeasurementsFollowTheMachine(t *testing.T) {
 		want := resourceAt(t, r.store, unmeasured).Body
 		flashed(t, r, "nic1", "1.1")
 		realised(t, r)
-		if got := r.fetch(t, "GET", unmeasured); got.Status != 200 || !bytes.Equal(got.Body, want) {
+		if got := r.Fetch(t, "GET", unmeasured); got.Status != 200 || !bytes.Equal(got.Body, want) {
 			t.Errorf("an unmeasured part's integrity resource after its image changed reads %d %.300s, want it as captured",
 				got.Status, got.Body)
 		}
@@ -238,7 +238,7 @@ func TestSymptomsDropped(t *testing.T) {
 	if certificateString(t, r, cert) == "" {
 		t.Error("restored, the part's certificate is still missing, want the symptom dropped")
 	}
-	serial, _ := r.n.Machine().View().Value(machine.Serial(part.Part))
+	serial, _ := r.n.Machine().View().Value(statekey.Serial(part.Part))
 	arming(t, r, "arm", part.Part, platform.SymptomMissingCertificate)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace",
 		`{"component":"`+part.Part+`","serial":"`+serial.Text+`"}`)
@@ -283,7 +283,7 @@ func verified(t *testing.T, r *replay, part platform.AttestedPart, root []byte, 
 	t.Helper()
 	in := servedIntegrity(t, r, part.Integrity)
 	var cert struct{ CertificateString, CertificateType, Fingerprint string }
-	got := r.fetch(t, "GET", in.cert)
+	got := r.Fetch(t, "GET", in.cert)
 	if got.Status != 200 {
 		t.Fatalf("GET %s = %d", in.cert, got.Status)
 	}
@@ -319,7 +319,7 @@ func verified(t *testing.T, r *replay, part platform.AttestedPart, root []byte, 
 		return nil, errChain
 	}
 	nonce := bytes.Repeat([]byte{0x5a}, 32)
-	got = r.fetch(t, "POST", in.signedAct, `{"Nonce":"`+hex.EncodeToString(nonce)+`","SlotId":0,"MeasurementIndices":[255]}`)
+	got = r.Fetch(t, "POST", in.signedAct, `{"Nonce":"`+hex.EncodeToString(nonce)+`","SlotId":0,"MeasurementIndices":[255]}`)
 	if got.Status != 200 {
 		return nil, errEvidence
 	}
@@ -359,7 +359,7 @@ func rootOf(t *testing.T, n *node.Node) []byte {
 // caReplicas serves the two replicas of deployment that cfg's node has, attesting with ca, until the test ends.
 func caReplicas(t *testing.T, cfg rig, deployment string, ca *testca.CA) []*replay {
 	t.Helper()
-	res, err := cfg.resolved(t)
+	res, err := cfg.Resolved(t)
 	testkit.Must(t, err)
 	ncfg := cfg.config()
 	ncfg.TestCA = ca
@@ -369,8 +369,7 @@ func caReplicas(t *testing.T, cfg rig, deployment string, ca *testca.CA) []*repl
 	var out []*replay
 	for _, n := range nodes {
 		nodetest.Serving(t, n)
-		out = append(out, &replay{n: n, clk: clk, store: cfg.Capture, client: wireClient(t, n.RedfishAddr().String()),
-			account: replayAccount})
+		out = append(out, &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk, store: cfg.Capture})
 	}
 	return out
 }
@@ -422,7 +421,7 @@ func TestTestCA(t *testing.T) {
 
 		off := firstModelled(t, m)
 		in := integrityIn(t, resourceAt(t, off.store, part.Integrity).Body)
-		got := off.fetch(t, "GET", in.cert)
+		got := off.Fetch(t, "GET", in.cert)
 		if want := resourceAt(t, off.store, in.cert).Body; got.Status != 200 || !bytes.Equal(got.Body, want) {
 			t.Errorf("with the test CA off the certificate reads %d %.200s, want it as captured", got.Status, got.Body)
 		}
@@ -452,7 +451,7 @@ func bodiesAt(t *testing.T, r *replay, paths []string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, p := range paths {
-		got := r.fetch(t, "GET", p)
+		got := r.Fetch(t, "GET", p)
 		if got.Status != 200 {
 			t.Fatalf("GET %s = %d", p, got.Status)
 		}
@@ -603,7 +602,7 @@ func TestSignedMeasurementsParameters(t *testing.T) {
 	r := caReplicas(t, modelledCfg(t, m, m.Bundles(t)[0]), "deploy-p", ca)[0]
 	in := servedIntegrity(t, r, part.Integrity)
 	var cert struct{ CertificateString string }
-	testkit.Must(t, json.Unmarshal(r.fetch(t, "GET", in.cert).Body, &cert))
+	testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", in.cert).Body, &cert))
 	leaf, _ := pem.Decode([]byte(cert.CertificateString))
 	if leaf == nil {
 		t.Fatal("the certificate holds no PEM block")
@@ -639,7 +638,7 @@ func TestSignedMeasurementsParameters(t *testing.T) {
 		{`{"MeasurementIndices":1}`, nil, nil, ""},
 		{`{"Measurements":[1]}`, nil, nil, ""},
 	} {
-		got := r.fetch(t, "POST", in.signedAct, c.body)
+		got := r.Fetch(t, "POST", in.signedAct, c.body)
 		if c.asked == nil {
 			_, id := errorObject(t, got.Body)
 			if got.Status != 400 || strings.Contains(id, "ActionNotSupported") ||
@@ -665,10 +664,10 @@ func TestSignedMeasurementsParameters(t *testing.T) {
 	// With no nonce given, the evidence is drawn from the instant: the same at one, and a fresh nonce at the next.
 	nonceAt := func() []byte {
 		var signed struct{ SignedMeasurements string }
-		testkit.Must(t, json.Unmarshal(r.fetch(t, "POST", in.signedAct, `{}`).Body, &signed))
+		testkit.Must(t, json.Unmarshal(r.Fetch(t, "POST", in.signedAct, `{}`).Body, &signed))
 		raw, err := base64.StdEncoding.DecodeString(signed.SignedMeasurements)
 		testkit.Must(t, err)
-		if again := r.fetch(t, "POST", in.signedAct, `{}`).Body; !bytes.Contains(again, []byte(signed.SignedMeasurements)) {
+		if again := r.Fetch(t, "POST", in.signedAct, `{}`).Body; !bytes.Contains(again, []byte(signed.SignedMeasurements)) {
 			t.Error("one request at one instant signs two transcripts")
 		}
 		_, _, n, err := evidence(raw, pub)

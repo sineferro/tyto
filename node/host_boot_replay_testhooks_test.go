@@ -12,12 +12,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // carried is a VM that tells of each order once it has carried it out.
@@ -47,7 +48,7 @@ type bootReplay struct {
 
 func replayedBoots(t *testing.T) *bootReplay {
 	t.Helper()
-	cfg, p := runnable(t)
+	cfg, p := hostRunnable(t)
 	cfg.Host.Network = &vm.Network{HTTP: bootAddress}
 	path, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "boot.rec"))
 	testkit.Must(t, err)
@@ -113,7 +114,7 @@ func (b *bootReplay) until(what string) string {
 func (b *bootReplay) booted(what, node string) {
 	b.t.Helper()
 	b.started(what, node)
-	b.reads(machine.BootProgress, "SystemHardwareInitializationComplete")
+	b.reads(statekey.BootProgress, "SystemHardwareInitializationComplete")
 	testkit.Must(b.t, b.host.v.Type("boots\n"))
 	b.until("guest boots")
 	if m := b.proc.Mismatch(); m != "" {
@@ -135,7 +136,7 @@ func (b *bootReplay) reads(region, want string) {
 	m := b.r.n.Machine()
 	for {
 		_, more, _ := m.Events(m.View().Seq()) // before the look, or a change between the two is never waited for
-		if v, _ := m.View().Value(machine.Region(computer, region)); v.Text == want {
+		if v, _ := m.View().Value(statekey.Region(theComputer, region)); v.Text == want {
 			return
 		}
 		nodetest.Within(b.t, more)
@@ -152,7 +153,7 @@ func (b *bootReplay) do(from machine.Source, a machine.Act) {
 // reset resets the host, and returns once the VM has carried that out.
 func (b *bootReplay) reset() {
 	b.t.Helper()
-	b.do(replayBMC, machine.Reset{Target: computer, Class: machine.HostReset})
+	b.do(bmcSource, machine.Reset{Target: theComputer, Class: machine.HostReset})
 	hostSettled(b.t, b.r)
 	for nodetest.Within(b.t, b.host.Out) != "reset" {
 	}
@@ -183,15 +184,13 @@ func (b *bootReplay) first(name string) []byte {
 	return qemutest.NVStanding(img, qemutest.EntryName(numbers[0]))
 }
 
-var replayBMC = machine.Source{Kind: machine.Controller, ID: "bmc"}
-
 // Boots of a real firmware play through the node's VM as they were recorded: the program is given a store that asks for what
 // the machine was asked for, and the machine follows what the firmware then did.
 func TestHostBootReplay(t *testing.T) {
 	b := replayedBoots(t)
 	b.started("with nothing asked", "NVMe(")
 	pxe := func(continuous bool) {
-		b.do(replayBMC, machine.Boot{Computer: computer, Target: "Pxe", Mode: "UEFI", Continuous: continuous})
+		b.do(bmcSource, machine.Boot{Computer: theComputer, Target: "Pxe", Mode: "UEFI", Continuous: continuous})
 	}
 	t.Run("T-HOST-043", func(t *testing.T) {
 		b.t = t
@@ -205,14 +204,14 @@ func TestHostBootReplay(t *testing.T) {
 			}
 			b.booted("with the override", "MAC(")
 		}
-		b.do(replayBMC, machine.Boot{Computer: computer, Disabled: true})
+		b.do(bmcSource, machine.Boot{Computer: theComputer, Disabled: true})
 		b.reset()
 		b.proc.GoOn()
 		b.booted("with none", "NVMe(")
 	})
 	t.Run("T-HOST-047", func(t *testing.T) {
 		b.t = t
-		b.do(machine.Source{Kind: machine.Operator}, machine.Fault{Target: computer, Name: machine.FaultIgnoreOverride})
+		b.do(machine.Source{Kind: machine.Operator}, machine.Fault{Target: theComputer, Name: statekey.FaultIgnoreOverride})
 		pxe(false)
 		was, err := os.ReadFile(b.vars)
 		testkit.Must(t, err)
@@ -222,7 +221,7 @@ func TestHostBootReplay(t *testing.T) {
 		}
 		b.proc.GoOn()
 		b.booted("with the request ignored", "NVMe(")
-		b.reads(machine.BootIgnored, "Pxe")
+		b.reads(statekey.BootIgnored, "Pxe")
 		pxe(false)
 		b.plays(4)
 		b.reset()
@@ -231,11 +230,11 @@ func TestHostBootReplay(t *testing.T) {
 			t.Error("the store does not ask for the request")
 		}
 		b.booted("with the request after it", "MAC(")
-		b.reads(machine.BootIgnored, "")
+		b.reads(statekey.BootIgnored, "")
 	})
 	t.Run("T-HOST-051", func(t *testing.T) {
 		b.t = t
-		b.do(replayBMC, machine.Boot{Computer: computer, Target: "UefiHttp", Mode: "UEFI"})
+		b.do(bmcSource, machine.Boot{Computer: theComputer, Target: "UefiHttp", Mode: "UEFI"})
 		b.plays(5)
 		b.reset()
 		b.begun()

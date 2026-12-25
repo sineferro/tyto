@@ -15,16 +15,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/view/https"
+	"github.com/sineferro/tyto/view/ipmi"
 )
 
 // closing is a listener that notes its Close.
@@ -70,9 +73,9 @@ func TestNew(t *testing.T) {
 				return c, nil
 			}
 		}
-		was, wasShared := listen, listenShared
-		listen, listenShared = kept(was), kept(wasShared)
-		t.Cleanup(func() { listen, listenShared = was, wasShared })
+		was := listen
+		listen = kept(was)
+		t.Cleanup(func() { listen = was })
 		if _, err := rootCfg(t, "nonsense").New(t, clock.NewDriven(epoch)); err == nil {
 			t.Fatal("New with a bad admin address succeeded")
 		}
@@ -95,19 +98,9 @@ func servedOf(t *testing.T, res *admission.Resolved, replicas int) []*replay {
 	var out []*replay
 	for _, n := range nodes {
 		nodetest.Serving(t, n)
-		out = append(out, &replay{n: n, client: wireClient(t, n.RedfishAddr().String()), account: replayAccount})
+		out = append(out, &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n})
 	}
 	return out
-}
-
-// captured defects, by the row of run validity that names each.
-func rowsOf(r *replay) (rows []string) {
-	for _, s := range r.n.Validity().Source {
-		if s.Name == "captured defect" {
-			rows = append(rows, s.Controller+": "+s.Value.(string)+" from "+s.From)
-		}
-	}
-	return rows
 }
 
 // A resource of the capture whose body holds a member the model binds is bound when it is strict, and bound by nothing
@@ -168,17 +161,11 @@ func TestCapturedDefectModel(t *testing.T) {
 			if len(rows) != 0 {
 				t.Errorf("the model binds %v at the defect's path", rows)
 			}
-			if got := rowsOf(r); !slices.Equal(got, []string{"bmc: " + inlet + " duplicate-name from capture"}) {
+			if got := capturedDefects(r.n); !slices.Equal(got, []string{"bmc: " + inlet + " duplicate-name from capture"}) {
 				t.Errorf("run validity lists %q, want the defect once", got)
 			}
-			if got := r.fetch(t, "GET", inlet); got.Status != 200 || string(got.Body) != broken {
+			if got := r.Fetch(t, "GET", inlet); got.Status != 200 || string(got.Body) != broken {
 				t.Errorf("GET = %d %q, want the captured bytes", got.Status, got.Body)
-			}
-			// What the model derives from reads members leniently, so the defect is kept from it, not only refused by it.
-			for _, in := range inputsOf(r.n.res, r.n.tree).Resources {
-				if in.Path == inlet {
-					t.Error("the model derives from the defect's body")
-				}
 			}
 		})
 		t.Run("a stated row at a defect's path refuses the reference that declares it", func(t *testing.T) {
@@ -189,37 +176,6 @@ func TestCapturedDefectModel(t *testing.T) {
 			}
 		})
 	})
-}
-
-// expanding is a capture of one expand of the resource at /d, whose body is a Thing's, a declared defect where defect is
-// set.
-type expanding struct{ defect bool }
-
-func (e expanding) Resource(path string) (controller.Resource, bool) {
-	return controller.Resource{Status: 200, Defect: e.defect,
-		Body: []byte(`{"@odata.type":"#Thing.v1_0_0.Thing","Name":"a","Name":"b"}`)}, path == "/d"
-}
-func (expanding) NotReady(string) ([]byte, bool) { return nil, false }
-func (expanding) Relayed(string) bool            { return false }
-func (expanding) Asked(string, string) (controller.Resource, bool) {
-	return controller.Resource{}, false
-}
-func (expanding) Conditional(string, string) (controller.Resource, bool) {
-	return controller.Resource{}, false
-}
-func (expanding) Expands() []controller.Queried {
-	return []controller.Queried{{Path: "/d", Query: "$expand=.", Answer: controller.Resource{Status: 200}}}
-}
-
-// The depth a captured expand reaches is the capture's, unless the expanded resource is a defect, whose type is unread.
-func TestCapturedDefectReached(t *testing.T) {
-	t.Parallel()
-	rules := map[string]profile.Value[profile.Expansion]{"Thing": {V: profile.Expansion{Levels: 1}, From: profile.Manual}}
-	for defect, want := range map[bool]profile.From{false: profile.Capture, true: profile.Manual} {
-		if got := reached(rules, expanding{defect}); got["Thing"].From != want {
-			t.Errorf("defect %v: the depth is from %v, want %v", defect, got["Thing"].From, want)
-		}
-	}
 }
 
 // relayExpandRefusal is the refusal the relayed controller's profile gives an expand of kind it does not serve.
@@ -240,8 +196,8 @@ func synthesised(t *testing.T, r *replay, n int) {
 // notSynthesised fails unless the expand of ACC_n's Ports gets the profile's answer to an unsupported expand.
 func notSynthesised(t *testing.T, what string, r *replay, n int) {
 	t.Helper()
-	refusedAs(t, what+": GET ACC_"+strconv.Itoa(n)+"'s Ports expand", r.fetch(t, "GET", qryLinkSet(n)+"?"+levelsTwo),
-		relayOf(r.profile).Errors, relayExpandRefusal(r.profile, "PortCollection"))
+	refusedAs(t, what+": GET ACC_"+strconv.Itoa(n)+"'s Ports expand", r.Fetch(t, "GET", qryLinkSet(n)+"?"+levelsTwo),
+		relayOf(r.Profile).Errors, relayExpandRefusal(r.Profile, "PortCollection"))
 }
 
 // withExpands serves the reference records with a captured Ports expand per ACC_ expands names, each inlined from the
@@ -383,7 +339,7 @@ func TestSynthesis(t *testing.T) {
 		if want := wantInlined(t, r.store, resourceAt(t, r.store, p.Target).Body, 2); !bytes.Equal(want, p.Answer.Body) {
 			t.Fatal("the captured expand is not its bodies inlined: the fixture and the rule disagree")
 		}
-		asCaptured(t, "GET the captured expand", r.fetch(t, "GET", p.Target+"?"+levelsTwo), *p.Answer)
+		asCaptured(t, "GET the captured expand", r.Fetch(t, "GET", p.Target+"?"+levelsTwo), *p.Answer)
 		others := 0
 		for n := 1; n <= qryAccels; n++ {
 			if qryLinkSet(n) != p.Target {
@@ -403,13 +359,13 @@ func TestSynthesis(t *testing.T) {
 		coll := resourceAt(t, r.store, qryLinkSet(other)).Body
 		for q, want := range map[string][]byte{
 			levelsOne: wantInlined(t, r.store, coll, 1), "$expand=.($levels=3)": wantInlined(t, r.store, coll, 3),
-			"$expand=*($levels=2)": wantExpanded(t, r.store, coll, rf.Expand{Kind: '*', Levels: 2}, 1<<10),
-			"$expand=~($levels=2)": wantExpanded(t, r.store, coll, rf.Expand{Kind: '~', Levels: 2}, 1<<10),
+			"$expand=*($levels=2)": wantExpanded(t, r.store, coll, rfbody.Expand{Kind: '*', Levels: 2}, 1<<10),
+			"$expand=~($levels=2)": wantExpanded(t, r.store, coll, rfbody.Expand{Kind: '~', Levels: 2}, 1<<10),
 		} {
 			expandsAs(t, r, qryLinkSet(other)+"?"+q, want, relayedAs(r))
 		}
-		refusedAs(t, "GET a Ports expand past the profile's levels", r.fetch(t, "GET", qryLinkSet(other)+"?$expand=.($levels=4)"),
-			relayOf(r.profile).Errors, relayExpandRefusal(r.profile, "PortCollection"))
+		refusedAs(t, "GET a Ports expand past the profile's levels", r.Fetch(t, "GET", qryLinkSet(other)+"?$expand=.($levels=4)"),
+			relayOf(r.Profile).Errors, relayExpandRefusal(r.Profile, "PortCollection"))
 		accel := resourceAt(t, r.store, qryAccel(other)).Body
 		expandsAs(t, r, qryAccel(other)+"?$expand=.($levels=3)", wantInlined(t, r.store, accel, 3), relayedAs(r))
 
@@ -426,7 +382,7 @@ func TestSynthesis(t *testing.T) {
 		if !ok {
 			t.Fatal("the dump's expand was not imported as a query")
 		}
-		asCaptured(t, "GET the dump's captured expand", kept.fetch(t, "GET", qryLinkSet(1)+"?"+levelsTwo), held)
+		asCaptured(t, "GET the dump's captured expand", kept.Fetch(t, "GET", qryLinkSet(1)+"?"+levelsTwo), held)
 
 		// A body missing, captured as an error, or no object, stops that ACC_'s synthesis alone.
 		broken := withExpands(t, func(recs []answerer.Record, _ map[int][]byte) {
@@ -478,7 +434,7 @@ func TestSynthesis(t *testing.T) {
 			off := withExpands(t, func(_ []answerer.Record, e map[int][]byte) { e[1] = change(e[1]) })
 			notSynthesised(t, name, off, 2)
 			held, _ := off.store.Query(qryLinkSet(1), levelsTwo)
-			asCaptured(t, name+": GET the captured expand", off.fetch(t, "GET", qryLinkSet(1)+"?"+levelsTwo), held)
+			asCaptured(t, name+": GET the captured expand", off.Fetch(t, "GET", qryLinkSet(1)+"?"+levelsTwo), held)
 		}
 
 		// The captured ACC_'s own body missing leaves nothing to check against.
@@ -497,7 +453,7 @@ func TestSynthesis(t *testing.T) {
 			if !ok {
 				t.Fatalf("ACC_%d's captured expand was not imported", n)
 			}
-			asCaptured(t, "GET a captured expand of two", two.fetch(t, "GET", qryLinkSet(n)+"?"+levelsTwo), held)
+			asCaptured(t, "GET a captured expand of two", two.Fetch(t, "GET", qryLinkSet(n)+"?"+levelsTwo), held)
 		}
 
 		// Ports that link more than their Metrics, as some accelerators' do, have every such link inlined, and the
@@ -515,7 +471,7 @@ func TestSynthesis(t *testing.T) {
 			return recs
 		}
 		linked := expandsOn(t, assembled, func([]answerer.Record, map[int][]byte) {})
-		if !bytes.Contains(linked.fetch(t, "GET", qryLinkSet(1)+"?"+levelsTwo).Body, []byte(`"Name":"Port Assembly"`)) {
+		if !bytes.Contains(linked.Fetch(t, "GET", qryLinkSet(1)+"?"+levelsTwo).Body, []byte(`"Name":"Port Assembly"`)) {
 			t.Fatal("the captured expand inlines no port's Assembly")
 		}
 		synthesised(t, linked, 2)
@@ -538,10 +494,10 @@ func TestSynthesis(t *testing.T) {
 			return recs
 		}, func([]answerer.Record, map[int][]byte) {})
 		notSynthesised(t, "a captured expand past the bounds", padded, 2)
-		if d := divergences(padded); d != 1 {
+		if d := divergences(padded.n); d != 1 {
 			t.Errorf("a check refused at the bounds lists %d divergences, want 1", d)
 		}
-		if d := divergences(kept); d != 0 {
+		if d := divergences(kept.n); d != 0 {
 			t.Errorf("a check within the bounds lists %d divergences", d)
 		}
 	})
@@ -559,7 +515,7 @@ func TestRequestsDroppedAcrossLives(t *testing.T) {
 		machines.Sample(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
 			r := firstModelled(t, m)
 			for range 20 {
-				r.fetch(t, "GET", "/redfish/v1/EvidenceOfAProbe")
+				r.Fetch(t, "GET", "/redfish/v1/EvidenceOfAProbe")
 			}
 			before := accounted(t, r.n)
 			if err := r.n.relive(); err != nil {
@@ -571,4 +527,15 @@ func TestRequestsDroppedAcrossLives(t *testing.T) {
 			}
 		})
 	})
+}
+
+// TestConnectionCaps holds the caps that platform data is judged by to those the listeners keep.
+func TestConnectionCaps(t *testing.T) {
+	if https.DefaultConns != platform.DefaultConns || https.MaxConns != platform.MaxConns {
+		t.Errorf("the listener keeps %d and %d, platform data states %d and %d", https.DefaultConns, https.MaxConns,
+			platform.DefaultConns, platform.MaxConns)
+	}
+	if ipmi.DefaultSessions != platform.DefaultSessions {
+		t.Errorf("the IPMI server keeps %d sessions, platform data states %d", ipmi.DefaultSessions, platform.DefaultSessions)
+	}
 }

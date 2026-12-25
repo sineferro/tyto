@@ -9,11 +9,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 )
 
 // formsServed serves m's sanitized capture on its family as edit changes it, with pins taken as writes and the seed
@@ -61,7 +61,7 @@ func TestServedErrorHeads(t *testing.T) {
 				profile.Page:  manual([][]string{{"X-Never", "1"}}),
 			}
 		})
-		got := r.fetch(t, "GET", "/redfish/v1/Systems/TytoNoSuchSystem")
+		got := r.Fetch(t, "GET", "/redfish/v1/Systems/TytoNoSuchSystem")
 		if want := []string{"X-Absent", "Content-Length", "Date"}; got.Status != 404 || !slices.Equal(names(got.Headers), want) ||
 			len(got.Body) != 0 || wire.Values(got.Headers, "X-Absent")[0] != "1" {
 			t.Errorf("GET of an unknown system = %d %v %q, want an empty 404 on the stated head %v", got.Status, got.Headers,
@@ -123,11 +123,11 @@ func TestServedSeededTags(t *testing.T) {
 			}
 			pinned := func(seed string) (captured, served *wire.Response) {
 				r := formsServed(t, m, seed, edit)
-				captured = r.fetch(t, "GET", path)
-				if got := r.fetch(t, "PATCH", path, `{"Name":"Pinned"}`); got.Status/100 != 2 {
+				captured = r.Fetch(t, "GET", path)
+				if got := r.Fetch(t, "PATCH", path, `{"Name":"Pinned"}`); got.Status/100 != 2 {
 					t.Fatalf("%s: PATCH %s = %d, want it pinned", m.Name, path, got.Status)
 				}
-				return captured, r.fetch(t, "GET", path)
+				return captured, r.Fetch(t, "GET", path)
 			}
 			captured, a := pinned("seed-a")
 			_, again := pinned("seed-a")
@@ -156,10 +156,10 @@ func TestServedBodyTags(t *testing.T) {
 		m := machines.Named(t, "forms")
 		pinned := func(rule profile.ETag) (string, *string) {
 			r := formsServed(t, m, "body-tags", func(p *profile.Profile) { p.Bodies.ETag = manual(rule) })
-			if got := r.fetch(t, "PATCH", m.System(), `{"Name":"Pinned"}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", m.System(), `{"Name":"Pinned"}`); got.Status/100 != 2 {
 				t.Fatalf("PATCH = %d, want it pinned", got.Status)
 			}
-			got := r.fetch(t, "GET", m.System())
+			got := r.Fetch(t, "GET", m.System())
 			var v struct {
 				Tag *string `json:"@odata.etag"`
 			}

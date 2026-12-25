@@ -7,8 +7,8 @@ package node
 import (
 	"slices"
 
+	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	surf "github.com/sineferro/tyto/view/life"
@@ -45,7 +45,7 @@ func (n *Node) Bundle() string {
 func (n *Node) Lives() int { return n.lifeNow().number }
 
 // Rows are the rows of the binding the node serves now, none for a replay.
-func (n *Node) Rows() []generate.Row {
+func (n *Node) Rows() []quantity.Row {
 	if mo := n.modelNow(); mo != nil {
 		return slices.Clone(mo.b.Rows)
 	}
@@ -58,6 +58,6 @@ func TapHosts(f func(index int) *vm.Tap) { tapping.set(f) }
 
 // Host is the virtual machine that runs the node's host, nil where none does.
 func (n *Node) Host() *vm.VM {
-	v, _ := n.vm.(*vm.VM)
+	v, _ := n.host.(*vm.VM)
 	return v
 }

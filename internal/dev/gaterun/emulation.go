@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/internal/yamlread"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
@@ -28,8 +29,8 @@ const copyPrefix = "gaterun-roost-"
 // files that are laid over a copy of the roost at dir, such as the emulation file of a platform. A file the roost has is
 // not replaced, and the copy passes the check of a roost. It gives the copy, made under parent, which the caller removes;
 // a copy that a process which has ended left under parent is removed first.
-func emulationOf(parent, dir, setup string) (string, *roostrun.Emulated, error) {
-	data, err := yamlread.ReadFile(filepath.Join(setup, "settings.yaml"), maxSettings)
+func emulationOf(ctx context.Context, parent, dir, setup string) (string, *roostrun.Emulated, error) {
+	data, err := yamlfile.ReadFile(filepath.Join(setup, "settings.yaml"), maxSettings)
 	if err != nil {
 		return "", nil, errSettings
 	}
@@ -38,8 +39,8 @@ func emulationOf(parent, dir, setup string) (string, *roostrun.Emulated, error) 
 		Password string            `yaml:"password"`
 		Roles    map[string]string `yaml:"roles"`
 	}
-	_, err = yamlread.New(yamlread.Limits{Bytes: maxSettings, Nodes: 64, Width: 16, Depth: 4}).Parse(data)
-	if err != nil || yamlread.DecodeText(data, &f) != nil || f.User == "" || f.Password == "" || f.Roles["system"] == "" {
+	_, err = yamlfile.New(yamlfile.Limits{Bytes: maxSettings, Nodes: 64, Width: 16, Depth: 4}).Parse(data)
+	if err != nil || yamlfile.DecodeText(data, &f) != nil || f.User == "" || f.Password == "" || f.Roles["system"] == "" {
 		return "", nil, errSettings
 	}
 	prune(parent)
@@ -53,7 +54,7 @@ func emulationOf(parent, dir, setup string) (string, *roostrun.Emulated, error) 
 			return "", nil, errors.New("the roost and the files over it could not be copied together")
 		}
 	}
-	if _, err := roostcheck.CheckRoost(out); err != nil {
+	if _, err := roostcheck.CheckRoost(ctx, out); err != nil {
 		_ = os.RemoveAll(out)
 		return "", nil, fmt.Errorf("the roost with the files over it: %w", err)
 	}

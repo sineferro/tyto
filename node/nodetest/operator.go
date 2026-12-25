@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // AdvancedBy asks the operator to advance the node clock by the duration given.
@@ -138,10 +138,10 @@ func SurfaceSet(t *testing.T, n Served, state, end string) int {
 }
 
 // UnmodelledOf is the node's unmodelled writes and their overflow, as status lists them.
-func UnmodelledOf(t *testing.T, n Served) ([]controller.Unmodelled, int) {
+func UnmodelledOf(t *testing.T, n Served) ([]controller.UnmodelledWrite, int) {
 	t.Helper()
 	block := StatusBlock(t, n)
-	var rows []controller.Unmodelled
+	var rows []controller.UnmodelledWrite
 	var over int
 	if raw, ok := block["unmodelledWrite"]; ok {
 		if err := json.Unmarshal(raw, &rows); err != nil {

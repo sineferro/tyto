@@ -17,9 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -176,8 +177,8 @@ func (f *liveBMC) hostless(t *testing.T) {
 		return err == nil
 	})
 	f.await(t, "the firmware to give up its boot retries", liveSettle, func() bool {
-		f.redfish("PATCH", system, `{"Boot":{"AutomaticRetryConfig":"Disabled"}}`)
-		_, body := f.redfish("GET", system, "")
+		f.redfish("PATCH", liveSystem, `{"Boot":{"AutomaticRetryConfig":"Disabled"}}`)
+		_, body := f.redfish("GET", liveSystem, "")
 		boot, _ := body["Boot"].(map[string]any)
 		return boot["AutomaticRetryConfig"] == "Disabled"
 	})
@@ -216,7 +217,7 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		}
 		return fw
 	}
-	slot := machine.Slot("bios", "fw", machine.Active)
+	slot := statekey.Slot("bios", "fw", statekey.Active)
 	is := func(want machine.Value) func(machine.Instant) bool {
 		return func(v machine.Instant) bool { got, _ := v.Value(slot); return got == want }
 	}
@@ -243,12 +244,12 @@ func TestEmulatedLiveHostFlash(t *testing.T) {
 		t.Helper()
 		f.reset(t, "On")
 		f.shows(t, "what the host read at its power on", is(want))
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 	}
 	t.Run("T-EMUC-100", func(t *testing.T) {
 		t.Run("T-EMUC-101", func(t *testing.T) {
 			qemu, image := liveSettings(t, liveRomulus)
-			recipe := filepath.Join("..", "platform", "testdata", "emulation", "romulus.yaml")
+			recipe := filepath.Join("testdata", "emulation", "romulus.yaml")
 			fw = bootMachine(parent, "stepped", qemu, image, recipe, nil)
 			flash = filepath.Join(fw.emulatedOf().Directory(), "flash1.img")
 			fw.await(t, "the host's firmware in the inventory", liveSettle, func() bool { return fw.inventoried(biosVersion) })

@@ -2,7 +2,7 @@
 
 package ipmi
 
-import "github.com/sineferro/tyto/internal/ipmi"
+import "github.com/sineferro/roost/ipmi"
 
 // Command names a command: its network function, as a request has it, and its number.
 type Command struct{ NetFn, Number uint8 }

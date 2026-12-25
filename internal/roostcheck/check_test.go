@@ -11,15 +11,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/exit"
+	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/node/blueprint"
+	"github.com/sineferro/tyto/operator"
 )
 
 // What a node refuses of a machine's start, the check of the roost refuses, naming the machine and the kind's words, and
@@ -27,26 +30,57 @@ import (
 func TestCheckRoost(t *testing.T) {
 	t.Parallel()
 	t.Run("tyto's own roost is taken", func(t *testing.T) {
-		if _, err := CheckRoost(machines.Own(t)); err != nil {
+		if _, err := CheckRoost(t.Context(), machines.Own(t)); err != nil {
 			t.Errorf("CheckRoost = %v", err)
 		}
 	})
 	for _, c := range machines.ModelCases() {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
-			_, err := CheckRoost(machines.Crafted(t, c.Changes...))
+			_, err := CheckRoost(t.Context(), machines.Crafted(t, c.Changes...))
 			if c.Refusal == machines.Taken {
 				if err != nil {
 					t.Errorf("CheckRoost = %v, want the roost taken as a node takes it", err)
 				}
 				return
 			}
-			kind := admission.Kind(c.Refusal)
+			kind, _ := admission.KindOf(err)
 			want := c.Refused() + " is refused: " + admission.Refuse(kind, nil).Error()
-			if !refusedAs(err, kind) || !strings.HasPrefix(err.Error(), want) {
+			if kind.String() != string(c.Refusal) || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("CheckRoost = %v, want %q", err, want)
 			}
 		})
+	}
+}
+
+// The check holds each place that a tree declares to every capture of it, and names the one that a capture does not bear out.
+func TestCheckRoostPlacement(t *testing.T) {
+	t.Parallel()
+	const slot, active = "/redfish/v1/Chassis/Self#/Slot", "/redfish/v1/UpdateService/FirmwareInventory/Active#/Slot"
+	check := func(places string) error {
+		_, err := CheckRoost(t.Context(), machines.Crafted(t,
+			machines.Replace("machines/levels.yaml", "Model: LEVELS-BOARD}", "Model: LEVELS-BOARD, Slot: 8, Index: 7}"),
+			// At the first level alone.
+			machines.Replace("machines/levels.yaml", "Version: IMG-ALPHA-STD-L1.bin}", "Version: IMG-ALPHA-STD-L1.bin, Slot: 8}"),
+			machines.Write("platforms/levels/placement.yaml", "apiVersion: roost/v1\nkind: Placement\nentries:\n"+places)))
+		return err
+	}
+	if err := check("  slot: {type: integer, min: 1, max: 27, at: [" + slot + "]}\n"); err != nil {
+		t.Errorf("CheckRoost = %v, want the placement taken", err)
+	}
+	for places, want := range map[string]string{
+		"  slot: {type: integer, min: 1, max: 27, at: [" + slot + ", " + active + "]}\n": "/entries/slot/at/1: " +
+			placement.ErrAbsent.Error(),
+		"  slot: {type: string, min: 1, max: 27, at: [" + slot + "]}\n": "/entries/slot/at/0: " + placement.ErrType.Error(),
+		"  slot: {type: integer, min: 1, max: 27, at: [" + slot + ", /redfish/v1/Chassis/Self#/Index]}\n": "/entries/slot/" +
+			"at/1: " + placement.ErrValue.Error(),
+		"  power: {type: string, min: 1, max: 27, at: [/redfish/v1/Systems/Self#/PowerState]}\n": "/entries/power/at/0: " +
+			placement.ErrBound.Error(),
+	} {
+		err := check(places)
+		if !refusedAs(err, admission.KindModel) || !strings.HasSuffix(err.Error(), ": placement.yaml: "+want) {
+			t.Errorf("CheckRoost = %v, want it to end in %q", err, want)
+		}
 	}
 }
 
@@ -60,8 +94,8 @@ func TestDescribe(t *testing.T) {
 		want string
 	}{
 		"the kind alone": {admission.Refuse(admission.KindModel, errors.New(canary)), "m.yaml is refused: " + model},
-		"a sentinel the cause is": {admission.Refuse(admission.KindModel, fmt.Errorf("%s: %w", canary, machine.ErrEvent)),
-			"m.yaml is refused: " + model + ": " + machine.ErrEvent.Error()},
+		"a sentinel the cause is": {admission.Refuse(admission.KindModel, fmt.Errorf("%s: %w", canary, machine.ErrUnreplaceable)),
+			"m.yaml is refused: " + model + ": " + machine.ErrUnreplaceable.Error()},
 		"the refusal's own place": {&admission.Refusal{Kind: admission.KindPlatform, Where: "platforms/p"},
 			"platforms/p is refused: the platform tree does not load"},
 		"an import's refusal, by its cause and place": {admission.Refuse(admission.KindCapture,
@@ -70,53 +104,59 @@ func TestDescribe(t *testing.T) {
 				", at requests.jsonl line 3"},
 		"a platform's sentinel": {admission.Refuse(admission.KindPlatform, fmt.Errorf("%s: %w", canary, platform.ErrReference)),
 			"m.yaml is refused: the platform tree does not load: " + platform.ErrReference.Error()},
-		"a row of a set, not the step of the model": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
-			Err: &generate.StatedError{Set: "bmc/L1", Row: 3, Err: fmt.Errorf("%s %w", canary, generate.ErrWord)}}),
-			"m.yaml is refused: " + model + ": row 3 of controllers/bmc/L1.yaml " + generate.ErrWord.Error()},
-		"a row of no index": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, generate.ErrQuantity)),
-			"m.yaml is refused: " + model + ": a row " + generate.ErrQuantity.Error()},
-		"rows over a bound together": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, generate.ErrTooLarge)),
+		"a row of a set, not the step of the model": {admission.Refuse(admission.KindModel, &blueprint.ModelError{
+			Step: "the step",
+			Err:  &quantity.StatedError{Set: "bmc/L1", Row: 3, Err: fmt.Errorf("%s %w", canary, quantity.ErrWord)}}),
+			"m.yaml is refused: " + model + ": row 3 of controllers/bmc/L1.yaml " + quantity.ErrWord.Error()},
+		"a row of no index": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, quantity.ErrQuantity)),
+			"m.yaml is refused: " + model + ": a row " + quantity.ErrQuantity.Error()},
+		"rows over a bound together": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, quantity.ErrTooLarge)),
 			"m.yaml is refused: " + model + ": the stated rows are over a bound they are read within"},
 		"rows over the bound on tries": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w %w", canary,
-			generate.ErrManyTries, generate.ErrTooLarge)), "m.yaml is refused: " + model + ": " + generate.ErrManyTries.Error()},
+			quantity.ErrManyTries, quantity.ErrTooLarge)), "m.yaml is refused: " + model + ": " + quantity.ErrManyTries.Error()},
 		"rows over the bound on places": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w %w", canary,
-			generate.ErrManyPlaces, generate.ErrTooLarge)),
-			"m.yaml is refused: " + model + ": " + generate.ErrManyPlaces.Error()},
+			quantity.ErrManyPlaces, quantity.ErrTooLarge)),
+			"m.yaml is refused: " + model + ": " + quantity.ErrManyPlaces.Error()},
 		"the step of the model where its cause is no sentinel": {admission.Refuse(admission.KindModel,
-			&node.Unmodelled{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
+			&blueprint.ModelError{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},
 		"the firmware that IPMI tells of": {admission.Refuse(admission.KindModel,
-			&node.Unmodelled{Step: "the step", Err: &node.FirmwareError{Among: []string{"a.b", "a.c"}}}),
+			&blueprint.ModelError{Step: "the step", Err: &blueprint.FirmwareError{Among: []string{"a.b", "a.c"}}}),
 			"m.yaml is refused: " + model + ": /ipmi/firmware: left out, where it could be any of a.b, a.c"},
 		"what a sensor of IPMI reads": {admission.Refuse(admission.KindModel,
-			&node.Unmodelled{Step: "the step", Err: &node.ReadingError{Set: "bmc/L2", Record: 3, Key: "source",
+			&blueprint.ModelError{Step: "the step", Err: &blueprint.ReadingError{Set: "bmc/L2", Record: 3, Key: "source",
 				Err: errors.New("the reason")}}),
 			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/sdr/3/reading/source: the reason"},
-		"what a FRU device of IPMI has": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
-			Err: &node.DeviceError{Set: "bmc/L2", Device: 2, Key: "board/serialNumber", Err: errors.New("the reason")}}),
+		"what a FRU device of IPMI has": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.DeviceError{Set: "bmc/L2", Device: 2, Key: "board/serialNumber", Err: errors.New("the reason")}}),
 			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/fru/2/board/serialNumber: the reason"},
-		"a parameter of the LAN": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
-			Err: &node.ParameterError{Set: "bmc/L2", LANError: &controller.LANError{Key: "mask", Err: controller.ErrLANPlace}}}),
+		"a parameter of the LAN": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.ParameterError{Set: "bmc/L2",
+				LANError: &controller.LANError{Key: "mask", Err: controller.ErrLANPlace}}}),
 			"m.yaml is refused: " + model + ": controllers/bmc/L2.yaml: /ipmi/lan/mask: " + controller.ErrLANPlace.Error()},
-		"an OEM command of the family": {admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step",
-			Err: &node.CommandError{Family: "fam", OEMError: &controller.OEMError{Row: 3, Key: "write/at",
+		"an OEM command of the family": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.CommandError{Family: "fam", OEMError: &controller.OEMError{Row: 3, Key: "write/at",
 				Err: controller.ErrOEMSet}}}),
 			"m.yaml is refused: " + model + ": families/fam.yaml: /ipmi/oem/value/3/write/at: " + controller.ErrOEMSet.Error()},
+		"a family of no cipher suite to offer": {admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step",
+			Err: &blueprint.SuitesError{Family: "fam"}}),
+			"m.yaml is refused: " + model + ": families/fam.yaml: /ipmi/cipherSuites/value: no cipher suite that tyto serves"},
 		"a sentinel, not the step of the model": {admission.Refuse(admission.KindModel,
-			&node.Unmodelled{Step: "the step", Err: machine.ErrStandby}),
-			"m.yaml is refused: " + model + ": " + machine.ErrStandby.Error()},
+			&blueprint.ModelError{Step: "the step", Err: machine.ErrNeverCleared}),
+			"m.yaml is refused: " + model + ": " + machine.ErrNeverCleared.Error()},
 	} {
-		if got := describe(c.ref, "m.yaml"); got != c.want || strings.Contains(got, canary) {
+		if got := c.ref.Describe("m.yaml", modelled); got != c.want || strings.Contains(got, canary) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
 	for _, place := range []error{controller.ErrLAN, controller.ErrChassis, controller.ErrIdentifyPlace,
 		controller.ErrIdentifyValue, controller.ErrBootStore} {
-		ref := admission.Refuse(admission.KindModel, &node.Unmodelled{Step: "the step", Err: place})
-		if got, want := describe(ref, "m.yaml"), "m.yaml is refused: "+model+": "+place.Error(); got != want {
+		ref := admission.Refuse(admission.KindModel, &blueprint.ModelError{Step: "the step", Err: place})
+		if got, want := ref.Describe("m.yaml", modelled), "m.yaml is refused: "+model+": "+place.Error(); got != want {
 			t.Errorf("a place of IPMI's: %q, want %q", got, want)
 		}
 	}
-	if got := describe(admission.Refuse(admission.KindBundle, nil), ""); got != "the tree has several bundles: name one" {
+	if got := admission.Refuse(admission.KindBundle, nil).Describe("", modelled); got !=
+		"the tree has several bundles: name one" {
 		t.Errorf("a refusal with no place: %q, want its words alone", got)
 	}
 }
@@ -132,14 +172,14 @@ func TestCheckRoostReferenceVariant(t *testing.T) {
 	t.Run("a variant a reference starts, which the node refuses, is refused", func(t *testing.T) {
 		ref := machines.Replace("platforms/stage/controllers/bmc/L1.yaml", "captures: [{machine: stage}]",
 			"captures: [{machine: stage, on: [lean]}]")
-		_, err := CheckRoost(machines.Crafted(t, append(lean, ref)...))
+		_, err := CheckRoost(t.Context(), machines.Crafted(t, append(lean, ref)...))
 		const want = "machines/stage.yaml is refused: the platform cannot model the capture"
 		if !refusedAs(err, admission.KindModel) || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("CheckRoost = %v, want %q", err, want)
 		}
 	})
 	t.Run("the same roost with the reference as it was is taken: only its default switches are checked", func(t *testing.T) {
-		if _, err := CheckRoost(machines.Crafted(t, lean...)); err != nil {
+		if _, err := CheckRoost(t.Context(), machines.Crafted(t, lean...)); err != nil {
 			t.Errorf("CheckRoost = %v", err)
 		}
 	})
@@ -150,12 +190,28 @@ func TestCheckRoostReferenceVariant(t *testing.T) {
 // pastBound declares a list parameter of 64 KiB: two uses of it take a body past the bound of one as encoded.
 var pastBound = "with: {l: [" + strings.TrimSuffix(strings.Repeat(strings.Repeat("x", 1<<10)+", ", 64), ", ") + "]}\n"
 
+// The acts that the scenario format names are acts of the operator API.
+func TestNamedActs(t *testing.T) {
+	for _, name := range []string{scenariofile.ActLevel, scenariofile.ActScheduleAdd, scenariofile.ActClockAdvance} {
+		if !slices.ContainsFunc(operator.Acts(), func(a operator.Act) bool { return a.Name == name }) {
+			t.Errorf("%s is no act of the operator API", name)
+		}
+	}
+}
+
 func TestCheckRoostActs(t *testing.T) {
 	t.Parallel()
 	const canary = "HUNTER2"
-	const words = "names an act the operator API does not have, a body it refuses, or a status it does not answer"
+	const (
+		words    = "the operator API does not take it: "
+		noAct    = words + "it has no such act; a later release may"
+		noBody   = words + "the act refuses the body; a later release may take it"
+		noStatus = words + "the act never answers the status expected; a later release may"
+		noEntry  = words + "the schedule refuses the act, the wait or the body; a later release may take it"
+		tooLong  = words + "the body is past the bound of one"
+	)
 	scenario := func(steps string) []machines.Change {
-		return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nsteps:\n"+
+		return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\nsteps:\n"+
 			"  - session: {login: admin, requests: [{method: GET, path: /redfish/v1, save: [{name: s, answer: true}]}]}\n"+steps)}
 	}
 	const at = "scenarios/act.yaml step 1"
@@ -167,50 +223,52 @@ func TestCheckRoostActs(t *testing.T) {
 	}
 	dormant := []machines.Change{
 		machines.Write("families/lone.yaml",
-			"apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
-		machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nroles: [lone]\nsteps:\n"+
+			"apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
+		machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\nroles: [lone]\nsteps:\n"+
 			"  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n"+
 			"  - operator: {act: no-such-act, body: {a: "+canary+"}}\n"),
 	}
 	// Its member names are the act's, so only the bound refuses it.
-	past := []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+	past := []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
 		"with: {a: "+strings.Repeat("a", 1<<10)+"}\nsteps:\n"+
 		"  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n"+
 		"  - operator: {act: machine-button, body: {computer: ["+strings.Repeat("\"{a}\", ", 70)+"]}}\n")}
 	t.Run("T-MODEL-246", func(t *testing.T) {
-		if k := admission.KindScenario; k.Exit() != exit.Policy {
+		if k := kindScenario; k.Exit() != exit.Policy {
 			t.Errorf("the kind exits %v, want %v", k.Exit(), exit.Policy)
 		}
 		for _, c := range []struct {
 			name    string
 			changes []machines.Change
 			where   string // empty: taken
+			why     string
 		}{
-			{"a body the act takes", step("clock-advance", "{by: 24h}", ""), ""},
-			{"a body of a saved value with the members the act takes", step("machine-button", "{computer: \"{$s}\"}", ""), ""},
-			{"a refusal the node makes, expected", step("machine-button", "{computer: nosuch}", "400"), ""},
-			{"a conflict, expected", step("clock-advance", "{by: 1s}", "409"), ""},
-			{"an act the API lacks", step("no-such-act", "{a: "+canary+"}", ""), at},
-			{"a body the API refuses", step("clock-advance", "{by: 25h}", ""), at},
-			{"a body the API refuses, though a 400 is expected", step("clock-advance", "{by: 25h}", "400"), at},
-			{"a member emptied", step("machine-button", "{computer: \"\"}", ""), at},
-			{"a status the API does not document", step("machine-button", "{computer: c}", "404"), at},
-			{"a status that is no answer of the act", step("machine-button", "{computer: c}", "201"), at},
+			{"a body the act takes", step("clock-advance", "{by: 24h}", ""), "", ""},
+			{"a body of a saved value with the members the act takes",
+				step("machine-button", "{computer: \"{$s}\"}", ""), "", ""},
+			{"a refusal the node makes, expected", step("machine-button", "{computer: nosuch}", "400"), "", ""},
+			{"a conflict, expected", step("clock-advance", "{by: 1s}", "409"), "", ""},
+			{"an act the API lacks", step("no-such-act", "{a: "+canary+"}", ""), at, noAct},
+			{"a body the API refuses", step("clock-advance", "{by: 25h}", ""), at, noBody},
+			{"a body the API refuses, though a 400 is expected", step("clock-advance", "{by: 25h}", "400"), at, noBody},
+			{"a member emptied", step("machine-button", "{computer: \"\"}", ""), at, noBody},
+			{"a status the API does not document", step("machine-button", "{computer: c}", "404"), at, noStatus},
+			{"a status that is no answer of the act", step("machine-button", "{computer: c}", "201"), at, noStatus},
 			{"a body of a saved value and a member the act does not take",
-				step("machine-button", "{computer: \"{$s}\", "+canary+": 1}", ""), at},
-			{"a body the machine's values alone take past its bound as encoded", past, at},
+				step("machine-button", "{computer: \"{$s}\", "+canary+": 1}", ""), at, noBody},
+			{"a body the machine's values alone take past its bound as encoded", past, at, tooLong},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				_, err := CheckRoost(machines.Crafted(t, c.changes...))
+				_, err := CheckRoost(t.Context(), machines.Crafted(t, c.changes...))
 				if c.where == "" {
 					if err != nil {
 						t.Errorf("CheckRoost = %v, want the roost taken", err)
 					}
 					return
 				}
-				want := c.where + " is refused: " + words
-				if !refusedAs(err, admission.KindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
+				want := c.where + " is refused: " + c.why
+				if !refusedAs(err, kindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
 					t.Errorf("CheckRoost = %v, want %q", err, want)
 				}
 			})
@@ -218,87 +276,149 @@ func TestCheckRoostActs(t *testing.T) {
 	})
 	t.Run("T-MODEL-443", func(t *testing.T) {
 		entry := func(after, act, body string) []machines.Change {
-			return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nneeds: [reset]\n"+
-				"schedule:\n  - {after: 1m, act: machine-button, body: {computer: c}}\n  - {after: "+after+", act: "+act+
-				", body: "+body+"}\nsteps:\n  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n")}
+			return []machines.Change{machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
+				"needs: [reset]\nschedule:\n  - {after: 1m, act: machine-button, body: {computer: c}}\n  - {after: "+after+
+				", act: "+act+", body: "+body+
+				"}\nsteps:\n  - session: {login: admin, requests: [{method: GET, path: /redfish/v1}]}\n")}
 		}
 		const sched = "scenarios/act.yaml schedule 1"
 		for _, c := range []struct {
 			name    string
 			changes []machines.Change
 			where   string // empty: taken
+			why     string
 		}{
-			{"an entry of an act and a body the API takes", entry("0s", "machine-button", "{computer: c}"), ""},
-			{"the longest wait", entry("720h", "machine-button", "{computer: c}"), ""},
-			{"an act the API lacks", entry("1m", "no-such-act", "{a: "+canary+"}"), sched},
-			{"a body the API refuses", entry("1m", "machine-button", "{computer: \"\"}"), sched},
-			{"a member the act does not take", entry("1m", "machine-button", "{computer: c, "+canary+": 1}"), sched},
-			{"a wait past the bound", entry("720h0m1s", "machine-button", "{computer: c}"), sched},
-			{"an advance of the clock", entry("1m", "clock-advance", "{by: 1s}"), sched},
-			{"an entry added", entry("1m", "schedule-add", "{after: 1m, act: machine-button, body: {computer: c}}"), sched},
-			{"an entry cleared", entry("1m", "schedule-clear", "{all: true}"), sched},
-			{"a body over 4 KiB", entry("1m", "machine-button", "{computer: "+strings.Repeat("c", 5<<10)+"}"), sched},
+			{"an entry of an act and a body the API takes", entry("0s", "machine-button", "{computer: c}"), "", ""},
+			{"the longest wait", entry("720h", "machine-button", "{computer: c}"), "", ""},
+			{"an act the API lacks", entry("1m", "no-such-act", "{a: "+canary+"}"), sched, noAct},
+			{"a body the API refuses", entry("1m", "machine-button", "{computer: \"\"}"), sched, noEntry},
+			{"a member the act does not take", entry("1m", "machine-button", "{computer: c, "+canary+": 1}"), sched, noEntry},
+			{"a wait past the bound", entry("720h0m1s", "machine-button", "{computer: c}"), sched, noEntry},
+			{"an advance of the clock", entry("1m", "clock-advance", "{by: 1s}"), sched, noEntry},
+			{"an entry added",
+				entry("1m", "schedule-add", "{after: 1m, act: machine-button, body: {computer: c}}"), sched, noEntry},
+			{"an entry cleared", entry("1m", "schedule-clear", "{all: true}"), sched, noEntry},
+			{"a body over 4 KiB", entry("1m", "machine-button", "{computer: "+strings.Repeat("c", 5<<10)+"}"), sched, noEntry},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				_, err := CheckRoost(machines.Crafted(t, c.changes...))
+				_, err := CheckRoost(t.Context(), machines.Crafted(t, c.changes...))
 				if c.where == "" {
 					if err != nil {
 						t.Errorf("CheckRoost = %v, want the roost taken", err)
 					}
 					return
 				}
-				want := c.where + " is refused: " + words
-				if !refusedAs(err, admission.KindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
+				want := c.where + " is refused: " + c.why
+				if !refusedAs(err, kindScenario) || err.Error() != want || strings.Contains(err.Error(), canary) {
 					t.Errorf("CheckRoost = %v, want %q", err, want)
 				}
 			})
 		}
-		for name, e := range map[string]string{"an act the API lacks": "act: no-such-act, body: {a: \"{lone}\"}",
-			"an advance of the clock": "act: clock-advance, body: {by: 1s}",
-			"a wait past the bound":   "after: 721h, act: machine-button, body: {computer: \"{lone}\"}"} {
+		for name, e := range map[string]struct{ entry, why string }{
+			"an act the API lacks":    {"act: no-such-act, body: {a: \"{lone}\"}", noAct},
+			"an advance of the clock": {"act: clock-advance, body: {by: 1s}", noEntry},
+			"a wait past the bound":   {"after: 721h, act: machine-button, body: {computer: \"{lone}\"}", noEntry},
+		} {
 			t.Run("an entry of a scenario no machine runs, with a role in its body: "+name, func(t *testing.T) {
-				if !strings.Contains(e, "after") {
-					e = "after: 1m, " + e
+				if !strings.Contains(e.entry, "after") {
+					e.entry = "after: 1m, " + e.entry
 				}
 				dir := machines.Crafted(t, machines.Write("families/lone.yaml",
-					"apiVersion: tyto/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
+					"apiVersion: roost/v1\nkind: Family\nbaseline: dmtf\nroles: {lone: /redfish/v1/x}\n"),
 					machines.Write("scenarios/act.yaml",
-						"apiVersion: tyto/v1\nkind: Scenario\nroles: [lone]\nschedule:\n  - {"+e+"}\n"))
-				if _, err := CheckRoost(dir); err == nil || err.Error() != "scenarios/act.yaml schedule 0 is refused: "+words {
+						"apiVersion: roost/v1\nkind: Scenario\nroles: [lone]\nschedule:\n  - {"+e.entry+"}\n"))
+				if _, err := CheckRoost(t.Context(), dir); err == nil ||
+					err.Error() != "scenarios/act.yaml schedule 0 is refused: "+e.why {
 					t.Errorf("CheckRoost = %v, want the entry refused", err)
 				}
 			})
 		}
 		t.Run("an entry the machine's values take past the bound of a body is refused", func(t *testing.T) {
-			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
 				pastBound+"schedule:\n  - {after: 1m, act: machine-button, body: {computer: \"{l}\", other: \"{l}\"}}\n"))
-			if _, err := CheckRoost(dir); err == nil || err.Error() != "scenarios/act.yaml schedule 0 is refused: "+words {
+			if _, err := CheckRoost(t.Context(), dir); err == nil ||
+				err.Error() != "scenarios/act.yaml schedule 0 is refused: "+tooLong {
 				t.Errorf("CheckRoost = %v, want the schedule refused", err)
 			}
 		})
 		t.Run("a scenario of entries alone is checked", func(t *testing.T) {
-			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: tyto/v1\nkind: Scenario\nschedule:\n"+
+			dir := machines.Crafted(t, machines.Write("scenarios/act.yaml", "apiVersion: roost/v1\nkind: Scenario\nschedule:\n"+
 				"  - {after: 1m, act: no-such-act, body: {a: 1}}\n"))
-			if _, err := CheckRoost(dir); err == nil || err.Error() != "scenarios/act.yaml schedule 0 is refused: "+words {
+			if _, err := CheckRoost(t.Context(), dir); err == nil ||
+				err.Error() != "scenarios/act.yaml schedule 0 is refused: "+noAct {
 				t.Errorf("CheckRoost = %v, want the schedule refused", err)
 			}
 		})
 	})
 	t.Run("T-MODEL-248", func(t *testing.T) {
-		if _, err := CheckRoost(machines.Crafted(t, dormant[:1]...)); err != nil {
+		if _, err := CheckRoost(t.Context(), machines.Crafted(t, dormant[:1]...)); err != nil {
 			t.Fatalf("the roost with the family alone = %v", err)
 		}
-		_, err := CheckRoost(machines.Crafted(t, dormant...))
-		if want := at + " is refused: " + words; !refusedAs(err, admission.KindScenario) || err.Error() != want ||
+		_, err := CheckRoost(t.Context(), machines.Crafted(t, dormant...))
+		if want := at + " is refused: " + noAct; !refusedAs(err, kindScenario) || err.Error() != want ||
 			strings.Contains(err.Error(), canary) {
 			t.Errorf("CheckRoost = %v, want a scenario no machine runs checked: %q", err, want)
 		}
 	})
 }
 
+// A recipe of an emulation file, at whatever level, and a command over IPMI that ask what tyto cannot do are refused at their
+// place, though no start of the check emulates a controller.
+func TestCheckRoostUnable(t *testing.T) {
+	t.Parallel()
+	const (
+		recipe = "    machine: {type: m}\n    storage: [{as: flash, size: 1MiB}]\n    network: [{port: eth0, serves: true}]\n"
+		clock  = "    i2c: [{bus: b, address: 0x51, kind: clock, chip: "
+		levels = "platforms/levels/emulation/bmc.yaml"
+		relay  = "platforms/relay/emulation/satellite.yaml"
+		words  = " is refused: it asks what the simulator cannot do: "
+		suite  = "/suite: a cipher suite that tyto does not serve"
+	)
+	emulation := func(file, recipes string) machines.Change {
+		return machines.Write(file, "apiVersion: roost/v1\nkind: Emulation\nrecipes:\n"+recipes)
+	}
+	sent := func(step string) machines.Change {
+		return machines.Write("scenarios/sent.yaml", "apiVersion: roost/v1\nkind: Scenario\nneeds: [ipmi]\nsteps:\n"+
+			"  - ipmi: {login: admin, netFn: 6, command: 1}\n  - "+step+"\n")
+	}
+	both := func(second string) string {
+		return "  - levels: [L1]\n" + recipe + clock + "nct3018y}]\n  - levels: [L2]\n" + recipe + clock + second + "}]\n"
+	}
+	for _, c := range []struct {
+		name   string
+		change machines.Change
+		want   string // empty: taken
+	}{
+		{"chips that are played", emulation(levels, both("nct3018y")), ""},
+		{"a chip that is not, at the second level", emulation(levels, both("ds1338")),
+			levels + words + "/recipes/1/i2c/0/chip: a clock chip that tyto does not play"},
+		{"another controller's recipe", emulation(relay, "  -"+recipe[3:]), ""},
+		{"another controller's recipe with parts", emulation(relay, "  -"+recipe[3:]+clock+"nct3018y}]\n"),
+			relay + words + "/recipes/0/i2c: parts that tyto plays on the BMC's board alone"},
+		{"a command under a suite that is served", sent("ipmi: {login: admin, suite: 3, netFn: 6, command: 1}"), ""},
+		{"a command under one that is not", sent("ipmi: {login: admin, suite: 4, netFn: 6, command: 1}"),
+			"scenarios/sent.yaml" + words + "/steps/1/ipmi" + suite},
+		{"a wait under one that is not",
+			sent("wait: {polls: 1, ipmi: {login: admin, suite: 4, netFn: 6, command: 1}, expect: {code: 0}}"),
+			"scenarios/sent.yaml" + words + "/steps/1/wait/ipmi" + suite},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := CheckRoost(t.Context(), machines.Crafted(t, c.change))
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("CheckRoost = %v, want the roost taken", err)
+			case c.want != "" && (!refusedAs(err, blueprint.KindUnable) || err.Error() != c.want):
+				t.Errorf("CheckRoost = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
 // A set that states none for the target after a one-time boot, where the capture lists no none, is remarked on by the
-// check, and is taken; where the capture lists none, or the set keeps the target, nothing is said.
+// check, and is taken, as is what a family states and no node serves; where the capture lists none, or the set keeps the
+// target, nothing is said.
 func TestCheckRoostRemarks(t *testing.T) {
 	const (
 		set     = "platforms/kept-target/controllers/bmc/L1.yaml"
@@ -320,10 +440,14 @@ func TestCheckRoostRemarks(t *testing.T) {
 			twin(t, "kept-two", "none", listed, lacking)...),
 			[]string{set + remark, strings.Replace(set, "kept-target", "kept-two", 1) + remark}},
 		{"none, where the capture lists none", []machines.Change{stated}, nil},
+		{"a cipher suite of the family's that no node serves", []machines.Change{machines.Replace("families/plain.yaml",
+			"defaults:\n", "defaults:\n  ipmi: {cipherSuites: {value: [{id: 17}, {id: 4}], from: manual}}\n")},
+			[]string{"families/plain.yaml states cipher suite 4 in its profile at /ipmi/cipherSuites/value/1/id, " +
+				"which tyto does not serve, so the node does not offer it"}},
 		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			report, err := CheckRoost(machines.Crafted(t, c.changes...))
+			report, err := CheckRoost(t.Context(), machines.Crafted(t, c.changes...))
 			if err != nil || !slices.Equal(report, c.want) {
 				t.Errorf("CheckRoost = %q, %v; want %q and no error", report, err, c.want)
 			}

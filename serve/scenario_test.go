@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // scenarioLine is the command line that serves scenario of the roost at dir, with the settings in extra after it.
@@ -57,7 +57,7 @@ func TestServeScenario(t *testing.T) {
 			}
 		})
 		t.Run("a machine with no tree has no such act", func(t *testing.T) {
-			bare := machines.Crafted(t, machines.Write("scenarios/bare.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+steps))
+			bare := machines.Crafted(t, machines.Write("scenarios/bare.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+steps))
 			redfish, admin, _ := launched(t, "", scenarioLine(bare, "bare", "--machine", "plain")...)
 			nodetest.AdminWant(t, listening{redfish, admin}, 404, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
 		})
@@ -96,7 +96,7 @@ func TestServeScenario(t *testing.T) {
 	})
 	t.Run("T-MODEL-339", func(t *testing.T) {
 		const noMachine, refused = "names no machine the scenario applies to", "--roost is refused"
-		const head, graphed = "apiVersion: tyto/v1\nkind: Scenario\n", "needs: [firmware-steps]\nroles: [image]\n"
+		const head, graphed = "apiVersion: roost/v1\nkind: Scenario\n", "needs: [firmware-steps]\nroles: [image]\n"
 		crafted := machines.Crafted(t,
 			machines.Write("scenarios/nowhere.yaml", head+"roles: [nobody]\n"+steps),
 			machines.Write("scenarios/nostart.yaml", head+graphed+steps),

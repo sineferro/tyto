@@ -6,52 +6,34 @@ GO          ?= go
 GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GATES       ?= testing/gates/tools.txt
 # The gates files CI judges, which make gate-ci runs.
-CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt proxy.txt ipmi.txt host.txt emulated.txt)
+CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt ipmi.txt host.txt emulated.txt)
 FUZZTIME    ?= 30s
-SHA256SUM   ?= sha256sum
-PUBDOCS     := internal/rules/files/public-documents.txt
 # The packages whose tests run in several processes at once, each as -shard PACKAGE=COUNT, and the recorded times the split
 # is balanced by (make times rewrites them). The rest run in one process. A package runs in no more processes at once
 # than the machine has CPUs. testing/clients runs as a process of its own, so that its long build of a pinned client
 # starts first, by its recorded time, rather than at the alphabetical tail of the rest.
-SHARDED     := ./capture/e2e=2 ./sanitize/e2e=5 ./node=2 ./node/e2e=3 ./testing/fixtures=2 ./testing/clients=1
+SHARDED     := ./node=2 ./node/e2e=3 ./testing/clients=1
 SHARDS      := $(addprefix -shard ,$(SHARDED))
 TIMES       := internal/dev/shard/times.txt
 SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIMES)
 # The packages race leaves out though their test binaries start goroutines, because the concurrency they exercise does not
 # matter. Packages whose test binaries start none are left out unlisted, but every e2e package is listed here or in
-# RACEALSO, or race does not start. testing/fixtures: its goroutines are the stub BMC's, which testing/stubbmc keeps under
-# the detector. ingest/importer, ingest/recorded, ingest/generate and platform/profile start none of their own, and their
-# tests run one at a time (generate's one goroutine only stands in for a failing test); the memo profile shares is
-# internal/clone's, which runs under the detector. author starts none and shares nothing; internal/cli/command races the
-# interrupt that ends a scaffold. platform and scenario start none either, and the only goroutine their binaries hold is
-# internal/atrest's wait for a lock, which runs under the detector; testing/roostrun races whole scenarios run at once.
-# author/e2e: its nodes only answer a test beside them, and node, node/e2e, serve and compare race them. capture/e2e: the
-# capture's goroutines (the abandon watcher, the signal handler, the prompt reader) only hand off by channel or cancel,
-# and capture's own tests abandon a run in flight under the detector. sanitize/e2e: the sanitizer is single-threaded but
-# for the trace writer, which internal/format/trace keeps under it.
-RACESKIP     = ./testing/fixtures ./ingest/importer ./ingest/recorded ./ingest/generate ./platform/profile ./author \
-	./platform ./scenario ./author/e2e ./capture/e2e ./sanitize/e2e
+# RACEALSO, or race does not start. ingest/recorded and ingest/generate start none of their own, and
+# their tests run one at a time (generate's one goroutine only stands in for a failing test). scenario starts none either;
+# testing/roostrun races whole scenarios run at once. internal/command/e2e: its nodes only answer a test beside
+# them, and node, node/e2e, serve and compare race them.
+RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
-# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. clock: its clocks
-# are safe to read while driven. view/life: every method of a surface is safe from any goroutine. view/ipmi: sessions
-# ended and counted while datagrams come. internal/atrest: parallel opens of one directory. internal/wire:
-# clients against servers on goroutines of the tests. Then the e2e packages whose tests exercise
-# concurrency themselves. node/e2e: clients and operators at once on a node whose machine moves, resets and changes level
-# under them. controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
-# record/e2e: requests in flight through the proxy as it cuts, drains and stops, which no test of record's own starts
-# whole.
-RACEALSO     = ./clock ./view/life ./view/ipmi ./internal/atrest ./internal/wire ./node/e2e \
-	./controller/e2e ./record/e2e
-# The untagged pass runs the tests the tag leaves out of the build, which -untagged-only finds, and these besides: a
-# file only the release build compiles (built !testhooks) is exercised by no tagged test, and with the release-only
-# tests these are the fewest that fail when one of those files misbehaves, as scripts/release-mutants.sh proves.
-# sanitize/e2e TestEphemeralKey builds its capture and trace through capture's and record's release hooks, and
-# sanitizes them under sanitize's and the trace format's release bounds; TestTraceLogsDropped meets sanitize's release
-# decode budget. internal/version TestVersion reads the version a release binary reports.
-RELEASEALSO  = ./sanitize/e2e=TestEphemeralKey,TestTraceLogsDropped ./internal/version=TestVersion
-# test's untagged pass.
-RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(addprefix -also ,$(RELEASEALSO)) $(call JSONOUT,test-plain) \
+# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/nodeclock:
+# its clock is safe to read while driven. internal/fetch: a stall seen by the clock while a body is read. internal/qemu: a
+# program ended while its output is read. view/life: every method of a surface is safe from any goroutine. view/ipmi:
+# sessions ended and counted while datagrams come. Then the e2e packages whose tests exercise concurrency themselves.
+# node/e2e: clients and operators at once on a node whose machine moves, resets and changes level under them.
+# controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
+RACEALSO     = ./internal/nodeclock ./internal/fetch ./internal/qemu ./view/life ./view/ipmi ./node/e2e ./controller/e2e
+# test's untagged pass: the tests the tag leaves out of the build, which -untagged-only finds. A file that only the release
+# build compiles (built !testhooks) is exercised by them alone, as scripts/release-mutants.sh proves.
+RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-plain) \
 	-- -timeout 20m $(TESTFLAGS)
 # JSONDIR=<dir> also keeps each run's events as go test -json in that directory, for their times.
 JSONOUT      = $(if $(JSONDIR),-json-out $(JSONDIR)/$(1).json)
@@ -69,7 +51,7 @@ ROOST_REVISION = $(shell top=$$(git -C '$(1)' rev-parse --show-toplevel 2>/dev/n
 # The version stamp, read from git when a target uses it; empty outside a work tree, which leaves the
 # version to Go's build information.
 VERSION      = $(shell scripts/version.sh 2>/dev/null)
-LDFLAGS      = -X github.com/sineferro/tyto/internal/version.stamped=$(VERSION)
+LDFLAGS      = -X main.stamped=$(VERSION)
 # The gate checker. A gates file names the packages its Go cases run in and the scenarios its case lines are carried by:
 # gatecheck -names lists those scenarios, and it judges a run of the suites and a run of the scenarios.
 GATECHECK    = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gatecheck
@@ -93,21 +75,41 @@ EMUTIMEOUT  ?= 75m
 # The gate cases that only the live tests of the emulated controller carry.
 LIVEGATES    = testing/gates/emulated-live.txt
 # The variables that name the images each journey of the live tests boots. Without JOURNEY, those of LIVEJOURNEYS run.
-IMAGE.sdk      = TYTO_TEST_BMC_IMAGE
-IMAGE.catalina = TYTO_TEST_CATALINA_IMAGE
-IMAGE.romulus  = TYTO_TEST_ROMULUS_IMAGE
-IMAGE.gb200nvl = TYTO_TEST_GB200NVL_IMAGE
-IMAGE.cpld     = TYTO_TEST_CATALINA_CPLD_IMAGE
+IMAGE.sdk           = TYTO_TEST_BMC_IMAGE
+IMAGE.sdk-emulated  = $(IMAGE.sdk)
+IMAGE.sdk-power     = $(IMAGE.sdk)
+IMAGE.sdk-flash     = $(IMAGE.sdk)
+IMAGE.sdk-scenarios = $(IMAGE.sdk)
+IMAGE.catalina      = TYTO_TEST_CATALINA_IMAGE
+IMAGE.romulus       = TYTO_TEST_ROMULUS_IMAGE
+IMAGE.gb200nvl      = TYTO_TEST_GB200NVL_IMAGE
+IMAGE.cpld          = TYTO_TEST_CATALINA_CPLD_IMAGE
 LIVEJOURNEYS = sdk catalina romulus gb200nvl cpld
+# The parts of the journey sdk, each a JOURNEY too: together they are the whole of it, and CI runs them side by side.
+SDKPARTS     = sdk-emulated sdk-power sdk-flash sdk-scenarios
+# The suites of LIVEGATES each journey runs the packages of and judges; sdk-scenarios runs no Go test.
+SUITES.sdk          = $(foreach p,$(SDKPARTS),$(SUITES.$p))
+SUITES.sdk-emulated = SDK-EMULATED
+SUITES.sdk-power    = SDK-POWER
+SUITES.sdk-flash    = SDK-FLASH
+SUITES.catalina     = CATALINA
+SUITES.romulus      = ROMULUS
+SUITES.gb200nvl     = GB200NVL
+SUITES.cpld         = CPLD
+# The live tests a journey runs of its packages: all, but for the two parts whose tests boot the same image in one package.
+LIVERUN.sdk-power = ^TestEmulatedLive$$
+LIVERUN.sdk-flash = ^TestEmulatedLiveClockAndFlash$$
+LIVERUN      = $(or $(LIVERUN.$(JOURNEY)),^Test(Emulated)?Live)
+LIVESUITES   = $(addprefix -suite ,$(SUITES.$(JOURNEY)))
 LIVEIMAGES   = $(if $(JOURNEY),$(IMAGE.$(JOURNEY)),$(foreach j,$(LIVEJOURNEYS),$(IMAGE.$j)))
 # The images hidden from a run of one journey, as a live test runs wherever its image is named.
 OTHERIMAGES  = $(if $(JOURNEY),$(filter-out $(LIVEIMAGES),$(foreach j,$(LIVEJOURNEYS),$(IMAGE.$j))))
-# Set where the SDK image's journeys run: they boot a guest beside it, and the scenarios follow them.
-WITHSDK      = $(filter sdk,$(or $(JOURNEY),sdk))
+# Set where the scenarios run: on the SDK image, after its live tests.
+WITHSCENARIOS = $(filter sdk sdk-scenarios,$(or $(JOURNEY),sdk))
 # How long the live tests of one package may take: the bound that catches a hung package, not the sum of its waits' own
 # bounds. A whole journey took some 29m on the SDK image and 10m on the second board's on a loaded machine; each bound is
 # well above that and below the job's own.
-LIVETIMEOUT ?= $(if $(JOURNEY),$(if $(filter sdk,$(JOURNEY)),40m,20m),90m)
+LIVETIMEOUT ?= $(if $(JOURNEY),$(if $(filter sdk%,$(JOURNEY)),40m,20m),90m)
 # The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
 GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
 # The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build
@@ -120,7 +122,7 @@ CROSSVET    ?= both
 test test-release: export GOGC ?= 400
 
 .PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate gate-ci \
-	scenarios journeys emulation times public-documents clean help
+	scenarios journeys emulation times clean help
 
 all: build
 
@@ -132,8 +134,8 @@ build:
 	$(GO) build -ldflags '$(LDFLAGS)' -o tyto .
 
 ## test: run all tests, with the testhooks build tag the tool suites need, then without it, as the release build is
-## compiled, only the tests that the tag leaves out of the build and those RELEASEALSO names (make test-release); the
-## slow packages run in shards. It trusts Go's test cache, which cannot see files outside the module, subprocesses or
+## compiled, only the tests that the tag leaves out of the build (make test-release); the slow
+## packages run in shards. It trusts Go's test cache, which cannot see files outside the module, subprocesses or
 ## the network: COUNT=1 bypasses it, and make gate is the run before a merge that does. The timeout covers the root
 ## package's release builds on a loaded runner
 test:
@@ -141,7 +143,7 @@ test:
 	$(SHARD) $(PARTARG) $(call JSONOUT,test-hooks) -- -tags testhooks -timeout 20m $(TESTFLAGS)
 	$(RELEASEPASS)
 
-## test-release: test's untagged pass alone: the tests the tag leaves out of the build, and those RELEASEALSO names
+## test-release: test's untagged pass alone: the tests the tag leaves out of the build
 test-release:
 	$(if $(JSONDIR),mkdir -p $(JSONDIR))
 	$(RELEASEPASS)
@@ -159,7 +161,7 @@ test-full:
 	$(SHARD) -- -count=1
 	$(GO) test -tags testhooks -count=1 -shuffle=on ./...
 
-## test-v: verbose tests; narrow with RUN=<test name pattern> and/or PKG=./testing/stubbmc
+## test-v: verbose tests; narrow with RUN=<test name pattern> and/or PKG=./view/https
 test-v:
 	$(GO) test -tags testhooks -v -run '$(RUN)' $(or $(PKG),./...)
 
@@ -172,7 +174,7 @@ reaper:
 
 ## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
 ## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest
-## package, the sanitizer's, under the detector. PART=k/N runs one balanced part of N, as CI does in N jobs
+## package under the detector. PART=k/N runs one balanced part of N, as CI does in N jobs
 race:
 	$(if $(JSONDIR),mkdir -p $(JSONDIR))
 	$(SHARD) $(PARTARG) -race-needs-go $(addprefix -skip ,$(RACESKIP)) $(addprefix -also ,$(RACEALSO)) \
@@ -294,42 +296,35 @@ journeys:
 
 ## emulation: the live tests of the emulated controller, which boot firmware in the ARM program TYTO_TEST_QEMU_ARM names,
 ## one package at a time, judged against testing/gates/emulated-live.txt, then the EMULATED scenarios. JOURNEY=sdk runs the
-## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, JOURNEY=catalina those of the second board's image
-## (TYTO_TEST_CATALINA_IMAGE), JOURNEY=romulus the update of a host's flash (TYTO_TEST_ROMULUS_IMAGE), JOURNEY=gb200nvl
-## that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE), JOURNEY=cpld that of a CPLD, on a later image of the second board
-## (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all, which needs those five images. A journey judges the suite of its name,
-## and one the gates file has none of is refused. The live tests are those named TestLive* or TestEmulatedLive*, and
-## each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there. The one that waits for the second
-## board's firmware to ask its peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
+## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, and JOURNEY=sdk-emulated, sdk-power, sdk-flash and
+## sdk-scenarios its parts: the emulator's own packages, the node's power and clock with flash, and the scenarios.
+## JOURNEY=catalina runs those of the second board's image (TYTO_TEST_CATALINA_IMAGE), JOURNEY=romulus the update of a
+## host's flash (TYTO_TEST_ROMULUS_IMAGE), JOURNEY=gb200nvl that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE),
+## JOURNEY=cpld that of a CPLD, on a later image of the second board (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all,
+## which needs those five images. A journey runs the packages of its own suites of the gates file, and judges those alone.
+## The live tests are those named TestLive* or TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir>
+## keeps each one's console there, and with TYTO_TEST_TRACE_I2C=1 the I2C trace of the device over PLDM. The one that waits
+## for the second board's firmware to ask its peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
 emulation:
-	@test -n '$(LIVEIMAGES)' || { echo 'emulation: JOURNEY is one of $(LIVEJOURNEYS), or none'; exit 2; }
+	@test -n '$(LIVEIMAGES)' || { echo 'emulation: JOURNEY is one of $(LIVEJOURNEYS) $(SDKPARTS), or none'; exit 2; }
 	@scripts/quiet-host.sh emulation
 	@test -f "$$TYTO_TEST_QEMU_ARM" -a -x "$$TYTO_TEST_QEMU_ARM" || \
 		{ echo 'emulation: TYTO_TEST_QEMU_ARM must name the QEMU program'; exit 2; }
-	@suite=$$(echo '$(JOURNEY)' | tr a-z A-Z); test -z "$$suite" || grep -q "^$$suite " $(LIVEGATES) || \
-		{ echo 'emulation: $(LIVEGATES) names no case of the journey $(JOURNEY)'; exit 2; }
 	@for v in $(LIVEIMAGES); do test -f "$${!v}" || { echo "emulation: $$v must name the journey's image"; exit 2; }; done
-	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/emulation.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
-	suite=$$(echo '$(JOURNEY)' | tr a-z A-Z); \
-	pkgs=$$($(GATECHECK) -packages $(LIVEGATES)) || exit 2; \
-	$(if $(OTHERIMAGES),unset $(OTHERIMAGES);) $(if $(WITHSDK),$(GUESTKERNEL)) \
-	{ $(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '^Test(Emulated)?Live' $$pkgs \
-		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
-	$(GATECHECK) $${suite:+-suite $$suite} $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
+	@test '$(JOURNEY)' != sdk-scenarios || exit 0; \
+	tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/emulation.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
+	pkgs=$$($(GATECHECK) -packages $(LIVESUITES) $(LIVEGATES)) || exit 2; \
+	$(if $(OTHERIMAGES),unset $(OTHERIMAGES);) \
+	$(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '$(LIVERUN)' $$pkgs \
+		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; \
+	$(GATECHECK) $(LIVESUITES) $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
 	exit $$rc
-	$(if $(WITHSDK),$(MAKE) scenarios EMULATE=bmc)
+	$(if $(WITHSCENARIOS),$(MAKE) scenarios EMULATE=bmc)
 
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact
 times:
 	$(SHARD) $(if $(FROM),-record-from $(FROM),-record -- -tags testhooks -count=1)
-
-## public-documents: rebuild the pinned public documents from an unpacked DMTF Redfish publication, DSP8010=<dir>,
-## keeping the file's header; the checksum the tests pin then changes with it (SHA256SUM='shasum -a 256' on macOS)
-public-documents:
-	@test -d '$(DSP8010)/json-schema' && test -d '$(DSP8010)/registries' || { echo 'set DSP8010'; exit 1; }
-	set -o pipefail; { grep '^#' $(PUBDOCS); $(SHA256SUM) '$(DSP8010)'/json-schema/*.json '$(DSP8010)'/registries/*.json | \
-		cut -d' ' -f1 | LC_ALL=C sort -u; } > $(PUBDOCS).new && mv $(PUBDOCS).new $(PUBDOCS)
 
 ## clean: remove the built binary and the test cache
 clean:

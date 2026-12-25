@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 )
 
 // mapSource is a capture holding an account service, a privilege map body and one role body.

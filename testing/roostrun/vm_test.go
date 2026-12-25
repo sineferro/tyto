@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/guest"
 )
@@ -72,7 +73,7 @@ func advances(t *testing.T) {
 	}
 	t.Run("an operator's step waits its whole length, whatever the machine does", func(t *testing.T) {
 		e, clk, node := onVM(false)
-		done := operating(e, scenario.ClockAdvance, `{"by":"10s"}`)
+		done := operating(e, scenariofile.ActClockAdvance, `{"by":"10s"}`)
 		if err := clk.BlockUntil(1, 5*time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +104,7 @@ func advances(t *testing.T) {
 		}
 	})
 	t.Run("an advance with no length is refused, and nothing waits", func(t *testing.T) {
-		for _, act := range []string{scenario.ClockAdvance, scenario.WaitAdvance} {
+		for _, act := range []string{scenariofile.ActClockAdvance, scenario.WaitAdvance} {
 			for _, body := range []string{`{}`, `{"by":"soon"}`, `{"by":"0s"}`, `{"by":"-1s"}`, `[`} {
 				e, clk, _ := onVM(false)
 				answered(t, operating(e, act, body), http.StatusBadRequest, act+" of "+body)

@@ -57,7 +57,7 @@ ipmi 127.0.0.1:8623
 [The IPMI guide](ipmi.md) says how to reach it, as which user, and what it answers.
 
 The family of the node is the one the capture records. Name another with `--family`, which a capture that records none
-needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md](capture.md);
+needs. `--roost` lets the roost's own families load beside tyto's. A capture is made with [capture.md][roost: capture.md];
 it is safe to serve once `tyto capture verify` exits 0 on it.
 
 A replay changes nothing a client writes. To let a client's `PATCH` of a captured resource stick, pass
@@ -84,7 +84,7 @@ tyto serve --roost testing/roost --platform boot --accounts accounts
 
 The tree's set names the capture it is served from, so `--platform` alone serves the tree's own capture. Add
 `--replay DIR` to model another capture on the tree. The capture must fit the tree, and `serve` refuses one that does
-not, with exit 4; [roost.md](../reference/roost.md) says what a tree requires of it.
+not, with exit 4; [roost.md][roost: roost.md] says what a tree requires of it.
 
 A modelled node serves the same Redfish surface, with the machine's state bound into the answers, and IPMI over LAN
 where its platform states it. A client that powers the system off sees it go off, after the delay the model gives. The
@@ -92,7 +92,7 @@ operator API gains the machine's acts, the controllers' resets and lockdown, and
 served with `--replay-writes=pin`.
 
 What a client may change beyond the machine's power and boot is what the tree's sets switch on
-([capabilities.md](../reference/capabilities.md)): firmware updates, staged BIOS settings, writes that do machine acts,
+([capabilities.md][roost: capabilities.md]): firmware updates, staged BIOS settings, writes that do machine acts,
 event subscriptions and the event stream, a replaced certificate and attested parts. A client may also write the account
 policy and the session timeout ([operator.md](operator.md#accounts-and-sessions)).
 
@@ -120,6 +120,12 @@ does not apply to, several machines and none named, and a tree of several bundle
 with exit 4, a scenario that does not read and a start its tree lacks. The node takes the `level` act as a node served
 with `--platform` does: it moves to the new bundle's own capture. A machine with no tree has no such act.
 
+## Run a program as the host's software
+
+`--host-program FILE` has a modelled node run a program of yours as the software of the computer's host, from boot complete until
+the host goes down. [host-program.md](host-program.md) has the rules. It excludes a `--vm` file that gives `qemu`; with
+`--emulate`, whose file then gives `emulator` alone, it runs beside the emulated controller.
+
 ## Run the host in a virtual machine
 
 [host-vm.md](host-vm.md) is the walk-through; this is the reference.
@@ -139,7 +145,7 @@ has not read, so none of it is typed at the next boot. The operator's `machine-c
 `machine-console` has nothing to give, as the guest reads what is typed itself.
 
 The console is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
-[hardware.yaml](../reference/roost.md#hardwareyaml)): the guest then has two, and the first leads nowhere. An operating system
+[hardware.yaml][roost: roost.md#hardwareyaml]): the guest then has two, and the first leads nowhere. An operating system
 has to have its console on that port (`console=ttyS1` on a Linux kernel's command line), or serial over LAN shows the
 firmware's text alone.
 
@@ -180,6 +186,8 @@ The file is YAML, and an unknown key is refused:
 | `disk` | MiB of each disk file the node makes, 1024 by default; at most 1048576 |
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
+| `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
+| `state-port` | `true` for a port on which the guest reads the state of its machine ([below](#the-state-of-the-machine-in-the-guest)); left out, there is none |
 
 A relative path in the file is the file's own directory's, a program named without a directory excepted. Node *i* of
 `--count` uses `directory/node-i`, made if it is not there, with mode 0700 and locked while the node runs: a second node,
@@ -206,7 +214,7 @@ ends the program with the node.
 Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
 is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
 announced. The program and the guest end when the node does. On Linux that is so whichever way it ends; elsewhere a tyto that
-crashes, or is ended by any signal but SIGINT and SIGTERM, leaves the program running, to be ended by hand. A host that vanishes without the
+crashes, or is ended by any signal but SIGINT, SIGTERM and SIGHUP, leaves the program running, to be ended by hand. A host that vanishes without the
 node's say (the program killed from outside, or crashing) is a power loss to the computer: it turns off, and `failures`
 lists it with kind `host` and the computer's id, a marker the log names too. The operator's `snapshot` and `restore`
 answer 409 while the computer is on or changing its power, and a restore does for a snapshot that holds it so: a process is
@@ -277,11 +285,88 @@ read:
 `network: {}` is the program's own network alone, with outside access. An address of the machine that runs the node is reached
 from the guest as `10.0.2.2`.
 
+#### Each card of its own
+
+`cards`, in place of `network`, says it of any card, by the `Id` of the card's EthernetInterface, which is the port that
+`machine-cable` takes too. A program that cables many machines writes one entry for each end of a cable:
+
+```yaml
+qemu: /opt/qemu/bin/qemu-system-x86_64
+directory: vms
+cards:
+  NIC.1: {socket: /run/site/n1-nic1, peer: /run/site/sw1-port1, speed: 25000}
+  NIC.2: {socket: /run/site/n1-nic2, peer: /run/site/sw2-port1, speed: 25000}
+  NIC.3: {outside: true}
+```
+
+| key | |
+| --- | --- |
+| `socket` and `peer` | the two ends of a cable, both given: the unix datagram socket that this card has, which the node's program makes, and the one of the card at the other end, whose file has the two the other way round. Each Ethernet frame is one datagram. The other end need not be there: what is sent then is lost, and it may come and go. The directory of `socket` has to be there, a socket that an earlier run left in its place is replaced, and anything else in its place, a socket that a program still has open too, ends the start with exit 2 |
+| `tap`, `tftp`, `bootfile`, `http` | as in `network` |
+| `outside` | `true` for the program's own network alone, as `network: {}` is |
+| `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
+
+An entry that says nowhere to lead, as `{speed: 25000}`, leaves the card leading nowhere, and so does a card with no entry. A
+path may be relative to the file's directory, may have `%n` for the node's number, which more than one node needs in `socket`,
+and is at most as long as a unix socket's name may be, 107 bytes on Linux. Refused with exit 2 are an entry that mixes `socket`, `tap` and
+the user network, a tap or `socket` that two cards have, however its path is written, and an `Id` that is empty or that no card
+has. The card that a machine without an EthernetInterface has cannot be named.
+
+The sockets carry frames and no state of the link, which each node is told: that a cable is pulled by `machine-cable`, and that
+the other end has no power by `machine-link` or `machine-links`, so that neither undoes the other. An HTTP
+boot of a card has the address of the card's own entry.
+
+### The state of the machine, in the guest
+
+On a real server the operating system sees the machine that it runs on: a hot card, a link that has lost lanes, a part that is
+gone. With `state-port: true` a program in the guest can read it, over a virtio-serial port that needs no network and no
+controller that answers. The port is named `tyto.state`: Linux has it as `/dev/virtio-ports/tyto.state` where udev runs, and else
+as the device in `/sys/class/virtio-ports` whose `name` is that. Its controller is a device of the guest's own at PCI `0x1b.0`; no
+other device moves for it, and without the setting there is none.
+
+What comes over it is lines, each one JSON object, in UTF-8:
+
+```
+{"format":1,"all":{"card1.power":"on","host.power":"on","node.power":"main","q:card1.serial":"SYN-CRD-0001","q:card1.temp0":"40.7"}}
+{"format":1,"set":{"q:card1.temp0":"41.2"}}
+{"format":1,"set":{"f:card1.absent":"","q:card1.temp0":null}}
+```
+
+- **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go wrong; pass
+  over a member or a key that you do not know. It stands for the form of the lines and not for the keys, which may change
+  with a release of tyto as those of the operator API may.
+- **`all`** is the whole state, and is sent each time that the port is opened. **`set`** is what is another since the line
+  before, with `null` for a key that is no more. A later `all` takes the place of everything.
+- **Begin at the first `all`.** The port may still hold the end of what an earlier reader left, which is a part of a line, or
+  changes to a state that you have not seen; QEMU tells of openings at most once a second, so `all` can take that long. An empty
+  line comes before each `all` and means nothing. Where a line after it cannot be read, open the port again for a new `all`.
+- **The keys** are those of `machine` in the [operator API](operator.md#follow-the-machine), and each value is the text that it has
+  there: `q:` and a signal's name, or a part's serial number (`q:card1.serial`); the `power`, `health` and `link-width` of a part;
+  the version of a firmware that is active (`bios.fw.active`); and a fault of a part, which is there while it stands, whatever its
+  value: `f:card1.absent` (out), `.misseat`, `.dark` (dead after a flash) and `.fallback` (on its other image).
+- **What cannot be read is left out**, as the temperature of a part with no power. The serial number of a part that is out stays.
+- **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
+  line is being read are one line after it.
+- **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
+  node hangs or is gone: the port has no sign of life.
+- **A restore and a move of levels** are changes like others: a `set`, or an `all` where the port is opened again.
+- **A line has no bound of its own**: an `all` is as long as the machine has keys, so read to the end of the line.
+
+It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may
+be passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in
+a Redfish body (so a serial number is told only where a row of the platform gives it to a part), and that a fault or a hold
+was put on a signal or on the host by a test.
+
+A guest that does not read, or stops, holds up nothing: the node keeps one line for it and no more. The port goes one way: what the
+guest writes to it is read and dropped.
+
 ### Cables and virtual media
 
 A cable that the operator pulls (`machine-cable`) puts that card's link down in the guest, which sees its carrier go, and
-the interface's `LinkStatus` in Redfish follows; put back, both are up again. The port is the `Id` of the card's
-EthernetInterface, and a port that no card stands for does nothing. A guest started again has the cables as they are.
+the interface's `LinkStatus` in Redfish follows; put back, both are up again. A `machine-link` that takes the port's link down
+does the same, as the port's other end would: the card's link is up only where the cable is in and that link is up. The port
+is the `Id` of the card's EthernetInterface, and a port that no card stands for does nothing. A guest started again has the
+cables and the links as they are.
 
 An image that a client inserts into a virtual media slot is fetched by the node from the address the client gave, so the node
 makes that request, from the machine that runs it: it follows the client's address, and reaches what the machine reaches. The
@@ -311,7 +396,7 @@ An image that could not be given is listed among the run's divergences, as `host
 
 By default the node's BMC is the simulated controller. `--emulate bmc --image bmc=FILE --vm SETTINGS` has the node run the
 BMC's own firmware image in QEMU instead, as the platform tree's `emulation/bmc.yaml` says (see
-[the emulation file](../reference/roost.md#emulationcontrolleryaml)): its flash is built from the image the first time, its
+[the emulation file][roost: roost.md#emulationcontrolleryaml]): its flash is built from the image the first time, its
 boot environment is kept, and its Redfish service is what the firmware itself serves. The node still models the machine
 behind it, so the operator API reads and acts on the machine as before; AC loss and return take the firmware's power and
 give it back, and the operator's reset of the BMC is a reset of the emulated machine.
@@ -338,7 +423,8 @@ gets the BMC's own not-ready answer.
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
 it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
 Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
-login, and answers only what its firmware serves without one. Its flash and its reset to factory are as the BMC's.
+login, and answers only what its firmware serves without one. Keep a file that holds the password at mode 0600: one that its
+group or others can read is taken with a warning. Its flash and its reset to factory are as the BMC's.
 
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
@@ -350,7 +436,7 @@ loses one transfer; the firmware runs on.
 The recipe's `lines` join the firmware's pins to the machine: its power, reset and NMI outputs act on the computer, and its
 inputs follow the computer's power. The inputs that change together are set one at a time, in the order the recipe lists
 them and with the delays it states for each edge, as a board's lines follow its power good: a firmware may miss an edge
-that comes too close behind another (see [the lines](../reference/roost.md#emulationcontrolleryaml)).
+that comes too close behind another (see [the lines][roost: roost.md#emulationcontrolleryaml]).
 
 The emulator runs in QEMU's seccomp sandbox (`-sandbox`), which QEMU has on Linux alone: elsewhere `tyto serve` refuses
 `--emulate` and names `--no-sandbox`, which runs the emulator outside the sandbox, as it runs the host's program, and so
@@ -368,7 +454,7 @@ tree, its IPMI and its sessions, is the firmware's, and the roost's capture of t
 refuses connections while the firmware does not answer: before it has, after an AC loss or a cycle until it answers again,
 and once it is lost. Connections and flows open when the firmware ends, or is reset, are ended with it. At most 256 connections
 are held at once; one more is reset. A client that shuts its end of a connection leaves the firmware's end open for a minute
-at most. An IPMI client's flow ends after a minute with no datagram.
+at most, and one that does not take what the firmware sends it for a minute is reset. A connection that is only quiet stays. An IPMI client's flow ends after a minute with no datagram.
 
 These faults work, since they need no request: `reset`, `hang` and `latency` of Redfish connections, and `ipmi-latency` and
 `ipmi-drop` of IPMI datagrams, each with no `method`, `path`, `netFn` or `command`. They meet each connection, or datagram,
@@ -398,9 +484,9 @@ faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipm
 `method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
 refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
 `controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
-the update expectations, refusals and stalls, the attestation symptoms, a level move, the snapshot and the restore, and the
-request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the simulated controller keeps. The node's clock
-cannot be scaled or advanced, since the firmware runs on wall time.
+the update expectations, refusals and stalls, the attestation symptoms, a level move, `snapshot`,
+`snapshot-take` and the restore, and the request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the
+simulated controller keeps. The node's clock cannot be scaled or advanced, since the firmware runs on wall time.
 
 An update is the firmware's own: it writes its flash and restarts, and the node reads none of its tasks or versions, so the
 machine's versions and level do not change by it. Where an update leaves the boot environment without the file's variables,
@@ -499,15 +585,35 @@ stored  surface  update  uplevels
   ```
 
 - A machine is a file in `machines/`. It is the data a fixture is built from, and a tree's set may name it as its
-  capture. You choose a machine by choosing the tree that models it. [roost.md](../reference/roost.md) says how a tree
+  capture. You choose a machine by choosing the tree that models it. [roost.md][roost: roost.md] says how a tree
   names its capture, and [concepts.md](../concepts.md) says what a machine is.
 - A name that is not in the roost is refused with exit 4, as `platforms/nope is refused: the platform tree does not
   load`. Naming neither `--replay` nor `--platform` is a usage error, exit 2.
 
 To serve several nodes in one process, give `--count N`. Node `i` takes the ports `--addr`, `--admin-addr` and
-`--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its number. `--inventory` writes
-a JSON record for each node, at mode 0600: its addresses, first Administrator and password, and the serials, UUIDs and
-MACs it serves.
+`--ipmi-addr` name plus `i-1`, and serves its own identity, drawn from the capture's under `--deployment-id` and its
+number: its own serials, UUIDs, MACs, addresses and names, in the bodies and the headers of its answers. A serial that is a
+JSON number is drawn as a number of as many digits. The path of a resource and its `Id` are the capture's on every node,
+even where they hold a serial, since links, pins, places and scenarios name a resource by them. `--inventory` writes
+a JSON record for each node, at mode 0600: its number, addresses, first Administrator and password, the serials, UUIDs
+and MACs it serves, and its places.
+
+To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
+identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
+
+Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
+what the machine shows of it, and `--place` gives it:
+
+```
+tyto serve --roost my-roost --platform my-tray --deployment-id rack-a --node-number 5 --place slot=12,index=4 ...
+```
+
+Every resource the place points at then shows the value. A text over IPMI, as a FRU field, shows it too where its source is
+one of the place's pointers and the place is a string; a FRU field is empty for a string it cannot hold, as one of a single
+character. The value is the start's: a move to another level, a crash and a restore of a snapshot taken elsewhere leave it as
+given, and no snapshot holds it. A place not given shows as captured. A name the platform lacks, a value out of the
+place's range and a string with a comma in it are refused with exit 2, and so is any place on a node whose BMC runs its own
+firmware. With `--count` above 1, every node shows the same places.
 
 `--test-ca` has a node whose tree attests parts re-sign them under a test certificate authority, whose root is drawn
 from `--deployment-id`, so that every node of a deployment shares it. A client that trusts the root, which the operator
@@ -532,15 +638,16 @@ The answer is one object, `runValidity`. Its members:
 | `unvalidated` | each controller running on no profile of its own: its key, and why |
 | `source` | each value in use that no capture supplied: its controller, name, value (text, or a list) and `from` |
 | `pins` | the operator pins in force |
-| `warnings` | what the import noted, in fixed words, such as `importer: the bodies give no platform key` |
+| `warnings` | what the import noted, in fixed words, such as `importer: the bodies give no platform key`, and [what the family's IPMI states and the node does without](ipmi.md#what-a-node-does-without) |
 | `unknown` | answers no fingerprint of the family names, served as the BMC's |
 | `exposure` | true when the operator listener is on an address the tool under test could reach |
+| `placement` | each place the platform declares: its name, the value the node shows and `from`, `start` for one given with `--place` and `capture` for one left as captured |
 | `uncalibrated` | the capacity values (session cap, connection cap, socket guard) no capture calibrated |
 | `fixtures` | the capture each controller's set came from: its level, when it was taken and its age on the node clock |
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished, each with its marker; absent until one occurs |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished or a `--host-program` that crashed, each with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
 | `ipmiRequestsDropped` | how many the log of those over IPMI did |
 | `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](ipmi.md#serial-over-lan) |
@@ -565,6 +672,12 @@ A node with an emulated BMC lists the platform's IPMI rows too, as those of seri
 BMC that the platform describes. They say nothing of what a client gets over IPMI, which is
 [the firmware's](#what-an-emulated-bmc-serves).
 
+The row `readings of a number several sensors give` lists places of the older bodies, as a fan of `Thermal`. Such a reading
+follows the sensor of its chassis that gives its sensor number. Where several do, as two owners of sensors in one chassis
+may, it follows the one its unit, its name or its captured value tells; where nothing tells, it is in this row, and moves
+with none of them. A stated row of the controller's set that names the sensor's quantity at the place binds it, and takes
+it off the list.
+
 A `provisional` row is the one to read. The `boot` platform of the test roost lists, for the BMC, a controller boot of
 `30s` and a host power delay of `2s`, both `provisional`: a test that depends on how long a real controller takes to
 boot has learned nothing from this run. Give the family the real value, from a capture or by hand, and the row stops
@@ -585,13 +698,15 @@ curl -s --unix-socket /tmp/tyto-admin.sock -H "Authorization: Bearer $TYTO_ADMIN
     http://localhost/admin/v1/status
 ```
 
-The socket is made at mode 0600 and removed when the node stops. The operator API changes what the node answers, so keep it
+The socket is made at mode 0600 and removed when the node stops. One that a killed run left at the path is replaced; a socket
+that a program has open, or anything else there, is not, and the start is refused. The operator API changes what the node answers, so keep it
 off any network the tool under test can reach: the loopback default or a socket. `status` reports `exposure` when it is
 anywhere else. It speaks plain HTTP, not TLS. On a replay the machine and controller routes, `snapshot` and `restore` answer
 404; see [operator.md](operator.md). The Redfish address defaults to `:8443`, every interface; give `--addr 127.0.0.1:8443`
 if the tool under test runs on the same host.
 
-Stop the node with SIGINT (Ctrl-C) or SIGTERM. It exits 0. One sent while the node starts waits for the start: the node
+Stop the node with SIGINT (Ctrl-C), SIGTERM or SIGHUP, which a closed terminal sends and a run under `nohup` ignores. It
+exits 0. One sent while the node starts waits for the start: the node
 then ends, with 0, or with the exit of a start that failed. From a script, stop the process you started, by its PID:
 
 ```
@@ -603,3 +718,10 @@ kill -INT "$pid"; wait "$pid"
 
 Exit codes: 0 stopped by a signal, 2 a usage error (a bad flag or address, a missing token), 4 the input is refused, 5
 internal. [exit-codes.md](../reference/exit-codes.md) lists them all.
+
+[roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
+[roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
+[roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
+[roost: roost.md#placementyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#placementyaml

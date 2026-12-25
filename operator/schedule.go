@@ -124,7 +124,7 @@ func (bl *builder) schedule() {
 		return &reply[Scheduled]{l}, nil
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/add", Metadata: map[string]any{unschedulable: true}},
-		maxActBytes,
+		maxEntryBytes,
 		func(_ context.Context, in *named[scheduleBody]) (*reply[scheduleAdded], error) {
 			add, err := bl.entry(in.Body)
 			if err != nil {

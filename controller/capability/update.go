@@ -10,10 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // What an update service has where its set says nothing: the most bytes of an image, how long a fetch may take, and where
@@ -33,19 +34,19 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 	if ctx.Ledger == nil || ctx.Hardware == nil {
 		return ErrConfig
 	}
-	u := &controller.Update{Ledger: ctx.Ledger, MaxImage: cmp.Or(p.MaxImage, defaultMaxImage),
+	u := &update.Config{Ledger: ctx.Ledger, MaxImage: cmp.Or(p.MaxImage, defaultMaxImage),
 		Collection: cmp.Or(p.Task.Collection, defaultTaskCollection), Type: cmp.Or(p.Task.Type, defaultTaskType),
 		Mismatch: p.Mismatch, Busy: p.Busy, TooLarge: p.TooLarge, Targets: p.Targets,
-		Refusals: map[string]controller.UpdateRefusal{}, Catalogue: map[[32]byte]controller.Image{}}
+		Refusals: map[string]update.Refusal{}, Catalogue: map[[32]byte]update.Image{}}
 	if p.Fetch != nil {
-		u.Fetch = &controller.Fetch{Protocols: slices.Clone(p.Fetch.Protocols),
+		u.Fetch = &update.Fetch{Protocols: slices.Clone(p.Fetch.Protocols),
 			Limit: cmp.Or(p.Fetch.Limit, defaultFetchLimit)}
 		u.FetchFailed = p.FetchFailed
 	}
 	for name, r := range p.Refusals {
-		out := controller.UpdateRefusal{Now: r.Now}
+		out := update.Refusal{Now: r.Now}
 		if r.Task != nil {
-			out.Task = &controller.TaskEnd{Phase: r.Task.Phase, Messages: slices.Clone(r.Task.Messages)}
+			out.Task = &update.TaskEnd{Phase: r.Task.Phase, Messages: slices.Clone(r.Task.Messages)}
 		}
 		u.Refusals[name] = out
 	}
@@ -54,17 +55,19 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 		if n, err := hex.Decode(sum[:], []byte(e.SHA256)); err != nil || n != len(sum) {
 			return ErrConfig
 		}
-		u.Catalogue[sum] = controller.Image{Sets: maps.Clone(e.Sets), Refuse: e.Refuse}
+		u.Catalogue[sum] = update.Image{Sets: maps.Clone(e.Sets), Refuse: e.Refuse}
 	}
+	u.Says = saying(ctx.Source, p)
 	hw, id := ctx.Hardware, ctx.ID
 	if ph := p.Phases; ph != nil {
-		u.Phases = &controller.Phases{Transfer: slices.Clone(ph.Transfer.Messages), Activate: slices.Clone(ph.Activate.Messages),
-			Verify:    controller.PhaseTime{For: ph.Verify.For, Messages: slices.Clone(ph.Verify.Messages)},
-			Apply:     controller.PhaseTime{For: ph.Apply.For, Messages: slices.Clone(ph.Apply.Messages)},
-			LockReset: slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes")}
-		u.Rule = func(component, firmware string) controller.FlashRule {
-			r := fw.Rule(hw, component, firmware)
-			return controller.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery}
+		u.Phases = &update.Phases{Transfer: slices.Clone(ph.Transfer.Messages), Activate: slices.Clone(ph.Activate.Messages),
+			Verify:    update.PhaseTime{For: ph.Verify.For, Messages: slices.Clone(ph.Verify.Messages)},
+			Apply:     update.PhaseTime{For: ph.Apply.For, Messages: slices.Clone(ph.Apply.Messages)},
+			LockReset: slices.Contains(p.Lock, "manager-reset"), LockWrites: slices.Contains(p.Lock, "writes"),
+			TaskAtApply: p.Task.Completes == platform.CompletesApplied}
+		u.Rule = func(component, firmware string) update.FlashRule {
+			r, _ := hw.FirmwareRule(component, firmware)
+			return update.FlashRule{Apply: r.ApplyFor, Recovery: r.Recovery}
 		}
 	}
 	u.Slots = func(sets map[string]string) []machine.WriteSlot {
@@ -99,10 +102,10 @@ func Held(hw *platform.Hardware, snap machine.Instant, writes []machine.WriteSlo
 	for id, c := range hw.Components {
 		for _, f := range c.Firmware {
 			s := fw.Slot{Component: id, Firmware: f}
-			for _, slot := range []string{machine.Active, machine.Pending, machine.Applying} {
-				if v, ok := snap.Value(machine.Slot(id, f, slot)); ok && v.Validity == machine.Valid {
+			for _, slot := range []string{statekey.Active, statekey.Pending, statekey.Applying} {
+				if v, ok := snap.Value(statekey.Slot(id, f, slot)); ok && v.Validity == machine.Valid {
 					after[s] = v.Text
-					if slot == machine.Active {
+					if slot == statekey.Active {
 						active[s] = v.Text
 					}
 				}

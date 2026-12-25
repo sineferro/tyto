@@ -18,7 +18,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/redfish"
 )
 
 // maxDepth bounds how deep the walk follows object types, which some schemas nest through themselves.

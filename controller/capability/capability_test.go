@@ -12,14 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // The neutral capture's paths: a system with two boot options, its BIOS and settings object, a resource mirroring
@@ -137,8 +138,8 @@ func built(t *testing.T, ctx capability.Context, caps platform.Capabilities) *ca
 }
 
 // snapOf is a machine snapshot holding values, each valid.
-func snapOf(values map[machine.Key]string) machine.Instant {
-	state := map[machine.Key]machine.Value{}
+func snapOf(values map[statekey.Key]string) machine.Instant {
+	state := map[statekey.Key]machine.Value{}
 	for k, v := range values {
 		state[k] = machine.Value{Text: v, Validity: machine.Valid}
 	}
@@ -346,7 +347,7 @@ func TestActionDispatch(t *testing.T) {
 // A reset is the reset capability's action: its ResetType is judged against what the system advertises, and does
 // the act the set gives it over the DMTF defaults.
 func TestReset(t *testing.T) {
-	reset := func(s *capability.Set, rt string) controller.Acted {
+	reset := func(s *capability.Set, rt string) controller.ActionOutcome {
 		return s.Action(resetAt, []controller.Property{prop("/ResetType", `"`+rt+`"`)}, nil)
 	}
 	t.Run("a named act is done in place of the default, and the others keep theirs", func(t *testing.T) {
@@ -471,8 +472,8 @@ func TestOverrideAndOrder(t *testing.T) {
 	if !ok || got.Target != "Pxe" || got.Mode != "UEFI" || got.Disabled || !slices.Equal(got.Order, []string{"B2", "B1"}) {
 		t.Errorf("an order with an override acts %+v, want the captured target and mode with the order", got)
 	}
-	if shown := shownAt(s, sysAt, snapOf(map[machine.Key]string{machine.Region("host", machine.BootEntries): `["B2","B1"]`,
-		machine.Region("host", machine.BootTarget): "Cd"})); shown["/Boot/BootOrder"] != `["B2","B1"]` ||
+	if shown := shownAt(s, sysAt, snapOf(map[statekey.Key]string{statekey.Region("host", statekey.BootEntries): `["B2","B1"]`,
+		statekey.Region("host", statekey.BootTarget): "Cd"})); shown["/Boot/BootOrder"] != `["B2","B1"]` ||
 		shown["/Boot/BootSourceOverrideTarget"] != `"Cd"` || shown["/Boot/BootSourceOverrideEnabled"] != `"Disabled"` {
 		t.Errorf("shown %v, want the machine's order and target, the override disabled", shown)
 	}
@@ -492,7 +493,7 @@ func TestTargetAfterOnce(t *testing.T) {
 		return src
 	}
 	const target = "/Boot/BootSourceOverrideTarget"
-	spent := snapOf(map[machine.Key]string{machine.Region("host", machine.BootConsumed): "Cd"})
+	spent := snapOf(map[statekey.Key]string{statekey.Region("host", statekey.BootConsumed): "Cd"})
 	once := []controller.Property{prop("/Boot/BootSourceOverrideEnabled", `"Once"`)}
 	for _, c := range []struct {
 		name   string
@@ -580,16 +581,16 @@ func TestMirroredBootOrder(t *testing.T) {
 		}
 	}
 	act := s.Act(orderAt, []controller.Property{prop("/Mode", `["Both"]`), prop("/Order", `["Disk:Two"]`)}, snapOf(nil))
-	want := machine.Stage{Computer: "host", Settings: map[string]string{machine.BootMode: "Both",
-		"Order/Order": `["Disk:Two","Net:Card","Shell"]`, machine.BootEntries: `["B2","B1"]`}}
+	want := machine.Stage{Computer: "host", Settings: map[string]string{statekey.BootMode: "Both",
+		"Order/Order": `["Disk:Two","Net:Card","Shell"]`, statekey.BootEntries: `["B2","B1"]`}}
 	if got, ok := act.(machine.Stage); !ok || !maps.Equal(got.Settings, want.Settings) || got.Now {
 		t.Errorf("acts %+v, want %+v", act, want)
 	}
 	if got := shownAt(s, orderAt, snapOf(nil)); len(got) != 0 {
 		t.Errorf("shown %v before the machine holds anything, want the capture", got)
 	}
-	got := shownAt(s, orderAt, snapOf(map[machine.Key]string{machine.Region("host", machine.BootEntries): `["B2","B1"]`,
-		machine.Region("host", machine.BootMode): "Both"}))
+	got := shownAt(s, orderAt, snapOf(map[statekey.Key]string{statekey.Region("host", statekey.BootEntries): `["B2","B1"]`,
+		statekey.Region("host", statekey.BootMode): "Both"}))
 	if got["/Order"] != `["Disk:Two","Net:Card","Shell"]` || got["/Mode"] != `"Both"` {
 		t.Errorf("shown %v, want the entries in the machine's order, the mode", got)
 	}
@@ -616,17 +617,17 @@ func TestMirroredBootOrderOfSomeEntries(t *testing.T) {
 			src[sysAt] = strings.Replace(src[sysAt], `,"BootOrder":["B1","B2"]`, c.captured, 1)
 			src[orderAt] = `{"Order":` + c.entries + `,"Mode":"UEFI"}`
 			s := built(t, over(src), platform.Capabilities{MirroredBootOrder: full().MirroredBootOrder})
-			state := map[machine.Key]string{}
+			state := map[statekey.Key]string{}
 			if c.held != "" {
-				state[machine.Region("host", machine.BootEntries)] = c.held
+				state[statekey.Region("host", statekey.BootEntries)] = c.held
 			}
 			act := s.Act(orderAt, []controller.Property{prop("/Order", c.asked)}, snapOf(state)).(machine.Stage)
-			if act.Settings["Order/Order"] != c.staged || act.Settings[machine.BootEntries] != c.system {
+			if act.Settings["Order/Order"] != c.staged || act.Settings[statekey.BootEntries] != c.system {
 				t.Fatalf("stages %v, want the entries %s and the options %s", act.Settings, c.staged, c.system)
 			}
-			got := shownAt(s, orderAt, snapOf(map[machine.Key]string{
-				machine.Region("host", machine.BootEntries): act.Settings[machine.BootEntries],
-				machine.Setting("host", "Order/Order"):      act.Settings["Order/Order"]}))
+			got := shownAt(s, orderAt, snapOf(map[statekey.Key]string{
+				statekey.Region("host", statekey.BootEntries): act.Settings[statekey.BootEntries],
+				statekey.Setting("host", "Order/Order"):       act.Settings["Order/Order"]}))
 			if c.staged != c.entries && got["/Order"] != c.staged {
 				t.Errorf("then shows %s, want %s", got["/Order"], c.staged)
 			}
@@ -653,7 +654,7 @@ func TestStagedSwitches(t *testing.T) {
 		}
 	})
 	t.Run("copy", func(t *testing.T) {
-		snap := snapOf(map[machine.Key]string{machine.Staged("host", "Count"): "7", machine.Setting("host", "Flag"): "false"})
+		snap := snapOf(map[statekey.Key]string{statekey.Staged("host", "Count"): "7", statekey.Setting("host", "Flag"): "false"})
 		if got := shownAt(with(platform.StagedSettings{Copy: "delta"}), pendingAt, snap); got["/Attributes"] != `{"Count":7}` {
 			t.Errorf("a delta shows %v, want the change alone", got)
 		}
@@ -699,8 +700,8 @@ func TestStagedSettings(t *testing.T) {
 	if !maps.Equal(act.Settings, map[string]string{"Count": "-4", "Flag": "true", "Opt": `"y"`}) {
 		t.Errorf("staged %v, want each value in its captured kind", act.Settings)
 	}
-	if got := shownAt(s, biosAt, snapOf(map[machine.Key]string{machine.Setting("host", "Count"): "9",
-		machine.Setting("host", "Label"): "{"})); !maps.Equal(got, map[string]string{"/Attributes/Count": "9"}) {
+	if got := shownAt(s, biosAt, snapOf(map[statekey.Key]string{statekey.Setting("host", "Count"): "9",
+		statekey.Setting("host", "Label"): "{"})); !maps.Equal(got, map[string]string{"/Attributes/Count": "9"}) {
 		t.Errorf("the current settings show %v, want the machine's JSON values alone", got)
 	}
 	var names []string
@@ -754,10 +755,10 @@ func TestStoredSettings(t *testing.T) {
 func TestPostCode(t *testing.T) {
 	s := built(t, over(capture()), full())
 	for _, c := range []struct{ power, progress, want string }{
-		{machine.PowerOff, "Booted", `"00"`}, {machine.PoweringOn, "", `"00"`}, {machine.PowerOn, "Init", `"I1"`},
-		{machine.PowerOn, "Memory", `"I2"`}, {machine.PowerOn, "Unknown", `"I1"`}, {machine.PowerOn, "Booted", `"B0"`},
+		{statekey.PowerOff, "Booted", `"00"`}, {statekey.PoweringOn, "", `"00"`}, {statekey.PowerOn, "Init", `"I1"`},
+		{statekey.PowerOn, "Memory", `"I2"`}, {statekey.PowerOn, "Unknown", `"I1"`}, {statekey.PowerOn, "Booted", `"B0"`},
 	} {
-		got := shownAt(s, postAt, snapOf(map[machine.Key]string{"host.power": c.power, "host.boot-progress": c.progress}))
+		got := shownAt(s, postAt, snapOf(map[statekey.Key]string{"host.power": c.power, "host.boot-progress": c.progress}))
 		if !maps.Equal(got, map[string]string{"/Code": c.want}) {
 			t.Errorf("%s at %q shows %v, want %s", c.power, c.progress, got, c.want)
 		}

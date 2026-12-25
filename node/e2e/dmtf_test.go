@@ -10,13 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 const dmtfSystem = "/redfish/v1/Systems/1"
@@ -59,13 +60,13 @@ func dmtfRefuses(t *testing.T, r *replay, s *importer.Store, system string) {
 	for _, w := range []struct{ method, path string }{
 		{"PATCH", system}, {"PUT", system}, {"POST", system + "/Actions/ComputerSystem.Reset"},
 	} {
-		got := r.fetch(t, w.method, w.path, `{"AssetTag":"tyto"}`)
+		got := r.Fetch(t, w.method, w.path, `{"AssetTag":"tyto"}`)
 		code, id := errorObject(t, got.Body)
 		if got.Status != 405 || code != errs.Code.V+errs.NotAllowed.V || id != errs.MessageID.V+errs.NotAllowed.V {
 			t.Errorf("%s %s = %d %q %q, want 405 in the dmtf baseline's form", w.method, w.path, got.Status, code, id)
 		}
 		want, _ := s.Resource(system)
-		if after := r.fetch(t, "GET", system); after.Status != 200 || !bytes.Equal(after.Body, want.Body) {
+		if after := r.Fetch(t, "GET", system); after.Status != 200 || !bytes.Equal(after.Body, want.Body) {
 			t.Errorf("GET after %s = %d %q, want the capture's bytes", w.method, after.Status, after.Body)
 		}
 	}
@@ -94,7 +95,7 @@ func TestDMTFCapture(t *testing.T) {
 			s := dmtfStore(t)
 			cfg := rig{Capture: s, Accounts: []controller.Account{replayAccount}}
 			rf, _, _ := launchedNodes(t, cfg, node.Replicas{Count: 1})
-			r := &replay{store: s, client: wireClient(t, rf[0]), account: replayAccount}
+			r := &replay{Replay: nodetest.ReplayAt(t, rf[0]), store: s}
 			dmtfRefuses(t, r, s, dmtfSystem)
 			sessionsWork(t, r)
 		})

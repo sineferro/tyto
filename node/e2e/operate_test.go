@@ -8,11 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // A snapshot holds the accounts, so a restore brings back a changed password and leaves no other standing.
@@ -21,7 +20,7 @@ func TestSnapshotAccounts(t *testing.T) {
 	machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 		account := path.Dir(m.Path("ManagerAccount", 0)) + "/1" // the node's own account, beside the capture's
 		r := firstModelled(t, m)
-		if got := r.fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", account, `{"Password":"changed-pw-4567"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH the password = %d %s", got.Status, got.Body)
 		}
 		snap := snapshotOf(t, r.n)
@@ -29,20 +28,20 @@ func TestSnapshotAccounts(t *testing.T) {
 			t.Fatalf("snapshot %.600s, want the accounts by digest alone", snap)
 		}
 		changed := *r
-		changed.account.Password = "changed-pw-4567"
-		if got := changed.fetch(t, "PATCH", account, `{"Password":"third-pw-8901"}`); got.Status/100 != 2 {
+		changed.Account.Password = "changed-pw-4567"
+		if got := changed.Fetch(t, "PATCH", account, `{"Password":"third-pw-8901"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH again = %d %s", got.Status, got.Body)
 		}
 		if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
 			t.Fatalf("restore = %d %s", code, body)
 		}
-		if got := changed.fetch(t, "GET", m.System()); got.Status != 200 {
+		if got := changed.Fetch(t, "GET", m.System()); got.Status != 200 {
 			t.Errorf("after the restore the snapshot's password reads %d, want 200", got.Status)
 		}
 		for _, pw := range []string{replayAccount.Password, "third-pw-8901"} {
 			other := *r
-			other.account.Password = pw
-			if got := other.fetch(t, "GET", m.System()); got.Status != 401 {
+			other.Account.Password = pw
+			if got := other.Fetch(t, "GET", m.System()); got.Status != 401 {
 				t.Errorf("after the restore %s reads %d, want 401", pw, got.Status)
 			}
 		}
@@ -53,8 +52,7 @@ func TestOperatorActs(t *testing.T) {
 	t.Parallel()
 	m := machines.Named(t, "levels")
 	t.Run("T-MODEL-249", func(t *testing.T) {
-		t.Run("every act documents exactly one success, and the engine's own act is among them", func(t *testing.T) {
-			var found bool
+		t.Run("every act documents exactly one success", func(t *testing.T) {
 			for _, a := range operator.Acts() {
 				var wins []int
 				for _, c := range a.Statuses {
@@ -65,10 +63,6 @@ func TestOperatorActs(t *testing.T) {
 				if len(wins) != 1 || wins[0] != a.Success {
 					t.Errorf("%s documents %v with a success of %d, want exactly one 2xx", a.Name, a.Statuses, a.Success)
 				}
-				found = found || a.Name == scenario.ClockAdvance
-			}
-			if !found {
-				t.Errorf("%s is no act of the operator API", scenario.ClockAdvance)
 			}
 		})
 		t.Run("a node serves each act at the method and path its table gives", func(t *testing.T) {
@@ -107,7 +101,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	t.Run("a snapshot taken after a stored setting restores whole", func(t *testing.T) {
 		r, manager := storedOffset(t)
-		if got := r.fetch(t, "PATCH", manager, `{"DateTimeLocalOffset":"+04:00"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", manager, `{"DateTimeLocalOffset":"+04:00"}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
 		restored(t, r)
@@ -121,7 +115,7 @@ func TestStoreRoundTrip(t *testing.T) {
 		slot := m.Path("VirtualMedia", 0)
 		const image = "http://192.0.2.9/a.iso"
 		body := `{"Image":"` + image + `","TransferProtocolType":"HTTP"}`
-		if got := r.fetch(t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", body); got.Status/100 != 2 {
+		if got := r.Fetch(t, "POST", slot+"/Actions/VirtualMedia.InsertMedia", body); got.Status/100 != 2 {
 			t.Fatalf("insert = %d %s", got.Status, got.Body)
 		}
 		restored(t, r)
@@ -148,13 +142,13 @@ func TestControllerResetActivatesFirmware(t *testing.T) {
 		if code, body := adminSend(t, r.n, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`); code != 204 {
 			t.Fatalf("reset of the BMC = %d %s", code, body)
 		}
-		if v := machineAt(t, r.n, machine.Slot(bmc, image, machine.Active)); v.Text != "7.7" {
+		if v := machineAt(t, r.n, statekey.Slot(bmc, image, statekey.Active)); v.Text != "7.7" {
 			t.Errorf("the BMC's image holds %+v after its reset, want the written version active", v)
 		}
-		if v := machineAt(t, r.n, machine.Slot(bmc, image, machine.Pending)); v.Text != "" {
+		if v := machineAt(t, r.n, statekey.Slot(bmc, image, statekey.Pending)); v.Text != "" {
 			t.Errorf("the BMC's pending slot holds %+v after its reset, want it empty", v)
 		}
-		if v := machineAt(t, r.n, machine.Slot(accel, accelImage, machine.Pending)); v.Text != "8.8" {
+		if v := machineAt(t, r.n, statekey.Slot(accel, accelImage, statekey.Pending)); v.Text != "8.8" {
 			t.Errorf("the accelerator's pending image holds %+v, want it kept: its reset is an AC cycle", v)
 		}
 	})

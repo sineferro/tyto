@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // parts is a BMC that flashes the host's parts and its own image, a relayed controller that flashes the GPU and the bridges,
@@ -57,26 +57,6 @@ func TestClass(t *testing.T) {
 	} {
 		if got := fw.Class(hw, c.component, c.firmware); got != c.want {
 			t.Errorf("Class(%s, %s) = %q, want %q", c.component, c.firmware, got, c.want)
-		}
-	}
-}
-
-func TestRule(t *testing.T) {
-	hw := parts()
-	hw.FirmwareRules["bridge/x3.fw"] = platform.FirmwareRule{RealisedBy: fw.DCCycle, Interrupted: platform.Dark}
-	hw.FirmwareRules["bridge.fw"] = platform.FirmwareRule{RealisedBy: fw.ACCycle, ApplyFor: 7}
-	for _, c := range []struct {
-		component, firmware string
-		want                platform.FirmwareRule
-	}{
-		{"bridge3", "fw", hw.FirmwareRules["bridge/x3.fw"]},
-		{"bridge4", "fw", hw.FirmwareRules["bridge.fw"]},
-		{"bridge1", "fw", hw.FirmwareRules["bridge.fw"]},
-		{"cpu1", "fw", platform.FirmwareRule{}},
-		{"nic1", "fw", platform.FirmwareRule{}},
-	} {
-		if got := fw.Rule(hw, c.component, c.firmware); got != c.want {
-			t.Errorf("Rule(%s, %s) = %+v, want %+v", c.component, c.firmware, got, c.want)
 		}
 	}
 }

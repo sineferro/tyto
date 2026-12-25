@@ -19,12 +19,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/identity"
+	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/fw"
-	"github.com/sineferro/tyto/platform"
 )
 
 // Attesting is what the attestation capability of a node's controllers runs over: the node's test CA, nil to serve
@@ -34,7 +34,7 @@ type Attesting struct {
 	CA    *testca.CA
 	Node  int
 	Armed *Armed
-	Start map[machine.Key]string
+	Start map[statekey.Key]string
 }
 
 // Armed is the attestation symptoms an operator armed on a node's parts. A symptom stands on the part it was armed on
@@ -237,7 +237,8 @@ func (b *building) measured(hw *platform.Hardware, p platform.AttestedPart) (*me
 		cert:   in.SPDM.IdentityAuthentication.ResponderAuthentication.ComponentCertificate.ID,
 		action: in.Actions["#ComponentIntegrity.SPDMGetSignedMeasurements"].Target}
 	for _, f := range c.Firmware {
-		m.recovery = append(m.recovery, cmp.Or(fw.Rule(hw, p.Part, f).Recovery, "recovery"))
+		r, _ := hw.FirmwareRule(p.Part, f)
+		m.recovery = append(m.recovery, cmp.Or(r.Recovery, "recovery"))
 	}
 	if err := m.measurements(in.SPDM.MeasurementSet); err != nil {
 		return nil, &shapeError{err}
@@ -317,7 +318,7 @@ func captured(text, alg string) (measurement, bool) {
 }
 
 // heldText is the text snap holds at key, valid or not.
-func heldText(snap machine.Instant, key machine.Key) string {
+func heldText(snap machine.Instant, key statekey.Key) string {
 	v, _ := snap.Value(key)
 	return v.Text
 }
@@ -331,10 +332,10 @@ type reading struct {
 }
 
 func (a *attest) read(m *measured, snap machine.Instant) reading {
-	r := reading{serial: heldText(snap, machine.Serial(m.id))}
-	r.asCaptured = r.serial == a.at.Start[machine.Serial(m.id)]
+	r := reading{serial: heldText(snap, statekey.Serial(m.id))}
+	r.asCaptured = r.serial == a.at.Start[statekey.Serial(m.id)]
 	for _, f := range m.firmware {
-		k := machine.Slot(m.id, f, machine.Active)
+		k := statekey.Slot(m.id, f, statekey.Active)
 		v := heldText(snap, k)
 		r.versions = append(r.versions, v)
 		r.asCaptured = r.asCaptured && v == a.at.Start[k]
@@ -359,7 +360,7 @@ func (m *measured) digests(r reading) (ms [][]byte, sum []byte) {
 		if r.mismatch {
 			words = append(words, platform.SymptomMismatch)
 		}
-		ms = append(ms, expand(identity.Message(words...), x.size))
+		ms = append(ms, expand(framing.Message(words...), x.size))
 	}
 	if m.summary == nil {
 		return ms, nil
@@ -535,10 +536,10 @@ type signedRequest struct {
 }
 
 // parseSigned reads the action's parameters, each optional: a refusal names the one out of its form, by its verdict.
-func parseSigned(props []controller.Property) (signedRequest, controller.Acted) {
+func parseSigned(props []controller.Property) (signedRequest, controller.ActionOutcome) {
 	var req signedRequest
-	refused := func(v controller.Verdict, name string) (signedRequest, controller.Acted) {
-		return signedRequest{}, controller.Acted{Verdict: v, Property: name}
+	refused := func(v controller.Verdict, name string) (signedRequest, controller.ActionOutcome) {
+		return signedRequest{}, controller.ActionOutcome{Verdict: v, Property: name}
 	}
 	for _, p := range props {
 		name := strings.TrimPrefix(p.Pointer, "/")
@@ -582,7 +583,7 @@ func parseSigned(props []controller.Property) (signedRequest, controller.Acted) 
 			return refused(controller.Malformed, "")
 		}
 	}
-	return req, controller.Acted{Verdict: controller.Passed}
+	return req, controller.ActionOutcome{Verdict: controller.Passed}
 }
 
 // small is v as an integer; false for any other JSON, null included.
@@ -596,11 +597,11 @@ func small(v json.RawMessage) (int, bool) {
 
 // action answers the signed-measurements action of a part, where the node runs the test CA: the measurements asked,
 // as the part reads them, signed by its device.
-func (a *attest) action(path string, props []controller.Property, snap machine.Instant) controller.Acted {
+func (a *attest) action(path string, props []controller.Property, snap machine.Instant) controller.ActionOutcome {
 	i := slices.IndexFunc(a.parts, func(m *measured) bool { return m.action != "" && m.action == path })
 	// A part with no certificate captured has none for a requester to check a signature by, so it signs nothing.
 	if i < 0 || a.at.CA == nil || a.parts[i].cert == "" {
-		return controller.Acted{}
+		return controller.ActionOutcome{}
 	}
 	m := a.parts[i]
 	req, acted := parseSigned(props)
@@ -608,17 +609,17 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 		return acted
 	}
 	if req.slot != m.slot {
-		return controller.Acted{Verdict: controller.NotInList, Property: "SlotId"}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "SlotId"}
 	}
 	asked, ok := m.asked(req.indices)
 	if !ok {
-		return controller.Acted{Verdict: controller.NotInList, Property: "MeasurementIndices"}
+		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "MeasurementIndices"}
 	}
 	r := a.read(m, snap)
 	d := a.device(m, r.serial)
 	now := strconv.FormatInt(snap.Now().UnixNano(), 10)
 	if req.nonce == nil {
-		req.nonce = expand(identity.Message("nonce", m.id, now), nonceSize)
+		req.nonce = expand(framing.Message("nonce", m.id, now), nonceSize)
 	}
 	ms, _ := m.digests(r)
 	blocks := make([]block, len(asked))
@@ -626,7 +627,7 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 		blocks[i] = block{index: m.ms[at].index, kind: m.ms[at].kind, digest: ms[at]}
 	}
 	nonces := func(i int) []byte {
-		return expand(identity.Message("responder", m.id, r.serial, string(req.nonce), now, strconv.Itoa(i)), nonceSize)
+		return expand(framing.Message("responder", m.id, r.serial, string(req.nonce), now, strconv.Itoa(i)), nonceSize)
 	}
 	evidence := signedMeasurements(m.meas, blocks, req.indices == nil || req.indices[0] == allIndices, req.nonce,
 		m.slot, nonces, d.Sign)
@@ -636,7 +637,7 @@ func (a *attest) action(path string, props []controller.Property, snap machine.I
 		out["Certificate"] = map[string]string{"@odata.id": m.cert}
 	}
 	body, _ := json.Marshal(out)
-	return controller.Acted{Verdict: controller.Passed, Body: body}
+	return controller.ActionOutcome{Verdict: controller.Passed, Body: body}
 }
 
 // asked is the positions in m.ms of the indices asked, every one where none are named or 255 alone is: false where

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
 )
 
 // withSensor is the small board with one sensor on a bus, at a reading.
@@ -22,7 +22,7 @@ func (r *rig) withSensor() (*Controller, *i2c.Sensor) {
 	rec := recipe(30 * time.Minute)
 	rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"}}
 	c := r.open(rec)
-	s := c.Parts()[0].(*i2c.Sensor)
+	s := c.Parts()[0].Device.(*i2c.Sensor)
 	s.Set(21.5, true)
 	return c, s
 }
@@ -135,14 +135,15 @@ func TestParts(t *testing.T) {
 	})
 	t.Run("T-EMUC-062", func(t *testing.T) {
 		r := newRig(t)
+		read := map[string]string{"vin": "v", "vout": "v", "iout": "v", "pin": "v", "temp": "v"}
 		rec := recipe(30 * time.Minute)
 		rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"},
-			{Bus: "aspeed.i2c.bus.1", Address: 0x22, Kind: platform.PartPMBus, Chip: "mp5990",
+			{Bus: "aspeed.i2c.bus.1", Address: 0x22, Kind: platform.PartPMBus, Chip: "mp5990", Signals: read,
 				Mux: &platform.RecipeMux{Address: 0x70, Channel: new(0)}}}
 		c := r.open(rec)
-		sensor := c.Parts()[0].(*i2c.Sensor)
+		sensor := c.Parts()[0].Device.(*i2c.Sensor)
 		sensor.Set(21.5, true)
-		power := c.Parts()[1].(*i2c.PMBus)
+		power := c.Parts()[1].Device.(*i2c.PMBus)
 		power.Set(i2c.PMBusState{Present: true, On: true, Value: [i2c.Readings]float64{i2c.VIN: 12},
 			Valid: [i2c.Readings]bool{i2c.VIN: true}})
 		ln, second := r.listen(0), r.listen(1)

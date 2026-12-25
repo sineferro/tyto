@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine/null"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 	"github.com/sineferro/tyto/view/https"
 )
 
@@ -51,7 +51,7 @@ func TestWrites(t *testing.T) {
 			for _, w := range writes {
 				owner := strings.TrimSuffix(w.path, "/Actions/ComputerSystem.Reset")
 				want, _ := r.store.Resource(owner)
-				got := r.fetch(t, w.method, w.path, w.body)
+				got := r.Fetch(t, w.method, w.path, w.body)
 				suffix := "GeneralError"
 				if w.method == "DELETE" {
 					suffix = "ResourceCannotBeDeleted"
@@ -85,15 +85,15 @@ func TestWrites(t *testing.T) {
 				if owner == w.path && !strings.Contains(allow, m.Resource(t, owner).Allow) {
 					t.Errorf("%s Allow %q lacks the machine's %q", w.path, allow, m.Resource(t, owner).Allow)
 				}
-				asCaptured(t, "GET "+owner+" after "+w.method, r.fetch(t, "GET", owner), want)
+				asCaptured(t, "GET "+owner+" after "+w.method, r.Fetch(t, "GET", owner), want)
 			}
 			sessionsWork(t, r)
 		})
 		c := newCraftedForms(t)
 		refusal := failureAt(t, c.r.store, c.failed)
 		for _, method := range []string{"PATCH", "POST", "DELETE"} {
-			asCaptured(t, method+" "+c.failed, c.r.fetch(t, method, c.failed, "{}"), refusal)
-			asCaptured(t, "GET "+c.failed+" after "+method, c.r.fetch(t, "GET", c.failed), refusal)
+			asCaptured(t, method+" "+c.failed, c.r.Fetch(t, method, c.failed, "{}"), refusal)
+			asCaptured(t, "GET "+c.failed+" after "+method, c.r.Fetch(t, "GET", c.failed), refusal)
 		}
 	})
 }
@@ -110,6 +110,11 @@ func (wireTree) Query(string, string) (controller.Resource, bool) {
 func (wireTree) Example(profile.Form) (controller.Resource, bool) {
 	return controller.Resource{}, false
 }
+
+// undelayed is a controller served without a node, which relays to none that is slow.
+type undelayed struct{ *controller.Sim }
+
+func (undelayed) Delay(*controller.Request) (time.Duration, clock.Clock) { return 0, nil }
 
 func (wireTree) Head() []wire.Header { return nil }
 
@@ -167,7 +172,7 @@ func TestWritesOverTheWire(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- https.Serve(ctx, ln, cert, sim, https.Limits{}, func() { t.Error("a write panicked") })
+		done <- https.Serve(ctx, ln, cert, undelayed{sim}, nil, nil, https.Limits{}, func() { t.Error("a write panicked") })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -229,7 +234,7 @@ func TestWritesOverTheWire(t *testing.T) {
 	if rest, err := io.ReadAll(br); len(rest) != 0 || err != nil && !strings.Contains(err.Error(), "reset") {
 		t.Errorf("after the over-cap answer the connection gave %q, %v; want it closed", rest, err)
 	}
-	if u := sim.Unmodelled(); len(u) != 1 || u[0] != (controller.Unmodelled{Method: "POST", Path: wirePush, Count: 1}) {
+	if u := sim.Unmodelled(); len(u) != 1 || u[0] != (controller.UnmodelledWrite{Method: "POST", Path: wirePush, Count: 1}) {
 		t.Errorf("unmodelled writes %+v, want the push once", u)
 	}
 }

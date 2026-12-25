@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/platform"
 	"github.com/sineferro/tyto/testing/stepclock"
 )
 
@@ -309,7 +309,7 @@ func TestInband(t *testing.T) {
 	})
 }
 
-const withSSIF = `apiVersion: tyto/v1
+const withSSIF = `apiVersion: roost/v1
 kind: Emulation
 recipes:
   - machine: {type: ast2600-evb}

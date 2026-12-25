@@ -6,8 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/ipmi/records"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
@@ -50,7 +51,7 @@ type Config struct {
 	Levels map[Command]ipmi.Privilege
 	// Device is what Get Device ID tells, beside the revision that Table gives. The default is of no number, maker or product,
 	// and supports nothing.
-	Device ipmi.Device
+	Device ipmitable.Device
 	// Records are the sensor data records in order, each of an id and a sensor of its own. The default is none.
 	Records []records.Stored
 	// SEL serves the commands of the system event log, which Table then has.
@@ -119,7 +120,7 @@ type Ran struct {
 	Lost    bool      // it was not carried out, as the fault had no session left for it, and has no code
 }
 
-// Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by.
+// Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by. It is one that rmcp.Serves.
 type Suite struct {
 	ID uint8
 	// Limit is the highest level the suite may be used at, zero being every level, which is told as that of an administrator.
@@ -156,14 +157,14 @@ type Codes struct {
 	Length    uint8 // 0xc7
 	Field     uint8 // 0xcc
 	// Those of a request that Table refuses.
-	Busy         uint8 // ipmi.ErrBusy: 0xc0
-	State        uint8 // ipmi.ErrState: 0xd5
-	Range        uint8 // ipmi.ErrRange: 0xc9
-	Absent       uint8 // ipmi.ErrNoUser: 0xcb
-	SamePassword uint8 // ipmi.ErrSamePassword: 0, as though it were set
+	Busy         uint8 // ipmitable.ErrBusy: 0xc0
+	State        uint8 // ipmitable.ErrState: 0xd5
+	Range        uint8 // ipmitable.ErrRange: 0xc9
+	Absent       uint8 // ipmitable.ErrNoUser: 0xcb
+	SamePassword uint8 // ipmitable.ErrSamePassword: 0, as though it were set
 	// NoDevice answers for a FRU inventory device that is not there: 0xcb.
 	NoDevice uint8
-	Full     uint8 // ipmi.ErrFull: 0xc4
+	Full     uint8 // ipmitable.ErrFull: 0xc4
 }
 
 // Accounts are the users that may log in. The engine calls it, and what it returns, only from Handle, and holds no lock while

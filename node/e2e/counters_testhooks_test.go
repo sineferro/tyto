@@ -14,14 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // countedMachine is the test roost's machine whose platform states a counter table.
@@ -137,11 +138,11 @@ func (tl *tally) refreshed(t *testing.T, when string) {
 	now := tl.counts(t, when)
 	body := tm.body(t)
 	for id, entry := range tl.entries {
-		at, err := redfish.Locate(body, entry+"/Timestamp")
+		at, err := rfbody.Locate(body, entry+"/Timestamp")
 		testkit.Must(t, err)
 		var stamp time.Time
 		testkit.Must(t, json.Unmarshal(body[at.Start:at.End], &stamp))
-		v, err := redfish.Locate(body, entry+"/MetricValue")
+		v, err := rfbody.Locate(body, entry+"/MetricValue")
 		testkit.Must(t, err)
 		if n := number(t, string(body[v.Start:v.End]), tl.report+"#"+entry); !stamp.Equal(due) || n != now[id] {
 			t.Errorf("%s: the report's entry of %s reads %d at %v, want %d at %v", when, id, n, stamp, now[id], due)
@@ -238,7 +239,7 @@ func TestCounters(t *testing.T) {
 				button(t)
 			}},
 			{name: "a host reset", evs: []string{"host-reset"}, do: func(t *testing.T) {
-				got := tl.r.fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
+				got := tl.r.Fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 				if got.Status/100 != 2 {
 					t.Fatalf("the reset = %d %s", got.Status, got.Body)
 				}
@@ -341,9 +342,9 @@ func TestInvalidSignals(t *testing.T) {
 			t.Helper()
 			view := tl.r.n.Machine().View()
 			for p, rp := range places {
-				v, _ := view.Value(machine.Quantity(rp.signal))
+				v, _ := view.Value(statekey.Quantity(rp.signal))
 				form := fam.Bodies.Invalid[rp.surface].V
-				body := tl.r.fetch(t, "GET", p.path)
+				body := tl.r.Fetch(t, "GET", p.path)
 				// A sensor its form drops while its own reading cannot be read is not found.
 				gone := v.Validity != machine.Valid && form.Resource == profile.Dropped && strings.Count(p.pointer, "/") == 1
 				if gone {
@@ -356,7 +357,7 @@ func TestInvalidSignals(t *testing.T) {
 				if body.Status != 200 {
 					t.Fatalf("%s: GET %s = %d", when, p.path, body.Status)
 				}
-				got, err := redfish.Locate(body.Body, p.pointer)
+				got, err := rfbody.Locate(body.Body, p.pointer)
 				lit := ""
 				if err == nil {
 					lit = string(body.Body[got.Start:got.End])
@@ -375,7 +376,7 @@ func TestInvalidSignals(t *testing.T) {
 				}
 				parent := p.pointer[:strings.LastIndexByte(p.pointer, '/')]
 				for member, word := range map[string]string{"/Status/State": form.State, "/Status/Health": form.Health} {
-					at, err := redfish.Locate(body.Body, parent+member)
+					at, err := rfbody.Locate(body.Body, parent+member)
 					if err != nil {
 						continue
 					}
@@ -414,7 +415,7 @@ func TestInvalidSignals(t *testing.T) {
 		tl.advance(t, time.Minute)
 		check(t, "with the host on again", nil)
 		host := m.System()
-		got := tl.r.fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
+		got := tl.r.Fetch(t, "POST", host+"/Actions/ComputerSystem.Reset", `{"ResetType":"ForceRestart"}`)
 		if got.Status/100 != 2 {
 			t.Fatalf("the reset = %d %s", got.Status, got.Body)
 		}
@@ -454,7 +455,7 @@ func listedIn(t *testing.T, tl *tally, when string, places map[spot]readingPlace
 		if rp.surface != profile.SensorReading {
 			continue
 		}
-		v, _ := view.Value(machine.Quantity(rp.signal))
+		v, _ := view.Value(statekey.Quantity(rp.signal))
 		dropped := v.Validity != machine.Valid && fam.Bodies.Invalid[rp.surface].V.Resource == profile.Dropped
 		if want[path.Dir(p.path)] == nil {
 			want[path.Dir(p.path)] = map[string]bool{}
@@ -468,7 +469,7 @@ func listedIn(t *testing.T, tl *tally, when string, places map[spot]readingPlace
 			}
 			Count int `json:"Members@odata.count"`
 		}
-		got := tl.r.fetch(t, "GET", coll)
+		got := tl.r.Fetch(t, "GET", coll)
 		testkit.Must(t, json.Unmarshal(got.Body, &c))
 		if c.Count != len(c.Members) {
 			t.Errorf("%s: %s counts %d of its %d members", when, coll, c.Count, len(c.Members))

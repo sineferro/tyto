@@ -22,19 +22,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/atrest"
-	"github.com/sineferro/tyto/internal/exit"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/roost"
 )
 
 // The exits of a run past the shared ones.
@@ -95,10 +96,13 @@ func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clo
 	// A signal ends the capture under way, so that its directory is removed on the way out.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if _, err := roostcheck.CheckRoost(dir); err != nil {
+	if _, err := roostcheck.CheckRoost(ctx, dir); err != nil {
+		if ctx.Err() != nil {
+			return errInterrupted
+		}
 		return err
 	}
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		return err
 	}
@@ -189,7 +193,7 @@ func endOf(diffs []Difference) exit.Kind {
 
 // setsOf are the sets of r whose files list captures, by tree and then by set, each with the first start that serves its
 // primary, in the order roost check takes them.
-func setsOf(r *roost.Roost) ([]set, error) {
+func setsOf(r *roostdir.Roost) ([]set, error) {
 	ch, err := r.Checked()
 	if err != nil {
 		return nil, err
@@ -217,21 +221,31 @@ func setsOf(r *roost.Roost) ([]set, error) {
 }
 
 // compared serves s's primary capture as tyto serve serves its tree at its bundle, captures the node, and diffs the two.
-// The node's time stands at the instant the capture shows, so that it answers as the capture holds however long the crawl
-// takes: on the run's clock, its model would sample its signals anew while the crawl read them.
-func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Difference, error) {
+// The node's time stands at the first instant past the one the capture shows at which its machine samples its signals: a
+// node that has sampled none answers as captured, whatever its tree states, and one whose time ran on would sample them
+// anew while the crawl read them.
+func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([]Difference, error) {
 	res, err := admission.Resolve(r, admission.Request{Platform: s.tree, Bundle: s.bundle})
 	if err != nil {
 		return nil, err
 	}
-	token, password := secret(), secret()
-	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
-	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
-		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true},
-		clock.NewDriven(heldAt(res.Taken(), res.Store())))
+	held := clock.NewDriven(beforeSample(heldAt(res.Taken(), res.Store())))
+	sampling, err := samplingOf(res, held)
 	if err != nil {
 		return nil, err
 	}
+	// The roost's bundles share the hardware, so the signals are put back.
+	hw := &res.Platform().Hardware
+	defer func(was map[string]platform.Signal) { hw.Signals = was }(hw.Signals)
+	hw.Signals = sampling.signals
+	token, password := secret(), secret()
+	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
+	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
+		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true}, held)
+	if err != nil {
+		return nil, err
+	}
+	held.Advance(1)
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -261,8 +275,16 @@ func compared(ctx context.Context, r *roost.Roost, s set, clk clock.Clock) ([]Di
 		TLS: &tls.Config{InsecureSkipVerify: true}}
 	defer client.Close()
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.User+":"+auth.Password))
-	return Diff(res.Store(), Crawled(d), reader(ctx, client, target.Host, basic), Served(n.Running()),
+	diffs, err := Diff(res.Store(), Crawled(d), reader(ctx, client, target.Host, basic), sampling.live(Served(n.Running())),
 		Bounds{Body: lim.MaxBody, Total: maxDecoded})
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range sampling.outside {
+		diffs = append(diffs, Difference{Path: "platforms/" + s.tree + "/hardware.yaml", Where: "/signals/" + id + "/from",
+			Class: Outside})
+	}
+	return diffs, nil
 }
 
 // maxDecoded is the most a compare decodes of coded bodies in all, as the sanitizer bounds its own run.
@@ -297,7 +319,7 @@ func limitsFor(rec *capdir.Limits, held int) capture.Limits {
 // opens once the run ends.
 func recaptured(ctx context.Context, target *url.URL, auth capture.Auth, res *admission.Resolved, lim capture.Limits,
 	out string, clk clock.Clock) (*capdir.Dir, error) {
-	dir, err := atrest.Open("", out, "compare", clk.Now())
+	dir, err := capture.MakeDir(out, "compare", clk.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -413,15 +435,15 @@ func shown(s string) string {
 }
 
 // heldAt is the instant the capture s shows, which began at start: start, or the latest Timestamp of a metric report entry
-// s holds where that is later, since a refresh during the crawl stamps an entry after the start, and the unit served the
-// entry as captured until its next refresh.
+// s holds where that is later, since a refresh during the crawl stamps an entry after the start, and a node serves an entry
+// stamped after its own start as its quantity reads, not as captured.
 func heldAt(start time.Time, s *importer.Store) time.Time {
 	at := start
 	for r := range s.Lent() {
 		var report struct {
 			MetricValues []struct{ Timestamp string }
 		}
-		if redfish.TypeOf(r.Body) != "MetricReport" || redfish.Strict(r.Body, len(r.Body), &report) != nil {
+		if rfbody.TypeNamespace(r.Body) != "MetricReport" || redfish.Strict(r.Body, len(r.Body), &report) != nil {
 			continue
 		}
 		for _, e := range report.MetricValues {

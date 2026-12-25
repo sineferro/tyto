@@ -12,8 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 )
@@ -27,18 +29,18 @@ type Durable struct {
 	// Saved is the instant the state was saved at, on the clock of its instants; zero for state of the restoring
 	// controller's own now.
 	Saved    time.Time
-	Store    []Kept
-	Reports  []Held
+	Store    []StoredValue
+	Reports  []ReportValue
 	Lockdown bool
 	// Accounts are the controller's accounts: those created, and those configured whose password or lockout the
 	// controller holds. The snapshot bears credentials: each password's digest.
-	Accounts []Created
+	Accounts []SavedAccount
 	// NextAccount is the id the next account created takes, so no id is given twice.
 	NextAccount int
 	// Moved are the quantities of the places held apart that have moved since they were captured, sorted.
-	Moved []machine.Key
+	Moved []statekey.Key
 	// Logs are the logs the controller grows.
-	Logs []LogKept
+	Logs []SavedLog
 	// ClockAhead is how far the controller's clock is ahead of the machine's, under NTP what brings that back to the node's,
 	// and Dated are the dates that the machine holds as the controller's clock had them, none while neither has been set.
 	ClockAhead time.Duration
@@ -49,9 +51,9 @@ type Durable struct {
 	// IPMIUsers are the users of IPMI where they are a table of their own, nil where they are the accounts.
 	IPMIUsers *IPMIUsers
 	// Channel is how the IPMI channel may be used after a reset, nil where that was never set.
-	Channel *ipmi.ChannelAccess
+	Channel *ipmitable.ChannelAccess
 	// SOL is how serial over LAN is served, nil where that was never set.
-	SOL *ipmi.SOLSettings
+	SOL *ipmitable.SOLSettings
 	// Suites are the levels of the cipher suites of IPMI, nil where they were never set.
 	Suites *SuiteLevels
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
@@ -62,12 +64,12 @@ type Durable struct {
 
 // IPMIUsers are the users of IPMI as Accounts and NextAccount are the accounts.
 type IPMIUsers struct {
-	Users []Created
+	Users []SavedAccount
 	Next  int
 }
 
-// Created is one account as a snapshot keeps it: its password only as a digest, and its lockout.
-type Created struct {
+// SavedAccount is one account as a snapshot keeps it: its password only as a digest, and its lockout.
+type SavedAccount struct {
 	ID, UserName, RoleID string
 	Configured           bool // one of the accounts the controller was configured with
 	Enabled              bool
@@ -88,15 +90,15 @@ type Created struct {
 	NoSOL bool // it may not activate serial over LAN
 }
 
-// Kept is one value of the configuration store.
-type Kept struct {
+// StoredValue is one value of the configuration store.
+type StoredValue struct {
 	Place
 	Value json.RawMessage
 }
 
-// Held is one report entry as of its last refresh, At on the node's clock, and Shown on the controller's as it then was, zero
-// from a snapshot that holds the same of both.
-type Held struct {
+// ReportValue is one report entry as of its last refresh, At on the node's clock, and Shown on the controller's as it then was,
+// zero from a snapshot that holds the same of both.
+type ReportValue struct {
 	ID    string
 	Value machine.Value
 	At    time.Time
@@ -106,50 +108,62 @@ type Held struct {
 // ErrDurable is the error Restore returns for state this controller could not have saved.
 var ErrDurable = errors.New("controller: durable state this controller could not hold")
 
-// Save is the controller's durable state.
-func (s *Sim) Save() Durable {
+// Save is the controller's durable state, of its boot options what a crash leaves.
+func (s *Sim) Save() Durable { return s.save(false) }
+
+// Snapshot is the controller's durable state whole.
+func (s *Sim) Snapshot() Durable { return s.save(true) }
+
+func (s *Sim) save(whole bool) Durable {
 	d := Durable{Saved: s.clk.Now()}
 	d.Reports = s.reports.Held()
 	d.Moved = s.apart.held()
 	d.Logs = s.book.kept()
 	d.ClockAhead, d.Dated = s.clock.kept(s.m.View(), s.datedKeys())
-	d.Channel = s.channel.held()
-	d.SOL = s.serial.held()
-	d.Sensors = s.sensors.held()
+	d.Channel = s.ipmi.channel.held()
+	d.SOL = s.ipmi.serial.held()
+	d.Sensors = s.ipmi.sensors.held()
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	if s.table != nil {
 		d.Accounts, d.NextAccount = s.table.saved()
 	}
 	if s.split() {
 		d.IPMIUsers = &IPMIUsers{}
-		d.IPMIUsers.Users, d.IPMIUsers.Next = s.users.saved()
+		d.IPMIUsers.Users, d.IPMIUsers.Next = s.ipmi.users.saved()
 	}
 	var flags AsideBoot
+	var resets string
 	if s.BootFlags() {
-		flags = s.flagWords(s.m.View())
+		snap := s.m.View()
+		flags, resets = s.flagWords(Live(snap)), s.ipmi.chassis.resets(snap)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	d.Lockdown = s.locked
-	d.Boot = s.options.kept(s.chassis.Boot, flags)
-	d.Suites = s.params.suiteLevels()
+	more, held := s.ipmi.boot.moreOf(flags), s.ipmi.boot.working(resets)
+	if !whole {
+		more.Verbosity, held = 0, ipmitable.BootOptions{}
+	}
+	d.Boot = s.ipmi.boot.kept(s.ipmi.chassis.Boot, more, held)
+	d.Suites = s.ipmi.params.suiteLevels()
 	if s.served != nil {
 		d.Served = slices.Clone(s.served.PEM)
 	}
 	for _, k := range s.store {
-		d.Store = append(d.Store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})
+		d.Store = append(d.Store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
 	}
 	return d
 }
 
 // Restore replaces the controller's durable state with d, whole, or refuses it and changes nothing. A value is
-// taken only as a PATCH would take it, and the report entries only as the controller's whole set. It must not be
-// called from within a request.
+// taken only as a PATCH would take it, and the report entries only as the controller's whole set. d holds no update and no
+// Task, so those the controller has end. It must not be called from within a request.
 func (s *Sim) Restore(d Durable) error {
 	p, err := s.Prepare(d)
 	if err != nil {
 		return err
 	}
+	s.Restoring()
 	s.Commit(p)
 	return nil
 }
@@ -166,10 +180,10 @@ func (s *Sim) Fit(d Durable) Durable {
 	keys := s.datedKeys()
 	d.Dated = slices.DeleteFunc(slices.Clone(d.Dated), func(x Dating) bool { return !slices.Contains(keys, x.Key) })
 	d.Sensors = nil
-	if s.serial == nil {
+	if s.ipmi.serial == nil {
 		d.SOL = nil
 	}
-	if !s.takesLevels(d.Suites) {
+	if !s.ipmi.takesLevels(d.Suites) {
 		d.Suites = nil
 	}
 	return d
@@ -178,19 +192,19 @@ func (s *Sim) Fit(d Durable) Durable {
 // Prepared is a durable state the controller has checked, and would take. Commit it once: committing makes its parts
 // the live state, which then moves on.
 type Prepared struct {
-	reports  []Held
-	store    []Kept
+	reports  []ReportValue
+	store    []StoredValue
 	accounts []*account // nil when the controller holds none
 	next     int
 	users    []*account // nil where IPMI's users are the accounts
 	nextUser int
 	lockdown bool
-	moved    []machine.Key
-	logs     []LogKept
+	moved    []statekey.Key
+	logs     []SavedLog
 	clock    reading
-	served   *Served
-	channel  *ipmi.ChannelAccess
-	sol      *ipmi.SOLSettings
+	served   *ServiceCertificate
+	channel  *ipmitable.ChannelAccess
+	sol      *ipmitable.SOLSettings
 	suites   *SuiteLevels
 	boot     *BootKept
 	left     time.Duration // of the countdown of boot
@@ -204,7 +218,8 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		return Prepared{}, ErrDurable
 	}
 	// The clock owns its place, where a level without one may have had a client's value stored.
-	store, err := s.restorable(slices.DeleteFunc(slices.Clone(d.Store), func(k Kept) bool { return s.shows.owns(k.Place) }))
+	store, err := s.restorable(slices.DeleteFunc(slices.Clone(d.Store),
+		func(k StoredValue) bool { return s.shows.owns(k.Place) }))
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -228,15 +243,16 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 	var users []*account
 	var nextUser int
 	if d.IPMIUsers != nil {
-		if users, nextUser, err = s.restorableAccounts(s.users, d.IPMIUsers.Users, d.IPMIUsers.Next, since); err != nil {
+		if users, nextUser, err = s.restorableAccounts(s.ipmi.users, d.IPMIUsers.Users, d.IPMIUsers.Next, since); err != nil {
 			return Prepared{}, err
 		}
 	}
-	if err := cmp.Or(s.reports.prepare(d.Reports), s.apart.check(d.Moved), s.book.check(d.Logs), s.channel.check(d.Channel),
-		s.serial.check(d.SOL), s.sensors.check(d.Sensors)); err != nil {
+	if err := cmp.Or(s.reports.prepare(d.Reports), s.apart.check(d.Moved), s.book.check(d.Logs), s.ipmi.channel.check(d.Channel),
+		s.ipmi.serial.check(d.SOL), s.ipmi.sensors.check(d.Sensors)); err != nil {
 		return Prepared{}, err
 	}
-	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) || !s.takesLevels(d.Suites) || !s.keeps(d.Boot, saved) {
+	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) || !s.ipmi.takesLevels(d.Suites) ||
+		!s.keeps(d.Boot, saved) {
 		return Prepared{}, ErrDurable
 	}
 	var left time.Duration
@@ -250,8 +266,27 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		boot: d.Boot, left: left, sensors: d.Sensors}, nil
 }
 
-// Commit makes p the controller's durable state. It cannot fail: what Prepare read is fixed once the controller is
-// made, or moves only forward. It must not be called from within a request.
+// Restoring readies the controller for the machine's state to be replaced: its updates and Tasks end, so that none of them
+// reaches the state put back or takes it for its own outcome, and the logs take no machine event until Commit. A restore
+// fails past this point only on a stopped machine, which the controller never follows again. It must not be called from
+// within a request.
+func (s *Sim) Restoring() {
+	defer s.operate()()
+	if u := cmp.Or(s.updates, s.carried); u != nil {
+		u.Discard()
+	}
+	b := s.book
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.restoring = true
+}
+
+// Commit makes p the controller's durable state, after Restoring. It cannot fail: what Prepare read is fixed once the
+// controller is made, or moves only forward. It must not be called from within a request.
 func (s *Sim) Commit(p Prepared) {
 	defer s.operate()()
 	if s.ntpOn(p.store, s.m.View()) {
@@ -261,37 +296,37 @@ func (s *Sim) Commit(p Prepared) {
 	s.reports.commit(p.reports)
 	s.apart.commit(p.moved)
 	s.book.commit(p.logs)
-	s.channel.restore(p.channel)
-	s.serial.restore(p.sol)
-	s.sensors.set(p.sensors, time.Time{})
+	s.ipmi.channel.restore(p.channel)
+	s.ipmi.serial.restore(p.sol)
+	s.ipmi.sensors.set(p.sensors, time.Time{})
 	if p.accounts != nil {
 		s.table.restore(p.accounts, p.next)
 	}
 	if p.users != nil {
-		s.users.restore(p.users, p.nextUser)
+		s.ipmi.users.restore(p.users, p.nextUser)
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if s.lan.on(s.store) && !s.lan.on(p.store) {
-		s.lan.ended++
+	if s.ipmi.lan.on(s.store) && !s.ipmi.lan.on(p.store) {
+		s.ipmi.lan.ended++
 	}
 	s.store, s.locked, s.downUntil = p.store, p.lockdown, time.Time{}
-	s.chassis.forget()
-	s.chassis.lostAC, s.chassis.byIPMI = "", ""
+	s.ipmi.chassis.forget()
+	s.ipmi.chassis.lostAC, s.ipmi.chassis.byIPMI = "", ""
 	s.restoreBoot(p.boot, p.left)
-	s.params.setting, s.params.levels = false, nil
+	s.ipmi.params.setting, s.ipmi.params.levels = false, nil
 	if p.suites != nil {
-		s.params.levels = p.suites.Levels
+		s.ipmi.params.levels = p.suites.Levels
 	}
 	s.present(p.served)
 }
 
 // servedOf is the pair a snapshot keeps as PEM, checked against store, the values it keeps: a pair needs a set that
 // presents one, and its chain kept where the certificate reads back; a chain kept there needs its pair.
-func (s *Sim) servedOf(pemPair []byte, store []Kept) (*Served, error) {
+func (s *Sim) servedOf(pemPair []byte, store []StoredValue) (*ServiceCertificate, error) {
 	at := -1
 	if s.writeRules != nil {
-		at = slices.IndexFunc(store, func(k Kept) bool { return k.Place == s.writeRules.Certificate })
+		at = slices.IndexFunc(store, func(k StoredValue) bool { return k.Place == s.writeRules.Certificate })
 	}
 	if pemPair == nil {
 		if at >= 0 {
@@ -299,7 +334,7 @@ func (s *Sim) servedOf(pemPair []byte, store []Kept) (*Served, error) {
 		}
 		return nil, nil
 	}
-	sv, err := ParseServed(pemPair)
+	sv, err := ParseServiceCertificate(pemPair)
 	var certs string
 	if err != nil || at < 0 || json.Unmarshal(store[at].Value, &certs) != nil || certs != sv.Certs {
 		return nil, ErrDurable
@@ -309,7 +344,7 @@ func (s *Sim) servedOf(pemPair []byte, store []Kept) (*Served, error) {
 
 // present makes sv what the controller's service presents to each new connection; nil for the node's own. It is
 // called with wmu held, so that a snapshot sees the pair and the certificate kept with it together.
-func (s *Sim) present(sv *Served) {
+func (s *Sim) present(sv *ServiceCertificate) {
 	s.served = sv
 	if sv == nil {
 		s.presented.Store(nil)
@@ -323,9 +358,9 @@ func (s *Sim) Certificate() *tls.Certificate { return s.presented.Load() }
 
 // restorable is ks as the store holds them, or ErrDurable for one a PATCH could not have stored. An object, which a store once
 // held for one that a PATCH gave without a member, is its members: whole it would hide any other that is kept.
-func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
+func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 	seen := map[Place]bool{}
-	var store []Kept
+	var store []StoredValue
 	for len(ks) > 0 {
 		k := ks[0]
 		ks = ks[1:]
@@ -335,7 +370,7 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 		kept := p.Class == WriteStored || p.Class == WriteActed
 		if !kept || p.ReadOnly || seen[k.Place] || !held || res.Status/100 != 2 ||
 			p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > maxValue ||
-			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !redfish.Settable(k.Value) || !lands(res.Body, k.Pointer) {
+			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !rfbody.Settable(k.Value) || !lands(res.Body, k.Pointer) {
 			return nil, ErrDurable
 		}
 		prop := Property{Pointer: k.Pointer, Value: k.Value}
@@ -344,13 +379,13 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 		}
 		seen[k.Place] = true
 		if JSONKind(k.Value) == '{' {
-			members, _ := redfish.Sets(k.Value)
+			members, _ := rfbody.Sets(k.Value)
 			for _, m := range members {
-				ks = append(ks, Kept{Place{k.Path, k.Pointer + m.Pointer}, m.Value})
+				ks = append(ks, StoredValue{Place{k.Path, k.Pointer + m.Pointer}, m.Value})
 			}
 			continue
 		}
-		store = append(store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})
+		store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
 	}
 	if s.clash(store, lookup(nil)) != "" {
 		return nil, ErrDurable
@@ -359,12 +394,12 @@ func (s *Sim) restorable(ks []Kept) ([]Kept, error) {
 }
 
 // keep puts each of ks in the configuration store, over any value at its place.
-func (s *Sim) keep(ks []Kept) { s.land(ks, nil) }
+func (s *Sim) keep(ks []StoredValue) { s.land(ks, nil) }
 
 // land puts each of ks in the configuration store, over any value at its place, and has the service present sv
 // unless it is nil, in one hold of wmu. The controller's clock takes what is set at its place, before that, and is the
 // node's after it where NTP is then on.
-func (s *Sim) land(ks []Kept, sv *Served) {
+func (s *Sim) land(ks []StoredValue, sv *ServiceCertificate) {
 	ks = s.setsClock(ks)
 	s.wmu.Lock()
 	if sv != nil {
@@ -376,20 +411,20 @@ func (s *Sim) land(ks []Kept, sv *Served) {
 }
 
 // put is keep with wmu held.
-func (s *Sim) put(ks []Kept) {
-	was := s.lan.on(s.store)
+func (s *Sim) put(ks []StoredValue) {
+	was := s.ipmi.lan.on(s.store)
 	defer func() {
-		if was && !s.lan.on(s.store) {
-			s.lan.ended++
+		if was && !s.ipmi.lan.on(s.store) {
+			s.ipmi.lan.ended++
 		}
 	}()
 	for _, k := range ks {
-		if k.Place == s.chassis.Identify {
-			s.chassis.forget()
+		if k.Place == s.ipmi.chassis.Identify {
+			s.ipmi.chassis.forget()
 		}
-		i := slices.IndexFunc(s.store, func(o Kept) bool { return o.Place == k.Place })
+		i := slices.IndexFunc(s.store, func(o StoredValue) bool { return o.Place == k.Place })
 		if i < 0 {
-			s.store = append(s.store, Kept{Place: k.Place, Value: slices.Clone(k.Value)})
+			s.store = append(s.store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
 		} else {
 			s.store[i].Value = slices.Clone(k.Value)
 		}

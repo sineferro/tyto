@@ -12,9 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/tyto/controller/update"
 )
 
 // The firmware inventory members a target may name: the gpu's and the board's, whose versions the controller shows, and
@@ -27,21 +28,21 @@ const (
 
 // flashedInventory binds the version of each member the controller flashes to its part's active slot.
 func flashedInventory() controller.Option {
-	slots := map[string]machine.Key{invGPU: machine.Slot("gpu1", "firmware", machine.Active),
-		invBoard: machine.Slot("board1", "firmware", machine.Active)}
-	return controller.WithBinding(controller.Binding{At: func(path string) []controller.Bound {
+	slots := map[string]statekey.Key{invGPU: statekey.Slot("gpu1", "firmware", statekey.Active),
+		invBoard: statekey.Slot("board1", "firmware", statekey.Active)}
+	return controller.WithBinding(controller.Binding{At: func(path string) []controller.BoundProperty {
 		if k, ok := slots[path]; ok {
-			return []controller.Bound{{Pointer: "/Version", Key: k, Kind: controller.Text}}
+			return []controller.BoundProperty{{Pointer: "/Version", Key: k, Kind: controller.Text}}
 		}
 		return nil
 	}})
 }
 
-var notFlashed = controller.UpdateRefusal{Now: &profile.Refusal{Status: 400, Form: profile.Redfish,
+var notFlashed = update.Refusal{Now: &profile.Refusal{Status: 400, Form: profile.Redfish,
 	Message: "PropertyValueNotInList"}}
 
 // targeting is the rig's update service, taking SimpleUpdates, honouring Targets in the not-flashed form where honour is set.
-func targeting(t *testing.T, honour bool) controller.Update {
+func targeting(t *testing.T, honour bool) update.Config {
 	t.Helper()
 	u := fetching(t, new(atomic.Int32))()
 	if honour {
@@ -69,7 +70,7 @@ func sent(w *wrig, srv *site, fetch bool, targets []string) controller.Answer {
 }
 
 // written are the slots the ledger's last run set, by component and firmware.
-func written(t *testing.T, l *controller.Ledger) []string {
+func written(t *testing.T, l *update.Ledger) []string {
 	t.Helper()
 	rs := l.Report().Runs
 	if len(rs) == 0 {
@@ -119,7 +120,7 @@ func TestUpdateTargets(t *testing.T) {
 						if a.Status != 400 || !strings.Contains(string(a.Body), "PropertyValueNotInList") {
 							t.Errorf("an update naming %v = %d %s, want the set's not-flashed form", targets, a.Status, a.Body)
 						}
-						if rs := cfg.Ledger.Report().Runs; len(rs) != 1 || rs[0].State != controller.RunRefused ||
+						if rs := cfg.Ledger.Report().Runs; len(rs) != 1 || rs[0].State != update.RunRefused ||
 							len(rs[0].Sets) != 0 {
 							t.Errorf("the ledger holds %+v, want one run refused that set nothing", rs)
 						}
@@ -156,8 +157,8 @@ func TestUpdateTargets(t *testing.T) {
 			if a := w.push(multiURI, body, ct); a.Status == 202 {
 				t.Errorf("an image that sets only the gpu, naming the board, was taken")
 			}
-			if rs := cfg.Ledger.Report().Runs; len(rs) != 1 || rs[0].State != controller.RunRefused ||
-				rs[0].By != controller.ByImage || len(rs[0].Sets) != 0 {
+			if rs := cfg.Ledger.Report().Runs; len(rs) != 1 || rs[0].State != update.RunRefused ||
+				rs[0].By != update.ByImage || len(rs[0].Sets) != 0 {
 				t.Errorf("the ledger holds %+v, want one run refused by its image that set nothing", rs)
 			}
 		})

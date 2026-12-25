@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // withSettingsPart gives the stage platform a BIOS part whose image change reaches its settings, and a board apart from
@@ -107,7 +107,7 @@ func applyFails(t *testing.T, r *replay, ctl, message string) int {
 // applyResults are the messages the current settings report for the last apply, as JSON; "null" for none.
 func applyResults(t *testing.T, r *replay, m *machines.M) string {
 	t.Helper()
-	return pointed(t, r.fetch(t, "GET", m.System()+"/Bios").Body, "/@Redfish.Settings/Messages")
+	return pointed(t, r.Fetch(t, "GET", m.System()+"/Bios").Body, "/@Redfish.Settings/Messages")
 }
 
 // restartedStaged stages BootMode Hybrid and restarts the host through its POST.
@@ -127,7 +127,7 @@ var unreadable = machines.Replace("machines/stage.yaml", "Uri: /redfish/v1/Syste
 // staging PATCHes the settings object with the attributes given and gives the answer's status and body.
 func staging(t *testing.T, r *replay, m *machines.M, attrs string) (int, string) {
 	t.Helper()
-	got := r.fetch(t, "PATCH", m.System()+"/Bios/Settings", `{"Attributes":{`+attrs+`}}`)
+	got := r.Fetch(t, "PATCH", m.System()+"/Bios/Settings", `{"Attributes":{`+attrs+`}}`)
 	return got.Status, string(got.Body)
 }
 
@@ -282,12 +282,12 @@ func TestStagedSettings(t *testing.T) {
 				t.Errorf("a write of %s = %d %s, want the family's 400 %s naming %s", c.what, code, body, c.form, c.name)
 			}
 		}
-		if got := r.fetch(t, "PATCH", m.System()+"/Bios", `{"Attributes":{"Label":"Other"}}`); got.Status != 400 ||
+		if got := r.Fetch(t, "PATCH", m.System()+"/Bios", `{"Attributes":{"Label":"Other"}}`); got.Status != 400 ||
 			messageID(got.Body) != notWritable || !strings.Contains(string(got.Body), "Label") {
 			t.Errorf("a write of a read-only attribute through the current settings = %d %s, want the family's 400 %s "+
 				"naming Label", got.Status, got.Body, notWritable)
 		}
-		if got := pointed(t, r.fetch(t, "GET", m.System()+"/Bios/Settings").Body, "/Attributes"); got != "{}" {
+		if got := pointed(t, r.Fetch(t, "GET", m.System()+"/Bios/Settings").Body, "/Attributes"); got != "{}" {
 			t.Errorf("refused writes staged %s, want nothing", got)
 		}
 		for _, attrs := range []string{`"BootMode":"Legacy"`, `"Cores":16`, `"Cores":1`, `"Quiet":false`, `"Free":"y"`,
@@ -299,7 +299,7 @@ func TestStagedSettings(t *testing.T) {
 		if got := biosAt(t, r, m, true, "Cores"); got != "1" {
 			t.Errorf("the settings object holds Cores %s, want the last value staged, 1", got)
 		}
-		if body := r.fetch(t, "GET", m.System()+"/Bios/Settings").Body; strings.Contains(string(body), "hunter2") {
+		if body := r.Fetch(t, "GET", m.System()+"/Bios/Settings").Body; strings.Contains(string(body), "hunter2") {
 			t.Errorf("the settings object reads back a password: %s", body)
 		}
 		resetTo(t, r, m, "ForceRestart")
@@ -307,7 +307,7 @@ func TestStagedSettings(t *testing.T) {
 		if got := biosAt(t, r, m, false, "Cores"); got != "1" {
 			t.Fatalf("after the restart Cores reads %s, want the staged 1 applied", got)
 		}
-		if body := r.fetch(t, "GET", m.System()+"/Bios").Body; strings.Contains(string(body), "hunter2") {
+		if body := r.Fetch(t, "GET", m.System()+"/Bios").Body; strings.Contains(string(body), "hunter2") {
 			t.Errorf("the current settings read back a password: %s", body)
 		}
 		rows := listedRows(t, r.n)

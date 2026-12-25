@@ -8,31 +8,40 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Tree is a capture as a node's controllers answer from it, each record owned by one controller.
 type Tree struct {
-	store    Store
-	owners   map[string]answerer.ID        // each 2xx resource's controller, by its path without a trailing slash
-	depth    int                           // the most segments of any of those paths
-	forms    map[string][]string           // the captured paths, resources and failures, by their path without a slash
-	failedBy map[string]answerer.ID        // the failures whose head names the controller that answered
-	examples []importer.Resource           // the probes' answers, then the failures
-	held     map[answerer.ID][]string      // the resources each controller answers for
-	heads    map[answerer.ID][]wire.Header // of the first JSON resource each controller answers for
-	queried  queries
+	store       Store
+	examples    []importer.Resource // the probes' answers, then the failures
+	conditional []importer.Probe    // the answered probes that sent a tag to be matched against the resource's
+	heads       map[answerer.ID][]wire.Header
+	queried     queries
+	*layout
+}
+
+// layout is what a capture's paths and heads say, which no identity it is served under changes. Nothing changes it once it
+// is made.
+type layout struct {
+	owners   map[string]answerer.ID   // each 2xx resource's controller, by its path without a trailing slash
+	depth    int                      // the most segments of any of those paths
+	forms    map[string][]string      // the captured paths, resources and failures, by their path without a slash
+	failedBy map[string]answerer.ID   // the failures whose head names the controller that answered
+	held     map[answerer.ID][]string // the resources each controller answers for
+	headed   map[answerer.ID]string   // the first JSON resource each controller answers for
 }
 
 // New is the tree of the capture s.
 func New(s Store) *Tree {
-	t := &Tree{store: s, owners: map[string]answerer.ID{}, forms: map[string][]string{},
-		failedBy: map[string]answerer.ID{}, held: map[answerer.ID][]string{}, heads: map[answerer.ID][]wire.Header{}}
+	t := &Tree{store: s, layout: &layout{owners: map[string]answerer.ID{},
+		forms: map[string][]string{}, failedBy: map[string]answerer.ID{}, held: map[answerer.ID][]string{},
+		headed: map[answerer.ID]string{}}}
 	resources := slices.Collect(s.Lent()) // once: a replica's store rewrites every body at each call
 	for _, r := range resources {
 		c := cmp.Or(r.Controller, answerer.BMC)
@@ -43,13 +52,7 @@ func New(s Store) *Tree {
 		t.depth = max(t.depth, strings.Count(key, "/"))
 		t.forms[key] = append(t.forms[key], r.Path)
 	}
-	for _, p := range s.Probes() {
-		if p.Answer != nil {
-			t.examples = append(t.examples, *p.Answer)
-		}
-	}
 	for _, f := range s.Failures() {
-		t.examples = append(t.examples, f)
 		key := strings.TrimSuffix(f.Path, "/")
 		t.forms[key] = append(t.forms[key], f.Path)
 		if f.Controller != answerer.Unknown {
@@ -59,11 +62,39 @@ func New(s Store) *Tree {
 	for _, r := range resources {
 		c := t.Owner(r.Path)
 		t.held[c] = append(t.held[c], r.Path)
-		if _, ok := t.heads[c]; !ok && isJSON(r.Headers) {
-			t.heads[c] = generate.General(generate.Headers(r.Headers))
+		if _, ok := t.headed[c]; !ok && isJSON(r.Headers) {
+			t.headed[c] = r.Path
 		}
 	}
+	t.read()
 	return t
+}
+
+// Under is the tree of view, the capture of t under another identity: the two share what the identity leaves as it was.
+func (t *Tree) Under(view Store) *Tree {
+	u := &Tree{store: view, layout: t.layout}
+	u.read()
+	return u
+}
+
+// read keeps the heads, and what the tree answers from the probes, asked of the store once: a replica's rewrites every
+// answer at each call.
+func (t *Tree) read() {
+	t.heads = map[answerer.ID][]wire.Header{}
+	for c, path := range t.headed {
+		r, _ := t.store.Resource(path)
+		t.heads[c] = importer.General(importer.Headers(r.Headers))
+	}
+	for _, p := range t.store.Probes() {
+		if p.Answer == nil {
+			continue
+		}
+		t.examples = append(t.examples, *p.Answer)
+		if p.ID == capdir.ProbeRootIfNoneMatch && p.Tag != "" {
+			t.conditional = append(t.conditional, p)
+		}
+	}
+	t.examples = append(t.examples, t.store.Failures()...)
 }
 
 // Store is the capture the tree answers from.
@@ -163,7 +194,7 @@ func (s *source) Query(path, query string) (controller.Resource, bool) {
 func (s *source) resource(r importer.Resource) controller.Resource { return s.t.resource(r) }
 
 func (t *Tree) resource(r importer.Resource) controller.Resource {
-	return controller.Resource{Status: r.Status, Header: generate.Headers(r.Headers), Body: r.Body, Coding: r.Coding,
+	return controller.Resource{Status: r.Status, Header: importer.Headers(r.Headers), Body: r.Body, Coding: r.Coding,
 		Defect: r.Defect != ""}
 }
 
@@ -171,11 +202,11 @@ func (t *Tree) resource(r importer.Resource) controller.Resource {
 // without the headers that describe that one resource. A page that names its own path stands for no other.
 func (s *source) Example(f profile.Form) (controller.Resource, bool) {
 	for _, r := range s.t.examples {
-		if r.Status != 404 || r.Form != generate.FormClass(f) || s.t.Owner(r.Path) != s.c ||
+		if r.Status != 404 || r.Form != importer.FormClass(f) || s.t.Owner(r.Path) != s.c ||
 			f == profile.Page && bytes.Contains(r.Body, []byte(r.Path)) {
 			continue
 		}
-		return controller.Resource{Status: r.Status, Header: generate.General(generate.Headers(r.Headers)), Body: r.Body,
+		return controller.Resource{Status: r.Status, Header: importer.General(importer.Headers(r.Headers)), Body: r.Body,
 			Coding: r.Coding}, true
 	}
 	return controller.Resource{}, false

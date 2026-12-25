@@ -39,12 +39,20 @@
 // as the list of the boot options in the rank it gives them, and is told only where it differs from the one last given or told.
 //
 // A start and a reset carry too what is attached to the computer: the image each of its virtual media slots holds, and which of
-// its network cables are out. A media and a cable order tell of a change while a start runs, and a computer that is off is told
+// its network ports are not up. A media and a cable order tell of a change while a start runs, and a computer that is off is told
 // at its start. Each carries all of it, not the change, so that a backend keeps no memory of it, and one that a kill left unheard
 // of the changes is right at its next start. Of the media and cable orders that wait only the last of each matters: a newer
 // takes the place of the one that waits, when no start, kill or reset follows that one, and past the bound it takes the place of
 // all of its op that wait, as a pause and a resume do. A machine that takes over a computer's backend, or has its state
 // replaced, tells it what it holds where that is not what the backend was last told.
+//
+// # A backend with no firmware
+//
+// A Software backend runs what a host's firmware hands over to, and no firmware. The machine then walks the POST to its end by
+// its timers, takes the boot request itself, and gives a handover once the boot is complete, which is when the backend's
+// software begins. A start and a reset only say that none runs any more. A POST that hangs or that finds nothing to boot
+// gives no handover, so a pause and a resume say nothing to such a backend, and it has no word of a boot to tell. One attached to
+// a computer that is on with its boot complete is given the start and the handover together.
 //
 // # Words
 //
@@ -69,6 +77,12 @@ type Backend interface {
 	Do(Order)
 }
 
+// Software is a Backend that has no firmware of its own.
+type Software interface {
+	Backend
+	NoFirmware()
+}
+
 // Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered
 // Resets resets. Data is the text of a typing.
 type Order struct {
@@ -83,10 +97,10 @@ type Order struct {
 }
 
 // Attached is what is attached to a computer, which is all comparable: the image each virtual media slot holds, and the network
-// ports whose cable is out. It is whole, not what changed.
+// ports whose link is not up, as their cable is out or their other end is down. It is whole, not what changed.
 type Attached struct {
 	Media  string // the slots and their images, as a JSON object; "" where none holds one
-	Cables string // the ports whose cable is out, in order, as a JSON list; "" where none is
+	Cables string // the ports whose link is not up, in order, as a JSON list; "" where all are
 }
 
 // Boot is what a boot is given, which is all comparable. A request that a boot ignores is not given: its Target is empty.
@@ -123,10 +137,12 @@ const (
 	Press Op = "press" // a graceful shutdown or restart is asked of its OS
 	NMI   Op = "nmi"   // a non-maskable interrupt reached it
 
+	Handover Op = "handover" // the machine's POST ended, of a Software backend alone: its software begins
+
 	Pause  Op = "pause"  // its guest is stopped where it is
 	Resume Op = "resume" // its guest goes on from where it was stopped
 	Type   Op = "type"   // text is typed at its serial console
 
 	Media Op = "media" // what is attached changed, in its media
-	Cable Op = "cable" // what is attached changed, in its cables
+	Cable Op = "cable" // what is attached changed, in the ports that are up
 )

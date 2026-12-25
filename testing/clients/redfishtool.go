@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -123,8 +123,9 @@ func environ(home string) []string {
 }
 
 // Run runs the client with args as c says: the service at c.Addr over HTTPS whatever its certificate, a timeout far
-// above any step's, and the login in a configuration file only the run's user reads, removed when the run ends,
-// never on its command line. The client's home is its own.
+// above any step's, and the login in a configuration file only the run's user reads, removed when the run ends, never on
+// its command line. A session's token does stand there, in the client's option for one, for any user of the machine to
+// read: it is one of the node under test, and ends with it. The client's home is its own.
 func (r Redfishtool) Run(ctx context.Context, c scenario.Call, args ...string) (scenario.Ran, error) {
 	full := []string{"-r", c.Addr, "-S", "Always", "-T", "120"}
 	switch {
@@ -204,7 +205,7 @@ func writeLogin(dir string, l scenario.Login) (string, error) {
 }
 
 // maxRan bounds what the harness keeps of each output of a run.
-const maxRan = roost.MaxGolden
+const maxRan = roostdir.MaxGolden
 
 // capped keeps the first maxRan bytes written to it and drops the rest, noting that it did. The buffer is a field,
 // not embedded: an embedded one lends capped its ReadFrom, which io.Copy prefers to Write, and nothing is cut.

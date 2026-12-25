@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // accountsFile writes accounts as an accounts file and returns its path.
@@ -96,7 +98,7 @@ func filled(t *testing.T, n int) string {
 func TestReadAccountsCap(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{maxAccountsFile, maxAccountsFile + 1, maxAccountsFile + 2, 4 * maxAccountsFile} {
-		got, _, err := readAccounts(filled(t, n))
+		got, err := readAccounts(filled(t, n))
 		if ok := err == nil && len(got) == 1; ok != (n <= maxAccountsFile) {
 			t.Errorf("a file of %d bytes = %v, %v; want it read only within %d bytes", n, got, err, maxAccountsFile)
 		}
@@ -111,5 +113,38 @@ func TestFirstAdministratorOfNone(t *testing.T) {
 	ro := controller.Account{UserName: "ro", Password: "pw", RoleID: "ReadOnly"}
 	if got := firstAdministrator([]controller.Account{ro, replayAccount}); got != replayAccount {
 		t.Errorf("firstAdministrator = %v, want the Administrator", got)
+	}
+}
+
+// TestFilesNamedNoFIFO pins that the settings file and a file of credentials are refused when they name a FIFO, and
+// that the read does not wait for a writer that may never come.
+func TestFilesNamedNoFIFO(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fifo, file := filepath.Join(dir, "fifo"), filepath.Join(dir, "file")
+	testkit.Must(t, syscall.Mkfifo(fifo, 0o600))
+	testkit.Must(t, os.WriteFile(file, []byte("a:pw-0123456:ReadOnly\n"), 0o640))
+	for name, read := range map[string]func(string) error{
+		"a credentials file": func(p string) error {
+			got, err := readAccounts(p)
+			if err == nil && (len(got) != 1 || got[0].UserName != "a") {
+				t.Errorf("%s: read %v, want the one account", p, got)
+			}
+			return err
+		},
+	} {
+		done := make(chan error, 1)
+		go func() { done <- read(fifo) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s naming a FIFO was read", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s naming a FIFO waits for a writer", name)
+		}
+		if err := read(file); err != nil {
+			t.Errorf("%s naming a regular file: %v", name, err)
+		}
 	}
 }

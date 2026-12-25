@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func adminRead[T any](t *testing.T, n *Node, path string) T {
@@ -21,17 +22,6 @@ func adminRead[T any](t *testing.T, n *Node, path string) T {
 	var out T
 	testkit.Must(t, json.Unmarshal([]byte(adminOf(t, n, "GET", "/admin/v1/"+path)), &out))
 	return out
-}
-
-func machineHolds(t *testing.T, n *Node) (operator.MachineState, map[string]string) {
-	t.Helper()
-	s, held := adminRead[operator.MachineState](t, n, "machine"), map[string]string{}
-	for _, v := range s.State {
-		if v.Value != nil {
-			held[v.Key] = *v.Value
-		}
-	}
-	return s, held
 }
 
 func TestMachineReads(t *testing.T) {
@@ -87,7 +77,7 @@ func TestMachineReads(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
 		was, _ := machineHolds(t, n)
 		for range 1<<11 + 1 {
-			for _, health := range []string{machine.HealthCritical, machine.HealthOK} {
+			for _, health := range []string{statekey.HealthCritical, statekey.HealthOK} {
 				n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Condition{Component: "bmc", Health: health}})
 			}
 		}
@@ -127,7 +117,7 @@ func TestMachineReads(t *testing.T) {
 		if at := clocks(); !at.Equal(r.n.clk.Now()) {
 			t.Errorf("a clock never set reads %v, want the node's %v", at, r.n.clk.Now())
 		}
-		l.ahead(r, time.Hour)
+		l.Ahead(r.n, time.Hour)
 		if at := clocks(); at.Sub(r.n.clk.Now()).Round(time.Minute) != time.Hour {
 			t.Errorf("a clock set an hour ahead reads %v, the node's %v", at, r.n.clk.Now())
 		}

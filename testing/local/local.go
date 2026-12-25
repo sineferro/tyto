@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/platform/profile"
 )
 
 // TestRoostDir is the directory of tyto's own test roost.
@@ -21,7 +21,7 @@ func TestRoostDir() string {
 // TestRoost is the families of tyto's own test roost, beside tyto's own: the artificial ones its tests serve captures on.
 func TestRoost(tb testing.TB) profile.Table {
 	tb.Helper()
-	table, err := roost.FamilyTable(TestRoostDir())
+	table, err := roostdir.FamilyTable(TestRoostDir())
 	if err != nil {
 		tb.Fatal("the test roost does not load")
 	}

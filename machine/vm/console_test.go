@@ -282,7 +282,8 @@ func stranded(t *testing.T) (*proc, *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close(); theirs.Close() })
-	return &proc{start: 1, console: conn, rc: rc, theirs: theirs, typed: newTyping(theirs, func(string) {})}, theirs
+	return &proc{Process: &qemu.Process{Console: conn, Theirs: theirs}, start: 1, rc: rc,
+		typed: newTyping(theirs, func(string) {})}, theirs
 }
 
 // A shutdown or reset is told after the text that the console holds then, as far as a bound.

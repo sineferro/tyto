@@ -6,7 +6,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
@@ -189,7 +190,7 @@ func (c *call) unanswered(s *session, m rmcp.Message, kind FaultKind) {
 // does, but for one to a request too short to name any.
 func (c *call) carry(s *session, m rmcp.Message, f Fault, send func([]byte) []byte) []byte {
 	ran := c.ranOf(s, m, f.Kind)
-	group, named := ipmi.GroupOf(m.NetFn, m.Data)
+	group, named := ipmitable.GroupOf(m.NetFn, m.Data)
 	code, out := f.Code, []byte(nil)
 	switch {
 	case f.Kind == FaultCode:

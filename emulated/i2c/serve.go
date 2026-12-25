@@ -24,6 +24,9 @@ type Device interface {
 // stopper is a part that acts on what a transfer left once it stops.
 type stopper interface{ Stop() }
 
+// repeater is a part that acts on what a transfer left at a repeated start too, which ends it as a stop does.
+type repeater interface{ Repeat() }
+
 // The requests of the emulator: two bytes, the first the step of the transfer and the second the byte written, or 0.
 const (
 	startWrite = 'W'
@@ -53,6 +56,9 @@ func Serve(conn io.ReadWriter, d Device) error {
 		var answer byte
 		switch req[0] {
 		case startWrite, startRead:
+			if r, ok := d.(repeater); ok && open {
+				r.Repeat()
+			}
 			open = d.Start(req[0] == startRead)
 			answer = status(open)
 		case write:

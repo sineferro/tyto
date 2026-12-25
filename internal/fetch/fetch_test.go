@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/testing/stepclock"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const failsafe = 30 * time.Second
@@ -531,11 +531,13 @@ func TestStalls(t *testing.T) {
 // A server that never answers has stalled at the idle bound, whatever the clock is advanced by while its timer is armed.
 func TestIdleArmedAsTheClockMoves(t *testing.T) {
 	const idle = 30 * time.Second
+	// Not stalling's, whose head would count as progress where it came before the clock's second move.
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(srv.Close)
 	for _, during := range []time.Duration{idle, time.Second} {
 		clk := stepclock.New(epoch)
 		f := basic()
 		f.Clock, f.Idle, f.Total = clk, idle, 0
-		srv, _, _ := stalling(t, "")
 		clk.Next(during)
 		r := start(f, t.Context(), srv.URL, newWrites(), t)
 		if during < idle {

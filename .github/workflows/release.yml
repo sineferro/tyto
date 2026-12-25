@@ -1,11 +1,12 @@
 name: release
-# Runs when a release is published from the releases page. It re-runs no test: the tagged commit must be on main and
-# already have passed every gate there. It then builds and checks a binary for each target with the release's version
-# stamp (build.yml), makes an SBOM for each, attests them when the repository is public and attaches them all to the
-# release; if anything fails, the release goes back to a draft.
+# On a pushed tag vX.Y.Z, or vX.Y.Z-rc.N to rehearse one: the tagged commit must be on main and already have passed
+# every gate there, so no test runs again. It builds and checks a binary for each target with the release's version
+# stamp (build.yml), makes an SBOM for each, attests them when the repository is public, and puts them all on a draft
+# release with their checksums. The draft is published by hand, so nothing is attached to a published release. A run
+# that failed can be run again: it replaces the draft it left.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
 permissions: {}
 jobs:
   stamp:
@@ -19,6 +20,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the version stamp names the nearest tag
+      - name: the tag is a release's
+        run: |
+          n='(0|[1-9][0-9]*)'
+          [[ $GITHUB_REF_NAME =~ ^v$n\.$n\.$n(-rc\.$n)?$ ]] ||
+            { echo "$GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1; }
       - name: the commit is on main and passed every gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,12 +35,12 @@ jobs:
           for wf in check unit race build; do
             n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf.yml" --commit "$sha" --status success \
               --json databaseId --jq length)
-            [ "$n" -gt 0 ] || { echo "no passing $wf run on $sha"; exit 1; }
+            [ "$n" -gt 0 ] || { echo "no passing $wf run on $sha: once it has one, run this again"; exit 1; }
           done
       - name: the version stamp is the pushed tag and its commit
         id: stamp
         run: |
-          stamp=$(scripts/version.sh)
+          stamp=$(scripts/version.sh "$GITHUB_REF_NAME")
           if [ "$stamp" != "$GITHUB_REF_NAME-$(git rev-parse HEAD | cut -c1-7)" ]; then
             echo "version stamp '$stamp' is not the pushed tag and its commit"; exit 1
           fi
@@ -46,7 +52,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       stamp: ${{ needs.stamp.outputs.stamp }}
-  publish:
+  draft:
     needs: build
     runs-on: ubuntu-26.04
     permissions:
@@ -75,18 +81,20 @@ jobs:
           for bin in dist/tyto-*; do
             "$SYFT" scan "file:$bin" -o "spdx-json=$bin.spdx.json"
           done
-      - name: attach to the release
+      - name: checksums
+        run: cd dist && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .
+      - name: draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/tyto-* -R "$GITHUB_REPOSITORY"
-  draft:
-    needs: [stamp, build, publish]
-    if: failure()
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-    steps:
-      - name: back to a draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft -R "$GITHUB_REPOSITORY"
+          TAG: ${{ github.ref_name }}
+        run: |
+          left=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | "\(.id) \(.draft) \(.tag_name)"')
+          while read -r id draft tag; do
+            [ "$tag" = "$TAG" ] || continue
+            [ "$draft" = true ] || { echo "$TAG is published already"; exit 1; }
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done <<< "$left"
+          kind=()
+          if [[ $TAG == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes "${kind[@]}"

@@ -102,7 +102,11 @@ func writeESP(efi []byte) ([]byte, error) {
 	dirent(cluster(2)[64:], "BOOT       ", dir, 3, 0)
 	dirent(cluster(3), ".          ", dir, 3, 0)
 	dirent(cluster(3)[32:], "..         ", dir, 2, 0)
-	dirent(cluster(3)[64:], "BOOTX64 EFI", 0x20, 4, len(efi))
+	first := 4
+	if len(efi) == 0 {
+		first = 0 // an empty file has no chain
+	}
+	dirent(cluster(3)[64:], "BOOTX64 EFI", 0x20, first, len(efi))
 	copy(img[(data+2*spc)*sector:], efi)
 	return img, nil
 }

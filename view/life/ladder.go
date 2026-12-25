@@ -7,8 +7,8 @@ import (
 	"encoding/binary"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
 )
 
 // ladder is where a surface stands on its load ladder. Like a surface's state, its level is a function of the clock: the

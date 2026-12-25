@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -25,7 +25,7 @@ func TestReleaseHostOpens(t *testing.T) {
 
 // A release node runs its host's process, with the directory and the computer that the node gives, and ends it with the node.
 func TestReleaseHostRuns(t *testing.T) {
-	cfg, p := runnable(t)
+	cfg, p := hostRunnable(t)
 	_, host, cancel, done := hostServed(t, cfg, p)
 	if !host.Alive() {
 		t.Fatal("the host's process is not running")

@@ -1,6 +1,6 @@
 # The host machine with its computer on and its OS running, for the scenarios that require a host that is on. All but
 # the power state and the boot progress is host's, value for value. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: host
 platformId: host

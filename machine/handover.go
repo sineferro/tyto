@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -38,12 +39,13 @@ func (a GuestBoot) form(m *Core, _ Source) (scope, bool) {
 func (a GuestBoot) do(m *Core, tx *txn, from Source) Result {
 	c := a.Computer
 	h := m.hosts[c]
-	at := tx.text(Region(c, BootProgress))
+	at := tx.text(statekey.Region(c, statekey.BootProgress))
 	i := slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })
-	_, none := tx.get(Faulted(c, FaultNoBoot))
+	_, none := tx.get(statekey.Faulted(c, statekey.FaultNoBoot))
 	picked := a.Found && !none && at == h.NoBoot
 	waiting := tx.waiting(c) // the firmware of a guest that reset itself hands over before its BIOS has asked
-	if len(h.Post) == 0 || at == h.Complete || i < 0 && at != BootNone && !picked || tx.text(Region(c, PowerRegion)) != PowerOn ||
+	if len(h.Post) == 0 || at == h.Complete || i < 0 && at != statekey.BootNone && !picked ||
+		tx.text(statekey.Region(c, statekey.PowerRegion)) != statekey.PowerOn ||
 		tx.busy(c) || m.computers[c].att.handover != "" || waiting {
 		return refused(bootOver)
 	}
@@ -66,7 +68,7 @@ func (a GuestBoot) do(m *Core, tx *txn, from Source) Result {
 	default:
 		m.endPOST(tx, tx.at, c, a.Found)
 	}
-	tx.cause = Command{From: from, Act: Progress{Computer: c, State: tx.text(Region(c, BootProgress))}}
+	tx.cause = Command{From: from, Act: Progress{Computer: c, State: tx.text(statekey.Region(c, statekey.BootProgress))}}
 	return Result{}
 }
 
@@ -90,7 +92,7 @@ const guestConsole = "guest-console"
 
 // pause orders the guest of a computer a backend runs stopped, as its hung POST has it.
 func (m *Core) pause(tx *txn, computer string) {
-	if m.computers[computer].att != nil {
+	if m.firmware(computer) != nil {
 		tx.give(computer, backend.Pause)
 	}
 }
@@ -99,7 +101,8 @@ func (m *Core) pause(tx *txn, computer string) {
 func (m *Core) hangs(tx *txn, computer string) bool {
 	post := m.hosts[computer].Post
 	index := func(state string) int { return slices.IndexFunc(post, func(s Step) bool { return s.State == state }) }
-	return index(tx.text(Faulted(computer, FaultPostHang))) >= max(index(tx.text(Region(computer, BootProgress))), 0)
+	return index(tx.text(statekey.Faulted(computer, statekey.FaultPostHang))) >=
+		max(index(tx.text(statekey.Region(computer, statekey.BootProgress))), 0)
 }
 
 // endPOST takes a computer's POST to its end at now, past the states it has not walked: boot complete where found, the
@@ -107,7 +110,7 @@ func (m *Core) hangs(tx *txn, computer string) bool {
 // end does. Where there is none, the POST stays where it is and goes on with its steps. It says whether the POST ended.
 func (m *Core) endPOST(tx *txn, now time.Time, computer string, found bool) bool {
 	h := m.hosts[computer]
-	if _, none := tx.get(Faulted(computer, FaultNoBoot)); none {
+	if _, none := tx.get(statekey.Faulted(computer, statekey.FaultNoBoot)); none {
 		found = false
 	}
 	if !found && h.NoBoot == "" {
@@ -118,7 +121,7 @@ func (m *Core) endPOST(tx *txn, now time.Time, computer string, found bool) bool
 		m.progress(tx, computer, h.NoBoot, now)
 		return true
 	}
-	at := tx.text(Region(computer, BootProgress))
+	at := tx.text(statekey.Region(computer, statekey.BootProgress))
 	for _, s := range h.Post[slices.IndexFunc(h.Post, func(s Step) bool { return s.State == at })+1:] {
 		m.progress(tx, computer, s.State, now)
 	}

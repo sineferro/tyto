@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -84,7 +85,7 @@ func (h *hosted) walked() []string {
 	batches, _, _ := h.n.Machine().Events(0)
 	for _, b := range batches {
 		for _, e := range b.Events {
-			if e.Key == machine.Region(hostComputer, machine.BootProgress) &&
+			if e.Key == statekey.Region(hostComputer, statekey.BootProgress) &&
 				(len(states) == 0 || states[len(states)-1] != e.Value.Text) {
 				states = append(states, e.Value.Text)
 			}
@@ -114,7 +115,7 @@ func (h *hosted) issued(name string, n int) {
 // goes on and the boot completes. The boot progress walks the states. The host is booting, with the hang armed.
 func (h *hosted) hangingBoot(t *testing.T, term *serial) {
 	h.use(t)
-	progress := func(state string) func(machine.Instant) bool { return reads(machine.BootProgress, state) }
+	progress := func(state string) func(machine.Instant) bool { return reads(statekey.BootProgress, state) }
 	was := h.console.firmware()
 	h.settles("on")
 	h.issued("stop", 1)

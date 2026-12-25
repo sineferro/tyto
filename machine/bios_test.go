@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -58,12 +59,12 @@ func TestBIOSHold(t *testing.T) {
 		ask := a.next(t)
 		clk.Advance(machine.BIOSWait - time.Second)
 		v := read(m.View(), hostPower, hostBoot)
-		if v[hostPower] != valid(machine.PowerOn) || v[hostBoot] != valid(machine.BootNone) {
+		if v[hostPower] != valid(statekey.PowerOn) || v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("a host that waits for its BIOS shows %+v", v)
 		}
 		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
 		got := read(m.View(), hostBoot, bootTarget, bootEnabled)
-		if got[hostBoot] != valid(cpuInit) || got[bootTarget] != valid("Pxe") || got[bootEnabled] != valid(machine.Once) {
+		if got[hostBoot] != valid(cpuInit) || got[bootTarget] != valid("Pxe") || got[bootEnabled] != valid(statekey.Once) {
 			t.Errorf("after the answer %+v", got)
 		}
 		clk.Advance(time.Hour)
@@ -79,7 +80,7 @@ func TestBIOSHold(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustDo(t, m, hostOn, machine.Applied)
-		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) ||
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) ||
 			machine.BootComplete(m.View(), "host", complete) {
 			t.Errorf("a host held for its BIOS shows %+v, boot complete %v", v, machine.BootComplete(m.View(), "host", complete))
 		}
@@ -132,7 +133,7 @@ func TestBIOSHold(t *testing.T) {
 		ask := a.next(t)
 		mustDo(t, m, hostCycle(bmc, machine.HostReset), machine.Applied)
 		clk.Advance(machine.BIOSWait - time.Second)
-		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("a reset started the host that waits: %+v", v)
 		}
 		mustDo(t, m, answer(ask, machine.Boot{}), machine.Applied)
@@ -152,7 +153,7 @@ func TestBIOSHold(t *testing.T) {
 		mustDo(t, m, hostCycle(bmc, machine.HostReset), machine.Applied)
 		ask := a.next(t)
 		clk.Advance(machine.BIOSWait - time.Second)
-		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("a reset started the host before its BIOS answered: %+v", v)
 		}
 		refusedBy(t, m, answer(first, machine.Boot{Target: "Pxe"}), "stale-ask")
@@ -222,7 +223,7 @@ func TestBIOSHold(t *testing.T) {
 		ask := a.next(t)
 		mustDo(t, m, resetItself(1), machine.Applied)
 		clk.Advance(machine.BIOSWait - time.Second)
-		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("the guest's reset started the host that waits: %+v", v)
 		}
 		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
@@ -234,7 +235,7 @@ func TestBIOSHold(t *testing.T) {
 		ask := a.next(t)
 		refusedBy(t, m, handed(1), "boot-settled")
 		clk.Advance(machine.BIOSWait - time.Second)
-		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("the reboot started the host before its BIOS answered: %+v", v)
 		}
 		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe", Mode: "UEFI"}), machine.Applied)
@@ -295,7 +296,7 @@ func TestBIOSHoldMoves(t *testing.T) {
 		m := successor(t, from, heldOpts(clk))
 		m.TakeBackends(from)
 		v := read(m.View(), hostPower, hostBoot)
-		if v[hostPower] != valid(machine.PowerOn) || v[hostBoot] != valid(machine.BootNone) {
+		if v[hostPower] != valid(statekey.PowerOn) || v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("the host that waits shows %+v after the move", v)
 		}
 		mustDo(t, m, answer(ask, machine.Boot{Target: "Pxe"}), machine.Applied)
@@ -311,7 +312,7 @@ func TestBIOSHoldMoves(t *testing.T) {
 		m := successor(t, from, heldOpts(clk))
 		m.TakeBackends(from)
 		clk.Advance(machine.BIOSWait - before - time.Nanosecond)
-		if v := read(m.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+		if v := read(m.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("the host started before the bound: %+v", v)
 		}
 		clk.Advance(time.Nanosecond)
@@ -363,7 +364,7 @@ func TestBIOSHoldRestore(t *testing.T) {
 			t.Fatalf("Restore: %v", err)
 		}
 		at.Advance(machine.BIOSWait - 3*time.Second - time.Nanosecond)
-		if v := read(into.View(), hostBoot); v[hostBoot] != valid(machine.BootNone) {
+		if v := read(into.View(), hostBoot); v[hostBoot] != valid(statekey.BootNone) {
 			t.Fatalf("the restored hold ended early: %+v", v)
 		}
 		at.Advance(time.Nanosecond)
@@ -409,7 +410,7 @@ func TestBIOSHoldRestore(t *testing.T) {
 			v["scheduled"] = append(v["scheduled"].([]any), c)
 		}),
 		"a hold of a computer that is off": mutate(t, blob, func(v map[string]any) {
-			entry(v, hostPower)["text"] = machine.PowerOff
+			entry(v, hostPower)["text"] = statekey.PowerOff
 		}),
 		"a hold of a host that has started": withText(t, blob, hostBoot, cpuInit),
 		"a hold with a POST step": mutate(t, blob, func(v map[string]any) {

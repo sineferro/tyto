@@ -4,6 +4,9 @@ package vm
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/tyto/internal/dirlock"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -193,4 +197,38 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// holderMain is a process that holds the lock of the directory it is given until its input ends.
+func holderMain() {
+	f, err := dirlock.Lock(clock.Real(), os.Args[1], true)
+	if err != nil {
+		os.Exit(9)
+	}
+	defer f.Close()
+	fmt.Println("locked")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// orphanMain is a process that runs a host and says the process's id, and does nothing else.
+func orphanMain() {
+	var c struct {
+		Settings
+		Directory string
+	}
+	b, err := os.ReadFile(os.Args[0] + ".json")
+	if err == nil {
+		err = json.Unmarshal(b, &c)
+	}
+	if err != nil {
+		os.Exit(9)
+	}
+	v, err := Open(c.Settings, Config{Directory: c.Directory, Computer: "host", Clock: clock.Real(),
+		Tell: func(machine.Act) machine.Result { return machine.Result{} }})
+	if err != nil {
+		os.Exit(9)
+	}
+	v.Do(order(backend.Start, 1))
+	fmt.Println(v.cur.Cmd.Process.Pid)
+	select {}
 }

@@ -16,11 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 // worldAt is the roost at dir opened.
 func worldAt(t *testing.T, dir string) *world {
 	t.Helper()
-	r, err := roost.Open(dir)
+	r, err := roostdir.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func servedLate(t *testing.T, w *world, name, bundle string, later func() *world
 	if i < 0 {
 		t.Fatalf("no machine %s", name)
 	}
-	l, _, err := w.r.StartOf(&roost.Scenario{Start: &roost.Start{Bundle: bundle}}, name, w.machines[i].platform)
+	l, _, err := w.r.StartOf(&scenariofile.Scenario{Start: &scenariofile.Start{Bundle: bundle}}, name, w.machines[i].platform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestEngineOperate(t *testing.T) {
 	e := servedOn(t, worldAt(t, copied(t)), "levels", "b1")
 	ctx := t.Context()
 	t.Run("an act is made through the operator API, and the status it answers is given", func(t *testing.T) {
-		if code, _, err := e.Operate(ctx, scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil || code != 200 {
+		if code, _, err := e.Operate(ctx, scenariofile.ActClockAdvance, []byte(`{"by":"90s"}`)); err != nil || code != 200 {
 			t.Fatalf("Operate = %d, %v", code, err)
 		}
 		if got := now(t, e); !got.Equal(epoch.Add(90 * time.Second)) {
@@ -114,7 +115,7 @@ func TestEngineOperate(t *testing.T) {
 		}
 	})
 	t.Run("a step that fails on its status says the reason, and nothing of a body that gives none", func(t *testing.T) {
-		s, err := worldAt(t, machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: tyto/v1\nkind: Scenario\n"+
+		s, err := worldAt(t, machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: roost/v1\nkind: Scenario\n"+
 			"steps:\n  - operator: {act: machine-button, body: {computer: nosuch}}\n"))).r.Scenario("t")
 		if err != nil {
 			t.Fatal(err)
@@ -158,7 +159,7 @@ func TestEngineOperate(t *testing.T) {
 			t.Errorf("an answer of exactly the bound was refused: %v", err)
 		}
 		_, got, err := e.send(ctx, http.MethodGet, "/admin/v1/clock", nil, int64(len(body))-1)
-		if !errors.Is(err, errLevel) || got != nil {
+		if !errors.Is(err, errLong) || got != nil {
 			t.Errorf("an answer past the bound gave %q, %v", got, err)
 		}
 	})
@@ -295,7 +296,7 @@ func TestEngineLevel(t *testing.T) {
 	w := worldAt(t, dir)
 	t.Run("the node is moved to the other bundle, at the same clock and the same address", func(t *testing.T) {
 		e := servedOn(t, w, "levels", "b1")
-		if _, _, err := e.Operate(t.Context(), scenario.ClockAdvance, []byte(`{"by":"90s"}`)); err != nil {
+		if _, _, err := e.Operate(t.Context(), scenariofile.ActClockAdvance, []byte(`{"by":"90s"}`)); err != nil {
 			t.Fatal(err)
 		}
 		was, addr := e.cur, e.cur.n.RedfishAddr().String()

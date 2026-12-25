@@ -13,11 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/arm"
 	"github.com/sineferro/tyto/internal/draw"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The refusals of the wrapper, in fixed words.
@@ -82,7 +83,7 @@ type Machine struct {
 // shown is what a report and the controller's view read of what a wrapper holds; nothing in it changes once shown.
 type shown struct {
 	deferred []*pending
-	overlay  map[machine.Key]row
+	overlay  map[statekey.Key]row
 	dropped  int
 	overflow int
 	refused  []Refusal
@@ -92,7 +93,7 @@ type shown struct {
 type held struct {
 	armed    []*entry
 	deferred []*pending
-	overlay  map[machine.Key]*row
+	overlay  map[statekey.Key]*row
 	attempts map[string]int // by effect with a pattern, how many the controller has made
 	dropped  int
 	overflow int
@@ -113,7 +114,7 @@ type pending struct {
 	until   string
 	at      time.Time
 	act     machine.Act
-	targets []machine.Key
+	targets []statekey.Key
 }
 
 // row is a value the controller believes of a key the machine holds otherwise; entry is the deferred effect that will
@@ -131,7 +132,7 @@ func New(m machine.Machine, cfg Config) (*Machine, error) {
 		return nil, ErrConfig
 	}
 	b := &Machine{m: m, id: cfg.ID, computer: cfg.Computer, rules: map[string]platform.DesyncEffect{}, clk: cfg.Clock,
-		next: cfg.Next, seed: slices.Clone(cfg.Seed), held: empty(), shown: shown{overlay: map[machine.Key]row{}}}
+		next: cfg.Next, seed: slices.Clone(cfg.Seed), held: empty(), shown: shown{overlay: map[statekey.Key]row{}}}
 	for _, e := range cfg.Effects {
 		if _, twice := b.rules[e.Effect]; twice {
 			return nil, ErrConfig
@@ -141,7 +142,7 @@ func New(m machine.Machine, cfg Config) (*Machine, error) {
 	return b, nil
 }
 
-func empty() held { return held{overlay: map[machine.Key]*row{}, attempts: map[string]int{}} }
+func empty() held { return held{overlay: map[statekey.Key]*row{}, attempts: map[string]int{}} }
 
 // effectOf is the word of an act that a rule may name; none for an act that is not one a controller can desync, such
 // as its own reset or the lapse of a boot request.
@@ -182,7 +183,7 @@ func (b *Machine) source() machine.Source { return machine.Source{Kind: machine.
 func (b *Machine) Do(c machine.Command) machine.Result { return b.m.Do(c) }
 
 // Take follows machine.Hook: an effect a live rule desyncs is answered as applied, and dropped, or kept until its event.
-func (b *Machine) Take(c machine.Command, changes []machine.Change, targets []machine.Key, at time.Time) bool {
+func (b *Machine) Take(c machine.Command, changes []machine.Change, targets []statekey.Key, at time.Time) bool {
 	effect := effectOf(c.Act)
 	rule, ruled := b.rules[effect]
 	if !ruled {
@@ -233,7 +234,7 @@ func (b *Machine) Take(c machine.Command, changes []machine.Change, targets []ma
 // Took follows machine.Hook. A write of the controller's that the machine took supersedes every older deferred effect
 // to a key it set, and what the controller believed of each such key; a belief the machine has come to hold is no
 // longer one. Then each deferred effect whose event c is lands, in the order the controller accepted them.
-func (b *Machine) Took(c machine.Command, at time.Time, targets []machine.Key, truth machine.Instant,
+func (b *Machine) Took(c machine.Command, at time.Time, targets []statekey.Key, truth machine.Instant,
 	apply func(machine.Command) machine.Result) {
 	b.mu.Lock()
 	b.dirty = true
@@ -287,7 +288,7 @@ func (b *Machine) Shown() {
 
 // asShown is a copy of what h holds, as readers see it.
 func (h *held) asShown() shown {
-	overlay := make(map[machine.Key]row, len(h.overlay))
+	overlay := make(map[statekey.Key]row, len(h.overlay))
 	for k, r := range h.overlay {
 		overlay[k] = *r
 	}
@@ -305,8 +306,8 @@ func (b *Machine) pending(id int) bool {
 	return id != 0 && slices.ContainsFunc(b.deferred, func(d *pending) bool { return d.id == id })
 }
 
-func overlaps(a, b []machine.Key) bool {
-	return slices.ContainsFunc(a, func(k machine.Key) bool { return slices.Contains(b, k) })
+func overlaps(a, b []statekey.Key) bool {
+	return slices.ContainsFunc(a, func(k statekey.Key) bool { return slices.Contains(b, k) })
 }
 
 // live is the first armed entry for effect that applies at now and has attempts left.
@@ -359,7 +360,7 @@ func (b *Machine) hits(until string, c machine.Command) bool {
 func (b *Machine) View() machine.Instant { return b.Beliefs().Over(b.m.View()) }
 
 // Beliefs are the values a controller believes otherwise than the machine, as they stood when they were read.
-type Beliefs struct{ overlay map[machine.Key]row }
+type Beliefs struct{ overlay map[statekey.Key]row }
 
 // Beliefs are the controller's beliefs now, to lay over a truth read after them.
 func (b *Machine) Beliefs() Beliefs {
@@ -379,14 +380,8 @@ func (h Beliefs) Over(truth machine.Instant) machine.Instant {
 
 // Truth is snap without any controller's beliefs over it.
 func Truth(snap machine.Instant) machine.Instant {
-	switch v := snap.(type) {
-	case believed:
+	if v, ok := snap.(believed); ok {
 		return v.Instant
-	case frozen:
-		v.Instant = Truth(v.Instant)
-		return v
-	case interface{ Beneath() machine.Instant }: // a view that a controller has timed
-		return Truth(v.Beneath())
 	}
 	return snap
 }
@@ -394,10 +389,10 @@ func Truth(snap machine.Instant) machine.Instant {
 // believed is an instant with the controller's own beliefs over it.
 type believed struct {
 	machine.Instant
-	held map[machine.Key]row
+	held map[statekey.Key]row
 }
 
-func (v believed) Value(k machine.Key) (machine.Value, bool) {
+func (v believed) Value(k statekey.Key) (machine.Value, bool) {
 	if r, ok := v.held[k]; ok {
 		return r.value, !r.gone
 	}
@@ -413,6 +408,9 @@ func (b *Machine) Events(after uint64) ([]machine.Batch, <-chan struct{}, bool) 
 func (b *Machine) ClockAt(computer string, at time.Time) time.Duration {
 	return b.m.ClockAt(computer, at)
 }
+
+// LastChange is the machine's, as Events is.
+func (b *Machine) LastChange(key statekey.Key) uint64 { return b.m.LastChange(key) }
 
 // Arm arms an entry and returns its id.
 func (b *Machine) Arm(a Arm) (int, error) {
@@ -517,7 +515,7 @@ func (b *Machine) Report() Report {
 }
 
 // differ is the row of k, at which the surface shows text, where it shows any, and not what truth holds.
-func differ(k machine.Key, text string, shown bool, truth machine.Instant, cause Cause) Differ {
+func differ(k statekey.Key, text string, shown bool, truth machine.Instant, cause Cause) Differ {
 	d := Differ{Key: k.String(), Surface: "redfish", Cause: cause}
 	if v, ok := truth.Value(k); ok {
 		d.Truth = &v.Text

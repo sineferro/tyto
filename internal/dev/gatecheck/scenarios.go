@@ -15,8 +15,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/roost/format/naming"
+	"github.com/sineferro/tyto/internal/provenance"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/roost"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
@@ -60,7 +61,7 @@ type Roost struct {
 
 // String is the lines a report names the roost by: its own, then one for each capture served.
 func (r Roost) String() string {
-	s := roost.Provenance(r.Digest, r.Revision)
+	s := provenance.Line(r.Digest, r.Revision)
 	for _, c := range r.Captures {
 		s += "\nserved " + c.Name + " " + c.Digest
 	}
@@ -190,7 +191,7 @@ func roostOf(keys map[string]json.RawMessage) (Roost, error) {
 	switch {
 	case at.Digest == "" && len(keys) > 1, at.Digest != "" && !digestForm.MatchString(at.Digest):
 		return Roost{}, errors.New("a count whose roost is no digest")
-	case named && (at.Revision == "" || !roost.ValidRevision(at.Revision)):
+	case named && (at.Revision == "" || !provenance.ValidRevision(at.Revision)):
 		return Roost{}, errors.New("a count whose revision is not a label")
 	}
 	return at, nil
@@ -209,7 +210,7 @@ func capturesOf(v json.RawMessage) ([]operator.Captured, error) {
 		c := &out[i]
 		// A field it lacks is nil, which does not unmarshal.
 		if len(keys) != 2 || json.Unmarshal(keys["name"], &c.Name) != nil ||
-			json.Unmarshal(keys["digest"], &c.Digest) != nil || !roost.ValidID(c.Name) || !digestForm.MatchString(c.Digest) {
+			json.Unmarshal(keys["digest"], &c.Digest) != nil || !naming.Valid(c.Name) || !digestForm.MatchString(c.Digest) {
 			return nil, errCaptures
 		}
 		if i > 0 && cmp.Or(strings.Compare(out[i-1].Name, c.Name), strings.Compare(out[i-1].Digest, c.Digest)) >= 0 {
@@ -236,13 +237,13 @@ func decodeResult(line []byte, keys map[string]json.RawMessage) (ScenarioResult,
 			return ScenarioResult{}, errors.New("an absent scenario names a machine")
 		}
 	case ScenarioPass, ScenarioFail, ScenarioNA, ScenarioPending:
-		if !scenarioName.MatchString(row.Machine) {
+		if !naming.Valid(row.Machine) {
 			return ScenarioResult{}, errors.New("not a machine name")
 		}
 	default:
 		return ScenarioResult{}, errors.New("an unknown status")
 	}
-	if !scenarioName.MatchString(row.Scenario) {
+	if !naming.Valid(row.Scenario) {
 		return ScenarioResult{}, errors.New("not a scenario name")
 	}
 	if len(row.Why) > maxWhy || strings.ContainsFunc(row.Why, func(c rune) bool { return c < ' ' || c > '~' }) {

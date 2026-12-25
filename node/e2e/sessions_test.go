@@ -16,17 +16,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 func TestReplaySessions(t *testing.T) {
@@ -262,7 +262,7 @@ func TestCapturedUnauthorised(t *testing.T) {
 			if !ok || refused == nil || unauth.Answer.Status != refused.Status || !named {
 				t.Fatal("the capture holds no unauthorised answer naming its no-credentials probe's target")
 			}
-			r.account = controller.Account{}
+			r.Account = controller.Account{}
 			for _, path := range []string{m.Chassis(), m.Manager() + "/LogServices", m.Chassis() + "/a'b&c<d>"} {
 				want := *unauth.Answer
 				quoted, _ := json.Marshal(path)
@@ -273,7 +273,7 @@ func TestCapturedUnauthorised(t *testing.T) {
 						want.Headers[i].Value = strconv.Itoa(len(want.Body))
 					}
 				}
-				got := r.fetch(t, "GET", path)
+				got := r.Fetch(t, "GET", path)
 				asCaptured(t, "GET "+path+" with no credentials", got, want)
 				if got.Status != refused.Status || bytes.Contains(got.Body, []byte(unauth.Target)) {
 					t.Errorf("GET %s with no credentials = %d, want %d naming the path, not the probe's target", path, got.Status,
@@ -282,20 +282,20 @@ func TestCapturedUnauthorised(t *testing.T) {
 			}
 			system := m.System()
 			for _, target := range []string{system + "?$top=-1", system + "?$expand=.($levels=1)", system + "?$bogus=1"} {
-				r.account = replayAccount
-				if got := r.fetch(t, "GET", target); got.Status == refused.Status {
+				r.Account = replayAccount
+				if got := r.Fetch(t, "GET", target); got.Status == refused.Status {
 					t.Errorf("GET %s with credentials = %d, want it answered", target, got.Status)
 				}
-				r.account = controller.Account{}
-				if got := r.fetch(t, "GET", target); got.Status != refused.Status || !bytes.Contains(got.Body, []byte(system)) {
+				r.Account = controller.Account{}
+				if got := r.Fetch(t, "GET", target); got.Status != refused.Status || !bytes.Contains(got.Body, []byte(system)) {
 					t.Errorf("GET %s with no credentials = %d %.200q, want the unauthorised form naming the path", target,
 						got.Status, got.Body)
 				}
 			}
-			r.account = replayAccount
-			withCredentials := r.fetch(t, "GET", "/redfish/v1?$top=-1")
-			r.account = controller.Account{}
-			if got := r.fetch(t, "GET", "/redfish/v1?$top=-1"); withCredentials.Status/100 != 4 || got.Status != 200 {
+			r.Account = replayAccount
+			withCredentials := r.Fetch(t, "GET", "/redfish/v1?$top=-1")
+			r.Account = controller.Account{}
+			if got := r.Fetch(t, "GET", "/redfish/v1?$top=-1"); withCredentials.Status/100 != 4 || got.Status != 200 {
 				t.Errorf("GET /redfish/v1?$top=-1 = %d with credentials, %d without; want a refusal, then the root alone",
 					withCredentials.Status, got.Status)
 			}
@@ -328,9 +328,9 @@ func afterDelayWith(t *testing.T, r *replay, target string, delay time.Duration,
 	waiting := r.clk.Waiters()
 	done := make(chan result, 1)
 	go func() {
-		req := &wire.Request{Method: "GET", Target: target, Proto: "HTTP/1.1", Headers: append(r.credentials(), hs...)}
+		req := &wire.Request{Method: "GET", Target: target, Proto: "HTTP/1.1", Headers: append(r.Credentials(), hs...)}
 		var body []byte
-		resp, _, err := r.client.Do(context.Background(), req, func(_ *wire.Response, b io.Reader) error {
+		resp, _, err := r.Client.Do(context.Background(), req, func(_ *wire.Response, b io.Reader) error {
 			var err error
 			body, err = io.ReadAll(b)
 			return err
@@ -376,12 +376,12 @@ func TestUnreadQueryNeedsCredentials(t *testing.T) {
 	testkit.Must(t, err)
 	moved := replaying(t, s, table)
 	target := m.System() + "?$select=Id"
-	moved.account = controller.Account{}
-	if got := moved.fetch(t, "GET", target); got.Status != 401 || moved.clk.Waiters() != 0 {
+	moved.Account = controller.Account{}
+	if got := moved.Fetch(t, "GET", target); got.Status != 401 || moved.clk.Waiters() != 0 {
 		t.Errorf("GET ?$select=Id with no credentials = %d, %d waits on the node clock; want 401 at once", got.Status,
 			moved.clk.Waiters())
 	}
-	moved.account = replayAccount
+	moved.Account = replayAccount
 	redirectedAs(t, "GET ?$select=Id with credentials", afterDelay(t, moved, target, 10*time.Second),
 		"https://bmc"+m.System()+"/?$select=Id")
 }
@@ -409,26 +409,26 @@ func changed(t *testing.T, m *machines.M, keeps bool) {
 	t.Helper()
 	const account = `{"UserName":"pwk-a","Password":"pw-pwk-0123","RoleId":"ReadOnly","Enabled":true}`
 	r := firstModelled(t, m)
-	made := r.fetch(t, "POST", "/redfish/v1/AccountService/Accounts", account)
+	made := r.Fetch(t, "POST", "/redfish/v1/AccountService/Accounts", account)
 	loc, _ := wire.Get(made.Headers, "Location")
 	if made.Status != http.StatusCreated || loc == "" {
 		t.Fatalf("the account's create = %d at %q, want 201", made.Status, loc)
 	}
 	bare := func(method, path, token, body string) *wire.Response {
-		req := r.request(method, path, nil, body)
+		req := r.Request(method, path, nil, body)
 		req.Headers = []wire.Header{{Name: "Host", Value: "bmc"}, {Name: "Content-Type", Value: "application/json"},
 			{Name: "Content-Length", Value: strconv.Itoa(len(body))}}
 		if token != "" {
 			req.Headers = append(req.Headers, wire.Header{Name: "X-Auth-Token", Value: token})
 		}
-		return r.send(t, req)
+		return r.Send(t, req)
 	}
 	login := bare("POST", "/redfish/v1/SessionService/Sessions", "", `{"UserName":"pwk-a","Password":"pw-pwk-0123"}`)
 	token, _ := wire.Get(login.Headers, "X-Auth-Token")
 	if login.Status != http.StatusCreated || token == "" {
 		t.Fatalf("the account's login = %d, want 201 and a token", login.Status)
 	}
-	if got := r.fetch(t, "PATCH", loc, `{"Password":"pw-pwk-4567"}`); got.Status/100 != 2 {
+	if got := r.Fetch(t, "PATCH", loc, `{"Password":"pw-pwk-4567"}`); got.Status/100 != 2 {
 		t.Fatalf("the password change = %d, want it done", got.Status)
 	}
 	got := bare("GET", m.System(), token, "")
@@ -453,13 +453,13 @@ func TestRequestsDropped(t *testing.T) {
 		}
 		held := len(requestLog(t, r.n))
 		for range 4096 - held {
-			r.fetch(t, "GET", "/redfish/v1")
+			r.Fetch(t, "GET", "/redfish/v1")
 		}
 		if n, ok := dropped(); ok {
 			t.Fatalf("with the log full the block counts %d dropped, want none listed", n)
 		}
 		for range 3 {
-			r.fetch(t, "GET", "/redfish/v1")
+			r.Fetch(t, "GET", "/redfish/v1")
 		}
 		if n, _ := dropped(); n != 3 {
 			t.Errorf("the block counts %d dropped, want the 3 that gave way", n)
@@ -478,10 +478,10 @@ func TestRequestsKeptAcrossReset(t *testing.T) {
 		}
 		r := firstModelled(t, m)
 		for range 20 {
-			r.fetch(t, "GET", "/redfish/v1/EvidenceOfAProbe")
+			r.Fetch(t, "GET", "/redfish/v1/EvidenceOfAProbe")
 		}
 		before := len(requestLog(t, r.n))
-		if got := r.fetch(t, "POST", mgr+"/Actions/Manager.Reset", `{"ResetType":"GracefulRestart"}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "POST", mgr+"/Actions/Manager.Reset", `{"ResetType":"GracefulRestart"}`); got.Status/100 != 2 {
 			t.Fatalf("the reset = %d, want it done", got.Status)
 		}
 		if held := len(requestLog(t, r.n)); held != before+1 || accounted(t, r.n) != held {

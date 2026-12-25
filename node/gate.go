@@ -3,6 +3,7 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"net"
 	"sync"
@@ -57,7 +58,7 @@ type accepted struct {
 
 func newGate(ln net.Listener, index int, surface func() *surf.Surface, failed, unheld func()) *gate {
 	return (&gate{surface: surface, failed: failed, unheld: unheld, index: index,
-		hold:  func(ln net.Listener) (*held, error) { return holdPort(ln.Addr()) },
+		hold:  func(ln net.Listener) (*held, error) { return holdListener(ln) },
 		again: func(addr net.Addr) (net.Listener, error) { return listenShared("tcp", addr.String()) }}).open(ln)
 }
 
@@ -352,3 +353,28 @@ func (d *door) Close() error {
 }
 
 func (d *door) Addr() net.Addr { return d.g.addr }
+
+// each gives take each thing that comes to g, on the node of index, until ctx ends or the socket is lost.
+func (g *gate) each(ctx context.Context, index int, take func(net.Conn)) error {
+	d := g.door(index).(*door)
+	defer context.AfterFunc(ctx, func() { d.Close() })()
+	for {
+		c, err := d.Accept()
+		switch {
+		case errors.Is(err, net.ErrClosed):
+			return nil
+		case errors.Is(err, ErrListen):
+			return err
+		case err != nil:
+			if !pause(ctx, livesClock(), readPause) {
+				return nil
+			}
+			continue
+		}
+		if ctx.Err() != nil {
+			d.Return(c)
+			return nil
+		}
+		take(c)
+	}
+}

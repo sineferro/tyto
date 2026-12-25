@@ -1,7 +1,0 @@
-go test fuzz v1
-string("/")
-string("0")
-string("Auth")
-string("Tok3nValue012345")
-[]byte("0")
-[]byte("{\"\":\"Tok3nValue012345\xe9\"}")

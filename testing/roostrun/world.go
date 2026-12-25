@@ -9,11 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/yamlread"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/format/machinefile"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
 )
@@ -23,7 +25,7 @@ var epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
 // world is a roost opened for a run: its table of families and its machines, in name order.
 type world struct {
-	r        *roost.Roost
+	r        *roostdir.Roost
 	table    profile.Table
 	machines []*machine
 	bench    bench // how the run's nodes are made
@@ -39,14 +41,14 @@ type machine struct {
 
 	mu    sync.Mutex
 	pairs int // those not yet ended
-	o     *roost.Oracle
+	o     *machinefile.Machine
 	err   error
 
 	boots map[string]*boot // the emulated nodes, by bundle, which live as long as the pairs
 }
 
 // read is the machine for one of its pairs, read from r once for them all.
-func (m *machine) read(r *roost.Roost) (*roost.Oracle, error) {
+func (m *machine) read(r *roostdir.Roost) (*machinefile.Machine, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.o == nil && m.err == nil {
@@ -73,8 +75,8 @@ func (w *world) close() {
 }
 
 // machineOf is how a start of m reads a machine of the roost: m itself as its pairs share it, any other from its file.
-func (w *world) machineOf(m *machine) func(string) (*roost.Oracle, error) {
-	return func(name string) (*roost.Oracle, error) {
+func (w *world) machineOf(m *machine) func(string) (*machinefile.Machine, error) {
+	return func(name string) (*machinefile.Machine, error) {
 		if name == m.name {
 			return m.read(w.r)
 		}
@@ -82,13 +84,13 @@ func (w *world) machineOf(m *machine) func(string) (*roost.Oracle, error) {
 	}
 }
 
-func open(r *roost.Roost) (*world, error) {
+func open(r *roostdir.Roost) (*world, error) {
 	table, err := profile.Families(r.Families())
 	if err != nil {
 		return nil, fmt.Errorf("%w: its families do not load", ErrRoost)
 	}
 	w := &world{r: r, table: table, bench: driven{}}
-	err = r.EachMachine(func(name string, o *roost.Oracle) error {
+	err = r.EachMachine(func(name string, o *machinefile.Machine) error {
 		offers, err := r.Offered(o, table)
 		if err != nil {
 			return err
@@ -108,13 +110,13 @@ func open(r *roost.Roost) (*world, error) {
 
 // levelTo is how a node of m moves to another bundle of its platform tree: nothing for a machine with none.
 func (w *world) levelTo(m *machine) func(string) (*admission.Resolved, error) {
-	req := admission.For(roost.Launch{Tree: m.platform, Machine: m.name})
+	req := admission.For(roostdir.Launch{Tree: m.platform, Machine: m.name})
 	req.Machine = w.machineOf(m)
 	return admission.LevelOf(w.r, req)
 }
 
 // run is scenario s, named name, on machine m.
-func (w *world) run(ctx context.Context, tools *Registry, name string, s *roost.Scenario, m *machine) (Result, error) {
+func (w *world) run(ctx context.Context, tools *Registry, name string, s *scenariofile.Scenario, m *machine) (Result, error) {
 	res := Result{Scenario: name, Machine: m.name}
 	if !s.Applies(m.offers, m.roles) {
 		res.Status, res.Why = NotApplicable, whyNeeds
@@ -190,11 +192,12 @@ func (dataNode) Level(context.Context, string) error                          { 
 
 // built are the clients and the roost's tools a scenario runs, each by name. A name the roost or the registry lacks is
 // known before anything is installed, and so is a tool file the roost holds that is not a valid tool.
-func (w *world) built(ctx context.Context, reg *Registry, s *roost.Scenario) (made, own map[string]scenario.Client, err error) {
+func (w *world) built(ctx context.Context, reg *Registry, s *scenariofile.Scenario) (made, own map[string]scenario.Client,
+	err error) {
 	names := toolsOf(s)
 	for _, name := range names {
 		switch _, err := w.r.Tool(name); {
-		case errors.Is(err, yamlread.ErrMissing):
+		case errors.Is(err, yamlfile.ErrMissing):
 			return nil, nil, errUnknown
 		case err != nil:
 			return nil, nil, err

@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/cli/command"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/testing/guest"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 const childEnv = "TYTO_TEST_HOST_CHILD"

@@ -5,7 +5,7 @@ package ipmi
 import (
 	"encoding/binary"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
 )
 
 // Inventory is the FRU inventory devices, as their commands read them.

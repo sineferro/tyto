@@ -20,12 +20,8 @@ import (
 	"github.com/sineferro/tyto/machine/backend"
 )
 
-// MaxMedia is the most images a VM holds at once, each in a USB device of its own at a port of the controller that has the
-// address usbSlot.
-const (
-	MaxMedia = 4
-	usbSlot  = 0x1d
-)
+// MaxMedia is the most images a VM holds at once, each in a USB device of its own at a port of the controller mediaUSB.
+const MaxMedia = 4
 
 // What an image that could not be given is said to be, once for each slot, as the slot's word: "virtual media" and the slot's
 // name, a colon, and one of these. The address is never in it.

@@ -10,18 +10,19 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A guest that goes on through a level move, and then turns itself off, is seen to by the node's new machine: a recorded run
 // of it plays through the node's own VM, the move and the controller update made as they were.
 func TestHostReplay(t *testing.T) {
 	t.Run("T-HOST-019", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		recording, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "level.rec"))
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +73,7 @@ func TestHostReplay(t *testing.T) {
 		m := n.Machine()
 		for {
 			_, more, _ := m.Events(m.View().Seq())
-			got, _ := m.View().Value(machine.Region(computer, machine.PowerRegion))
+			got, _ := m.View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 			if got.Text == "off" {
 				break
 			}
@@ -82,7 +83,7 @@ func TestHostReplay(t *testing.T) {
 			}
 			nodetest.Within(t, more)
 		}
-		if got := string(r.fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
+		if got := string(r.Fetch(t, "GET", levelsHost).Body); !strings.Contains(got, `"PowerState":"Off"`) {
 			t.Errorf("the new machine reads %s after the guest turned itself off", got)
 		}
 		if host.Mismatch() != "" {
@@ -95,7 +96,7 @@ func TestHostReplay(t *testing.T) {
 // sent one plays through the node's own VM, driven by the machine.
 func TestHostNMIReplay(t *testing.T) {
 	t.Run("T-HOST-015", func(t *testing.T) {
-		cfg, p := runnable(t)
+		cfg, p := hostRunnable(t)
 		recording, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "nmi.rec"))
 		testkit.Must(t, err)
 		p.Configure(p.Path, qemutest.Conf{Recording: recording})
@@ -135,20 +136,20 @@ func TestHostNMIReplay(t *testing.T) {
 		testkit.Must(t, n.Host().Type("nmi\n"))
 		until("nmi 0")
 		power := func() string {
-			got, _ := n.Machine().View().Value(machine.Region(computer, machine.PowerRegion))
+			got, _ := n.Machine().View().Value(statekey.Region(theComputer, statekey.PowerRegion))
 			return got.Text
 		}
-		if got := power(); got != machine.PowerOn {
+		if got := power(); got != statekey.PowerOn {
 			t.Fatalf("the computer is %q before the NMI", got)
 		}
-		nmi := machine.Command{From: replayBMC, Act: machine.Power{Computer: computer, Op: machine.NMI}}
+		nmi := machine.Command{From: bmcSource, Act: machine.Power{Computer: theComputer, Op: machine.NMI}}
 		if got := n.Machine().Do(nmi); got.Outcome != machine.Applied {
 			t.Fatalf("the NMI = %+v", got)
 		}
 		given.reached(t, "inject-nmi", 1)
 		testkit.Must(t, n.Host().Type("nmi\n"))
 		until("nmi 1")
-		if got := power(); got != machine.PowerOn || !host.Alive() {
+		if got := power(); got != statekey.PowerOn || !host.Alive() {
 			t.Errorf("after the NMI the computer is %q, its process alive %v", got, host.Alive())
 		}
 		if host.Mismatch() != "" {

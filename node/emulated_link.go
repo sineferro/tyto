@@ -4,24 +4,18 @@ package node
 
 import (
 	"context"
-	"errors"
 	"net"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/emulated/forward"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/view/https"
-	surf "github.com/sineferro/tyto/view/life"
 )
 
 // linkStall is how long a linked controller may take nothing of what the firmware sends it.
 const linkStall = 10 * time.Second
-
-// errPeerDown is a link's peer whose firmware does not answer, so that what its forward reaches is no service of the firmware's.
-var errPeerDown = errors.New("node: the link's peer does not answer")
 
 // linkPeers serve the links of the recipe r, each by the controller it goes to, on the linking controller's clock clk.
 func (n *Node) linkPeers(r *platform.Recipe, clk clock.Clock) []func(context.Context, net.Conn) {
@@ -38,19 +32,10 @@ func (n *Node) linkPeers(r *platform.Recipe, clk clock.Clock) []func(context.Con
 func (n *Node) serveLink(ctx context.Context, clk clock.Clock, id answerer.ID, port int, c net.Conn) {
 	e := n.emulatedOf(id)
 	if e == nil {
-		https.ServeStream(ctx, clk, c, linkPeer{n, id}, linkStall)
+		https.ServeStream(ctx, clk, c, linkPeer{n, id}.Do, linkStall)
 		return
 	}
-	forward.Pipe(ctx, clk, c, func(ctx context.Context) (net.Conn, error) {
-		if e.sf.Status().State != surf.Up {
-			return nil, errPeerDown
-		}
-		far, err := e.c.Dial(ctx, port)
-		if err == nil {
-			linkSpliced(port)
-		}
-		return far, err
-	}, linkStall)
+	e.Splice(ctx, c, port, linkStall)
 }
 
 // linkPeer is a simulated controller as the firmware at the other end of a link meets it, in the life the node is in.
@@ -84,6 +69,6 @@ func (p linkPeer) Do(ctx context.Context, r *controller.Request) (a controller.A
 			return controller.Answer{Unanswered: true}
 		}
 		linkAsked(r.Path)
-		return rl.Relay(ctx, r, snap)
+		return rl.Relay(ctx, r, controller.Live(snap))
 	})
 }

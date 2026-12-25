@@ -9,21 +9,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/arm"
 	"github.com/sineferro/tyto/operator"
 )
 
 // updating is the node's firmware updates as the operator API sees them: what it was asked, and what it answers.
 type updating struct {
-	expects []controller.Expectation
-	armed   []controller.Arming
-	stalled []controller.Stalling
+	expects []update.Expectation
+	armed   []update.Arming
+	stalled []update.Stalling
 	cleared []int
 	all     int
 	err     error
-	report  controller.UpdateReport
-	counts  controller.UpdateCounts
+	report  update.Report
+	counts  update.Counts
 }
 
 // updateTable is one of the tables of u: what is armed in it goes to got, under id.
@@ -46,9 +46,9 @@ func (b updateTable[A]) Clear(id int) error {
 func (b updateTable[A]) ClearAll() error { b.u.all++; return b.u.err }
 
 func (u *updating) backend() operator.Backend {
-	return operator.Backend{Updates: &operator.Updates{Expected: updateTable[controller.Expectation]{u, &u.expects, 5},
-		Refusals: updateTable[controller.Arming]{u, &u.armed, 6}, Stalls: updateTable[controller.Stalling]{u, &u.stalled, 7},
-		Report: func() controller.UpdateReport { return u.report }, Counts: func() controller.UpdateCounts { return u.counts }},
+	return operator.Backend{Updates: &operator.Updates{Expected: updateTable[update.Expectation]{u, &u.expects, 5},
+		Refusals: updateTable[update.Arming]{u, &u.armed, 6}, Stalls: updateTable[update.Stalling]{u, &u.stalled, 7},
+		Report: func() update.Report { return u.report }, Counts: func() update.Counts { return u.counts }},
 		Validity: func() operator.Validity { return operator.Validity{} }}
 }
 
@@ -104,18 +104,18 @@ func TestUpdateActs(t *testing.T) {
 	t.Run("an expectation answers its id and is handed to the node whole", func(t *testing.T) {
 		for _, c := range []struct {
 			body string
-			want controller.Expectation
+			want update.Expectation
 		}{
 			{`{"sha256":"` + digest64 + `","sets":{"gpu.firmware":"v1","bmc.image":"2"}}`,
-				controller.Expectation{SHA256: digest64, Sets: map[string]string{"gpu.firmware": "v1", "bmc.image": "2"}}},
-			{`{"sha256":"` + digest64 + `","refuse":"bad-image"}`, controller.Expectation{SHA256: digest64, Refuse: "bad-image"}},
+				update.Expectation{SHA256: digest64, Sets: map[string]string{"gpu.firmware": "v1", "bmc.image": "2"}}},
+			{`{"sha256":"` + digest64 + `","refuse":"bad-image"}`, update.Expectation{SHA256: digest64, Refuse: "bad-image"}},
 		} {
 			u := &updating{}
 			w := send(handler(secret, u.backend()), "POST", "/admin/v1/update/expect", c.body)
 			if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"id":5}` {
 				t.Errorf("POST %s = %d %s, want 200 and the id", c.body, w.Code, w.Body)
 			}
-			if want := []controller.Expectation{c.want}; !reflect.DeepEqual(u.expects, want) {
+			if want := []update.Expectation{c.want}; !reflect.DeepEqual(u.expects, want) {
 				t.Errorf("POST %s expected %+v, want %+v", c.body, u.expects, want)
 			}
 		}
@@ -143,16 +143,16 @@ func TestUpdateActs(t *testing.T) {
 		}
 	})
 	t.Run("the updates read as the ledger holds them, empty lists as lists", func(t *testing.T) {
-		u := &updating{report: controller.UpdateReport{Expected: []controller.Expectation{}, Armed: []controller.ArmedRefusal{},
-			Stalls: []controller.ArmedStall{}, Runs: []controller.Run{}}}
+		u := &updating{report: update.Report{Expected: []update.Expectation{}, Armed: []update.ArmedRefusal{},
+			Stalls: []update.ArmedStall{}, Runs: []update.Run{}}}
 		w := send(handler(secret, u.backend()), "GET", "/admin/v1/updates", "")
 		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"expected":[],"armed":[],"stalls":[],"runs":[],"dropped":0}` {
 			t.Errorf("GET updates = %d %s, want empty lists", w.Code, w.Body)
 		}
-		u.report = controller.UpdateReport{Expected: []controller.Expectation{{ID: 1, SHA256: digest64, Refuse: "x"}},
-			Runs: []controller.Run{{ID: 2, Controller: "bmc", Target: "push", State: "refused", Phase: "verify"}}, Dropped: 3}
+		u.report = update.Report{Expected: []update.Expectation{{ID: 1, SHA256: digest64, Refuse: "x"}},
+			Runs: []update.Run{{ID: 2, Controller: "bmc", Target: "push", State: "refused", Phase: "verify"}}, Dropped: 3}
 		w = send(handler(secret, u.backend()), "GET", "/admin/v1/updates", "")
-		var got controller.UpdateReport
+		var got update.Report
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Dropped != 3 || len(got.Runs) != 1 ||
 			got.Runs[0].Target != "push" || got.Expected[0].Refuse != "x" {
 			t.Errorf("GET updates = %d %s (%v), want what the ledger holds", w.Code, w.Body, err)
@@ -171,7 +171,7 @@ func TestUpdateActs(t *testing.T) {
 		if _, there := status()["updates"]; there {
 			t.Error("status holds an updates member with nothing counted")
 		}
-		u.counts = controller.UpdateCounts{Refused: 2, Unmapped: 1}
+		u.counts = update.Counts{Refused: 2, Unmapped: 1}
 		if got := string(status()["updates"]); got != `{"refused":2,"unmapped":1}` {
 			t.Errorf("status updates = %s, want the counts, each left out at zero", got)
 		}
@@ -231,19 +231,19 @@ func TestRefuseActs(t *testing.T) {
 	t.Run("an arming answers its id and is handed to the node with the count and window read", func(t *testing.T) {
 		for _, c := range []struct {
 			body string
-			want controller.Arming
+			want update.Arming
 		}{
-			{`{"form":"bad-image"}`, controller.Arming{Form: "bad-image", Count: 1}},
+			{`{"form":"bad-image"}`, update.Arming{Form: "bad-image", Count: 1}},
 			{`{"form":"x","controller":"bmc","component":"gpu1","count":0,"window":{"after":"1m","for":"5m"}}`,
-				controller.Arming{Form: "x", Controller: "bmc", Component: "gpu1", After: time.Minute, For: 5 * time.Minute}},
-			{`{"form":"x","count":7}`, controller.Arming{Form: "x", Count: 7}},
+				update.Arming{Form: "x", Controller: "bmc", Component: "gpu1", After: time.Minute, For: 5 * time.Minute}},
+			{`{"form":"x","count":7}`, update.Arming{Form: "x", Count: 7}},
 		} {
 			u := &updating{}
 			w := send(handler(secret, u.backend()), "POST", "/admin/v1/update/refuse", c.body)
 			if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"id":6}` {
 				t.Errorf("POST %s = %d %s, want 200 and the id", c.body, w.Code, w.Body)
 			}
-			if want := []controller.Arming{c.want}; !reflect.DeepEqual(u.armed, want) {
+			if want := []update.Arming{c.want}; !reflect.DeepEqual(u.armed, want) {
 				t.Errorf("POST %s armed %+v, want %+v", c.body, u.armed, want)
 			}
 		}
@@ -270,10 +270,10 @@ func TestRefuseActs(t *testing.T) {
 		}
 	})
 	t.Run("the updates list what is armed", func(t *testing.T) {
-		u := &updating{report: controller.UpdateReport{Expected: []controller.Expectation{}, Armed: []controller.ArmedRefusal{
+		u := &updating{report: update.Report{Expected: []update.Expectation{}, Armed: []update.ArmedRefusal{
 			{ID: 2, Form: "x", Controller: "bmc", Count: 3, Window: &arm.Window{After: "1m0s"}, Applied: 1}},
-			Stalls: []controller.ArmedStall{{ID: 3, Phase: "apply", Component: "gpu1", Applied: 2}},
-			Runs:   []controller.Run{}}}
+			Stalls: []update.ArmedStall{{ID: 3, Phase: "apply", Component: "gpu1", Applied: 2}},
+			Runs:   []update.Run{}}}
 		w := send(handler(secret, u.backend()), "GET", "/admin/v1/updates", "")
 		const want = `{"expected":[],"armed":[{"id":2,"form":"x","controller":"bmc","count":3,"window":{"after":"1m0s"},` +
 			`"applied":1}],"stalls":[{"id":3,"phase":"apply","component":"gpu1","applied":2}],"runs":[],"dropped":0}`
@@ -284,11 +284,11 @@ func TestRefuseActs(t *testing.T) {
 	t.Run("a stall answers its id and is handed to the node with its phase, count and window read", func(t *testing.T) {
 		for _, c := range []struct {
 			body string
-			want controller.Stalling
+			want update.Stalling
 		}{
-			{`{"phase":"verify"}`, controller.Stalling{Phase: "verify", Count: 1}},
+			{`{"phase":"verify"}`, update.Stalling{Phase: "verify", Count: 1}},
 			{`{"phase":"activate","controller":"bmc","component":"gpu1","count":0,"window":{"after":"1m","for":"5m"}}`,
-				controller.Stalling{Phase: "activate", Controller: "bmc", Component: "gpu1", After: time.Minute,
+				update.Stalling{Phase: "activate", Controller: "bmc", Component: "gpu1", After: time.Minute,
 					For: 5 * time.Minute}},
 		} {
 			u := &updating{}
@@ -296,7 +296,7 @@ func TestRefuseActs(t *testing.T) {
 			if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"id":7}` {
 				t.Errorf("POST %s = %d %s, want 200 and the id", c.body, w.Code, w.Body)
 			}
-			if want := []controller.Stalling{c.want}; !reflect.DeepEqual(u.stalled, want) {
+			if want := []update.Stalling{c.want}; !reflect.DeepEqual(u.stalled, want) {
 				t.Errorf("POST %s stalled %+v, want %+v", c.body, u.stalled, want)
 			}
 		}

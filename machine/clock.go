@@ -8,12 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-// ClockOffset is the region holding how far ahead of the node's clock a computer's RTC is, in whole seconds, negative where
-// it is behind. The node's clock plus it is the machine clock, which a host's guest sets and the controllers refer to. There
-// is none while the two agree, and it outlives every loss of power, as a battery does.
-const ClockOffset = "clock-offset"
+	"github.com/sineferro/roost/platform/statekey"
+)
 
 // MaxClockOffset bounds how far a computer's RTC is from the node's clock in either direction.
 const MaxClockOffset = 250 * 366 * 24 * time.Hour
@@ -42,7 +39,7 @@ func clockText(v string) (time.Duration, bool) {
 
 // ClockOffsetOf is the offset of computer's RTC from the node's clock as v holds it, zero where it holds none.
 func ClockOffsetOf(v Instant, computer string) time.Duration {
-	val, _ := v.Value(Region(computer, ClockOffset))
+	val, _ := v.Value(statekey.Region(computer, statekey.ClockOffset))
 	d, _ := clockText(val.Text)
 	return d
 }
@@ -53,7 +50,7 @@ func ClockOffsetOf(v Instant, computer string) time.Duration {
 func (m *Core) stamp(tx *txn, at time.Time) string {
 	text := at.UTC().Format(time.RFC3339Nano)
 	for _, id := range slices.Sorted(maps.Keys(m.hw.Computers)) {
-		if by := tx.text(Region(id, ClockOffset)); by != "" {
+		if by := tx.text(statekey.Region(id, statekey.ClockOffset)); by != "" {
 			text += " " + id + "=" + by
 		}
 	}
@@ -100,7 +97,7 @@ type clockSet struct {
 // Take keeps what b changed, before being the machine ahead of it.
 func (h *ClockHistory) Take(b Batch, before Instant) {
 	for _, ev := range b.Events {
-		if !strings.HasSuffix(string(ev.Key), "."+ClockOffset) || ev.Key.Class() != RegionKey {
+		if !strings.HasSuffix(string(ev.Key), "."+statekey.ClockOffset) || ev.Key.Class() != statekey.RegionKey {
 			continue
 		}
 		id := ev.Key.Owner()
@@ -125,7 +122,7 @@ func (h *ClockHistory) At(computer string, at time.Time, now Instant) time.Durat
 
 // ClockOffsetIn is the offset of computer's RTC that ev makes, and false for an event that makes none.
 func ClockOffsetIn(ev Event, computer string) (time.Duration, bool) {
-	if ev.Key != Region(computer, ClockOffset) {
+	if ev.Key != statekey.Region(computer, statekey.ClockOffset) {
 		return 0, false
 	}
 	d, _ := clockText(ev.Value.Text)
@@ -146,7 +143,7 @@ func (a GuestClock) do(m *Core, tx *txn, _ Source) Result {
 		at.Year() > clockLastYear {
 		return invalid
 	}
-	key := Region(a.Computer, ClockOffset)
+	key := statekey.Region(a.Computer, statekey.ClockOffset)
 	held, _ := clockText(tx.text(key))
 	if d := a.Offset - held; d > -clockStep && d < clockStep {
 		return Result{}

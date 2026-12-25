@@ -3,23 +3,29 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/ingest/importer"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/ingest/replica"
+	"github.com/sineferro/tyto/node/blueprint"
 )
 
 // Replicas are the nodes Bind binds of one configuration: how many, and the deployment their identities are drawn
 // for.
 type Replicas struct {
 	Count      int
+	First      int // the number of the first in the deployment, from 1; 0 is 1
 	Deployment string
 	Deployed   bool // the deployment was named, if only as empty
 }
@@ -31,55 +37,85 @@ var (
 	ErrIdentities = errors.New("node: the capture's identities cannot be drawn apart for so many nodes")
 )
 
-// Bind binds reps.Count nodes of the start r and cfg, node i on the addresses nth gives, each serving its own identity when
-// there are several or a deployment was named. A node that cannot be bound closes those before it.
+// Bind binds reps.Count nodes of the start r and cfg, the i-th on the addresses nth gives, each serving its own identity when
+// there are several or a deployment was named. A node that cannot be bound closes them all.
 func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]*Node, error) {
 	if !made(r) {
 		return nil, ErrConfig
 	}
+	first := max(reps.First, 1)
+	var captured *recorded.Tree // which the nodes serve under their own identities; nil for one that serves it as it is
 	var views []recorded.Store
 	if reps.Count > 1 || reps.Deployed {
 		var err error
-		if views, err = replica.Draw(r.Store(), reps.Deployment, reps.Count); err != nil {
+		if views, err = replica.Draw(r.Store(), reps.Deployment, first, reps.Count); err != nil {
 			return nil, ErrIdentities
 		}
+		captured = recorded.New(r.Store())
+		cfg.blueprint = sync.OnceValues(func() (*blueprint.Blueprint, error) {
+			return blueprint.Of(r, captured, writeClasses())
+		})
 	}
 	// Every replica's addresses are settled before any is bound, so a range past the last port fails the same way
 	// whatever holds the first.
 	cfgs := make([]Config, reps.Count)
 	for i := range cfgs {
 		c := cfg
-		c.Index = i + 1
-		var err error
-		if c.RedfishAddr, err = nth(cfg.RedfishAddr, c.Index); err == nil {
-			c.AdminAddr, err = nth(cfg.AdminAddr, c.Index)
+		c.Index = first + i
+		addrs := []struct {
+			of string
+			at *string
+		}{{RedfishListener, &c.RedfishAddr}, {AdminListener, &c.AdminAddr}, {IPMIListener, &c.IPMIAddr}}
+		if !wantsIPMI(r, cfg) {
+			addrs = addrs[:2]
 		}
-		if err == nil && wantsIPMI(r, cfg) {
-			c.IPMIAddr, err = nth(cfg.IPMIAddr, c.Index)
+		for _, a := range addrs {
+			var err error
+			if *a.at, err = nth(*a.at, i+1); errors.Is(err, ErrListen) {
+				return nil, &ListenError{a.of}
+			} else if err != nil {
+				return nil, err
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		if views != nil {
-			c.view = views[i]
+		if captured != nil {
+			c.view = captured.Under(views[i])
 		}
 		cfgs[i] = c
 	}
-	var nodes []*Node
-	for _, c := range cfgs {
-		n, err := New(r, c, clk)
-		if err != nil {
-			for _, n := range nodes {
-				n.Close()
-			}
-			return nil, err
+	nodes, err := built(r, cfgs, clk)
+	for _, n := range nodes {
+		if err == nil {
+			err = n.open(clk)
 		}
-		nodes = append(nodes, n)
+	}
+	if err != nil {
+		for _, n := range nodes {
+			n.Close()
+		}
+		return nil, err
 	}
 	return nodes, nil
 }
 
-// nth is the address of node i, given node 1's: the port i-1 past it, any free one for port 0, or for a unix
+// built are the nodes of cfgs that could be built, side by side as each is work for a processor alone, and the error of the
+// first that could not.
+func built(r *admission.Resolved, cfgs []Config, clk clock.Clock) ([]*Node, error) {
+	nodes, errs := make([]*Node, len(cfgs)), make([]error, len(cfgs))
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	var wg sync.WaitGroup
+	for i, c := range cfgs {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			nodes[i], errs[i] = unopened(r, c, clk)
+		})
+	}
+	wg.Wait()
+	nodes = slices.DeleteFunc(nodes, func(n *Node) bool { return n == nil })
+	return nodes, cmp.Or(errs...)
+}
+
+// nth is the address of the i-th node, given the first's: the port i-1 past it, any free one for port 0, or for a unix
 // socket the path with .i after it.
 func nth(addr string, i int) (string, error) {
 	if i == 1 {

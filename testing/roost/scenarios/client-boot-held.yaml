@@ -1,6 +1,6 @@
 # Holds the client's flow only: where the one-time request is consumed is pinned by the machine's and the capability's own
 # tests.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Scenario
 needs: [reset, boot-override]
 roles: [system]

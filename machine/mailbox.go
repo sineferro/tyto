@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -68,7 +69,8 @@ type Stage struct {
 
 func (a Stage) form(m *Core, _ Source) (scope, bool) {
 	for name, v := range a.Settings {
-		if name == "" || Staged(a.Computer, name).Class() == 0 || Setting(a.Computer, name).Class() == 0 || !savable(v) ||
+		if name == "" || statekey.Staged(a.Computer, name).Class() == 0 || statekey.Setting(a.Computer, name).Class() == 0 ||
+			!savable(v) ||
 			!stagedText(name, v) {
 			return scope{}, false
 		}
@@ -80,18 +82,18 @@ func (a Stage) form(m *Core, _ Source) (scope, bool) {
 // settings, or more bytes of them, than it can. Applying them never adds to either.
 func (a Stage) do(m *Core, tx *txn, _ Source) Result {
 	names, size := map[string]struct{}{}, 0
-	for _, class := range []KeyClass{StagedKey, SettingKey} {
+	for _, class := range []statekey.KeyClass{statekey.StagedKey, statekey.SettingKey} {
 		for _, k := range tx.keys(class, a.Computer) {
 			name := k.Name()
 			names[name] = struct{}{}
-			if v, replaced := a.Settings[name]; replaced && class == StagedKey {
+			if v, replaced := a.Settings[name]; replaced && class == statekey.StagedKey {
 				size -= len(tx.text(k)) - len(v)
 			}
 			size += len(name) + len(tx.text(k))
 		}
 	}
 	for name, v := range a.Settings {
-		if _, staging := tx.get(Staged(a.Computer, name)); !staging {
+		if _, staging := tx.get(statekey.Staged(a.Computer, name)); !staging {
 			size += len(name) + len(v)
 		}
 		names[name] = struct{}{}
@@ -104,7 +106,7 @@ func (a Stage) do(m *Core, tx *txn, _ Source) Result {
 			applySetting(tx, a.Computer, name, a.Settings[name])
 			continue
 		}
-		tx.put(Staged(a.Computer, name), a.Settings[name])
+		tx.put(statekey.Staged(a.Computer, name), a.Settings[name])
 	}
 	return Result{}
 }
@@ -113,12 +115,12 @@ func (a Stage) do(m *Core, tx *txn, _ Source) Result {
 // other among its settings.
 func applySetting(tx *txn, computer, name, v string) {
 	switch name {
-	case BootEntries:
+	case statekey.BootEntries:
 		tx.reorder(computer, v)
-	case BootMode:
-		tx.put(Region(computer, name), v)
+	case statekey.BootMode:
+		tx.put(statekey.Region(computer, name), v)
 	default:
-		tx.put(Setting(computer, name), v)
+		tx.put(statekey.Setting(computer, name), v)
 	}
 }
 
@@ -138,35 +140,35 @@ func orderText(entries []string) string {
 // reorder writes a computer's boot order as its region has it, "" for none, for its next boot to be given.
 func (tx *txn) reorder(computer, text string) {
 	tx.ordered = append(tx.ordered, computer)
-	tx.putOrDrop(Region(computer, BootEntries), text)
+	tx.putOrDrop(statekey.Region(computer, statekey.BootEntries), text)
 }
 
 // stagedText says whether v is a value a setting named name can stage: a boot order a list of entries, none empty,
 // and a boot mode not empty.
 func stagedText(name, v string) bool {
 	switch name {
-	case BootEntries:
+	case statekey.BootEntries:
 		es, ok := backend.ParseEntries(v)
 		return ok && len(es) > 0 && !slices.Contains(es, "")
-	case BootMode:
+	case statekey.BootMode:
 		return v != ""
 	}
 	return true
 }
 
 func (m *Core) boot(tx *txn, a Boot) {
-	enabled := Once
+	enabled := statekey.Once
 	switch {
 	case a.Disabled:
-		enabled = Disabled
+		enabled = statekey.Disabled
 	case a.Continuous:
-		enabled = Continuous
+		enabled = statekey.Continuous
 	}
 	if a.Target == "" {
 		a.Next, enabled = "", ""
 	}
-	tx.putOrDrop(Region(a.Computer, BootTarget), a.Target)
-	tx.putOrDrop(Region(a.Computer, BootMode), a.Mode)
-	tx.putOrDrop(Region(a.Computer, BootNext), a.Next)
-	tx.putOrDrop(Region(a.Computer, BootEnabled), enabled)
+	tx.putOrDrop(statekey.Region(a.Computer, statekey.BootTarget), a.Target)
+	tx.putOrDrop(statekey.Region(a.Computer, statekey.BootMode), a.Mode)
+	tx.putOrDrop(statekey.Region(a.Computer, statekey.BootNext), a.Next)
+	tx.putOrDrop(statekey.Region(a.Computer, statekey.BootEnabled), enabled)
 }

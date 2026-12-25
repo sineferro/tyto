@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/redfish"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // A captured defect is answered as captured to a GET of it, and every other read of it finds no JSON there.
@@ -63,7 +63,7 @@ func TestCapturedDefect(t *testing.T) {
 type marked struct {
 	reader
 	defects map[string]bool
-	expands []controller.Queried
+	expands []controller.QueryAnswer
 }
 
 func (m marked) Resource(path string) (controller.Resource, bool) {
@@ -72,7 +72,7 @@ func (m marked) Resource(path string) (controller.Resource, bool) {
 	return r, ok
 }
 
-func (m marked) Expands() []controller.Queried { return m.expands }
+func (m marked) Expands() []controller.QueryAnswer { return m.expands }
 
 // An expand reads no member out of a defect, inlined or as the evidence a checked expand is served on.
 func TestCapturedDefectExpanded(t *testing.T) {
@@ -89,14 +89,14 @@ func TestCapturedDefectExpanded(t *testing.T) {
 		src.answers[p] = controller.Resource{Status: 200, Body: []byte(b), Defect: p == "/c/2" || p == "/d"}
 	}
 	rebuilt := `{` + thing + `,"Members":[{"@odata.id":"/c/1","V":1}]}`
-	expands := []controller.Queried{{Path: "/d", Query: "$expand=.", Answer: controller.Resource{Status: 200,
+	expands := []controller.QueryAnswer{{Path: "/d", Query: "$expand=.", Answer: controller.Resource{Status: 200,
 		Body: []byte(rebuilt)}}}
-	ask := func(t *testing.T, checked bool, expands []controller.Queried, path string) controller.Answer {
+	ask := func(t *testing.T, checked bool, expands []controller.QueryAnswer, path string) controller.Answer {
 		t.Helper()
 		rd := marked{reader{bodies: bodies}, map[string]bool{"/c/2": true, "/d": true}, expands}
 		clk := clock.NewDriven(epoch)
 		s, err := controller.New(src, wrapped, null.New(clk), clk, controller.WithQueries(controller.Reads{From: rd,
-			Bounds: redfish.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
+			Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
 			Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{"": {V: profile.Expansion{Levels: 1,
 				Checked: checked, Refusal: profile.Refusal{Status: 501}}}}}}))
 		if err != nil {
@@ -114,14 +114,14 @@ func TestCapturedDefectExpanded(t *testing.T) {
 		}
 	})
 	t.Run("a captured expand of a defect is no evidence against a checked expand", func(t *testing.T) {
-		good := controller.Queried{Path: "/e", Query: "$expand=.", Answer: controller.Resource{Status: 200,
+		good := controller.QueryAnswer{Path: "/e", Query: "$expand=.", Answer: controller.Resource{Status: 200,
 			Body: []byte(rebuilt)}}
 		bodies["/e"] = `{` + thing + `,"Members":[` + member("/c/1") + `]}`
 		src.answers["/e"] = controller.Resource{Status: 200, Body: []byte(bodies["/e"])}
-		if got := ask(t, true, []controller.Queried{good}, "/e"); got.Status != 200 {
+		if got := ask(t, true, []controller.QueryAnswer{good}, "/e"); got.Status != 200 {
 			t.Fatalf("expand with the strict evidence alone = %d %s: the case proves nothing", got.Status, got.Body)
 		}
-		if got := ask(t, true, append([]controller.Queried{good}, expands...), "/e"); got.Status != 200 ||
+		if got := ask(t, true, append([]controller.QueryAnswer{good}, expands...), "/e"); got.Status != 200 ||
 			!strings.Contains(string(got.Body), `"V":1`) {
 			t.Errorf("expand beside a defect's = %d %s, want it served", got.Status, got.Body)
 		}

@@ -1,4 +1,0 @@
-Exit codes:
-  0   reported
-  2   usage error, a trace that is not one the proxy writes, or one past 65536 endpoints or 1048576 connections
-  5   internal error: standard output could not be written

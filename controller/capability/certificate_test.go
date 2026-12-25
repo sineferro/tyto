@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/tlscert"
-	"github.com/sineferro/tyto/platform"
 )
 
 // madePEM is a certificate made for the test, and its key, each as PEM.
@@ -35,7 +35,7 @@ func madePEM(t testing.TB, name string) (cert, key string) {
 }
 
 // replaced is the action of a replace whose members are given as JSON, by pointer.
-func replaced(members map[string]string) controller.Acted {
+func replaced(members map[string]string) controller.ActionOutcome {
 	var props []controller.Property
 	for at, v := range members {
 		props = append(props, controller.Property{Pointer: at, Value: json.RawMessage(v)})

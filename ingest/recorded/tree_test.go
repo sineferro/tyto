@@ -3,6 +3,7 @@
 package recorded
 
 import (
+	"bytes"
 	"iter"
 	"path"
 	"reflect"
@@ -10,13 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/ingest/generate"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/fixtures"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/wire"
 )
 
 // withFailures is the machine's records with failures added, each a 404 at its path with its body and head.
@@ -146,7 +146,7 @@ func TestHeads(t *testing.T) {
 				}
 				held = append(held, r.Path)
 				if head == nil && isJSON(r.Headers) {
-					head = generate.General(generate.Headers(r.Headers))
+					head = importer.General(importer.Headers(r.Headers))
 				}
 			}
 			if known := c != "no-such-controller"; known != (head != nil) || known != (held != nil) {
@@ -227,4 +227,59 @@ func TestQuerySeam(t *testing.T) {
 			t.Fatal("the capture holds no select-id probe")
 		}
 	})
+}
+
+// spelled is a capture under another identity: every body it holds, whatever it answers, names the unit anew.
+type spelled struct{ Store }
+
+func (s spelled) one(r importer.Resource) importer.Resource {
+	r.Body = bytes.ReplaceAll(r.Body, []byte("unit-captured"), []byte("unit-another"))
+	return r
+}
+
+func (s spelled) Lent() iter.Seq[importer.Resource] {
+	return func(yield func(importer.Resource) bool) {
+		for r := range s.Store.Lent() {
+			if !yield(s.one(r)) {
+				return
+			}
+		}
+	}
+}
+
+func (s spelled) Resource(path string) (importer.Resource, bool) {
+	r, ok := s.Store.Resource(path)
+	return s.one(r), ok
+}
+
+func (s spelled) Failures() []importer.Resource {
+	out := s.Store.Failures()
+	for i := range out {
+		out[i] = s.one(out[i])
+	}
+	return out
+}
+
+func (s spelled) Failure(path string) (importer.Resource, bool) {
+	r, ok := s.Store.Failure(path)
+	return s.one(r), ok
+}
+
+func TestUnder(t *testing.T) {
+	m := machines.Named(t, "relay")
+	const gone = "/redfish/v1/Chassis/Gone"
+	captured := New(withFailures(t, m, failing(gone, "<p>unit-captured</p>", "Content-Type", "text/html")))
+	view := spelled{captured.Store()}
+	tr := captured.Under(view)
+	if !reflect.DeepEqual(tr, New(view)) {
+		t.Error("a capture's tree under another identity is not the tree of the capture under it")
+	}
+	for tree, want := range map[*Tree]string{tr: "unit-another", captured: "unit-captured"} {
+		src := tree.Source(tree.Owner(gone))
+		failed, _ := src.Captured(gone)
+		page, ok := src.Example(profile.Page)
+		if !ok || !strings.Contains(string(failed.Body), want) || !strings.Contains(string(page.Body), want) {
+			t.Errorf("the failure %q and the page %q, want both to name %s", failed.Body, page.Body, want)
+		}
+	}
 }

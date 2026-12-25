@@ -7,15 +7,11 @@ package node
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"math"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -24,74 +20,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/tyto/node/board"
 )
-
-// The live steps run a real firmware image in a real emulator behind a node, and are skipped where the environment names
-// neither the emulator nor the image.
-const (
-	liveQEMU     = "TYTO_TEST_QEMU_ARM"
-	liveImage    = "TYTO_TEST_BMC_IMAGE"
-	liveCatalina = "TYTO_TEST_CATALINA_IMAGE"
-
-	liveBoot    = 10 * time.Minute // a boot or restart of the SDK's image took one to over six minutes on a quiet host
-	liveSettle  = time.Minute      // for the firmware's state to follow the machine's, whose own delays are a few seconds
-	system      = "/redfish/v1/Systems/system"
-	liveManager = "/redfish/v1/Managers/bmc"
-)
-
-// liveBMC is a node that runs a real image of a BMC in front of the host platform's machine, with the firmware's own Redfish
-// reached directly.
-type liveBMC struct {
-	e      *emuNode
-	client *http.Client
-	base   string
-}
 
 // bootFirmware boots image under the emulation file recipe and returns once the firmware is ready. The node is the test
 // t's to close, so that the steps of a parent test share it.
 func bootFirmware(t *testing.T, qemu, image, recipe string, before ...func(*Node)) *liveBMC {
 	t.Helper()
 	return bootMachine(t, "host", qemu, image, recipe, nil, before...)
-}
-
-// bootMachine is bootFirmware on the test roost's machine of the name given, whose platform has that name; see, where it
-// is not nil, is given the console as it is read.
-func bootMachine(t *testing.T, machineName, qemu, image, recipe string, see io.Writer, before ...func(*Node)) *liveBMC {
-	t.Helper()
-	file, err := os.ReadFile(recipe)
-	testkit.Must(t, err)
-	cfg := levelRig(t, machineName, liveChanges(machineName, withoutParts(string(file)))...)
-	cfg.Emulate = &EmulatedBMC{QEMU: qemu, Directory: filepath.Join(t.TempDir(), "emu"), Image: image,
-		record: consoleTo(see, emutest.Record(t, strings.TrimSuffix(filepath.Base(recipe), ".yaml")))}
-	cfg.Emulate.forwards = []int{22} // for a journey that acts at the BMC's shell
-	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
-	n, err := cfg.New(t, clock.Real())
-	testkit.Must(t, err)
-	for _, f := range before {
-		f(n)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
-	fw := n.bmc.(*emulatedBMC).c.Addr()
-	f := &liveBMC{e: &emuNode{n: n}, base: "https://127.0.0.1",
-		client: &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, fw.Network(), fw.String())
-			},
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}} //nolint:gosec // the firmware's own certificate
-	f.ready(t, "the firmware's service")
-	return f
 }
 
 // consoleLatch remembers that the console showed one of its lines: the controller's ring loses a line that the boot writes
@@ -141,19 +86,6 @@ func dayLines(at time.Time) []string {
 	line := func(d time.Time) string { return "setting system clock to " + d.UTC().Format("2006-01-02") }
 	return []string{line(at), line(at.Add(24 * time.Hour))}
 }
-
-// ready waits until the firmware's manager is enabled, which it is once the firmware's own start has finished: its service
-// answers before then, when its power control may not yet take a power change.
-func (f *liveBMC) ready(t *testing.T, what string) {
-	t.Helper()
-	f.await(t, what, liveBoot, func() bool {
-		_, body := f.redfish("GET", liveManager, "")
-		status, _ := body["Status"].(map[string]any)
-		return status["State"] == "Enabled"
-	})
-}
-
-var forLevels = regexp.MustCompile(`(?m)^  - levels: \[[^\]]*\]\n    images:`)
 
 // withoutParts is the emulation file for every level, without its parts of the I2C buses, whose signals the host platform does
 // not have, but for a clock chip, which has none, and the PMBus parts, whose components liveChanges gives the platform; and
@@ -222,33 +154,6 @@ func liveChanges(machineName, file string) []machines.Change {
 		machines.Replace(hw, "statechart:\n", "statechart:\n"+charts.String()))
 }
 
-// redfish is a request of the firmware's service, with the account its documentation gives: the code and the body, 0 and nil
-// where it did not answer.
-func (f *liveBMC) redfish(method, path, body string) (int, map[string]any) {
-	req, err := http.NewRequest(method, f.base+path, bytes.NewBufferString(body))
-	if err != nil {
-		return 0, nil
-	}
-	req.SetBasicAuth("root", "0penBmc")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return 0, nil
-	}
-	defer resp.Body.Close()
-	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	return resp.StatusCode, out
-}
-
-// await polls want until it holds, for as long as bound; the firmware tells of nothing that a test could wait on.
-func (f *liveBMC) await(t *testing.T, what string, bound time.Duration, want func() bool) {
-	t.Helper()
-	if !waited(bound, want) {
-		f.fail(t, what+" never came")
-	}
-}
-
 // waited reports whether want held within the bound.
 func waited(bound time.Duration, want func() bool) bool {
 	for deadline := time.Now().Add(bound); !want(); time.Sleep(500 * time.Millisecond) {
@@ -259,36 +164,11 @@ func waited(bound time.Duration, want func() bool) bool {
 	return true
 }
 
-// fail ends the test with what the machine did and the node logged.
-func (f *liveBMC) fail(t *testing.T, msg string) {
-	t.Helper()
-	batches, _, _ := f.e.n.Machine().Events(0)
-	for _, b := range batches {
-		t.Logf("machine: %s %T %+v", b.Cause.From.Kind, b.Cause.Act, b.Cause.Act)
-	}
-	t.Logf("node log: %s", f.e.n.cfg.Log.(*guardedBuffer).String())
-	t.Fatal(msg)
-}
-
 // power is the PowerState the firmware gives its system.
 func (f *liveBMC) power() string {
-	_, body := f.redfish("GET", system, "")
+	_, body := f.redfish("GET", liveSystem, "")
 	s, _ := body["PowerState"].(string)
 	return s
-}
-
-// reset asks the firmware for the reset kind, again for as long as a minute while it answers that its service is unavailable,
-// which it does while its own state is still settling.
-func (f *liveBMC) reset(t *testing.T, kind string) {
-	t.Helper()
-	var code int
-	f.await(t, "the firmware to take the reset "+kind, time.Minute, func() bool {
-		code, _ = f.redfish("POST", system+"/Actions/ComputerSystem.Reset", `{"ResetType":"`+kind+`"}`)
-		return code != 503 && code != 0
-	})
-	if code >= 300 {
-		t.Fatalf("the firmware answered %d to the reset %s", code, kind)
-	}
 }
 
 func (f *liveBMC) follows(t *testing.T, what, state string) {
@@ -296,15 +176,6 @@ func (f *liveBMC) follows(t *testing.T, what, state string) {
 	var got string
 	if !waited(liveSettle, func() bool { got = f.power(); return got == state }) {
 		f.fail(t, "the firmware's power state "+state+" after "+what+" never came: it read "+powerName(got))
-	}
-}
-
-// shows returns once the machine shows want. The firmware brings it about in its own time, after it has accepted the
-// request, so the wait is a live one and not that of a node in one process.
-func (f *liveBMC) shows(t *testing.T, what string, want func(machine.Instant) bool) {
-	t.Helper()
-	if m := f.e.n.Machine(); !waited(liveSettle, func() bool { return want(m.View()) }) {
-		f.fail(t, "the machine never showed "+what)
 	}
 }
 
@@ -324,20 +195,11 @@ func powerName(s string) string {
 func (f *liveBMC) off(t *testing.T, what string) {
 	t.Helper()
 	f.follows(t, what, "Off")
-	f.shows(t, "the host off", powerIs(machine.PowerOff))
+	f.shows(t, "the host off", powerIs(statekey.PowerOff))
 	f.await(t, "the firmware's power line released after "+what, liveSettle, func() bool {
-		on, err := f.e.n.bmc.(*emulatedBMC).c.LineLevel("power-out")
+		on, err := f.e.n.bmc.(*emulatedBMC).Emulator().LineLevel("power-out")
 		return err == nil && !on
 	})
-}
-
-// liveSettings is the emulator and the image, or a skip that says which is missing.
-func liveSettings(t *testing.T, image string) (qemu, img string) {
-	t.Helper()
-	if os.Getenv(liveQEMU) == "" || os.Getenv(image) == "" {
-		t.Skipf("%s and %s are not both set: they name the ARM system emulator and the firmware image", liveQEMU, image)
-	}
-	return os.Getenv(liveQEMU), os.Getenv(image)
 }
 
 // sensed is one sensor of the firmware's, its reading not a number where it has none.
@@ -447,7 +309,7 @@ func (f *liveBMC) logPower(t *testing.T, after string) {
 
 // logged is how many entries of the firmware's event log have text in their message.
 func (f *liveBMC) logged(text string) int {
-	_, log := f.redfish("GET", system+"/LogServices/EventLog/Entries", "")
+	_, log := f.redfish("GET", liveSystem+"/LogServices/EventLog/Entries", "")
 	entries, _ := log["Members"].([]any)
 	n := 0
 	for _, e := range entries {
@@ -471,7 +333,7 @@ func (f *liveBMC) wentOff(seq uint64) bool {
 	batches, _, _ := f.e.n.Machine().Events(seq)
 	for _, b := range batches {
 		for _, e := range b.Events {
-			if e.Key == machine.Region("host", machine.PowerRegion) && e.Value.Text == machine.PowerOff {
+			if e.Key == statekey.Region("host", statekey.PowerRegion) && e.Value.Text == statekey.PowerOff {
 				return true
 			}
 		}
@@ -487,7 +349,7 @@ func (f *liveBMC) inband(t *testing.T, netFn, cmd uint8, data []byte, min int) [
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	r, err := f.e.n.bmc.(*emulatedBMC).c.Ask(ctx, emulated.Request{NetFn: netFn, Cmd: cmd, Data: data})
+	r, err := f.e.n.bmc.(*emulatedBMC).Emulator().Ask(ctx, emulated.Request{NetFn: netFn, Cmd: cmd, Data: data})
 	if err != nil || r.Code != 0 || len(r.Data) < min {
 		t.Fatalf("request %#x of netfn %#x: code %#x, %d bytes, %v", cmd, netFn, r.Code, len(r.Data), err)
 	}
@@ -514,7 +376,7 @@ func TestEmulatedLive(t *testing.T) {
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 		if n := f.orders(press); n != 1 {
 			t.Errorf("the machine was pressed %d times for On, want once", n)
 		}
@@ -533,7 +395,7 @@ func TestEmulatedLive(t *testing.T) {
 		f.reset(t, "PowerCycle")
 		f.await(t, "the machine off for the power cycle", liveSettle, func() bool { return f.wentOff(seq) })
 		f.follows(t, "PowerCycle", "On")
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 		f.booted(t)
 		f.reset(t, "GracefulShutdown")
 		f.off(t, "GracefulShutdown")
@@ -555,7 +417,10 @@ func TestEmulatedLive(t *testing.T) {
 		if code >= 300 {
 			t.Fatalf("the firmware answered %d to the manager's reset", code)
 		}
-		f.await(t, "the firmware gone", liveSettle, func() bool { code, _ := f.redfish("GET", system, ""); return code != 200 })
+		f.await(t, "the firmware gone", liveSettle, func() bool {
+			code, _ := f.redfish("GET", liveSystem, "")
+			return code != 200
+		})
 		f.ready(t, "the firmware back")
 		f.follows(t, "the firmware's restart", "On")
 		if got := m(f).View().Seq(); got != seq || f.orders(press) != presses ||
@@ -567,11 +432,11 @@ func TestEmulatedLive(t *testing.T) {
 		f := boot(t)
 		m(f).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		adminWant(t, f.e.n, 204, "POST", "/admin/v1/machine/button-hold", hostBody)
-		f.shows(t, "the host off", powerIs(machine.PowerOff))
+		f.shows(t, "the host off", powerIs(statekey.PowerOff))
 		f.follows(t, "the hold", "Off")
 		// a press while the hold is shown is the same press to the firmware
 		f.await(t, "the hold's line released", emulated.Held+liveSettle, func() bool {
-			on, err := f.e.n.bmc.(*emulatedBMC).c.LineLevel("power-button")
+			on, err := f.e.n.bmc.(*emulatedBMC).Emulator().LineLevel("power-button")
 			return err == nil && !on
 		})
 		// the firmware sees a front panel press and does not answer it on its own lines, which the machine would take as a
@@ -632,17 +497,18 @@ func TestEmulatedLive(t *testing.T) {
 		f.await(t, "the host booted", liveSettle, func() bool { return machine.BootComplete(m(f).View(), "host", "OSRunning") })
 		f.reset(t, "ForceOff")
 		f.off(t, "ForceOff")
-		code, _ := f.redfish("PATCH", system, `{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
+		code, _ := f.redfish("PATCH", liveSystem,
+			`{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
 		if code >= 300 {
 			t.Fatalf("the firmware answered %d to the override", code)
 		}
-		target := func() string { x, _ := m(f).View().Value(machine.Region("host", machine.BootTarget)); return x.Text }
+		target := func() string { x, _ := m(f).View().Value(statekey.Region("host", statekey.BootTarget)); return x.Text }
 		taken := func() int {
 			batches, _, _ := m(f).Events(0)
 			n := 0
 			for _, b := range batches {
 				for _, e := range b.Events {
-					if e.Key == machine.Region("host", machine.BootTarget) && e.Value.Text == "Pxe" {
+					if e.Key == statekey.Region("host", statekey.BootTarget) && e.Value.Text == "Pxe" {
 						n++
 					}
 				}
@@ -650,7 +516,7 @@ func TestEmulatedLive(t *testing.T) {
 			return n
 		}
 		overrideNow := func() string {
-			_, body := f.redfish("GET", system, "")
+			_, body := f.redfish("GET", liveSystem, "")
 			boot, _ := body["Boot"].(map[string]any)
 			s, _ := boot["BootSourceOverrideEnabled"].(string)
 			return s
@@ -677,7 +543,7 @@ func TestEmulatedLive(t *testing.T) {
 		}
 		days := dayLines(time.Now().Add(ahead))
 		started := latchOn(days...)
-		cat = bootMachine(parent, "host", qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"),
+		cat = bootMachine(parent, "host", qemu, image, filepath.Join("testdata", "emulation", "catalina.yaml"),
 			started, func(n *Node) { n.current().SetTime(n.clk.Now().Add(ahead)) })
 		if !started.seen() {
 			t.Errorf("the kernel did not start with the date of the chip: no %q on the console", days[0])
@@ -691,7 +557,7 @@ func TestEmulatedLive(t *testing.T) {
 				liveCatalina)
 		}
 		if cat == nil {
-			cat = bootFirmware(parent, qemu, image, filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+			cat = bootFirmware(parent, qemu, image, filepath.Join("testdata", "emulation", "catalina.yaml"))
 		}
 		m(cat).Do(machine.Command{From: byOperator(), Act: machine.OS{Computer: "host", Response: machine.OSHonours}})
 		// The image's restore policy starts the host once the firmware is ready, with the same held press as a reset On: a
@@ -704,7 +570,7 @@ func TestEmulatedLive(t *testing.T) {
 			cat.reset(t, "On")
 			cat.follows(t, "On", "On")
 		}
-		cat.shows(t, "the host on", powerIs(machine.PowerOn))
+		cat.shows(t, "the host on", powerIs(statekey.PowerOn))
 		cat.booted(t)
 		resets := cat.orders(machine.Reset{Target: "host", Class: machine.HostReset})
 		cat.reset(t, "ForceRestart")
@@ -827,7 +693,7 @@ func TestEmulatedLive(t *testing.T) {
 	})
 	t.Run("T-EMUC-058", func(t *testing.T) {
 		f := second(t)
-		c := f.e.n.bmc.(*emulatedBMC).c
+		c := f.e.n.bmc.(*emulatedBMC).Emulator()
 		ask := func() (emulated.Reply, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -888,7 +754,7 @@ func TestLiveLimits(t *testing.T) {
 
 // The live steps cannot run here, but the tree they boot can be read: it must load, keeping the power parts and powering them.
 func TestLiveRig(t *testing.T) {
-	file, err := os.ReadFile(filepath.Join("..", "platform", "testdata", "emulation", "catalina.yaml"))
+	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "catalina.yaml"))
 	testkit.Must(t, err)
 	kept := withoutParts(string(file))
 	count := func(s string) int { return strings.Count(kept, s) }
@@ -920,7 +786,8 @@ func TestLiveRig(t *testing.T) {
 			continue
 		}
 		parts++
-		if got := powerOf(x, view); !got.Present || !got.On || got.Valid != [i2c.Readings]bool{true, true, true, true, true} {
+		got := board.PowerOf(x, view)
+		if !got.Present || !got.On || got.Valid != [i2c.Readings]bool{true, true, true, true, true} {
 			t.Errorf("%s shows %+v: its readings would all be refused", x.Of, got)
 		}
 	}
@@ -937,7 +804,7 @@ func TestLiveRig(t *testing.T) {
 		if x.Kind != platform.PartPMBus {
 			continue
 		}
-		got := powerOf(x, view)
+		got := board.PowerOf(x, view)
 		if !got.Present || got.On || got.Valid != [i2c.Readings]bool{i2c.VIN: true, i2c.TEMP: true} {
 			t.Errorf("%s with its load off shows %+v: want its input volts and temperature alone", x.Of, got)
 		}
@@ -961,7 +828,7 @@ func TestConsoleLatch(t *testing.T) {
 				t.Fatal("the console was never read to its end")
 			}
 		}
-		if strings.Contains(e.n.bmc.(*emulatedBMC).c.ConsoleText(), line) {
+		if strings.Contains(e.n.bmc.(*emulatedBMC).Emulator().ConsoleText(), line) {
 			t.Error("the ring still holds the line: the case does not say anything")
 		}
 		if !started.seen() {

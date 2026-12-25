@@ -18,20 +18,16 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // ahead is how far from the wall clock the live node's controller is set, so that a date the firmware shows is one tyto gave.
 const ahead = 400 * 24 * time.Hour
 
 const manager = "/redfish/v1/Managers/bmc"
-
-// emulatedOf is the node's emulated controller.
-func (f *liveBMC) emulatedOf() *emulated.Controller { return f.e.n.bmc.(*emulatedBMC).c }
 
 // date is how far the firmware's DateTime is from the wall clock.
 func (f *liveBMC) date() (offset, bool) {
@@ -69,7 +65,7 @@ func (f *liveBMC) dated(t *testing.T, after string) {
 	}
 }
 
-func (f *liveBMC) up() bool { code, _ := f.redfish("GET", system, ""); return code == 200 }
+func (f *liveBMC) up() bool { code, _ := f.redfish("GET", liveSystem, ""); return code == 200 }
 
 // offer pushes the update file to the firmware's service and returns the status it answered.
 func (f *liveBMC) offer(t *testing.T, update []byte) (int, error) {
@@ -183,7 +179,7 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		started := latchOn(days...)
 		f := bootMachine(parent, "host", qemu, path, recipe, started, func(n *Node) {
 			n.current().SetTime(n.clk.Now().Add(ahead))
-			dir = n.bmc.(*emulatedBMC).c.Directory()
+			dir = n.bmc.(*emulatedBMC).Emulator().Directory()
 		})
 		fw, flash = f, filepath.Join(dir, "flash0.img")
 		if !started.seen() {
@@ -225,7 +221,7 @@ func TestEmulatedLiveClockAndFlash(t *testing.T) {
 		f.follows(t, "the update", "Off")
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
-		f.shows(t, "the host on", powerIs(machine.PowerOn))
+		f.shows(t, "the host on", powerIs(statekey.PowerOn))
 	})
 	t.Run("T-EMUC-042", func(t *testing.T) {
 		f := boot(t)

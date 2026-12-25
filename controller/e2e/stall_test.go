@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
 // armed arms s on the rig's ledger, and gives its id.
-func (f *flashed) armed(t *testing.T, s controller.Stalling) int {
+func (f *flashed) armed(t *testing.T, s update.Stalling) int {
 	t.Helper()
 	id, err := f.cfg.Ledger.Stall(s, f.clk.Now())
 	if err != nil {
@@ -42,11 +42,11 @@ func (f *flashed) stalledAt(t *testing.T, phase string) {
 func activating(t *testing.T) *flashed {
 	t.Helper()
 	f := flashRigOf(t, phased())
-	f.armed(t, controller.Stalling{Phase: controller.PhaseActivate})
+	f.armed(t, update.Stalling{Phase: update.PhaseActivate})
 	taskOf(t, f.push(pushURI, imgGood))
 	f.after(verifyFor)
 	f.applyDone("v2")
-	f.stalledAt(t, controller.PhaseActivate)
+	f.stalledAt(t, update.PhaseActivate)
 	return f
 }
 
@@ -54,7 +54,7 @@ func TestUpdateStallRig(t *testing.T) {
 	t.Run("an apply stall cleared before the apply leaves a refused flash's Task as with no stall armed", func(t *testing.T) {
 		refusedFlash := func(t *testing.T, stall bool) []string {
 			f := flashRigOf(t, phased())
-			id := f.armed(t, controller.Stalling{Phase: controller.PhaseApply})
+			id := f.armed(t, update.Stalling{Phase: update.PhaseApply})
 			if !stall {
 				if err := f.cfg.Ledger.ClearStall(id); err != nil {
 					t.Fatal(err)
@@ -70,7 +70,7 @@ func TestUpdateStallRig(t *testing.T) {
 				return machine.Result{Outcome: machine.Refused, Constraint: "dark"}, nil
 			})
 			f.after(verifyFor)
-			f.wantRun(t, "after the refusal", controller.RunRefused, controller.PhaseApply)
+			f.wantRun(t, "after the refusal", update.RunRefused, update.PhaseApply)
 			_, _, msgs := f.task(t, loc)
 			return msgs
 		}
@@ -82,14 +82,13 @@ func TestUpdateStallRig(t *testing.T) {
 		func(t *testing.T) {
 			for _, c := range []struct {
 				name  string
-				stall controller.Stalling
+				stall update.Stalling
 				image []byte
 				holds bool
 			}{
-				{"the controller", controller.Stalling{Phase: controller.PhaseVerify, Controller: "bmc"}, imgGood, true},
-				{"another controller", controller.Stalling{Phase: controller.PhaseVerify, Controller: "other"}, imgGood, false},
-				{"a component it sets", controller.Stalling{Phase: controller.PhaseVerify, Component: "board1"}, imgTwo, true},
-				{"a component it does not set", controller.Stalling{Phase: controller.PhaseVerify, Component: "board1"},
+				{"both, matching", update.Stalling{Phase: update.PhaseVerify, Controller: "bmc", Component: "board1"},
+					imgTwo, true},
+				{"a component it does not set", update.Stalling{Phase: update.PhaseVerify, Component: "board1"},
 					imgGood, false},
 			} {
 				t.Run(c.name, func(t *testing.T) {
@@ -97,67 +96,26 @@ func TestUpdateStallRig(t *testing.T) {
 					f.armed(t, c.stall)
 					taskOf(t, f.push(pushURI, c.image))
 					if c.holds {
-						f.stalledAt(t, controller.PhaseVerify)
+						f.stalledAt(t, update.PhaseVerify)
 						f.after(time.Hour)
-						f.wantRun(t, "in the stall", controller.RunRunning, controller.PhaseVerify)
+						f.wantRun(t, "in the stall", update.RunRunning, update.PhaseVerify)
 						return
 					}
 					f.after(verifyFor)
-					if r := f.wantRun(t, "past the verify", controller.RunRunning, controller.PhaseApply); r.Stalled {
+					if r := f.wantRun(t, "past the verify", update.RunRunning, update.PhaseApply); r.Stalled {
 						t.Errorf("the run is %+v, want it not stalled", r)
 					}
 				})
 			}
 		})
-	t.Run("a count of one holds one of two updates that each took the stall before either reached its phase", func(t *testing.T) {
-		f := flashRigOf(t, phased())
-		f.armed(t, controller.Stalling{Phase: controller.PhaseApply, Count: 1})
-		next := f.successor(t, phased())
-		taskOf(t, f.push(pushURI, imgGood))
-		taskOf(t, next.push(pushURI, imgGood))
-		f.after(verifyFor)
-		for {
-			rs := f.cfg.Ledger.Report().Runs
-			if len(rs) == 2 && rs[0].Phase == controller.PhaseApply && rs[1].Phase == controller.PhaseApply {
-				if rs[0].Stalled == rs[1].Stalled {
-					t.Errorf("the runs are %+v, want one of them stalled", rs)
-				}
-				break
-			}
-			select {
-			case <-f.moved:
-			case <-time.After(30 * time.Second):
-				t.Fatalf("the updates did not both reach their apply, the runs are %+v", rs)
-			}
-		}
-	})
-	t.Run("a window selects the updates a stall holds", func(t *testing.T) {
-		f := flashRigOf(t, phased())
-		f.armed(t, controller.Stalling{Phase: controller.PhaseVerify, After: time.Hour})
-		taskOf(t, f.push(pushURI, imgGood))
-		f.after(verifyFor)
-		if r := f.wantRun(t, "before the window", controller.RunRunning, controller.PhaseApply); r.Stalled {
-			t.Errorf("an update before the window is %+v, want it not stalled", r)
-		}
-	})
-	t.Run("a window does not bound the hold of an update it selected", func(t *testing.T) {
-		f := flashRigOf(t, phased())
-		f.armed(t, controller.Stalling{Phase: controller.PhaseVerify, For: time.Minute})
-		taskOf(t, f.push(pushURI, imgGood))
-		f.stalledAt(t, controller.PhaseVerify)
-		f.after(time.Hour)
-		if r := f.wantRun(t, "past the window", controller.RunRunning, controller.PhaseVerify); !r.Stalled {
-			t.Errorf("an update stalled in the window is %+v past it, want it still stalled", r)
-		}
-	})
 	t.Run("a controller that replaces another abandons an update stalled before its flash", func(t *testing.T) {
 		f := flashRigOf(t, phased())
-		f.armed(t, controller.Stalling{Phase: controller.PhaseVerify})
+		f.armed(t, update.Stalling{Phase: update.PhaseVerify})
 		taskOf(t, f.push(pushURI, imgGood))
-		f.stalledAt(t, controller.PhaseVerify)
+		f.stalledAt(t, update.PhaseVerify)
 		next := f.successor(t, phased())
 		next.sim.Continue(f.sim)
-		if r := f.wantRun(t, "after the move", controller.RunAbandoned, controller.PhaseVerify); r.Stalled || r.Ended == nil {
+		if r := f.wantRun(t, "after the move", update.RunAbandoned, update.PhaseVerify); r.Stalled || r.Ended == nil {
 			t.Errorf("the run is %+v, want it ended and no longer stalled", r)
 		}
 		f.after(verifyFor + applyFor)
@@ -170,18 +128,18 @@ func TestUpdateStallRig(t *testing.T) {
 			f := activating(t)
 			next := f.successor(t, phased())
 			next.sim.Continue(f.sim)
-			if r := f.wantRun(t, "after the move", controller.RunRunning, controller.PhaseActivate); r.Stalled {
+			if r := f.wantRun(t, "after the move", update.RunRunning, update.PhaseActivate); r.Stalled {
 				t.Errorf("the run is %+v, want it no longer stalled", r)
 			}
 			f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, dropped(gpuPend), holding(gpuAct, "v2"))
-			f.settles(t, controller.RunCompleted, controller.PhaseDone)
+			f.settles(t, update.RunCompleted, update.PhaseDone)
 		})
 	t.Run("a reset that ends an activation stall once every image is realised completes the update", func(t *testing.T) {
 		f := activating(t)
 		f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, dropped(gpuPend), holding(gpuAct, "v2"))
 		f.after(time.Hour)
-		f.wantRun(t, "realised in the stall", controller.RunRunning, controller.PhaseActivate)
+		f.wantRun(t, "realised in the stall", update.RunRunning, update.PhaseActivate)
 		f.sim.Reset()
-		f.settles(t, controller.RunCompleted, controller.PhaseDone)
+		f.settles(t, update.RunCompleted, update.PhaseDone)
 	})
 }

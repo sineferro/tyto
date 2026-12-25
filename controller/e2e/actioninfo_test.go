@@ -10,10 +10,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
 )
 
 // The systems whose reset advertises its values through an ActionInfo: the first there alone, the second there and inline
@@ -25,7 +26,7 @@ const (
 	resetInfo  = sysInfo + "/ResetActionInfo"
 	resetBoth  = sysBoth + "/ResetActionInfo"
 	mgrInfo    = managerAt + "/ResetActionInfo"
-	simpleInfo = update + "/SimpleUpdateActionInfo"
+	simpleInfo = updateService + "/SimpleUpdateActionInfo"
 )
 
 // actionInfo is an ActionInfo body listing the values of one parameter, and of one more that takes any.
@@ -64,7 +65,7 @@ func informed() captured {
 	tree[managerAt] = allowing("GET, PATCH", `{"@odata.id":"`+managerAt+`","Actions":`+
 		resetWith("Manager.Reset", managerResetAt, mgrInfo, nil)+`}`)
 	tree[mgrInfo] = allowing("GET", actionInfo(mgrInfo, "ResetType", "GracefulRestart"))
-	tree[update] = allowing("GET", `{"@odata.id":"`+update+`","HttpPushUri":"`+pushURI+`",`+
+	tree[updateService] = allowing("GET", `{"@odata.id":"`+updateService+`","HttpPushUri":"`+pushURI+`",`+
 		`"MultipartHttpPushUri":"`+multiURI+`","FirmwareInventory":{"@odata.id":"`+inventory+`"},`+
 		`"Actions":{"#UpdateService.SimpleUpdate":{"target":"`+simpleURI+`","@Redfish.ActionInfo":"`+simpleInfo+`"}}}`)
 	tree[simpleInfo] = allowing("GET", actionInfo(simpleInfo, "TransferProtocol", "HTTPS"))
@@ -79,7 +80,7 @@ func informedComputers() map[string]string {
 }
 
 // informedRig is a write rig over tree running the reset capability over it, and taking updates as u says where given.
-func informedRig(t *testing.T, f family, tree captured, u *controller.Update) *wrig {
+func informedRig(t *testing.T, f family, tree captured, u *update.Config) *wrig {
 	t.Helper()
 	set, err := capability.New(capability.Context{ID: "bmc", Source: tree, Systems: informedComputers()},
 		platform.Capabilities{Reset: &platform.Reset{}})
@@ -202,7 +203,8 @@ func TestActionInfo(t *testing.T) {
 					tree := informed()
 					if c.inline != nil {
 						list, _ := json.Marshal(c.inline)
-						tree[update] = allowing("GET", `{"@odata.id":"`+update+`","FirmwareInventory":{"@odata.id":"`+
+						tree[updateService] = allowing("GET", `{"@odata.id":"`+updateService+
+							`","FirmwareInventory":{"@odata.id":"`+
 							inventory+`"},"Actions":{"#UpdateService.SimpleUpdate":{"target":"`+simpleURI+
 							`","@Redfish.ActionInfo":"`+simpleInfo+`","TransferProtocol@Redfish.AllowableValues":`+
 							string(list)+`}}}`)

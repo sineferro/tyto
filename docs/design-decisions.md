@@ -25,7 +25,7 @@ the tool under test will meet on the real unit, so it is what tyto serves.
 
 **A run says what it invented.** A simulator that fills gaps silently misleads the tool it tests. Every value a run
 serves that did not come from a capture is listed in the operator status, with a word for where it came from
-(`capture`, `manual`, `emulated` or `provisional`; see the [glossary](reference/glossary.md)). A result is worth what
+(`capture`, `manual`, `emulated` or `provisional`; see [roost's glossary][roost: glossary.md]). A result is worth what
 that list says it is worth. See [run validity](concepts.md#run-validity).
 
 **tyto never claims real-hardware fidelity.** Its own development was checked against emulated controllers and
@@ -33,9 +33,14 @@ synthetic data, and its gates run on artificial machines and prove the engine. W
 its captures show is for that site to check, by running against the roost that holds it. See
 [two kinds of proof](concepts.md#two-kinds-of-proof).
 
+**What tyto lacks is tyto's to say.** roost holds a file to its form and to what is possible, and never asks whether tyto can do
+it ([why][roost: design-decisions.md]). So each table of what is played, driven or computed is here, once, beside the code
+that does it: `tyto roost check` and a start read the same one, and what they refuse they name by file and pointer. A new chip
+is added here alone.
+
 ## Data over code
 
-**Differences between machines are data.** Redfish facts live in tyto's code and its `dmtf` baseline; machine facts
+**Differences between machines are data.** Redfish facts live in tyto's code and in roost's `dmtf` baseline; machine facts
 (resource ids, relay prefixes, member names, header and ETag forms, key formats, levels) live in configuration with
 generic defaults; anything tied to a named product, controller family or site lives only in a roost. A branch per
 vendor grows with every product and is proved only on that product; a parameter is checked once, on every machine. See
@@ -44,20 +49,16 @@ vendor grows with every product and is proved only on that product; a parameter 
 **Behaviour arrives as capabilities.** A capability is named for what it does, never for who does it. It is off unless
 a platform tree names it, and it takes parameters. When two machines differ in a behaviour, they differ in a
 parameter; when no parameter can say the difference, the capability is widened or a new one added. Each capability is
-proved on an artificial machine in the test roost. See [capabilities](reference/capabilities.md) and
+proved on an artificial machine in the test roost. See [capabilities][roost: capabilities.md] and
 [add a capability](guides/add-a-capability.md).
-
-**Families layer over a baseline.** A family names the baseline it starts from and declares only how it differs. So a
-family file stays short, and a new standard behaviour reaches every family through the baseline.
 
 **tyto's tests ask the machine under test.** A test reads the values it expects from the machine file or the family,
 and never writes a real product's literals. A test that writes them proves one product and leaks it into a public
 tree.
 
-**A firmware level can change the tree, not only versions.** Each controller level has its own capture, and a bundle
-selects one level per controller; it never patches documents. Firmware goes live only on the reset that realises it,
-and a partly activated machine is a real state. A platform tree lists each controller's levels in order: tyto never
-compares version strings, since a version string carries no order tyto could rely on.
+**Firmware goes live only on the reset that realises it.** A partly activated machine is a real state, and a level can change
+the tree and not only versions: each level is served from its own capture, never by patching documents. tyto compares no
+version strings, as they carry no order it could rely on; the platform tree lists the levels in theirs.
 
 **Model only what something reads or changes.** A property is bound to the machine model when a client reads it as
 state or a behaviour changes it; everything else is served as captured. A full model of every resource would be guessed,
@@ -65,45 +66,20 @@ and a guess is worse than the captured bytes.
 
 ## Roosts
 
-**A roost is a kind of repository, not one repository.** Characterization data from real units is a site's own and
-usually private; tyto is public. So the data lives beside its captures in a roost the site keeps, and tyto creates,
-checks and runs against any number of them. tyto's own artificial roost, `testing/roost/`, is one of them. See
-[roosts](concepts.md#roosts) and [your first roost](guides/first-roost.md).
+**tyto runs against any number of roosts.** A site keeps its own, usually private; tyto is public and has one artificial roost
+for its tests, `testing/roost/`. What a roost is and why its files are as they are is [roost's to say][roost:
+design-decisions.md]. See [roosts](concepts.md#roosts) and [your first roost][roost: first-roost.md].
 
-**The roost format is versioned.** Roosts outlive tyto releases, so tyto aims for a roost that `roost check` passes
-under one tyto to pass under every later one: the format grows only by optional keys, new kinds of file and new words in
-closed lists. That is an aim, not a guarantee. A change it cannot absorb takes a new format version and a migration
-path. The rule, and what it does not cover, is in [compatibility](reference/roost.md#compatibility).
-
-**Decoding is strict.** Every hand-written file goes through one bounded, strict YAML reader: no anchors, aliases,
-merge keys or custom tags, no unknown or duplicate keys. A misspelt key is refused, not ignored, so a mistake shows at
-`roost check` and not as a quiet default in a run. An older tyto refuses a roost that uses something newer, whole,
-rather than reading part of it. Files tyto writes for itself are JSON, read as strictly.
-
-**Absence is the only way to ask for a default.** A written zero or empty value where leaving the key out means the
-default is refused, so a file never holds two spellings of one meaning.
-
-**Errors about a file name the file and a fixed reason.** They never quote a key or value, since both are file content
-and file content can be real data.
-
-**Machine files and scenarios are plain data.** They hold no template language and no expressions. Every check over
-them is a fixed function with fixed bounds; expansion and evaluation are where unbounded work and bound holes hide.
-Repetition is the job of tooling that writes the files, not of tyto reading them.
-
-**A machine file is an independent oracle.** It states, as plain data, the resources and answer forms a machine
-should give. Fixture builders, tests and `roost check` read it, so a fixture stays independent of the simulator it
-checks.
-
-**One admission for serve and check.** `tyto serve` and `roost check` run the same start, so a roost that checks is a
-roost that serves, and every refusal a node could make at start is found before a test run. See
-[how a start is admitted](reference/roost.md#how-a-start-is-admitted).
+**One admission for serve and check.** `tyto serve`, `tyto roost check` and `tyto roost gaps --propose` run the same
+start, so a roost that checks is a roost that serves, and every refusal a node could make at start is found before a
+test run. See
+[how a start is admitted](reference/roost-check.md#how-a-start-is-admitted).
 
 ## The threat model and bounds
 
 **A BMC malfunctions; it is not an adversary.** A broken BMC sends huge or endless bodies, malformed JSON, links that
-loop or nothing at all. tyto defends against that fully. Input crafted to defeat the sanitizer is out of scope: defending
-against it costs far more than the realistic risk, and the roost and the operator are trusted anyway. The hard line is
-that no real secret leaks from realistic BMC output. See [the threat model](security.md#threat-model).
+loop or nothing at all. tyto defends against that fully. Defending against a hostile one costs far
+more than the realistic risk, and the roost and the operator are trusted anyway. See [the threat model](security.md#threat-model).
 
 **Every input is bounded, by count and by bytes.** A count cap alone is not enough: a chain of large items under the
 count can still exhaust memory. Each bound, its value and what happens past it are in [bounds](bounds.md).
@@ -114,52 +90,22 @@ reader, however small, is an unbounded path waiting to be used.
 **Errors use fixed words.** An error that quotes what a BMC sent carries a real value into logs and bug reports. Errors
 are matched with `errors.Is` and say what went wrong, never with what.
 
-**Logout runs on every exit path.** A session left open on a BMC uses one of its few slots and is a leak of its own, so
-logout is deferred and runs on errors, signals and panics.
-
 **A run removes only what it made.** Cleanup that removes parents it saw missing can remove what another run, or the
 operator, put there.
 
 **The tool under test is not an attacker either.** A served node's clients are not treated as hostile; what is
 guarded is the operator API, below.
 
-## Raw data stays on the machine
+## Data tools apart
 
-**Capture sanitizes by default.** Only `--raw` on the command line skips it. An environment variable or a settings file
-is easy to leave set and forget; a flag is typed each time.
+**The data tools are a project of their own.** Whoever captures a unit needs neither a simulator nor its dependencies,
+and a roost outlives any one release of either. So the capture, record and sanitize tools, and the readers of captures
+and roosts, are [roost](https://github.com/sineferro/roost)'s, and tyto imports them. [Its design
+decisions][roost: design-decisions.md] say why raw data stays on the machine, how the marker works, and why a roost's
+files are plain data, read strictly.
 
-**Raw output is marked, and the marker comes off last.** An `UNSANITIZED` file marks raw output. It is removed only as
-the last write of a run whose output is complete and clean, so an unmarked output never holds an open finding, and
-serve refuses marked input. See [the marker](data-path.md#what-raw-means-and-the-marker).
-
-**Raw output is written where git ignores it.** Raw files are created readable by their owner alone, only at a new
-path, and inside a work tree only where git ignores them. A capture cannot be committed by accident.
-
-**Capture redacts credentials as it writes.** Credential headers and the password field are redacted in what it
-records, so the secrets it logged in with do not sit in its raw output. A raw capture is still raw: it holds every
-identifier the BMC sent, and is treated as [security](security.md#assets) says.
-
-**Pseudonyms are keyed and consistent.** Each identifier is replaced by an HMAC-drawn pseudonym, the same one in every
-file and notation, so a sanitized capture still serves: links, relations and joins survive. Pseudonyms fall in
-reserved documentation ranges so they are recognisable without the key. A run given no key draws its own and throws
-it away, so its pseudonyms cannot be matched later; a key given for pseudonyms that agree across runs is never kept in
-a work tree, since with it a guessed original can be confirmed.
-
-**Findings are named by place, never by value.** The report and `capture verify` say which file, pointer and class a
-finding has. A report that quoted the value would spread it.
-
-**Verify needs no key.** `capture verify` scans an output on its own, so whoever holds a capture can check it before
-they share it. Sanitize runs the same final scan on what it writes and is never laxer than verify.
-
-**A roost's sanitizer rules may only tighten.** A roost rule can make a property more protected, never less: a rule
-that kept original bytes would switch off the checks that catch what no rule foresaw.
-
-**Capture is read-only toward the BMC.** It sends GET and the session create and logout it needs; a guard refuses
-anything else before it is sent. Characterizing a unit must never change it.
-
-**tyto reads its own formats.** Serve takes only capture directories, and the sanitizer only tyto's own captures and
-traces, plus the two outside forms [concepts](concepts.md#three-layers) names. Every reader is one more parse path to
-bound and test; foreign formats are converted outside tyto or recaptured.
+**One reader for each format.** tyto never parses a capture or a roost its own way. Its commands `capture` and `record` are
+roost's, under tyto's name.
 
 ## Machine, controllers and surfaces
 
@@ -234,7 +180,7 @@ test timeouts it never set.
 
 **Scenarios are plain data.** A scenario has steps, checks on the answers, saved values and placeholders from a closed
 set of whole names; nothing in it is evaluated. A file that can only be substituted can be bounded, checked by
-`roost check` before it runs, and read by someone who does not know tyto's code. See
+`tyto roost check` before it runs, and read by someone who does not know tyto's code. See
 [write a scenario](guides/scenarios.md).
 
 **A failure reports fixed words and indexes.** A failed scenario names the step and check, never the value it saw,
@@ -279,13 +225,13 @@ nothing about the behaviour.
 **Each behaviour has a test that fails when it breaks.** A positive test, a negative one, or both where each catches
 what the other misses. A test that restates the code, or only mirrors its partner, earns no place.
 
-**Unit tests sit beside their code; composition tests apart.** `x_test.go` tests `x.go`. A package's end-to-end and
-composition tests live in a test-only `<package>/e2e`, named for the behaviour they pin, such as `node/e2e` and
-`capture/e2e`. A test never keeps its own copy of a rule another package owns; it uses that package's code.
+**Unit tests sit beside their code; composition tests apart.** `x_test.go` tests `x.go`, and
+`x_<aspect>_test.go` one side of it where one file would be too long. A package's end-to-end and composition tests live in a test-only `<package>/e2e`, named for the behaviour they pin, such as `node/e2e` and
+`controller/e2e`. A test never keeps its own copy of a rule another package owns; it uses that package's code.
 
-**Fixtures apply exactly the tool's rules.** A fixture builder that copies a rule drifts from it and then lies. tyto's
-capture-directory and trace fixtures are what capture and record write when they run, in the test process, against a
-synthetic BMC answering from a public DMTF mockup.
+**Fixtures apply exactly the tool's rules.** A fixture builder that copies a rule drifts from it and then lies. The
+capture directories that tyto's tests serve are what the capture command writes when it runs, in the test process, against
+a synthetic BMC.
 
 **The release build carries no test hooks.** Hooks compile in only under the `testhooks` tag. Tests run with the tag;
 the tests of what only the release build does run without it, because the release binary is the untagged one.
@@ -303,20 +249,24 @@ See [development](development.md) for how these run.
 **The standard library first, then the de facto library for the job.** Cobra for the command line, the de facto YAML
 library under tyto's strict reader, an OpenAPI framework for the operator API, `os.Root` for confined file access. A
 dependency is less code to own. Custom code needs a stated reason, and the few there are say so in their package
-comment: `internal/wire` exists because `net/http` canonicalises headers that tyto must record and replay byte for
-byte; the sanitizer reads Prometheus metrics text with its own bounded reader so the release binary keeps one parse
-path and a short module list.
+comment: roost's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
 
 **The release binary links a fixed list of modules.** A test holds it to `scripts/release-modules.txt`, so a test-only
 dependency cannot reach the release by accident.
 
 **tyto's interfaces are the command line, the operator API and the roost format.** Each is versioned on its own.
 A change one cannot absorb takes a new version and a migration path; none is promised forever. The Go packages carry
-none, so they can be reshaped for readers without a deprecation cycle.
+none, so they can be reshaped for readers without a deprecation cycle. What holds of the formats and of the commands that
+come from roost is in [roost's page on compatibility][roost: compatibility.md].
 
 ## Unix only
 
-tyto builds for Linux, macOS and the BSDs, and only for them. It relies on unix mechanisms throughout: `flock` on a
-capture directory, owner-only file modes for raw data and keys, the kernel's path rules for where raw output may be
-written, process groups to stop a client tool and everything it started, and unix-domain sockets for the operator
-listener. One family of systems keeps each of those exact, with no second code path to test.
+tyto builds for Linux, macOS and the BSDs, and only for them. It relies on unix mechanisms throughout: owner-only file
+modes for what holds a secret, process groups to stop a client tool and everything it started, and unix-domain sockets
+for the operator listener. One family of systems keeps each of those exact, with no second code path to test.
+
+[roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: compatibility.md]: https://github.com/sineferro/roost/blob/main/docs/compatibility.md
+[roost: design-decisions.md]: https://github.com/sineferro/roost/blob/main/docs/design-decisions.md
+[roost: first-roost.md]: https://github.com/sineferro/roost/blob/main/docs/guides/first-roost.md
+[roost: glossary.md]: https://github.com/sineferro/roost/blob/main/docs/reference/glossary.md

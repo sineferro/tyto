@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/ipmiclient"
-	"github.com/sineferro/tyto/testing/machines"
 )
 
 // overIPMI is how the scenario of the steps given, which needs IPMI, ends on each machine of the test roost.
@@ -28,7 +28,7 @@ func overIPMI(t *testing.T, steps ...string) map[string]Result {
 // changed is overIPMI on the test roost with the changes given.
 func changed(t *testing.T, changes []machines.Change, steps ...string) map[string]Result {
 	t.Helper()
-	body := "apiVersion: tyto/v1\nkind: Scenario\nneeds: [ipmi]\nsteps:\n  - " + strings.Join(steps, "\n  - ") + "\n"
+	body := "apiVersion: roost/v1\nkind: Scenario\nneeds: [ipmi]\nsteps:\n  - " + strings.Join(steps, "\n  - ") + "\n"
 	rs, err := ran(t, Options{Roost: machines.Crafted(t, append(changes,
 		machines.Write("scenarios/t.yaml", body))...), Scenarios: []string{"t"}})
 	if err != nil {
@@ -155,7 +155,7 @@ func TestIPMISteps(t *testing.T) {
 // A run that ends with a step failed leaves no session on the node.
 func TestIPMISessionsEnd(t *testing.T) {
 	t.Parallel()
-	dir := machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: tyto/v1\nkind: Scenario\nneeds: [ipmi]\nsteps:\n"+
+	dir := machines.Crafted(t, machines.Write("scenarios/t.yaml", "apiVersion: roost/v1\nkind: Scenario\nneeds: [ipmi]\nsteps:\n"+
 		"  - ipmi: {"+info+"}\n  - ipmi: {login: admin, netFn: 6, command: 1, expect: {code: 1}}\n"))
 	w := worldAt(t, dir)
 	s, err := w.r.Scenario("t")

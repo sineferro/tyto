@@ -15,10 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
@@ -212,13 +213,13 @@ func sendFrom(h http.Handler, method, path string, body io.Reader) *httptest.Res
 
 func TestRequestsAPI(t *testing.T) {
 	t.Parallel()
-	rows := []operator.Request{
+	rows := []controller.LogEntry{
 		{Method: "POST", Path: "/redfish/v1/SessionService/Sessions", Auth: "none", Status: 201, At: noon, Done: noon},
-		{Method: "GET", Path: "/redfish/v1/Systems", Query: "$top=1", Auth: "token", Status: 501, At: noon.Add(time.Second),
+		{Method: "GET", Path: "/redfish/v1/Systems", RawQuery: "$top=1", Auth: "token", Status: 501, At: noon.Add(time.Second),
 			Done: noon.Add(2 * time.Second)},
 	}
 	t.Run("the request log is served in order, each entry with its fields", func(t *testing.T) {
-		h := handler(secret, operator.Backend{Requests: func() ([]operator.Request, error) { return rows, nil }})
+		h := handler(secret, operator.Backend{Requests: func() ([]controller.LogEntry, error) { return rows, nil }})
 		w := send(h, "GET", "/admin/v1/requests", "")
 		const want = `[{"method":"POST","path":"/redfish/v1/SessionService/Sessions","query":"","auth":"none",` +
 			`"status":201,"at":"2026-03-04T12:00:00Z","done":"2026-03-04T12:00:00Z"},` +
@@ -230,15 +231,15 @@ func TestRequestsAPI(t *testing.T) {
 		}
 	})
 	t.Run("each surface's log is served at a path of its own, and a request over IPMI beside the others", func(t *testing.T) {
-		q := operator.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: new(uint8(0xc1)),
+		q := controller.IPMIRequest{Channel: 1, Session: 9, Privilege: 4, NetFn: 6, Command: 0x3d, Code: new(uint8(0xc1)),
 			Length: 2}
 		h := handler(secret, operator.Backend{
-			Requests: func() ([]operator.Request, error) {
-				return []operator.Request{{At: noon, Done: noon, IPMI: &q}}, nil
+			Requests: func() ([]controller.LogEntry, error) {
+				return []controller.LogEntry{{At: noon, Done: noon, IPMI: &q}}, nil
 			},
-			RedfishLog: func() ([]operator.Request, error) { return rows[:1], nil },
-			IPMILog: func() ([]operator.IPMILogged, error) {
-				return []operator.IPMILogged{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}, nil
+			RedfishLog: func() ([]controller.LogEntry, error) { return rows[:1], nil },
+			IPMILog: func() ([]controller.IPMILogEntry, error) {
+				return []controller.IPMILogEntry{{At: noon, Done: noon.Add(time.Second), IPMIRequest: q}}, nil
 			}})
 		const of = `"channel":1,"session":9,"privilege":4,"netFn":6,"command":61,"code":193,"length":2}`
 		for path, want := range map[string]string{
@@ -255,9 +256,9 @@ func TestRequestsAPI(t *testing.T) {
 	})
 	t.Run("an empty log is an empty list, refused to another method, and one the node has not is not found", func(t *testing.T) {
 		none, h := handler(secret, operator.Backend{}), handler(secret, operator.Backend{
-			Requests:   func() ([]operator.Request, error) { return nil, nil },
-			RedfishLog: func() ([]operator.Request, error) { return nil, nil },
-			IPMILog:    func() ([]operator.IPMILogged, error) { return nil, nil }})
+			Requests:   func() ([]controller.LogEntry, error) { return nil, nil },
+			RedfishLog: func() ([]controller.LogEntry, error) { return nil, nil },
+			IPMILog:    func() ([]controller.IPMILogEntry, error) { return nil, nil }})
 		for _, path := range []string{"/admin/v1/requests", "/admin/v1/redfish-requests", "/admin/v1/ipmi-requests"} {
 			if w := send(h, "GET", path, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
 				t.Errorf("an empty log at %s = %d %q, want 200 []", path, w.Code, w.Body.String())
@@ -361,7 +362,7 @@ func TestSessionTimeoutAPI(t *testing.T) {
 	})
 }
 
-// routes is every operator route and method that does something.
+// routes is every operator route and method that does something, in an order in which each succeeds on one node.
 var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/status", ""},
 	{"GET", "/admin/v1/requests", ""},
@@ -398,6 +399,7 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/remove", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/misseat", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/link", `{"component":"gpu1","width":1}`},
+	{"POST", "/admin/v1/machine/links", `{"links":[{"component":"gpu1","width":1}]}`},
 	{"POST", "/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`},
 	{"POST", "/admin/v1/machine/condition", `{"component":"gpu1","health":"ok"}`},
 	{"POST", "/admin/v1/machine/host-fault", `{"computer":"host","fault":"settings-unconsumed"}`},
@@ -430,6 +432,8 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/schedule/add", `{"after":"1m","act":"clock-scale","body":{"scale":2}}`},
 	{"POST", "/admin/v1/schedule/clear", `{"id":1}`},
 	{"GET", "/admin/v1/snapshot", ""},
+	{"POST", "/admin/v1/snapshot/take", `{"name":"a"}`},
+	{"GET", "/admin/v1/snapshot/taken?name=a", ""},
 	{"POST", "/admin/v1/restore", `{"format":1}`},
 }
 
@@ -437,9 +441,9 @@ var routes = []struct{ method, path, body string }{
 func watched(called *int) operator.Backend {
 	return operator.Backend{
 		Validity:       func() operator.Validity { *called++; return operator.Validity{} },
-		Requests:       func() ([]operator.Request, error) { *called++; return nil, nil },
-		RedfishLog:     func() ([]operator.Request, error) { *called++; return nil, nil },
-		IPMILog:        func() ([]operator.IPMILogged, error) { *called++; return nil, nil },
+		Requests:       func() ([]controller.LogEntry, error) { *called++; return nil, nil },
+		RedfishLog:     func() ([]controller.LogEntry, error) { *called++; return nil, nil },
+		IPMILog:        func() ([]controller.IPMILogEntry, error) { *called++; return nil, nil },
 		Clock:          &counted{steered: steered{now: noon, scale: 1}, called: called},
 		SessionTimeout: func(time.Duration) error { *called++; return nil },
 		Faults:         &noted{called: called},
@@ -493,10 +497,10 @@ func (n counting[A]) ClearAll() error    { *n.called++; return nil }
 
 // countingUpdates is a node's updates that count each call into them and hold nothing.
 func countingUpdates(called *int) *operator.Updates {
-	return &operator.Updates{Expected: counting[controller.Expectation]{called},
-		Refusals: counting[controller.Arming]{called}, Stalls: counting[controller.Stalling]{called},
-		Report: func() controller.UpdateReport { *called++; return controller.UpdateReport{} },
-		Counts: func() controller.UpdateCounts { *called++; return controller.UpdateCounts{} }}
+	return &operator.Updates{Expected: counting[update.Expectation]{called},
+		Refusals: counting[update.Arming]{called}, Stalls: counting[update.Stalling]{called},
+		Report: func() update.Report { *called++; return update.Report{} },
+		Counts: func() update.Counts { *called++; return update.Counts{} }}
 }
 
 // attested is a node's attestation that counts each arm and clear and gives a root it was built with.
@@ -519,9 +523,9 @@ func (c *counted) SetScale(f float64) error      { *c.called++; return c.steered
 func TestOperatorAuth(t *testing.T) {
 	t.Parallel()
 	t.Run("every route answers with the token, and refuses without it before touching the node", func(t *testing.T) {
+		var called int
+		h := handler(secret, watched(&called))
 		for _, r := range routes {
-			var called int
-			h := handler(secret, watched(&called))
 			if w := send(h, r.method, r.path, r.body); w.Code >= 300 {
 				t.Errorf("%s %s with the token = %d, want success", r.method, r.path, w.Code)
 			}
@@ -696,7 +700,12 @@ func TestMachineReads(t *testing.T) {
 			t.Errorf("%s = %d %s, want 200 %s", path, w.Code, w.Body, want)
 		}
 	}
-	send(operator.Handler(secret, b), "GET", "/admin/v1/machine/changes", "")
+	seeded := b
+	seeded.Seed = "0a1b"
+	if w := send(operator.Handler(secret, seeded), "GET", "/admin/v1/machine/changes", ""); !strings.Contains(w.Body.String(),
+		`"whole":true,"seed":"0a1b","changes":[`) {
+		t.Errorf("the changes of a node with a seed are %s, want its seed among them", w.Body)
+	}
 	if !slices.Equal(asked, []uint64{7, 0}) {
 		t.Errorf("the changes were asked for after %v, want 7 and, with none given, 0", asked)
 	}

@@ -17,13 +17,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/tyto/scenario"
 	"github.com/sineferro/tyto/testing/clients"
 )
 
 // probeBin is the fixture tool, built once for the package's tests from the stdlib program under testdata.
 var probeBin string
+
+// unfetched ends a test that needs the pinned client, which err says cannot be fetched: it is skipped, or fails where
+// TYTO_TEST_FETCH is 1, as in CI, where a skip would leave the client untested unseen.
+func unfetched(t *testing.T, client string, err error) {
+	t.Helper()
+	end := t.Skipf
+	if os.Getenv("TYTO_TEST_FETCH") == "1" {
+		end = t.Fatalf
+	}
+	msg := err.Error()
+	end("the pinned %s cannot be fetched: %s", client, msg[:min(len(msg), 300)])
+}
 
 func TestMain(m *testing.M) { os.Exit(withProbe(m)) }
 
@@ -37,6 +49,7 @@ func withProbe(m *testing.M) int {
 	probeBin = filepath.Join(dir, "probe")
 	build := exec.Command("go", "build", "-o", probeBin, ".")
 	build.Dir = filepath.Join("testdata", "toolprobe")
+	build.Env = append(os.Environ(), "GOWORK=off") // it is a module of its own, in no workspace this one is worked on in
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "the fixture tool does not build: %v\n%s", err, out)
 		return 1
@@ -92,7 +105,7 @@ const standard = `  argv: ["{args}", "{auth}", "--url", "{url}", "--host={addr}"
 
 // prebuiltYAML is a tool file for the prebuilt tool at path, with run as its run section's body.
 func prebuiltYAML(path, sum, run string) string {
-	return "apiVersion: tyto/v1\nkind: Tool\nprebuilt:\n  path: " + path + "\n  sha256: " + sum + "\nrun:\n" + run +
+	return "apiVersion: roost/v1\nkind: Tool\nprebuilt:\n  path: " + path + "\n  sha256: " + sum + "\nrun:\n" + run +
 		"output: json\n"
 }
 
@@ -100,7 +113,7 @@ func prebuiltYAML(path, sum, run string) string {
 func makeRoost(t testing.TB, name, doc string, src map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "roost")
-	if err := roost.Init(dir); err != nil {
+	if err := roostdir.Init(dir); err != nil {
 		t.Fatal(err)
 	}
 	writeTool(t, dir, name, doc, src)

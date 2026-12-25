@@ -10,9 +10,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -186,7 +186,7 @@ func TestWritableSet(t *testing.T) {
 		forFamilies(t, func(f family, w *wrig) {
 			for what, parsed := range map[string]*controller.Write{
 				"a body": handed(t, `{"HttpPushUri":"/elsewhere"}`), "a body the view refused": nil} {
-				got := w.writeAs("PATCH", update, []byte(`{}`), parsed)
+				got := w.writeAs("PATCH", updateService, []byte(`{}`), parsed)
 				if got.Status != 405 || valueOf(got, "Allow") != "GET" {
 					t.Errorf("%s: PATCH of a GET-only resource with %s = %d %v, want 405 with its Allow", f.name, what,
 						got.Status, got.Header)
@@ -342,15 +342,16 @@ func echoed(t *testing.T, body []byte) []string {
 func TestRestoreRefuses(t *testing.T) {
 	good := kept(syslog, "/SyslogServer", `"192.0.2.7"`)
 	for what, d := range map[string]controller.Durable{
-		"a value at an unclassified place":  {Store: []controller.Kept{good, kept(sys1, host, `"h"`)}},
-		"a value at a bound place":          {Store: []controller.Kept{good, kept(sys1, target, `"Pxe"`)}},
-		"a value at a machine-effect place": {Store: []controller.Kept{good, kept(sys1, locate, `true`)}},
-		"a value at a read-only place":      {Store: []controller.Kept{good, kept(sys1, "/Id", `"y"`)}},
-		"a place twice":                     {Store: []controller.Kept{good, good}},
-		"a value of another type":           {Store: []controller.Kept{good, kept(syslog, "/EnableSyslog", `"yes"`)}},
-		"a value that is not JSON":          {Store: []controller.Kept{good, kept(syslog, "/EnableSyslog", `tru`)}},
-		"an empty value":                    {Store: []controller.Kept{good, kept(syslog, "/EnableSyslog", ``)}},
-		"a report entry with no reports":    {Store: []controller.Kept{good}, Reports: []controller.Held{{ID: "rpt.temp"}}},
+		"a value at an unclassified place":  {Store: []controller.StoredValue{good, kept(sys1, host, `"h"`)}},
+		"a value at a bound place":          {Store: []controller.StoredValue{good, kept(sys1, target, `"Pxe"`)}},
+		"a value at a machine-effect place": {Store: []controller.StoredValue{good, kept(sys1, locate, `true`)}},
+		"a value at a read-only place":      {Store: []controller.StoredValue{good, kept(sys1, "/Id", `"y"`)}},
+		"a place twice":                     {Store: []controller.StoredValue{good, good}},
+		"a value of another type":           {Store: []controller.StoredValue{good, kept(syslog, "/EnableSyslog", `"yes"`)}},
+		"a value that is not JSON":          {Store: []controller.StoredValue{good, kept(syslog, "/EnableSyslog", `tru`)}},
+		"an empty value":                    {Store: []controller.StoredValue{good, kept(syslog, "/EnableSyslog", ``)}},
+		"a report entry with no reports": {Store: []controller.StoredValue{good},
+			Reports: []controller.ReportValue{{ID: "rpt.temp"}}},
 	} {
 		w := writeRig(t, families[0])
 		w.wantDone("PATCH before the restore", w.write("PATCH", syslog, `{"SyslogServer":"192.0.2.1"}`))
@@ -366,7 +367,7 @@ func TestRestoreRefuses(t *testing.T) {
 		if d := r.sim.Save(); len(d.Store) != 0 || len(d.Reports) != 0 || d.Lockdown {
 			t.Errorf("a controller that takes no writes saves %+v, want nothing", d)
 		}
-		for what, d := range map[string]controller.Durable{"a store": {Store: []controller.Kept{good}},
+		for what, d := range map[string]controller.Durable{"a store": {Store: []controller.StoredValue{good}},
 			"a lockdown": {Lockdown: true}} {
 			wantDurable(t, r.sim.Restore(d), "restore of %s onto a controller that takes no writes", what)
 		}

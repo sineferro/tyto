@@ -5,23 +5,17 @@
 package node
 
 import (
-	"bytes"
-	"flag"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/clock"
-	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/generate"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/ingest/replica"
-	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/machines"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 // crashOnce has the node's next request panic in its view, and waits for the node to serve again.
@@ -39,14 +33,14 @@ func crashOnce(t *testing.T, r *replay) *replay {
 		t.Fatalf("the panicking request was answered %d", status)
 	}
 	servingAgain(t, addr)
-	return &replay{n: r.n, client: wireClient(t, addr), account: replayAccount}
+	return &replay{Replay: nodetest.ReplayAt(t, addr), n: r.n}
 }
 
 func TestModelRestart(t *testing.T) {
 	t.Run("T-MODEL-050", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 			lone := identified(t, m)
-			reps, err := replica.Draw(lone.Capture, "lab", 2)
+			reps, err := replica.Draw(lone.Capture, "lab", 1, 2)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +83,7 @@ func TestModelRestart(t *testing.T) {
 	t.Run("a relayed controller's store outlives a restart, as its reset keeps it", func(t *testing.T) {
 		m, dimm := pointedRelay(t)
 		r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clock.NewDriven(epoch))
-		if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
 		r = crashOnce(t, r)
@@ -103,7 +97,7 @@ func TestModelRestart(t *testing.T) {
 		var log guardedBuffer
 		cfg.Log = &log
 		r, _ := stoppable(t, cfg, clock.NewDriven(epoch))
-		if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+		if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
 			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
 		}
 		refuseKept(true)
@@ -124,7 +118,7 @@ func TestModelRestart(t *testing.T) {
 			var log guardedBuffer
 			cfg.Log = &log
 			r, stop := stoppable(t, cfg, clock.NewDriven(epoch))
-			if got := r.fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
+			if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":2048}`); got.Status/100 != 2 {
 				t.Fatalf("%s: PATCH = %d %s", at, got.Status, got.Body)
 			}
 			var armed atomic.Bool
@@ -142,7 +136,7 @@ func TestModelRestart(t *testing.T) {
 				t.Fatalf("%s: the panicking request was answered %d", at, status)
 			}
 			servingAgain(t, addr)
-			r = &replay{n: r.n, client: wireClient(t, addr), account: replayAccount}
+			r = &replay{Replay: nodetest.ReplayAt(t, addr), n: r.n}
 			if got := servedLiteral(t, r, dimm, "/CapacityMiB"); got != "1024" {
 				t.Errorf("%s: CapacityMiB is %s after a restart that could not take what was kept, want the captured 1024",
 					at, got)
@@ -163,11 +157,11 @@ func TestModelRestart(t *testing.T) {
 	t.Run("the unmodelled writes stay listed across a restart", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 			r, _ := stoppable(t, modelledCfg(t, m, m.Bundles(t)[0]), clock.NewDriven(epoch))
-			if got := r.fetch(t, "PATCH", m.System(), `{"AssetTag":"t"}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", m.System(), `{"AssetTag":"t"}`); got.Status/100 == 2 {
 				t.Fatalf("PATCH = %d", got.Status)
 			}
 			r = crashOnce(t, r)
-			if got := r.fetch(t, "PATCH", m.System(), `{"AssetTag":"t"}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", m.System(), `{"AssetTag":"t"}`); got.Status/100 == 2 {
 				t.Fatalf("PATCH = %d", got.Status)
 			}
 			if rows, _ := unmodelledOf(t, r.n); len(rows) != 1 || rows[0].Count != 2 {
@@ -175,77 +169,4 @@ func TestModelRestart(t *testing.T) {
 			}
 		})
 	})
-}
-
-var deriveUpdate = flag.Bool("derive.update", false, "rewrite testdata/derive.golden")
-
-const deriveGoldenPath = "testdata/derive.golden"
-
-// TestDeriveGolden pins what a modelled start derives from its capture before the machine is built: the binding's rows,
-// the machine values they start at, the systems and hosts, and the rows the defaults it ran on show.
-func TestDeriveGolden(t *testing.T) {
-	t.Parallel()
-	starts, err := machines.Starts("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	for _, s := range starts {
-		fmt.Fprintf(&out, "== %s %s on %v\n", s.Machine, s.Bundle, s.On)
-		out.WriteString(derivedOn(t, admission.For(s)))
-	}
-	if *deriveUpdate {
-		if err := os.WriteFile(deriveGoldenPath, out.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(deriveGoldenPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(want, out.Bytes()) {
-		t.Errorf("what the starts derive differs from %s: run with -derive.update to see how with git diff", deriveGoldenPath)
-	}
-}
-
-// derivedOn is what the start req derives, as text; a start that is not modelled or is refused derives nothing.
-func derivedOn(t *testing.T, req admission.Request) string {
-	t.Helper()
-	res, err := admitted.Resolved("", req)
-	if err != nil {
-		return "refused\n"
-	}
-	n, err := start(res, Config{Accounts: []controller.Account{replayAccount}, Seed: []byte("derive")}, clock.NewDriven(epoch))
-	if err != nil || n.model == nil {
-		return "none\n"
-	}
-	d := derivation(t, n)
-	var out strings.Builder
-	for _, r := range d.Binding.Rows {
-		fmt.Fprintf(&out, "row %+v\n", r)
-	}
-	for _, k := range slices.Sorted(maps.Keys(d.Values)) {
-		fmt.Fprintf(&out, "value %s = %q\n", k, d.Values[k].Text)
-	}
-	for _, p := range slices.Sorted(maps.Keys(d.Systems)) {
-		fmt.Fprintf(&out, "system %s = %s\n", p, d.Systems[p])
-	}
-	for _, c := range slices.Sorted(maps.Keys(d.Hosts)) {
-		fmt.Fprintf(&out, "host %s = %+v\n", c, d.Hosts[c])
-	}
-	for _, r := range append(d.Rows, d.Boot) {
-		fmt.Fprintf(&out, "default %q = %q from %s\n", r.Name, r.Value, r.From)
-	}
-	return out.String()
-}
-
-// derivation is what the node n's start derives its model from.
-func derivation(t *testing.T, n *Node) generate.Derived {
-	t.Helper()
-	d, err := generate.Derive(inputsOf(n.res, n.tree))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d
 }

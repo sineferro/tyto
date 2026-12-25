@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/wire"
-	"github.com/sineferro/tyto/platform/profile"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/wire"
 )
 
 // twoResources holds an owner's body and an ActionInfo's, each as the capture gives it, the ActionInfo with its status.

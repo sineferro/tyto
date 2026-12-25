@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	rf "github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
-	rf "github.com/sineferro/tyto/internal/redfish"
 )
 
 func FuzzRestore(f *testing.F) {
@@ -32,7 +33,7 @@ func FuzzRestore(f *testing.F) {
 		w.wantDone("PATCH before the restore", w.write("PATCH", syslog, `{"SyslogServer":"192.0.2.1"}`))
 		before := w.sim.Save()
 		k := kept(path, pointer, value)
-		d := controller.Durable{Store: []controller.Kept{k}, Lockdown: lock}
+		d := controller.Durable{Store: []controller.StoredValue{k}, Lockdown: lock}
 		if twice {
 			d.Store = append(d.Store, k)
 		}
@@ -50,7 +51,7 @@ func FuzzRestore(f *testing.F) {
 			t.Fatalf("restored %+v, saved back %+v", d, got)
 		}
 		served := w.read(path)
-		if err := rf.VisitScalars(served.Body, 1<<20, func([]byte, byte, rf.Span) error { return nil }); err != nil {
+		if err := rfbody.VisitScalars(served.Body, 1<<20, func([]byte, byte, rf.Span) error { return nil }); err != nil {
 			t.Fatalf("the restored value %q leaves the served body %q unreadable: %v", value, served.Body, err)
 		}
 		if got, held := valueAt(t, served, pointer); !empty && (!held || !sameJSON(got, value)) {

@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/platform/answerer"
 	"github.com/sineferro/tyto/view/https"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -69,7 +69,7 @@ func (n *Node) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer n.closeHost() // after the machine has stopped, and with no lock held
-	defer n.bmc.close()
+	defer n.bmc.Close()
 	defer n.closeHMC()
 	if n.model != nil {
 		defer n.stop()
@@ -80,9 +80,9 @@ func (n *Node) Serve(ctx context.Context) error {
 	n.gates = gates
 	n.mu.Unlock()
 	n.opmu.Lock()
-	n.bmc.begin()
+	n.bmc.Begin()
 	if n.behind != nil {
-		n.behind.begin()
+		n.behind.Begin()
 	}
 	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
@@ -298,7 +298,7 @@ func (n *Node) relive() (err error) {
 			kept[id] = h.kept
 		}
 	}
-	l, _, _, err := n.compose(n.res, n.tree, n.model, number)
+	l, _, err := n.compose(n.res, n.tree, n.model, number)
 	if err != nil {
 		return errors.Join(errRestart, err)
 	}
@@ -337,7 +337,7 @@ func (n *Node) relive() (err error) {
 // found no room, and how many entries of each request log go with it, given way or held.
 type handed struct {
 	kept                 controller.Durable
-	unmodelled           []controller.Unmodelled
+	unmodelled           []controller.UnmodelledWrite
 	unlisted             int
 	dropped, ipmiDropped int
 }
@@ -357,7 +357,7 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 	}
 	crashPoint(n.index, "handing")
 	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())
-	h.ipmiDropped = sim.IPMIDropped() + len(sim.IPMILog())
+	h.ipmiDropped = sim.IPMI().Dropped() + len(sim.IPMI().Log())
 	return h, true
 }
 

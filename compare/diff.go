@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/tyto/capture"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/redfish"
-	"github.com/sineferro/tyto/internal/wire"
 )
 
 // Bounds bound what Diff decodes of the bodies that came content-coded: each body to Body bytes, and all of them
@@ -45,13 +46,17 @@ const (
 	Length   Class = "length"
 	More     Class = "more" // changes of one body past the most it reports
 	Form     Class = "form" // the bodies' bytes differ where their JSON does not, or one of them is no JSON
+	// Outside is of the tree and not of an answer: its Path is the tree's hardware file, and its Where the definition of a
+	// signal that draws from a range the captured value lies outside.
+	Outside Class = "outside"
 )
 
 // maxChanges is the most changes of one body a difference is reported for; More stands for the rest.
 const maxChanges = 64
 
 // Classes are the classes in the order a report counts them.
-var Classes = []Class{Failed, Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form}
+var Classes = []Class{Failed, Missing, Extra, Query, Unsteady, Status, Header, Value, Type, Presence, Length, More, Form,
+	Outside}
 
 // Difference is one way a served answer is not the captured one: the resource's path, the header's name or the body's
 // JSON pointer where the class has one, and the class.
@@ -91,8 +96,8 @@ func always(moves func(redfish.Change) bool) func([]byte) func(redfish.Change) b
 }
 
 // Served is what moves in a node served for a compare: its accounts are the run's own, never the captured unit's, and a
-// metric report's times are those of its reading, its ETag and length moving with them; the account collection's ETag
-// moves in its body too, where it repeats it. A clock is the controller's, which no ETag is of: each of clocks, the places
+// metric report's times are those of its reading, its ETag and length moving with them; the ETag of either moves in its
+// body too, where it repeats it. A clock is the controller's, which no ETag is of: each of clocks, the places
 // of a node that show it, moves between dates of one form, and no other place does. Only a value or a length moves, but
 // for the account list's entries: a live property dropped or of another type still differs.
 func Served(clocks []controller.Place) Live {
@@ -114,7 +119,7 @@ func servedAt(path string, clocks []controller.Place) Moving {
 		return Moving{Heads: heads, Body: always(func(c redfish.Change) bool {
 			value, ok := strings.CutPrefix(c.Pointer, "/MetricValues/")
 			_, rest, _ := strings.Cut(value, "/")
-			return moved(c) && (c.Pointer == "/Timestamp" || ok && rest == "Timestamp")
+			return moved(c) && (c.Pointer == "/Timestamp" || c.Pointer == "/@odata.etag" || ok && rest == "Timestamp")
 		})}
 	}
 	return Moving{Body: func(captured []byte) func(redfish.Change) bool {
@@ -128,7 +133,7 @@ func servedAt(path string, clocks []controller.Place) Moving {
 			}
 			if ids == nil {
 				ids = map[string]string{}
-				_ = redfish.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at redfish.Span) error {
+				_ = rfbody.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at redfish.Span) error {
 					if prefix, ok := strings.CutSuffix(string(p), "/@odata.id"); ok {
 						if id, err := jsontext.AppendUnquote(nil, captured[at.Start:at.End]); err == nil {
 							ids[prefix] = string(id)
@@ -338,7 +343,7 @@ func keyOf(path, query string) string {
 	if query == "" {
 		return path
 	}
-	if c, ok := redfish.CanonicalQuery(query); ok {
+	if c, ok := rfbody.CanonicalQuery(query); ok {
 		return path + "?\x00" + c
 	}
 	return path + "?" + query
@@ -548,8 +553,8 @@ func answer(got Read, want importer.Resource, m Moving, decode coder) []Differen
 	if bytes.Equal(gotBody, wantBody) {
 		return out
 	}
-	a, aerr := redfish.Walk(wantBody, redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes)
-	b, berr := redfish.Walk(gotBody, redfish.DefaultMaxLinks, redfish.DefaultMaxLinkBytes)
+	a, aerr := redfish.Walk(wantBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
+	b, berr := redfish.Walk(gotBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
 	if aerr != nil || berr != nil {
 		at("", Form)
 		return out

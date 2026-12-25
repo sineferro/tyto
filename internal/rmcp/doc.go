@@ -2,7 +2,7 @@
 
 // Package rmcp reads and writes the datagrams of IPMI over LAN, as the IPMI v2.0 specification (revision 1.1) lays them
 // out, and holds the crypto of an RMCP+ session. A managed system and a remote console share it: both read with Decode.
-// The numbers and words that the datagrams carry and a controller knows too are in internal/ipmi. The Window of a
+// The numbers and words that the datagrams carry and a controller knows too are in roost's ipmi. The Window of a
 // session is its caller's to keep.
 //
 // Decode takes a datagram apart as far as it can without a key. A datagram of a session is then opened by the Cipher
@@ -14,7 +14,7 @@
 //
 // Every read is bounded by its input, which Decode bounds in turn, and a length that does not account for every byte is
 // refused. Reserved bits and fields are written as zero and ignored when read. Every refusal wraps one of the errors of
-// this package or of internal/ipmi and may name the rule that was broken, in fixed words: it holds no byte and no number
+// this package or of roost's ipmi and may name the rule that was broken, in fixed words: it holds no byte and no number
 // of the input, since the input may hold a credential. Keys never show in an error or a printed value.
 //
 // The package reads no clock and no source of randomness. The caller gives each random number, initialization vector and

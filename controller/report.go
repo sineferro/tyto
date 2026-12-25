@@ -10,7 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -40,8 +42,8 @@ type Reports struct {
 
 	mu      sync.Mutex
 	entries map[string]*entry
-	follows map[machine.Key]bool          // the keys of the entries' quantities, and the node's power region
-	sources map[machine.Key]machine.Value // each of them, as of seq
+	follows map[statekey.Key]bool          // the keys of the entries' quantities, and the node's power region
+	sources map[statekey.Key]machine.Value // each of them, as of seq
 	seq     uint64
 	seen    time.Time // when the batches were last followed
 	from    time.Time // no refresh at or before it is taken: the start, the last restart, restore or return of AC
@@ -50,7 +52,7 @@ type Reports struct {
 }
 
 // halted is the instant a halt pauses to, which no clock reaches.
-var halted = clock.Last.Add(time.Second)
+var halted = nodeclock.Last.Add(time.Second)
 
 type entry struct {
 	Entry
@@ -66,8 +68,8 @@ type entry struct {
 // an id or quantity holding '@', an id given twice, a quantity that names an entry or that m lacks, and an interval
 // that is not a whole number of seconds.
 func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, error) {
-	r := &Reports{m: m, clk: clk, entries: map[string]*entry{}, follows: map[machine.Key]bool{},
-		sources: map[machine.Key]machine.Value{}}
+	r := &Reports{m: m, clk: clk, entries: map[string]*entry{}, follows: map[statekey.Key]bool{},
+		sources: map[statekey.Key]machine.Value{}}
 	for _, e := range entries {
 		_, twice := r.entries[e.ID]
 		if e.ID == "" || twice || strings.Contains(e.ID, "@") || strings.Contains(e.Of, "@") ||
@@ -79,7 +81,7 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 	snap := m.View()
 	for _, e := range r.entries {
 		_, named := r.entries[e.Of]
-		v, held := snap.Value(machine.Quantity(e.Of))
+		v, held := snap.Value(statekey.Quantity(e.Of))
 		if named || !held {
 			return nil, ErrEntry
 		}
@@ -88,9 +90,9 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 		if e.Held.Validity != "" && !e.Captured.After(clk.Now()) {
 			e.val, e.at, e.shown = e.Held, e.Captured, e.Captured
 		}
-		r.follows[machine.Quantity(e.Of)] = true
+		r.follows[statekey.Quantity(e.Of)] = true
 	}
-	r.follows[machine.UnitPower] = true
+	r.follows[statekey.UnitPower] = true
 	r.resync(snap)
 	r.from = clk.Now()
 	return r, nil
@@ -186,8 +188,8 @@ func (r *Reports) follow() {
 
 // dark says whether the machine had no AC as of seq: the controller was unpowered and takes no refresh.
 func (r *Reports) dark() bool {
-	v, ok := r.sources[machine.UnitPower]
-	return ok && v.Text == machine.ACOff
+	v, ok := r.sources[statekey.UnitPower]
+	return ok && v.Text == statekey.ACOff
 }
 
 // lit makes AC coming back at at, where the machine was dark before, a start: no refresh due while it was gone is ever
@@ -214,25 +216,25 @@ func (r *Reports) take(e *entry, until time.Time) {
 		return
 	}
 	at := lastRefresh(until, e.Every, e.phase)
-	v, held := r.sources[machine.Quantity(e.Of)]
+	v, held := r.sources[statekey.Quantity(e.Of)]
 	if held && at.After(r.from) && !at.Before(r.paused) && (at.After(e.at) || e.at.After(r.clk.Now())) {
 		e.val, e.at, e.shown = v, at, r.clock.tell(at)
 	}
 }
 
 // Held is every entry as of its last refresh, in id order.
-func (r *Reports) Held() []Held {
+func (r *Reports) Held() []ReportValue {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sync()
-	out := make([]Held, 0, len(r.entries))
+	out := make([]ReportValue, 0, len(r.entries))
 	for id, e := range r.entries {
-		out = append(out, Held{ID: id, Value: e.val, At: e.at, Shown: e.shown})
+		out = append(out, ReportValue{ID: id, Value: e.val, At: e.at, Shown: e.shown})
 	}
-	slices.SortFunc(out, func(a, b Held) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b ReportValue) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -271,7 +273,7 @@ func (r *Reports) stop(stop bool) error {
 
 // commit replaces every entry with hs, which prepare took. The entries then refresh from the next refresh due,
 // never from the history the restore replaced. It ends a boot's pause and a stop, and never a halt.
-func (r *Reports) commit(hs []Held) {
+func (r *Reports) commit(hs []ReportValue) {
 	if r == nil {
 		return
 	}
@@ -292,7 +294,7 @@ func (r *Reports) commit(hs []Held) {
 }
 
 // prepare says whether commit would take hs.
-func (r *Reports) prepare(hs []Held) error {
+func (r *Reports) prepare(hs []ReportValue) error {
 	if r == nil {
 		return nil
 	}
@@ -303,7 +305,7 @@ func (r *Reports) prepare(hs []Held) error {
 
 // check takes hs only when it names each entry once, each value one the machine could hold and each instant its capture
 // or one of its entry's refreshes since: one after now is history kept from a clock that was ahead.
-func (r *Reports) check(hs []Held) error {
+func (r *Reports) check(hs []ReportValue) error {
 	seen := map[string]bool{}
 	for _, h := range hs {
 		e, ok := r.entries[h.ID]

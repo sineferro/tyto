@@ -8,7 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/platform"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // Command is one write to machine state, from one source.
@@ -51,14 +52,14 @@ type scope struct {
 	own      string   // a controller, which alone reaches itself
 	flash    []string // parts, reached by a controller whose wiring flashes all of them
 	active   bool     // of flash: an active slot, which no controller writes
-	seat     string   // a part, to have a link or a seat, that must not be out
+	seats    []string // parts, to have a link or a seat, that must not be out
 
 	guest              Guest  // the guest whose word it is, and no other's
 	resets             uint64 // how many resets the guest has been through
 	anyReset, anyStart bool   // of guest: whether the word is taken whatever resets came since, and of any start there was
 }
 
-// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it.
+// Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped.
 type Result struct {
 	Outcome    Outcome
 	Constraint string
@@ -98,6 +99,9 @@ func owned(c Command) Command {
 	case Flash:
 		a.Images = slices.Clone(a.Images)
 		c.Act = a
+	case Links:
+		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
+		c.Act = a
 	}
 	return c
 }
@@ -117,6 +121,11 @@ const Moved = "moved"
 
 var invalid = Result{Outcome: Invalid}
 
+// Stopped is the constraint of a machine whose writer has stopped, for which every command is invalid.
+const Stopped = "stopped"
+
+var stopped = Result{Outcome: Invalid, Constraint: Stopped}
+
 // apply runs one command: first every transition due by now, then the command, whole.
 func (m *Core) apply(c Command) Result {
 	if w, ok := c.Act.(GuestWrote); ok {
@@ -134,7 +143,7 @@ func (m *Core) take(c Command, now time.Time) Result {
 		return r
 	}
 	if h := m.hooks.by[c.From.ID]; c.From.Kind == Controller && h != nil {
-		if changes, _ := m.diff(tx, m.head); !h.Take(c, changes, tx.order, now) {
+		if changes, _ := m.diff(tx, m.head, nil, nil); !h.Take(c, changes, tx.order, now) {
 			return r
 		}
 	}
@@ -171,8 +180,10 @@ func (m *Core) gate(c Command) Result {
 	switch c.From.Kind {
 	case Operator:
 		// A part off the bus has no link to set and no seat to sit badly in.
-		if _, out := m.head.Value(Faulted(s.seat, FaultAbsent)); s.seat != "" && out {
-			return refused(FaultAbsent)
+		for _, part := range s.seats {
+			if _, out := m.head.Value(statekey.Faulted(part, statekey.FaultAbsent)); out {
+				return refused(statekey.FaultAbsent)
+			}
 		}
 		return Result{}
 	case Controller:
@@ -189,9 +200,9 @@ func (m *Core) wired(controller string, s scope) Result {
 	switch {
 	case !wired:
 		return Result{Outcome: Unreachable}
-	case m.head.text(UnitPower) == ACOff:
+	case m.head.text(statekey.UnitPower) == statekey.ACOff:
 		// A controller with no AC is dark: nothing it was asked before the loss may land after it.
-		return refused(ACOff)
+		return refused(statekey.ACOff)
 	case s.own != "" && s.own == controller || s.computer != "" && s.computer == w.Power:
 		return Result{}
 	case s.flash == nil || slices.ContainsFunc(s.flash, func(part string) bool { return !flashes(w, part) }):

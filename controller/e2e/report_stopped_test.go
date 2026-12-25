@@ -7,8 +7,8 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A controller whose report refresh stopped serves its entries as they stood, values and Timestamps alike, with nothing

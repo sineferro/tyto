@@ -23,7 +23,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/tyto/roost"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/toolfile"
 	"github.com/sineferro/tyto/scenario"
 )
 
@@ -84,7 +85,7 @@ func InstallTool(ctx context.Context, roostDir, name, cacheRoot string) (Tool, e
 	if !filepath.IsLocal(name) || strings.ContainsRune(name, '/') {
 		return Tool{}, toolFail(name, errToolFile)
 	}
-	r, err := roost.Open(roostDir)
+	r, err := roostdir.Open(roostDir)
 	if err != nil {
 		return Tool{}, toolFail(name, errToolFile)
 	}
@@ -96,7 +97,7 @@ func InstallTool(ctx context.Context, roostDir, name, cacheRoot string) (Tool, e
 	case err != nil:
 		return Tool{}, toolFail(name, errToolFile)
 	}
-	t, err := roost.ReadTool(file)
+	t, err := toolfile.Read(file)
 	if err != nil {
 		return Tool{}, toolFail(name, errToolFile)
 	}
@@ -138,7 +139,7 @@ func checkSum(path, want string) error {
 // installBuilt is the directory holding the install of the tool t, built if the cache does not hold it complete. Its
 // key is made from file, which t was read from, and from the sources; a build checks that its copy of the sources has
 // that key as well.
-func installBuilt(ctx context.Context, r *roost.Roost, name string, t *roost.Tool, file []byte, cacheRoot string) (
+func installBuilt(ctx context.Context, r *roostdir.Roost, name string, t *toolfile.Tool, file []byte, cacheRoot string) (
 	_ string, err error) {
 	var files []source
 	var sub *os.Root
@@ -414,23 +415,26 @@ func copySources(root *os.Root, files []source, dir string) error {
 	return nil
 }
 
-// productVars are the environment variables that name or carry the product's own credentials and keys; a build is
-// given none of them, nor any that begins with testVars.
-var productVars = []string{"TYTO_ROOST", "TYTO_KEY", "TYTO_USER", "TYTO_PASSWORD", "TYTO_ADMIN_TOKEN"}
+// heldBack are the environment variables that a build is given none of, nor any that begins with testVars: those that name
+// or carry the credentials and keys of tyto and of roost.
+var heldBack = []string{"TYTO_ROOST", "TYTO_KEY", "TYTO_USER", "TYTO_PASSWORD", "TYTO_ADMIN_TOKEN",
+	"ROOST_ROOST", "ROOST_KEY", "ROOST_USER", "ROOST_PASSWORD"}
 
 const testVars = "TYTO_TEST_"
 
-// buildEnv is the caller's own environment without the product's variables.
+// buildEnv is the caller's own environment without what is held back, and with no Go workspace: a tool is a module of its
+// own, and one of a directory above the sources would refuse it.
 func buildEnv() []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(productVars, name) || strings.HasPrefix(name, testVars)
+		return slices.Contains(heldBack, name) || strings.HasPrefix(name, testVars)
 	})
+	return append(env, "GOWORK=off")
 }
 
 // build runs the steps of b in dir, which holds the copy of the sources in src and gets an install directory, and
 // returns the log of the steps. A build the caller ended is the caller's context error, not a failure of the build.
-func build(ctx context.Context, dir string, b *roost.ToolBuild) ([]byte, error) {
+func build(ctx context.Context, dir string, b *toolfile.Build) ([]byte, error) {
 	src, install := filepath.Join(dir, "src"), filepath.Join(dir, "install")
 	if err := os.Mkdir(install, 0o700); err != nil {
 		return nil, errStart

@@ -1,7 +1,7 @@
 # The riser platform's hardware with none of its fault data: a reseat while the host is on clears a riser that sits
 # badly, as one with the host off does; a condition ends only by the operator or a replace; and no resource keeps a health
 # after its condition ends. Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Hardware
 sku: synth-riser-default
 computers:

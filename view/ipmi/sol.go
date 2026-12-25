@@ -8,7 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/rmcp"
 )
 
@@ -176,7 +177,7 @@ func (e *Engine) Stream() (next time.Time, wakes [2]<-chan struct{}) {
 		return next, wakes
 	}
 	var (
-		how     ipmi.SOLSettings
+		how     ipmitable.SOLSettings
 		running = true
 		waits   []byte
 		from    uint64
@@ -217,7 +218,7 @@ func (e *Engine) Stream() (next time.Time, wakes [2]<-chan struct{}) {
 }
 
 // step is the next packet to send now, nil for none. It takes what it sends of waits, the output that is in no packet yet.
-func (p *payload) step(e *Engine, how ipmi.SOLSettings, waits *[]byte, now time.Time) *rmcp.SOL {
+func (p *payload) step(e *Engine, how ipmitable.SOLSettings, waits *[]byte, now time.Time) *rmcp.SOL {
 	if len(*waits) > 0 && p.since.IsZero() {
 		p.since = now
 	}
@@ -251,7 +252,7 @@ func (p *payload) step(e *Engine, how ipmi.SOLSettings, waits *[]byte, now time.
 
 // pause is how long the packet that is out waits for its acknowledgement. Retries without an interval go back to back, and the
 // last of them waits a unit, or no console could answer it.
-func (p *payload) pause(how ipmi.SOLSettings) time.Duration {
+func (p *payload) pause(how ipmitable.SOLSettings) time.Duration {
 	n := time.Duration(how.RetryInterval)
 	if n == 0 && p.retries >= int(how.Retries) {
 		n = 1
@@ -260,12 +261,12 @@ func (p *payload) pause(how ipmi.SOLSettings) time.Duration {
 }
 
 // accumulated is when the output that waits has waited for long enough.
-func (p *payload) accumulated(how ipmi.SOLSettings) time.Time {
+func (p *payload) accumulated(how ipmitable.SOLSettings) time.Time {
 	return p.since.Add(time.Duration(how.Accumulate) * ipmi.SOLAccumulateUnit)
 }
 
 // wake is what Stream gives once nothing is due. More output says nothing while a packet's worth waits for its turn.
-func (p *payload) wake(how ipmi.SOLSettings, waits []byte, wakes [2]<-chan struct{}) (time.Time, [2]<-chan struct{}) {
+func (p *payload) wake(how ipmitable.SOLSettings, waits []byte, wakes [2]<-chan struct{}) (time.Time, [2]<-chan struct{}) {
 	if len(waits) >= rmcp.MaxSOLData {
 		wakes[0] = nil
 	}

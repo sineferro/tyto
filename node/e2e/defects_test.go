@@ -13,23 +13,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/admission"
-	"github.com/sineferro/tyto/capture"
-	"github.com/sineferro/tyto/clock"
+	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/characterize/importer"
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/format/capdir"
+	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/testing/admitted"
+	"github.com/sineferro/roost/testing/fixtures"
+	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/compare"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/ingest/importer"
-	"github.com/sineferro/tyto/internal/format/capdir"
-	"github.com/sineferro/tyto/internal/wire"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/platform/answerer"
-	"github.com/sineferro/tyto/platform/profile"
-	"github.com/sineferro/tyto/testing/admitted"
-	"github.com/sineferro/tyto/testing/fixtures"
 	"github.com/sineferro/tyto/testing/local"
-	"github.com/sineferro/tyto/testing/machines"
-	"github.com/sineferro/tyto/testing/testkit"
 )
 
 // A start with no roost selects from tyto's own baselines, and serves a capture only of a family its profiles hold.
@@ -58,7 +57,7 @@ func TestDefaultProfiles(t *testing.T) {
 		}
 	})
 	t.Run("a capture of a roost's family is refused, and served on the roost's table", func(t *testing.T) {
-		if err := serve(t, "plain", false); refusalKind(err) == "" {
+		if err := serve(t, "plain", false); refusalKind(err) == (admission.Kind{}) {
 			t.Errorf("a capture of a roost's family with no roost: %v, want it refused", err)
 		}
 		if err := serve(t, "plain", true); err != nil {
@@ -123,12 +122,12 @@ func TestCapturedDefectServed(t *testing.T) {
 		}
 		r := servedOf(t, res, 1)[0]
 		t.Run("a GET answers the captured bytes, and a query answers as for a body that is not JSON", func(t *testing.T) {
-			if got := r.fetch(t, "GET", defectAt); got.Status != 200 || string(got.Body) != dupText {
+			if got := r.Fetch(t, "GET", defectAt); got.Status != 200 || string(got.Body) != dupText {
 				t.Errorf("GET = %d %q, want 200 and %q", got.Status, got.Body, dupText)
 			}
 			refused := 0
 			for _, q := range []string{"$select=Name", "$top=1", "$expand=.", "$foo=1", "$top=x"} {
-				got, plain := r.fetch(t, "GET", defectAt+"?"+q), r.fetch(t, "GET", notJSONAt+"?"+q)
+				got, plain := r.Fetch(t, "GET", defectAt+"?"+q), r.Fetch(t, "GET", notJSONAt+"?"+q)
 				want := string(plain.Body)
 				if want == notJSON {
 					want = dupText
@@ -143,7 +142,7 @@ func TestCapturedDefectServed(t *testing.T) {
 			if refused == 0 || refused == 5 {
 				t.Errorf("%d of 5 queries refused of the body that is not JSON: the case proves nothing", refused)
 			}
-			if got := rowsOf(r); !slices.Equal(got, []string{"bmc: " + defectAt + " duplicate-name from capture"}) {
+			if got := capturedDefects(r.n); !slices.Equal(got, []string{"bmc: " + defectAt + " duplicate-name from capture"}) {
 				t.Errorf("run validity lists %q, want the defect once", got)
 			}
 		})
@@ -206,10 +205,11 @@ func TestCapturedDefectReplicas(t *testing.T) {
 		rs := servedOf(t, res, 2)
 		t.Run("two replicas serve the defect's captured identity, and run validity says so", func(t *testing.T) {
 			for i, r := range rs {
-				if got := r.fetch(t, "GET", defectAt); got.Status != 200 || string(got.Body) != text {
+				if got := r.Fetch(t, "GET", defectAt); got.Status != 200 || string(got.Body) != text {
 					t.Errorf("replica %d: GET = %d %q, want the captured bytes", i+1, got.Status, got.Body)
 				}
-				if got := rowsOf(r); !slices.Equal(got, []string{"bmc: " + defectAt + " duplicate-name from capture"}) {
+				got := capturedDefects(r.n)
+				if !slices.Equal(got, []string{"bmc: " + defectAt + " duplicate-name from capture"}) {
 					t.Errorf("replica %d: run validity lists %q, want the defect once", i+1, got)
 				}
 			}
@@ -251,11 +251,11 @@ func TestCapturedDefectWritten(t *testing.T) {
 			t.Fatalf("broken %v: Resolve = %v", broken, err)
 		}
 		r := servedOf(t, res, 1)[0]
-		got := r.fetch(t, "PATCH", at, `{"Mode":"Legacy"}`)
+		got := r.Fetch(t, "PATCH", at, `{"Mode":"Legacy"}`)
 		if took := got.Status/100 == 2; took == broken {
 			t.Errorf("broken %v: PATCH = %d %q", broken, got.Status, got.Body)
 		}
-		if broken && string(r.fetch(t, "GET", at).Body) != text {
+		if broken && string(r.Fetch(t, "GET", at).Body) != text {
 			t.Error("the defect is no longer served as captured")
 		}
 	}
@@ -308,7 +308,7 @@ func TestFaultSeeds(t *testing.T) {
 // the capture.
 func crawlProbing(t *testing.T, r *replay) *capdir.Dir {
 	t.Helper()
-	return crawlRun(t, r.n.RedfishAddr().String(), capture.Auth{User: r.account.UserName, Password: r.account.Password},
+	return crawlRun(t, r.n.RedfishAddr().String(), capture.Auth{User: r.Account.UserName, Password: r.Account.Password},
 		true)
 }
 
@@ -327,7 +327,7 @@ func steady(s *importer.Store) []importer.Resource {
 // returns the reads it recorded: the crawl's, and the service root and the host reads around it.
 func crawl(t *testing.T, r *replay) (*capdir.Dir, []capdir.Request) {
 	t.Helper()
-	return crawlAt(t, r.n.RedfishAddr().String(), r.account)
+	return crawlAt(t, r.n.RedfishAddr().String(), r.Account)
 }
 
 // roundTrip crawls the node and diffs the crawl against the capture it serves, both ways: every answer the crawl read is
@@ -343,7 +343,7 @@ func roundTrip(t *testing.T, r *replay) {
 		t.Error("the crawl read nothing")
 	}
 	diffs, err := compare.Diff(r.store, compare.Crawled(d), func(path string) (compare.Read, error) {
-		a := r.fetch(t, "GET", path)
+		a := r.Fetch(t, "GET", path)
 		return compare.Read{Path: path, Status: a.Status, Head: head(a.Headers), Body: a.Body}, nil
 	}, nil, compare.Bounds{Body: capture.DefaultLimits().MaxBody, Total: 1 << 30})
 	if err != nil {
@@ -355,7 +355,7 @@ func roundTrip(t *testing.T, r *replay) {
 	// Time passing changes no byte of a replay: a body is retagged only because a pin or the binding changed it.
 	r.clk.Advance(90 * time.Second)
 	for _, res := range steady(r.store) {
-		got := r.fetch(t, "GET", res.Path)
+		got := r.Fetch(t, "GET", res.Path)
 		if got.Status != res.Status || !bytes.Equal(got.Body, res.Body) {
 			t.Errorf("after 90 s: GET %s = %d, %d bytes; want the captured %d, %d bytes", res.Path, got.Status, len(got.Body),
 				res.Status, len(res.Body))
@@ -495,17 +495,17 @@ func TestReference(t *testing.T) {
 	})
 	t.Run("T-REPLAY-024", func(t *testing.T) {
 		c := newCraftedForms(t)
-		got := members(t, c.r.fetch(t, "GET", c.members).Body)
+		got := members(t, c.r.Fetch(t, "GET", c.members).Body)
 		if !slices.Equal(got, []string{c.answered, c.failed}) {
 			t.Fatalf("the collection lists %q, want its two members", got)
 		}
 		answered, _ := c.r.store.Resource(c.answered)
-		asCaptured(t, "GET the answered "+c.answered, c.r.fetch(t, "GET", c.answered), answered)
+		asCaptured(t, "GET the answered "+c.answered, c.r.Fetch(t, "GET", c.answered), answered)
 		f := failureAt(t, c.r.store, c.failed)
 		if f.Form != importer.FormRedfish {
 			t.Fatalf("the failed member is held in form %q, want a Redfish error", f.Form)
 		}
-		failedGot := c.r.fetch(t, "GET", c.failed)
+		failedGot := c.r.Fetch(t, "GET", c.failed)
 		asCaptured(t, "GET the failed "+c.failed, failedGot, f)
 		if failedGot.Status != 404 || !bytes.Contains(failedGot.Body, []byte(craftedFailure)) {
 			t.Errorf("GET %s = %d %q, want the captured 404 with its %s", c.failed, failedGot.Status, failedGot.Body,
@@ -517,7 +517,7 @@ func TestReference(t *testing.T) {
 			r := replayMachine(t, m, fixtures.CrawlDir)
 			coll := path.Dir(m.Inventory())
 			want := m.Members(t, coll)
-			if listed := members(t, r.fetch(t, "GET", coll).Body); !slices.Equal(listed, want) {
+			if listed := members(t, r.Fetch(t, "GET", coll).Body); !slices.Equal(listed, want) {
 				t.Errorf("the inventory lists %q, the machine lists %q", listed, want)
 			}
 			owners := map[answerer.ID]bool{}
@@ -527,9 +527,9 @@ func TestReference(t *testing.T) {
 					t.Errorf("%s is listed but was not captured", p)
 					continue
 				}
-				got := r.fetch(t, "GET", p)
+				got := r.Fetch(t, "GET", p)
 				asCaptured(t, "GET "+p, got, res)
-				who := answerer.Answering(r.marks, fromWire(got.Headers))
+				who := answerer.Answering(r.Marks, fromWire(got.Headers))
 				if owner := ownedBy(t, m, p); who != owner {
 					t.Errorf("GET %s carries %q's head, the machine's controller is %q's", p, who, owner)
 				}
@@ -552,7 +552,7 @@ func TestReference(t *testing.T) {
 			var paths []string
 			for _, coll := range []string{path.Dir(m.System()), path.Dir(m.Manager()),
 				"/redfish/v1/TelemetryService/MetricReports"} {
-				got := r.fetch(t, "GET", coll)
+				got := r.Fetch(t, "GET", coll)
 				listed := members(t, got.Body)
 				if got.Status != 200 || !slices.Equal(listed, m.Members(t, coll)) || len(listed) == 0 {
 					t.Fatalf("%s = %d listing %q, want the machine's members", coll, got.Status, listed)
@@ -575,7 +575,7 @@ func TestReference(t *testing.T) {
 					t.Errorf("%s is listed but was not captured", p)
 					continue
 				}
-				asCaptured(t, "GET "+p, r.fetch(t, "GET", p), want)
+				asCaptured(t, "GET "+p, r.Fetch(t, "GET", p), want)
 			}
 		})
 	})
@@ -587,7 +587,7 @@ func TestReference(t *testing.T) {
 				counted := 0
 				for _, res := range ref.Store.Resources() {
 					want := ownedBy(t, m, res.Path)
-					got := r.fetch(t, "GET", res.Path)
+					got := r.Fetch(t, "GET", res.Path)
 					if c := answerer.Answering(marks, fromWire(got.Headers)); c != want {
 						t.Errorf("%s is served with the fingerprint of %q, the controller owning it is %q", res.Path, c, want)
 					}
@@ -616,7 +616,7 @@ func servedMarks(t *testing.T, m *machines.M, r *replay) {
 			continue // a session the machine holds is live state, which a replay does not have
 		}
 		c := m.Machine.Styles[res.Style]
-		got := r.fetch(t, "GET", res.Path)
+		got := r.Fetch(t, "GET", res.Path)
 		if got.Status != 200 {
 			t.Errorf("GET %s = %d, want 200", res.Path, got.Status)
 			continue
@@ -695,13 +695,13 @@ func TestDefects(t *testing.T) {
 			table := m.Families(t)
 			r := replaying(t, importedAs(t, dump, m.Machine.Family, table), table)
 			want, _ := r.store.Resource(sys)
-			got := r.fetch(t, "GET", sys)
+			got := r.Fetch(t, "GET", sys)
 			asCaptured(t, "GET "+sys, got, want)
 			if !bytes.Contains(got.Body, []byte(dangling)) || !bytes.Contains(got.Body, []byte(`"Name":7`)) {
 				t.Errorf("GET %s lost a defect: %q", sys, got.Body)
 			}
 			// A dangling link is no repaired one: its target answers as any other path the capture lacks.
-			miss, other := r.fetch(t, "GET", gone), r.fetch(t, "GET", sys+"/TytoOther")
+			miss, other := r.Fetch(t, "GET", gone), r.Fetch(t, "GET", sys+"/TytoOther")
 			missType, _ := value(miss.Headers, "Content-Type")
 			otherType, _ := value(other.Headers, "Content-Type")
 			if miss.Status != 404 || other.Status != 404 || missType != otherType {
@@ -712,7 +712,7 @@ func TestDefects(t *testing.T) {
 		// A link whose target the capture holds as a failure answers with that failure.
 		c := newCraftedForms(t)
 		f := failureAt(t, c.r.store, c.failed)
-		asCaptured(t, "GET the failing "+c.failed, c.r.fetch(t, "GET", c.failed), f)
+		asCaptured(t, "GET the failing "+c.failed, c.r.Fetch(t, "GET", c.failed), f)
 	})
 }
 
@@ -720,7 +720,7 @@ func TestDefects(t *testing.T) {
 // roost holds.
 func levelsDump(t *testing.T, table profile.Table, image string) *importer.Store {
 	t.Helper()
-	s, _, err := importer.Import(nodetest.LevelsDump(t, image), importer.Options{Family: "levels", Families: table})
+	s, _, err := importer.Import(admitted.LevelsDump(t, image), importer.Options{Family: "levels", Families: table})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,14 +753,14 @@ func TestProfileSelection(t *testing.T) {
 				importer.FormHTML, "Base.1.1.GeneralError"},
 		} {
 			r := replaying(t, levelsDump(t, table, c.image), table)
-			got := r.fetch(t, "GET", member)
+			got := r.Fetch(t, "GET", member)
 			if form := servedForm(got); got.Status != 404 || form != c.memberForm {
 				t.Errorf("%s: GET %s = %d in form %q, want 404 in %q", c.name, member, got.Status, form, c.memberForm)
 			}
-			if got := r.fetch(t, "GET", nodetest.LevelsSystem+"/TytoAbsent"); servedForm(got) != c.absent {
+			if got := r.Fetch(t, "GET", admitted.LevelsSystem+"/TytoAbsent"); servedForm(got) != c.absent {
 				t.Errorf("%s: an unknown path is answered in form %q, want %q", c.name, servedForm(got), c.absent)
 			}
-			if code, _ := errorObject(t, r.fetch(t, "PATCH", nodetest.LevelsSystem, "{}").Body); code != c.code {
+			if code, _ := errorObject(t, r.Fetch(t, "PATCH", admitted.LevelsSystem, "{}").Body); code != c.code {
 				t.Errorf("%s: a refused write has code %q, want %q", c.name, code, c.code)
 			}
 			var rows []struct{ Controller, Key, Why string }

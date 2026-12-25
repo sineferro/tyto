@@ -9,20 +9,21 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/ipmi"
-	"github.com/sineferro/tyto/internal/redfish"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/platform"
-	"github.com/sineferro/tyto/platform/profile"
 )
 
 // Chassis is what the device and chassis commands of IPMI are of.
 type Chassis struct {
 	Computer string
-	Acts     map[ipmi.ChassisControl]platform.ResetAct
+	Acts     map[ipmitable.ChassisControl]platform.ResetAct
 	// Version is the key of the version of the firmware that the controller runs. Where the machine holds none there, it is the
 	// one that its manager shows.
-	Version machine.Key
+	Version statekey.Key
 	// Restore is the place of the power restore policy, none where nothing says it.
 	Restore Place
 	// Identify is the place that shows the identify state, none for none, with the JSON value of each state there.
@@ -62,7 +63,7 @@ func (s *Sim) newChassis(c Chassis) (chassis, error) {
 		if pl == (Place{}) {
 			continue
 		}
-		if _, ok := s.valueAt(pl, s.m.View()); !ok {
+		if _, ok := s.valueAt(pl, Live(s.m.View())); !ok {
 			return chassis{}, ErrChassis
 		}
 	}
@@ -74,7 +75,7 @@ func (s *Sim) newChassis(c Chassis) (chassis, error) {
 		return chassis{}, err
 	}
 	out.stores = s.writeRules != nil && !slices.ContainsFunc([]string{c.Lit, c.Off}, func(v string) bool {
-		_, err := s.restorable([]Kept{{c.Identify, json.RawMessage(v)}})
+		_, err := s.restorable([]StoredValue{{c.Identify, json.RawMessage(v)}})
 		return err != nil
 	})
 	return out, nil
@@ -112,48 +113,48 @@ func (s *Sim) unbound(at Place) bool {
 	})
 }
 
-// valueAt is the value at a place of a resource of the controller's own as of snap, as Redfish shows it where nothing is pinned.
-func (s *Sim) valueAt(pl Place, snap machine.Instant) (json.RawMessage, bool) {
-	ks, _ := s.keptAt(pl.Path, snap.Now())
-	return s.valueWith(pl, ks, snap)
+// valueAt is the value at a place of a resource of the controller's own as of view, as Redfish shows it where nothing is pinned.
+func (s *Sim) valueAt(pl Place, view View) (json.RawMessage, bool) {
+	ks, _ := s.keptAt(pl.Path, view)
+	return s.valueWith(pl, ks, view)
 }
 
 // valueWith is valueAt with ks as what the controller holds for the resource.
-func (s *Sim) valueWith(pl Place, ks []Kept, snap machine.Instant) (json.RawMessage, bool) {
-	c := capturedFor(s.unpinned(pl.Path, ks, snap), []Property{{Pointer: pl.Pointer}})[0]
+func (s *Sim) valueWith(pl Place, ks []StoredValue, view View) (json.RawMessage, bool) {
+	c := capturedFor(s.unpinned(pl.Path, ks, view), []Property{{Pointer: pl.Pointer}})[0]
 	return c.value, c.isValue
 }
 
-// unpinned is the body of the resource at path as the controller has it as of snap, with ks as what it holds for it: that of
+// unpinned is the body of the resource at path as the controller has it as of view, with ks as what it holds for it: that of
 // Redfish but for the pins, which are of Redfish's view alone. It is nil where the capture holds no such resource.
-func (s *Sim) unpinned(path string, ks []Kept, snap machine.Instant) []byte {
+func (s *Sim) unpinned(path string, ks []StoredValue, view View) []byte {
 	res, ok := s.src.Captured(path)
 	if !ok || res.Status/100 != http.StatusOK/100 {
 		return nil
 	}
-	body, _ := s.stored(path, res.Body, ks, nil, snap)
-	return s.run(path, s.withReadings(path, body, snap, nil), nil, snap)
+	body, _ := s.stored(path, res.Body, ks, nil, view)
+	return s.run(path, s.withReadings(path, body, view, nil), nil, view)
 }
 
-// foundAt is the body of the resource at path as the controller has it as of snap, nil where the family drops it for now.
-func (s *Sim) foundAt(path string, snap machine.Instant) []byte {
-	if s.leaving(path, snap, nil) == profile.Dropped {
+// foundAt is the body of the resource at path as the controller has it as of view, nil where the family drops it for now.
+func (s *Sim) foundAt(path string, view View) []byte {
+	if s.leaving(path, view.Machine, nil) == profile.Dropped {
 		return nil
 	}
-	ks, _ := s.keptAt(path, snap.Now())
-	return s.unpinned(path, ks, snap)
+	ks, _ := s.keptAt(path, view)
+	return s.unpinned(path, ks, view)
 }
 
-// valuesAt are the values at places as of snap, but for those that hold none or whose resource the family drops for now. Each
+// valuesAt are the values at places as of view, but for those that hold none or whose resource the family drops for now. Each
 // resource is read once, so that no write to it lands between two of its values.
-func (s *Sim) valuesAt(places []Place, snap machine.Instant) map[Place]json.RawMessage {
-	by, out := map[string][]redfish.Address{}, map[Place]json.RawMessage{}
+func (s *Sim) valuesAt(places []Place, view View) map[Place]json.RawMessage {
+	by, out := map[string][]rfbody.Address{}, map[Place]json.RawMessage{}
 	for _, pl := range places {
-		by[pl.Path] = append(by[pl.Path], redfish.Address{Pointer: pl.Pointer})
+		by[pl.Path] = append(by[pl.Path], rfbody.Address{Pointer: pl.Pointer})
 	}
 	for path, at := range by {
-		body := s.foundAt(path, snap)
-		spans, found, err := redfish.LocateAll(body, at)
+		body := s.foundAt(path, view)
+		spans, found, err := rfbody.LocateAll(body, at)
 		if err != nil {
 			continue
 		}
@@ -167,9 +168,9 @@ func (s *Sim) valuesAt(places []Place, snap machine.Instant) map[Place]json.RawM
 }
 
 // textsAt are those of valuesAt that are texts.
-func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
+func (s *Sim) textsAt(places []Place, view View) map[Place]string {
 	out := map[Place]string{}
-	for pl, v := range s.valuesAt(places, snap) {
+	for pl, v := range s.valuesAt(places, view) {
 		var text string
 		if json.Unmarshal(v, &text) == nil {
 			out[pl] = text
@@ -179,24 +180,24 @@ func (s *Sim) textsAt(places []Place, snap machine.Instant) map[Place]string {
 }
 
 // textAt is the text at a place, empty where it holds none.
-func (s *Sim) textAt(pl Place, snap machine.Instant) string { return s.textsAt([]Place{pl}, snap)[pl] }
+func (s *Sim) textAt(pl Place, view View) string { return s.textsAt([]Place{pl}, view)[pl] }
 
 // resets is the computer's count of its resets and of the times its power went.
 func (c *chassis) resets(snap machine.Instant) string {
-	v, _ := snap.Value(machine.Region(c.Computer, machine.Resets))
+	v, _ := snap.Value(statekey.Region(c.Computer, statekey.Resets))
 	return "after " + v.Text
 }
 
 func (c *chassis) power(snap machine.Instant) string {
-	v, _ := snap.Value(machine.Region(c.Computer, machine.PowerRegion))
+	v, _ := snap.Value(statekey.Region(c.Computer, statekey.PowerRegion))
 	return v.Text
 }
 
 // isOn says whether a computer in a state of its power is on: one that is being shut down still is.
-func isOn(power string) bool { return power == machine.PowerOn || power == machine.PoweringOff }
+func isOn(power string) bool { return power == statekey.PowerOn || power == statekey.PoweringOff }
 
 // over is ks, the store's values at path, with what Chassis Identify shows there at now and the store does not.
-func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
+func (c *chassis) over(path string, ks []StoredValue, now time.Time) []StoredValue {
 	timed := now.Before(c.until)
 	if c.Identify == (Place{}) || path != c.Identify.Path || !timed && !c.held {
 		return ks
@@ -205,35 +206,43 @@ func (c *chassis) over(path string, ks []Kept, now time.Time) []Kept {
 	if timed || c.lit {
 		v = c.Lit
 	}
-	return with(ks, []Kept{{c.Identify, json.RawMessage(v)}})
+	return with(ks, []StoredValue{{c.Identify, json.RawMessage(v)}})
 }
 
 // with is ks with each of over in the place of what it holds there, ks itself left as it is.
-func with(ks, over []Kept) []Kept {
-	return append(slices.DeleteFunc(slices.Clone(ks), func(k Kept) bool {
-		return slices.ContainsFunc(over, func(o Kept) bool { return o.Place == k.Place })
+func with(ks, over []StoredValue) []StoredValue {
+	return append(slices.DeleteFunc(slices.Clone(ks), func(k StoredValue) bool {
+		return slices.ContainsFunc(over, func(o StoredValue) bool { return o.Place == k.Place })
 	}), over...)
+}
+
+// at is c at now, with no end of an identify that is over.
+func (c chassis) at(now time.Time) chassis {
+	if !now.Before(c.until) {
+		c.until = time.Time{}
+	}
+	return c
 }
 
 // forget has the controller alone hold nothing that was set.
 func (c *chassis) forget() { c.until, c.held, c.lit = time.Time{}, false, false }
 
 // identified is the identify state: what the place shows, whichever surface set it, or what was set where there is no place.
-func (s *Sim) identified(snap machine.Instant) ipmi.IdentifyState {
-	ks, c := s.keptAt(s.chassis.Identify.Path, snap.Now())
-	timed := snap.Now().Before(c.until)
+func (s *Sim) identified(view View) ipmitable.IdentifyState {
+	ks, c := s.keptAt(s.ipmi.chassis.Identify.Path, view)
+	timed := !c.until.IsZero()
 	lit := timed || c.lit
 	if c.Identify != (Place{}) {
-		v, _ := s.valueWith(c.Identify, ks, snap)
+		v, _ := s.valueWith(c.Identify, ks, view)
 		lit = sameValue(v, c.Lit)
 	}
 	switch {
 	case !lit:
-		return ipmi.IdentifyOff
+		return ipmitable.IdentifyOff
 	case timed:
-		return ipmi.IdentifyTimed
+		return ipmitable.IdentifyTimed
 	}
-	return ipmi.IdentifyForced
+	return ipmitable.IdentifyForced
 }
 
 // sameValue says whether two JSON texts are one boolean or one string.
@@ -243,33 +252,31 @@ func sameValue(a json.RawMessage, b string) bool {
 }
 
 // restorePolicies are DMTF's words for what a computer does when its power comes back.
-var restorePolicies = map[string]ipmi.RestorePolicy{"AlwaysOff": ipmi.RestoreOff, "LastState": ipmi.RestoreLast,
-	"AlwaysOn": ipmi.RestoreOn}
+var restorePolicies = map[string]ipmitable.RestorePolicy{"AlwaysOff": ipmitable.RestoreOff, "LastState": ipmitable.RestoreLast,
+	"AlwaysOn": ipmitable.RestoreOn}
 
 // Version is the version of the firmware the controller runs, empty where nothing tells it.
 func (i IPMITable) Version() string {
-	s, snap := i.s, i.s.m.View()
-	if v, ok := snap.Value(s.chassis.Version); ok && v.Validity == machine.Valid {
+	s, view := i.s, i.view()
+	if v, ok := view.Machine.Value(s.ipmi.chassis.Version); ok && v.Validity == machine.Valid {
 		return v.Text
 	}
 	if s.writeRules == nil || s.writeRules.Manager == "" {
 		return ""
 	}
-	return s.textAt(Place{s.writeRules.Manager, "/FirmwareVersion"}, snap)
+	return s.textAt(Place{s.writeRules.Manager, "/FirmwareVersion"}, view)
 }
 
-// Chassis is the state of the chassis, as the controller has it now.
-func (i IPMITable) Chassis() ipmi.ChassisState {
-	s, snap := i.s, i.s.m.View()
-	st := ipmi.ChassisState{Identify: s.identified(snap)}
-	s.wmu.Lock()
-	c := s.chassis
-	s.wmu.Unlock()
+// Chassis is the state of the chassis.
+func (i IPMITable) Chassis() ipmitable.ChassisState {
+	s, view := i.s, i.view()
+	st := ipmitable.ChassisState{Identify: s.identified(view)}
+	c, snap := s.marksAt(view).chassis, view.Machine
 	power := c.power(snap)
 	st.On = isOn(power)
 	st.ByIPMI, st.ACFailed = st.On && c.byIPMI == c.resets(snap), c.lostAC == c.resets(snap)
 	if c.Restore != (Place{}) {
-		st.Restore = restorePolicies[s.textAt(c.Restore, snap)]
+		st.Restore = restorePolicies[s.textAt(c.Restore, view)]
 	}
 	return st
 }
@@ -285,12 +292,12 @@ func (i IPMITable) Reset() error {
 }
 
 // Control has the machine do what a control is stated to, as a reset of the system over Redfish does, which a lockdown lets by
-// too. ipmi.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
+// too. ipmitable.ErrState is the machine's refusal of it, and the answer to a power cycle of a computer that is off, whatever act
 // that is stated to be.
-func (i IPMITable) Control(control ipmi.ChassisControl) error {
-	return i.act(i.s.chassis.Acts[control], func(power string) error {
-		if power == machine.PowerOff && control == ipmi.PowerCycle {
-			return ipmi.ErrState
+func (i IPMITable) Control(control ipmitable.ChassisControl) error {
+	return i.act(i.s.ipmi.chassis.Acts[control], func(power string) error {
+		if power == statekey.PowerOff && control == ipmitable.PowerCycle {
+			return ipmitable.ErrState
 		}
 		return nil
 	})
@@ -301,9 +308,9 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 	return i.turn(func() error {
 		s := i.s
 		if s.writesLocked(false) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
-		c := &s.chassis
+		c := &s.ipmi.chassis
 		before := s.m.View()
 		power := c.power(before)
 		if err := judged(power); err != nil {
@@ -311,11 +318,11 @@ func (i IPMITable) act(word platform.ResetAct, judged func(power string) error) 
 		}
 		act := ActOf(word, c.Computer)
 		if act == nil || !s.actOn(act) {
-			return ipmi.ErrState
+			return ipmitable.ErrState
 		}
 		// What the controller lost, or puts off, put nothing on.
 		after := s.m.View()
-		on := power == machine.PowerOff && c.power(after) != machine.PowerOff
+		on := power == statekey.PowerOff && c.power(after) != statekey.PowerOff
 		if r, ok := act.(machine.Reset); ok && r.Class == machine.DCCycle {
 			on = c.resets(after) != c.resets(before)
 		}
@@ -336,9 +343,9 @@ func (i IPMITable) Identify(on bool, lasts time.Duration) error {
 		s := i.s
 		now := s.clk.Now()
 		if s.writesLocked(false) {
-			return ipmi.ErrBusy
+			return ipmitable.ErrBusy
 		}
-		c, stays := &s.chassis, on && lasts == 0
+		c, stays := &s.ipmi.chassis, on && lasts == 0
 		s.wmu.Lock()
 		defer s.wmu.Unlock()
 		if c.stores {
@@ -346,7 +353,7 @@ func (i IPMITable) Identify(on bool, lasts time.Duration) error {
 			if stays {
 				v = c.Lit
 			}
-			s.put([]Kept{{c.Identify, json.RawMessage(v)}})
+			s.put([]StoredValue{{c.Identify, json.RawMessage(v)}})
 		}
 		c.forget()
 		c.held, c.lit = true, stays

@@ -28,7 +28,9 @@ answer. `tyto serve --vm` swaps in a virtual machine, a process of QEMU that boo
 orders a start, a kill, a reset or a press, and the backend tells the machine what its guest did of its own accord, what
 it wrote to the console and when its firmware handed over to a boot entry. The machine stays the truth about the computer's
 power, POST and boot progress, and the surfaces show it. The VM owns the guest's process, its firmware variables and its disks,
-and nothing the machine holds. [host-vm.md](guides/host-vm.md) says how to run one.
+and nothing the machine holds. [host-vm.md](guides/host-vm.md) says how to run one. `tyto serve --host-program` runs a program
+of yours as the host's software: the machine keeps the POST, as with the timers, and the program begins once the boot is
+complete. [host-program.md](guides/host-program.md) says what it is told and what its end means.
 
 ## An emulated controller
 
@@ -49,8 +51,9 @@ be stale, so it can show a copy of what its controller held earlier while the ma
 
 tyto aims at fidelity to one particular machine, modelled on data a user gathers in a loop:
 
-1. The user **captures** a unit with tyto's own capture tool, and its traffic **recorded** with tyto's own recording
-   proxy. Both outputs are sanitized before they go anywhere.
+1. The user **captures** a unit, and may **record** the traffic of a client. Both outputs are sanitized before they go
+   anywhere. The tools for this, and for the data they lead to, are [roost](https://github.com/sineferro/roost)'s; tyto
+   has them as commands too.
 2. What the captures show is written down as **characterization data**: how the controller family answers, what the
    machine holds, which generic behaviours it has and with what parameters, and which client flows run against it with
    which outcomes.
@@ -66,7 +69,7 @@ status). That report, not the feature list, is the difference.
 ## Three layers
 
 - **Redfish facts**: standard paths, schema and registry text, privileges, `ResetType` values, query semantics. They
-  live in tyto's code and its embedded **baseline**, the standard behaviour a family starts from.
+  live in tyto's code and in the **baseline** that roost embeds, the standard behaviour a family starts from.
 - **Machine facts**: resource ids, relay prefixes, member names, header and ETag forms, key formats, firmware levels,
   capability parameters. They live in configuration with generic defaults: a family, a platform tree, a machine file.
 - **Vendor and site facts**: a named product, a named controller family and its levels, a named client's flow, real
@@ -77,40 +80,25 @@ Consequences:
 - **Quirks are data.** A difference between two machines is a difference between two data files, not a branch in code.
 - **Nothing tied to a vendor stays in tyto**: not in code, tests or data. tyto's own tests ask the machine under test
   for its values and never write a vendor's literals.
-- **tyto reads its own formats.** Captures and traces are made by tyto's capture and record commands, and serve reads
-  only capture directories. The sanitizer also takes two outside forms taken beside them: ipmitool's text dumps and an
-  exporter's `/metrics` file.
+- **tyto serves one format.** Serve reads only capture directories, as roost's capture command writes them.
 
 ## Roosts
 
-A roost is a kind of repository, not one repository. It holds one site's characterization data beside its captures.
-There can be any number. tyto keeps an artificial **test roost** in its own tree (`testing/roost/`); a site keeps its
-own, usually private, for its real units. `tyto roost init` makes one and `tyto roost check` checks it. A roost's
-`.gitignore` keeps raw captures and sanitized ones (`captures/raw/` and `captures/sanitized/*`) out of its history. Once
-a sanitized capture has been reviewed, add it with `git add -f`, its directory and its report together.
+A roost is a kind of repository, not one repository. It holds one site's characterization data beside its captures:
+families, sanitizer rule files, platform trees, machines, scenarios, tools and sanitized captures. There can be any number.
+tyto keeps an artificial **test roost** in its own tree (`testing/roost/`); a site keeps its own, usually private, for its
+real units.
 
-- **Family**: how one controller family answers: its baseline, its own answer forms, key rule, relay naming, the
-  not-ready answer a controller gives while it boots, **image** rows, and the sanitizer rule files its captures apply.
-  An image is one firmware release of the family; each row says how that release differs. A **fingerprint** is the mark
-  by which a family's controllers are told apart in a capture, such as the name of a relayed controller.
-- **Sanitizer rule files**: YAML files that tell the sanitizer how to treat a property by its name. tyto embeds `base`,
-  which every run applies; a roost adds its own in `sanitizer/`, and a roost's rule file may only make sanitizing
-  stricter. A sanitize report lists each rule file it applied with its digest, and `tyto capture verify` holds the
-  output to the roost's and the family's files it names.
-- **Platform tree**: what the machine is, its hardware and power, its topology (which controllers it has and which
-  answers for which), and one **controller set** per controller and firmware level, naming the capabilities it runs. A
-  set names the captures it is built from, the first its primary, by reference to machines of the roost or sanitized
-  captures; the tree holds no captures of its own. An optional file of **firmware steps** says which bundle may follow
-  which, for the `level` act and for firmware updates. A **relayed controller** is one that answers behind another and
-  is reached through it.
-- **Machine**: the **oracle** a fixture is built from, as plain data: the resources and answer forms the machine should
-  give. Fixture builders, tests and `roost check` read it, so a fixture stays independent of the simulator it checks.
-- **Scenario**: a client flow and its expected outcomes, as plain data.
-- **Captures**: a unit's sanitized capture directories in `captures/sanitized/`, each with its report beside it. The
-  raw ones stay in `captures/raw/`, git-ignored.
+What a roost holds, how to make one and how to fill it from a real machine are told by the project that has its format and
+its tools: [roost's concepts][roost: concepts.md#roosts] and [the roost reference][roost: roost.md]. tyto reads a roost
+with that project's packages. Its commands are in tyto too, as `tyto capture`, `tyto record`, `tyto roost init` and
+`tyto roost pci`.
 
-A roost is trusted: the site that runs it writes it. Every hand-written file still goes through one bounded, strict
-YAML reader, so a mistake is refused in fixed words that name the file, not misread.
+`tyto roost check` checks a roost whole: the data, as `roost check` does, and then each start and each operator step, which
+only a simulator can. [The roost check](reference/roost-check.md) lists what it refuses. `tyto roost scaffold` and `gaps` are
+roost's too: they [start a platform tree from a capture][roost: author.md] and list what a roost does not yet say. tyto's `gaps
+--propose` also starts a node on each capture it puts into a tree. `tyto roost compare` is tyto's own: it [holds what is served
+to what was captured](guides/compare.md).
 
 ## Capabilities
 
@@ -122,6 +110,7 @@ expires, a staged settings write, a virtual-media mount. Rules:
 - Two families that differ in a behaviour differ in a parameter. When no parameter can express the difference, the
   capability is widened or a new one added. A vendor branch is never added.
 - Each capability is proved on an artificial machine in the test roost.
+- Its name and its parameters are part of the roost format, and its behaviour is tyto's.
 
 Coverage grows by capability, not by product: a product is covered when its roost passes.
 
@@ -153,3 +142,7 @@ stand-in: the family it served on and whether tyto or the roost defined it, a fi
 family's defaults for, a part of the machine's start state nothing in the capture set, anything not characterized.
 Each entry names the controller it describes, the BMC for what belongs to the whole node. A result obtained on a run
 with such entries means less than it appears to, and the listing says so.
+
+[roost: author.md]: https://github.com/sineferro/roost/blob/main/docs/guides/author.md
+[roost: concepts.md#roosts]: https://github.com/sineferro/roost/blob/main/docs/concepts.md#roosts
+[roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md

@@ -5,7 +5,7 @@ package e2e_test
 import (
 	"testing"
 
-	"github.com/sineferro/tyto/testing/testkit"
+	"github.com/sineferro/roost/testing/testkit"
 )
 
 // A halted controller's reports hold what they held at the halt, however long it lasts, until the boot that follows a

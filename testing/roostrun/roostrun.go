@@ -16,10 +16,11 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/sineferro/tyto/admission"
+	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/roost"
 )
 
 // Status is how a scenario ended on a machine, or that the roost holds none of that name.
@@ -87,7 +88,7 @@ func unmade(stage string, err error) string {
 	case errors.Is(err, node.ErrConfig) || errors.Is(err, node.ErrAddr) || errors.Is(err, node.ErrTestCA):
 		cause = "config refused"
 	case errors.As(err, &ref):
-		cause = "refused " + string(ref.Kind)
+		cause = "refused " + ref.Kind.String()
 	case errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
 		cause = "no space"
 	case errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE):
@@ -125,7 +126,7 @@ func Run(ctx context.Context, o Options, emit func(Result)) error {
 	if o.VM != nil && o.Emulated != nil {
 		return errBoth
 	}
-	r, err := roost.Open(o.Roost)
+	r, err := roostdir.Open(o.Roost)
 	if err != nil {
 		return fmt.Errorf("%w: it does not open", ErrRoost)
 	}
@@ -174,7 +175,7 @@ func Run(ctx context.Context, o Options, emit func(Result)) error {
 // pair is one scenario on one machine, or a scenario the roost lacks, which has neither.
 type pair struct {
 	name string
-	s    *roost.Scenario
+	s    *scenariofile.Scenario
 	m    *machine
 	own  bool
 }
@@ -285,9 +286,9 @@ func attempt(ctx context.Context, do func(context.Context, pair) (Result, error)
 }
 
 // scenariosOf are the roost's scenarios by name: all of them, or only those named.
-func scenariosOf(r *roost.Roost, named []string) (map[string]*roost.Scenario, error) {
-	out := map[string]*roost.Scenario{}
-	err := r.EachScenario(func(name string, s *roost.Scenario) error {
+func scenariosOf(r *roostdir.Roost, named []string) (map[string]*scenariofile.Scenario, error) {
+	out := map[string]*scenariofile.Scenario{}
+	err := r.EachScenario(func(name string, s *scenariofile.Scenario) error {
 		if named == nil || slices.Contains(named, name) {
 			out[name] = s
 		}
@@ -300,7 +301,7 @@ func scenariosOf(r *roost.Roost, named []string) (map[string]*roost.Scenario, er
 }
 
 // names are the scenarios to run in name order, each once: those named, or all the roost holds.
-func names(held map[string]*roost.Scenario, named []string) []string {
+func names(held map[string]*scenariofile.Scenario, named []string) []string {
 	var out []string
 	if named == nil {
 		for n := range held {
@@ -314,7 +315,7 @@ func names(held map[string]*roost.Scenario, named []string) []string {
 }
 
 // clientsOf are the names of the built-in clients a scenario runs, in the order its steps first name them.
-func clientsOf(s *roost.Scenario) []string {
+func clientsOf(s *scenariofile.Scenario) []string {
 	var out []string
 	for _, st := range slices.Concat(s.Require, s.Steps) {
 		if st.Client != nil && st.Client.Tool == "" && !slices.Contains(out, st.Client.Name) {
@@ -325,7 +326,7 @@ func clientsOf(s *roost.Scenario) []string {
 }
 
 // toolsOf are the names of the roost's tools a scenario runs, in the order its steps first name them.
-func toolsOf(s *roost.Scenario) []string {
+func toolsOf(s *scenariofile.Scenario) []string {
 	var out []string
 	for _, st := range slices.Concat(s.Require, s.Steps) {
 		if st.Client != nil && st.Client.Tool != "" && !slices.Contains(out, st.Client.Tool) {

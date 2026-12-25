@@ -1,6 +1,6 @@
 # The staged-settings machine with the enumeration of one attribute captured, and a string attribute with none.
 # Every value is synthetic.
-apiVersion: tyto/v1
+apiVersion: roost/v1
 kind: Machine
 family: plain
 platformId: enumerated

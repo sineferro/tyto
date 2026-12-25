@@ -8,7 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/ipmi"
+	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -78,8 +79,8 @@ func TestOEM(t *testing.T) {
 		{"a Handler's, of a group", "viewer", 0x2c, 4, []byte{0x51, 1}, nil, 0, []byte{0x51, 0x77}, ""},
 		{"a Handler's of too many bytes with the group", "viewer", 0x2c, 5, []byte{0x51}, nil, 0xca, []byte{0x51}, ""},
 		{"a level too low, with the group", "viewer", 0x2e, 1, maker, nil, 0xd4, maker, ""},
-		{"a guard, with the group", "oper", 0x2e, 1, maker, ipmi.ErrGuard, 0x81, maker, "run 2 "},
-		{"a refusal, with the group", "oper", 0x2e, 1, maker, ipmi.ErrState, 0xd5, maker, "run 2 "},
+		{"a guard, with the group", "oper", 0x2e, 1, maker, ipmitable.ErrGuard, 0x81, maker, "run 2 "},
+		{"a refusal, with the group", "oper", 0x2e, 1, maker, ipmitable.ErrState, 0xd5, maker, "run 2 "},
 		{"a write, whose value is past the row's data", "viewer", 0x2c, 2, []byte{0x51, 9, 1, 2}, nil, 0, []byte{0x51},
 			"run 3 01 02"},
 		{"the bootstrap credentials", "root", 0x2c, 2, []byte{0x52, 9, 1, 2}, nil, 0xc1, []byte{0x52}, ""},

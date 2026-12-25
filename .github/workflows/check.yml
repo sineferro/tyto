@@ -10,7 +10,8 @@ permissions:
 # A newer run of the same branch or pull request supersedes an older one. The group names the workflow itself,
 # because a called workflow sees its caller's name, and sharing the caller's group would cancel the caller.
 concurrency:
-  group: check-${{ github.ref }}
+  # A commit on main has a group of its own, as a release needs every run of it.
+  group: check-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   # Two jobs, so the lint and the short tests run side by side.
