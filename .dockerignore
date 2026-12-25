@@ -1,0 +1,5 @@
+# The image needs the release's Linux binaries and the licenses, and nothing else.
+*
+!dist/tyto-linux-amd64
+!dist/tyto-linux-arm64
+!dist/LICENSES.txt

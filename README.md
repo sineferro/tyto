@@ -73,12 +73,34 @@ macOS on amd64 and arm64, and for FreeBSD, NetBSD and OpenBSD on amd64.
 `python3`, and the network once, to install that client. CI also judges the gate cases, builds for every system, and boots
 guests and firmware in QEMU: see [make targets and CI](docs/development.md#make-targets-and-ci).
 
+## Container image
+
+`ghcr.io/sineferro/tyto:<release>`, such as `v0.11.0`, for amd64 and arm64, runs a release's own binary beside the
+[QEMU](https://github.com/sineferro/qemu-build) that a host in a virtual machine and a BMC run from its firmware need, in
+`/opt/qemu`. To serve a node of a roost, with the accounts and the token of [serve a node](docs/guides/serve.md):
+
+```
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" -e TYTO_ADMIN_TOKEN \
+  -p 127.0.0.1:8443:8443 -p 127.0.0.1:9443:9443 ghcr.io/sineferro/tyto:<release> \
+  serve --roost my-roost --platform my-platform --accounts accounts --admin-addr :9443
+```
+
+The operator API listens inside the container alone unless `--admin-addr` says otherwise; publish it where the tool under test
+cannot reach it. Publish IPMI with `-p 8623:8623/udp`. For KVM add `--device /dev/kvm`, and a group that may open it. Under a
+rootless engine leave `--user` out, as root there is you. There is no `latest` tag: name a release, or better its digest. The
+image has no git, which the capture commands need to write into a git work tree: roost's own image has it. `make container`
+builds one from a checkout, as `tyto:local`.
+
 ## License
 
 Licensed under BSD-3-Clause (`LICENSE`). Vendored DMTF mockups under `testing/testdata/dmtf/` keep their own BSD-3-Clause
 license (`testing/testdata/dmtf/LICENSE.md`). So does the DMTF data built into the binary, each file under the
 `LICENSE-DMTF.md` beside it: `controller/files/dmtf-readonly.txt` here, and the files that
 [roost's README](https://github.com/sineferro/roost#license) names.
+
+The container image also holds QEMU, which is under GPL-2.0, and the libraries built into it. Their licenses are in
+`/opt/qemu`, and their source is an archive of the [qemu-build](https://github.com/sineferro/qemu-build) release that the image is
+built on.
 
 Redfish is a trademark of DMTF. tyto is not affiliated with or endorsed by DMTF.
 

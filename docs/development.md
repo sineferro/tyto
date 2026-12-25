@@ -215,6 +215,10 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   a draft release, which is then published by hand. A run that failed can be run again: it replaces the draft it left.
   A tag such as `vX.Y.Z-rc.1` rehearses all of it on a draft marked as a pre-release.
   Push the tag once `main` has passed: Go's module proxy keeps a version from the first time it is asked for.
+- When the release is published, `container.yml` puts its Linux binaries into an image on that of qemu-build and pushes it to
+  `ghcr.io/sineferro/tyto` under the release's tag, with a build provenance attestation. Run it by hand to publish the image
+  of an earlier release. `build.yml` builds the same image from every change's binary, and `scripts/check-container.sh` runs
+  both, a host in a virtual machine included.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.

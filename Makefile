@@ -7,6 +7,8 @@ GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GATES       ?= testing/gates/tools.txt
 # The gates files CI judges, which make gate-ci runs.
 CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt ipmi.txt host.txt emulated.txt)
+# The container engine: docker or nerdctl.
+ENGINE      ?= docker
 FUZZTIME    ?= 30s
 # The packages whose tests run in several processes at once, each as -shard PACKAGE=COUNT, and the recorded times the split
 # is balanced by (make times rewrites them). The rest run in one process. A package runs in no more processes at once
@@ -122,7 +124,7 @@ CROSSVET    ?= both
 test test-release: export GOGC ?= 400
 
 .PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate gate-ci \
-	scenarios journeys emulation times clean help
+	scenarios journeys emulation times container clean help
 
 all: build
 
@@ -325,6 +327,13 @@ emulation:
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact
 times:
 	$(SHARD) $(if $(FROM),-record-from $(FROM),-record -- -tags testhooks -count=1)
+
+## container: an image of this work tree for this machine's architecture, as tyto:local. ENGINE=nerdctl replaces docker
+container:
+	GOOS=linux CGO_ENABLED=0 $(GO) build -trimpath -ldflags '-X main.stamped=$(VERSION)' \
+		-o dist/tyto-linux-$$($(GO) env GOARCH) .
+	scripts/licenses.sh > dist/LICENSES.txt
+	$(ENGINE) build --build-arg VERSION='$(VERSION)' -t tyto:local .
 
 ## clean: remove the built binary and the test cache
 clean:
