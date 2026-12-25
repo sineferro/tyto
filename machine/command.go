@@ -160,24 +160,40 @@ func (m *Core) take(c Command, now time.Time) Result {
 		return r
 	}
 	if h := m.hooks.by[c.From.ID]; c.From.Kind == Controller && h != nil {
-		var kept []Act
-		for _, d := range tx.done {
-			if h.Take(d.cause, d.changes, d.targets, now) {
-				kept = append(kept, d.cause.Act)
-			}
-		}
+		kept, commit := ask(h, tx, now)
 		if len(kept) < len(tx.done) {
 			m.release(tx)
-			if len(kept) == 0 {
-				return r
-			}
-			if tx, r = m.run(Command{From: c.From, Act: Together{Acts: kept}}, now); tx == nil {
-				return r
+			tx = nil
+			if len(kept) > 0 {
+				if tx, r = m.run(Command{From: c.From, Act: Together{Acts: kept}}, now); tx == nil {
+					return r
+				}
 			}
 		}
+		// Before the machine's own, so that what the hook holds back can land at an act of the same command.
+		if commit != nil {
+			commit()
+		}
 	}
-	m.finish(tx, now, now)
+	if tx != nil {
+		m.finish(tx, now, now)
+	}
 	return r
+}
+
+// ask is the acts of tx that h does not decline, and what h does once the command is taken.
+func ask(h Hook, tx *txn, now time.Time) (kept []Act, commit func()) {
+	asked := make([]Asked, len(tx.done))
+	for i, d := range tx.done {
+		asked[i] = Asked{Command: d.cause, Changes: d.changes, Targets: d.targets}
+	}
+	declined, commit := h.Take(asked, now)
+	for i, a := range asked {
+		if !slices.Contains(declined, i) {
+			kept = append(kept, a.Act)
+		}
+	}
+	return kept, commit
 }
 
 // run is c at now, as far as a transaction goes: the transaction it would commit, or none and the answer where the

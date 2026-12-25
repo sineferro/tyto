@@ -184,6 +184,9 @@ the real state.
 **Trap.** A write the machine takes clears the overlay for every key it targets, changed or not; a level move keeps
 only entries the new level's rules hold, and refuses the move if one in force cannot fit.
 
+**Trap.** Of several acts done together, the machine may refuse what is left once the hook has declined one, and then does
+none. So the hook's answer is no more than an answer: it spends, defers and believes nothing until the machine commits it.
+
 ## Relays
 
 **Guarantee.** A relayed controller answers through the exposing controller on the same truth, so both show one instant.

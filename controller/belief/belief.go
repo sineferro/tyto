@@ -72,6 +72,8 @@ type Machine struct {
 
 	mu sync.Mutex
 	held
+	// cleared counts the clears of the history, so that a command asked of before one adds nothing to it after.
+	cleared int
 	// shown is what readers see of held: the machine's writer changes held in the middle of a step, and shows it once
 	// readers see the machine as the step left it. dirty says held has changed since.
 	shown shown
@@ -184,53 +186,91 @@ func (b *Machine) source() machine.Source { return machine.Source{Kind: machine.
 // Do is the machine's: what the controller asks is desynced beside the machine, as the machine takes it.
 func (b *Machine) Do(c machine.Command) machine.Result { return b.m.Do(c) }
 
+// desync is one act that a rule desyncs, as Take answers it: nothing of it is held until the machine takes the command.
+type desync struct {
+	rule    platform.DesyncEffect
+	cause   Cause
+	act     machine.Act
+	changes []machine.Change
+	targets []statekey.Key
+}
+
 // Take follows machine.Hook: an effect a live rule desyncs is answered as applied, and dropped, or kept until its event.
-func (b *Machine) Take(c machine.Command, changes []machine.Change, targets []statekey.Key, at time.Time) bool {
-	effect := effectOf(c.Act)
-	rule, ruled := b.rules[effect]
-	if !ruled {
-		return true
-	}
+// Each act is judged as if those before it had been held already.
+func (b *Machine) Take(asked []machine.Asked, at time.Time) (declined []int, commit func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var n int
-	if rule.Pattern != nil {
-		n = b.attempts[effect]
-		b.attempts[effect]++
+	var out []desync
+	tried, spent := map[string]int{}, map[*entry]int{}
+	deferred, dropped, overflow, cleared := 0, 0, 0, b.cleared
+	for i, a := range asked {
+		effect := effectOf(a.Act)
+		rule, ruled := b.rules[effect]
+		if !ruled {
+			continue
+		}
+		n := b.attempts[effect] + tried[effect]
+		if rule.Pattern != nil {
+			tried[effect]++
+		}
+		cause := Cause{Effect: effect, Outcome: rule.Outcome, At: at}
+		armed := b.live(effect, at, spent)
+		switch {
+		case armed != nil:
+			cause.By, cause.ID = "act", armed.id
+		case b.patterned(rule, n):
+			cause.By = "pattern"
+		default:
+			continue
+		}
+		if rule.Outcome == platform.DesyncDeferred {
+			if len(b.deferred)+deferred >= maxDeferred {
+				overflow++
+				continue
+			}
+			deferred++
+		} else {
+			dropped++
+		}
+		if armed != nil {
+			spent[armed]++
+		}
+		declined = append(declined, i)
+		out = append(out, desync{rule, cause, a.Act, a.Changes, slices.Clone(a.Targets)})
 	}
-	cause := Cause{Effect: effect, Outcome: rule.Outcome, At: at}
-	var taken *entry
-	switch armed := b.live(effect, at); {
-	case armed != nil:
-		taken, cause.By, cause.ID = armed, "act", armed.id
-	case b.patterned(rule, n):
-		cause.By = "pattern"
-	default:
-		return true
-	}
-	b.dirty = true
-	deferred := rule.Outcome == platform.DesyncDeferred
-	if deferred && len(b.deferred) >= maxDeferred {
-		b.overflow++
-		return true
-	}
-	if taken != nil {
-		taken.Applied++
-	}
-	var held int
-	if deferred {
-		held = b.next()
-		b.deferred = append(b.deferred, &pending{id: held, effect: effect, until: rule.Until, at: at, act: c.Act,
-			targets: slices.Clone(targets)})
-	} else {
-		b.dropped++
-	}
-	if rule.Reports == platform.ReportsAsked {
-		for _, ch := range changes {
-			b.overlay[ch.Key] = &row{value: ch.Value, gone: ch.Gone, cause: cause, entry: held}
+	return declined, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.dirty = true
+		if b.cleared == cleared {
+			for effect, n := range tried {
+				b.attempts[effect] += n
+			}
+			b.dropped += dropped
+			b.overflow += overflow
+		}
+		for e, n := range spent {
+			e.Applied += n
+		}
+		for _, d := range out {
+			b.hold(d)
 		}
 	}
-	return false
+}
+
+// hold drops or defers what d is of, and has the controller believe it where its rule reports what was asked.
+func (b *Machine) hold(d desync) {
+	var id int
+	if d.rule.Outcome == platform.DesyncDeferred {
+		id = b.next()
+		b.deferred = append(b.deferred, &pending{id: id, effect: d.rule.Effect, until: d.rule.Until, at: d.cause.At, act: d.act,
+			targets: d.targets})
+	}
+	if d.rule.Reports == platform.ReportsAsked {
+		for _, ch := range d.changes {
+			b.overlay[ch.Key] = &row{value: ch.Value, gone: ch.Gone, cause: d.cause, entry: id}
+		}
+	}
 }
 
 // Took follows machine.Hook. A write of the controller's that the machine took supersedes every older deferred effect
@@ -312,10 +352,12 @@ func overlaps(a, b []statekey.Key) bool {
 	return slices.ContainsFunc(a, func(k statekey.Key) bool { return slices.Contains(b, k) })
 }
 
-// live is the first armed entry for effect that applies at now and has attempts left.
-func (b *Machine) live(effect string, now time.Time) *entry {
+// live is the first armed entry for effect that applies at now and has attempts left, less those spent.
+func (b *Machine) live(effect string, now time.Time, spent map[*entry]int) *entry {
 	for _, e := range b.armed {
-		if e.effect == effect && e.Live(now) {
+		left := e.Entry
+		left.Applied += spent[e]
+		if e.effect == effect && left.Live(now) {
 			return e
 		}
 	}
@@ -448,6 +490,7 @@ func (b *Machine) ClearAll() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.held.ClearAll()
+	b.cleared++
 	b.showHistory()
 }
 

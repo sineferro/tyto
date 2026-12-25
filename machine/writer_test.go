@@ -297,8 +297,13 @@ type decliner struct {
 	depth int
 }
 
-func (h *decliner) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
-	return h.r.IntN(4) != 0
+func (h *decliner) Take(asked []machine.Asked, _ time.Time) (declined []int, _ func()) {
+	for i := range asked {
+		if h.r.IntN(4) == 0 {
+			declined = append(declined, i)
+		}
+	}
+	return declined, nil
 }
 
 func (h *decliner) Took(_ machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,

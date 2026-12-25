@@ -290,7 +290,7 @@ func TestDesyncReports(t *testing.T) {
 // watcher is another controller's hook that looks on as it is told of each command the machine took.
 type watcher struct{ look func() }
 
-func (watcher) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
+func (watcher) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
 
 func (w watcher) Took(machine.Command, time.Time, []statekey.Key, machine.Instant, func(machine.Command) machine.Result) {
 	w.look()

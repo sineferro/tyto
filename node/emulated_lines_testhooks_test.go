@@ -86,8 +86,8 @@ func countTaken(e *emuNode) *tookOf {
 	return h
 }
 
-func (*tookOf) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
-func (*tookOf) Shown()                                                                 {}
+func (*tookOf) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
+func (*tookOf) Shown()                                          {}
 
 func (h *tookOf) Took(c machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	_ func(machine.Command) machine.Result) {

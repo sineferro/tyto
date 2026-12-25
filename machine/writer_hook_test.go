@@ -13,7 +13,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 )
 
-// asked is one Take a hook was asked.
+// asked is one command a hook was asked of.
 type asked struct {
 	c       machine.Command
 	changes []machine.Change
@@ -36,12 +36,18 @@ type recorder struct {
 	then    []machine.Command
 	asked   []asked
 	told    []told
+	commits []int // of each answer that was committed, how many commands the hook had been told of
 	results []machine.Result
 }
 
-func (r *recorder) Take(c machine.Command, changes []machine.Change, targets []statekey.Key, at time.Time) bool {
-	r.asked = append(r.asked, asked{c, changes, slices.Clone(targets), at})
-	return r.decline == nil || !r.decline(c)
+func (r *recorder) Take(acts []machine.Asked, at time.Time) (declined []int, commit func()) {
+	for i, a := range acts {
+		r.asked = append(r.asked, asked{a.Command, a.Changes, slices.Clone(a.Targets), at})
+		if r.decline != nil && r.decline(a.Command) {
+			declined = append(declined, i)
+		}
+	}
+	return declined, func() { r.commits = append(r.commits, len(r.told)) }
 }
 
 func (r *recorder) Took(c machine.Command, at time.Time, targets []statekey.Key, truth machine.Instant,
@@ -79,6 +85,9 @@ func TestHook(t *testing.T) {
 				!slices.Contains(h.asked[0].targets, entries) || !h.asked[0].at.Equal(epoch) {
 				t.Errorf("asked %+v, want the change it would make and the key it sets", h.asked)
 			}
+			if !slices.Equal(h.commits, []int{0}) {
+				t.Errorf("the answer was committed with %v commands told, want once", h.commits)
+			}
 		})
 		t.Run("what the hook is asked is what the machine then commits", func(t *testing.T) {
 			m, h := build(t, rigOpts{}), &recorder{}
@@ -96,6 +105,9 @@ func TestHook(t *testing.T) {
 				if got := h.asked[len(h.asked)-1]; !reflect.DeepEqual(got.changes, committed) {
 					t.Errorf("asked of %+v the changes %v, the machine committed %v", c.Act, got.changes, committed)
 				}
+			}
+			if !slices.Equal(h.commits, []int{0, 1, 2, 3}) {
+				t.Errorf("the answers were committed with %v commands told, want each before its own is", h.commits)
 			}
 		})
 		t.Run("the hook is asked only of its controller's commands, and only of those the machine takes", func(t *testing.T) {
@@ -197,7 +209,7 @@ type watcher struct {
 	shown func()
 }
 
-func (watcher) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
+func (watcher) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
 
 func (w watcher) Took(c machine.Command, _ time.Time, _ []statekey.Key, truth machine.Instant,
 	_ func(machine.Command) machine.Result) {

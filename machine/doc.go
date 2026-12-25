@@ -12,9 +12,9 @@
 // never changes once published, so a reader sees the machine before a step or after it, never inside one. A Hook runs
 // on the same writer for one controller: it may answer a command as applied without the machine taking it, and land
 // what it held back inside a later step, so that no reader, a snapshot included, sees the machine between a step and
-// what the step lands. An operator's physical act is never refused, but a write to a computer's console is its
-// host's act, refused while the host does not run. A request from a controller passes the machine's guards and may be
-// refused.
+// what the step lands. Of several acts done together it holds one back only once the machine has taken the others. An
+// operator's physical act is never refused, but a write to a computer's console is its host's act, refused while the
+// host does not run. A request from a controller passes the machine's guards and may be refused.
 //
 // # Hosts
 //

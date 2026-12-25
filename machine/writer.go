@@ -118,18 +118,29 @@ func (m *Core) Takes(c Command) bool {
 // never calls the machine, and applies a command only through what Took gives it, finitely many: a cascade of landings
 // ends only once every hook stops applying.
 type Hook interface {
-	// Take says whether the machine commits c, a command of the controller's that it would take: changes are what it
-	// would change and targets every key it would set, changed or not. False answers c as applied and commits nothing.
-	// Take and Took may read targets until they return, and no later.
-	Take(c Command, changes []Change, targets []statekey.Key, at time.Time) bool
+	// Take says which of asked, by their places, the machine is to leave undone and answer as applied: the one command that
+	// the controller gave, or each act of its Together in turn, all of which the machine would take. It only answers, and
+	// changes nothing that the hook holds, for the machine may yet refuse what is left of a Together, and then does none of
+	// it. commit does what the answer comes to for the hook, and may be nil. It is called once the command is taken, before
+	// Took is told of any of it, and never where it is refused.
+	Take(asked []Asked, at time.Time) (declined []int, commit func())
 	// Took is told of each command and transition the machine took at at, a command that changed nothing included,
-	// every key it set, and the machine as it left it. A tick straight after another sets only the signals that nothing
-	// but time changes. apply applies a command at once, as from its source and at the same instant, before any other; no
-	// reader sees the machine between c and what apply lands. An act of a Together is told of once all of them are done.
+	// every key it set, which it may read until it returns, and the machine as it left it. A tick straight after another
+	// sets only the signals that nothing but time changes. apply applies a command at once, as from its source and at the
+	// same instant, before any other; no reader sees the machine between c and what apply lands. An act of a Together is
+	// told of once all of them are done.
 	Took(c Command, at time.Time, targets []statekey.Key, truth Instant, apply func(Command) Result)
 	// Shown is told once readers see the machine as the writer's step left it, so that what the hook shows of what it
 	// changed in the step is never seen apart from the machine.
 	Shown()
+}
+
+// Asked is a command that a hook is asked of: what it would change, which the hook may keep, and every key it would set,
+// changed or not, which it may read until Take returns, and no later.
+type Asked struct {
+	Command
+	Changes []Change
+	Targets []statekey.Key
 }
 
 // Hook has h run beside the machine for the controller id, before any command of the controller's it takes after.

@@ -361,7 +361,7 @@ type landing struct {
 	b *machinetest.Backend
 }
 
-func (*landing) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool { return true }
+func (*landing) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
 
 func (h *landing) Took(c machine.Command, _ time.Time, _ []statekey.Key, _ machine.Instant,
 	apply func(machine.Command) machine.Result) {

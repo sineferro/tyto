@@ -150,9 +150,7 @@ func (s *sensor) convert(text string) bool {
 }
 
 // Take follows machine.Hook: a sensor stands in the way of nothing.
-func (h *sensors) Take(machine.Command, []machine.Change, []statekey.Key, time.Time) bool {
-	return true
-}
+func (h *sensors) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
 
 // Took follows machine.Hook.
 func (h *sensors) Took(_ machine.Command, at time.Time, _ []statekey.Key, _ machine.Instant,
