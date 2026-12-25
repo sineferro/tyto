@@ -255,6 +255,10 @@ processor of 2025, which was busy with other work.
   (`platform.MaxLogs`). Past its capacity a log that wraps drops its oldest, and one that stops appends nothing. A
   restore reads no more entries than the controller's logs hold together. A record that a client of IPMI adds is one entry
   of them, and holds 16 bytes.
+- A log that lists its entries whole, once it is no longer as captured: 8 MiB of its collection, or of a page of it where the
+  family pages it (`node.expandBytes`). Past it, the answer is that to an expand past its bounds, and each entry is still
+  read by itself. The collection is put together before it is judged: an entry that a log appends holds some 6 KiB of text at
+  most.
 - Subscriptions: the set's `subscriptions`, at most 64. Past it, the family's limit refusal.
 - A subscription's body: 4 KiB (`controller.maxSubscribe`), its destination 1 KiB (`controller.maxDestination`) and its
   context 256 bytes (`controller.maxContext`). Past any, the family's refusal, which never quotes the body.

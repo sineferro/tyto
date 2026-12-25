@@ -851,6 +851,8 @@ another word, is a 400.
 
 A controller whose set has the `event-log` capability appends to its logs as the machine's events happen, by the model
 the set states ([capabilities.md][roost: capabilities.md#event-log]), and `controller-log` appends an entry by its name.
+The collection of a log lists what is appended in the form of what was captured, links or whole entries, or as the model's
+`members` says.
 With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and written
 to each client of the service's server-sent event stream. A controller that is down, booting, without AC or crashed,
 logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore puts

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/internal/nodeclock"
@@ -319,6 +320,12 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		var relayed bool
 		if a, relayed = s.read(ctx, r, res, pinned, kept, changed, view); relayed {
 			return a
+		}
+		if grown && len(a.Body) > s.reads.Bounds.Bytes { // many entries, each whole
+			s.reads.Bounded()
+			done := a.Done
+			a = s.queryRefusal(expansion(s.reads.Queries, rfbody.TypeNamespace(res.Body)).Refusal, r, a)
+			a.Done = done
 		}
 	case r.Method == http.MethodGet || res.Status/100 != 2:
 		a = answerOf(res)
