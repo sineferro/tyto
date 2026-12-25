@@ -15,7 +15,17 @@ const (
 	consoleFD = 4
 )
 
-// accelerators is the list the machine is asked to try, best first, with software emulation always last.
+// The accelerators that Settings may state.
+const (
+	AcceleratorKVM = "kvm"
+	AcceleratorTCG = "tcg" // software emulation
+)
+
+// kvmDevice is what a program that runs with KVM opens.
+const kvmDevice = "/dev/kvm"
+
+// accelerators is the list the machine is asked to try where the settings state none, best first, with software emulation
+// always last.
 func accelerators(goos string) string {
 	switch goos {
 	case "linux":
@@ -28,13 +38,13 @@ func accelerators(goos string) string {
 
 func quote(s string) string { return qemu.Quote(s) }
 
-// commandLine is the arguments of the program: a PC with its monitor on descriptor 3 and its serial port on 4, no
-// default devices, no display, stopped until told to go, and still there once its guest has shut down, and sandboxed if
-// asked. Each disk is an NVMe controller of its own, whose file gives back what the guest discards or writes zeros over: a tool
-// that wipes it would fill the file to the size of the disk.
-func commandLine(goos, code, vars string, disks []drive, memory, processors int, sandboxed bool) []string {
+// commandLine is the arguments of the program: a PC run by accel, one accelerator or a list to try, with its monitor
+// on descriptor 3 and its serial port on 4, no default devices, no display, stopped until told to go, and still there once its
+// guest has shut down, and sandboxed if asked. Each disk is an NVMe controller of its own, whose file gives back what the
+// guest discards or writes zeros over: a tool that wipes it would fill the file to the size of the disk.
+func commandLine(accel, code, vars string, disks []drive, memory, processors int, sandboxed bool) []string {
 	args := []string{
-		"-machine", "q35,accel=" + accelerators(goos), "-cpu", "max",
+		"-machine", "q35,accel=" + accel, "-cpu", "max",
 		"-m", strconv.Itoa(memory), "-smp", strconv.Itoa(processors),
 		"-nodefaults", "-no-user-config", "-display", "none", "-no-shutdown", "-S",
 		"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + quote(code),

@@ -108,6 +108,7 @@
 package vm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -151,6 +152,8 @@ var (
 	ErrNoLayout = errors.New("vm: nothing of the PCI layout can be shown")
 	// ErrNoPCI is the refusal of a PCI layout by a program that lacks a device it takes.
 	ErrNoPCI = errors.New("vm: program without a device of the PCI layout")
+	// ErrNoKVM is the refusal of settings that state KVM where this user cannot open its device.
+	ErrNoKVM = errors.New("vm: kvm not usable")
 	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
@@ -178,7 +181,10 @@ type Settings struct {
 	Memory     int    // MiB; 2048 if zero
 	Processors int    // 2 if zero
 	Disk       int    // MiB of each disk made, 1024 if zero; a disk that is there already is as it is
-	NoSandbox  bool   // runs the program outside its seccomp sandbox, which only Linux's program has
+	// Accelerator is AcceleratorKVM, without which the program does not run, or AcceleratorTCG; empty, it is the best that the
+	// program can have here.
+	Accelerator string
+	NoSandbox   bool // runs the program outside its seccomp sandbox, which only Linux's program has
 }
 
 // Config is what the node that holds a VM gives it.
@@ -284,7 +290,8 @@ type VM struct {
 var _ backend.Backend = (*VM)(nil)
 
 func (s Settings) resolve() (Settings, error) {
-	if s.Memory < 0 || s.Processors < 0 || s.Disk < 0 || s.Disk > maxDiskMiB || (s.Code == "") != (s.Vars == "") {
+	if s.Memory < 0 || s.Processors < 0 || s.Disk < 0 || s.Disk > maxDiskMiB || (s.Code == "") != (s.Vars == "") ||
+		!slices.Contains([]string{"", AcceleratorKVM, AcceleratorTCG}, s.Accelerator) {
 		return s, ErrSettings
 	}
 	if s.Disk == 0 {
@@ -313,10 +320,11 @@ func (s Settings) resolve() (Settings, error) {
 
 // Open makes the VM's directory and proves the settings by running the program. The VM keeps the directory locked until
 // Close.
-func Open(s Settings, c Config) (*VM, error) { return open(s, c, runtime.GOOS) }
+func Open(s Settings, c Config) (*VM, error) { return open(s, c, runtime.GOOS, kvmDevice) }
 
-// open is Open on the system goos names, so that what only Linux has is tested on every system.
-func open(s Settings, c Config, goos string) (*VM, error) {
+// open is Open on the system goos names, with KVM's device at kvm, so that what only Linux or some machines have is tested on
+// every one.
+func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	s, err := s.resolve()
 	if err != nil {
 		return nil, err
@@ -350,6 +358,10 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	if !s.NoSandbox && goos != "linux" { // it is seccomp's, which no other system's program has
 		return nil, ErrSandbox
 	}
+	if s.Accelerator == AcceleratorKVM && (goos != "linux" || !writable(kvm)) {
+		return nil, ErrNoKVM
+	}
+	s.Accelerator = cmp.Or(s.Accelerator, accelerators(goos))
 	if err := checkNetwork(c); err != nil {
 		return nil, err
 	}
@@ -424,6 +436,16 @@ func opens(path string, flag int) bool {
 	defer f.Close()
 	fi, err := f.Stat()
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// writable says whether path, a device or a file, opens for reading and writing.
+func writable(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 // goroutine runs f on a goroutine that Close waits for.

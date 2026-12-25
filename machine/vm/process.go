@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -107,12 +106,12 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.st.unmet = nil
 		_ = v.st.copyTo(none)
 		v.st.mu.Unlock()
-		args = commandLine(runtime.GOOS, v.set.Code, none, nil, v.set.Memory, v.set.Processors, !v.set.NoSandbox)
+		args = commandLine(v.set.Accelerator, v.set.Code, none, nil, v.set.Memory, v.set.Processors, !v.set.NoSandbox)
 	default:
 		if host {
 			g = v.provision(start, b)
 		}
-		args = append(commandLine(runtime.GOOS, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
+		args = append(commandLine(v.set.Accelerator, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
 			!v.set.NoSandbox),
 			networkArgs(v.cards, v.cfg.Network)...)
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)

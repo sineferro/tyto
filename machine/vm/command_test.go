@@ -5,6 +5,8 @@ package vm
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,13 +28,13 @@ func TestCommandLine(t *testing.T) {
 			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
 			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
 		}
-		if got := commandLine("linux", "/fw/code.fd", "/node/vars.fd", nil, 512, 3, false); !slices.Equal(got, want) {
+		if got := commandLine("kvm:tcg", "/fw/code.fd", "/node/vars.fd", nil, 512, 3, false); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})
 	t.Run("each disk is a drive of its own controller, at the next address and with its serial", func(t *testing.T) {
 		ds := []drive{{"/node/disk0.raw", "S0"}, {"/node/disk1.raw", "S 1"}}
-		got := commandLine("linux", "/c", "/v", ds, 1, 1, false)
+		got := commandLine("kvm:tcg", "/c", "/v", ds, 1, 1, false)
 		want := []string{"-drive", "if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=/node/disk0.raw",
 			"-device", "nvme,drive=disk0,serial=S0,addr=0x11.0,multifunction=on",
 			"-drive", "if=none,id=disk1,format=raw,discard=unmap,detect-zeroes=unmap,file=/node/disk1.raw",
@@ -44,7 +46,7 @@ func TestCommandLine(t *testing.T) {
 	t.Run("the disks' addresses are clear of the other devices' and each other's at the most", func(t *testing.T) {
 		used := map[string]bool{}
 		var addrs []string
-		for _, a := range commandLine("linux", "/c", "/v", make([]drive, MaxDisks), 1, 1, false) {
+		for _, a := range commandLine("kvm:tcg", "/c", "/v", make([]drive, MaxDisks), 1, 1, false) {
 			if _, at, ok := strings.Cut(a, ",addr="); ok && strings.HasPrefix(a, "nvme") {
 				addr, _, _ := strings.Cut(at, ",")
 				if slot, _, _ := strings.Cut(addr, "."); used[addr] || slices.Contains([]string{"0x1d", "0x1e", "0x1f"}, slot) {
@@ -59,7 +61,7 @@ func TestCommandLine(t *testing.T) {
 		}
 	})
 	t.Run("a comma in a path or a serial is doubled", func(t *testing.T) {
-		got := commandLine("linux", "/a,b/code", "/c,d/vars", []drive{{"/e,f/disk", "g,h"}}, 1, 1, false)
+		got := commandLine("kvm:tcg", "/a,b/code", "/c,d/vars", []drive{{"/e,f/disk", "g,h"}}, 1, 1, false)
 		for _, want := range []string{"if=pflash,unit=0,format=raw,readonly=on,file=/a,,b/code",
 			"if=pflash,unit=1,format=raw,file=/c,,d/vars",
 			"if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=/e,,f/disk",
@@ -72,18 +74,18 @@ func TestCommandLine(t *testing.T) {
 	t.Run("accelerators: the hardware's where there is one, and software emulation last", func(t *testing.T) {
 		for goos, want := range map[string]string{"linux": "kvm:tcg", "darwin": "hvf:tcg", "freebsd": "tcg", "openbsd": "tcg",
 			"netbsd": "tcg"} {
-			if got := commandLine(goos, "/c", "/v", nil, 1, 1, false)[1]; got != "q35,accel="+want {
+			if got := accelerators(goos); got != want {
 				t.Errorf("%s: %s", goos, got)
 			}
 		}
 	})
 	t.Run("sandboxed, the program may not spawn, raise privileges, set resources or use the obsolete", func(t *testing.T) {
 		want := []string{"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"}
-		got := commandLine("linux", "/c", "/v", nil, 1, 1, true)
+		got := commandLine("kvm:tcg", "/c", "/v", nil, 1, 1, true)
 		if i := slices.Index(got, "-sandbox"); i < 0 || i+2 > len(got) || !slices.Equal(got[i:i+2], want) {
 			t.Errorf("sandboxed: %q", got)
 		}
-		if got := commandLine("linux", "/c", "/v", nil, 1, 1, false); slices.Contains(got, "-sandbox") {
+		if got := commandLine("kvm:tcg", "/c", "/v", nil, 1, 1, false); slices.Contains(got, "-sandbox") {
 			t.Errorf("unsandboxed: %q", got)
 		}
 	})
@@ -218,13 +220,52 @@ func TestConsolePort(t *testing.T) {
 	})
 }
 
+func TestAccelerator(t *testing.T) {
+	dir := t.TempDir()
+	usable, absent := filepath.Join(dir, "kvm"), filepath.Join(dir, "absent")
+	must(t, os.WriteFile(usable, nil, 0o600))
+	for _, c := range []struct {
+		name, stated, goos, device string
+		want                       string // what the program is asked to run with, none where the start is refused
+		err                        error
+	}{
+		{"kvm alone, with nothing to fall back to", AcceleratorKVM, "linux", usable, "kvm", nil},
+		{"kvm without its device", AcceleratorKVM, "linux", absent, "", ErrNoKVM},
+		{"kvm where what is there opens for reading alone, as a directory does", AcceleratorKVM, "linux", dir, "", ErrNoKVM},
+		{"kvm on another system", AcceleratorKVM, "darwin", usable, "", ErrNoKVM},
+		{"tcg on a system that has kvm, whose device it does not need", AcceleratorTCG, "linux", absent, "tcg", nil},
+		{"none stated, without the device", "", "linux", absent, "kvm:tcg", nil},
+		{"a word that is no accelerator", "kvm:tcg", "linux", usable, "", ErrSettings},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			s := r.settings()
+			s.Accelerator, s.NoSandbox = c.stated, true
+			v, err := open(s, r.config(), c.goos, c.device)
+			if err == nil {
+				t.Cleanup(v.Close)
+			}
+			if !errors.Is(err, c.err) {
+				t.Fatalf("open: %v, want %v", err, c.err)
+			}
+			if c.err != nil {
+				return
+			}
+			r.next() // the proof
+			if args := r.start(v, 1).Args; !slices.Contains(args, "q35,accel="+c.want) {
+				t.Errorf("the host is run with %q, want accel=%s", args, c.want)
+			}
+		})
+	}
+}
+
 func TestSandbox(t *testing.T) {
 	t.Run("elsewhere than Linux the sandbox is refused, and turned off it is not; on Linux either is taken", func(t *testing.T) {
 		opened := func(goos string, off bool) error {
 			r := newRig(t)
 			s := r.settings()
 			s.NoSandbox = off
-			v, err := open(s, r.config(), goos)
+			v, err := open(s, r.config(), goos, kvmDevice)
 			if err == nil {
 				v.Close()
 			}

@@ -200,6 +200,7 @@ The file is YAML, and an unknown key is refused:
 | `memory` | MiB of memory, 2048 by default |
 | `processors` | how many, 2 by default |
 | `disk` | MiB of each disk file the node makes, 1024 by default; at most 1048576 |
+| `accelerator` | `kvm` or `tcg`, which is software emulation and slower; left out, the program takes KVM on Linux, or HVF on macOS, where it can, and `tcg` where it cannot. With `kvm` it never falls back: the start is refused where you cannot open `/dev/kvm` for reading and writing |
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |

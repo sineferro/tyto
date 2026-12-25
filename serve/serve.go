@@ -80,10 +80,11 @@ var Flags = []config.Flag{
 		"qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), " +
 		"code and vars (the firmware's code and variables template, both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
-		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
-		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each " +
-		"card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or " +
-		"e1000e), slots (by number, 1 to 8, " +
+		"made, 1024 by default), accelerator (kvm, without which the start is refused, or tcg, software emulation; if left " +
+		"out, the system's own where it can be had, else tcg), directory (the node's files, required) and network (where " +
+		"the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere " +
+		"if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, " +
+		"the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, " +
 		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, and " +
 		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number), state-port (true " +
 		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +

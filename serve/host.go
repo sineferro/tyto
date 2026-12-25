@@ -28,7 +28,9 @@ type hostFile struct {
 	Memory     int    `yaml:"memory"`
 	Processors int    `yaml:"processors"`
 	Disk       int    `yaml:"disk"`
-	Directory  string `yaml:"directory"`
+	// Accelerator is nil where the file has none: an empty one is no accelerator.
+	Accelerator *string `yaml:"accelerator"`
+	Directory   string  `yaml:"directory"`
 	// HMCUser and HMCPassword are the account the BMC logs in to an emulated HMC with.
 	HMCUser     string `yaml:"hmc-user"`
 	HMCPassword string `yaml:"hmc-password"`
@@ -171,11 +173,11 @@ func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
 	}
 	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
-		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "slots", "state-port",
-			"pci-layout"} {
+		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "accelerator", "network", "cards", "slots",
+			"state-port", "pci-layout"} {
 			if keyed(doc, k) {
-				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards, slots, state-port " +
-					"and pci-layout are the host's, which runs only where qemu is given")
+				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, accelerator, network, cards, " +
+					"slots, state-port and pci-layout are the host's, which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
@@ -199,9 +201,16 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	if f.PCILayout == nil && keyed(doc, "pci-layout") {
 		return bad("pci-layout is true or false")
 	}
+	var accelerator string
+	if f.Accelerator != nil {
+		accelerator = *f.Accelerator
+	}
+	if keyed(doc, "accelerator") && accelerator != vm.AcceleratorKVM && accelerator != vm.AcceleratorTCG {
+		return bad("accelerator is kvm or tcg: leave it out for the best that the program can have")
+	}
 	h := &node.HostVM{Settings: vm.Settings{QEMU: program(f.QEMU, at), Code: at(f.Code), Vars: at(f.Vars), Memory: f.Memory,
-		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory), StatePort: f.StatePort != nil && *f.StatePort,
-		PCILayout: f.PCILayout != nil && *f.PCILayout}
+		Processors: f.Processors, Disk: f.Disk, Accelerator: accelerator}, Directory: at(f.Directory),
+		StatePort: f.StatePort != nil && *f.StatePort, PCILayout: f.PCILayout != nil && *f.PCILayout}
 	if n := f.Network; n != nil {
 		first := n.network(at)
 		h.Network = &first
@@ -384,6 +393,8 @@ func hostRefused(err error, sandboxed bool) error {
 			"for the guest's IPMI, whose whole path may be no longer than a unix socket's"},
 		{vm.ErrInUse, "the directory is in use by another node or process"},
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
+		{vm.ErrNoKVM, "accelerator is kvm, and /dev/kvm is not there or cannot be opened by this user for reading and writing: " +
+			"make it usable, or give tcg or no accelerator"},
 		{vm.ErrSandbox, "the program runs in a sandbox that only Linux has: give --no-sandbox"},
 		{node.ErrStorage, "the computer's storage lists more than the node follows to find its drives"},
 		{vm.ErrLate, lateProgram},
