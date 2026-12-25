@@ -10,8 +10,8 @@ description: Use when changing tyto's Go code, tests, goldens or gates files.
 ## Find your way
 
 - `go list -f '{{.ImportPath}}: {{.Doc}}' ./...` prints every package with its one-line purpose. Read the package
-  comment of the one you change; `docs/architecture.md` has the layers, and `internal/dev/layers/layers_test.go` holds
-  the import rules.
+  comment of the one you change; `docs/architecture.md` has the layers, and depguard's rules in
+  `.golangci.yml` say what each may import.
 - `testing/` is test support: `roost` (the artificial test roost), `gates` (the gate case lists), `testdata` (public
   mockups only). Synthetic captures (`fixtures`), the scripted BMC (`stubbmc`) and the machines of the
   test roost (`machines`) come from roost's `testing/`.

@@ -37,8 +37,8 @@ and the generated reference.
 
 A capability with no parameters is an empty struct whose `check` returns nil, as `BootOrder` is.
 
-Test the parameters in `platform/capability_test.go` (`TestCapabilityParameters`): each form that loads and each one
-that is refused. Add seeds to `FuzzCapabilities` in `platform/fuzz_capability_test.go` from those cases, and run it:
+Test the parameters in `platform/capabilities_test.go` (`TestCapabilityParameters`): each form that loads and each one
+that is refused. Add seeds to `FuzzCapabilities` in `platform/capabilities_fuzz_test.go` from those cases, and run it:
 
 ```
 go test -tags testhooks -run '^$' -fuzz '^FuzzCapabilities$' -fuzztime 30s ./platform
@@ -79,17 +79,17 @@ The schema goldens and the capability reference follow the registry. Both are in
 diff:
 
 ```
-go test -tags testhooks ./platform -run '^TestRoostSchema$' -update
-go test -tags testhooks . -run '^TestRoostSchema$' -update
+go test -tags testhooks ./format/{machinefile,roostdir,scenariofile,toolfile} ./platform ./platform/profile \
+    -run '^TestRoostSchema$' -update
 go test ./platform -run '^TestCapabilityReference$' -update
 ```
 
-If a parameter takes a closed list of words, add it to the `Words` of `schemaLayout` in `platform/schema_test.go` and to
-`capabilityWords` in `platform/capref_test.go`, so that the golden and the reference list them. A parameter of a kind
-the reference cannot name (a map not keyed by text, say) fails `TestCapabilityReference`.
+If a parameter takes a closed list of words, add it to the `Words` of `schemaLayout` in `platform/schema_test.go` and
+to `capabilityWords` in `platform/capabilities_reference_test.go`, so that the golden and the reference list them. A
+parameter of a kind the reference cannot name (a map not keyed by text, say) fails `TestCapabilityReference`.
 
-The roost reference needs no edit for a capability's parameters: `TestSchemaReference`, at roost's root, reads them
-from the generated `capabilities.md`.
+The roost reference needs no edit for a capability's parameters: `TestSchemaReference`, in roost's
+`format/roostdir`, reads them from the generated `capabilities.md`.
 
 ## 5. Gate it and verify
 
@@ -102,7 +102,7 @@ Then run the checks in each repository, judged by exit code, over the changed pa
 test -z "$(gofmt -l .)"
 go vet ./... && go vet -tags testhooks ./...
 make lint spdx
-PKGS='./controller/capability ./node'     # in roost: PKGS='. ./platform'
+PKGS='./controller/capability ./node'     # in roost: PKGS='./platform ./format/... ./characterize/...'
 go test -tags testhooks $PKGS && go test $PKGS
 ```
 
