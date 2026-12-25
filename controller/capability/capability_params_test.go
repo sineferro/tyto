@@ -125,7 +125,7 @@ func TestMediaParameters(t *testing.T) {
 	} {
 		got := s.Action(insertAt, []controller.Property{prop("/Image", `"`+c.image+`"`),
 			prop("/TransferProtocolType", `"`+c.protocol+`"`)}, nil)
-		if got.Verdict != c.want {
+		if got.Verdict != c.want || got.Address != (c.want == controller.FormatError) {
 			t.Errorf("insert %s over %s: %+v, want %v", c.image, c.protocol, got, c.want)
 		}
 	}
@@ -140,7 +140,7 @@ func TestMediaParameters(t *testing.T) {
 		t.Errorf("an insert of no protocol where it is optional: %+v, want HTTPS taken from the scheme", got)
 	}
 	if got := o.Action(insertAt, []controller.Property{prop("/Image", `"gopher://x/y"`)}, nil); got.Verdict !=
-		controller.FormatError {
+		controller.FormatError || !got.Address {
 		t.Errorf("an insert whose scheme names no protocol taken: %+v", got)
 	}
 }

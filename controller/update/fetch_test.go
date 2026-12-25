@@ -38,6 +38,11 @@ func TestSimpleRequestAddress(t *testing.T) {
 			"http://192.0.2.1/fw.bin"},
 		{"a scheme alone", "https:", "HTTPS", both, "", "https:"},
 		{"a scheme and one slash", "http:/192.0.2.1/fw.bin", "HTTPS", both, "", "http:/192.0.2.1/fw.bin"},
+		{"a query", "ftp://192.0.2.1/fw.bin?sig=x", "", both, "", "ftp://192.0.2.1/fw.bin"},
+		{"a fragment before a query", "ftp://192.0.2.1/fw.bin#sig=x?y", "", both, "", "ftp://192.0.2.1/fw.bin"},
+		{"a login and a query", "https://u:pw@192.0.2.1/fw.bin?sig=x", "HTTPS", both, "", "https://192.0.2.1/fw.bin"},
+		{"a query that holds an @", "ftp://192.0.2.1/fw.bin?sig=x@y", "", both, "", "ftp://"},
+		{"a login that holds a ?, and no scheme", "u:p?w@192.0.2.1/fw.bin", "HTTPS", both, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			body, _ := json.Marshal(map[string]string{"ImageURI": c.image, "TransferProtocol": c.protocol})

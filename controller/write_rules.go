@@ -104,6 +104,8 @@ type ActionOutcome struct {
 	Serve *ServiceCertificate
 	// Secret marks the property a refusal names as one whose value it must not quote.
 	Secret bool
+	// Address marks it as the address of an image, which the refusal quotes with no login and no query.
+	Address bool
 }
 
 // Writes are what a controller judges writes by, and where it lands the ones it accepts.

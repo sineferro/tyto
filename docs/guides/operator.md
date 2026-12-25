@@ -689,20 +689,20 @@ name no login, and of a `SimpleUpdate` the parameters tyto reads, with no user n
 it says `HidePayload` alone. Where it states `monitors`, the task links a `TaskMonitor`, which answers a GET with 202 and the
 task while that runs, and with its result once it has ended.
 
-A set that also states `fetch` takes a `SimpleUpdate` too. Its `ImageURI` is fetched over the protocols `fetch` lists,
-among `HTTP` and `HTTPS`, and the fetch is done before the answer, so the image is judged as a pushed one is and the 202
-comes after it. An address with no scheme, such as `192.0.2.1/fw.bin`, is fetched over the `TransferProtocol` the request
-names; one with a scheme keeps it, whatever listed protocol is named beside it, as the DMTF's schema has it. A
-`TransferProtocol` that `fetch` does not list is refused as a value not in its list; an address it cannot read, one with
-neither a scheme nor a protocol or whose scheme is that of no listed protocol included, as one of the wrong form, which
-repeats the address without any login it holds; and a body that is not an object of the right types as malformed, all
-before anything is fetched. The fetch checks no certificate, takes no proxy from the environment
-and sends none of the request's credentials. It follows at most three redirects, each to a protocol listed and an address
-with no login, under the `maxImage` of `fetch`, or the set's own where it has none, and its `limit` (at most 30 minutes, 2 by
-default). A fetch that fails for any reason, a 404, an image over that bound, one cut short, one framed only by the connection's close, or no image at all included, ends in the set's
-`fetchFailed` form, or in a task that ends in `Update.1.0.TransferFailed`, and says nothing of why. The run is listed as
-a `simple-update`. While it fetches the controller is busy, as it is while it reads a pushed image, and goes on answering
-its other requests; a controller reset, a level move or the client going abandons the fetch at once and waits for
+A set that also states `fetch` takes a `SimpleUpdate` too. Its `ImageURI` is fetched over the protocols `fetch` lists, among
+`HTTP` and `HTTPS`, and the fetch is done before the answer, so the image is judged as a pushed one is and the 202 comes
+after it. An address with no scheme, such as `192.0.2.1/fw.bin`, is fetched over the `TransferProtocol` the request names;
+one with a scheme keeps it, whatever listed protocol is named beside it, as the DMTF's schema has it. A `TransferProtocol`
+that `fetch` does not list is refused as a value not in its list; an address it cannot read, one with neither a scheme nor a
+protocol or whose scheme is that of no listed protocol included, as one of the wrong form, which repeats the address without
+any login, query or fragment it holds; and a body that is not an object of the right types as malformed, all before anything
+is fetched. The fetch checks no certificate, takes no proxy from the environment and sends none of the request's credentials.
+It follows at most three redirects, each to a protocol listed and an address with no login, under the `maxImage` of `fetch`,
+or the set's own where it has none, and its `limit` (at most 30 minutes, 2 by default). A fetch that fails for any reason, a
+404, an image over that bound, one cut short, one framed only by the connection's close, or no image at all included, ends in
+the set's `fetchFailed` form, or in a task that ends in `Update.1.0.TransferFailed`, and says nothing of why. The run is
+listed as a `simple-update`. While it fetches the controller is busy, as it is while it reads a pushed image, and goes on
+answering its other requests; a controller reset, a level move or the client going abandons the fetch at once and waits for
 nothing, and no slot is written.
 
 A `fetch` that states `background` has the 202 come first, as soon as the request is found good, with a running task at 0 %. The

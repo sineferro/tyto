@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -332,9 +333,12 @@ func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Ans
 		arg := ""
 		if i := slices.IndexFunc(props, func(p Property) bool { return p.Pointer == "/"+acted.Property }); i >= 0 &&
 			!acted.Secret {
-			arg = argOf(props[i].Value)
+			arg = stringOf(props[i].Value)
+			if acted.Address {
+				arg = update.ShownAddress(arg)
+			}
 		}
-		return s.reply(*bad, now, acted.Property, arg, acted.Property)
+		return s.reply(*bad, now, acted.Property, capped(arg), acted.Property)
 	}
 	if acted.Act != nil {
 		if r := s.actOn(acted.Act); r.Outcome != machine.Applied {
@@ -380,13 +384,15 @@ func conflicts(pointer, with string, byState bool) *denied {
 
 func name(p Property) string { return strings.TrimPrefix(p.Pointer, "/") }
 
-func argOf(v json.RawMessage) string {
-	text := string(v)
+func argOf(v json.RawMessage) string { return capped(stringOf(v)) }
+
+// stringOf is the string that v is, or v as written where it is none.
+func stringOf(v json.RawMessage) string {
 	var str string
 	if len(v) > 0 && v[0] == '"' && json.Unmarshal(v, &str) == nil {
-		text = str
+		return str
 	}
-	return capped(text)
+	return string(v)
 }
 
 // capped is text cut to what a refusal echoes, never inside a character.

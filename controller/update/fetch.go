@@ -94,7 +94,7 @@ type SimpleRefusal struct {
 // SimpleRequest is the address that a SimpleUpdate body names, over one of protocols, and the targets it names, or what
 // refuses it. An address with no scheme has that of the protocol the body names; one with a scheme keeps it whatever
 // protocol of protocols is named, as the DMTF has a service ignore the parameter there. Either way the scheme must be one
-// of protocols'. A refusal repeats the address as it was sent, but for a login. It judges the form of the request and
+// of protocols'. A refusal repeats the address as it was sent, but for a login and a query. It judges the form of the request and
 // never the reach of the address: that is for the fetch.
 func SimpleRequest(body []byte, protocols []string) (u *url.URL, targets []string, bad *SimpleRefusal) {
 	var p simpleParams
@@ -112,7 +112,7 @@ func SimpleRequest(body []byte, protocols []string) (u *url.URL, targets []strin
 	ok = ok && len(p.ImageURI) <= maxImageURI &&
 		slices.ContainsFunc(protocols, func(q string) bool { return fetchSchemes[q] == u.Scheme })
 	if !ok {
-		return nil, nil, &SimpleRefusal{NotAddress, "ImageURI", withoutLogin(p.ImageURI)}
+		return nil, nil, &SimpleRefusal{NotAddress, "ImageURI", ShownAddress(p.ImageURI)}
 	}
 	return u, p.Targets, nil
 }
@@ -138,20 +138,27 @@ func imageURL(image string) (*url.URL, bool) {
 	return u, true
 }
 
-// withoutLogin is image with any login it holds taken out, so that a refusal never repeats one: all after the scheme's
-// "//", or from the start where it has none, up to the last "@". An address may hold an "@" after its host, but a
-// login may hold "/", "?" or "#" as typed, so more than a login may go. A "//" that no scheme or nothing precedes is part
-// of the login.
-func withoutLogin(image string) string {
-	at := strings.LastIndex(image, "@")
+// ShownAddress is image as a refusal repeats it. It has no login: all after the scheme's "//", or from the start where it has
+// none, up to the last "@". An address may hold an "@" after its host, but a login may hold a "/" as typed, so more than a login
+// may go. A "//" that no scheme or nothing precedes is part of the login. Nor has it a query or a fragment, where a signature or
+// a token may be. Where a "?" or a "#" comes before that "@", which may be of a login or of a query, no more than the scheme is
+// left.
+func ShownAddress(image string) string {
+	at, query := strings.LastIndex(image, "@"), strings.IndexAny(image, "?#")
 	if at < 0 {
+		if query >= 0 {
+			image = image[:query]
+		}
 		return image
 	}
 	from := 0
 	if i := strings.Index(image, "//"); i >= 0 && i < at && (i == 0 || isScheme(image[:i])) {
 		from = i + 2
 	}
-	return image[:from] + image[at+1:]
+	if query >= 0 && query < at {
+		return image[:from]
+	}
+	return image[:from] + ShownAddress(image[at+1:])
 }
 
 // isScheme says whether s is a URL scheme and its colon.

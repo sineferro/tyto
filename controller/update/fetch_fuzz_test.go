@@ -13,7 +13,8 @@ import (
 // FuzzSimpleRequest holds the SimpleUpdate body reader to what it promises: a body it takes names an address with a host
 // and no login, whose scheme is one it was given: the address as a standard decode of the same body reads it, or that
 // behind the scheme of the protocol the body names, and one that reads the same again. One it refuses is refused by one
-// of its three faults, whose value is never more than the body held and never holds a login.
+// of its three faults, whose value is never more than the body held and never holds a login
+// nor a query.
 func FuzzSimpleRequest(f *testing.F) {
 	for _, s := range []string{
 		`{"ImageURI":"https://192.0.2.1/fw.bin","TransferProtocol":"HTTPS"}`,
@@ -35,6 +36,7 @@ func FuzzSimpleRequest(f *testing.F) {
 		`{"ImageURI":"192.0.2.1/fw.bin"}`,
 		`{"ImageURI":"https://192.0.2.1/a\u202eb"}`,
 		`{"ImageURI":"ftp://192.0.2.1/fw.bin"}`,
+		`{"ImageURI":"ftp://192.0.2.1/fw.bin?sig=x#y@z"}`,
 		`{"ImageURI":"https:///fw.bin"}`,
 		`{"ImageURI":"https://192.0.2.1/a b"}`,
 		`{"ImageURI":"/fw.bin","TransferProtocol":"FTP"}`,
@@ -62,7 +64,7 @@ func FuzzSimpleRequest(f *testing.F) {
 		if bad != nil {
 			ok := bad.Fault == NotSimple && bad.Property == "" && bad.Value == "" ||
 				bad.Fault == NotListed && bad.Property == "TransferProtocol" ||
-				bad.Fault == NotAddress && bad.Property == "ImageURI" && !strings.Contains(bad.Value, "@")
+				bad.Fault == NotAddress && bad.Property == "ImageURI" && !strings.ContainsAny(bad.Value, "@?#")
 			if u != nil || targets != nil || !ok || len(bad.Value) > len(body) {
 				t.Fatalf("%q is refused as %+v with %v", body, bad, u)
 			}

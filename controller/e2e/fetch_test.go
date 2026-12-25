@@ -510,6 +510,8 @@ func TestSimpleUpdate(t *testing.T) {
 				format("https://192.0.2.1/fw.bin")},
 			{"a login before an address with no scheme", simpleBody("user:"+leak+"@192.0.2.1/fw.bin", "HTTPS"),
 				format("192.0.2.1/fw.bin")},
+			{"an address with a query, which is never echoed", simpleBody("ftp://192.0.2.1/fw.bin?sig="+leak, ""),
+				format("ftp://192.0.2.1/fw.bin")},
 			{"an address too long", simpleBody(long, "HTTPS"), format(long[:256])},
 			{"a login before an address too long", simpleBody("https://u:"+leak+"@"+long[len("https://"):], "HTTPS"),
 				format(long[:256])},
