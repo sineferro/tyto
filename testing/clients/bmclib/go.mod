@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/bmc-toolbox/bmclib/v2 v2.3.6
 	github.com/go-logr/logr v1.4.4
-	github.com/stmcginnis/gofish v0.27.1-0.20261102172810-28ea337674fc
+	github.com/stmcginnis/gofish v0.29.0
 )
 
 require (

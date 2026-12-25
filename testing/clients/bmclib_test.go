@@ -280,7 +280,7 @@ func TestBmclibPin(t *testing.T) {
 		}
 		lines := strings.Split(string(mod), "\n")
 		for _, want := range []string{"github.com/bmc-toolbox/bmclib/v2 v2.3.6",
-			"github.com/stmcginnis/gofish v0.27.1-0.20261102172810-28ea337674fc"} {
+			"github.com/stmcginnis/gofish v0.29.0"} {
 			if !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == want }) {
 				t.Errorf("go.mod requires no %q", want)
 			}
