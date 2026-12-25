@@ -349,7 +349,9 @@ What comes over it is lines, each one JSON object, in UTF-8:
   line is being read are one line after it.
 - **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
   node hangs or is gone: the port has no sign of life.
-- **A restore and a move of levels** are changes like others: a `set`, or an `all` where the port is opened again.
+- **A move to another level** is a change like others: a `set` of what is another. A restore meets no reader, as it is refused
+  while the computer is on: a guest that starts after it opens the port and gets an `all`.
+- **The port's other end stays open** for as long as the virtual machine runs. An end of file means that it is gone.
 - **A line has no bound of its own**: an `all` is as long as the machine has keys, so read to the end of the line.
 
 It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may
