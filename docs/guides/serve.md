@@ -356,7 +356,7 @@ The key is the slot's number, 1 to 8, and `vfio-user` the path of the unix socke
 the rules of a card's `socket`: relative to the file's directory, `%n` for the node's number, which more than one node needs, at
 most 107 bytes, and no two devices with one socket, a card's included. A mapping that breaks them is refused with exit 2. Slots
 are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks. `functions` gives the device
-[virtual functions](#virtual-functions).
+[virtual functions](#virtual-functions), and `part` has it follow [a part of the machine](#a-slot-with-a-part).
 
 - **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
   `0xf.0` for slot 8; the device is alone on the bus behind it, with its virtual functions. No other device moves for it. A slot
@@ -378,6 +378,59 @@ are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
   program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
   runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
   seconds that the node gives QEMU to answer, and the host is lost: the computer turns off.
+
+#### A slot with a part
+
+tyto's machine may have a part for the card that the slot holds. Without more the two know nothing of each other: pull the part,
+and the guest still has the card. `part` names it, as the platform's `hardware.yaml` does:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card}
+```
+
+The device is then in the guest for as long as the part works: it and all that carries it are in, it has power, no interrupted
+flash left it dark, and its link is up where it has one. A part that the machine does not have, or that two slots name, is
+refused with exit 2.
+
+- **It goes once the guest lets go of it.** Any act or fault that takes the part out, its power or its link has the guest asked for
+  the device by ACPI, as for an orderly removal. The device works until the guest's operating system has let go of it, which takes
+  Linux some milliseconds where no driver has it, and as long as the driver takes where one has. Then the connection to the other
+  program ends. A card that is pulled from a running server gives the guest no such time: its driver finds the device gone. No act
+  on the machine waits for the guest.
+- **A guest that does not let go** has the device still, and it works: a firmware, an operating system without ACPI hot plug, or a
+  guest that is stopped. It is asked again each 5 seconds, so an operating system that was only starting lets go some seconds after
+  it is up. Any reset, the guest's own too, and a power-off end it.
+- **It comes back** with the part, by a new connection, which the other program can take for the card's power as at a power-on. A
+  `machine-reseat` or `machine-replace` of a part that is in takes the old device out and puts a new one in, once the guest has
+  let go of the old one. So does a reset of the host that cuts the part's power for a moment.
+- **At a start** of the host a part that does not work has an empty port, and nobody need listen at its socket.
+- **Where the guest differs** from the machine, a divergence says so, as `host-boot`, until it is over:
+
+  | words | what is so |
+  |---|---|
+  | slot 1 with no program at its socket | the part is back and nobody listens. The host runs on, and the node looks again each 5 seconds |
+  | slot 1 with its old device still, as the guest has not let go of it | the part has gone, back or not, and the guest was asked again after 5 seconds |
+  | slot 1 with a device that the program of the host did not take | QEMU refused it, or the other program did not answer in 5 seconds: the log has what QEMU said. The next try is when the part has gone and come back, or at the next start |
+  | slot 1 without its device, as the guest let go of it | someone turned the slot off in the guest. The device is back as above |
+  | slot 1 without its device until the host's next start, as it has virtual functions | see below |
+
+- **The other program is stopped, but not dead.** QEMU waits 5 seconds for it as the guest lets go of the device, and 5 more as it
+  is given the new one, which it then does not take. Where the guest's driver talks to the device meanwhile, each access waits as
+  long, and the host may be lost, as with a slot without a part. While QEMU waits it takes no other command: a reset, a press of
+  the power button, and a change of the virtual media or the cables wait too, and so does what is asked after them. A forced
+  power-off alone does not.
+- **Virtual functions** go with the device. But QEMU keeps their connections until it ends, and cannot be given them again. So the
+  device is back when QEMU next starts for the host, as at a power cycle. Turn the computer off before you take such a card out,
+  as with a real one.
+- **The link.** The guest reads the width and the speed that the other program's device tells, at the device and at the port, and
+  not the width that the part has in the machine: QEMU has no way to be told it. A width of 0, by `machine-link` or a bad seat, is
+  a part without a device. The empty port still reads as trained at the best that it can be.
+- **Memory.** The firmware leaves room in a port that is empty as the guest starts. A 32-bit memory region of 16 MiB found none
+  there once the device came, where one of 1 MiB did, and 64-bit prefetchable ones of 4 GiB.
+- **With `pci-layout`** the functions of the layout that have the same `part`, or one that it carries by `board`, and what is
+  below them, are not shown, as the slot has the device. The ports of the layout above them stay, with nothing behind them. The
+  `divergences` count what is left out.
 
 #### Virtual functions
 
@@ -464,11 +517,12 @@ driver that a cluster installs because it saw the numbers.
   whose link is down as trained at the least, as QEMU has none that is down. A port reads the link of what is behind it, and one
   with nothing behind it, or a switch, as trained at the best it can be. A stand-in on bus 00 itself shows no link. A subsystem or
   a revision that is unsaid is 0.
-- **Parts that are out.** A function of which the layout names the `part` is there while that part is, and has power. Pull the
-  part, or cut its power, and the function is gone with all that is below it when QEMU is next started for the host: at a
-  power-on, at the end of a power cycle, and at a reset that gives the boot a target or the like. Until then the guest keeps it.
-  A function with no `part` is always there, so a layout made without the parts never changes. Where function 0 of a device is
-  out, the whole device is, with what is below it, as a guest does not find the others without it.
+- **Parts that are out.** A function of which the layout names the `part` is there while that part works, as [the device of a
+  slot](#a-slot-with-a-part) is. Pull the part, or cut its power or its link, and the function is gone with all that is below it
+  when QEMU is next started for the host: at a power-on, at the end of a power cycle, and at a reset that gives the boot a target
+  or the like. Until then the guest keeps it. A function with no `part` is always there, so a layout made without the parts never
+  changes. Where function 0 of a device is out, the whole device is, with what is below it, as a guest does not find the others
+  without it. A part that a slot has is the slot's device alone.
 - **A move to another level** leaves the layout as it was opened. A boot that finds nothing to boot has none.
 
 What QEMU cannot show is left out with all that is below it, and the run's `divergences` list each reason as `host-boot`, with the

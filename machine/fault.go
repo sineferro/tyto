@@ -211,6 +211,7 @@ func (m *Core) reseat(tx *txn, part string) {
 		}
 	}
 	m.interrupt(tx, seated)
+	tx.lost = append(tx.lost, seated...)
 	m.realise(tx, seated, string(ACCycle))
 	if in {
 		m.supply(tx, seated)

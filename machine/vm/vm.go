@@ -45,7 +45,7 @@
 // takes only as it starts. The order that the guest's firmware has comes back as one of Config.Options, as the process
 // ends, at its guest's reset and at its handover to a boot entry, and is told where it is not the one last told or given.
 //
-// Each order of a start, reset, media or cable carries what is attached. A port whose cable is out, or whose other end is
+// Each order of a start, reset, media, cable or part carries what is attached. A port whose cable is out, or whose other end is
 // down, is the link of its card, set down in the process, and a process that is new has the links as they are before its
 // guest runs. Each image is fetched, on a goroutine of its own, to a file in the directory, within bounds of size, silence
 // and time, and plugged as a read-only USB device on the controller mediaUSB, for a guest that runs and, before it is let
@@ -83,6 +83,20 @@
 // The device of a slot may have virtual functions, each served at a socket of its own and given to the program with the physical
 // one, on the one bus of the slot. They are there for the guest once its driver turns them on, and one that has no program at a
 // start is named by its number. Open tries the program with one, from a socket of ours.
+//
+// The device of a slot that names a part of the machine is there while the orders have that part work, and is taken out and put
+// in anew where the part has gone and come back. It goes as in an orderly removal: the guest is asked, by ACPI, and has a device
+// that works until its operating system, or a reset, has let go of it. A card that is pulled from a running computer gives no
+// such time, but a driver that finds its device gone may wait for it for minutes, and a guest that does not let go cannot power
+// off. The program that serves it is let go of as the guest does, and only then can a new one come, by a new connection. No order
+// waits for either: a goroutine of the process does, asks the guest again, and looks at a socket that no program is at until one
+// is. It holds no lock that an order takes while the program waits for the one that serves a device. But the program's monitor
+// takes one command at a time, so an order that has one, as a reset, a press, a pause, and a change of the media or the cables
+// do, waits for that, and so do the orders after it; a kill has none. A start needs no program for a part that does not work.
+// Unmet has a word for each slot whose guest has the old device after it was asked again, or whose part works and whose device
+// is not there. A device with virtual functions goes the same way, and they with it, but QEMU keeps their connections until it
+// ends, so that the device is back at the next launch. The guest is not shown the width that the part's link has, as QEMU copies
+// that from the device; a part whose link is down is one that does not work.
 //
 // Where Config.PCI is given the guest is shown the layout beside its own devices, none of which moves: the root buses, the
 // ports and the switches, and for each endpoint a stand-in with its numbers, which has nothing behind them. What the program
@@ -216,8 +230,11 @@ type Config struct {
 	Slots     Slots
 	// PCI is the layout of the computer's PCI functions, which the guest is shown as far as the program can; nil shows none.
 	PCI []platform.PCIFunction
-	// Fitted says whether a part of the machine is there and has power, as a process that runs the host starts: the functions of
-	// one that is not are left out with all below them. It must not wait for the machine. Nil has every part there.
+	// Boards is the part that carries each part of the machine that one does. A part that a slot has is not shown, nor what it
+	// carries.
+	Boards map[string]string
+	// Fitted says whether a part of the machine works, as a process that runs the host starts: the functions of one that does not
+	// are left out with all below them. It must not wait for the machine. Nil has every part work.
 	Fitted func(part string) bool
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
@@ -264,8 +281,9 @@ type VM struct {
 	endBase context.CancelFunc
 	dev     sync.Mutex // one device given or taken at a time; before mu
 	slots   map[string]*slot
-	cables  map[string]bool // the ports that are not up, by their ids
-	pend    *pending        // a launch that waits for its images
+	cables  map[string]bool   // the ports that are not up, by their ids
+	parts   map[string]uint64 // the parts of the slots that work, and how many times each has gone
+	pend    *pending          // a launch that waits for its images
 	// deleted are the devices that a process was asked to delete and has not said are gone, which wait for the word.
 	deleted map[string]chan struct{}
 
@@ -365,7 +383,7 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	if err := checkNetwork(c); err != nil {
 		return nil, err
 	}
-	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots,
+	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots, boards: c.Boards,
 		redirects: len(c.Redirects) != 0, state: c.State != nil})
 	if c.PCI != nil && len(layout.devices) == 0 {
 		return nil, ErrNoLayout

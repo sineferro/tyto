@@ -71,6 +71,8 @@ func (c cardFile) network(at func(string) string) vm.Network {
 // slotFile is the mapping of one slot in the mapping slots of the settings file.
 type slotFile struct {
 	VFIOUser string `yaml:"vfio-user"`
+	// Part is the part of the machine that the device follows, any that it has, or none.
+	Part *string `yaml:"part"`
 	// Functions are the device's virtual functions.
 	Functions *functionsFile `yaml:"functions"`
 }
@@ -242,10 +244,14 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 		h.Slots = vm.Slots{}
 		for number, s := range f.Slots {
 			n, _ := strconv.Atoi(number) // what is no number does not come back as it was written
-			if strconv.Itoa(n) != number || s == nil {
+			if strconv.Itoa(n) != number || s == nil ||
+				s.Part == nil && keyed(valued(valued(doc, "slots"), number), "part") || s.Part != nil && *s.Part == "" {
 				return bad(slotRules)
 			}
 			slot, virtual := vm.Slot{Socket: at(s.VFIOUser)}, s.Functions
+			if s.Part != nil {
+				slot.Part = *s.Part
+			}
 			if functions := valued(valued(valued(doc, "slots"), number), "functions"); functions != nil {
 				if virtual == nil || virtual.Count == 0 {
 					return bad(slotRules)
@@ -257,7 +263,12 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 			}
 			h.Slots[n] = slot
 		}
-		if len(h.Slots) == 0 || h.Slots.Check() != nil {
+		err := h.Slots.Check()
+		if part, ok := errors.AsType[*vm.PartError](err); ok {
+			return nil, exit.Usagef("--vm: slots %d and %d both name %q, and a part is the device of one slot alone", part.Slot,
+				part.Another, part.Part)
+		}
+		if len(h.Slots) == 0 || err != nil {
 			return bad(slotRules)
 		}
 	}
@@ -270,7 +281,9 @@ const numberRules = "memory, processors, disk, a card's speed and the count of a
 const slotRules = "slots gives slots of the guest by number, 1 to 8, each a mapping with vfio-user: the path, no longer " +
 	"than a unix socket's may be, at which another program serves the slot's device, and functions where the device has " +
 	"virtual functions: a mapping with count and vfio-user, the path at which each is served, with %f for its number, which no " +
-	"other path has. The devices of all slots have at most 128 functions together, the physical ones counted. Slots are for Linux"
+	"other path has; and part where the device is that of a part of the machine: the part's name in the platform's " +
+	"hardware.yaml, a part that no other slot names. The devices of all slots have at most 128 functions together, the " +
+	"physical ones counted. Slots are for Linux"
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
 	"is of http or https and holds no login"
@@ -376,6 +389,10 @@ func hostRefused(err error, sandboxed bool) error {
 	if card, ok := errors.AsType[*node.CardError](err); ok {
 		return exit.Usagef("--vm: cards names %q, which is the Id of no EthernetInterface that the computer has a "+
 			"network card for", card.Port)
+	}
+	if part, ok := errors.AsType[*node.PartError](err); ok {
+		return exit.Usagef("--vm: slot %d names %q, which is no part of the machine: give the name of one of the components in "+
+			"the platform's hardware.yaml, or no part", part.Slot, part.Part)
 	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
 		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket"},

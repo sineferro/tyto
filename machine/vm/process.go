@@ -52,6 +52,10 @@ type proc struct {
 
 	report *report // the port that its guest reads the machine's state on; nil where it has none
 
+	fittings []*fitting    // the devices of the slots with a part
+	stir     chan struct{} // has the goroutine that tends them look
+	pulling  sync.Mutex    // held as the guest is asked for some of them, so that a reset comes after that; before the VM's lock
+
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
 
 	rc      syscall.RawConn // our end of the console, for reading; nil where the streams could not be made
@@ -61,7 +65,8 @@ type proc struct {
 
 // newProc is a run of path that is yet to be started. One whose streams cannot be made fails as it is run.
 func newProc(path string, args []string, stderr io.Writer, start uint64, more ...*os.File) *proc {
-	p := &proc{Process: qemu.New(path, args, stderr, more...), start: start}
+	p := &proc{Process: qemu.New(path, args, stderr, more...), start: start,
+		stir: make(chan struct{}, 1)}
 	if p.Err == nil {
 		p.rc, p.Err = p.Console.(syscall.Conn).SyscallConn()
 	}
@@ -75,6 +80,9 @@ func (v *VM) launch(start, resets uint64, b backend.Boot, stopped bool) {
 		return
 	}
 	v.give(p)
+	if len(p.fittings) > 0 {
+		v.goroutine(func() { v.tend(p) })
+	}
 	if stopped {
 		v.mu.Lock()
 		p.stopped = true
@@ -97,6 +105,8 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	var g given
 	var unmade error    // what the program is not run for
 	var unserved string // the slots that it is not run for
+	var fits []*fitting
+	var with Slots
 	switch {
 	case host && b.Nothing:
 		// A copy, since the firmware strips the entries of devices that are not there from the variables it runs on. Where the
@@ -115,10 +125,13 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			!v.set.NoSandbox),
 			networkArgs(v.cards, v.cfg.Network)...)
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
-		args = append(args, v.cfg.Slots.args(v.set.Memory, host)...)
+		if host {
+			fits, with = v.fit()
+		}
+		args = append(args, v.cfg.Slots.args(v.set.Memory, with)...)
 		if host {
 			v.st.mu.Lock()
-			if unserved = v.slotsUnserved(); unserved != "" {
+			if unserved = v.slotsUnserved(with); unserved != "" {
 				unmade = errUnserved
 			}
 			v.st.mu.Unlock()
@@ -162,7 +175,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		stderr = few
 	}
 	p := newProc(v.set.QEMU, args, stderr, start, inherited...)
-	p.report, p.few = port, few
+	p.report, p.few, p.fittings = port, few, fits
 	if unmade != nil {
 		p.Err = unmade
 	}
@@ -251,12 +264,12 @@ const (
 	unanswering = "its program did not answer in time, and was ended"
 )
 
-// slotsUnserved is the cause of a loss for the slots that have a socket at which no program listens, none where there is no such
-// slot, the store's lock held. Unmet names each too: QEMU ends for it, and says so only in words of its own.
-func (v *VM) slotsUnserved() string {
+// slotsUnserved is the cause of a loss for those of slots that have a socket at which no program listens, none where there is no
+// such slot, the store's lock held. Unmet names each too: QEMU ends for it, and says so only in words of its own.
+func (v *VM) slotsUnserved(slots Slots) string {
 	var causes []string
-	for _, n := range slices.Sorted(maps.Keys(v.cfg.Slots)) {
-		slot := v.cfg.Slots[n]
+	for _, n := range slices.Sorted(maps.Keys(slots)) {
+		slot := slots[n]
 		absent := slot.absent()
 		if len(absent) == 0 {
 			continue
@@ -277,12 +290,12 @@ func (v *VM) nameSlots(p *proc) string {
 	v.st.mu.Lock()
 	defer v.st.mu.Unlock()
 	v.mu.Lock()
-	lost := !p.ours && !p.off && !p.nothing
+	lost, slots := !p.ours && !p.off && !p.nothing, v.fitted(p)
 	v.mu.Unlock()
 	if !lost {
 		return ""
 	}
-	return v.slotsUnserved()
+	return v.slotsUnserved(slots)
 }
 
 var errUnserved = errors.New("vm: no program at a slot's socket")

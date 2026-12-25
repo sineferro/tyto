@@ -54,13 +54,20 @@ type attachment struct {
 	leaving   bool      // the guest turned itself off in time to restart, and its power-off has not ended
 	handover  string    // the one the guest's firmware made while its POST was hung, keptFound or keptNothing; "" for none
 
-	attached backend.Attached // what the backend was last told of its computer's media and cables
+	attached backend.Attached     // what the backend was last told of what is attached to its computer
+	parts    map[string]*presence // the parts that it names; nil for a backend that names none
 
 	boot    backend.Boot // what the last start or reset was given
 	request string       // the boot request it was given and has yet to take, as the region has it, "" for none
 	ignored bool         // whether that request is one the boot ignores
 	written uint64       // how many orders its boots were given since the backend was attached
 	missed  bool         // the boot could not be given the last of them
+}
+
+// presence is whether a part works, and how many times it has stopped.
+type presence struct {
+	works bool
+	gone  uint64
 }
 
 // forget drops what the end of a start, or a reset of it, leaves of no use: a restart asked for, and a handover kept for the
@@ -137,7 +144,14 @@ func (m *Core) Attach(computer string, b Backend) error {
 			return
 		}
 		_, bare := b.(backend.Software)
-		m.computers[computer].att = &attachment{queue: &orderQueue{b: b}, bare: bare}
+		a := &attachment{queue: &orderQueue{b: b}, bare: bare}
+		if p, ok := b.(backend.Parts); ok && len(p.Parts()) > 0 {
+			a.parts = map[string]*presence{}
+			for _, part := range p.Parts() {
+				a.parts[part] = &presence{}
+			}
+		}
+		m.computers[computer].att = a
 		m.computers[computer].ordered = m.head.text(statekey.Region(computer, statekey.BootEntries)) != ""
 		m.align()
 		err = nil
@@ -235,8 +249,51 @@ func (m *Core) align() {
 	}
 }
 
+// works says whether a part does what it is there for: it is in, has power, is not dark, and its link is up where it has one.
+// Its power is that of the nearest part up from it that has one of its own; where none has, it is the computer's, which is there
+// for as long as its host runs.
+func (m *Core) works(get func(statekey.Key) (Value, bool), part string) bool {
+	_, known := m.hw.Components[part]
+	_, dark := get(statekey.Faulted(part, statekey.FaultDark))
+	if _, linked := m.pl.links[part]; !known || dark || linked && m.shown(get, part) == "0" {
+		return false
+	}
+	powered := false
+	for p := part; p != ""; p = m.hw.Components[p].Board {
+		if _, out := get(statekey.Faulted(p, statekey.FaultAbsent)); out {
+			return false
+		}
+		if power, has := get(statekey.Region(p, statekey.PowerRegion)); has && !powered {
+			if power.Text != statekey.PowerOn {
+				return false
+			}
+			powered = true
+		}
+	}
+	return true
+}
+
+// Works says whether a part works, as a Parts backend is told of its own, by what readers are shown now: it waits for no step.
+func (m *Core) Works(part string) bool { return m.works(m.View().Value, part) }
+
+// attend takes how the parts that a backend names are now, those of lost having gone meanwhile, back or not, and says whether
+// that is another than it was.
+func (m *Core) attend(a *attachment, lost []string) bool {
+	changed := false
+	for part, p := range a.parts {
+		works := m.works(m.head.Value, part)
+		if p.works && (!works || slices.Contains(lost, part)) {
+			p.gone++
+			changed = true
+		}
+		changed = changed || works != p.works
+		p.works = works
+	}
+	return changed
+}
+
 // attachedOf is what is attached to a computer, as the machine holds it now.
-func (m *Core) attachedOf(computer string) backend.Attached {
+func (m *Core) attachedOf(computer string, a *attachment) backend.Attached {
 	images, ports := map[string]string{}, []string{}
 	for k, v := range m.head.all() {
 		p := k.Parts()
@@ -261,22 +318,34 @@ func (m *Core) attachedOf(computer string) backend.Attached {
 		b, _ := json.Marshal(ports)
 		out.Cables = string(b)
 	}
+	if a.parts != nil {
+		m.attend(a, nil)
+		working := map[string]uint64{}
+		for part, p := range a.parts {
+			if p.works {
+				working[part] = p.gone
+			}
+		}
+		b, _ := json.Marshal(working)
+		out.Parts = string(b)
+	}
 	return out
 }
 
 // tell is what a start or reset of a computer's backend is told of what is attached, which the attachment then holds as told.
 func (m *Core) tell(c string, a *attachment) backend.Attached {
-	a.attached = m.attachedOf(c)
+	a.attached = m.attachedOf(c, a)
 	return a.attached
 }
 
 // reconcile tells the backend of a computer that runs what is attached to it, where that is not what it was last told.
 func (m *Core) reconcile(c string, a *attachment) {
-	now := m.attachedOf(c)
+	now := m.attachedOf(c, a)
 	for _, o := range []struct {
 		op      backend.Op
 		changed bool
-	}{{backend.Media, now.Media != a.attached.Media}, {backend.Cable, now.Cables != a.attached.Cables}} {
+	}{{backend.Media, now.Media != a.attached.Media}, {backend.Cable, now.Cables != a.attached.Cables},
+		{backend.Part, now.Parts != a.attached.Parts}} {
 		if o.changed {
 			order := backend.Order{Op: o.op, Start: a.last, Resets: a.resets, Attached: now}
 			m.given = append(m.given, hostOrder{computer: c, Order: order})
@@ -340,6 +409,11 @@ func (m *Core) restart(computer string, at, now time.Time) {
 func (m *Core) number(tx *txn) {
 	for _, c := range tx.ordered {
 		m.computers[c].ordered = true
+	}
+	for _, c := range slices.Sorted(maps.Keys(m.computers)) {
+		if a := m.computers[c].att; a != nil && m.attend(a, tx.lost) {
+			m.told(tx, c, backend.Part) // last, so that a kill of the same act has nothing taken out before it
+		}
 	}
 	for _, o := range tx.orders {
 		a := m.computers[o.computer].att
@@ -408,7 +482,7 @@ func (m *Core) number(tx *txn) {
 		switch o.Op {
 		case backend.Start, backend.Reset:
 			o.Boot, o.Attached = m.carry(o.computer, a), m.tell(o.computer, a)
-		case backend.Media, backend.Cable:
+		case backend.Media, backend.Cable, backend.Part:
 			// A change undone before its order is given leaves the backend with what it was told.
 			was := a.attached
 			if o.Attached = m.tell(o.computer, a); o.Attached == was {
@@ -454,7 +528,7 @@ func (q *orderQueue) give(o backend.Order) {
 				return w.Op == backend.Pause || w.Op == backend.Resume
 			})
 		}
-	case backend.Media, backend.Cable:
+	case backend.Media, backend.Cable, backend.Part:
 		q.supersede(o.Op)
 	case backend.Type:
 		if n := len(q.waiting); n > 0 && q.waiting[n-1].Op == backend.Type && q.waiting[n-1].Start == o.Start {

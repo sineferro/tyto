@@ -79,9 +79,11 @@ that of the other), speed, in Mb/s, that the guest reads of the card, and model,
 card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is in the
 guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device, and
 functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at most
-128 functions over all slots; the node connects at each start of the virtual machine, and the host does not start where
-nobody listens; on Linux alone.
-With state-port: true the guest
+128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the platform's
+hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the host does
+not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
+need listen, and the node connects anew when it comes back, or at the next start for a device with virtual functions.
+Slots are for Linux alone. With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot

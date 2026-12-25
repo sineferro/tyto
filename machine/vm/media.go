@@ -85,16 +85,22 @@ type pending struct {
 
 // attach has what is attached to the computer be what att says, all of it: a slot that holds another image than it did, or none,
 // lets go of that, and one with a new image has it fetched on a goroutine of its own, which no order waits for. A cable that is
-// out is pulled from its card, and one that is not is put back. It is for the goroutine of an order.
+// out is pulled from its card, and one that is not is put back; the device of a slot that has a part goes and comes with that.
+// It is for the goroutine of an order.
 func (v *VM) attach(att backend.Attached) {
 	var want map[string]string
 	var out []string
+	var parts map[string]uint64
 	mediaOK := att.Media == "" || json.Unmarshal([]byte(att.Media), &want) == nil
 	cablesOK := att.Cables == "" || json.Unmarshal([]byte(att.Cables), &out) == nil
+	partsOK := att.Parts == "" || json.Unmarshal([]byte(att.Parts), &parts) == nil
 	v.mu.Lock()
 	if v.closed {
 		v.mu.Unlock()
 		return
+	}
+	if partsOK {
+		v.parts = parts
 	}
 	if cablesOK {
 		v.cables = map[string]bool{}
@@ -520,7 +526,7 @@ func (v *VM) unexpect(id string) {
 }
 
 // deletedEvent takes the program's word that a device is gone.
-func (v *VM) deletedEvent(data json.RawMessage) {
+func (v *VM) deletedEvent(p *proc, data json.RawMessage) {
 	var d struct{ Device string }
 	if json.Unmarshal(data, &d) != nil {
 		return
@@ -531,14 +537,16 @@ func (v *VM) deletedEvent(data json.RawMessage) {
 		close(ch)
 		delete(v.deleted, d.Device)
 	}
+	p.letGo(d.Device)
 }
 
-// relink puts the cables of the process that runs as they are.
+// relink puts the cables of the process that runs as they are, and has its slots looked at.
 func (v *VM) relink() {
 	v.dev.Lock()
 	defer v.dev.Unlock()
 	if p, c := v.live(); p != nil {
 		v.links(p, c)
+		p.wake()
 	}
 }
 
@@ -563,7 +571,7 @@ func (v *VM) links(p *proc, c *qmp.Client) {
 	}
 }
 
-// words are what could not be given of the images, by the slots' names.
+// words are what could not be given of the images, by the slots' names, and of the slots with a part, by their numbers.
 func (v *VM) mediaWords() []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -574,5 +582,12 @@ func (v *VM) mediaWords() []string {
 		}
 	}
 	slices.Sort(words)
+	if v.cur != nil {
+		for _, k := range v.cur.fittings {
+			if k.word != "" {
+				words = append(words, k.word)
+			}
+		}
+	}
 	return words
 }

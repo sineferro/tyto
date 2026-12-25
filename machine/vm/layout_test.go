@@ -160,6 +160,28 @@ func TestLayoutShows(t *testing.T) {
 	}
 }
 
+// A part that a slot names is the slot's device and nothing of the layout, with all that is below it and
+// all that the part carries.
+func TestLayoutBesideSlots(t *testing.T) {
+	fs := invented(t, "40:01.0 root 060400", "41:00.0 40:01.0 020000 card1", "41:00.1 40:01.0 020000 card1",
+		"40:02.0 root 060400", "42:00.0 40:02.0 060400 card2", "43:00.0 42:00.0 060400", "44:00.0 43:00.0 020000",
+		"40:03.0 root 060400", "45:00.0 40:03.0 020000 card3", "40:04.0 root 060400", "46:00.0 40:04.0 030200 chip1")
+	got := layoutOf(fs, ownDevices{slots: Slots{1: {Part: "card1"}, 2: {Part: "card2"}, 3: {}},
+		boards: map[string]string{"chip1": "module1", "module1": "card1", "card1": "chassis", "card3": "chassis"}})
+	var shown []string
+	for _, d := range got.devices {
+		shown = append(shown, d.Address.String())
+	}
+	if want := []string{"0000:40:01.0", "0000:40:02.0", "0000:40:03.0", "0000:40:04.0",
+		"0000:45:00.0"}; !slices.Equal(shown, want) {
+		t.Errorf("the guest is shown %q, want %q", shown, want)
+	}
+	want := []string{"PCI functions left out, of a part that a slot has, or of one on it: 6"}
+	if !slices.Equal(got.words(), want) {
+		t.Errorf("the words are %q, want %q", got.words(), want)
+	}
+}
+
 // A root of domain 0000 has its own number where there is room, and every other one the first number that has it.
 func TestLayoutRoots(t *testing.T) {
 	ports := func(root string, n int) (lines []string) {

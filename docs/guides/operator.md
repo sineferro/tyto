@@ -93,7 +93,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -123,12 +123,13 @@ or cycle, a move to another level, and the node's own restart after a panic; a r
 one. On a relayed controller down after a panic the act is taken, 204, and changes nothing a client sees: the controller
 stays down, and the `controller-reset` that brings it back ends the stop.
 
-A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated badly
-while it sits badly; a reseat sets the width back to the link's own. An offset set under a hold or a freeze shows once a
-`machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
-that could drive it past the largest number it can be written as, from the value it was given where it is an input given
-one, is refused 400, and so is one written with a leading zero or as `-0`, and any of a signal that the hardware file
-fixes in exponent form.
+A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated
+badly while it sits badly; a reseat sets the width back to the link's own. A guest whose [slot names the
+part](serve.md#a-slot-with-a-part) is asked to let go of its device at a width of 0, and sees no other width. An offset
+set under a hold or a freeze shows once a `machine-release` ends the hold; a second release ends the offset. An offset
+the signal's range cannot take, such as one that could drive it past the largest number it can be written as, from the
+value it was given where it is an input given one, is refused 400, and so is one written with a leading zero or as `-0`,
+and any of a signal that the hardware file fixes in exponent form.
 
 A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
 it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a

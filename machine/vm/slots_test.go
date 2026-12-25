@@ -14,7 +14,9 @@ import (
 )
 
 func TestSlotsCheck(t *testing.T) {
-	with := func(count int, socket string) Slots { return Slots{1: {"/r/a", Functions{count, socket}}} }
+	with := func(count int, socket string) Slots {
+		return Slots{1: {Socket: "/r/a", Functions: Functions{count, socket}}}
+	}
 	longest := "/" + strings.Repeat("a", qemu.MaxSocket-1)
 	for _, c := range []struct {
 		name string
@@ -25,6 +27,8 @@ func TestSlotsCheck(t *testing.T) {
 		{"the first and the last", Slots{1: {Socket: "/r/a"}, MaxSlots: {Socket: "/r/b"}}, runtime.GOOS == "linux"},
 		{"a slot before the first", Slots{0: {Socket: "/r/a"}}, false},
 		{"a slot past the last", Slots{MaxSlots + 1: {Socket: "/r/a"}}, false},
+		{"a part each, and none for two", Slots{1: {Socket: "/r/a", Part: "c"}, 2: {Socket: "/r/b", Part: "d"},
+			3: {Socket: "/r/c"}, 4: {Socket: "/r/d"}}, runtime.GOOS == "linux"},
 		{"no socket", Slots{1: {Socket: ""}}, false},
 		{"a socket by no whole path", Slots{1: {Socket: "a"}}, false},
 		{"a path of as many characters as there may be", Slots{1: {Socket: longest}}, runtime.GOOS == "linux"},
@@ -32,10 +36,10 @@ func TestSlotsCheck(t *testing.T) {
 		{"the number of a virtual function in the slot's own path", Slots{1: {Socket: "/r/a%f"}}, false},
 		{"as many virtual functions as there may be", with(MaxFunctions-1, "/r/a.%f"), runtime.GOOS == "linux"},
 		{"one virtual function more", with(MaxFunctions, "/r/a.%f"), false},
-		{"as many functions in two slots as there may be", Slots{1: {"/r/a", Functions{63, "/r/a.%f"}}, 2: {"/r/b",
-			Functions{63, "/r/b.%f"}}}, runtime.GOOS == "linux"},
-		{"one function more in two slots", Slots{1: {"/r/a", Functions{63, "/r/a.%f"}}, 2: {"/r/b", Functions{64, "/r/b.%f"}}},
-			false},
+		{"as many functions in two slots as there may be", Slots{1: {Socket: "/r/a", Functions: Functions{63, "/r/a.%f"}},
+			2: {Socket: "/r/b", Functions: Functions{63, "/r/b.%f"}}}, runtime.GOOS == "linux"},
+		{"one function more in two slots", Slots{1: {Socket: "/r/a", Functions: Functions{63, "/r/a.%f"}},
+			2: {Socket: "/r/b", Functions: Functions{64, "/r/b.%f"}}}, false},
 		{"no virtual function, with a socket", with(0, "/r/a.%f"), false},
 		{"fewer than no virtual functions", with(-1, "/r/a.%f"), false},
 		{"one virtual function at a path without its number", with(1, "/r/b"), runtime.GOOS == "linux"},
@@ -55,9 +59,19 @@ func TestSlotsCheck(t *testing.T) {
 	}
 }
 
+// A part that two slots name is told with the first two of them.
+func TestSlotsOfOnePart(t *testing.T) {
+	err := Slots{5: {Socket: "/r/a", Part: "c"}, 3: {Socket: "/r/b", Part: "c"}, 8: {Socket: "/r/c", Part: "c"}}.Check()
+	part, ok := errors.AsType[*PartError](err)
+	if runtime.GOOS == "linux" && (!ok || *part != PartError{"c", 3, 5} || !errors.Is(err, ErrSettings)) {
+		t.Errorf("Check = %v", err)
+	}
+}
+
 func TestSlotsFor(t *testing.T) {
-	s := Slots{1: {Socket: "/r/%n/a%n"}, 2: {"/r/b", Functions{2, "/r/%n/b%f"}}}
-	if got := s.For(7); !maps.Equal(got, Slots{1: {Socket: "/r/7/a7"}, 2: {"/r/b", Functions{2, "/r/7/b%f"}}}) {
+	s := Slots{1: {Socket: "/r/%n/a%n"}, 2: {Socket: "/r/b", Functions: Functions{2, "/r/%n/b%f"}}}
+	if got := s.For(7); !maps.Equal(got, Slots{1: {Socket: "/r/7/a7"},
+		2: {Socket: "/r/b", Functions: Functions{2, "/r/7/b%f"}}}) {
 		t.Errorf("for node 7: %v", got)
 	}
 	if s[1].Socket != "/r/%n/a%n" {

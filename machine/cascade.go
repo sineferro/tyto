@@ -54,6 +54,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 	case "ac-loss", "power-off", "standby", "dc-cycle", "ac-cycle":
 		// A part that loses its power ends its apply. No chart takes a controller's this way: it is on standby power.
 		m.interrupt(tx, []string{part})
+		tx.lost = m.riders(append(tx.lost, part), part)
 		if _, computer := m.hw.Computers[part]; computer {
 			m.told(tx, part, backend.Kill)
 		}

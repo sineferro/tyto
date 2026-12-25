@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/testing/machines"
@@ -21,6 +23,7 @@ import (
 	"github.com/sineferro/tyto/internal/vfiouser"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
+	"github.com/sineferro/tyto/operator"
 )
 
 // slotVendor makes the devices of the slots, whose memory is one page each.
@@ -39,24 +42,37 @@ func function(device uint16, virtual bool) *vfiouser.Device {
 	return d
 }
 
+// slotServer is a function that is served: how many programs have connected, and a word for one that has left.
+type slotServer struct {
+	connected atomic.Int32
+	left      chan struct{}
+}
+
 // serveFunction has the device answer each program that connects to the socket at path, until the test ends.
-func serveFunction(t *testing.T, path string, d *vfiouser.Device) {
+func serveFunction(t *testing.T, path string, d *vfiouser.Device) *slotServer {
 	t.Helper()
 	l, err := net.Listen("unix", path)
 	testkit.Must(t, err)
 	t.Cleanup(func() { l.Close() })
+	s := &slotServer{left: make(chan struct{}, 1)}
 	go func() {
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
+			s.connected.Add(1)
 			go func() {
 				defer c.Close()
 				_ = d.Serve(c)
+				select {
+				case s.left <- struct{}{}:
+				default:
+				}
 			}()
 		}
 	}()
+	return s
 }
 
 // takesFunctions skips the test where tyto refuses the program for want of virtual functions.
@@ -135,6 +151,78 @@ func TestHostSlotFunctions(t *testing.T) {
 		}
 		if !slices.Equal(still, shown) {
 			t.Errorf("with %d turned on the guest has %q of the layout, want %q as before", count, still, shown)
+		}
+	})
+}
+
+// The device of a slot that names a part goes and comes with the part while the guest runs: it answers until the guest has let go
+// of it, which ends the connection to the program that serves it, and is back by a new one. The next power-on has it as the part
+// is by then. The PCI layout does not show the part a second time.
+func TestHostSlotPart(t *testing.T) {
+	qemu, img := realHost(t)
+	t.Run("T-HOST-106", func(t *testing.T) {
+		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`),
+			machines.Write("platforms/counted/pci/host/invented.yaml", inventedLayout))
+		cfg.Host.PCILayout = true
+		path := filepath.Join(testkit.SocketDir(t), "card")
+		card := serveFunction(t, path, function(1, true))
+		cfg.Host.Slots = vm.Slots{1: {Socket: path, Part: "card1"}}
+		h := serveHostOn(t, cfg, img, "", journeyClock())
+		// has waits until the guest has the device or has not, and wants as many connections as there have been by then.
+		const uncounted = -1
+		has := func(when string, there bool, connections int32) {
+			t.Helper()
+			const slot, layouts = "0000:00/08.0/00.0=fff1:0001,", "=bbbb:0002,"
+			for until := time.Now().Add(failsafe); ; {
+				got := h.layout()
+				if slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, layouts) }) {
+					t.Fatalf("%s: the layout shows the part too: %q", when, got)
+				}
+				if slices.ContainsFunc(got, func(f string) bool { return strings.HasPrefix(f, slot) }) == there {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatalf("%s: the guest has %q, want the device there = %t", when, got, there)
+				}
+			}
+			if got := card.connected.Load(); got != connections && connections != uncounted {
+				t.Errorf("%s: the program had %d connections, want %d", when, got, connections)
+			}
+		}
+		h.reset("On")
+		h.booted()
+		has("at the start", true, 1)
+		pid := h.pid()
+		testkit.Must(t, h.n.Host().Type("watch 0000:00/08.0/00.0\n"))
+		h.console.wait("watching")
+		h.act("remove", `{"component":"card1"}`)
+		if got := h.console.wait("watched"); len(got) != 0 {
+			t.Error("the device stopped answering before the guest let go of it")
+		}
+		has("with the part out", false, 1)
+		select {
+		case <-card.left:
+		case <-time.After(failsafe):
+			t.Error("the program's connection goes on once the guest has let go of the device")
+		}
+		h.act("reseat", `{"component":"card1"}`)
+		has("with the part back", true, 2)
+		h.act("replace", `{"component":"card1","serial":"SYN-CARD-0002"}`)
+		h.act("remove", `{"component":"card1"}`)
+		has("with the part out again, right after it was replaced", false, uncounted)
+		if got := h.pid(); got != pid {
+			t.Errorf("the host's process is %d, want %d still", got, pid)
+		}
+		h.off("ForceOff")
+		h.act("reseat", `{"component":"card1"}`)
+		before := card.connected.Load()
+		h.reset("On")
+		h.booted()
+		has("after a power cycle", true, before+1)
+		if got := h.n.Validity().Divergences; slices.ContainsFunc(got, func(d operator.Divergence) bool {
+			return d.Kind == operator.HostBoot && strings.Contains(d.What, "slot 1 ")
+		}) {
+			t.Errorf("the slot is named: %+v", got)
 		}
 	})
 }

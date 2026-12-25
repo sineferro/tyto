@@ -76,6 +76,13 @@ func (f *fakeSystem) SetFunctions(place string, n int) error {
 	f.vfs[place] = n
 	return nil
 }
+func (f *fakeSystem) Watch(place string, watching func()) error {
+	if _, ok := f.vfs[place]; !ok {
+		return errors.New("absent")
+	}
+	watching()
+	return f.pciErr
+}
 func (f *fakeSystem) DiskRead(dev string, off int64, n int) ([]byte, error) {
 	b, ok := f.media[dev]
 	if !ok || off < 0 || off > int64(len(b)) {
@@ -323,6 +330,17 @@ func TestIdentityCommands(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 		if got, want := serve(t, &fakeSystem{nicErr: errors.New("x")}, "macs\n"), "@@guest macs unavailable\n"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("watch says when it began and how it ended", func(t *testing.T) {
+		sys := &fakeSystem{vfs: map[string]int{"0000:00/08.0/00.0": 0}}
+		const line = "watch 0000:00/08.0/00.0\n"
+		got := serve(t, sys, "watch\n"+line)
+		sys.pciErr = errors.New("it stopped")
+		got += serve(t, sys, line)
+		want := "@@guest watched failed\n@@guest watching\n@@guest watched\n@@guest watching\n@@guest watched failed\n"
+		if got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})

@@ -130,16 +130,19 @@ func TestHostOpens(t *testing.T) {
 			t.Errorf("without a layout the start = %v, want %v", err, ErrNoPCILayout)
 		}
 	})
-	t.Run("a part is fitted while it is there and the nearest power up from it is on", func(t *testing.T) {
+	t.Run("a part is fitted while it works, and the VM is told what carries it", func(t *testing.T) {
 		cfg := levelRig(t, "counted", machines.Replace("platforms/counted/hardware.yaml", "  chassis: {kind: chassis}\n",
 			"  chassis: {kind: chassis}\n  chip1: {kind: chip, board: card1}\n"+
-				"  chip2: {kind: chip, board: card1}\n"),
+				"  chip2: {kind: chip, board: card1}\nlinks:\n  card1: {width: 8}\n"),
 			machines.Replace("platforms/counted/hardware.yaml", "hosts:\n", "  chip2: {parent: card1, regions: [power], "+
 				"parentEvents: {ac-loss: propagate, power-on: propagate, power-off: propagate}}\nhosts:\n"))
 		cfg.Host = hostCfg(t).Host
 		fs := hostsFaked(t)
 		n := modelServed(t, cfg).n
 		fitted := fs.opened()[0].cfg.Fitted
+		if got := fs.opened()[0].cfg.Boards; got["chip1"] != "card1" || got["card1"] != "" {
+			t.Errorf("the boards are %v", got)
+		}
 		is := func(what string, card, chip, chassis bool) {
 			t.Helper()
 			if a, b, c := fitted("card1"), fitted("chip1"), fitted("chassis"); a != card || b != chip || c != chassis {
@@ -147,6 +150,10 @@ func TestHostOpens(t *testing.T) {
 			}
 		}
 		is("on", true, true, true)
+		for _, width := range []int{0, 8} {
+			n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Link{Component: "card1", Width: width}})
+			is(fmt.Sprintf("the card's link at %d", width), width > 0, true, true)
+		}
 		absent := func(target string, back bool) {
 			t.Helper()
 			a := machine.Fault{Target: target, Name: statekey.FaultAbsent, Clear: back}

@@ -21,6 +21,7 @@ type txn struct {
 	sched []pending
 
 	wrote    []ConsoleWrite // what a host writes to its console
+	lost     []string       // the parts that went without power in it, which may have it again
 	unread   []string       // the computers whose hosts lose what was typed to them
 	orders   []hostOrder    // what the backends of computers are told, once it commits
 	ordered  []string       // the computers whose boot order it writes, other than by their guests' word

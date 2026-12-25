@@ -139,6 +139,22 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
 		}
 	})
+	t.Run("T-HOST-108", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("slots are for Linux")
+		}
+		got, err := hostSettings(vmFile(t,
+			"qemu: q\ndirectory: d\nslots: {1: {part: card1, vfio-user: /r/a}, 2: {vfio-user: /r/b}}\n"))
+		if want := (vm.Slots{1: {Socket: "/r/a", Part: "card1"}, 2: {Socket: "/r/b"}}); err != nil ||
+			!reflect.DeepEqual(got.Slots, want) {
+			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
+		}
+		_, err = hostSettings(vmFile(t,
+			"qemu: q\ndirectory: d\nslots: {1: {part: c, vfio-user: /r/a}, 2: {part: c, vfio-user: /r/b}}\n"))
+		if exit.Code(err) != 2 || !strings.Contains(err.Error(), `slots 1 and 2 both name "c"`) {
+			t.Errorf("one part for two slots: %v", err)
+		}
+	})
 	t.Run("a file has room for eight cards with all that one on sockets has, and eight slots with functions", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
@@ -151,9 +167,9 @@ func TestHostSettings(t *testing.T) {
 			text += "slots:\n"
 		}
 		for i := range slots {
-			text += fmt.Sprintf("  %d:\n    vfio-user: /site/c%d\n"+
+			text += fmt.Sprintf("  %d:\n    part: card%d\n    vfio-user: /site/c%d\n"+
 				"    functions:\n      count: 15\n      vfio-user: /site/c%d.%%f\n",
-				i+1, i, i)
+				i+1, i, i, i)
 		}
 		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots {
 			t.Errorf("settings %+v, %v", got, err)
@@ -228,6 +244,9 @@ func TestHostSettings(t *testing.T) {
 		"a slot that is nothing": "{1: }", "a slot with no socket": "{1: {}}", "a slot of no number": "{a: {vfio-user: /r/x}}",
 		"a slot past the last":                     "{9: {vfio-user: /r/x}}",
 		"a slot written with a zero":               "{1: {vfio-user: /r/x}, 01: {vfio-user: /r/y}}",
+		"a part that is nothing":                   "{1: {vfio-user: /r/x, part: }}",
+		"a part of no name":                        "{1: {vfio-user: /r/x, part: \"\"}}",
+		"a part with no socket":                    "{1: {part: c}}",
 		"functions that are nothing":               "{1: {vfio-user: /r/x, functions: }}",
 		"functions that are none":                  "{1: {vfio-user: /r/x, functions: {}}}",
 		"functions of no count":                    "{1: {vfio-user: /r/x, functions: {count: 0, vfio-user: /r/x%f}}}",
@@ -464,7 +483,8 @@ func TestHostRefused(t *testing.T) {
 	})
 	t.Run("a socket and a card that cannot be had are named, and two cards on one are told", func(t *testing.T) {
 		for want, err := range map[string]error{`"/site/a"`: &vm.SocketError{Path: "/site/a"},
-			`"eth.9"`: &node.CardError{Port: "eth.9"}, "two cards": vm.ErrShared} {
+			`"eth.9"`:              &node.CardError{Port: "eth.9"},
+			`slot 2 names "card9"`: &node.PartError{Slot: 2, Part: "card9"}, "two cards": vm.ErrShared} {
 			got := hostRefused(errors.Join(node.ErrHost, err), true)
 			if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
 				t.Errorf("the refusal is %v, want %s in it", got, want)

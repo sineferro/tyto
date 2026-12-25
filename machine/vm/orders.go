@@ -19,7 +19,7 @@ func (v *VM) Do(o backend.Order) {
 		v.stop(o.Start)
 	case backend.Reset:
 		v.reset(o.Start, o.Resets, o.Boot, o.Attached)
-	case backend.Media, backend.Cable:
+	case backend.Media, backend.Cable, backend.Part:
 		if v.current(o.Start) {
 			v.attach(o.Attached)
 		}
@@ -102,6 +102,9 @@ func (v *VM) stop(start uint64) {
 func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 	if v.current(start) {
 		v.attach(att)
+		if p, _ := v.live(); p != nil {
+			v.pull(p) // what is asked for before the reset goes with it
+		}
 	}
 	written := v.st.given()
 	v.mu.Lock()

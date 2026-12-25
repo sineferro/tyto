@@ -21,6 +21,7 @@ type message struct {
 	kind    kind
 	id      int    // of an answer
 	refused bool   // an answer that is an error
+	why     []byte // of an answer that is an error, that error as written, a copy; nil for one past maxData
 	value   []byte // of an answer that is not, the value it returned as written, a copy
 	name    string // of an event
 	data    []byte // of an event, a copy; nil when it has none
@@ -41,12 +42,12 @@ func decode(line []byte) (message, error) {
 	most := len(line)
 	var m message
 	var id int
-	var data, value []byte
+	var data, value, why []byte
 	var name string
 	seen, err := members(w, most, map[string]func() error{
 		"QMP":    func() error { return greets(w, most) },
 		"return": func() (err error) { value, err = w.Raw(maxData); return },
-		"error":  func() (err error) { _, err = w.Raw(most); return },
+		"error":  func() (err error) { why, err = w.Raw(most); return },
 		"id":     func() (err error) { id, err = w.Int(20); return },
 		"event":  func() (err error) { name, err = w.Text(maxName); return },
 		"data":   func() (err error) { data, err = w.Raw(maxData); return },
@@ -74,6 +75,8 @@ func decode(line []byte) (message, error) {
 		m.kind, m.id, m.refused = answer, id, seen["error"]
 		if seen["return"] {
 			m.value = bytes.Clone(value)
+		} else if len(why) <= maxData {
+			m.why = bytes.Clone(why)
 		}
 	default:
 		return message{}, jsonwalk.ErrShape

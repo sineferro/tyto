@@ -218,3 +218,22 @@ func TestHostCardNetworks(t *testing.T) {
 		}
 	})
 }
+
+// A slot names a part of the machine, which the node looks for before it opens the host.
+func TestHostSlotParts(t *testing.T) {
+	cfg := levelRig(t, "counted")
+	cfg.Host = hostCfg(t).Host
+	for part, known := range map[string]bool{"card1": true, "card9": false, "host": false} {
+		cfg.Host.Slots = vm.Slots{1: {Socket: "/r/a"}, 2: {Socket: "/r/b", Part: part}}
+		fs := hostsFaked(t)
+		_, err := cfg.New(t, clock.NewDriven(epoch))
+		bad, refused := errors.AsType[*PartError](err)
+		if known != (err == nil) || refused == known || refused && (*bad != PartError{Slot: 2, Part: part} ||
+			!errors.Is(err, ErrHost)) {
+			t.Errorf("%s: the start: %v", part, err)
+		}
+		if got := len(fs.opened()); got != 0 != known {
+			t.Errorf("%s: %d hosts were opened", part, got)
+		}
+	}
+}

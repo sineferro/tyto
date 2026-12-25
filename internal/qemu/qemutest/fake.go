@@ -5,6 +5,7 @@ package qemutest
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,7 @@ type Conf struct {
 	StrayHolds int
 	Keep       bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
 	Refuse     string // the command it answers with an error
+	Class      string // the class of that error, GenericError if empty
 	RefusePin  string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
 	NoType     string // the device type that it has not, where it has every other that it is asked for
 	Events     string // the trace events it lists when asked for them, in place of running, one to a line
@@ -257,8 +259,10 @@ func (f *fakeProc) set(change func()) {
 
 func (f *fakeProc) done(id int) { f.write(f.qmp, fmt.Sprintf(`{"return": {}, "id": %d}`+"\r\n", id)) }
 
-func (f *fakeProc) refuse(id int) {
-	f.write(f.qmp, fmt.Sprintf(`{"error": {"class": "GenericError", "desc": "refused"}, "id": %d}`+"\r\n", id))
+func (f *fakeProc) refuse(id int) { f.refuseAs("GenericError", id) }
+
+func (f *fakeProc) refuseAs(class string, id int) {
+	f.write(f.qmp, fmt.Sprintf(`{"error": {"class": %q, "desc": "refused"}, "id": %d}`+"\r\n", class, id))
 }
 
 // control does what the test says: put a line on the monitor or text on the console, write to standard error, exit, or
@@ -492,7 +496,7 @@ func (f *fakeProc) serve(conf Conf) {
 				f.drop(`{"guest": false, "reason": "host-qmp-system-reset"}`)
 			}
 			if c.Execute == conf.Refuse {
-				f.refuse(c.ID)
+				f.refuseAs(cmp.Or(conf.Class, "GenericError"), c.ID)
 				continue
 			}
 			if onPin {

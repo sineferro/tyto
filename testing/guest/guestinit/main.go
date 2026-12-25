@@ -137,28 +137,63 @@ func (system) PCI() ([]agent.PCIFunction, error) {
 	return out, nil
 }
 
+// functionAt is the kernel's name of the function at the place.
+func functionAt(place string) (string, error) {
+	const devices = pciBus + "devices/"
+	ents, err := os.ReadDir(devices)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range ents {
+		if path, err := os.Readlink(devices + e.Name()); err == nil && agent.ParsePlace(path) == place {
+			return e.Name(), nil
+		}
+	}
+	return "", os.ErrNotExist
+}
+
 // SetFunctions gives the function the kernel's driver for one whose virtual functions are all that it is for, as the kernel turns
 // them on through a function's driver alone.
 func (system) SetFunctions(place string, n int) error {
-	const devices, driver = pciBus + "devices/", "pci-pf-stub"
-	ents, err := os.ReadDir(devices)
+	name, err := functionAt(place)
 	if err != nil {
 		return err
 	}
-	for _, e := range ents {
-		path, err := os.Readlink(devices + e.Name())
-		if err != nil || agent.ParsePlace(path) != place {
-			continue
+	dir := pciBus + "devices/" + name
+	for _, f := range [][2]string{{dir + "/driver_override", "pci-pf-stub"}, {pciBus + "drivers_probe", name},
+		{dir + "/sriov_numvfs", strconv.Itoa(n)}} {
+		if err := os.WriteFile(f[0], []byte(f[1]), 0o200); err != nil {
+			return err
 		}
-		for _, f := range [][2]string{{devices + e.Name() + "/driver_override", driver}, {pciBus + "drivers_probe", e.Name()},
-			{devices + e.Name() + "/sriov_numvfs", strconv.Itoa(n)}} {
-			if err := os.WriteFile(f[0], []byte(f[1]), 0o200); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
-	return os.ErrNotExist
+	return nil
+}
+
+// Watch reads the vendor from the function's configuration space. The kernel has the function's files end, and waits for a read
+// that is under way, before it lets go of the device: a read that fails is of a function that the kernel has taken away.
+func (system) Watch(place string, watching func()) error {
+	name, err := functionAt(place)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(pciBus + "devices/" + name + "/config")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var first, now [2]byte
+	if _, err := f.ReadAt(first[:], 0); err != nil {
+		return err
+	}
+	watching()
+	for {
+		if _, err := f.ReadAt(now[:], 0); err != nil {
+			return nil
+		}
+		if now != first {
+			return os.ErrInvalid
+		}
+	}
 }
 
 func (system) DiskRead(dev string, off int64, n int) ([]byte, error) {
