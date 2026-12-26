@@ -22,6 +22,8 @@ func TestWrittenScalars(t *testing.T) {
 		{"a bool is not written as a string", `{"0":true}`, "0", Text, `{"0":true}`},
 		{"a number and a quoted number are each written in their own form", `{"A":44,"B":"41.625000"}`, "45.5", Number,
 			`{"A":46,"B":"45.500000"}`},
+		{"a text that is no number of a part is written as it is, whatever blanks the captured one has", `{"0":"TAG-1   "}`,
+			" X", Text, `{"0":" X"}`},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			m := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{

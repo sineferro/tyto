@@ -84,7 +84,7 @@ a JSON object.
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's nor an image that waited in it | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out | 204 | modelled, a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
 | `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where its hardware keeps it from running (the key that does), with no AC, and for a part that is out, dark or being flashed |
@@ -93,7 +93,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -123,12 +123,13 @@ or cycle, a move to another level, and the node's own restart after a panic; a r
 one. On a relayed controller down after a panic the act is taken, 204, and changes nothing a client sees: the controller
 stays down, and the `controller-reset` that brings it back ends the stop.
 
-A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated badly
-while it sits badly; a reseat sets the width back to the link's own. An offset set under a hold or a freeze shows once a
-`machine-release` ends the hold; a second release ends the offset. An offset the signal's range cannot take, such as one
-that could drive it past the largest number it can be written as, from the value it was given where it is an input given
-one, is refused 400, and so is one written with a leading zero or as `-0`, and any of a signal that the hardware file
-fixes in exponent form.
+A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated
+badly while it sits badly; a reseat sets the width back to the link's own. A guest whose [slot names the
+part](serve.md#a-slot-with-a-part) is asked to let go of its device at a width of 0, and sees no other width. An offset
+set under a hold or a freeze shows once a `machine-release` ends the hold; a second release ends the offset. An offset
+the signal's range cannot take, such as one that could drive it past the largest number it can be written as, from the
+value it was given where it is an input given one, is refused 400, and so is one written with a leading zero or as `-0`,
+and any of a signal that the hardware file fixes in exponent form.
 
 A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
 it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a
@@ -156,13 +157,14 @@ power() { curl -sk -u admin:example-password-1 $R/redfish/v1/Systems/1 | grep -o
 
 ### Advance the clock
 
-The node runs on its own clock, which you can step. Every timer in the model, such as a controller's boot or a host's power
-delay, runs on it. `by` is a Go duration, a positive one of at most 24 hours. An advance that would take the clock past
+The node runs on its own clock, which you can step. The operator API gives every instant in UTC, with as many decimals of a
+second as it has, so compare two as times and not as texts. Every timer in the model, such as a controller's boot or a host's
+power delay, runs on it. `by` is a Go duration, a positive one of at most 24 hours. An advance that would take the clock past
 the last second of the year 9999 is refused 400 before it moves the clock or fires an entry.
 
 ```
 $ curl -s -H "$AUTH" -d '{"by": "90s"}' $O/clock/advance
-{"now":"2026-12-08T15:00:45.61057431-05:00","scale":1}
+{"now":"2026-12-08T20:00:45.61057431Z","scale":1}
 ```
 
 `clock-scale` makes the clock run faster, or slower, than the wall: `{"scale": 2}` doubles it. At
@@ -347,12 +349,48 @@ be answered across it.
 A snapshot taken while the AC is lost restores with the controllers dark; one taken with AC restores them up, with no
 boot.
 
+### A new part has its own numbers
+
+A row of the platform may give a part, beside its serial number, its part number, UUID, node GUID, and the MAC address and GUID
+of each port: `q:card1.part-number`, `.uuid`, `.guid`, `.mac.P1`, `.guid.P1`. The machine holds each, and every place of a
+name shows it. A MAC address, a GUID or a UUID is one number in whatever notation: each place shows it as the capture writes it
+there, with its separators, its case, `0x`, and what is around it, as in `ACC-<uuid>` or `eth0 <mac>`, and `machine` and the state
+port of a guest tell it as the first place does, by path. Blanks at the ends of a serial number or a part number are notation too:
+they are not told, and a place that pads its number to a width pads that of a new part to it, and cuts none that is longer. Two
+numbers at the places of one name are refused at the start.
+
+After a `machine-replace` the part number is the old part's, as it is the model's, and all the others are new. State
+those that matter in `identity`, each by its name after the part's. This one ran against
+`tyto serve --roost testing/roost --platform integrity --bundle b1`:
+
+```
+$ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identity": {"mac.P1": "02:00:5E:00:30:01"}}' \
+  $O/machine/replace
+```
+
+- **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
+  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those of the capture.
+  One that was stated is to be stated again. A MAC address is a locally administered one that no other part has. No MAC address and
+  GUID are made from each other, though a maker's may be.
+- **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
+- **400** is the answer to a name that no row of the bundle gives the part, to `serial` and `part-number` in `identity`, and to
+  a text that is not one number of the name's kind, in any notation, or a MAC address that is a group's. An address that another
+  part has is taken: two cards with one address are a fault that you may want.
+- **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
+  controller's, and the card of a virtual machine from the next start of its program, which a reboot of the guest is not.
+  What keeps the address that it had: a place that no row binds, as the device path of a boot option, a network port of an
+  emulated BMC, and the file of `--inventory`, which is written at the start.
+- **[Another bundle](#move-to-another-bundle)** may have rows for other numbers. The numbers that the machine holds go
+  with it, those of a part that was never replaced too, though the captures of the two may differ. A place with a row shows the
+  number held, and one without shows the capture. Where a row gives a number that the machine does not hold yet, it is that of
+  the bundle's capture, or a draw where the part was replaced.
+
 ### Follow the machine
 
 `machine` answers everything the node's machine holds, by the keys a snapshot names it by: a region of a part (`host.power`),
-a signal (`q:card1.temp0`), the value a signal was given from outside (`i:shelf.output`), a fault (`f:card1.absent`). A value
-that cannot be read has a `validity` in place of its `value`, as `unpowered`. It is what the machine is, whatever a controller
-shows of it.
+a signal (`q:card1.temp0`), a number of a part (`q:card1.serial`), the value a signal was given from outside (`i:shelf.output`), a
+fault (`f:card1.absent`). A value that cannot be read has a `validity` in place of its `value`, as `unpowered`. It is what the
+machine is, whatever a controller shows of it. Only that a part was replaced is not told there: a snapshot alone holds it.
 
 To follow it, read `machine` once, then ask for the changes after its `seq`, and again after the `seq` that each answer gives:
 
@@ -361,11 +399,12 @@ $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
 {"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
-A key that the machine no longer holds has `"gone": true`. The keys and their values are the machine's own and may change with
-a release of tyto. Read `machine` again where `whole` is false, as the node no longer has every change since then, and where
-`life` is not the one you read it in: events are numbered within a life, which a move to another level or a restart after a
-crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts its lives and its
-events from the start. A node given a `--seed` has the same one in every run, so leave the flag out where you need to tell.
+A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
+hold as its format does. Read `machine` again where `whole` is false, as the node no longer has every change since then,
+and where `life` is not the one you read it in: events are numbered within a life, which a move to another level or a
+restart after a crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts
+its lives and its events from the start. A node given a `--seed` has the same one in every run, so leave the flag out
+where you need to tell.
 
 A computer that the hardware file has run only while something holds, such as a card in one of its modes, has `host.halted`
 where that kept it from starting: the key that did, as `card.mode.active`. It has power and runs nothing until a reset or a
@@ -376,11 +415,12 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 ### Install an image on a computer
 
 Some computers, such as the one of a card, are installed by an image that is written to them from outside. Where the hardware
-file says so with [`install`][roost: roost.md#hardwareyaml], this is how one arrives:
+file says so with [`install`][roost: roost.md#hardwareyaml], this is how one arrives, here at
+`tyto serve --roost testing/roost --platform card`:
 
 ```
-$ curl -s -H "$AUTH" $O/machine/install -d '{"computer": "host", "images":
-    [{"component": "disk", "firmware": "os", "version": "3.0"}, {"component": "card", "firmware": "nic", "version": "41.0"}]}'
+$ curl -s -H "$AUTH" -d '{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"},
+      {"component": "card", "firmware": "nic", "version": "41.0"}]}' $O/machine/install
 ```
 
 The computer resets, or starts if it is off, as by any reset or start: its guards and the power constraints may refuse it, and it
@@ -410,11 +450,12 @@ the image for the reasons that `machine-install` is refused for, and the run is 
 
 ### Give a signal a value from outside
 
-Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware file
-gives such a signal [`input`][roost: roost.md#hardwareyaml], and whoever knows the value sets it:
+Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware
+file gives such a signal [`input`][roost: roost.md#hardwareyaml], and whoever knows the value sets it. The `card`
+platform has one, which says whether the other end asserts a line:
 
 ```
-$ curl -s -H "$AUTH" -d '{"signal": "shelf.output", "value": "3100.5"}' $O/machine/input
+$ curl -s -H "$AUTH" -d '{"signal": "card.asserted", "value": "1"}' $O/machine/input
 ```
 
 The signal, and what reads it, show the value from the next tick. The signal keeps every decimal you gave; what reads it is
@@ -438,10 +479,10 @@ $ curl -s -H "$AUTH" -d '{"after": "5m", "act": "machine-ac-loss", "body": {"fee
 {"id":1,"due":"2026-03-04T12:05:00Z"}
 ```
 
-To name the instant and not the wait, give `at` in place of `after`: a date and time with its offset from UTC, as `clock` gives
-the node's own, on the node clock. So several nodes can be given one act for one moment, however long it takes to reach them all.
-An instant that has gone by is due as the add is made, as a wait of `0s` is, and the answer's `due` shows it; one over 720 hours
-ahead is a 400, `too-late`, as a wait over 720 hours is.
+To name the instant and not the wait, give `at` in place of `after`: a date and time with its offset from UTC or a `Z`,
+as `clock` gives the node's own, on the node clock. So several nodes can be given one act for one moment, however long
+it takes to reach them all. An instant that has gone by is due as the add is made, as a wait of `0s` is, and the
+answer's `due` shows it; one over 720 hours ahead is a 400, `too-late`, as a wait over 720 hours is.
 
 The wait counts from the call, on the node clock: wall time unless you advance or rescale the clock, and then the schedule
 follows it. A `clock-advance` past an entry's due instant is made in steps, so the act sees the clock at that instant, not at the
@@ -474,10 +515,10 @@ closed before it serves included.
 
 `snapshot` is read when its request arrives, and a tool may change the node before that. The act `snapshot-take` takes the
 snapshot and the node keeps it, so it can be [scheduled](#schedule-an-act): a program that drives many nodes gives them all
-one instant, and fetches the snapshots when it likes, with no pause of their clocks, whatever tools go on doing.
+one instant by `at`, and fetches the snapshots when it likes, with no pause of their clocks, whatever tools go on doing.
 
 ```
-$ curl -s -H "$AUTH" -d '{"at": "2026-03-04T12:10:00Z", "act": "snapshot-take", "body": {"name": "site-7"}}' $O/schedule/add
+$ curl -s -H "$AUTH" -d '{"after": "10m", "act": "snapshot-take", "body": {"name": "site-7"}}' $O/schedule/add
 {"id":2,"due":"2026-03-04T12:10:00Z"}
 $ curl -s -H "$AUTH" "$O/snapshot/taken?name=site-7"
 {"reason":"not-taken"}
@@ -528,7 +569,7 @@ by name: see [what an emulated BMC serves](serve.md#what-an-emulated-bmc-serves)
 A controller whose set has the `desync` capability can answer success to a write or an action and then not do it, or
 do it at a later event, as the set's rules say ([capabilities.md][roost: capabilities.md#desync]). The machine keeps
 the truth, and the controller reports it unless a rule says it reports the value that was asked. `desync-arm` makes the
-next attempt of an effect desync, as the rule for it says:
+next attempt of an effect desync, as the rule for it says, here at `tyto serve --roost testing/roost --platform desync`:
 
 ```
 $ curl -s -H "$AUTH" -d '{"controller": "bmc", "effect": "boot-order"}' $O/desync/arm
@@ -681,7 +722,8 @@ Where any digest is stated, an image none names is refused; where none is, it is
 counts it as unmapped. An entry of [`images.yaml`][roost: roost.md#imagesyaml] with a `size` names an image by its first
 bytes, so that a text of your own may be joined to the end, as some images are configured. The digest a run shows is of
 the whole image as sent, the one `sha256sum` prints for your file, and so is the one an expectation gives; nothing else
-of the text is kept or logged. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in
+of the text is kept or logged. Whoever has the image and this digest can try passwords for a text that you joined to it, so
+put none in it that could be guessed. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in
 `status` are of every update the node has run, those that `updates` no longer lists included.
 
 Where the set's `task` states `payload`, the task holds the request that made it as `Payload`: its method, path, headers that
@@ -716,8 +758,12 @@ node's end ends the fetch, and the run is `abandoned`.
 A set that states `requires` takes an update only while what it states of the machine holds: the first that does not refuses the
 update in its form, before any of an image is read or fetched, and the run says no `by`.
 
+The two calls below ran against `tyto serve --roost testing/roost --platform update`. This one has the image of that digest
+refused:
+
 ```
-$ curl -s -H "$AUTH" -d '{"sha256": "<64 hex>", "refuse": "bad-image"}' $O/update/expect
+$ curl -s -H "$AUTH" -d '{"sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "refuse": "bad-image"}' \
+      $O/update/expect
 {"id":1}
 ```
 
@@ -770,9 +816,9 @@ It is the reset a client asks for, so the BMC answers nothing while it boots, an
 then. While the computer is in a power transition the controller waits for its end, and refuses another update as its
 `busy` form. Where the machine refuses the reset for another reason, or the computer is off, the image waits as in a set
 that states none. A reset of the controller, a crash or a restore that comes first ends the wait, and the controller
-makes none: a snapshot holds the pending image and not the update. The controller waits for the operator's act under
-way, so a `clock-advance` that goes past the flash's end has the reset come after it, or at a schedule entry on its way,
-and not at the flash's end. Until the verify and the apply end the controller is busy, and a second update is refused as
+makes none: a snapshot holds the pending image and not the update. A `clock-advance` that goes past the flash's end stops
+there for the reset, as it does for a schedule entry, and before one that is due at the same instant; one that goes past
+the end of a power transition the reset waits for has it made within a second of that end. Until the verify and the apply end the controller is busy, and a second update is refused as
 its `busy` form. A controller reset or a level move during the verify abandons the update; a client that goes once it
 has the 202 abandons nothing. Once it is applying the update is the machine's, and runs on through a level move. What
 takes a part's power ends its flash: a cut of AC, or a power-off or DC cycle that the chart carries to the part. So does
@@ -839,6 +885,8 @@ hash, each a digest of its own index from 1 to 254 and of a type SPDM 1.2 holds 
 slot from 0 to 7. The refusal names the reason. A node that attests no part refuses `--test-ca`. Without it the
 certificates are served as captured, the action is not supported, and a part the CA could not sign is served as
 captured too.
+
+The root of a node served with `--platform integrity --bundle b1 --test-ca --deployment-id lab`:
 
 ```
 $ curl -s -H "$AUTH" $O/attestation/root
@@ -1006,6 +1054,7 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: capabilities.md#firmware-update]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#firmware-update
 [roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
 [roost: capabilities.md#stored-settings]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#stored-settings
+[roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md
 [roost: roost.md#imagesyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#imagesyaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

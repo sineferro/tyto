@@ -35,6 +35,8 @@ type model struct {
 	host     machine.Host // that computer, as the machine runs it
 	hosted   bool         // that computer has a host, which a backend may run
 	ids      atomic.Int64 // the ids of the armed and deferred entries of every controller
+
+	facts map[string]string // what the host's guest is told of the machine beside its state; nil where it has no port for it
 }
 
 // modelOf is the model of the node as the start r has it, its capture as t serves it, made from bp. What the node's controllers
@@ -47,6 +49,9 @@ func (n *Node) modelOf(bp *blueprint.Blueprint, r *admission.Resolved, t *record
 		return nil, err
 	}
 	mo.made, mo.m, mo.beliefs, mo.b = made, made.Machine, made.Beliefs, made.Binding
+	if h := n.cfg.Host; h != nil && h.StatePort {
+		mo.facts = hostFacts(mo.pl, mo.computer, h.Slots)
+	}
 	return mo, nil
 }
 

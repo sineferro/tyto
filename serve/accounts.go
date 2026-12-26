@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
+	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/controller"
 )
@@ -79,10 +83,31 @@ func readAccounts(path string) ([]controller.Account, error) {
 	return parseAccounts(b)
 }
 
-// loose says whether the file at path, which holds credentials, may be read by its group or others.
-func loose(path string) bool {
+// openToOthers is why a file of credentials is refused, and what to do about it.
+const openToOthers = "is open to its group or others: chmod 600, or give --insecure-files"
+
+// tooOpen says whether the file at path, which holds credentials, is to be refused: it is not closed, and --insecure-files is
+// not given.
+func tooOpen(eff config.Effective, path string) bool {
+	insecure, _ := strconv.ParseBool(eff["insecure-files"].Val)
+	return !insecure && !closedFile(path)
+}
+
+// closedFile says whether the file at path, which holds credentials, is closed to all but its owner.
+func closedFile(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().Perm()&0o044 != 0
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && closedAs(info.Mode(), st.Uid)
+}
+
+// closedAs says it of a file's mode and owner. The group of a file that is root's may read it, as Kubernetes has no other way
+// to give a secret to who is not root.
+func closedAs(mode fs.FileMode, owner uint32) bool {
+	others := mode.Perm() & 0o077
+	return others == 0 || others == 0o040 && owner == 0
 }
 
 // generatedUser is the account serve makes when none is given.

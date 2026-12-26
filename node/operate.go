@@ -394,6 +394,7 @@ func (n *Node) backend() operator.Backend {
 func (n *Node) make(act string, body []byte) (status int, reason string) {
 	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
 	status, reason, err := operator.Do(n.handler(), act, body)
+	n.followUpdates() // a reset that the act lets a controller make comes before the entry after it
 	if err != nil {
 		return http.StatusInternalServerError, ""
 	}
@@ -409,6 +410,7 @@ func (n *Node) handler() http.Handler {
 // scheduling is the node as its schedule knows it.
 func (n *Node) scheduling() scheduling {
 	return scheduling{index: n.index, clk: n.clk, make: n.make, log: n.log,
+		instant: n.nextUpdate, follow: n.followUpdates,
 		crashed: func() { n.crashNow("schedule") },
 		refuses: func(act string) error {
 			if act == "clock-scale" {
@@ -416,6 +418,25 @@ func (n *Node) scheduling() scheduling {
 			}
 			return nil
 		}}
+}
+
+// nextUpdate is the next instant after now at which an update of a controller's goes on.
+func (n *Node) nextUpdate(now time.Time) (next time.Time, any bool) {
+	for _, sim := range n.lifeNow().controllers() {
+		if at, ok := sim.NextUpdate(now); ok && (!any || at.Before(next)) {
+			next, any = at, true
+		}
+	}
+	return next, any
+}
+
+// followUpdates has the updates go on as far as the machine now stands, with the resets that the controllers make by themselves
+// for them. The operator's lock is not held.
+func (n *Node) followUpdates() {
+	sims := n.lifeNow().controllers()
+	for _, id := range slices.Sorted(maps.Keys(sims)) {
+		sims[id].FollowUpdates()
+	}
 }
 
 // acted is the node clock as the operator drives it: an advance waits for the operator's other acts, so that none

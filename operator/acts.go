@@ -45,6 +45,8 @@ type (
 	replaceBody struct {
 		Component string `json:"component" minLength:"1"`
 		Serial    string `json:"serial" minLength:"1"`
+		// Identity is what else is stated of the new part, by the name of the machine's key after the part.
+		Identity map[string]string `json:"identity,omitempty" minProperties:"1" maxProperties:"64"`
 	}
 	firmwareBody struct {
 		Component string `json:"component" minLength:"1"`
@@ -276,7 +278,16 @@ func (bl *builder) acts() {
 	act(bl, "ac-restore", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed, On: true} })
 	act(bl, "ac-cycle", func(b computerBody) machine.Act { return machine.Reset{Target: b.Computer, Class: machine.ACCycle} })
 	act(bl, "reseat", func(b componentBody) machine.Act { return machine.Reseat{Component: b.Component} })
-	act(bl, "replace", func(b replaceBody) machine.Act { return machine.Replace{Component: b.Component, Serial: b.Serial} })
+	act(bl, "replace", func(b replaceBody) machine.Act {
+		r := machine.Replace{Component: b.Component, Serial: b.Serial}
+		for name, text := range b.Identity {
+			if r.Identity == nil {
+				r.Identity = map[statekey.Key]string{}
+			}
+			r.Identity[statekey.Quantity(b.Component+"."+name)] = text
+		}
+		return r
+	})
 	act(bl, "firmware", func(b firmwareBody) machine.Act {
 		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
 	})

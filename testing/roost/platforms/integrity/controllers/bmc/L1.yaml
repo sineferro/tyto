@@ -16,3 +16,18 @@ capabilities:
 stated:
   - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
   - {at: "/redfish/v1/Systems/1/Processors/Accel1#/SerialNumber", source: "q:accel1.serial"}
+  - {at: "/redfish/v1/Systems/1/Processors/Accel1#/PartNumber", source: "q:accel1.part-number"}
+  - {at: "/redfish/v1/Systems/1/Processors/Accel1#/UUID", source: "q:accel1.uuid"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/SerialNumber", source: "q:nic1.serial"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/PartNumber", source: "q:nic1.part-number"}
+  - {at: "/redfish/v1/Systems/1/EthernetInterfaces/P1#/MACAddress", source: "q:nic1.mac.P1"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1#/Ethernet/PermanentMACAddress",
+    source: "q:nic1.mac.P1"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1#/InfiniBand/PermanentPortGUID",
+    source: "q:nic1.guid.P1"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1#/InfiniBand/PermanentNodeGUID",
+    source: "q:nic1.guid"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2#/InfiniBand/PermanentPortGUID",
+    source: "q:nic1.guid.2"}
+  - {at: "/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2#/InfiniBand/PermanentNodeGUID",
+    source: "q:nic1.guid"}

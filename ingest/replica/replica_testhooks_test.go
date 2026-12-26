@@ -92,6 +92,20 @@ func TestReplicaRedraw(t *testing.T) {
 		})
 }
 
+// A draw is asked of a GUID by its digits, whatever notation the nodes before were given theirs in.
+func TestReplicaTakenGUID(t *testing.T) {
+	var asked []bool
+	draw = func(_ []byte, _ []identity.Original, o identity.Options) ([]string, error) {
+		asked = append(asked, o.Taken(identity.Serial, "02005e030000a001"), o.Taken(identity.Serial, "02005e030000a002"))
+		return []string{"0x0200:5E03:0000:A00" + strconv.Itoa(len(asked)/2)}, nil
+	}
+	defer func() { draw = identity.Pseudonyms }()
+	drawnFor(t, valuesOf(identity.Original{Class: identity.Serial, Value: "0x9C63:C003:004F:1A2B"}), "groups", 2)
+	if !slices.Equal(asked, []bool{false, false, true, false}) {
+		t.Errorf("the two GUIDs are held as two nodes draw: %v, want the first alone once a node has it", asked)
+	}
+}
+
 func TestReplicaFinder(t *testing.T) {
 	t.Run("identity values are found in classed members and MACs in text, each spelling once, and nothing else",
 		func(t *testing.T) {

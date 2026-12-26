@@ -70,6 +70,9 @@ To take a release of roost:
 Never tag tyto on a roost that is not published: nobody could build it. When a release of roost mends the sanitizer, tyto
 needs one too, for `tyto capture` holds the sanitizer it was built with.
 
+Each repository has a test roost and a copy of the DMTF mockups of its own. They began equal and may drift. Nothing compares
+them, on purpose: such a check would tie each new scenario here to a release of roost.
+
 ## Test layers
 
 - **Unit tests** sit beside the code, in each package. Most take no network and no files outside `t.TempDir()`.
@@ -125,6 +128,9 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
   `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys
   ([make targets and CI](#make-targets-and-ci)).
   [host-vm.md](guides/host-vm.md) is the guide to the host itself.
+- **Tests that boot a guest or a firmware are few**, and each is a whole journey on one node. What the emulator said is recorded
+  and replayed in unit tests, which is where the negative cases go. A new journey replaces or extends one, or its change
+  says why neither will do.
 - **Fixtures built from a seed**, roost's `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the
@@ -215,6 +221,10 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   a draft release, which is then published by hand. A run that failed can be run again: it replaces the draft it left.
   A tag such as `vX.Y.Z-rc.1` rehearses all of it on a draft marked as a pre-release.
   Push the tag once `main` has passed: Go's module proxy keeps a version from the first time it is asked for.
+- When the release is published, `container.yml` puts its Linux binaries into an image on that of qemu-build and pushes it to
+  `ghcr.io/sineferro/tyto` under the release's tag, with a build provenance attestation. Run it by hand to publish the image
+  of an earlier release. `build.yml` builds the same image from every change's binary, and `scripts/check-container.sh` runs
+  both, a host in a virtual machine included.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.

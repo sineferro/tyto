@@ -21,6 +21,9 @@
 //	           speed in GT/s and its width, as 32.0x16
 //	functions PLACE N   has the PCI function at the place turn on N virtual functions, 0 for none; reports "functions N", or
 //	           "functions failed"
+//	watch PLACE   reads the PCI function at the place over and over, as a driver talks to its device until it lets go of it.
+//	           Reports "watching" once it does, then "watched" as the kernel takes the function away, or "watched failed" where
+//	           the function had stopped answering before
 //	diskwrite DEV OFFSET WORD   writes WORD at the offset of the namespace and flushes it; reports "diskwrote DEV OFFSET"
 //	diskread DEV OFFSET LEN     reports "diskread DEV OFFSET" and the LEN bytes there, quoted
 //	boots      reports "boots" and NUMBER=PATH, the device path in hexadecimal, for the boot entry that the firmware took and
@@ -69,6 +72,9 @@ type System interface {
 	PCI() ([]PCIFunction, error)
 	// SetFunctions has the function at the place turn on n virtual functions.
 	SetFunctions(place string, n int) error
+	// Watch reads the function at the place until the kernel has none there, says once that it does, and fails where the function
+	// answers another thing than at first.
+	Watch(place string, watching func()) error
 	DiskRead(dev string, off int64, n int) ([]byte, error)
 	DiskWrite(dev string, off int64, b []byte) error
 	RTC() (time.Time, error)
@@ -126,6 +132,13 @@ var commands = map[string]func(a *Agent, args []string){
 	"macs":      func(a *Agent, _ []string) { a.macs() },
 	"pci":       func(a *Agent, _ []string) { a.pci() },
 	"functions": func(a *Agent, args []string) { a.functions(args) },
+	"watch": func(a *Agent, args []string) {
+		if a.sys.Watch(strings.Join(args, " "), func() { a.Say("watching") }) != nil {
+			a.Say("watched", "failed")
+			return
+		}
+		a.Say("watched")
+	},
 	"diskwrite": func(a *Agent, args []string) { a.diskWrite(args) },
 	"diskread":  func(a *Agent, args []string) { a.diskRead(args) },
 	"poweroff":  func(a *Agent, _ []string) { a.Say("poweroff"); a.sys.PowerOff() },

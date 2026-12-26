@@ -59,36 +59,39 @@ process of QEMU that the node starts at the computer's power-on and ends at its 
 OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
 or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
 both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
-each disk file made, 1024 by default), directory (required), network or cards, slots, state-port and pci-layout. An
-unknown key is refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while
-it runs, and the program is run once to prove the settings before the node listens; a program, firmware or directory
-that cannot be used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the
-address it gave
-(bounds in the serve guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the
-node serves it. The guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node
-makes them in its directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it
-is. The guest has one network card for each EthernetInterface of the computer's system that Redfish shows with a unicast
-address of its own, at most 8, each with that address (one card with a default address, made apart for each node, where
-there is none). A card leads nowhere unless the mapping network says where the first does: tap (the name of a tap that
-you made without a script; %n stands for the node's number) or else the user network, unrestricted, with tftp (a
-directory to serve), bootfile (the name in it that a network boot fetches) and http (an http or https address that an
-HTTP boot fetches from); network: {} is the user network alone. The mapping cards takes its place and says it of each
-card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as above, outside: true for the user network
-alone, socket and peer for a cable (the unix datagram socket of this end and that of the other), speed, in Mb/s, that
-the guest reads of the card, and model, virtio by default or e1000e, an Intel card on PCI itself, of 1000 Mb/s alone; a
-card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
-vfio-user, the unix socket on which another program serves a PCI device, and functions, for one with virtual functions:
-their count and vfio-user, the socket of each, %f in it its number, at most 128 functions over all slots; the node
-connects at each start of the virtual machine, and the host does not start where nobody listens; on Linux alone.
-With state-port: true the guest
+each disk file made, 1024 by default), accelerator (kvm, which must then be usable, or tcg, software emulation; by
+default the system's own where it can be had, else tcg), directory (required), network or cards, slots, state-port and
+pci-layout. An unknown key is refused. A relative path in it is the file's own directory's. Node i uses
+directory/node-i, locked while it runs, and the program is run once to prove the settings before the node listens; a
+program, firmware or directory that cannot be used ends the start with exit 2, naming which. A client's virtual media
+insert makes the node fetch the address it gave (bounds in the serve guide). The guest's identity (manufacturer, model,
+serial numbers, UUID) is the capture's as the node serves it. The guest has one disk for each drive of the computer's
+storage that Redfish shows, at most 64: the node makes them in its directory as disk0.raw, disk1.raw and so on, sparse,
+the first time, and keeps one that is there as it is. The guest has one network card for each EthernetInterface of the
+computer's system that Redfish shows with a unicast address of its own, at most 8, each with that address (one card with
+a default address, made apart for each node, where there is none). A card leads nowhere unless the mapping network says
+where the first does: tap (the name of a tap that you made without a script; %n stands for the node's number) or else
+the user network, unrestricted, with tftp (a directory to serve), bootfile (the name in it that a network boot fetches)
+and http (an http or https address that an HTTP boot fetches from); network: {} is the user network alone. The mapping
+cards takes its place and says it of each card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as
+above, outside: true for the user network alone, socket and peer for a cable (the unix datagram socket of this end and
+that of the other), speed, in Mb/s, that the guest reads of the card, and model, virtio by default or e1000e, an Intel
+card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is in the
+guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device, and
+functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at most
+128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the platform's
+hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the host does
+not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
+need listen, and the node connects anew when it comes back, or at the next start for a device with virtual functions.
+Slots are for Linux alone. With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
 and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
 turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
---host-program names a program that a modelled node runs as the software of that host instead: what an operating system
-and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no
+--host-program names a program that a modelled node runs as the software of that host instead, in place of an operating
+system and its services. The machine walks the POST, and the program is started at boot complete with no
 arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and no other
 variable that begins with TYTO_ reaches it. Its standard streams are the host's serial console. A press of the power
 button and a graceful shutdown or restart are a SIGTERM to it; its end after one, or by itself with status 0, turns the
@@ -112,6 +115,10 @@ The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key,
 of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
 request, and a pair that is gone or no good by then leaves the last good one in use.
 
+A file of credentials that its group or others can read or write is refused with exit 2: that of --accounts, of
+--admin-token-file and of --admin-key, and that of --vm where it holds hmc-password. The group of a file that root owns may
+read it, as Kubernetes mounts a secret. --insecure-files takes them all.
+
 Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
 prints that address after the other two. Elsewhere the flag does nothing.
 
@@ -120,8 +127,9 @@ plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each n
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
-one record per node, mode 0600: its number, its address, the first Administrator to log in as, the serials, UUIDs and
-MACs it serves, and what it shows at each place its platform declares. Every node draws its own IPv4 addresses from the
+one record per node, mode 0600: its number, its addresses, that of the operator API as --admin-addr takes it and
+whether TLS is on there, the first Administrator to log in as, the serials, UUIDs and MACs it serves, and what it
+shows at each place its platform declares. Every node draws its own IPv4 addresses from the
 same 508 reserved ones, so the last node's number times the capture's addresses may not pass 508.
 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
@@ -132,7 +140,7 @@ place not given shows as captured. A name the platform does not declare, or a va
 refused.`
 
 var serveExits = []exit.Row{
-	{Kind: exit.OK, Words: "stopped by a signal"},
+	{Kind: exit.OK, Words: "stopped by a signal, or by the end of standard input"},
 	{Kind: exit.Usage, Words: "usage error: a bad flag, setting or address"},
 	{Kind: exit.Policy, Words: "the input is refused"},
 	{Kind: exit.Internal, Words: "internal error"},
@@ -142,7 +150,7 @@ func serveTool() cli.Tool {
 	return cli.Tool{
 		Use: "serve", Short: "Serve a simulated node", Long: serveLong, Exits: serveExits, Flags: serve.Flags,
 		Run: func(ctx context.Context, env config.Env, set map[string]string, _ []string) error {
-			return serve.Main(ctx, serve.Env{Stdout: env.Stdout, Stderr: env.Stderr,
+			return serve.Main(ctx, serve.Env{Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr,
 				Getenv: env.Getenv}, set)
 		},
 	}

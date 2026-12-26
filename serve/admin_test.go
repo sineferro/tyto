@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/tlscert"
 )
@@ -31,12 +33,13 @@ const (
 type mounted struct {
 	dir      string
 	versions int
+	mode     os.FileMode // of the files of the next version
 }
 
 // volume is a mounted directory that holds files, by name.
 func volume(t *testing.T, files map[string]string) *mounted {
 	t.Helper()
-	m := &mounted{dir: t.TempDir()}
+	m := &mounted{dir: t.TempDir(), mode: 0o600}
 	m.put(t, files)
 	for name := range files {
 		testkit.Must(t, os.Symlink(filepath.Join("..data", name), m.at(name)))
@@ -53,7 +56,9 @@ func (m *mounted) put(t *testing.T, files map[string]string) {
 	version := "..v" + strings.Repeat("i", m.versions)
 	testkit.Must(t, os.Mkdir(m.at(version), 0o700))
 	for name, text := range files {
-		testkit.Must(t, os.WriteFile(filepath.Join(m.at(version), name), []byte(text), 0o600))
+		path := filepath.Join(m.at(version), name)
+		testkit.Must(t, os.WriteFile(path, []byte(text), 0o600))
+		testkit.Must(t, os.Chmod(path, m.mode))
 	}
 	testkit.Must(t, os.Symlink(version, m.at("..new")))
 	testkit.Must(t, os.Rename(m.at("..new"), m.at("..data")))
@@ -123,8 +128,15 @@ func TestTokenFile(t *testing.T) {
 		good("once good again", firstToken, secondToken)
 		m.put(t, nil)
 		good("while gone", firstToken, secondToken)
-		if got := strings.TrimPrefix(stderr.String(), started); got != short+gone {
-			t.Errorf("stderr tells %q of a file that went bad twice, want %q", got, short+gone)
+		m.put(t, map[string]string{"token": firstToken})
+		good("once back", firstToken, secondToken)
+		m.mode = 0o644
+		m.put(t, map[string]string{"token": secondToken})
+		good("while open to others", firstToken, secondToken)
+		want := short + gone + "tyto serve: --admin-token-file names " + m.at("token") + ", which is open to its group or " +
+			"others: chmod 600, or give --insecure-files" + kept
+		if got := strings.TrimPrefix(stderr.String(), started); got != want {
+			t.Errorf("stderr tells %q of a file that went bad three times, want %q", got, want)
 		}
 		if all := stderr.String(); strings.Contains(all, firstToken) || strings.Contains(all, secondToken) {
 			t.Error("stderr holds a token")
@@ -246,26 +258,43 @@ func TestAdminCertificate(t *testing.T) {
 		cert, key, client := pair(t, "unix", sock)
 		m := volume(t, map[string]string{"cert": cert, "key": key, "token": firstToken})
 		lines, _ := untokened(t, 1, false, "--addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback(), "--admin-addr",
-			"unix:"+sock, "--admin-token-file", m.at("token"), "--admin-cert", m.at("cert"), "--admin-key", m.at("key"))
-		if lines[1] != "admin "+sock {
-			t.Errorf("serve printed %q, want the socket's path", lines[1])
+			"unix:"+sock, "--admin-token-file", m.at("token"), "--admin-cert", m.at("cert"), "--admin-key", m.at("key"),
+			"--inventory", m.at("records"))
+		if lines[1] != "admin unix:"+sock {
+			t.Errorf("serve printed %q, want the address as --admin-addr took it", lines[1])
+		}
+		b, err := os.ReadFile(m.at("records"))
+		testkit.Must(t, err)
+		var got []record
+		if err := json.Unmarshal(b, &got); err != nil || len(got) != 1 || got[0].API != "unix:"+sock || !got[0].APITLS {
+			t.Errorf("the inventory is %s (%v), want the operator API at unix:%s, over TLS", b, err, sock)
 		}
 		if got := answered(t, client, "https://"+listenerName, firstToken); got != 200 {
 			t.Errorf("the status over TLS is %d, want 200", got)
 		}
 	})
-	t.Run("a key that others may read is told of, and served", func(t *testing.T) {
+	t.Run("a key or a token that is open to others is refused, and a certificate is not", func(t *testing.T) {
 		cert, key, _ := pair(t, "tcp", "")
-		const warning = "tyto serve: the --admin-key file is readable by its group or others\n"
-		for mode, want := range map[os.FileMode]string{0o600: "", 0o640: warning, 0o604: warning} {
+		for _, c := range []struct {
+			file, flag string
+			mode       os.FileMode
+		}{{"key", "", 0o600}, {"cert", "", 0o644}, {"key", "--admin-key", 0o640}, {"key", "--admin-key", 0o604},
+			{"token", "--admin-token-file", 0o640}} {
 			m := volume(t, map[string]string{"cert": cert, "key": key, "token": firstToken})
-			testkit.Must(t, os.Chmod(m.at("key"), mode))
-			var stderr guardedBuffer
-			cfg, _, _, _, err := settings(Env{Stderr: &stderr}, map[string]string{"replay": t.TempDir(),
-				"accounts": accountsFile(t, replayAccount), "admin-token-file": m.at("token"), "admin-cert": m.at("cert"),
-				"admin-key": m.at("key")})
-			if err != nil || cfg.AdminTLS == nil || stderr.String() != want {
-				t.Errorf("a key at %o: %v, stderr %q; want it taken and %q", mode, err, stderr.String(), want)
+			testkit.Must(t, os.Chmod(m.at(c.file), c.mode))
+			set := map[string]string{"replay": t.TempDir(), "accounts": accountsFile(t, replayAccount),
+				"admin-token-file": m.at("token"), "admin-cert": m.at("cert"), "admin-key": m.at("key")}
+			_, _, _, _, err := settings(Env{Stderr: io.Discard}, set)
+			switch want := c.flag + " names " + m.at(c.file) + ", which is open to its group or others: " +
+				"chmod 600, or give --insecure-files"; {
+			case c.flag == "":
+				testkit.Must(t, err)
+			case exit.Code(err) != 2 || err.Error() != want:
+				t.Errorf("a %s at %o: exit %d, %v; want 2 and %q", c.file, c.mode, exit.Code(err), err, want)
+			}
+			set["insecure-files"] = "true"
+			if _, _, _, _, err := settings(Env{Stderr: io.Discard}, set); err != nil {
+				t.Errorf("a %s at %o with --insecure-files: %v", c.file, c.mode, err)
 			}
 		}
 	})

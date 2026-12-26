@@ -11,9 +11,11 @@ Build tyto first, from the repository root, with `go build`. The commands below 
 
 ## What a node needs
 
-- **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600. With
-  no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
-  A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
+- **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600: `serve`
+  refuses [a file of credentials](../security.md#boundaries) that its group or others can read or write. With no file,
+  tyto generates one Administrator and writes its password only to the file `--inventory` names. That file is whole before
+  `serve` prints an address; where it cannot be written, `serve` exits 2. A node whose BMC is
+  [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` gives it, or the file that `--admin-token-file` names, but not both. It holds at
   least 16 bytes, white space at its end not counted, and is read from neither the command line nor the settings file.
   Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
@@ -76,7 +78,7 @@ The certificate is made for the run, so a client must be told to trust it or to 
 ## Model a machine from a roost
 
 A replay answers as the capture did and never moves. A **platform tree** of a roost models the machine behind the
-controller: its power, boot progress, firmware levels and controllers move as the real one would, and the operator can
+controller: its power, boot progress, firmware levels and controllers move as the tree states, and the operator can
 press its buttons. Name the tree with `--platform`:
 
 ```
@@ -161,7 +163,7 @@ has not read, so none of it is typed at the next boot. The operator's `machine-c
 `machine-console` has nothing to give, as the guest reads what is typed itself.
 
 The console is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
-[hardware.yaml][roost: roost.md#hardwareyaml]): the guest then has two, and the first leads nowhere. An operating system
+[hardware.yaml][roost: roost.md#hardwareyaml]). The guest has both, and the other leads nowhere. An operating system
 has to have its console on that port (`console=ttyS1` on a Linux kernel's command line), or serial over LAN shows the
 firmware's text alone.
 
@@ -200,6 +202,7 @@ The file is YAML, and an unknown key is refused:
 | `memory` | MiB of memory, 2048 by default |
 | `processors` | how many, 2 by default |
 | `disk` | MiB of each disk file the node makes, 1024 by default; at most 1048576 |
+| `accelerator` | `kvm` or `tcg`, which is software emulation and slower; left out, the program takes KVM on Linux, or HVF on macOS, where it can, and `tcg` where it cannot. With `kvm` it never falls back: the start is refused where you cannot open `/dev/kvm` for reading and writing |
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
@@ -284,9 +287,12 @@ The guest has one network card, virtio unless [`cards`](#each-card-of-its-own) g
 EthernetInterface of the system that the served tree holds, in the order of the collection, at the PCI addresses `0x10.0` to
 `0x10.7`. A card's address is the interface's `MACAddress`, or else its `PermanentMACAddress`; an interface that is `Absent`,
 or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
-addresses its own tree serves. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's
-number. At most eight cards are given: the rest are listed among the run's divergences, as `host-boot`, with the words "network
-cards with no room", for as long as the guest lives.
+addresses its own tree serves. Where a row of the platform gives the address to a part, the card has that of the part in the
+machine as QEMU starts: after a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers) the guest that runs keeps the old
+one until QEMU starts anew, at its next power-on at the latest, and the boot entries of the card are then at the new one, in their
+order. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
+given: the rest are listed among the run's divergences, as `host-boot`, with the words "network cards with no room", for as long
+as the guest lives.
 
 The boot options of the system stand for the cards in order: the first network option for the first card, the second for the
 second, and so for the options of an HTTP boot. A request for `Pxe` or `UefiHttp` is of the first card.
@@ -355,12 +361,12 @@ The key is the slot's number, 1 to 8, and `vfio-user` the path of the unix socke
 the rules of a card's `socket`: relative to the file's directory, `%n` for the node's number, which more than one node needs, at
 most 107 bytes, and no two devices with one socket, a card's included. A mapping that breaks them is refused with exit 2. Slots
 are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks. `functions` gives the device
-[virtual functions](#virtual-functions).
+[virtual functions](#virtual-functions), and `part` has it follow [a part of the machine](#a-slot-with-a-part).
 
 - **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
   `0xf.0` for slot 8; the device is alone on the bus behind it, with its virtual functions. No other device moves for it. A slot
   not given has no port.
-- **The guest's memory** is shared with every such program, which reads and writes it as a real device does.
+- **The guest's memory** is shared with every such program, which reads and writes it by itself.
 - **When it connects.** The node connects each time that it starts QEMU for the host: at a power-on, at the end of a power cycle,
   and at a reset that gives the boot a target, a new boot order or the like. QEMU's end, as at a power-off, closes the connection.
   So the other program has to take a new connection after the last has ended, and can take the two for the device's power. Any
@@ -377,6 +383,58 @@ are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
   program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
   runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
   seconds that the node gives QEMU to answer, and the host is lost: the computer turns off.
+
+#### A slot with a part
+
+tyto's machine may have a part for the card that the slot holds. Without more the two know nothing of each other: pull the part,
+and the guest still has the card. `part` names it, as the platform's `hardware.yaml` does:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card}
+```
+
+The device is then in the guest for as long as the part works: it and all that carries it are in, it has power, no interrupted
+flash left it dark, and its link is up where it has one. A part that the machine does not have, or that two slots name, is
+refused with exit 2.
+
+- **It goes once the guest lets go of it.** Any act or fault that takes the part out, its power or its link has the guest asked for
+  the device by ACPI, as for an orderly removal. The device works until the guest's operating system has let go of it, which takes
+  Linux some milliseconds where no driver has it, and as long as the driver takes where one has. Then the connection to the other
+  program ends. A card that is pulled from a running server gives the guest no such time: its driver finds the device gone. No act
+  on the machine waits for the guest.
+- **A guest that does not let go** has the device still, and it works: a firmware, an operating system without ACPI hot plug, or a
+  guest that is stopped. It is asked again each 5 seconds, so an operating system that was only starting lets go some seconds after
+  it is up. Any reset, the guest's own too, and a power-off end it.
+- **It comes back** with the part, by a new connection, which the other program can take for the card's power as at a power-on. A
+  `machine-reseat` or `machine-replace` of a part that is in takes the old device out and puts a new one in, once the guest has
+  let go of the old one. So does a reset of the host that cuts the part's power for a moment.
+- **At a start** of the host a part that does not work has an empty port, and nobody need listen at its socket.
+- **Where the guest differs** from the machine, a divergence says so, as `host-boot`, until it is over:
+
+  | words | what is so |
+  |---|---|
+  | slot 1 with no program at its socket | the part is back and nobody listens. The host runs on, and the node looks again each 5 seconds |
+  | slot 1 with its old device still, as the guest has not let go of it | the part has gone, back or not, and the guest was asked again after 5 seconds |
+  | slot 1 with a device that the program of the host did not take | QEMU refused it, or the other program did not answer in 5 seconds: the log has what QEMU said. The next try is when the part has gone and come back, or at the next start |
+  | slot 1 without its device, as the guest let go of it | someone turned the slot off in the guest. The device is back as above |
+  | slot 1 without its device until the host's next start, as it has virtual functions | see below |
+
+- **The other program is stopped, but not dead.** QEMU waits 5 seconds for it as the guest lets go of the device, and 5 more as it
+  is given the new one, which it then does not take. Where the guest's driver talks to the device meanwhile, each access waits as
+  long, and the host may be lost, as with a slot without a part. While QEMU waits it takes no other command: a reset, a press of
+  the power button, and a change of the virtual media or the cables wait too, and so does what is asked after them. A forced
+  power-off alone does not.
+- **Virtual functions** go with the device. But QEMU keeps their connections until it ends, and cannot be given them again. So the
+  device is back when QEMU next starts for the host, as at a power cycle. Turn the computer off before you take such a card out.
+- **The link.** The guest reads the width and the speed that the other program's device tells, at the device and at the port, and
+  not the width that the part has in the machine: QEMU has no way to be told it. A width of 0, by `machine-link` or a bad seat, is
+  a part without a device. The empty port still reads as trained at the best that it can be.
+- **Memory.** The firmware leaves room in a port that is empty as the guest starts. A 32-bit memory region of 16 MiB found none
+  there once the device came, where one of 1 MiB did, and 64-bit prefetchable ones of 4 GiB.
+- **With `pci-layout`** the functions of the layout that have the same `part`, or one that it carries by `board`, and what is
+  below them, are not shown, as the slot has the device. The ports of the layout above them stay, with nothing behind them. The
+  `divergences` count what is left out.
 
 #### Virtual functions
 
@@ -463,12 +521,14 @@ driver that a cluster installs because it saw the numbers.
   whose link is down as trained at the least, as QEMU has none that is down. A port reads the link of what is behind it, and one
   with nothing behind it, or a switch, as trained at the best it can be. A stand-in on bus 00 itself shows no link. A subsystem or
   a revision that is unsaid is 0.
-- **Parts that are out.** A function of which the layout names the `part` is there while that part is, and has power. Pull the
-  part, or cut its power, and the function is gone with all that is below it when QEMU is next started for the host: at a
-  power-on, at the end of a power cycle, and at a reset that gives the boot a target or the like. Until then the guest keeps it.
-  A function with no `part` is always there, so a layout made without the parts never changes. Where function 0 of a device is
-  out, the whole device is, with what is below it, as a guest does not find the others without it.
-- **A move to another level** leaves the layout as it was opened. A boot that finds nothing to boot has none.
+- **Parts that are out.** A function of which the layout names the `part` is there while that part works, as [the device of a
+  slot](#a-slot-with-a-part) is. Pull the part, or cut its power or its link, and the function is gone with all that is below it
+  when QEMU is next started for the host: at a power-on, at the end of a power cycle, and at a reset that gives the boot a target
+  or the like. Until then the guest keeps it. A function with no `part` is always there, so a layout made without the parts never
+  changes. Where function 0 of a device is out, the whole device is, with what is below it, as a guest does not find the others
+  without it. A part that a slot has is the slot's device alone.
+- **A move to another level** leaves the layout as it was opened, though the [state port](#the-pci-address-of-a-part) tells the
+  addresses of the new level's. A boot that finds nothing to boot has none.
 
 What QEMU cannot show is left out with all that is below it, and the run's `divergences` list each reason as `host-boot`, with the
 number of functions, as in "PCI functions left out, behind no port: 12":
@@ -526,25 +586,40 @@ other device moves for it, and without the setting there is none.
 What comes over it is lines, each one JSON object, in UTF-8:
 
 ```
-{"format":1,"all":{"card1.power":"on","host.power":"on","node.power":"main","q:card1.serial":"SYN-CRD-0001","q:card1.temp0":"40.7"}}
+{"format":1,"all":{"card1.power":"on","q:card1.temp0":"40.7"},"unreadable":{},"facts":{"card1.pci-address":"0000:41:00.0"}}
 {"format":1,"set":{"q:card1.temp0":"41.2"}}
-{"format":1,"set":{"f:card1.absent":"","q:card1.temp0":null}}
+{"format":1,"set":{"card1.power":"off","q:card1.temp0":null},"unreadable":{"q:card1.temp0":"unpowered"}}
+{"format":1,"set":{"f:card1.absent":""},"unreadable":{"q:card1.temp0":"absent"}}
 ```
 
-- **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go wrong; pass
-  over a member or a key that you do not know. It stands for the form of the lines and not for the keys, which may change
-  with a release of tyto as those of the operator API may.
+- **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go
+  wrong; pass over a member or a key that you do not know. It stands for the form of the lines and not for the keys,
+  which are roost's and hold as [its format][roost: keys.md] does.
 - **`all`** is the whole state, and is sent each time that the port is opened. **`set`** is what is another since the line
-  before, with `null` for a key that is no more. A later `all` takes the place of everything.
+  before, with `null` for a key that is no more. A later `all`, with the `unreadable` and the `facts` beside it, takes the
+  place of everything.
+- **`unreadable`** has the keys that `all` would have if they could be read now, each with the word that the operator API has for
+  why, its `validity`: `unpowered`, `absent`, `not-sampled` (no reading, as of one past the range of a number) or `failed`
+  (of a firmware's version, where the image in the flash is found bad). Beside `all` it is the whole list, `{}` if there is none. After that it is what is another since the line before, with `null` for a key that can be
+  read again or is no more, and is left out where nothing is; a line may have it with no `set`. A fault is never in it.
+- **`facts`** has what the roost states of the machine and is no state of it: `card1.pci-address`, [the PCI address of a
+  part](#the-pci-address-of-a-part). It is told as `unreadable` is: whole beside `all`, and after that only what is another, as
+  after a move to another level, with `null` for one that is no more.
+- **An older tyto** has neither: an `all` without `unreadable` beside it is of one that does not say why a value is missing, and
+  one without `facts` of one that tells no address. `{}` says that there is none.
 - **Begin at the first `all`.** The port may still hold the end of what an earlier reader left, which is a part of a line, or
   changes to a state that you have not seen; QEMU tells of openings at most once a second, so `all` can take that long. An empty
   line comes before each `all` and means nothing. Where a line after it cannot be read, open the port again for a new `all`.
 - **The keys** are those of `machine` in the [operator API](operator.md#follow-the-machine), and each value is the text that it has
-  there: `q:` and a signal's name, or a part's serial number (`q:card1.serial`); the `power`, `health` and `link-width` of a part;
+  there: `q:` and a signal's name, or a number of a part, as its serial number (`q:card1.serial`), its UUID or the MAC address of
+  a port ([all of them](operator.md#a-new-part-has-its-own-numbers)), which is told in one notation, that of the first place that
+  shows it, where another place may write it otherwise: compare the digits; the `power`, `health` and `link-width` of a part;
   the version of a firmware that is active (`bios.fw.active`); and a fault of a part, which is there while it stands, whatever its
   value: `f:card1.absent` (out), `.misseat`, `.dark` (dead after a flash) and `.fallback` (on its other image).
-- **What cannot be read is left out**, as the temperature of a part with no power. The serial number of a part that is out stays.
-- **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
+- **What cannot be read** is in `unreadable` and not in `all`, as the temperature of a part with no power. A key in neither is one
+  that the machine does not have at its present level, or a fault that does not stand. The numbers of a part that is out stay.
+- **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Those of a part that gets
+  its power back, or is put in, are read as it does, in the same line. Changes that come while a
   line is being read are one line after it.
 - **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
   node hangs or is gone: the port has no sign of life.
@@ -555,11 +630,28 @@ What comes over it is lines, each one JSON object, in UTF-8:
 
 It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may
 be passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in
-a Redfish body (so a serial number is told only where a row of the platform gives it to a part), and that a fault or a hold
-was put on a signal or on the host by a test.
+a Redfish body (so a number of a part is told only where a row of the node's level gives it to the part), and that a fault or a
+hold was put on a signal or on the host by a test. No word in `unreadable` tells of one: a sum that a hold drives past the range
+of a number is `not-sampled`, as it is where a value given from outside does so.
 
 A guest that does not read, or stops, holds up nothing: the node keeps one line for it and no more. The port goes one way: what the
 guest writes to it is read and dropped.
+
+#### The PCI address of a part
+
+`card1.pci-address` is where the platform's PCI layout has the part, as the roost states it: domain, bus, device and function, in
+lower case hexadecimal, as `0000:41:00.0`. **It is not an address in the guest**, where that place is empty or another device's: the
+guest's firmware numbers its own buses, and tyto does not know how. Use it to show where the layout has the part, not to open
+a device.
+
+It comes from the [PCI layout](#the-pci-layout-in-the-guest) that the platform tree has for the computer at the node's bundle,
+from the functions that name their `part`; of several of one part it is the lowest. It is told whether or not `pci-layout` shows
+the layout to the guest, and stays while the part is out. With no layout, or no function that names the part, there is no key. Nor
+is there one for a part that one of the guest's [`slots`](#the-guests-pcie-slots) has, or for one that it carries by `board`: that
+device is real to the guest, which has its address.
+
+To give a roost the addresses, name the parts as the layout is made: `tyto roost pci` with
+`--parts 0000:41:00.0=card1,0000:61:00.0=card2` ([the PCI layout][roost: PCI layout]).
 
 ### Cables and virtual media
 
@@ -624,8 +716,8 @@ gets the BMC's own not-ready answer.
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
 it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
 Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
-login, and answers only what its firmware serves without one. Keep a file that holds the password at mode 0600: one that its
-group or others can read is taken with a warning. Its flash and its reset to factory are as the BMC's.
+login, and answers only what its firmware serves without one. Keep a file that holds the password at mode 0600: one that is open
+to its group or others is refused. Its flash and its reset to factory are as the BMC's.
 
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
@@ -726,9 +818,11 @@ not begin and the host's virtual machine does not launch before. A firmware that
 the host to start after the wait with no boot request, whatever one an earlier start left, and the node logs it once for the
 start. The clear has a bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a
 clear the firmware refuses is logged. The operator's level move, a snapshot and a restore are refused on such a node. Where
-the node moves itself to the level of new firmware during the wait, the start goes on waiting for the same answer. Only a
-start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held,
-and neither is a reset of the host by itself.
+the node moves itself to the level of new firmware during the wait, the start goes on waiting for the same answer. Every
+start is held so, be it by power coming on, by a reset of the host or by one that its guest makes itself, since a BIOS reads
+its controller's boot request at every POST; a reset that comes during a wait is part of that wait. A start that installs an
+image is not, nor one that the hardware keeps from running. Only a node that emulates its BMC does this: a start under a
+simulated controller is never held.
 
 What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
@@ -772,8 +866,7 @@ which firmware level every controller runs.
 
 ```
 $ ls testing/roost/platforms
-boot  counted  desync  enumerated  integrity  levels  media  pair  refuse  relay  riser  riser-default  stage  stepped
-stored  surface  update  uplevels
+boot  card  counted  desync  ...
 ```
 
 - A tree with one bundle needs no more than `--platform`.
@@ -797,7 +890,8 @@ number: its own serials, UUIDs, MACs, addresses and names, in the bodies and the
 JSON number is drawn as a number of as many digits. The path of a resource and its `Id` are the capture's on every node,
 even where they hold a serial, since links, pins, places and scenarios name a resource by them. `--inventory` writes
 a JSON record for each node, at mode 0600: its number, addresses, first Administrator and password, the serials, UUIDs
-and MACs it serves, and its places.
+and MACs it serves, and its places. The operator API's address is `api`, a `host:port` or `unix:<path>` as `--admin-addr`
+takes it, and `apiTLS` is `true` where the API [speaks TLS](#serve-the-operator-api-over-tls).
 
 To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
 identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
@@ -900,12 +994,19 @@ curl -s --unix-socket /tmp/tyto-admin.sock -H "Authorization: Bearer $TYTO_ADMIN
     http://localhost/admin/v1/status
 ```
 
+The node prints the address as the flag takes it, a line `admin unix:/tmp/tyto-admin.sock` or `admin 127.0.0.1:9443`. For `curl`,
+leave out the `unix:`.
+
 The socket is made at mode 0600 and removed when the node stops. One that a killed run left at the path is replaced; a socket
 that a program has open, or anything else there, is not, and the start is refused. The operator API changes what the node answers, so keep it
 off any network the tool under test can reach: the loopback default or a socket. `status` reports `exposure` when it is
 anywhere else, over TLS too. On a replay the machine and controller routes, `snapshot` and `restore` answer
 404; see [operator.md](operator.md). The Redfish address defaults to `:8443`, every interface; give `--addr 127.0.0.1:8443`
 if the tool under test runs on the same host.
+
+A program that starts nodes and should not leave them behind gives each `--end-with-stdin` and a pipe as its standard input, and
+holds the other end open: the system closes it however that program ends, and the node then stops as below. With `/dev/null` as
+its input such a node ends at once.
 
 Stop the node with SIGINT (Ctrl-C), SIGTERM or SIGHUP, which a closed terminal sends and a run under `nohup` ignores. It
 exits 0. One sent while the node starts waits for the start: the node
@@ -933,8 +1034,8 @@ curl -s --cacert ca.crt -H "Authorization: Bearer $(cat token)" https://sim.exam
 ```
 
 Every node of a `--count` shows the same certificate. The listener asks for no client certificate: the token is what lets a
-client in. A key file readable by its group or others is accepted with a warning. A handshake that fails is told to the client
-alone.
+client in. A key file or a token file that is open to its group or others is refused, but for
+[one that root owns](../security.md#boundaries), as Kubernetes mounts it. A handshake that fails is told to the client alone.
 
 ### Files that change while the node runs
 
@@ -942,12 +1043,14 @@ The certificate and its key are read again at each connection, and a token file 
 in place, as Kubernetes replaces a mounted secret, without a restart, which would cut the power of the simulated machine. Once
 a new token is good the old one is refused. A connection that is open keeps the certificate it was made with.
 
-A file that is gone, cannot be read or is over 64 KiB by then, a certificate and key that do not match and a token that is too
-short change nothing: the last good one stays in use, and standard error says so once each time it goes bad. At the start
-the same is a usage error.
+A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match
+and a token that is too short change nothing: the last good one stays in use, and standard error says so once each time it
+goes bad. At the start the same is a usage error.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
+[roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md
 [roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml

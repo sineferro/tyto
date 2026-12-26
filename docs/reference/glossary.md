@@ -18,6 +18,8 @@ them by class and place, never by value.
 **Gate.** A run of the cases a gates file lists, Go tests and scenarios alike, judged by exit code:
 `make gate GATES=<file>`, or `make gate ROOST=<dir> GATES=<file>` for the case lines on another roost.
 
+**Guest.** The operating system, with its firmware, that runs in the virtual machine of a host served with `--vm`.
+
 **Host fault.** A fault of a host's boot the operator arms with `machine-host-fault`: a POST that hangs, staged settings
 left unread, a boot override ignored once, or no device to boot.
 
@@ -33,7 +35,7 @@ events end a condition.
 and an operator listener beside it.
 
 **Operator API.** The listener beside a node that a test or an operator drives: status, pins, faults and the
-machine's physical acts.
+machine's physical acts. The options and what `serve` prints call it `admin`.
 
 **Pin.** A value the operator fixes on a node, which the node then serves whatever the machine does.
 

@@ -78,6 +78,8 @@ type Machine struct {
 	// readers see the machine as the step left it. dirty says held has changed since.
 	shown shown
 	dirty bool
+	// told counts the controller's commands Took was told of, apart from the landings.
+	told int
 	// landing is the id of the deferred effect the machine is landing, 0 for none; only the machine's writer reads it.
 	landing int
 }
@@ -109,7 +111,8 @@ type entry struct {
 	arm.Entry
 }
 
-// pending is an effect the controller accepted and has yet to do, and every key it sets.
+// pending is an effect the controller accepted and has yet to do, and every key it sets. The machine did all that the
+// controller asked before it once told has reached after: no act of the same command until then supersedes it or lands it.
 type pending struct {
 	id      int
 	effect  string
@@ -117,15 +120,17 @@ type pending struct {
 	at      time.Time
 	act     machine.Act
 	targets []statekey.Key
+	after   int
 }
 
 // row is a value the controller believes of a key the machine holds otherwise; entry is the deferred effect that will
-// make it true, 0 for none.
+// make it true, 0 for none, and after is as a pending effect's.
 type row struct {
 	value machine.Value
 	gone  bool
 	cause Cause
 	entry int
+	after int
 }
 
 // New is the controller cfg names over m. It runs beside m once m is given it as the controller's hook.
@@ -193,6 +198,7 @@ type desync struct {
 	act     machine.Act
 	changes []machine.Change
 	targets []statekey.Key
+	before  int // the acts of its command that the machine does ahead of it
 }
 
 // Take follows machine.Hook: an effect a live rule desyncs is answered as applied, and dropped, or kept until its event.
@@ -235,8 +241,8 @@ func (b *Machine) Take(asked []machine.Asked, at time.Time) (declined []int, com
 		if armed != nil {
 			spent[armed]++
 		}
+		out = append(out, desync{rule, cause, a.Act, a.Changes, slices.Clone(a.Targets), i - len(declined)})
 		declined = append(declined, i)
-		out = append(out, desync{rule, cause, a.Act, a.Changes, slices.Clone(a.Targets)})
 	}
 	return declined, func() {
 		b.mu.Lock()
@@ -260,35 +266,36 @@ func (b *Machine) Take(asked []machine.Asked, at time.Time) (declined []int, com
 
 // hold drops or defers what d is of, and has the controller believe it where its rule reports what was asked.
 func (b *Machine) hold(d desync) {
-	var id int
+	id, after := 0, b.told+d.before
 	if d.rule.Outcome == platform.DesyncDeferred {
 		id = b.next()
 		b.deferred = append(b.deferred, &pending{id: id, effect: d.rule.Effect, until: d.rule.Until, at: d.cause.At, act: d.act,
-			targets: d.targets})
+			targets: d.targets, after: after})
 	}
 	if d.rule.Reports == platform.ReportsAsked {
 		for _, ch := range d.changes {
-			b.overlay[ch.Key] = &row{value: ch.Value, gone: ch.Gone, cause: d.cause, entry: id}
+			b.overlay[ch.Key] = &row{value: ch.Value, gone: ch.Gone, cause: d.cause, entry: id, after: after}
 		}
 	}
 }
 
-// Took follows machine.Hook. A write of the controller's that the machine took supersedes every older deferred effect
-// to a key it set, and what the controller believed of each such key; a belief the machine has come to hold is no
-// longer one. Then each deferred effect whose event c is lands, in the order the controller accepted them.
+// Took follows machine.Hook. A write of the controller's that the machine took supersedes every deferred effect asked
+// for before it to a key it set, and what the controller believed of each such key; a belief the machine has come to hold
+// is no longer one. Then each deferred effect whose event c is lands, in the order the controller accepted them.
 func (b *Machine) Took(c machine.Command, at time.Time, targets []statekey.Key, truth machine.Instant,
 	apply func(machine.Command) machine.Result) {
 	b.mu.Lock()
 	b.dirty = true
 	own := c.From == b.source()
+	asked := own && b.landing == 0
 	if own {
 		b.deferred = slices.DeleteFunc(b.deferred, func(d *pending) bool {
-			return (b.landing == 0 || d.id < b.landing) && overlaps(d.targets, targets)
+			return d.after <= b.told && (b.landing == 0 || d.id < b.landing) && overlaps(d.targets, targets)
 		})
 	}
 	for _, k := range targets {
 		r, ok := b.overlay[k]
-		if !ok || b.pending(r.entry) {
+		if !ok || r.after > b.told || b.pending(r.entry) {
 			continue
 		}
 		if v, has := truth.Value(k); own || r.gone != has && (r.gone || v == r.value) {
@@ -297,7 +304,7 @@ func (b *Machine) Took(c machine.Command, at time.Time, targets []statekey.Key, 
 	}
 	var due []*pending
 	b.deferred = slices.DeleteFunc(b.deferred, func(d *pending) bool {
-		if b.hits(d.until, c) {
+		if d.after <= b.told && b.hits(d.until, c) {
 			due = append(due, d)
 			return true
 		}
@@ -314,6 +321,11 @@ func (b *Machine) Took(c machine.Command, at time.Time, targets []statekey.Key, 
 			b.refused = b.refused[max(0, len(b.refused)-maxRefused):]
 			b.mu.Unlock()
 		}
+	}
+	if asked {
+		b.mu.Lock()
+		b.told++
+		b.mu.Unlock()
 	}
 }
 

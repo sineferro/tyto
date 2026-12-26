@@ -761,6 +761,20 @@ func TestIPMIPartReplaced(t *testing.T) {
 	}
 }
 
+// The LAN configuration tells the address that Redfish shows of the controller's interface, that of a new part too.
+func TestLANAddressOfPart(t *testing.T) {
+	t.Parallel()
+	const row = "  - {at: \"/redfish/v1/Chassis/1/PCIeDevices/Card1#/SerialNumber\", source: \"q:card1.serial\"}\n"
+	cfg := levelRig(t, "counted", machines.Replace("platforms/counted/controllers/bmc/L1.yaml", row,
+		row+"  - {at: \"/redfish/v1/Managers/1/EthernetInterfaces/1#/MACAddress\", source: \"q:card1.mac.1\"}\n"))
+	r := modelServed(t, cfg)
+	l := lanOf(t, r)
+	s := l.Operates()
+	l.WantLAN("as it starts", s, map[uint8][]byte{proto.LANMAC: {0x02, 0, 0x5e, 0, 0, 8}})
+	operated(t, r.n, "replace", `{"component":"card1","serial":"SN-0002","identity":{"mac.1":"02:00:5E:00:00:09"}}`)
+	l.WantLAN("of the new part", s, map[uint8][]byte{proto.LANMAC: {0x02, 0, 0x5e, 0, 0, 9}})
+}
+
 // unknownPart replaces a part that the machine has no serial of, which is refused.
 const unknownPart = `{"component":"board","serial":"SN-0012"}`
 

@@ -1,10 +1,11 @@
 # Run a program as a host's software
 
 By default a modelled node's computer boots by the machine's own timers, and nothing answers inside it.
-`--host-program FILE` has the node run a program of yours as the software of that computer's host: what an operating system and
-its services are on a real server. It is there while the host is up and gone while it is not, so a tool under test that powers
-the computer off through the BMC finds the service gone, and finds it again after the next boot. tyto knows nothing of what the
-program does. To boot a real operating system, run the host [in a virtual machine](host-vm.md); a node has one of the two.
+`--host-program FILE` has the node run a program of yours as the software of that computer's host, in place of an
+operating system and its services. It is there while the host is up and gone while it is not, so a tool under test that
+powers the computer off through the BMC finds the service gone, and finds it again after the next boot. tyto knows
+nothing of what the program does. To boot a real operating system, run the host [in a virtual machine](host-vm.md); a
+node has one of the two.
 
 ```
 $ cat software

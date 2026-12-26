@@ -106,6 +106,9 @@ func owned(c Command) Command {
 	case ChooseAll:
 		a.Choices = slices.Clone(a.Choices)
 		c.Act = a
+	case Replace:
+		a.Identity = maps.Clone(a.Identity)
+		c.Act = a
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
 		c.Act = a

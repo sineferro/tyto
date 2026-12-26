@@ -44,6 +44,13 @@ var (
 	ErrRefused = errors.New("qmp: command refused")
 )
 
+// Refusal is the ErrRefused of a command that the monitor answered so, with the words of the answer, "" for those that it lacks.
+// They are not in the error's text.
+type Refusal struct{ Class, Desc string }
+
+func (*Refusal) Error() string { return ErrRefused.Error() }
+func (*Refusal) Unwrap() error { return ErrRefused }
+
 const (
 	timeout   = 10 * time.Second // a command
 	greetTime = time.Minute      // the greeting with its negotiation: a program on a loaded computer is slow to start
@@ -143,9 +150,9 @@ func (c *Client) ask(name string, args []byte) error {
 	return err
 }
 
-// Execute runs the command name, a word of the protocol's, with no arguments. It fails with ErrRefused if the monitor
-// refused, which leaves the client as it was, and with ErrBroken if the stream is broken or breaks, which a command left
-// unanswered for the timeout does.
+// Execute runs the command name, a word of the protocol's, with no arguments. It fails with ErrRefused if the monitor refused,
+// which a Refusal says why and which leaves the client as it was, and with ErrBroken if the stream is broken or breaks, which
+// a command left unanswered for the timeout does.
 func (c *Client) Execute(name string) error { return c.Run(name, nil) }
 
 // Run is Execute with the command's arguments, which marshal as a JSON object; nil sends none. A value that does not marshal
@@ -194,7 +201,9 @@ func (c *Client) Query(name string, args any, event string) (json.RawMessage, ui
 		}
 	}
 	if a.refused {
-		return nil, 0, ErrRefused
+		no := new(Refusal)
+		_ = json.Unmarshal(a.why, no) // a refusal of another shape is one without words
+		return nil, 0, no
 	}
 	return a.value, p.seen, nil
 }

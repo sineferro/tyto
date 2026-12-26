@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
@@ -24,7 +25,9 @@ func (n *Node) machineState() operator.MachineState {
 	in, held := m.State()
 	s := operator.MachineState{Now: in.Now(), Life: life, Seq: in.Seq()}
 	for _, c := range held {
-		s.State = append(s.State, valueOf(c))
+		if told(c.Key) {
+			s.State = append(s.State, valueOf(c))
+		}
 	}
 	return s
 }
@@ -44,11 +47,18 @@ func (n *Node) machineChanges(after uint64) operator.MachineChanges {
 				return out
 			}
 			out.Seq = e.Seq
-			out.Changes = append(out.Changes,
-				operator.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
+			if told(e.Key) {
+				out.Changes = append(out.Changes,
+					operator.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
+			}
 		}
 	}
 	return out
+}
+
+// told says whether the operator is told of k: of all but that a part was replaced, which is for the machine's own use.
+func told(k statekey.Key) bool {
+	return k.Class() != statekey.RegionKey || k.Name() != statekey.Renewed
 }
 
 func valueOf(c machine.Change) operator.MachineValue {

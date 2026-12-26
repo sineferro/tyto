@@ -671,9 +671,9 @@ func TestReaderLimits(t *testing.T) {
 		defer machine.SetCables(0)()
 		defer machine.SetLinksDown(0)()
 		// the rig's regions, its computer's boot progress stamp, count of resets and clock offset, its slots, an absent, a dark,
-		// a fallback and a misseat fault, a health and a health kept per part, its computer's mailbox, and that computer's
-		// transitions
-		const limit = 13 + 7 + 6*9 + 10 + 3
+		// a fallback and a misseat fault, a health, a health kept and a mark of a new one per part, its computer's mailbox, and
+		// that computer's transitions
+		const limit = 13 + 7 + 7*9 + 10 + 3
 		keys := func(n int) []byte {
 			return mutate(t, blob, func(v map[string]any) {
 				for i := range n - len(stateOf(v)) - 1 {

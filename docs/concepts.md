@@ -1,24 +1,25 @@
 # Concepts
 
 tyto is a hardware-out-of-the-loop (HOOTL) kit for out-of-band management and the machines behind it. It gives a tool
-under test what a real managed node gives it, without the machine: a management controller that answers as that
-machine's controller answers, and a machine behind it that reacts as the real one does.
+under test a managed node to work on, without the machine: a management controller that answers from a capture, and a
+machine behind it that reacts by stated rules. What tyto serves comes from that capture and those rules, and is no proof of
+how the hardware behaves.
 
 ## Where to start
 
-Five guides take a newcomer from start to finish: make a roost, write scenarios, run tests, characterise hardware and
+Five guides take a newcomer from start to finish: make a roost, write scenarios, run tests, characterize hardware and
 test a tool. The README's [Start here](../README.md#start-here) lists them. What follows says what the pieces are;
 [design decisions](design-decisions.md) says why they are so.
 
 ## In use
 
 `tyto serve` starts a simulated node: an HTTPS Redfish endpoint, [IPMI over LAN](guides/ipmi.md) where its platform has it,
-and an operator listener on a separate address. The tool under test points at the first two, as it would at a real BMC. A
+and an operator listener on a separate address. The tool under test points at the first two in place of a BMC. A
 test or an operator drives the last, to read the run's status, pin a value, inject a fault or press a power button.
 [serve.md](guides/serve.md) starts a node, [operator.md](guides/operator.md) drives it and
 [test-a-tool.md](guides/test-a-tool.md) puts both to use in a test. What
 the node answers comes from data: a real unit's sanitized capture, or a capture modelled on a platform tree, whose
-machine then moves as the real one would.
+machine then moves as the tree states.
 
 ## The host
 
@@ -49,7 +50,7 @@ be stale, so it can show a copy of what its controller held earlier while the ma
 
 ## The characterization lens
 
-tyto aims at fidelity to one particular machine, modelled on data a user gathers in a loop:
+tyto models one particular machine, from data a user gathers in a loop:
 
 1. The user **captures** a unit, and may **record** the traffic of a client. Both outputs are sanitized before they go
    anywhere. The tools for this, and for the data they lead to, are [roost](https://github.com/sineferro/roost)'s; tyto
@@ -60,8 +61,8 @@ tyto aims at fidelity to one particular machine, modelled on data a user gathers
 3. tyto **serves** a simulated node from that data and **checks** itself against it: served answers against the
    capture, behaviour against the scenarios.
 
-Mockup servers serve a tree of documents; generic emulators serve a well-behaved service. Neither claims to answer as
-one machine's controller does. A roost can state status codes, headers, ETag forms, error bodies, refusals, relayed
+Mockup servers serve a tree of documents; generic emulators serve a well-behaved service. Neither is about one
+machine's controller. A roost can state status codes, headers, ETag forms, error bodies, refusals, relayed
 controllers and their not-ready answers, session limits, timing and defects, and tyto serves what it states. Each run reports how
 much of what it served was characterized and how much was a stand-in (the run-validity block of the operator API's
 status). That report, not the feature list, is the difference.

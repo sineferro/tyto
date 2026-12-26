@@ -148,3 +148,18 @@ func TestFilesNamedNoFIFO(t *testing.T) {
 		}
 	}
 }
+
+func TestClosedAs(t *testing.T) {
+	for _, c := range []struct {
+		mode  os.FileMode
+		owner uint32
+		want  bool
+	}{
+		{0o600, 1000, true}, {0o400, 0, true}, {0o440, 0, true}, {0o640, 0, true},
+		{0o440, 1000, false}, {0o620, 1000, false}, {0o460, 0, false}, {0o444, 0, false}, {0o404, 0, false}, {0o602, 0, false},
+	} {
+		if got := closedAs(c.mode, c.owner); got != c.want {
+			t.Errorf("mode %o of user %d: closed %v, want %v", c.mode, c.owner, got, c.want)
+		}
+	}
+}

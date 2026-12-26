@@ -37,6 +37,7 @@ type flight struct {
 	slots     []slotRun
 	phase     string
 	timer     clock.Timer
+	until     time.Time // when its verify or its apply ends, unless something ends it before
 	cfg       *Config
 	seen      map[statekey.Key]machine.Value // the keys it follows, as of the last batch it took
 	seq       uint64
@@ -51,9 +52,11 @@ type flight struct {
 	stall, held string
 	stallID     int
 	// life is that of the controller in which the update began, and reset whether the resets that the controller makes by
-	// itself for it are made or given up. nudged wakes its watcher where the machine has nothing new.
+	// itself for it are made or given up, asked while it has its turn to make them. nudged wakes its watcher where the machine
+	// has nothing new.
 	life   int
 	reset  bool
+	asked  bool
 	nudged chan struct{}
 	// writes are the versions its image sets, once it has arrived, and quit ends the fetch it is to arrive by, nil for none.
 	writes []machine.WriteSlot
@@ -142,7 +145,7 @@ func (r *Runner) deliver(writes []machine.WriteSlot) machine.Result {
 		var images []machine.FlashImage
 		for _, w := range writes {
 			images = append(images, machine.FlashImage{Component: w.Component, Firmware: w.Firmware, Version: w.Version,
-				For: cmp.Or(r.cfg.Rule(w.Component, w.Firmware).Apply, ph.Apply.For)})
+				For: r.applyFor(w)})
 		}
 		return do(machine.Flash{Images: images})
 	}
@@ -152,6 +155,22 @@ func (r *Runner) deliver(writes []machine.WriteSlot) machine.Result {
 		}
 	}
 	return machine.Result{Outcome: machine.Applied}
+}
+
+// applyFor is how long the flash of w takes in a service that runs in phases.
+func (r *Runner) applyFor(w machine.WriteSlot) time.Duration {
+	return cmp.Or(r.cfg.Rule(w.Component, w.Firmware).Apply, r.cfg.Phases.Apply.For)
+}
+
+// takes is how long the machine takes over an image that sets writes, as deliver gives it.
+func (r *Runner) takes(writes []machine.WriteSlot) (d time.Duration) {
+	if r.cfg.Installs.by(writes) {
+		return r.cfg.Installs.For
+	}
+	for _, w := range writes {
+		d = max(d, r.applyFor(w))
+	}
+	return d
 }
 
 // fly makes the Task and the flight of an update that runs in phases, whose image has arrived.
@@ -215,7 +234,7 @@ func (r *Runner) RefuseInPhases(run int, j Judgement, now time.Time) Task {
 	if end.Phase == PhaseActivate {
 		f.applyFor = c.Phases.Apply.For
 		for _, w := range j.Writes {
-			f.applyFor = max(f.applyFor, cmp.Or(c.Rule(w.Component, w.Firmware).Apply, c.Phases.Apply.For))
+			f.applyFor = max(f.applyFor, r.applyFor(w))
 		}
 	}
 	t := Task{ID: f.task, Running: true, Percent: 25, Start: r.c.Tell(now),
@@ -246,6 +265,7 @@ func (r *Runner) verify(f *flight) {
 // held.
 func (r *Runner) verifyFor(f *flight) {
 	if d := f.cfg.Phases.Verify.For; d > 0 {
+		f.until = r.c.Clock.Now().Add(d)
 		f.timer = r.c.Clock.AfterFunc(d, func() { r.verified(f) })
 		return
 	}
@@ -375,6 +395,7 @@ func (r *Runner) flash(f *flight) {
 
 // follows has f, whose image the machine has taken, follow it to its end; r.mu is held.
 func (r *Runner) follows(f *flight) {
+	f.until = r.c.Clock.Now().Add(r.takes(f.writes))
 	f.follow(r.c.Machine.View())
 	moved()
 	if !r.step(f) {

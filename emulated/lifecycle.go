@@ -348,7 +348,8 @@ func (c *Controller) goroutine(r *run, f func()) {
 	}()
 }
 
-// drain reads the console to its end.
+// drain reads the console to its end and never waits: one that is read in bursts holds the firmware up at each write, and
+// slows its boot several times over.
 func (c *Controller) drain(p *qemu.Process, to *ring) {
 	buf := make([]byte, 4096)
 	for {

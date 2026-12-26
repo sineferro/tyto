@@ -26,6 +26,7 @@ Available Commands:
   record      Record a Redfish client's traffic to a BMC
   roost       Make, check or compare a roost
   serve       Serve a simulated node
+  version     Print the version of this build
 
 Flags:
   -h, --help[=true|false]      help for tyto
@@ -697,7 +698,7 @@ as one that carries the UNSANITIZED marker, or whose marker cannot be looked for
 cannot be read does, all with the exit of a policy refusal.
 
 A line holds the capture, the class of the gap, the file of the roost that would say it, how many answers or states show it,
-and where in that file, or for a measure in the capture, it belongs. The classes:
+and where in that file, or for a measure or an identity in the capture, it belongs. The classes:
 
   answer-form    an answer the capture shows, the form of a not-found or an unauthorised one, that the family states no form of
   header-order   the headers of the unauthorised answer, which the family states in another order
@@ -705,6 +706,8 @@ and where in that file, or for a measure in the capture, it belongs. The classes
   error-form     the error bodies of its failures: the envelope, the code and the message id, which the family states none of
   quantity       a measure the capture shows that no stated row of the platform tree binds, listed at the set of the
                  controller that answered it, where a row binds it
+  identity       a serial or part number, a UUID, a MAC address or a GUID the capture shows of a part of the hardware, as a
+                 stated row says whose the resource is, that no stated row of the platform tree binds, listed as a measure is
   state          a named state the capture records that the set's entry for it does not tag
   level          the level of a relayed controller that the set's entry for it does not tag
   fingerprint    answers the family's fingerprint names no controller of, but for the known ones below
@@ -1043,36 +1046,39 @@ process of QEMU that the node starts at the computer's power-on and ends at its 
 OS's part: a press of the power button, a graceful shutdown or restart, an NMI. Its keys are qemu (the program: a path,
 or a name looked up on the path of programs; required), code and vars (the firmware's code and its variables' template,
 both or neither, beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of
-each disk file made, 1024 by default), directory (required), network or cards, slots, state-port and pci-layout. An
-unknown key is refused. A relative path in it is the file's own directory's. Node i uses directory/node-i, locked while
-it runs, and the program is run once to prove the settings before the node listens; a program, firmware or directory
-that cannot be used ends the start with exit 2, naming which. A client's virtual media insert makes the node fetch the
-address it gave
-(bounds in the serve guide). The guest's identity (manufacturer, model, serial numbers, UUID) is the capture's as the
-node serves it. The guest has one disk for each drive of the computer's storage that Redfish shows, at most 64: the node
-makes them in its directory as disk0.raw, disk1.raw and so on, sparse, the first time, and keeps one that is there as it
-is. The guest has one network card for each EthernetInterface of the computer's system that Redfish shows with a unicast
-address of its own, at most 8, each with that address (one card with a default address, made apart for each node, where
-there is none). A card leads nowhere unless the mapping network says where the first does: tap (the name of a tap that
-you made without a script; %n stands for the node's number) or else the user network, unrestricted, with tftp (a
-directory to serve), bootfile (the name in it that a network boot fetches) and http (an http or https address that an
-HTTP boot fetches from); network: {} is the user network alone. The mapping cards takes its place and says it of each
-card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as above, outside: true for the user network
-alone, socket and peer for a cable (the unix datagram socket of this end and that of the other), speed, in Mb/s, that
-the guest reads of the card, and model, virtio by default or e1000e, an Intel card on PCI itself, of 1000 Mb/s alone; a
-card that it leaves out leads nowhere. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8:
-vfio-user, the unix socket on which another program serves a PCI device, and functions, for one with virtual functions:
-their count and vfio-user, the socket of each, %f in it its number, at most 128 functions over all slots; the node
-connects at each start of the virtual machine, and the host does not start where nobody listens; on Linux alone.
-With state-port: true the guest
+each disk file made, 1024 by default), accelerator (kvm, which must then be usable, or tcg, software emulation; by
+default the system's own where it can be had, else tcg), directory (required), network or cards, slots, state-port and
+pci-layout. An unknown key is refused. A relative path in it is the file's own directory's. Node i uses
+directory/node-i, locked while it runs, and the program is run once to prove the settings before the node listens; a
+program, firmware or directory that cannot be used ends the start with exit 2, naming which. A client's virtual media
+insert makes the node fetch the address it gave (bounds in the serve guide). The guest's identity (manufacturer, model,
+serial numbers, UUID) is the capture's as the node serves it. The guest has one disk for each drive of the computer's
+storage that Redfish shows, at most 64: the node makes them in its directory as disk0.raw, disk1.raw and so on, sparse,
+the first time, and keeps one that is there as it is. The guest has one network card for each EthernetInterface of the
+computer's system that Redfish shows with a unicast address of its own, at most 8, each with that address (one card with
+a default address, made apart for each node, where there is none). A card leads nowhere unless the mapping network says
+where the first does: tap (the name of a tap that you made without a script; %n stands for the node's number) or else
+the user network, unrestricted, with tftp (a directory to serve), bootfile (the name in it that a network boot fetches)
+and http (an http or https address that an HTTP boot fetches from); network: {} is the user network alone. The mapping
+cards takes its place and says it of each card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as
+above, outside: true for the user network alone, socket and peer for a cable (the unix datagram socket of this end and
+that of the other), speed, in Mb/s, that the guest reads of the card, and model, virtio by default or e1000e, an Intel
+card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is in the
+guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device, and
+functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at most
+128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the platform's
+hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the host does
+not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
+need listen, and the node connects anew when it comes back, or at the next start for a device with virtual functions.
+Slots are for Linux alone. With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
 and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
 turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
---host-program names a program that a modelled node runs as the software of that host instead: what an operating system
-and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no
+--host-program names a program that a modelled node runs as the software of that host instead, in place of an operating
+system and its services. The machine walks the POST, and the program is started at boot complete with no
 arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and no other
 variable that begins with TYTO_ reaches it. Its standard streams are the host's serial console. A press of the power
 button and a graceful shutdown or restart are a SIGTERM to it; its end after one, or by itself with status 0, turns the
@@ -1096,6 +1102,10 @@ The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key,
 of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
 request, and a pair that is gone or no good by then leaves the last good one in use.
 
+A file of credentials that its group or others can read or write is refused with exit 2: that of --accounts, of
+--admin-token-file and of --admin-key, and that of --vm where it holds hmc-password. The group of a file that root owns may
+read it, as Kubernetes mounts a secret. --insecure-files takes them all.
+
 Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
 prints that address after the other two. Elsewhere the flag does nothing.
 
@@ -1104,8 +1114,9 @@ plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each n
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
-one record per node, mode 0600: its number, its address, the first Administrator to log in as, the serials, UUIDs and
-MACs it serves, and what it shows at each place its platform declares. Every node draws its own IPv4 addresses from the
+one record per node, mode 0600: its number, its addresses, that of the operator API as --admin-addr takes it and
+whether TLS is on there, the first Administrator to log in as, the serials, UUIDs and MACs it serves, and what it
+shows at each place its platform declares. Every node draws its own IPv4 addresses from the
 same 508 reserved ones, so the last node's number times the capture's addresses may not pass 508.
 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
@@ -1116,7 +1127,7 @@ place not given shows as captured. A name the platform does not declare, or a va
 refused.
 
 Exit codes:
-  0   stopped by a signal
+  0   stopped by a signal, or by the end of standard input
   2   usage error: a bad flag, setting or address
   4   the input is refused
   5   internal error
@@ -1125,34 +1136,48 @@ Usage:
   tyto serve [flags]
 
 Flags:
-      --accounts string           file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own
-      --addr string               the Redfish listener's host:port (default ":8443")
-      --admin-addr string         the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
-      --admin-cert string         file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key
-      --admin-key string          file of the key of --admin-cert, in PEM, read again with it
-      --admin-token-file string   file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each request, so that it may be replaced while the node runs
-      --bundle string             the bundle of the --platform tree the node runs; the tree's only one, by default
-      --config string             YAML file of flag values
-      --count count               the number of nodes to serve, from 1 to 64 (default 1)
-      --deployment-id string      the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
-      --emulate string            the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
-      --family string             the capture's controller family; the one the capture records, by default; only with --replay
-  -h, --help[=true|false]         help for serve
-      --host-program string       a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
-      --image controller=FILE     the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
-      --inventory string          the file to write each node's record to
-      --ipmi-addr string          the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
-      --machine string            the machine the scenario starts; the only one it applies to, by default; only with --scenario
-      --no-sandbox[=true|false]   run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate
-      --node-number number        the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id (default 1)
-      --place name=value          the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured
-      --platform string           the platform tree of --roost to model the capture on
-      --replay string             the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
-      --replay-writes string      what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
-      --roost string              the roost whose families load beside tyto's own
-      --roost-revision string     an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
-      --scenario string           the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
-      --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
-      --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
-      --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest, and functions: the count of its virtual functions and the vfio-user of each, %f in it its number), state-port (true for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+      --accounts string               file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own
+      --addr string                   the Redfish listener's host:port (default ":8443")
+      --admin-addr string             the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
+      --admin-cert string             file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key
+      --admin-key string              file of the key of --admin-cert, in PEM, read again with it
+      --admin-token-file string       file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each request, so that it may be replaced while the node runs
+      --bundle string                 the bundle of the --platform tree the node runs; the tree's only one, by default
+      --config string                 YAML file of flag values
+      --count count                   the number of nodes to serve, from 1 to 64 (default 1)
+      --deployment-id string          the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own
+      --emulate string                the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
+      --end-with-stdin[=true|false]   end the run, as SIGTERM does, once standard input ends, which it reads and drops: a program that holds the other end of a pipe has the node end with it, however it ends itself
+      --family string                 the capture's controller family; the one the capture records, by default; only with --replay
+  -h, --help[=true|false]             help for serve
+      --host-program string           a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
+      --image controller=FILE         the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
+      --insecure-files[=true|false]   take the files of --accounts, --admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or write them
+      --inventory string              the file to write each node's record to
+      --ipmi-addr string              the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
+      --machine string                the machine the scenario starts; the only one it applies to, by default; only with --scenario
+      --no-sandbox[=true|false]       run the --vm program and the --emulate emulator outside their sandbox, which leaves the firmware's system calls unfiltered: for macOS, the BSDs and a program built without seccomp; only with --vm or --emulate
+      --node-number number            the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id (default 1)
+      --place name=value              the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured
+      --platform string               the platform tree of --roost to model the capture on
+      --replay string                 the capture directory to serve, or to model with --platform; with --platform alone, the tree's own capture is served
+      --replay-writes string          what a write does: refuse, as the family refuses it, or pin, stored as an operator pin (default "refuse")
+      --roost string                  the roost whose families load beside tyto's own
+      --roost-revision string         an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty
+      --scenario string               the scenario of --roost to serve at its start: the machine's tree at the bundle it names, with the machine's own capture; excludes --replay, --platform, --bundle and --family
+      --seed string                   the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
+      --test-ca[=true|false]          attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
+      --vm string                     YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), accelerator (kvm, without which the start is refused, or tcg, software emulation; if left out, the system's own where it can be had, else tcg), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest, functions: the count of its virtual functions and the vfio-user of each, %f in it its number, and part: the part of the machine that the device comes and goes with, or none), state-port (true for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+```
+
+## `tyto version`
+
+```text
+Print the version of this build, then the format it reads, as --version does.
+
+Usage:
+  tyto version [flags]
+
+Flags:
+  -h, --help[=true|false]   help for version
 ```

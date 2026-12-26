@@ -613,11 +613,21 @@ state: {
  "host.power": {"text":"on","validity":"valid"}
  "nic1.fw.active": {"text":"1.0","validity":"valid"}
  "node.power": {"text":"main","validity":"valid"}
+ "q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State": {"text":"Enabled","validity":"valid"}
  "q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State": {"text":"Enabled","validity":"valid"}
  "q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State": {"text":"Enabled","validity":"valid"}
  "q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State": {"text":"Enabled","validity":"valid"}
+ "q:/redfish/v1/Systems/1/EthernetInterfaces/P1#/LinkStatus": {"text":"LinkUp","validity":"valid"}
  "q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State": {"text":"Enabled","validity":"valid"}
+ "q:accel1.part-number": {"text":"ACC-100","validity":"valid"}
  "q:accel1.serial": {"text":"SYN-ACC-0001","validity":"valid"}
+ "q:accel1.uuid": {"text":"2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b","validity":"valid"}
+ "q:nic1.guid": {"text":"02005e0300002000","validity":"valid"}
+ "q:nic1.guid.2": {"text":"02005e0300002002","validity":"valid"}
+ "q:nic1.guid.P1": {"text":"02005e0300002001","validity":"valid"}
+ "q:nic1.mac.P1": {"text":"02:00:5E:00:20:01","validity":"valid"}
+ "q:nic1.part-number": {"text":"NIC-100","validity":"valid"}
+ "q:nic1.serial": {"text":"SYN-NIC-0001","validity":"valid"}
 }
 scheduled: []
 run-validity: {
@@ -683,11 +693,21 @@ state: {
  "host.power": {"text":"on","validity":"valid"}
  "nic1.fw.active": {"text":"1.0","validity":"valid"}
  "node.power": {"text":"main","validity":"valid"}
+ "q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State": {"text":"Enabled","validity":"valid"}
  "q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State": {"text":"Enabled","validity":"valid"}
  "q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State": {"text":"Enabled","validity":"valid"}
  "q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State": {"text":"Enabled","validity":"valid"}
+ "q:/redfish/v1/Systems/1/EthernetInterfaces/P1#/LinkStatus": {"text":"LinkUp","validity":"valid"}
  "q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State": {"text":"Enabled","validity":"valid"}
+ "q:accel1.part-number": {"text":"ACC-100","validity":"valid"}
  "q:accel1.serial": {"text":"SYN-ACC-0001","validity":"valid"}
+ "q:accel1.uuid": {"text":"2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b","validity":"valid"}
+ "q:nic1.guid": {"text":"02005e0300002000","validity":"valid"}
+ "q:nic1.guid.2": {"text":"02005e0300002002","validity":"valid"}
+ "q:nic1.guid.P1": {"text":"02005e0300002001","validity":"valid"}
+ "q:nic1.mac.P1": {"text":"02:00:5E:00:20:01","validity":"valid"}
+ "q:nic1.part-number": {"text":"NIC-100","validity":"valid"}
+ "q:nic1.serial": {"text":"SYN-NIC-0001","validity":"valid"}
 }
 scheduled: []
 run-validity: {

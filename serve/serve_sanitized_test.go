@@ -69,7 +69,7 @@ func TestInventoryDefect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closed(nodes)
-	got := inventory(nodes[0], 1, a).Systems
+	got := inventory(nodes[0], 1, a, false).Systems
 	if len(got) == 0 || slices.ContainsFunc(got, func(s system) bool { return s.Path == defectAt }) {
 		t.Errorf("the inventory lists systems %+v, want the strict ones and not %s", got, defectAt)
 	}

@@ -160,20 +160,23 @@ func (f *liveBMC) activated(t *testing.T, path string) {
 	})
 }
 
-// processorUnits are the firmware's services that drive the host processor's own hardware, which the emulated board lacks.
-const processorUnits = "avsbus-disable@ avsbus-enable@ vrm-control@ fsi-scan@ start_host@"
+// hardwareUnits are the firmware's services that need hardware the emulated board lacks: those that drive the host processor's
+// own, and the one that draws the host's console on the BMC's display. That display never says that a frame is done, so each
+// draw hangs for ten seconds, and a power off waits for it.
+const hardwareUnits = "avsbus-disable@ avsbus-enable@ vrm-control@ fsi-scan@ start_host@ fbterm"
 
-// hostless has the firmware boot the host without the processor's own hardware: the services that drive it do nothing
-// until the firmware's next start. As they are they fail, and with them each boot: a power on is dropped where the first of
-// them fails before the power line is raised. Nor does the firmware boot the host again when its watchdog, which this host
-// never feeds, runs out: an update that met the host on would be failed.
+// hostless has the firmware boot the host without that hardware: the services that need it do nothing until the firmware's
+// next start. As they are, those of the processor fail, and with them each boot: a power on is dropped where the first of them
+// fails before the power line is raised. Nor does the firmware boot the host again when its watchdog, which this host never
+// feeds, runs out: an update that met the host on would be failed.
 func (f *liveBMC) hostless(t *testing.T) {
 	t.Helper()
 	kept, try := f.shell(t)
 	defer kept.close()
-	f.await(t, "the processor's services out of the way", liveSettle*3, func() bool {
-		_, err := try("for u in " + processorUnits + "; do d=/run/systemd/system/$u.service.d; mkdir -p $d && " +
-			`printf '[Service]\nExecStart=\nExecStart=/bin/true\n' > $d/tyto.conf || exit 1; done; systemctl daemon-reload`)
+	f.await(t, "the services of the missing hardware out of the way", liveSettle*3, func() bool {
+		_, err := try("for u in " + hardwareUnits + "; do d=/run/systemd/system/$u.service.d; mkdir -p $d && " +
+			`printf '[Service]\nExecStartPre=\nExecStart=\nExecStart=/bin/true\n' > $d/tyto.conf || exit 1; done; ` +
+			"systemctl daemon-reload")
 		return err == nil
 	})
 	f.await(t, "the firmware to give up its boot retries", liveSettle, func() bool {

@@ -129,7 +129,7 @@ func TestSlots(t *testing.T) {
 			r.served(fmt.Sprintf("f%d", i+1))
 		}
 		c := r.config()
-		c.Slots = Slots{4: {one, Functions{count, r.root + "/f%f"}}, 5: {Socket: one + "2"}}
+		c.Slots = Slots{4: {Socket: one, Functions: Functions{count, r.root + "/f%f"}}, 5: {Socket: one + "2"}}
 		r.served("one2")
 		v, err := Open(r.settings(), c)
 		must(t, err)
@@ -167,7 +167,7 @@ func TestSlots(t *testing.T) {
 	t.Run("a directory that has no room for the socket of the trial is refused", func(t *testing.T) {
 		r := newRig(t)
 		c := r.config()
-		c.Slots = Slots{1: {"/r/a", Functions{1, "/r/b"}}}
+		c.Slots = Slots{1: {Socket: "/r/a", Functions: Functions{1, "/r/b"}}}
 		room := maxSocket - len("/"+probeSocket)
 		for n, long := range map[int]bool{room: false, room + 1: true} {
 			c.Directory = "/" + strings.Repeat("d", n-1)
@@ -179,7 +179,7 @@ func TestSlots(t *testing.T) {
 	t.Run("the socket of a trial that was killed is no bar to the next, and what cannot be removed is named", func(t *testing.T) {
 		r := newRig(t)
 		c := r.config()
-		c.Slots = Slots{1: {"/r/a", Functions{1, "/r/b"}}}
+		c.Slots = Slots{1: {Socket: "/r/a", Functions: Functions{1, "/r/b"}}}
 		path := filepath.Join(r.dir, probeSocket)
 		must(t, os.MkdirAll(r.dir, 0o700))
 		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
@@ -196,7 +196,7 @@ func TestSlots(t *testing.T) {
 		}
 	})
 	t.Run("a program that ends or does not answer as it is asked is told as that", func(t *testing.T) {
-		functions, plain := Slots{1: {"/r/a", Functions{1, "/r/b"}}}, Slots{1: {Socket: "/r/a"}}
+		functions, plain := Slots{1: {Socket: "/r/a", Functions: Functions{1, "/r/b"}}}, Slots{1: {Socket: "/r/a"}}
 		for _, c := range []struct {
 			slots Slots
 			hang  string
@@ -230,7 +230,7 @@ func TestSlots(t *testing.T) {
 		must(t, err)
 		v.Close()
 		r.next()
-		c.Slots[1] = Slot{"/r/a", Functions{1, "/r/b"}}
+		c.Slots[1] = Slot{Socket: "/r/a", Functions: Functions{1, "/r/b"}}
 		if _, err := Open(r.settings(), c); !errors.Is(err, ErrNoFunctions) {
 			t.Errorf("Open = %v", err)
 		}
@@ -273,7 +273,7 @@ func TestSlotAbsent(t *testing.T) {
 		late := filepath.Join(r.root, "late")
 		c := r.config()
 		c.Slots = Slots{2: {Socket: there}, 5: {Socket: late}, 7: {Socket: late + "r"}}
-		c.State = func() (map[string]string, <-chan struct{}) { return nil, nil } // which a process is given more for
+		c.State = func() (State, <-chan struct{}) { return State{}, nil } // which a process is given more for
 		v := r.openWith(c)
 		v.Do(order(backend.Start, 1))
 		r.wantTold(v, lostFor(1, fmt.Sprintf("slot 5: no program listens at %q; slot 7: no program listens at %q", late,
@@ -308,7 +308,7 @@ func TestFunctionsAbsent(t *testing.T) {
 			r.served(fmt.Sprintf("card.vf%d", i+1))
 		}
 		c := r.config()
-		c.Slots = Slots{3: {first.Addr().String(), Functions{16, r.root + "/card.vf%f"}}}
+		c.Slots = Slots{3: {Socket: first.Addr().String(), Functions: Functions{16, r.root + "/card.vf%f"}}}
 		v := r.openWith(c)
 		fails := func(n uint64, unmet, cause string) {
 			t.Helper()
@@ -413,7 +413,7 @@ func TestSlotGone(t *testing.T) {
 		r := newRig(t)
 		l := r.listens("card")
 		c := r.config()
-		c.Slots = Slots{5: {l.Addr().String(), Functions{1, l.Addr().String() + "1"}}}
+		c.Slots = Slots{5: {Socket: l.Addr().String(), Functions: Functions{1, l.Addr().String() + "1"}}}
 		r.listens("card1")
 		v := r.openWith(c)
 		log := ""
@@ -478,10 +478,11 @@ func TestSlotsRefused(t *testing.T) {
 	}{
 		{"a slot past the last", Slots{9: {Socket: a}}, nil, ErrSettings},
 		{"two slots", Slots{1: {Socket: a}, 2: {Socket: again}}, nil, ErrShared},
-		{"a virtual function and its own slot", Slots{1: {a, Functions{1, again}}}, nil, ErrShared},
-		{"virtual functions of two slots", Slots{1: {a, Functions{12, a + "%f"}}, 2: {a + "x", Functions{2, a + "1%f"}}}, nil,
+		{"a virtual function and its own slot", Slots{1: {Socket: a, Functions: Functions{1, again}}}, nil, ErrShared},
+		{"virtual functions of two slots", Slots{1: {Socket: a, Functions: Functions{12, a + "%f"}},
+			2: {Socket: a + "x", Functions: Functions{2, a + "1%f"}}}, nil,
 			ErrShared},
-		{"a virtual function and a card", Slots{1: {a + "x", Functions{2, r.root + "/%f"}}},
+		{"a virtual function and a card", Slots{1: {Socket: a + "x", Functions: Functions{2, r.root + "/%f"}}},
 			[]Card{{MAC: cardMAC(0), Network: &Network{Socket: r.root + "/2", Peer: "/r/b"}}}, ErrShared},
 		{"a slot and a card", Slots{1: {Socket: again}}, card, ErrShared},
 	} {
@@ -512,6 +513,6 @@ func TestLayoutBesideOwnDevices(t *testing.T) {
 	shows("00:09.0 end, 00:12.0 end, 00:1b.0 end, 00:1c.0 end, 02:01.0 root", 0x02)
 	c.Slots[2] = Slot{Socket: "/r/b"}
 	c.Redirects = []string{"/e/usb1.sock"}
-	c.State = func() (map[string]string, <-chan struct{}) { return nil, nil }
+	c.State = func() (State, <-chan struct{}) { return State{}, nil }
 	shows("00:12.0 end, 02:01.0 root", 0x09)
 }

@@ -76,6 +76,12 @@ jobs:
       - name: the licenses of what the binaries hold
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         run: scripts/licenses.sh > dist/LICENSES.txt
+      # As the container workflow publishes it at a release, built from this commit's binary and not pushed.
+      - name: the container image
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: |
+          docker build --build-arg VERSION=local -t local:tyto .
+          scripts/check-container.sh local:tyto "$(dist/tyto-linux-amd64 --version | head -1)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request' && matrix.os == 'linux' && matrix.arch == 'amd64'
         with:

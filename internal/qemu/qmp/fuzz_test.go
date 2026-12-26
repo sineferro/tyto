@@ -30,7 +30,8 @@ func FuzzDecode(f *testing.F) {
 				t.Fatalf("greeting %q", in)
 			}
 		case answer:
-			if m.id < 0 || len(m.value) > maxData || m.value != nil && !json.Valid(m.value) || m.refused && m.value != nil {
+			if m.id < 0 || len(m.value) > maxData || m.value != nil && !json.Valid(m.value) || m.refused && m.value != nil ||
+				len(m.why) > maxData || m.why != nil && (!m.refused || !json.Valid(m.why)) {
 				t.Fatalf("answer %+v", m)
 			}
 		case event:

@@ -21,6 +21,7 @@ type txn struct {
 	sched []pending
 
 	wrote    []ConsoleWrite // what a host writes to its console
+	lost     []string       // the parts that went without power in it, which may have it again
 	unread   []string       // the computers whose hosts lose what was typed to them
 	orders   []hostOrder    // what the backends of computers are told, once it commits
 	ordered  []string       // the computers whose boot order it writes, other than by their guests' word
@@ -209,8 +210,9 @@ func (m *Core) release(tx *txn) {
 // diff appends to changes what tx changes of its base, in the order it set the keys, once the validity of the signals
 // is taken again for what it changed, and to slots the slot of each change, or -1 for a key outside them.
 func (m *Core) diff(tx *txn, changes []Change, slots []int) ([]Change, []int) {
-	if !tx.again {
-		m.revalidate(tx)
+	if !tx.again && m.revalidate(tx) {
+		// A sensor has a value as soon as its part has power: a guard on it, and whoever reads next, need not wait for a tick.
+		m.open(tx, tx.at, func(v Value) bool { return v.Validity == Valid })
 	}
 	for i := range tx.order {
 		if c, ok := tx.change(i, tx.base); ok {

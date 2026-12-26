@@ -18,7 +18,8 @@ var tickCause = Command{From: Source{Kind: Scheduler}, Act: Tick{}}
 func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 	m.sig.graph, m.sig.order, m.sig.moving = g, g.Order(), g.Moving()
 	n := len(m.sig.order)
-	m.samples = samples{by: g.Sampler(), of: signal.Sampling{Live: make([]bool, n), Last: make([]string, n), On: m.lit}}
+	on := func(region string) bool { return lit(m.head.text(statekey.Key(region))) }
+	m.samples = samples{by: g.Sampler(), of: signal.Sampling{Live: make([]bool, n), Last: make([]string, n), On: on}}
 	m.sig.ix, m.sig.plans, m.sig.every = make(map[string]int, n), make([]sigPlan, n), make([]int, n)
 	m.sig.lay = &layout{ix: make(map[statekey.Key]int, 3*n), keys: make([]statekey.Key, 3*n)}
 	partIx := map[string]int{}
@@ -53,19 +54,22 @@ func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 	tx := &txn{base: m.head}
 	m.revalidate(tx)
 	now := m.clk.Now()
-	m.open(tx, now)
+	m.open(tx, now, func(Value) bool { return true })
 	for _, k := range tx.order {
 		vals[k], _ = tx.get(k)
 	}
 	m.sched.next = now.Truncate(time.Second).Add(time.Second)
 }
 
-// open samples, into the initial state, each signal that has no valid reading there and may be sampled, as the tick of now's
-// second would. One that the state holds keeps its text, which those that read it take; so does a count, whatever its text, and
-// one that the state lacks is at zero, for the first tick to count on from.
-func (m *Core) open(tx *txn, now time.Time) {
+// open samples into tx each signal that has no valid reading there and may be sampled, as the tick of now's second would: a draw
+// is of its second, so that the ticks after it draw as they would have without it. One whose value there keeps says is to stay
+// keeps its text, which those that read it take; so does a count, whatever its text, and one that has none is at zero, for the
+// next tick to count on from.
+func (m *Core) open(tx *txn, now time.Time, keeps func(Value) bool) {
+	m.samples.same = false // the next tick finds neither what it sampled from nor what it read as the last left them
 	m.takeStock(tx)
-	of := &m.samples.of
+	of := m.samples.of
+	of.On = func(region string) bool { return lit(tx.text(statekey.Key(region))) }
 	for i, id := range m.sig.order {
 		if _, held := of.Held[i]; held {
 			continue
@@ -73,12 +77,12 @@ func (m *Core) open(tx *txn, now time.Time) {
 		v, _ := tx.slot(i)
 		if zero, counts := m.sig.graph.Zero(id); counts {
 			of.Held[i] = cmp.Or(v.Text, zero)
-		} else if m.sig.graph.Takes(id, v.Text) {
+		} else if keeps(v) && m.sig.graph.Takes(id, v.Text) {
 			of.Held[i] = v.Text
 		}
 	}
-	of.Seed, of.At = m.seed, now.Unix()
-	for i, text := range m.samples.by.Sample(*of) {
+	of.Seed, of.At, of.Again = m.seed, now.Unix(), false
+	for i, text := range m.samples.by.Sample(of) {
 		if v, _ := tx.slot(i); v.Validity != Valid && text != "" {
 			tx.setSlot(i, cell{v: Value{Text: text, Validity: Valid}})
 		}
@@ -129,11 +133,8 @@ func (m *Core) armTick() {
 	m.sched.ticker = m.clk.AfterFuncAt(m.sched.next, m.fire)
 }
 
-// lit says whether region, one a signal names, is on.
-func (m *Core) lit(region string) bool {
-	t := m.head.text(statekey.Key(region)) // signals has parsed every region a signal names
-	return t == statekey.PowerOn || t == statekey.Main
-}
+// lit says whether a region at state is on, for a signal that names it; signals has parsed every region one names.
+func lit(state string) bool { return state == statekey.PowerOn || state == statekey.Main }
 
 // tick samples every signal that may be sampled at the tick at, as one batch; commit takes the validity of
 // the rest. Straight after another tick it leaves out those that would read as they do.
@@ -184,15 +185,18 @@ func (m *Core) takeStock(tx *txn) {
 	}
 }
 
-// revalidate takes again the validity of every signal, as of what tx holds. A reading is sampled only at a
-// tick, so between ticks a signal keeps its text, and one that may be sampled again is not sampled until then.
-func (m *Core) revalidate(tx *txn) {
+// revalidate takes again the validity of every signal, as of what tx holds, and says whether any is back: one whose part was
+// out or had no power, or that read one of such a part, and that may be sampled again. A signal keeps its text, and one that
+// may be sampled again is not sampled until it is.
+func (m *Core) revalidate(tx *txn) (back bool) {
 	valid := m.validities(tx, true)
 	for i, r := range valid {
 		if v, _ := tx.slot(i); v.Validity != r {
+			back = back || r == NotSampled && (v.Validity == Absent || v.Validity == Unpowered)
 			tx.setSlot(i, cell{v: Value{Text: v.Text, Validity: r}})
 		}
 	}
+	return back
 }
 
 // validities is, by place in order, why a signal cannot be sampled, or Valid when it can: its part is absent or unpowered, or

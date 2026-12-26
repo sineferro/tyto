@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/vm"
 )
 
 var (
@@ -33,37 +35,48 @@ func guestReads(k statekey.Key) bool {
 	return false
 }
 
-// fitted says whether a part of the machine is there and has power: that of the nearest part up from it that has a power of its
-// own, and where none has, the computer's, which is on as its host starts.
-func (n *Node) fitted(part string) bool {
-	mo := n.modelNow()
-	now := mo.m.View()
-	for p := part; p != ""; p = mo.pl.Hardware.Components[p].Board {
-		if _, out := now.Value(statekey.Faulted(p, statekey.FaultAbsent)); out {
-			return false
-		}
-		if power, has := now.Value(statekey.Region(p, statekey.PowerRegion)); has {
-			return power.Text == statekey.PowerOn
+// hostFacts are the PCI addresses that the parts of computer have in its layout in pl, each part's the
+// lowest of its functions. A part whose device is another program's, in one of the slots, has none, as the layout has
+// not that device.
+func hostFacts(pl *platform.Platform, computer string, slots vm.Slots) map[string]string {
+	facts := map[string]string{}
+	layout := pl.PCI[computer]
+	if layout == nil {
+		return facts
+	}
+	boards := boardsOf(pl)
+	lowestLast := func(a, b platform.PCIFunction) int { return b.Address.Compare(a.Address) }
+	for _, f := range slices.SortedFunc(slices.Values(layout.Functions), lowestLast) {
+		if f.Part != "" && !slots.Have(f.Part, boards) {
+			facts[f.Part+".pci-address"] = f.Address.String()
 		}
 	}
-	return true
+	return facts
 }
 
-// hostState is what the guest is told of its machine: the values that can be read now, by their keys. The channel closes once
-// the machine changes, or another takes its place, as a move to another level has it.
-func (n *Node) hostState() (map[string]string, <-chan struct{}) { return n.hostStateOf(n.modelNow()) }
+// hostState is what the guest is told of its machine: the values that can be read now, by their keys, and why the others cannot
+// be. The word for why tells of no hold or offset that a test put on a signal: what reads such a signal can be not sampled for
+// it, as it can for a value that was given from outside, and the signal itself reads as ever. The channel closes once the machine
+// changes, or another takes its place, as a move to another level has it.
+func (n *Node) hostState() (vm.State, <-chan struct{}) { return n.hostStateOf(n.modelNow()) }
 
 // hostStateOf is hostState from mo on, which was the node's a moment ago.
-func (n *Node) hostStateOf(mo *model) (map[string]string, <-chan struct{}) {
+func (n *Node) hostStateOf(mo *model) (vm.State, <-chan struct{}) {
 	_, more, _ := mo.m.Events(mo.m.View().Seq()) // before the state, so that no change falls between
 	if now := n.modelNow(); more == nil && now != mo {
 		return n.hostStateOf(now) // that machine has stopped, as another took its place, and tells of nothing more
 	}
 	_, held := mo.m.State()
-	state := map[string]string{}
+	state := vm.State{All: map[string]string{}, Unreadable: map[string]string{}, Facts: mo.facts}
 	for _, c := range held {
-		if c.Value.Validity == machine.Valid && guestReads(c.Key) {
-			state[c.Key.String()] = c.Value.Text
+		// A quantity that the level does not know is what a part has at another level, and is shown nowhere at this one.
+		known := c.Key.Class() != statekey.QuantityKey || mo.m.MayHold(c.Key)
+		switch {
+		case !known || !guestReads(c.Key):
+		case c.Value.Validity == machine.Valid:
+			state.All[c.Key.String()] = c.Value.Text
+		default:
+			state.Unreadable[c.Key.String()] = string(c.Value.Validity)
 		}
 	}
 	return state, more

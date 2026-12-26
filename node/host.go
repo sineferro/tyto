@@ -5,6 +5,7 @@ package node
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,16 @@ type CardError struct{ Port string }
 
 func (e *CardError) Error() string {
 	return "node: no network card stands for the port " + strconv.Quote(e.Port)
+}
+
+// PartError is a slot in the settings that names a part that the machine does not have.
+type PartError struct {
+	Slot int
+	Part string
+}
+
+func (e *PartError) Error() string {
+	return fmt.Sprintf("node: slot %d names no part of the machine: %q", e.Slot, e.Part)
 }
 
 var (
@@ -90,8 +101,14 @@ func (n *Node) openHost() error {
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
+	for _, slot := range slices.Sorted(maps.Keys(h.Slots)) {
+		part := h.Slots[slot].Part
+		if _, known := n.model.pl.Hardware.Components[part]; part != "" && !known {
+			return errors.Join(ErrHost, &PartError{slot, part})
+		}
+	}
 	options, order := hostOptions(n.tree, n.model.made.System())
-	var state func() (map[string]string, <-chan struct{})
+	var state func() (vm.State, <-chan struct{})
 	if h.StatePort {
 		state = n.hostState
 	}
@@ -105,9 +122,9 @@ func (n *Node) openHost() error {
 	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
-		Cards: cards, Network: h.network(n.index),
+		Cards: cards, Address: n.cardAddress, Network: h.network(n.index),
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
-		PCI: functions, Fitted: n.fitted,
+		PCI: functions, Boards: boardsOf(n.model.pl), Fitted: func(part string) bool { return n.modelNow().m.Works(part) },
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
@@ -115,6 +132,15 @@ func (n *Node) openHost() error {
 	}
 	n.host, n.hostDisks = v, len(disks)
 	return nil
+}
+
+// boardsOf is the part that carries each part.
+func boardsOf(pl *platform.Platform) map[string]string {
+	boards := map[string]string{}
+	for part, c := range pl.Hardware.Components {
+		boards[part] = c.Board
+	}
+	return boards
 }
 
 // openProgram has the node's program be the host's software, which is told the computer's identity and not its drives.

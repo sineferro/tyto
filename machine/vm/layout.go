@@ -38,6 +38,7 @@ const (
 	noFirstFunction
 	otherBridge
 	noRoom
+	inSlot
 )
 
 var leftOutWords = [...]string{
@@ -49,6 +50,7 @@ var leftOutWords = [...]string{
 	noFirstFunction: "of a device whose function 0 is not shown",
 	otherBridge:     "of a bridge that is no port, or below one",
 	noRoom:          "on a root bus with no room",
+	inSlot:          "of a part that a slot has, or of one on it",
 }
 
 // The types of the program's devices that show a layout.
@@ -69,6 +71,7 @@ const pciBuses = 256
 type ownDevices struct {
 	cards, disks     int
 	slots            Slots
+	boards           map[string]string // the part that carries each
 	redirects, state bool
 	roots            int // of the layout, beside bus 00
 }
@@ -162,6 +165,9 @@ func layoutOf(fs []platform.PCIFunction, own ownDevices) pciLayout {
 			on00 := f.Address.On() == pci.Bus{} && !further[pci.Bus{}]
 			taken := on00 && !guestPCI.free(int(f.Address.Device), own.has)
 			d.as, reason = showing(f, parent, on00, taken, bridged[f.Address], beside[f.Address])
+			if own.slots.Have(f.Part, own.boards) {
+				d.as, reason = 0, inSlot
+			}
 			out = d.as == 0
 		}
 		first := firstOf(f)

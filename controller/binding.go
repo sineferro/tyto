@@ -530,6 +530,11 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 		if lit[0] != '"' {
 			return nil, false
 		}
+		if part, _, _ := b.Key.Identity(); part != "" || strings.HasSuffix(b.Key.Name(), "SerialNumber") {
+			if was, err := jsontext.AppendUnquote(nil, lit); err == nil {
+				shown = machine.WrittenAs(b.Key, string(was), shown)
+			}
+		}
 		q, err := jsontext.AppendQuote(nil, shown)
 		return q, err == nil
 	}

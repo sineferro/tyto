@@ -249,6 +249,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrSnapshot
 	}
 	m.startChoices(w.vals) // a snapshot of before the hardware had one holds no value of it
+	m.identify(w.vals, *w.seed)
 	if !m.check(w.vals, ends, installs) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes, ends, installs) {
 		return nil, ErrSnapshot
 	}

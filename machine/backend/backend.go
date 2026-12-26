@@ -38,13 +38,18 @@
 // that what an order that a kill replaced was to give is given by the next. The order the guest's firmware has comes back
 // as the list of the boot options in the rank it gives them, and is told only where it differs from the one last given or told.
 //
-// A start and a reset carry too what is attached to the computer: the image each of its virtual media slots holds, and which of
-// its network ports are not up. A media and a cable order tell of a change while a start runs, and a computer that is off is told
-// at its start. Each carries all of it, not the change, so that a backend keeps no memory of it, and one that a kill left unheard
-// of the changes is right at its next start. Of the media and cable orders that wait only the last of each matters: a newer
-// takes the place of the one that waits, when no start, kill or reset follows that one, and past the bound it takes the place of
-// all of its op that wait, as a pause and a resume do. A machine that takes over a computer's backend, or has its state
-// replaced, tells it what it holds where that is not what the backend was last told.
+// A start and a reset carry too what is attached to the computer: the image each of its virtual media slots holds, which of
+// its network ports are not up, and which of the parts work that a Parts backend names. A media, a cable and a part order tell of
+// a change while a start runs, and a computer that is off is told at its start. Each carries all of it, not the change, so that
+// a backend keeps no memory of it, and one that a kill left unheard of the changes is right at its next start. Of the media,
+// cable and part orders that wait only the last of each matters: a newer takes the place of the one that waits, when no start,
+// kill or reset follows that one, and past the bound it takes the place of all of its op that wait, as a pause and a resume do.
+// A machine that takes over a computer's backend, or has its state replaced, tells it what it holds where that is not what the
+// backend was last told.
+//
+// A part works while it is in, has power, is not dark, and has a link that is up where it has one. It is told with the number of
+// times that it has gone since the backend was attached, so that one which went and came back in one act, as a reseat has it, or
+// while an order waited, is seen to have gone.
 //
 // # A backend with no firmware
 //
@@ -83,6 +88,12 @@ type Software interface {
 	NoFirmware()
 }
 
+// Parts is a Backend that has devices of the machine's parts, and says which parts, if any. It names the same ones each time.
+type Parts interface {
+	Backend
+	Parts() []string
+}
+
 // Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered
 // Resets resets. Data is the text of a typing.
 type Order struct {
@@ -92,15 +103,17 @@ type Order struct {
 	Data   string
 	Boot   Boot // of a start and a reset only
 
-	// Attached is what is attached to the computer, of a start, a reset, a media order and a cable order.
+	// Attached is what is attached to the computer, of a start, a reset, and a media, a cable and a part order.
 	Attached Attached
 }
 
-// Attached is what is attached to a computer, which is all comparable: the image each virtual media slot holds, and the network
-// ports whose link is not up, as their cable is out or their other end is down. It is whole, not what changed.
+// Attached is what is attached to a computer, which is all comparable: the image each virtual media slot holds, the network
+// ports whose link is not up, as their cable is out or their other end is down, and the parts that work of those that the
+// backend names. It is whole, not what changed.
 type Attached struct {
 	Media  string // the slots and their images, as a JSON object; "" where none holds one
 	Cables string // the ports whose link is not up, in order, as a JSON list; "" where all are
+	Parts  string // the parts that work and how often each has gone, as a JSON object; "" for a backend that names none
 }
 
 // Boot is what a boot is given, which is all comparable. A request that a boot ignores is not given: its Target is empty.
@@ -145,4 +158,5 @@ const (
 
 	Media Op = "media" // what is attached changed, in its media
 	Cable Op = "cable" // what is attached changed, in the ports that are up
+	Part  Op = "part"  // what is attached changed, in the parts that work
 )

@@ -126,8 +126,16 @@ func TestExecute(t *testing.T) {
 		out := ask(c, "nope")
 		s := p.recv()
 		p.mustSend(`{"id": 2, "error": {"class": "CommandNotFound", "desc": "secret words"}}`)
-		if err := <-out; !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "secret") {
+		err := <-out
+		if no, ok := errors.AsType[*Refusal](err); !ok || *no != (Refusal{"CommandNotFound", "secret words"}) ||
+			!errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("got %v", err)
+		}
+		out = ask(c, "nope")
+		p.recv()
+		p.mustSend(`{"id": 3, "error": "secret"}`)
+		if no, ok := errors.AsType[*Refusal](<-out); !ok || *no != (Refusal{}) {
+			t.Fatalf("a refusal of another shape: %+v", no)
 		}
 		out = ask(c, "cont")
 		p.reply(p.recv().ID, `{}`)

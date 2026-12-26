@@ -69,20 +69,57 @@ func atRestarts(t *testing.T, r *replay) {
 	}
 }
 
-// An advance past the end of the flash holds the reset off, but where it stops for an entry of the schedule.
-func TestUpdateRestartsAfterAdvance(t *testing.T) {
-	const entry = 10 * time.Minute
-	for name, may := range map[string][]time.Duration{"in one step": {time.Hour}, "past an entry": {entry, time.Hour}} {
-		t.Run(name, func(t *testing.T) {
+// An advance past the end of the flash has the reset made at that end, whatever else it goes past: so one seed gives one run.
+// Where the reset has to wait, for a power-off or for a stall that an entry clears, it is made as soon as it may.
+func TestUpdateRestartsInAdvance(t *testing.T) {
+	const flashed = verifyTime + applyTime
+	entry := func(t *testing.T, r *replay, after time.Duration, act, body string) {
+		t.Helper()
+		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", fmt.Sprintf(`{"after":%q,"act":%q,"body":%s}`, after, act, body))
+	}
+	for _, c := range []struct {
+		name          string
+		with          []machines.Change
+		before, after func(t *testing.T, r *replay) // the push
+		want          time.Duration
+	}{
+		{"in one step", nil, nil, nil, flashed},
+		{"past an entry", nil, nil, func(t *testing.T, r *replay) {
+			entry(t, r, 10*time.Minute, "update-refuse", `{"form":"bad-image"}`)
+		}, flashed},
+		{"past a power-off", []machines.Change{powerTakes(time.Minute)}, nil, func(t *testing.T, r *replay) {
+			entry(t, r, flashed-20*time.Second, "machine-button-hold", `{"computer":"host"}`)
+		}, flashed + 40*time.Second},
+		{"past a stall", nil, func(t *testing.T, r *replay) {
+			adminWant(t, r.n, 200, "POST", "/admin/v1/update/stall", `{"phase":"activate"}`)
+			entry(t, r, 10*time.Minute, "update-stall-clear", `{"all":true}`)
+			entry(t, r, 20*time.Minute, "update-refuse", `{"form":"bad-image"}`)
+		}, nil, 10 * time.Minute},
+		{"past a stall of the apply, which then runs whole", nil, func(t *testing.T, r *replay) {
+			adminWant(t, r.n, 200, "POST", "/admin/v1/update/stall", `{"phase":"apply"}`)
+			entry(t, r, 10*time.Minute, "update-stall-clear", `{"all":true}`)
+		}, nil, 10*time.Minute + applyTime},
+		{"past a stall cleared just before it", nil, func(t *testing.T, r *replay) {
+			adminWant(t, r.n, 200, "POST", "/admin/v1/update/stall", `{"phase":"activate"}`)
+		}, func(t *testing.T, r *replay) {
+			adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"10m"}`)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/update/stall/clear", `{"all":true}`)
+		}, 10 * time.Minute},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			watchMoves(t)
-			r := modelServed(t, levelRig(t, "uplevels"))
-			atRestarts(t, r)
-			if len(may) > 1 {
-				adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", fmt.Sprintf(
-					`{"after":%q,"act":"update-refuse","body":{"form":"bad-image"}}`, entry))
+			r := modelServed(t, levelRig(t, "uplevels", c.with...))
+			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			if c.before != nil {
+				c.before(t, r)
+			}
+			if got := pushImage(t, r, imageGood); got.Status != 202 {
+				t.Fatalf("push = %d, want 202", got.Status)
+			}
+			if c.after != nil {
+				c.after(t, r)
 			}
 			adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1h"}`)
-			runOf(t, r, update.RunCompleted, update.PhaseDone)
 			var at []time.Duration
 			batches, _, _ := r.n.Machine().Events(0)
 			for _, b := range batches {
@@ -90,10 +127,24 @@ func TestUpdateRestartsAfterAdvance(t *testing.T) {
 					at = append(at, b.At.Sub(epoch))
 				}
 			}
-			if len(at) != 1 || !slices.Contains(may, at[0]) {
-				t.Errorf("the BMC reset itself %v after the update began, want it once, after one of %v", at, may)
+			if !slices.Equal(at, []time.Duration{c.want}) {
+				t.Errorf("the BMC reset itself %v after the update began, want it once, after %v", at, c.want)
 			}
 		})
+	}
+}
+
+// The update that a move to another level takes along ends with its reset at the flash's end too.
+func TestUpdateRestartsInAdvanceMoved(t *testing.T) {
+	watchMoves(t)
+	r := modelServed(t, levelRig(t, "uplevels"))
+	atRestarts(t, r)
+	adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"20s"}`)
+	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+	adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1h"}`)
+	runOf(t, r, update.RunCompleted, update.PhaseDone)
+	if ended := updatesOf(t, r).Runs[0].Ended; ended == nil || !ended.Equal(epoch.Add(verifyTime+applyTime)) {
+		t.Errorf("the run ended at %v, want the end of the flash", ended)
 	}
 }
 

@@ -25,7 +25,7 @@
 // Until then the guest is in the boot before it, and its words carry the count of resets of that boot; from then on they carry
 // the order's. A guest that turned off ahead of the reset is started again, since the machine takes that off for the old boot's.
 //
-// The console is the guest's first serial port, or its second where Config.SecondPort is set, the first then leading nowhere,
+// The console is the guest's first serial port, or its second where Config.SecondPort is set, the other leading nowhere,
 // and is read as it comes. Its text is told as the guest's output, in pieces of a bound, the last of it held where
 // Tell is away for long; and a lookout reads it for the firmware's word on the boot, which is told once for each boot: no
 // bootable entry, the first handover, or the one and then the other. The console and the monitor are two streams with no order
@@ -37,7 +37,9 @@
 // on them: the store is read, the entries and variables we put in before are taken out, and then the order that was written, the
 // shell's place and the boot request go in, as a store that is written whole beside itself and renamed over, and only if its
 // bytes differ. A request is the next boot, asked at each launch while it stands, and the setup is a bit that the firmware
-// clears; neither changes the guest's order. What a boot request names is a device of the VM, by the entry the firmware has for
+// clears; neither changes the guest's order, since an installer that changed it meanwhile would make putting it back a guess.
+// The order never goes by QEMU's bootindex, for which the firmware rewrites the guest's own and drops its entries that match
+// no device given one. What a boot request names is a device of the VM, by the entry the firmware has for
 // it or one that is made.
 // A store that cannot be read, or has a write of the firmware's pending, is left as it is and the boot goes on without what it
 // was asked, which Unmet says. A boot that finds nothing runs on a copy of the store, with no disk and no network, and
@@ -45,7 +47,7 @@
 // takes only as it starts. The order that the guest's firmware has comes back as one of Config.Options, as the process
 // ends, at its guest's reset and at its handover to a boot entry, and is told where it is not the one last told or given.
 //
-// Each order of a start, reset, media or cable carries what is attached. A port whose cable is out, or whose other end is
+// Each order of a start, reset, media, cable or part carries what is attached. A port whose cable is out, or whose other end is
 // down, is the link of its card, set down in the process, and a process that is new has the links as they are before its
 // guest runs. Each image is fetched, on a goroutine of its own, to a file in the directory, within bounds of size, silence
 // and time, and plugged as a read-only USB device on the controller mediaUSB, for a guest that runs and, before it is let
@@ -84,6 +86,20 @@
 // one, on the one bus of the slot. They are there for the guest once its driver turns them on, and one that has no program at a
 // start is named by its number. Open tries the program with one, from a socket of ours.
 //
+// The device of a slot that names a part of the machine is there while the orders have that part work, and is taken out and put
+// in anew where the part has gone and come back. It goes as in an orderly removal: the guest is asked, by ACPI, and has a device
+// that works until its operating system, or a reset, has let go of it. A card that is pulled from a running computer gives no
+// such time, but a driver that finds its device gone may wait for it for minutes, and a guest that does not let go cannot power
+// off. The program that serves it is let go of as the guest does, and only then can a new one come, by a new connection. No order
+// waits for either: a goroutine of the process does, asks the guest again, and looks at a socket that no program is at until one
+// is. It holds no lock that an order takes while the program waits for the one that serves a device. But the program's monitor
+// takes one command at a time, so an order that has one, as a reset, a press, a pause, and a change of the media or the cables
+// do, waits for that, and so do the orders after it; a kill has none. A start needs no program for a part that does not work.
+// Unmet has a word for each slot whose guest has the old device after it was asked again, or whose part works and whose device
+// is not there. A device with virtual functions goes the same way, and they with it, but QEMU keeps their connections until it
+// ends, so that the device is back at the next launch. The guest is not shown the width that the part's link has, as QEMU copies
+// that from the device; a part whose link is down is one that does not work.
+//
 // Where Config.PCI is given the guest is shown the layout beside its own devices, none of which moves: the root buses, the
 // ports and the switches, and for each endpoint a stand-in with its numbers, which has nothing behind them. What the program
 // cannot show is left out, and Unmet counts it by reason. The guest has one PCI domain, so a root bus of another is shown at a
@@ -92,8 +108,9 @@
 // time with all of it.
 //
 // Where Config.State is set the guest has a virtio-serial port named StatePort, on which it reads the state of its machine:
-// lines of JSON, all of it each time that the port is opened and then each change. A guest that does not read holds nothing
-// up: what changes meanwhile is told as one change once it reads. What the guest writes to the port is read and dropped.
+// lines of JSON, all of it each time that the port is opened and then each change, with why the rest cannot be read, and what
+// the roost states of it. A guest that does not read holds nothing up: what changes meanwhile is told as one change when it does.
+// What the guest writes to the port is read and dropped.
 //
 // Where Config.RTC is set the process starts with its RTC at the time that gives, the clock of the host, or, where a
 // reset launches it again within a start, at what the guest of that start last set. A change of the RTC that the guest
@@ -108,6 +125,7 @@
 package vm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -151,6 +169,8 @@ var (
 	ErrNoLayout = errors.New("vm: nothing of the PCI layout can be shown")
 	// ErrNoPCI is the refusal of a PCI layout by a program that lacks a device it takes.
 	ErrNoPCI = errors.New("vm: program without a device of the PCI layout")
+	// ErrNoKVM is the refusal of settings that state KVM where this user cannot open its device.
+	ErrNoKVM = errors.New("vm: kvm not usable")
 	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
@@ -178,7 +198,10 @@ type Settings struct {
 	Memory     int    // MiB; 2048 if zero
 	Processors int    // 2 if zero
 	Disk       int    // MiB of each disk made, 1024 if zero; a disk that is there already is as it is
-	NoSandbox  bool   // runs the program outside its seccomp sandbox, which only Linux's program has
+	// Accelerator is AcceleratorKVM, without which the program does not run, or AcceleratorTCG; empty, it is the best that the
+	// program can have here.
+	Accelerator string
+	NoSandbox   bool // runs the program outside its seccomp sandbox, which only Linux's program has
 }
 
 // Config is what the node that holds a VM gives it.
@@ -193,16 +216,19 @@ type Config struct {
 	// Cards are the guest's network cards in order, each with an address of its own. The first MaxCards are given, and Unmet says
 	// of the rest. A guest with none has no network.
 	Cards []Card
+	// Address reads the address that a card, by its ID, has as a process that runs the host starts, and whether there is one to
+	// read; the card keeps the one it had where there is none. It must not wait for the machine. Nil reads none.
+	Address func(card string) (mac [6]byte, ok bool)
 	// Network is where the first card leads, unless the card says; nil leaves it on a network that leads nowhere, as every card
 	// is that says nothing. The entry made for an HTTP boot of any card that says nothing holds its address.
 	Network *Network
 	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
 	IPMI *IPMI
-	// State reads what the guest is told of its machine, a text by each key, and gives a channel that closes once that may be
-	// another; it is called on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
-	State func() (state map[string]string, changed <-chan struct{})
+	// State reads what the guest is told of its machine, and gives a channel that closes once that may be another; it is called
+	// on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
+	State func() (state State, changed <-chan struct{})
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
-	// guest has the console's port alone.
+	// second does.
 	SecondPort bool
 	// Redirects are the sockets of the USB ports that another program exports, each joined at its own port of a controller
 	// of their own, the first at port 1.
@@ -210,8 +236,11 @@ type Config struct {
 	Slots     Slots
 	// PCI is the layout of the computer's PCI functions, which the guest is shown as far as the program can; nil shows none.
 	PCI []platform.PCIFunction
-	// Fitted says whether a part of the machine is there and has power, as a process that runs the host starts: the functions of
-	// one that is not are left out with all below them. It must not wait for the machine. Nil has every part there.
+	// Boards is the part that carries each part of the machine that one does. A part that a slot has is not shown, nor what it
+	// carries.
+	Boards map[string]string
+	// Fitted says whether a part of the machine works, as a process that runs the host starts: the functions of one that does not
+	// are left out with all below them. It must not wait for the machine. Nil has every part work.
 	Fitted func(part string) bool
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
@@ -258,8 +287,9 @@ type VM struct {
 	endBase context.CancelFunc
 	dev     sync.Mutex // one device given or taken at a time; before mu
 	slots   map[string]*slot
-	cables  map[string]bool // the ports that are not up, by their ids
-	pend    *pending        // a launch that waits for its images
+	cables  map[string]bool   // the ports that are not up, by their ids
+	parts   map[string]uint64 // the parts of the slots that work, and how many times each has gone
+	pend    *pending          // a launch that waits for its images
 	// deleted are the devices that a process was asked to delete and has not said are gone, which wait for the word.
 	deleted map[string]chan struct{}
 
@@ -284,7 +314,8 @@ type VM struct {
 var _ backend.Backend = (*VM)(nil)
 
 func (s Settings) resolve() (Settings, error) {
-	if s.Memory < 0 || s.Processors < 0 || s.Disk < 0 || s.Disk > maxDiskMiB || (s.Code == "") != (s.Vars == "") {
+	if s.Memory < 0 || s.Processors < 0 || s.Disk < 0 || s.Disk > maxDiskMiB || (s.Code == "") != (s.Vars == "") ||
+		!slices.Contains([]string{"", AcceleratorKVM, AcceleratorTCG}, s.Accelerator) {
 		return s, ErrSettings
 	}
 	if s.Disk == 0 {
@@ -313,10 +344,11 @@ func (s Settings) resolve() (Settings, error) {
 
 // Open makes the VM's directory and proves the settings by running the program. The VM keeps the directory locked until
 // Close.
-func Open(s Settings, c Config) (*VM, error) { return open(s, c, runtime.GOOS) }
+func Open(s Settings, c Config) (*VM, error) { return open(s, c, runtime.GOOS, kvmDevice) }
 
-// open is Open on the system goos names, so that what only Linux has is tested on every system.
-func open(s Settings, c Config, goos string) (*VM, error) {
+// open is Open on the system goos names, with KVM's device at kvm, so that what only Linux or some machines have is tested on
+// every one.
+func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	s, err := s.resolve()
 	if err != nil {
 		return nil, err
@@ -350,10 +382,14 @@ func open(s Settings, c Config, goos string) (*VM, error) {
 	if !s.NoSandbox && goos != "linux" { // it is seccomp's, which no other system's program has
 		return nil, ErrSandbox
 	}
+	if s.Accelerator == AcceleratorKVM && (goos != "linux" || !writable(kvm)) {
+		return nil, ErrNoKVM
+	}
+	s.Accelerator = cmp.Or(s.Accelerator, accelerators(goos))
 	if err := checkNetwork(c); err != nil {
 		return nil, err
 	}
-	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots,
+	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots, boards: c.Boards,
 		redirects: len(c.Redirects) != 0, state: c.State != nil})
 	if c.PCI != nil && len(layout.devices) == 0 {
 		return nil, ErrNoLayout
@@ -424,6 +460,16 @@ func opens(path string, flag int) bool {
 	defer f.Close()
 	fi, err := f.Stat()
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// writable says whether path, a device or a file, opens for reading and writing.
+func writable(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 // goroutine runs f on a goroutine that Close waits for.

@@ -41,11 +41,27 @@ const MaxFunctions = 128
 // ends. The one that proves the settings has the ports alone, and one whose boot finds nothing has neither.
 type Slots map[int]Slot
 
+// Have says whether a slot has the device of the part, or of one that carries it; boards has the part that carries each.
+func (s Slots) Have(part string, boards map[string]string) bool {
+	for ; part != ""; part = boards[part] {
+		for _, slot := range s {
+			if slot.Part == part {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Slot is the device of a slot, which another program serves by vfio-user: the unix socket of its physical function, and its
 // virtual functions, where it has any. "%n" in a path is the node's number once a node has it.
+//
+// A slot that names a part of the machine has its device while that part works, and a new one, by a new connection to the socket,
+// each time that it comes back; the machine tells of that by its orders. One that names none has it always.
 type Slot struct {
 	Socket    string
 	Functions Functions
+	Part      string
 }
 
 // Functions are the virtual functions of a device, numbered from 1: how many there are, and the unix socket of each, in which
@@ -55,18 +71,37 @@ type Functions struct {
 	Socket string
 }
 
+// PartError is the ErrSettings of a part that two slots name.
+type PartError struct {
+	Part          string
+	Slot, Another int
+}
+
+func (e *PartError) Error() string {
+	return fmt.Sprintf("vm: slots %d and %d name one part: %q", e.Slot, e.Another, e.Part)
+}
+func (*PartError) Unwrap() error { return ErrSettings }
+
 // slotDevice is the type of the program's device that another program serves.
 const slotDevice = "vfio-user-pci"
 
 // slotMemory is the name of the guest's memory where it has a device in a slot.
 const slotMemory = "slotmem"
 
-// Check says whether s can be used, with ErrSettings if not. Nobody need listen yet. Paths are checked as they will be with a
-// node's number of two digits, which is as many as a deployment has.
+// Check says whether s can be used, with ErrSettings if not, a PartError for one part in two slots. Nobody need listen yet.
+// Paths are checked as they will be with a node's number of two digits, which is as many as a deployment has. A part is the
+// machine's to know.
 func (s Slots) Check() error {
 	const numbered = 64
 	functions := 0
-	for n, slot := range s.For(numbered) {
+	parts := map[string]int{}
+	whole := s.For(numbered)
+	for _, n := range slices.Sorted(maps.Keys(s)) {
+		slot := whole[n]
+		if first, twice := parts[slot.Part]; twice && slot.Part != "" {
+			return &PartError{slot.Part, first, n}
+		}
+		parts[slot.Part] = n
 		f := slot.Functions
 		ok := runtime.GOOS == "linux" && n >= 1 && n <= MaxSlots && !strings.Contains(slot.Socket, functionNumber) &&
 			(f == Functions{} || f.Count >= 1 && f.Count < MaxFunctions) &&
@@ -130,10 +165,10 @@ func (s Slots) For(index int) Slots {
 	return out
 }
 
-// args give the guest a root port for each slot, and the device behind it where the process is to join them: one that does not
-// leaves the other program without a guest that comes and goes. The device reads and writes the guest's memory, which has to be
-// one that two processes can share.
-func (s Slots) args(memory int, join bool) []string {
+// args give the guest a root port for each slot, and the device behind it for those of with: a process that only proves the
+// settings leaves the other programs without a guest that comes and goes. The device reads and writes the guest's memory, which
+// has to be one that two processes can share.
+func (s Slots) args(memory int, with Slots) []string {
 	if len(s) == 0 {
 		return nil
 	}
@@ -143,8 +178,8 @@ func (s Slots) args(memory int, join bool) []string {
 		port := "slot" + strconv.Itoa(n)
 		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=%s,chassis=%d,slot=%d,x-speed=32,x-width=16", port, n, n)+
 			guestPCI.option(slotPort, n-1))
-		if join {
-			for _, device := range s[n].devices(port, "slotdev"+strconv.Itoa(n)) {
+		if slot, ok := with[n]; ok {
+			for _, device := range slot.devices(port, "slotdev"+strconv.Itoa(n)) {
 				args = append(args, "-device", device)
 			}
 		}
@@ -176,11 +211,15 @@ func (s Slot) devices(port, id string) []string {
 	for i, path := range sockets[1:] {
 		out = append(out, virtualFunction(port, id, i+1, path).String())
 	}
-	physical := vfioUser{Driver: slotDevice, ID: id, Bus: port, Socket: unixSocket{"unix", s.Socket}}
-	if len(sockets) > 1 {
-		physical.Addr, physical.Multifunction = functionAddress(0), true
+	return append(out, s.physical(port, id).String())
+}
+
+func (s Slot) physical(port, id string) vfioUser {
+	out := vfioUser{Driver: slotDevice, ID: id, Bus: port, Socket: unixSocket{"unix", s.Socket}}
+	if s.Functions.Count > 0 {
+		out.Addr, out.Multifunction = functionAddress(0), true
 	}
-	return append(out, physical.String())
+	return out
 }
 
 func virtualFunction(port, physical string, number int, path string) vfioUser {

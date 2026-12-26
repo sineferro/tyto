@@ -20,8 +20,8 @@ serves a well-behaved service; a tool tested only against those learns nothing a
 serves what a roost states a particular controller does: its status codes, headers, error bodies, refusals, relays, session
 limits and timing. See [the characterization lens](concepts.md#the-characterization-lens).
 
-**Captured defects are reproduced, never repaired.** A dangling link, a wrong type or an inconsistent format is what
-the tool under test will meet on the real unit, so it is what tyto serves.
+**Captured defects are reproduced, never repaired.** A dangling link, a wrong type or an inconsistent format that a
+capture holds is one that a tool has to cope with, so tyto serves it.
 
 **A run says what it invented.** A simulator that fills gaps silently misleads the tool it tests. Every value a run
 serves that did not come from a capture is listed in the operator status, with a word for where it came from
@@ -131,8 +131,16 @@ it. A modelled node starts in the state its capture shows, settled in virtual ti
 matches is refused. Both run the same controllers and surfaces, so what a capture answers is served the same way
 whichever start it takes, and a capture can be served before anyone has written a platform tree for it.
 
+**An open default over IPMI follows what BMCs do.** Where the behaviour of a BMC over IPMI is open, the default is what a
+public open-source implementation does, read from its source, and not what the specification asks: the aim is what BMCs do,
+misbehaviour included. Any other behaviour, the specification's too, is a key of the family.
+
 **A restore is all or nothing.** Every part of a snapshot is checked before anything changes, so a refused restore
 leaves the node as it was and a test never runs on half a state.
+
+**A guest reads its machine over a virtio-serial port.** Tests pull the network and hang the BMC, and neither may freeze what
+an operating system sees of its own hardware. QEMU's guest agent would have to be pushed to from outside, vsock needs a kernel
+module on the host, fw_cfg does not change while a guest runs, and a disk would be a drive that the BMC does not list.
 
 **Divergence is the model differing from the hardware.** Where tyto answers otherwise than the real platform would, the
 platform tree states it in `divergences.yaml`, and a run lists it. A gap that is stated is a gap a test can account
@@ -158,6 +166,9 @@ gives speed and fault injection; an emulated run gives depth; the same test read
 
 **So faults and behaviours never hook into the simulated controller.** They are roost data and operator acts. A hook
 into simulator internals would hold only for the simulator; an act holds for any layer that answers it.
+
+**No level tells how fast hardware is.** What a run shows of speed is the speed of the computer it runs on. Performance is
+tested on real hardware, and tyto does not say how near any level comes to it.
 
 **A run says what stood in for the machine.** Whichever layer serves, the status lists each value that did not come
 from a capture, with its `from` word, so a result is read with its stand-ins in view.
@@ -196,7 +207,7 @@ proves itself with.
 
 **Client tools are pinned and kept out of the release.** Scenarios drive real client libraries and tools (gofish,
 redfishtool) at pinned versions, as a tool under test would. Test code alone uses them; the release binary never links
-them.
+them. `ipmitool` is the exception: CI runs the distribution's package, and elsewhere its test is skipped where there is none.
 
 **Scenario data stays servable.** Machine state, acts and timing stay declarative in the roost, never in Go test code,
 so a scenario can be loaded into `tyto serve` as a ready-made mock: `serve --scenario` starts it and preloads its
@@ -216,8 +227,9 @@ pin or a fault changed. Pins are never saved in a snapshot, so a restored state 
 overrides.
 
 **Its contract is generated.** The OpenAPI document is generated from the routes the server runs, and pinned by a
-golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap, and errors carry a status
-and nothing else. See [the reference](reference/operator-api.json).
+golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400 and a 409 say why in one
+word of a fixed list, so that a client can tell causes apart, and the word never quotes the request; every other refusal is a
+status alone. See [the reference](reference/operator-api.json).
 
 ## Testing
 

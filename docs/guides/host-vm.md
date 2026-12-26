@@ -13,6 +13,7 @@ claim that it answers as a particular real server does.
   `share/qemu/edk2-x86_64-code.fd` with `share/qemu/edk2-i386-vars.fd`. Without `code` and `vars` in the settings file, the node
   looks for the firmware at that place beside the program.
 - `/dev/kvm`, where there is one: the program asks for KVM and falls back to software emulation, which boots more slowly.
+  `accelerator: kvm` in the settings file has the start refused instead, and `accelerator: tcg` has it emulate in any case.
 - A disk image with an OS on it, if you want the guest to boot more than the firmware. See [disks](#identity-and-disks).
 - For a guest on a tap, root, once, to make the tap ([network](#network)).
 - On Linux, a QEMU built with seccomp, which the project's is, or `--no-sandbox` ([the sandbox](#the-sandbox)).
@@ -28,9 +29,9 @@ directory: vms
 $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
 ```
 
-`memory`, `processors`, `disk` and `code` and `vars` have defaults, `network` or `cards` says where the network cards
-lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), and `pci-layout` whether the guest is shown the computer's
-[PCI layout](#the-pci-layout).
+`memory`, `processors`, `disk`, `accelerator` and `code` and `vars` have defaults, `network` or `cards` says where the
+network cards lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), and `pci-layout` whether the guest is shown
+the computer's [PCI layout](#the-pci-layout).
 [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
 
 Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
@@ -65,6 +66,9 @@ with the node, whichever way the node ends, on Linux.
 
 ## What the guest boots
 
+tyto prepares no image and installs nothing in the guest. Bring any image; one with cloud-init can install what you need at
+its first boot.
+
 The firmware finds its boot options from what the model says: the guest's disks, its network cards and the images a client
 inserted, each by the device it stands for. A boot order that you write, and a boot override, are written to the guest's EFI
 variables before the next boot; a boot order the guest writes is shown once it reboots or goes off. An override is the
@@ -91,7 +95,10 @@ operator's `machine-console-write` is refused with 409.
 
 An OS image needs `console=` on its kernel command line, naming the serial port the platform gives serial over LAN. That is
 `ttyS0` unless the platform's host states `consolePort: ttyS1`. Without it serial over LAN shows the firmware and most likely goes
-quiet after the boot loader, though the OS runs. A real server does the same, since Linux picks its console by that argument.
+quiet after the boot loader, though the OS runs, since Linux picks its console by that argument.
+
+The guest has both ports, `ttyS0` and `ttyS1`, and the one that is not the console leads nowhere. Name none beyond them: Linux can
+stop for good as it starts, if its console is a serial port that is not there.
 
 ## The clock
 
@@ -114,15 +121,16 @@ eight. Where the first card leads is the `network` mapping:
 reads of it. Beside the choices above a card can be one end of a cable to another machine's: a pair of unix sockets, `socket` and
 `peer`, with no root and no bridge. See [each card of its own](serve.md#each-card-of-its-own).
 
-A card in `cards` can also be of another model: `eth0: {outside: true, model: e1000e}` is QEMU's Intel 82574L. Choose it for a
-tool that looks for the server's cards on PCI: Linux has its interface on the PCI device itself, as a real card's is, and a
-virtio card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
+A card in `cards` can also be of another model: `eth0: {outside: true, model: e1000e}` is QEMU's Intel 82574L. Choose it
+for a tool that looks for the server's cards on PCI: Linux has its interface on the PCI device itself, and a virtio
+card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
 emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
 
-The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's
-`machine-cable` pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come
-back when it is put back. `machine-link` does the same for a port whose other end is down, and a port is up only where
-neither holds. See [the network](serve.md#the-guests-network) for the rules.
+The user network is unrestricted: the guest reaches what the machine that runs the node reaches, a cloud's metadata service
+and the credentials it gives out included ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a
+card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put back.
+`machine-link` does the same for a port whose other end is down, and a port is up only where neither holds. See [the
+network](serve.md#the-guests-network) for the rules.
 
 ## Devices in PCIe slots
 
@@ -179,8 +187,9 @@ guest](serve.md#the-pci-layout-in-the-guest) for the rules.
 ## The state of the machine
 
 With `state-port: true` in the settings file a program in the guest reads the state of its own machine, such as temperatures,
-health, link widths and parts that are gone, as lines of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine
-as it is, and not what the BMC shows. See [the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
+health, link widths and parts that are gone, why a value cannot be read, and a part's PCI address in the platform's layout, as lines
+of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine as it is, and not what the BMC shows. See
+[the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
 
 ## Media
 

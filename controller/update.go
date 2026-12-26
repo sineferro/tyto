@@ -68,6 +68,22 @@ func (s *Sim) Crashed() {
 	}
 }
 
+// NextUpdate is the next instant after now at which an update of the controller's goes on.
+func (s *Sim) NextUpdate(now time.Time) (time.Time, bool) {
+	if u := cmp.Or(s.updates, s.carried); u != nil {
+		return u.Next(now)
+	}
+	return time.Time{}, false
+}
+
+// FollowUpdates has the controller's updates go on as far as the machine now stands, with the resets that it makes by itself for
+// them. It must not be called from within a request.
+func (s *Sim) FollowUpdates() {
+	if u := cmp.Or(s.updates, s.carried); u != nil {
+		u.Follow()
+	}
+}
+
 // writesLocked says whether the update's lock refuses a write while an update verifies or applies: reset says whether it is the
 // controller's Manager reset.
 func (s *Sim) writesLocked(reset bool) bool {

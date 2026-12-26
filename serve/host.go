@@ -28,7 +28,9 @@ type hostFile struct {
 	Memory     int    `yaml:"memory"`
 	Processors int    `yaml:"processors"`
 	Disk       int    `yaml:"disk"`
-	Directory  string `yaml:"directory"`
+	// Accelerator is nil where the file has none: an empty one is no accelerator.
+	Accelerator *string `yaml:"accelerator"`
+	Directory   string  `yaml:"directory"`
 	// HMCUser and HMCPassword are the account the BMC logs in to an emulated HMC with.
 	HMCUser     string `yaml:"hmc-user"`
 	HMCPassword string `yaml:"hmc-password"`
@@ -69,6 +71,8 @@ func (c cardFile) network(at func(string) string) vm.Network {
 // slotFile is the mapping of one slot in the mapping slots of the settings file.
 type slotFile struct {
 	VFIOUser string `yaml:"vfio-user"`
+	// Part is the part of the machine that the device follows, any that it has, or none.
+	Part *string `yaml:"part"`
 	// Functions are the device's virtual functions.
 	Functions *functionsFile `yaml:"functions"`
 }
@@ -93,30 +97,37 @@ func (n networkFile) network(at func(string) string) vm.Network {
 
 var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 5, KeyWork: 1 << 10}
 
+// ofFile has the refusal err of the settings file at path say which file it is of.
+func ofFile(path string, err *error) {
+	if *err != nil {
+		*err = exit.Usagef("--vm %s: %w", path, *err)
+	}
+}
+
 // settingsFile is the settings file at path read and decoded, and where a path in it points: a relative path in it is the
 // directory of the file's.
 func settingsFile(path string) (f hostFile, at func(string) string, doc *yaml.Node, err error) {
 	bad := func(why string) (hostFile, func(string) string, *yaml.Node, error) {
-		return hostFile{}, nil, nil, exit.Usagef("--vm: %s", why)
+		return hostFile{}, nil, nil, exit.Usagef("%s", why)
 	}
 	data, err := yamlfile.ReadFile(path, hostLimits.Bytes)
 	if err != nil {
-		return bad("names no readable file")
+		return bad("no readable file is there")
 	}
 	root, err := yamlfile.New(hostLimits).Parse(data)
 	if err != nil || root.Content[0].Kind != yaml.MappingNode {
 		return bad("the file is not one YAML mapping")
 	}
 	doc = root.Content[0]
-	switch err := yamlfile.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
-	case err != nil:
+	if err := yamlfile.Numbers(reflect.TypeFor[hostFile](), doc, ""); err != nil {
 		return bad(numberRules)
-	case yamlfile.Decode(doc, &f) != nil:
-		return bad("the file holds a key it does not take, or a value of the wrong kind")
+	}
+	if err := yamlfile.Decode(doc, &f); err != nil {
+		return bad("it " + err.Error()) // in fixed words, with the line and the key and never the value
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return bad("names no readable file")
+		return bad("no readable file is there")
 	}
 	at = func(p string) string {
 		if p == "" || filepath.IsAbs(p) {
@@ -137,16 +148,17 @@ func program(p string, at func(string) string) string {
 
 // hostSettings reads the settings file at path, which has the host run as a virtual machine. A relative path in it is the
 // directory of the file's, except a program named without a directory, which the path of programs looks up.
-func hostSettings(path string) (*node.HostVM, error) {
+func hostSettings(path string) (h *node.HostVM, err error) {
+	defer ofFile(path, &err)
 	f, at, doc, err := settingsFile(path)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case f.QEMU == "" || f.Directory == "":
-		return nil, exit.Usagef("--vm: the file must give qemu and directory")
+		return nil, exit.Usagef("the file must give qemu and directory")
 	case f.Emulator != "":
-		return nil, exit.Usagef("--vm: emulator is the program of a controller --emulate runs: name it with --emulate")
+		return nil, exit.Usagef("emulator is the program of a controller --emulate runs: name it with --emulate")
 	case f.HMCUser != "" || f.HMCPassword != "":
 		return nil, exit.Usagef(noHMCAccount)
 	}
@@ -154,39 +166,40 @@ func hostSettings(path string) (*node.HostVM, error) {
 }
 
 // noHMCAccount refuses an account of the HMC where no HMC is emulated.
-const noHMCAccount = "--vm: hmc-user and hmc-password are the account of an hmc --emulate runs: name it with --emulate"
+const noHMCAccount = "hmc-user and hmc-password are the account of an hmc --emulate runs: name it with --emulate"
 
 // emulatorSettings reads the settings file at path of a run that emulates the BMC: it gives emulator and directory, and
 // the host, where it gives qemu too, which otherwise runs no virtual machine.
-func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
+func emulatorSettings(path string) (h *node.HostVM, e *node.EmulatedBMC, err error) {
+	defer ofFile(path, &err)
 	f, at, doc, err := settingsFile(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	switch {
 	case f.Emulator == "" || f.Directory == "":
-		return nil, nil, exit.Usagef("--vm: the file must give emulator and directory")
+		return nil, nil, exit.Usagef("the file must give emulator and directory")
 	case (f.HMCUser == "") != (f.HMCPassword == ""):
-		return nil, nil, exit.Usagef("--vm: hmc-user and hmc-password are one account: give both or neither")
+		return nil, nil, exit.Usagef("hmc-user and hmc-password are one account: give both or neither")
 	}
-	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
+	e = &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
-		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "network", "cards", "slots", "state-port",
-			"pci-layout"} {
+		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "accelerator", "network", "cards", "slots",
+			"state-port", "pci-layout"} {
 			if keyed(doc, k) {
-				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, network, cards, slots, state-port " +
-					"and pci-layout are the host's, which runs only where qemu is given")
+				return nil, nil, exit.Usagef("code, vars, memory, processors, disk, accelerator, network, cards, " +
+					"slots, state-port and pci-layout are the host's, which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
 	}
-	h, err := hostOf(f, at, doc)
+	h, err = hostOf(f, at, doc)
 	return h, e, err
 }
 
 // hostOf is the host a settings file f that gives qemu and directory runs.
 func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, error) {
-	bad := func(why string) (*node.HostVM, error) { return nil, exit.Usagef("--vm: %s", why) }
+	bad := func(why string) (*node.HostVM, error) { return nil, exit.Usagef("%s", why) }
 	if (f.Code == "") != (f.Vars == "") {
 		return bad("code and vars are given both or neither")
 	}
@@ -199,9 +212,16 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	if f.PCILayout == nil && keyed(doc, "pci-layout") {
 		return bad("pci-layout is true or false")
 	}
+	var accelerator string
+	if f.Accelerator != nil {
+		accelerator = *f.Accelerator
+	}
+	if keyed(doc, "accelerator") && accelerator != vm.AcceleratorKVM && accelerator != vm.AcceleratorTCG {
+		return bad("accelerator is kvm or tcg: leave it out for the best that the program can have")
+	}
 	h := &node.HostVM{Settings: vm.Settings{QEMU: program(f.QEMU, at), Code: at(f.Code), Vars: at(f.Vars), Memory: f.Memory,
-		Processors: f.Processors, Disk: f.Disk}, Directory: at(f.Directory), StatePort: f.StatePort != nil && *f.StatePort,
-		PCILayout: f.PCILayout != nil && *f.PCILayout}
+		Processors: f.Processors, Disk: f.Disk, Accelerator: accelerator}, Directory: at(f.Directory),
+		StatePort: f.StatePort != nil && *f.StatePort, PCILayout: f.PCILayout != nil && *f.PCILayout}
 	if n := f.Network; n != nil {
 		first := n.network(at)
 		h.Network = &first
@@ -233,10 +253,14 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 		h.Slots = vm.Slots{}
 		for number, s := range f.Slots {
 			n, _ := strconv.Atoi(number) // what is no number does not come back as it was written
-			if strconv.Itoa(n) != number || s == nil {
+			if strconv.Itoa(n) != number || s == nil ||
+				s.Part == nil && keyed(valued(valued(doc, "slots"), number), "part") || s.Part != nil && *s.Part == "" {
 				return bad(slotRules)
 			}
 			slot, virtual := vm.Slot{Socket: at(s.VFIOUser)}, s.Functions
+			if s.Part != nil {
+				slot.Part = *s.Part
+			}
 			if functions := valued(valued(valued(doc, "slots"), number), "functions"); functions != nil {
 				if virtual == nil || virtual.Count == 0 {
 					return bad(slotRules)
@@ -248,7 +272,12 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 			}
 			h.Slots[n] = slot
 		}
-		if len(h.Slots) == 0 || h.Slots.Check() != nil {
+		err := h.Slots.Check()
+		if part, ok := errors.AsType[*vm.PartError](err); ok {
+			return nil, exit.Usagef("slots %d and %d both name %q, and a part is the device of one slot alone", part.Slot,
+				part.Another, part.Part)
+		}
+		if len(h.Slots) == 0 || err != nil {
 			return bad(slotRules)
 		}
 	}
@@ -261,7 +290,9 @@ const numberRules = "memory, processors, disk, a card's speed and the count of a
 const slotRules = "slots gives slots of the guest by number, 1 to 8, each a mapping with vfio-user: the path, no longer " +
 	"than a unix socket's may be, at which another program serves the slot's device, and functions where the device has " +
 	"virtual functions: a mapping with count and vfio-user, the path at which each is served, with %f for its number, which no " +
-	"other path has. The devices of all slots have at most 128 functions together, the physical ones counted. Slots are for Linux"
+	"other path has; and part where the device is that of a part of the machine: the part's name in the platform's " +
+	"hardware.yaml, a part that no other slot names. The devices of all slots have at most 128 functions together, the " +
+	"physical ones counted. Slots are for Linux"
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
 	"is of http or https and holds no login"
@@ -368,6 +399,10 @@ func hostRefused(err error, sandboxed bool) error {
 		return exit.Usagef("--vm: cards names %q, which is the Id of no EthernetInterface that the computer has a "+
 			"network card for", card.Port)
 	}
+	if part, ok := errors.AsType[*node.PartError](err); ok {
+		return exit.Usagef("--vm: slot %d names %q, which is no part of the machine: give the name of one of the components in "+
+			"the platform's hardware.yaml, or no part", part.Slot, part.Part)
+	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
 		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket"},
 		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
@@ -384,6 +419,8 @@ func hostRefused(err error, sandboxed bool) error {
 			"for the guest's IPMI, whose whole path may be no longer than a unix socket's"},
 		{vm.ErrInUse, "the directory is in use by another node or process"},
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
+		{vm.ErrNoKVM, "accelerator is kvm, and /dev/kvm is not there or cannot be opened by this user for reading and writing: " +
+			"make it usable, or give tcg or no accelerator"},
 		{vm.ErrSandbox, "the program runs in a sandbox that only Linux has: give --no-sandbox"},
 		{node.ErrStorage, "the computer's storage lists more than the node follows to find its drives"},
 		{vm.ErrLate, lateProgram},

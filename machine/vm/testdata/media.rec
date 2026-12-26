@@ -1,29 +1,29 @@
-{"guest":"721570bca86edce1a0d486215f24e643c7c22b20040219e46bec25f329e49ab9","qemu":"11.1.4"}
+{"guest":"b2f0cb6d3bd65732df709ccfb98b3e2556f45da64cc9da6f7798fd16b508361b","qemu":"11.1.4"}
 {"from":{"QMP":{"version":{"qemu":{"micro":4,"minor":1,"major":11},"package":""},"capabilities":["oob"]}}}
 {"to":{"execute":"qmp_capabilities"}}
 {"from":{"return":{}}}
 {"to":{"execute":"cont"}}
 {"from":{"event":"RESUME"}}
 {"from":{"return":{}}}
-{"from":{"data":{"offset":-1,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
+{"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"console":"BdsDxe: starting Boot0001 \"UEFI QEMU NVMe Ctrl SYN-DRV-0001 1\" from PciRoot(0x0)/Pci(0x11,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)\n"}
-{"from":{"data":{"offset":-1,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
-{"console":"@@guest ready 840ed37a-2bc8-4015-89a2-4f5426e9b27f\n"}
+{"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
+{"console":"@@guest ready ab0bc019-df6b-4f5b-90e3-a39bc115aab5\n"}
 {"console":"@@guest link eth0 down\n"}
+{"console":"@@guest link eth0 up\n"}
 {"console":"@@guest link eth1 down\n"}
 {"console":"@@guest link eth1 up\n"}
 {"to":{"arguments":{"driver":"raw","file":{"driver":"file","filename":"/vms/node-1/media1.img","read-only":true},"node-name":"media1","read-only":true},"execute":"blockdev-add"}}
-{"console":"@@guest link eth0 up\n"}
 {"from":{"return":{}}}
 {"to":{"arguments":{"bus":"usb.0","drive":"media1","driver":"usb-storage","id":"usb1","port":"1"},"execute":"device_add"}}
 {"from":{"return":{}}}
 {"console":"@@guest usb add sda disk\n"}
 {"to":{"arguments":{"id":"usb1"},"execute":"device_del"}}
+{"from":{"return":{}}}
 {"from":{"data":{"path":"/machine/peripheral/usb1/usb1.0/legacy[0]"},"event":"DEVICE_DELETED"}}
 {"from":{"data":{"device":"usb1","path":"/machine/peripheral/usb1"},"event":"DEVICE_DELETED"}}
-{"from":{"return":{}}}
 {"to":{"arguments":{"node-name":"media1"},"execute":"blockdev-del"}}
 {"from":{"return":{}}}
 {"console":"@@guest usb remove sda disk\n"}
@@ -38,11 +38,11 @@
 {"console":"@@guest usb add sr0 cd\n"}
 {"to":{"arguments":{"id":"usb1"},"execute":"device_del"}}
 {"from":{"return":{}}}
-{"console":"@@guest usb remove sr0 cd\n"}
 {"from":{"data":{"device":"cd1","path":"/machine/peripheral/cd1"},"event":"DEVICE_DELETED"}}
 {"from":{"data":{"device":"usb1","path":"/machine/peripheral/usb1"},"event":"DEVICE_DELETED"}}
 {"to":{"arguments":{"node-name":"media1"},"execute":"blockdev-del"}}
 {"from":{"return":{}}}
+{"console":"@@guest usb remove sr0 cd\n"}
 {"from":{"QMP":{"version":{"qemu":{"micro":4,"minor":1,"major":11},"package":""},"capabilities":["oob"]}}}
 {"to":{"execute":"qmp_capabilities"}}
 {"from":{"return":{}}}
@@ -60,21 +60,21 @@
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"console":"BdsDxe: starting Boot000C \"tyto cd 1\" from PciRoot(0x0)/Pci(0x1D,0x0)/USB(0x0,0x0)\n"}
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
-{"console":"@@guest ready 67b91cd2-6444-4335-a9e9-5261f055cb10\n"}
+{"console":"@@guest ready 2f2182b4-1662-45c7-b43b-8f067778b65d\n"}
 {"typed":"boots\n"}
 {"console":"@@guest link eth0 down\n"}
-{"console":"@@guest link eth1 down\n"}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
+{"console":"@@guest link eth1 down\n"}
 {"console":"@@guest link eth1 up\n"}
 {"console":"@@guest link eth0 up\n"}
 {"console":"@@guest boots 000C=02010c00d041030a0000000001010600001d0305060000007fff0400 0001=02010c00d041030a00000000010106000011031710000100000000000000000000007fff0400 0002=02010c00d041030a00000000010106000111031710000100000000000000000000007fff0400 0000=04071400c9bdb87cebf8344faaea3ee4af6516a10406140021aa2c4614760345836e8ab6f46623317fff0400 0004=02010c00d041030a00000000010106000010030b250002005e001001000000000000000000000000000000000000000000000000000001030d3c0000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000007fff0400 0005=02010c00d041030a00000000010106000010030b250002005e001001000000000000000000000000000000000000000000000000000001030c1b000000000000000000000000000000000000000000000000031804007fff0400 0006=02010c00d041030a00000000010106000010030b250002005e001001000000000000000000000000000000000000000000000000000001030d3c000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000031804007fff0400 0007=02010c00d041030a00000000010106000110030b250002005e001002000000000000000000000000000000000000000000000000000001030c1b0000000000000000000000000000000000000000000000007fff0400 0008=02010c00d041030a00000000010106000110030b250002005e001002000000000000000000000000000000000000000000000000000001030d3c0000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000007fff0400 0009=02010c00d041030a00000000010106000110030b250002005e001002000000000000000000000000000000000000000000000000000001030c1b000000000000000000000000000000000000000000000000031804007fff0400 000A=02010c00d041030a00000000010106000110030b250002005e001002000000000000000000000000000000000000000000000000000001030d3c000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000031804007fff0400 000B=04071400c9bdb87cebf8344faaea3ee4af6516a10406140083a5047c3e9e1c4fad65e05268d0b4d17fff0400 0003=02010c00d041030a00000000010106000010030b250002005e001001000000000000000000000000000000000000000000000000000001030c1b0000000000000000000000000000000000000000000000007fff0400 000D=02010c00d041030a0000000001010600001d0305060000007fff0400\n"}
 {"to":{"execute":"system_reset"}}
 {"from":{"data":{"guest":false,"reason":"host-qmp-system-reset"},"event":"RESET"}}
 {"from":{"return":{}}}
-{"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
+{"from":{"data":{"offset":-1,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"console":"BdsDxe: starting Boot0001 \"UEFI QEMU NVMe Ctrl SYN-DRV-0001 1\" from PciRoot(0x0)/Pci(0x11,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)\n"}
-{"console":"@@guest ready 37feff05-437c-461f-97df-baf983351e1b\n"}
+{"console":"@@guest ready 97110af8-5f6b-4805-9d6b-5b6e9d052b7d\n"}
 {"typed":"boots\n"}
 {"console":"@@guest link eth0 down\n"}
 {"console":"@@guest link eth0 up\n"}
@@ -112,10 +112,10 @@
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
-{"console":"@@guest ready ff5a90a1-c0ab-41bd-a730-ea3a7f2c1d0d\n"}
+{"console":"@@guest ready bbccf00a-bbbe-44fd-83f0-5bd3b6660d3d\n"}
 {"console":"@@guest link eth0 down\n"}
-{"console":"@@guest link eth1 down\n"}
 {"console":"@@guest link eth0 up\n"}
+{"console":"@@guest link eth1 down\n"}
 {"to":{"arguments":{"name":"nic1","up":true},"execute":"set_link"}}
 {"from":{"return":{}}}
 {"console":"@@guest link eth1 up\n"}

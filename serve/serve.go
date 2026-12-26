@@ -58,6 +58,9 @@ var Flags = []config.Flag{
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose " +
 		"firmware has its own"},
+	{Name: "insecure-files", Default: "false", Type: "bool", Bare: "true", Help: "take the files of --accounts, " +
+		"--admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or " +
+		"write them"},
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
@@ -80,12 +83,14 @@ var Flags = []config.Flag{
 		"qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), " +
 		"code and vars (the firmware's code and variables template, both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
-		"made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, " +
-		"or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each " +
-		"card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or " +
-		"e1000e), slots (by number, 1 to 8, " +
-		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, and " +
-		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number), state-port (true " +
+		"made, 1024 by default), accelerator (kvm, without which the start is refused, or tcg, software emulation; if left " +
+		"out, the system's own where it can be had, else tcg), directory (the node's files, required) and network (where " +
+		"the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere " +
+		"if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, " +
+		"the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, " +
+		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, " +
+		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number, and part: the part of " +
+		"the machine that the device comes and goes with, or none), state-port (true " +
 		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +
 		"the platform tree has of the computer), and hmc-user and hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
@@ -115,6 +120,9 @@ var Flags = []config.Flag{
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
 		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
+	{Name: "end-with-stdin", Default: "false", Type: "bool", Bare: "true", Help: "end the run, as SIGTERM does, once standard " +
+		"input ends, which it reads and drops: a program that holds the other end of a pipe has the node end with it, however " +
+		"it ends itself"},
 	{Name: "config", Where: config.Alone, Help: "YAML file of flag values"},
 }
 
@@ -134,6 +142,7 @@ func Revision(eff config.Effective) (string, error) {
 // Env is what tyto serve takes from its process: its output, which names each node's addresses; its log; and the
 // clock, which is the system's when nil.
 type Env struct {
+	Stdin          io.Reader // read only with --end-with-stdin
 	Stdout, Stderr io.Writer
 	Clock          clock.Clock
 	// Getenv reads the environment; nil reads none.
@@ -192,6 +201,15 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	// end a child with its parent.
 	ctx, stop := signal.NotifyContext(ctx, ending()...)
 	defer stop()
+	if many.endWithStdin {
+		var end context.CancelFunc
+		ctx, end = context.WithCancel(ctx)
+		defer end()
+		go func() {
+			_, _ = io.Copy(io.Discard, env.Stdin)
+			end()
+		}()
+	}
 	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
 	if err != nil {
 		return refusedNode(err, sandboxed)
@@ -203,7 +221,8 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 	}
 	if many.inventory != "" {
-		if err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts)); err != nil {
+		err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts), cfg.AdminTLS != nil)
+		if err != nil {
 			closed(nodes)
 			return err
 		}
@@ -252,7 +271,7 @@ func ending() []os.Signal {
 func announce(w io.Writer, nodes []*node.Node, token string) error {
 	var b strings.Builder
 	for _, n := range nodes {
-		fmt.Fprintf(&b, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr())
+		fmt.Fprintf(&b, "redfish %s\nadmin %s\n", n.RedfishAddr(), adminAddr(n))
 		if a := n.IPMIAddr(); a != nil {
 			fmt.Fprintf(&b, "ipmi %s\n", a)
 		}
@@ -262,6 +281,15 @@ func announce(w io.Writer, nodes []*node.Node, token string) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// adminAddr is where n's operator listener is bound, in the form that --admin-addr takes.
+func adminAddr(n *node.Node) string {
+	a := n.AdminAddr()
+	if a.Network() == "unix" {
+		return "unix:" + a.String()
+	}
+	return a.String()
 }
 
 // private says whether a listener on addr can be reached from this host alone: a unix socket, or a loopback address
@@ -288,7 +316,8 @@ type replicaSettings struct {
 	inventory, scenario, machine string
 	table                        profile.Table
 	// drawn is an operator token no one gave, which the run tells once.
-	drawn bool
+	drawn        bool
+	endWithStdin bool
 }
 
 // maxCount is the most nodes of a deployment, and so the last one's number.
@@ -441,6 +470,9 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 		return cfg, many, exit.Usagef(format, a...)
 	}
 	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val}
+	if _, perr := strconv.ParseBool(eff["insecure-files"].Val); perr != nil {
+		return bad("--insecure-files is true or false")
+	}
 	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
 		return cfg, many, err
 	}
@@ -480,6 +512,9 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 		return cfg, many, err
 	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
+	if many.endWithStdin, err = strconv.ParseBool(eff["end-with-stdin"].Val); err != nil {
+		return cfg, many, exit.Usagef("--end-with-stdin is true or false")
+	}
 	if on, perr := strconv.ParseBool(eff["test-ca"].Val); perr != nil {
 		return bad("--test-ca is true or false")
 	} else if on {
@@ -490,7 +525,7 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if f := eff["inventory"]; f.From != "" && f.Val == "" {
 		return bad("--inventory is empty: name the file to write")
 	}
-	cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"])
+	cfg.Accounts, cfg.Generated, err = accounts(eff)
 	return cfg, many, err
 }
 
@@ -527,9 +562,6 @@ func guestSettings(env Env, cfg *node.Config, eff config.Effective, nodes node.R
 		modelled := replay == "" || platformName != ""
 		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return err
-		}
-		if cfg.EmulateHMC != nil && cfg.EmulateHMC.Password != "" && loose(f.Val) {
-			warnLoose(env, "--vm file, which holds hmc-password,")
 		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
@@ -618,9 +650,12 @@ func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if e.Password != "" && tooOpen(eff, file.Val) {
+		return bad("--vm %s: the file holds hmc-password and %s", file.Val, openToOthers)
+	}
 	e.NoSandbox = unsandboxed
 	if _, hmc := images["hmc"]; !hmc && e.User != "" {
-		return bad(noHMCAccount)
+		return bad("--vm: " + noHMCAccount)
 	}
 	of := func(c string) *node.EmulatedBMC {
 		path, ok := images[c]
@@ -654,9 +689,10 @@ func imageList(v string) []string {
 // accountsFrom names each source of the accounts setting as a refusal names it.
 var accountsFrom = map[string]string{"flag": "--accounts", "file": "accounts in the settings file"}
 
-// accounts are the accounts the setting v names, or one generated when nothing names any. The flag wins over the
+// accounts are the accounts the setting of that name gives, or one generated when nothing names any. The flag wins over the
 // settings file.
-func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
+func accounts(eff config.Effective) ([]controller.Account, bool, error) {
+	v := eff["accounts"]
 	if v.From == "" {
 		return []controller.Account{generated()}, true, nil
 	}
@@ -671,15 +707,10 @@ func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
 	case err != nil:
 		return nil, false, exit.Usagef("%s names no file of one user:password:role per line, each role "+
 			"Administrator, Operator or ReadOnly", from)
-	case loose(v.Val):
-		warnLoose(env, "accounts file")
+	case tooOpen(eff, v.Val):
+		return nil, false, exit.Usagef("%s names %s, which %s", from, v.Val, openToOthers)
 	}
 	return got, false, nil
-}
-
-// warnLoose tells of a file of credentials, what, that loose says others may read.
-func warnLoose(env Env, what string) {
-	fmt.Fprintf(env.Stderr, "tyto serve: the %s is readable by its group or others\n", what)
 }
 
 // families are the built-in baselines and the families of the roost the setting names, if any.

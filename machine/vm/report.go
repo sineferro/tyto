@@ -36,13 +36,29 @@ func reportArgs() []string {
 		"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id=" + reportID + ",name=" + StatePort}
 }
 
-// line is what the port carries, one JSON object a line. The first after an opening has the whole state in All, and each one
-// after it in Set what is another now, with null for a key that is no more.
-type line struct {
-	Format int                `json:"format"`
-	All    map[string]string  `json:"all,omitzero"`
-	Set    map[string]*string `json:"set,omitzero"`
+// State is what a guest is told of its machine, each by its key.
+type State struct {
+	All        map[string]string // the text of what can be read
+	Unreadable map[string]string // why what the machine has and nobody can read now cannot be
+	Facts      map[string]string // what the roost states of the machine and is no state of it
 }
+
+// The port carries one JSON object a line: the first after an opening is a whole, and each one after it a change, which has what
+// is another now, with null for a key that is no more.
+type (
+	whole struct {
+		Format     int                `json:"format"`
+		All        map[string]*string `json:"all"`
+		Unreadable map[string]*string `json:"unreadable"`
+		Facts      map[string]*string `json:"facts"`
+	}
+	change struct {
+		Format     int                `json:"format"`
+		Set        map[string]*string `json:"set,omitempty"`
+		Unreadable map[string]*string `json:"unreadable,omitempty"`
+		Facts      map[string]*string `json:"facts,omitempty"`
+	}
+)
 
 // report is the port of one process, and who has it open.
 type report struct {
@@ -125,8 +141,8 @@ func (r *report) write(b []byte, opening int) bool {
 
 // tell writes the state to whoever has the port open until the process is gone: all of it at each opening, then what became
 // another since the line before, however often it did while that was being read.
-func (r *report) tell(state func() (map[string]string, <-chan struct{}), gone <-chan struct{}) {
-	var told map[string]string
+func (r *report) tell(state func() (State, <-chan struct{}), gone <-chan struct{}) {
+	var told *State
 	last := 0
 	for {
 		open, opening := r.now()
@@ -136,12 +152,12 @@ func (r *report) tell(state func() (map[string]string, <-chan struct{}), gone <-
 		}
 		var changed <-chan struct{}
 		if open {
-			var is map[string]string
+			var is State
 			is, changed = state()
 			if b := lineOf(told, is); b != nil && !r.write(b, opening) {
 				changed = nil // nobody to tell until the next opening, which wakes
 			}
-			told = is
+			told = &is
 		}
 		select {
 		case <-changed:
@@ -154,27 +170,33 @@ func (r *report) tell(state func() (map[string]string, <-chan struct{}), gone <-
 
 // lineOf is the line that takes a reader from the state was to the state is, nil where they are the same; with no state before,
 // all of it, after an empty line: that ends what is left in the port of a line that another reader did not take.
-func lineOf(was, is map[string]string) []byte {
+func lineOf(was *State, is State) []byte {
 	if was == nil {
-		b, _ := json.Marshal(line{Format: stateFormat, All: is}) // texts alone, which cannot fail
-		return slices.Concat([]byte("\n"), b, []byte("\n"))
+		b, _ := json.Marshal(whole{stateFormat, changes(nil, is.All), changes(nil, is.Unreadable), changes(nil, is.Facts)})
+		return slices.Concat([]byte("\n"), b, []byte("\n")) // of texts alone, which cannot fail
 	}
-	set := map[string]*string{}
+	c := change{stateFormat, changes(was.All, is.All), changes(was.Unreadable, is.Unreadable), changes(was.Facts, is.Facts)}
+	if len(c.Set)+len(c.Unreadable)+len(c.Facts) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(c)
+	return append(b, '\n')
+}
+
+// changes is what is another in is than in was, with nil for a key that is no more.
+func changes(was, is map[string]string) map[string]*string {
+	out := map[string]*string{}
 	for k, v := range is {
 		if old, had := was[k]; !had || old != v {
-			set[k] = &v
+			out[k] = &v
 		}
 	}
 	for k := range was {
 		if _, has := is[k]; !has {
-			set[k] = nil
+			out[k] = nil
 		}
 	}
-	if len(set) == 0 {
-		return nil
-	}
-	b, _ := json.Marshal(line{Format: stateFormat, Set: set})
-	return append(b, '\n')
+	return out
 }
 
 // drop reads what the guest writes to the port and forgets it, so that a guest that writes does not wait for ever.

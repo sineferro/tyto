@@ -62,6 +62,15 @@ func adminFile(flag, path string) ([]byte, error) {
 	return b, nil
 }
 
+// closedAdminFile is adminFile for a file of credentials, which is closed to others.
+func closedAdminFile(eff config.Effective, flag, path string) ([]byte, error) {
+	b, err := adminFile(flag, path)
+	if err == nil && tooOpen(eff, path) {
+		return nil, exit.Usagef("%s names %s, which %s", flag, path, openToOthers)
+	}
+	return b, err
+}
+
 // adminToken gives cfg the operator API's token: the environment's, the file's, or one drawn where neither is given and
 // the operator listener is private.
 func adminToken(env Env, cfg *node.Config, eff config.Effective) (drawn bool, err error) {
@@ -72,7 +81,7 @@ func adminToken(env Env, cfg *node.Config, eff config.Effective) (drawn bool, er
 			"the two")
 	case file.From != "":
 		k, err := keep(env.Stderr, func() (string, error) {
-			b, err := adminFile("--admin-token-file", file.Val)
+			b, err := closedAdminFile(eff, "--admin-token-file", file.Val)
 			if err != nil {
 				return "", err
 			}
@@ -109,7 +118,7 @@ func adminCertificate(env Env, cfg *node.Config, eff config.Effective) error {
 		if err != nil {
 			return nil, err
 		}
-		private, err := adminFile("--admin-key", key.Val)
+		private, err := closedAdminFile(eff, "--admin-key", key.Val)
 		if err != nil {
 			return nil, err
 		}
@@ -121,9 +130,6 @@ func adminCertificate(env Env, cfg *node.Config, eff config.Effective) error {
 	})
 	if err != nil {
 		return err
-	}
-	if loose(key.Val) {
-		warnLoose(env, "--admin-key file")
 	}
 	cfg.AdminTLS = &tls.Config{MinVersion: tls.VersionTLS12,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return k.now(), nil }}

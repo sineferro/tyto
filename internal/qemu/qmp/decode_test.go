@@ -28,7 +28,12 @@ var lines = []struct {
 		message{kind: answer, id: 1, value: []byte(`"` + strings.Repeat("d", maxData-2) + `"`)}},
 	{"result past the bound", `{"return": "` + strings.Repeat("d", maxData-1) + `", "id": 1}`, message{}},
 	{"result cut short", `{"return": [1, "id": 1}`, message{}},
-	{"error", `{"id": 1, "error": {"class": "CommandNotFound", "desc": "nope"}}`, message{kind: answer, id: 1, refused: true}},
+	{"error", `{"id": 1, "error": {"class": "CommandNotFound", "desc": "nope"}}`,
+		message{kind: answer, id: 1, refused: true, why: []byte(`{"class": "CommandNotFound", "desc": "nope"}`)}},
+	{"error at the bound", `{"error": "` + strings.Repeat("d", maxData-2) + `", "id": 1}`,
+		message{kind: answer, id: 1, refused: true, why: []byte(`"` + strings.Repeat("d", maxData-2) + `"`)}},
+	{"error past the bound, of which nothing is kept", `{"error": "` + strings.Repeat("d", maxData-1) + `", "id": 1}`,
+		message{kind: answer, id: 1, refused: true}},
 	{"event",
 		`{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESET",
 		"data": {"guest": false, "reason": "host-qmp-system-reset"}}`,
@@ -82,7 +87,7 @@ func TestDecode(t *testing.T) {
 				t.Fatal(err)
 			}
 			same := got.kind == c.want.kind && got.id == c.want.id && got.refused == c.want.refused && got.name == c.want.name
-			same = same && string(got.value) == string(c.want.value)
+			same = same && string(got.value) == string(c.want.value) && string(got.why) == string(c.want.why)
 			same = same && string(got.data) == string(c.want.data) && (got.data == nil) == (c.want.data == nil)
 			if !same {
 				t.Fatalf("got %+v, want %+v", got, c.want)
@@ -90,16 +95,18 @@ func TestDecode(t *testing.T) {
 		})
 	}
 	t.Run("the copies stand alone", func(t *testing.T) {
-		in := []byte(`{"event": "A", "data": {"k": 1}}`)
-		got, err := decode(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i := range in {
-			in[i] = 'x'
-		}
-		if string(got.data) != `{"k": 1}` {
-			t.Fatalf("data %q", got.data)
+		for _, line := range []string{`{"event": "A", "data": {"k": 1}}`, `{"error": {"k": 1}, "id": 1}`} {
+			in := []byte(line)
+			got, err := decode(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range in {
+				in[i] = 'x'
+			}
+			if copied := string(got.data) + string(got.why); copied != `{"k": 1}` {
+				t.Fatalf("%s: got %q", line, copied)
+			}
 		}
 	})
 }

@@ -4,6 +4,7 @@ package serve
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"os/signal"
@@ -54,6 +55,29 @@ func TestServeEnded(t *testing.T) {
 	})
 }
 
+// endsInput is a standard output that ends the run's input once the addresses are written to it.
+type endsInput struct{ in io.Closer }
+
+func (e endsInput) Write(p []byte) (int, error) { return len(p), e.in.Close() }
+
+// Every other run here has no input at all, and would fail if it read it unasked.
+func TestServeEndsWithStdin(t *testing.T) {
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	line := capturedAs([]string{"--replay", rootDump(t), "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()})
+	ctx, cancel := context.WithTimeout(context.Background(), failsafe)
+	defer cancel()
+	in, theirs := io.Pipe()
+	err := invoked(ctx, Env{Stdin: in, Stdout: endsInput{theirs}, Stderr: &guardedBuffer{}, Clock: clock.NewDriven(epoch)},
+		append(line, "--end-with-stdin")...)
+	if exit.Code(err) != 0 || ctx.Err() != nil {
+		t.Errorf("serve = %v, ended by the test's bound: %v; want 0, ended by its input", err, ctx.Err() != nil)
+	}
+	if err := invoked(ctx, Env{Stdout: io.Discard, Stderr: &guardedBuffer{}}, append(line, "--end-with-stdin=x")...); exit.Code(
+		err) != 2 || !strings.Contains(err.Error(), "--end-with-stdin") {
+		t.Errorf("a value that is no bool: serve = %v", err)
+	}
+}
+
 func TestServeSocketLeft(t *testing.T) {
 	dump := rootDump(t)
 	sock := filepath.Join(socketDir(t), "a.sock")
@@ -62,8 +86,8 @@ func TestServeSocketLeft(t *testing.T) {
 	left.SetUnlinkOnClose(false) // as a kill leaves it
 	testkit.Must(t, left.Close())
 	line := []string{"--replay", dump, "--addr", testkit.Loopback(), "--admin-addr", "unix:" + sock}
-	if _, admin, _ := launched(t, "", line...); admin != sock {
-		t.Errorf("serve listens on %s in place of the socket that was left, want %s", admin, sock)
+	if _, admin, _ := launched(t, "", line...); admin != "unix:"+sock {
+		t.Errorf("serve listens on %s in place of the socket that was left, want unix:%s", admin, sock)
 	}
 	if code, _, stderr := ranServe(t, "", line...); code != 2 || !strings.Contains(stderr, "cannot listen on --admin-addr\n") {
 		t.Errorf("a second run on the socket of one that serves: exit %d, %q", code, stderr)

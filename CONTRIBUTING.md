@@ -56,7 +56,19 @@ for is pending and does not fail the run.
 A difference between machines belongs in a roost's data. New behaviour arrives as a capability named for what it does,
 switched on and tuned from configuration, and shown working on an artificial machine in the test roost
 (`testing/roost/`). Don't branch on a vendor, product or firmware level, and don't put a real product's values, a real
-site or a non-public tool in code, tests, data or docs.
+site or a non-public tool in code, tests, data or docs. The same goes for what gives one away without a name: an artificial
+machine must not have the combination of behaviours of one real unit, nor a scenario the calls of one private tool in their
+order.
+
+Tests and docs use firmware images that anybody can download, and name no other. If another image showed you a gap, describe
+the fix by what the image does, not by whose it is.
+
+### Sources
+
+Take facts from public sources only. Don't cite, quote or paraphrase a document that is marked confidential or that you got under
+an agreement, even where a copy can be found. tyto is under BSD-3-Clause alone, so take facts from code under another licence,
+and neither the code nor code generated from its definitions. A test may use something under the GPL or a similar licence only
+as an outside dependency that is fetched when the test runs: don't vendor it, copy from it or commit data derived from it.
 
 ### Two repositories
 

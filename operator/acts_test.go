@@ -88,6 +88,9 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/reseat", `{"component":"gpu3"}`, machine.Reseat{Component: "gpu3"}},
 		{"/admin/v1/machine/replace", `{"serial":"SN-1","component":"gpu3"}`,
 			machine.Replace{Component: "gpu3", Serial: "SN-1"}},
+		{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":{"uuid":"U-1","mac.P1":"M-1"}}`,
+			machine.Replace{Component: "gpu3", Serial: "SN-1", Identity: map[statekey.Key]string{
+				statekey.Quantity("gpu3.uuid"): "U-1", statekey.Quantity("gpu3.mac.P1"): "M-1"}}},
 		{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending","version":"2.0"}`,
 			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"}},
 		{"/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`,
@@ -170,6 +173,8 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/reset-button", `{}`},
 			{"/admin/v1/machine/nmi-button", `{"computer":""}`},
 			{"/admin/v1/machine/replace", `{"component":"gpu3"}`},
+			{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":{"uuid":7}}`},
+			{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":"U-1"}`},
 			{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending"}`},
 			{"/admin/v1/machine/hold", `{"signal":"gpu1.temp0","value":""}`},
 			{"/admin/v1/machine/input", `{"signal":"psu1.load0","value":3100.5}`},

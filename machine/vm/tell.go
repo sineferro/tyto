@@ -56,7 +56,7 @@ func (v *VM) handle(p *proc, e qmp.Event) {
 		v.clockSet(p, e.Data)
 		return
 	case "DEVICE_DELETED":
-		v.deletedEvent(e.Data)
+		v.deletedEvent(p, e.Data)
 		return
 	case "VSERPORT_CHANGE":
 		p.report.event(e.Data)

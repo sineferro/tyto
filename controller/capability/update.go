@@ -95,8 +95,9 @@ func buildUpdate(s *Set, b *building, caps platform.Capabilities) error {
 		}
 		u.Requires = append(u.Requires, update.Requirement{That: g, Refusal: q.Refusal})
 	}
-	if c := hw.Wiring[id].Power; hw.Hosts[c].Install != nil {
-		u.Installs = update.Installs{Computer: c, Part: hw.Hosts[c].Install.Part}
+	c := hw.Wiring[id].Power
+	if in := hw.Hosts[c].Install; in != nil {
+		u.Installs = update.Installs{Computer: c, Part: in.Part, For: in.For}
 	}
 	if ph := p.Phases; ph != nil {
 		u.Phases = &update.Phases{Transfer: slices.Clone(ph.Transfer.Messages), Activate: slices.Clone(ph.Activate.Messages),
