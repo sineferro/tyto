@@ -806,9 +806,9 @@ It is the reset a client asks for, so the BMC answers nothing while it boots, an
 then. While the computer is in a power transition the controller waits for its end, and refuses another update as its
 `busy` form. Where the machine refuses the reset for another reason, or the computer is off, the image waits as in a set
 that states none. A reset of the controller, a crash or a restore that comes first ends the wait, and the controller
-makes none: a snapshot holds the pending image and not the update. The controller waits for the operator's act under
-way, so a `clock-advance` that goes past the flash's end has the reset come after it, or at a schedule entry on its way,
-and not at the flash's end. Until the verify and the apply end the controller is busy, and a second update is refused as
+makes none: a snapshot holds the pending image and not the update. A `clock-advance` that goes past the flash's end stops
+there for the reset, as it does for a schedule entry, and before one that is due at the same instant; one that goes past
+the end of a power transition the reset waits for has it made within a second of that end. Until the verify and the apply end the controller is busy, and a second update is refused as
 its `busy` form. A controller reset or a level move during the verify abandons the update; a client that goes once it
 has the 202 abandons nothing. Once it is applying the update is the machine's, and runs on through a level move. What
 takes a part's power ends its flash: a cut of AC, or a power-off or DC cycle that the chart carries to the part. So does

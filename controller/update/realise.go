@@ -3,6 +3,7 @@
 package update
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -21,6 +22,42 @@ func (r *Runner) owes(f *flight) bool {
 		slices.ContainsFunc(f.slots, func(sl slotRun) bool {
 			return f.cfg.Rule(sl.component, sl.firmware).Reset.Class != ""
 		})
+}
+
+// Next is the next instant after now at which an update goes on: the end of its verify or its apply, or the time to ask again
+// for a reset that the controller could not make by itself.
+func (r *Runner) Next(now time.Time) (next time.Time, any bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range r.flying {
+		at := f.until
+		if r.owes(f) {
+			at = now.Add(retry)
+		}
+		if at.After(now) && (!any || at.Before(next)) {
+			next, any = at, true
+		}
+	}
+	return next, any
+}
+
+// Follow has each update go on as far as the machine now stands, and the controller make the resets that it owes for it. The
+// watcher of each does so too, but only once it has its turn, and a clock that is stepped has gone on by then.
+func (r *Runner) Follow() {
+	r.mu.Lock()
+	var flashed []*flight
+	for _, run := range slices.Sorted(maps.Keys(r.flying)) {
+		if f := r.flying[run]; f.held == "" && (f.phase == PhaseApply || f.phase == PhaseActivate) {
+			flashed = append(flashed, f)
+		}
+	}
+	r.mu.Unlock()
+	for _, f := range flashed {
+		if r.watch(f) != nil {
+			r.ask(f)
+			r.watch(f) // what the reset made active
+		}
+	}
 }
 
 // due are the resets that the images of f wait for on the machine as it stands: the stronger of its computer's, and the
@@ -68,17 +105,28 @@ func (r *Runner) made(f *flight) {
 	f.reset = true
 }
 
+// ask has the controller make the resets it owes f, if any, and says whether it is to ask for one again. It waits for one that
+// is being made already, and then asks too, which finds nothing owed.
+func (r *Runner) ask(f *flight) (again bool) {
+	r.mu.Lock()
+	f.asked = f.asked || r.owes(f)
+	asked := f.asked
+	r.mu.Unlock()
+	if !asked {
+		return false
+	}
+	r.c.Itself(func() { again = r.realise(f) })
+	r.mu.Lock()
+	f.asked = false
+	r.mu.Unlock()
+	return again
+}
+
 // await has the controller make the resets it owes f, if any, and returns once there is more for f: a batch of the machine's, a
 // stall that ended, or the time to ask for a reset again.
 func (r *Runner) await(f *flight, more <-chan struct{}) {
-	r.mu.Lock()
-	owes, again := r.owes(f), false
-	r.mu.Unlock()
-	if owes {
-		r.c.Itself(func() { again = r.realise(f) })
-	}
 	var due <-chan time.Time
-	if again {
+	if r.ask(f) {
 		t := r.c.Clock.NewTimer(retry)
 		defer t.Stop()
 		due = t.C()

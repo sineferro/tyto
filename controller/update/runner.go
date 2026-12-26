@@ -294,7 +294,7 @@ func (r *Runner) Carry(from *Runner) {
 	for _, f := range going {
 		// A stall is the memory of the controller left, which the next does not hold.
 		g := &flight{run: f.run, task: f.task, slots: slices.Clone(f.slots), phase: f.phase, cfg: f.cfg,
-			life: f.life, reset: f.reset, nudged: make(chan struct{}, 1)}
+			life: f.life, reset: f.reset, until: f.until, nudged: make(chan struct{}, 1)}
 		if f.held != "" {
 			f.cfg.Ledger.move(f.run, func(run *Run) { run.Stalled = false })
 			moved()

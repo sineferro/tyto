@@ -64,6 +64,10 @@ type scheduling struct {
 	make func(act string, body []byte) (status int, reason string)
 	// refuses is why the node never takes act from a schedule, nil where it may.
 	refuses func(act string) error
+	// instant is the next one after now at which an update goes on, and follow has them go on as far as the machine now stands,
+	// with the resets that a controller makes by itself for them.
+	instant func(now time.Time) (time.Time, bool)
+	follow  func()
 	crashed func() // is told of a panic in a firing that a timer began
 	log     func(format string, a ...any)
 }
@@ -279,17 +283,25 @@ func (s *schedule) drain() {
 // One past the due instant of an entry is made in steps, each ending at the next instant an entry falls due, where that lock
 // has been let go of and what is due is fired, waiting for what another goroutine's firing makes of it: so the act sees the
 // clock at its entry's instant, what it starts counts from there, and the advance answers once every entry it brought due
-// has answered. With nothing due in the advance it is one step. stepped is called after each step, before what is due fires.
+// has answered. It ends a step too where an update goes on, since a reset that a controller makes by itself for one waits for
+// that lock, and is made before what is due fires. With nothing due in the advance it is one step. stepped is called after each
+// step.
 func (s *schedule) advance(d time.Duration, step func(time.Duration) error, stepped func()) error {
+	s.follow() // what an act just before the advance left to make
 	for {
 		by := d
 		now := s.clk.Now()
 		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
-		if due, ok := s.after(now); ok && !now.Add(d).After(nodeclock.Last) {
-			by = min(d, due.Sub(now))
+		if !now.Add(d).After(nodeclock.Last) {
+			for _, next := range []func(time.Time) (time.Time, bool){s.after, s.instant} {
+				if due, ok := next(now); ok {
+					by = min(by, due.Sub(now))
+				}
+			}
 		}
 		err := s.step(by, step)
 		stepped()
+		s.follow()
 		// Fired on a refused step too: the base clock may have reached an entry while the step waited.
 		s.draining.Add(1)
 		s.drain()

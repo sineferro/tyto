@@ -73,7 +73,7 @@ func TestFirmwareUpdate(t *testing.T) {
 			want := []update.Requirement{{That: platform.Guard{Key: "card.link.active", Equal: true, Word: "true"},
 				Refusal: "link-off"}}
 			if !u.Fetch.Background || !u.Phases.TaskAtTransfer || u.Phases.TaskAtApply || !slices.Equal(u.Requires, want) ||
-				u.Installs != (update.Installs{Computer: "host", Part: "disk"}) {
+				u.Installs != (update.Installs{Computer: "host", Part: "disk", For: 5 * time.Minute}) {
 				t.Errorf("the update is %+v with the fetch %+v and the phases %+v", u, u.Fetch, u.Phases)
 			}
 			if size := m.PlatformAt(t, m.Bundles(t)[0]).Images.Entries[0].Size; !slices.Equal(u.Sizes(), []int64{*size}) {

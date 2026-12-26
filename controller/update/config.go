@@ -77,8 +77,11 @@ type Requirement struct {
 	Refusal string
 }
 
-// Installs is a computer, and the part of it whose firmware an image that installs it sets.
-type Installs struct{ Computer, Part string }
+// Installs is a computer, the part of it whose firmware an image that installs it sets, and how long the install takes.
+type Installs struct {
+	Computer, Part string
+	For            time.Duration
+}
 
 // by says whether an image that sets writes installs the computer.
 func (i Installs) by(writes []machine.WriteSlot) bool {

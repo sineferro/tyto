@@ -5,17 +5,22 @@
 package e2e_test
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 )
 
+var completesApplied = machines.Replace(phasedSet, "    task: {", "    task: {completes: applied, ")
+
 // A client that waits for the Task before it resets anything sees it completed with the image applied, where the set says
 // that it is, and the reset after that activates the image.
 func TestTaskCompletedAtApplyNode(t *testing.T) {
-	r := phasedNode(t, "", "", machines.Replace(phasedSet, "    task: {", "    task: {completes: applied, "))
+	r := phasedNode(t, "", "", completesApplied)
 	got := pushImage(t, r, imageGood)
 	loc, _ := wire.Get(got.Headers, "Location")
 	r.clk.Advance(verifyTime)
@@ -27,4 +32,17 @@ func TestTaskCompletedAtApplyNode(t *testing.T) {
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`)
 	runOf(t, r, update.RunCompleted, update.PhaseDone)
+}
+
+// The Task tells the end of the flash for its own, however far past it the clock is advanced in one act.
+func TestTaskEndsWithFlash(t *testing.T) {
+	r := phasedNode(t, "", "", completesApplied)
+	got := pushImage(t, r, imageGood)
+	loc, _ := wire.Get(got.Headers, "Location")
+	adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1h"}`)
+	var task struct{ StartTime, EndTime time.Time }
+	testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", loc).Body, &task))
+	if took := task.EndTime.Sub(task.StartTime); took != verifyTime+applyTime {
+		t.Errorf("the Task took %v, want the %v of its verify and its apply", took, verifyTime+applyTime)
+	}
 }

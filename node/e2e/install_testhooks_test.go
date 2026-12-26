@@ -22,6 +22,7 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -374,6 +375,26 @@ func TestCardInstallActivated(t *testing.T) {
 		runOf(t, r, update.RunCompleted, update.PhaseDone)
 		r.clk.Advance(time.Minute)
 		r.wantCard(t, "cycled by the controller", booted, "3.0", "8", "41.0")
+	})
+	t.Run("the controller cycles the computer as the install ends, in an advance that goes past it", func(t *testing.T) {
+		h := holdImage(t, imageOS)
+		r := cardLinked(t, machines.Replace(cardSet, phases, phases+", activate: {resets: [dc-cycle]}"))
+		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/input", `{"signal":"card.asserted","value":"1"}`)
+		r.started(t, h)
+		h.free()
+		runOf(t, r, update.RunRunning, update.PhaseApply)
+		began := r.n.Machine().View().Now()
+		adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1h"}`)
+		var at []time.Duration
+		batches, _, _ := r.n.Machine().Events(0)
+		for _, b := range batches {
+			if a, ok := b.Cause.Act.(machine.Reset); ok && a.Class == machine.DCCycle && b.Cause.From.Kind == machine.Controller {
+				at = append(at, b.At.Sub(began))
+			}
+		}
+		if !slices.Equal(at, []time.Duration{installTime}) {
+			t.Errorf("the computer was cycled %v after the install began, want it once, after %v", at, installTime)
+		}
 	})
 	t.Run("the Task shows that it waits", func(t *testing.T) {
 		h := holdImage(t, imageOS)
