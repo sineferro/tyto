@@ -34,6 +34,8 @@ jobs:
           args: --build-tags testhooks
       - name: SPDX headers
         run: scripts/check-spdx.sh
+      - name: the script that says where latest goes
+        run: scripts/test-image-names.sh
   short:
     name: short tests
     runs-on: ubuntu-26.04

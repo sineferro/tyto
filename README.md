@@ -89,9 +89,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" -e TYTO_ADMI
 
 The operator API listens inside the container alone unless `--admin-addr` says otherwise; publish it where the tool under test
 cannot reach it. Publish IPMI with `-p 8623:8623/udp`. For KVM add `--device /dev/kvm`, and a group that may open it. Under a
-rootless engine leave `--user` out, as root there is you. There is no `latest` tag: name a release, or better its digest. The
-image has no git, which the capture commands need to write into a git work tree: roost's own image has it. `make container`
-builds one from a checkout, as `tyto:local`.
+rootless engine leave `--user` out, as root there is you. To try it, `ghcr.io/sineferro/tyto:latest` is the latest release;
+anything that must not change under you names a release, or better its digest. The image has no git, which the capture commands
+need to write into a git work tree: roost's own image has it. `make container` builds one from a checkout, as `tyto:local`.
 
 ## License
 
