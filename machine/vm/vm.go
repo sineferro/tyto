@@ -25,7 +25,7 @@
 // Until then the guest is in the boot before it, and its words carry the count of resets of that boot; from then on they carry
 // the order's. A guest that turned off ahead of the reset is started again, since the machine takes that off for the old boot's.
 //
-// The console is the guest's first serial port, or its second where Config.SecondPort is set, the first then leading nowhere,
+// The console is the guest's first serial port, or its second where Config.SecondPort is set, the other leading nowhere,
 // and is read as it comes. Its text is told as the guest's output, in pieces of a bound, the last of it held where
 // Tell is away for long; and a lookout reads it for the firmware's word on the boot, which is told once for each boot: no
 // bootable entry, the first handover, or the one and then the other. The console and the monitor are two streams with no order
@@ -226,7 +226,7 @@ type Config struct {
 	// on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
 	State func() (state State, changed <-chan struct{})
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
-	// guest has the console's port alone.
+	// second does.
 	SecondPort bool
 	// Redirects are the sockets of the USB ports that another program exports, each joined at its own port of a controller
 	// of their own, the first at port 1.

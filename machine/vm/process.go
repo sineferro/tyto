@@ -137,9 +137,12 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 			v.st.mu.Unlock()
 		}
 	}
-	if v.cfg.SecondPort {
-		// The program numbers the ports in the order they are given.
-		args = append([]string{"-serial", "null"}, args...)
+	// A machine has two serial ports. The program numbers them in the order they are given, and a Linux whose console is one
+	// that is not there can stop for good as it starts.
+	if other := []string{"-serial", "null"}; v.cfg.SecondPort {
+		args = append(other, args...)
+	} else {
+		args = append(args, other...)
 	}
 	args = append(append(args, identityArgs(v.cfg.Identity)...), ipmiArgs(v.cfg.IPMI, v.cfg.Directory)...)
 	var offset time.Duration

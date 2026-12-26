@@ -162,7 +162,7 @@ has not read, so none of it is typed at the next boot. The operator's `machine-c
 `machine-console` has nothing to give, as the guest reads what is typed itself.
 
 The console is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
-[hardware.yaml][roost: roost.md#hardwareyaml]): the guest then has two, and the first leads nowhere. An operating system
+[hardware.yaml][roost: roost.md#hardwareyaml]). The guest has both, and the other leads nowhere. An operating system
 has to have its console on that port (`console=ttyS1` on a Linux kernel's command line), or serial over LAN shows the
 firmware's text alone.
 

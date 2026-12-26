@@ -92,7 +92,10 @@ operator's `machine-console-write` is refused with 409.
 
 An OS image needs `console=` on its kernel command line, naming the serial port the platform gives serial over LAN. That is
 `ttyS0` unless the platform's host states `consolePort: ttyS1`. Without it serial over LAN shows the firmware and most likely goes
-quiet after the boot loader, though the OS runs. A real server does the same, since Linux picks its console by that argument.
+quiet after the boot loader, though the OS runs, since Linux picks its console by that argument.
+
+The guest has both ports, `ttyS0` and `ttyS1`, and the one that is not the console leads nowhere. Name none beyond them: Linux can
+stop for good as it starts, if its console is a serial port that is not there.
 
 ## The clock
 

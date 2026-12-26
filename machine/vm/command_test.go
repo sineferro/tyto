@@ -207,14 +207,15 @@ func TestConsolePort(t *testing.T) {
 		firsts, seconds := run(false), run(true)
 		for n, what := range launches {
 			first, second := firsts[n], seconds[n]
-			if got := ports(first); !slices.Equal(got, []string{"chardev:con"}) {
+			if got := ports(first); !slices.Equal(got, []string{"chardev:con", "null"}) {
 				t.Errorf("%s: the ports of a host with its console on the first are %q", what, got)
 			}
 			if got := ports(second); !slices.Equal(got, []string{"null", "chardev:con"}) {
 				t.Errorf("%s: the ports of a host with its console on the second are %q", what, got)
 			}
-			if i := slices.Index(second, "null"); i < 1 || !slices.Equal(slices.Delete(second, i-1, i+1), first) {
-				t.Errorf("%s: but for its first port the host is run with %q, want %q", what, second, first)
+			i, j := slices.Index(first, "null"), slices.Index(second, "null")
+			if i < 1 || j < 1 || !slices.Equal(slices.Delete(second, j-1, j+1), slices.Delete(first, i-1, i+1)) {
+				t.Errorf("%s: but for the port that leads nowhere the host is run with %q, want %q", what, second, first)
 			}
 		}
 	})
