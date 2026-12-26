@@ -13,6 +13,7 @@ Build tyto first, from the repository root, with `go build`. The commands below 
 
 - **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600. With
   no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
+  That file is whole before `serve` prints an address; where it cannot be written, `serve` exits 2.
   A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` gives it, or the file that `--admin-token-file` names, but not both. It holds at
   least 16 bytes, white space at its end not counted, and is read from neither the command line nor the settings file.
@@ -1000,6 +1001,10 @@ off any network the tool under test can reach: the loopback default or a socket.
 anywhere else, over TLS too. On a replay the machine and controller routes, `snapshot` and `restore` answer
 404; see [operator.md](operator.md). The Redfish address defaults to `:8443`, every interface; give `--addr 127.0.0.1:8443`
 if the tool under test runs on the same host.
+
+A program that starts nodes and should not leave them behind gives each `--end-with-stdin` and a pipe as its standard input, and
+holds the other end open: the system closes it however that program ends, and the node then stops as below. With `/dev/null` as
+its input such a node ends at once.
 
 Stop the node with SIGINT (Ctrl-C), SIGTERM or SIGHUP, which a closed terminal sends and a run under `nohup` ignores. It
 exits 0. One sent while the node starts waits for the start: the node

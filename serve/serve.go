@@ -117,6 +117,9 @@ var Flags = []config.Flag{
 	{Name: "seed", Help: "the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and " +
 		"tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login " +
 		"recorded in one works in the other; drawn afresh for each node where not given; status reports it"},
+	{Name: "end-with-stdin", Default: "false", Type: "bool", Bare: "true", Help: "end the run, as SIGTERM does, once standard " +
+		"input ends, which it reads and drops: a program that holds the other end of a pipe has the node end with it, however " +
+		"it ends itself"},
 	{Name: "config", Where: config.Alone, Help: "YAML file of flag values"},
 }
 
@@ -136,6 +139,7 @@ func Revision(eff config.Effective) (string, error) {
 // Env is what tyto serve takes from its process: its output, which names each node's addresses; its log; and the
 // clock, which is the system's when nil.
 type Env struct {
+	Stdin          io.Reader // read only with --end-with-stdin
 	Stdout, Stderr io.Writer
 	Clock          clock.Clock
 	// Getenv reads the environment; nil reads none.
@@ -194,6 +198,15 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	// end a child with its parent.
 	ctx, stop := signal.NotifyContext(ctx, ending()...)
 	defer stop()
+	if many.endWithStdin {
+		var end context.CancelFunc
+		ctx, end = context.WithCancel(ctx)
+		defer end()
+		go func() {
+			_, _ = io.Copy(io.Discard, env.Stdin)
+			end()
+		}()
+	}
 	nodes, err := node.Bind(res, cfg, many.Replicas, env.Clock)
 	if err != nil {
 		return refusedNode(err, sandboxed)
@@ -290,7 +303,8 @@ type replicaSettings struct {
 	inventory, scenario, machine string
 	table                        profile.Table
 	// drawn is an operator token no one gave, which the run tells once.
-	drawn bool
+	drawn        bool
+	endWithStdin bool
 }
 
 // maxCount is the most nodes of a deployment, and so the last one's number.
@@ -482,6 +496,9 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 		return cfg, many, err
 	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
+	if many.endWithStdin, err = strconv.ParseBool(eff["end-with-stdin"].Val); err != nil {
+		return cfg, many, exit.Usagef("--end-with-stdin is true or false")
+	}
 	if on, perr := strconv.ParseBool(eff["test-ca"].Val); perr != nil {
 		return bad("--test-ca is true or false")
 	} else if on {

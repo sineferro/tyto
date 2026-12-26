@@ -135,7 +135,7 @@ place not given shows as captured. A name the platform does not declare, or a va
 refused.`
 
 var serveExits = []exit.Row{
-	{Kind: exit.OK, Words: "stopped by a signal"},
+	{Kind: exit.OK, Words: "stopped by a signal, or by the end of standard input"},
 	{Kind: exit.Usage, Words: "usage error: a bad flag, setting or address"},
 	{Kind: exit.Policy, Words: "the input is refused"},
 	{Kind: exit.Internal, Words: "internal error"},
@@ -145,7 +145,7 @@ func serveTool() cli.Tool {
 	return cli.Tool{
 		Use: "serve", Short: "Serve a simulated node", Long: serveLong, Exits: serveExits, Flags: serve.Flags,
 		Run: func(ctx context.Context, env config.Env, set map[string]string, _ []string) error {
-			return serve.Main(ctx, serve.Env{Stdout: env.Stdout, Stderr: env.Stderr,
+			return serve.Main(ctx, serve.Env{Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr,
 				Getenv: env.Getenv}, set)
 		},
 	}

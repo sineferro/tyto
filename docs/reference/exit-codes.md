@@ -185,7 +185,7 @@ A command's `--help` lists the same codes.
 
 | Code | Meaning |
 | ---- | ------- |
-| 0 | stopped by a signal |
+| 0 | stopped by a signal, or by the end of standard input |
 | 2 | usage error: a bad flag, setting or address |
 | 4 | the input is refused |
 | 5 | internal error |
