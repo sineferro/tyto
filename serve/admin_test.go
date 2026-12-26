@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log"
@@ -246,9 +247,16 @@ func TestAdminCertificate(t *testing.T) {
 		cert, key, client := pair(t, "unix", sock)
 		m := volume(t, map[string]string{"cert": cert, "key": key, "token": firstToken})
 		lines, _ := untokened(t, 1, false, "--addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback(), "--admin-addr",
-			"unix:"+sock, "--admin-token-file", m.at("token"), "--admin-cert", m.at("cert"), "--admin-key", m.at("key"))
-		if lines[1] != "admin "+sock {
-			t.Errorf("serve printed %q, want the socket's path", lines[1])
+			"unix:"+sock, "--admin-token-file", m.at("token"), "--admin-cert", m.at("cert"), "--admin-key", m.at("key"),
+			"--inventory", m.at("records"))
+		if lines[1] != "admin unix:"+sock {
+			t.Errorf("serve printed %q, want the address as --admin-addr took it", lines[1])
+		}
+		b, err := os.ReadFile(m.at("records"))
+		testkit.Must(t, err)
+		var got []record
+		if err := json.Unmarshal(b, &got); err != nil || len(got) != 1 || got[0].API != "unix:"+sock || !got[0].APITLS {
+			t.Errorf("the inventory is %s (%v), want the operator API at unix:%s, over TLS", b, err, sock)
 		}
 		if got := answered(t, client, "https://"+listenerName, firstToken); got != 200 {
 			t.Errorf("the status over TLS is %d, want 200", got)

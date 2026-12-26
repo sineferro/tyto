@@ -218,7 +218,8 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 	}
 	if many.inventory != "" {
-		if err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts)); err != nil {
+		err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts), cfg.AdminTLS != nil)
+		if err != nil {
 			closed(nodes)
 			return err
 		}
@@ -267,7 +268,7 @@ func ending() []os.Signal {
 func announce(w io.Writer, nodes []*node.Node, token string) error {
 	var b strings.Builder
 	for _, n := range nodes {
-		fmt.Fprintf(&b, "redfish %s\nadmin %s\n", n.RedfishAddr(), n.AdminAddr())
+		fmt.Fprintf(&b, "redfish %s\nadmin %s\n", n.RedfishAddr(), adminAddr(n))
 		if a := n.IPMIAddr(); a != nil {
 			fmt.Fprintf(&b, "ipmi %s\n", a)
 		}
@@ -277,6 +278,15 @@ func announce(w io.Writer, nodes []*node.Node, token string) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// adminAddr is where n's operator listener is bound, in the form that --admin-addr takes.
+func adminAddr(n *node.Node) string {
+	a := n.AdminAddr()
+	if a.Network() == "unix" {
+		return "unix:" + a.String()
+	}
+	return a.String()
 }
 
 // private says whether a listener on addr can be reached from this host alone: a unix socket, or a loopback address

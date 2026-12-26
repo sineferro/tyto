@@ -86,8 +86,8 @@ func TestServeSocketLeft(t *testing.T) {
 	left.SetUnlinkOnClose(false) // as a kill leaves it
 	testkit.Must(t, left.Close())
 	line := []string{"--replay", dump, "--addr", testkit.Loopback(), "--admin-addr", "unix:" + sock}
-	if _, admin, _ := launched(t, "", line...); admin != sock {
-		t.Errorf("serve listens on %s in place of the socket that was left, want %s", admin, sock)
+	if _, admin, _ := launched(t, "", line...); admin != "unix:"+sock {
+		t.Errorf("serve listens on %s in place of the socket that was left, want unix:%s", admin, sock)
 	}
 	if code, _, stderr := ranServe(t, "", line...); code != 2 || !strings.Contains(stderr, "cannot listen on --admin-addr\n") {
 		t.Errorf("a second run on the socket of one that serves: exit %d, %q", code, stderr)

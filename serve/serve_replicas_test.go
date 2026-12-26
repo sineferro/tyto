@@ -102,7 +102,7 @@ func TestServeInventory(t *testing.T) {
 		if err := os.WriteFile(path, []byte("stale and readable by all\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rf, _, _ := launchedNodes(t, load, 2, "--replay", "x", "--count", "2", "--deployment-id", "inv",
+		rf, admin, _ := launchedNodes(t, load, 2, "--replay", "x", "--count", "2", "--deployment-id", "inv",
 			"--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--accounts", accountsFile(t,
 				controller.Account{UserName: "watcher", Password: "watch-pw", RoleID: "ReadOnly"}, replayAccount),
 			"--inventory", path)
@@ -127,6 +127,9 @@ func TestServeInventory(t *testing.T) {
 				r.Password != replayAccount.Password {
 				t.Errorf("record %d = node %d at %s as %s, want node %d at %s as %s", i, r.Node, r.Redfish, r.User, i+1,
 					rf[i], replayAccount.UserName)
+			}
+			if r.API != admin[i] || r.APITLS {
+				t.Errorf("record %d has the operator API at %s, over TLS %t; want %s in the clear", i, r.API, r.APITLS, admin[i])
 			}
 			token := loginAt(t, r.Redfish, controller.Account{UserName: r.User, Password: r.Password})
 			fetched := func(path string) map[string]string {

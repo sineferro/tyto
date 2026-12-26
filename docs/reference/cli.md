@@ -1110,8 +1110,9 @@ plus i-1 (a port of 0 binds any free one), or on unix:<path>.i; it prints each n
 node serves its own identity, drawn from the capture's under --deployment-id and its number, so the same
 deployment id and number always serve the same identity. A panic in one node restarts that node alone, as after
 a reset of its controllers (on a replay, an AC restore), and is listed in its own run validity. --inventory writes
-one record per node, mode 0600: its number, its address, the first Administrator to log in as, the serials, UUIDs and
-MACs it serves, and what it shows at each place its platform declares. Every node draws its own IPv4 addresses from the
+one record per node, mode 0600: its number, its addresses, that of the operator API as --admin-addr takes it and
+whether TLS is on there, the first Administrator to log in as, the serials, UUIDs and MACs it serves, and what it
+shows at each place its platform declares. Every node draws its own IPv4 addresses from the
 same 508 reserved ones, so the last node's number times the capture's addresses may not pass 508.
 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that

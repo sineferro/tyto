@@ -22,6 +22,8 @@ type record struct {
 	Node     int      `json:"node"`
 	Redfish  string   `json:"redfish"`
 	IPMI     string   `json:"ipmi,omitempty"` // none where the platform serves no IPMI over LAN
+	API      string   `json:"api"`            // the operator API's, as --admin-addr takes it
+	APITLS   bool     `json:"apiTLS,omitempty"`
 	User     string   `json:"user,omitempty"` // none when no account can log in
 	Password string   `json:"password,omitempty"`
 	Systems  []system `json:"systems"`
@@ -43,10 +45,10 @@ type nic struct {
 	MAC  string `json:"mac"`
 }
 
-// inventory is the record of node n, by its number in the deployment.
-func inventory(n *node.Node, index int, a controller.Account) record {
-	r := record{Node: index, Redfish: n.RedfishAddr().String(), User: a.UserName, Password: a.Password,
-		Systems: []system{}, MACs: []nic{}}
+// inventory is the record of node n, by its number in the deployment, whose operator API speaks TLS or not.
+func inventory(n *node.Node, index int, a controller.Account, tls bool) record {
+	r := record{Node: index, Redfish: n.RedfishAddr().String(), API: adminAddr(n), APITLS: tls, User: a.UserName,
+		Password: a.Password, Systems: []system{}, MACs: []nic{}}
 	if a := n.IPMIAddr(); a != nil {
 		r.IPMI = a.String()
 	}
@@ -97,11 +99,11 @@ func firstAdministrator(as []controller.Account) controller.Account {
 // writeInventory writes each node's record, in node order from the number first, to path, readable by its owner alone:
 // written whole to a file beside it, then renamed over it. A path that is there and is not a regular file of one link is
 // refused, so the records go nowhere but the file named.
-func writeInventory(path string, nodes []*node.Node, first int, a controller.Account) error {
+func writeInventory(path string, nodes []*node.Node, first int, a controller.Account, tls bool) error {
 	refused := exit.Usagef("--inventory names no regular file it can write")
 	records := make([]record, len(nodes))
 	for i, n := range nodes {
-		records[i] = inventory(n, first+i, a)
+		records[i] = inventory(n, first+i, a, tls)
 	}
 	b, err := json.MarshalIndent(records, "", "  ") //nolint:gosec // the record is for logging in: its file is 0600
 	if err != nil {

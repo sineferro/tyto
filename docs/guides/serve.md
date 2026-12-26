@@ -889,7 +889,8 @@ number: its own serials, UUIDs, MACs, addresses and names, in the bodies and the
 JSON number is drawn as a number of as many digits. The path of a resource and its `Id` are the capture's on every node,
 even where they hold a serial, since links, pins, places and scenarios name a resource by them. `--inventory` writes
 a JSON record for each node, at mode 0600: its number, addresses, first Administrator and password, the serials, UUIDs
-and MACs it serves, and its places.
+and MACs it serves, and its places. The operator API's address is `api`, a `host:port` or `unix:<path>` as `--admin-addr`
+takes it, and `apiTLS` is `true` where the API [speaks TLS](#serve-the-operator-api-over-tls).
 
 To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
 identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
