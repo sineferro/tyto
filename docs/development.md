@@ -230,6 +230,11 @@ its timer with `BlockUntil`; advancing first is the classic flake.
 - Nothing else pushes an image, and the registry holds the releases' tags and `latest` alone, with an entry without a tag for
   each of a release's two architectures. `build.yml` builds the same image from every change's binary, for both, and runs it by
   `scripts/check-container.sh`, a host in a virtual machine included; a release runs that before its draft.
+- What tyto changes can break parliament, which runs it as a program. So on every pull request and every push to `main`
+  `parliament.yml` runs the tests with real nodes of [parliament](https://github.com/sineferro/parliament)'s latest release on
+  this tyto, by `scripts/check-parliament.sh DIR`, where DIR has parliament's source. A change may break it on purpose, so the
+  job stands alone: branch protection need not require it, and a release does not wait on it. Where it is red, say in the pull
+  request what parliament must change.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.
