@@ -11,10 +11,11 @@ Build tyto first, from the repository root, with `go build`. The commands below 
 
 ## What a node needs
 
-- **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600. With
-  no file, tyto generates one Administrator and writes its password only to the file `--inventory` names.
-  That file is whole before `serve` prints an address; where it cannot be written, `serve` exits 2.
-  A node whose BMC is [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
+- **Accounts.** The file `--accounts` names holds one `user:password:role` line per account. Keep it at mode 0600: `serve`
+  refuses [a file of credentials](../security.md#boundaries) that its group or others can read or write. With no file,
+  tyto generates one Administrator and writes its password only to the file `--inventory` names. That file is whole before
+  `serve` prints an address; where it cannot be written, `serve` exits 2. A node whose BMC is
+  [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
 - **An operator token.** `TYTO_ADMIN_TOKEN` gives it, or the file that `--admin-token-file` names, but not both. It holds at
   least 16 bytes, white space at its end not counted, and is read from neither the command line nor the settings file.
   Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
@@ -716,8 +717,8 @@ gets the BMC's own not-ready answer.
 `--emulate hmc` runs the controller behind the BMC from its own image in the same way, in `node-i/hmc`, and a simulated BMC relays to
 it what its clients ask of it. The settings file's `hmc-user` and `hmc-password` give the account the BMC logs in to it with, by
 Basic authentication on each request it relays; the client's own login never reaches it. Without them, it is asked with no
-login, and answers only what its firmware serves without one. Keep a file that holds the password at mode 0600: one that its
-group or others can read is taken with a warning. Its flash and its reset to factory are as the BMC's.
+login, and answers only what its firmware serves without one. Keep a file that holds the password at mode 0600: one that is open
+to its group or others is refused. Its flash and its reset to factory are as the BMC's.
 
 The parts that the recipe's `i2c` list names are played by the node on the firmware's buses, each over a socket in the
 controller's directory: a temperature sensor follows a signal of the machine, an EEPROM holds a FRU device of the BMC's IPMI,
@@ -1033,8 +1034,8 @@ curl -s --cacert ca.crt -H "Authorization: Bearer $(cat token)" https://sim.exam
 ```
 
 Every node of a `--count` shows the same certificate. The listener asks for no client certificate: the token is what lets a
-client in. A key file readable by its group or others is accepted with a warning. A handshake that fails is told to the client
-alone.
+client in. A key file or a token file that is open to its group or others is refused, but for
+[one that root owns](../security.md#boundaries), as Kubernetes mounts it. A handshake that fails is told to the client alone.
 
 ### Files that change while the node runs
 
@@ -1042,9 +1043,9 @@ The certificate and its key are read again at each connection, and a token file 
 in place, as Kubernetes replaces a mounted secret, without a restart, which would cut the power of the simulated machine. Once
 a new token is good the old one is refused. A connection that is open keeps the certificate it was made with.
 
-A file that is gone, cannot be read or is over 64 KiB by then, a certificate and key that do not match and a token that is too
-short change nothing: the last good one stays in use, and standard error says so once each time it goes bad. At the start
-the same is a usage error.
+A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match
+and a token that is too short change nothing: the last good one stays in use, and standard error says so once each time it
+goes bad. At the start the same is a usage error.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout

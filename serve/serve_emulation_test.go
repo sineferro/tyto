@@ -3,9 +3,9 @@
 package serve
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -96,13 +96,13 @@ func TestEmulationHMCAccount(t *testing.T) {
 	})
 }
 
-func TestEmulationFileLoose(t *testing.T) {
+func TestEmulationFileOpenToOthers(t *testing.T) {
 	const held, none = "emulator: /bin/true\ndirectory: d\nhmc-user: relay\nhmc-password: s3cret\n",
 		"emulator: /bin/true\ndirectory: d\n"
 	for _, c := range []struct {
 		name, file string
 		mode       os.FileMode
-		warned     bool
+		refused    bool
 	}{
 		{"its owner's alone", held, 0o600, false},
 		{"readable by its group", held, 0o640, true},
@@ -112,17 +112,20 @@ func TestEmulationFileLoose(t *testing.T) {
 		t.Run("a settings file "+c.name, func(t *testing.T) {
 			path := vmFile(t, c.file)
 			testkit.Must(t, os.Chmod(path, c.mode))
-			var errs bytes.Buffer
 			eff := config.Effective{"emulate": {Val: "hmc", From: "flag"}, "image": {Val: "hmc=h", From: "flag"},
 				"vm": {Val: path, From: "flag"}, "platform": {Val: "p", From: "flag"}, "no-sandbox": {Val: "true", From: "flag"}}
-			testkit.Must(t, guestSettings(Env{Stderr: &errs}, &node.Config{}, eff, node.Replicas{Count: 1, First: 1}))
-			want := ""
-			if c.warned {
-				want = "tyto serve: the --vm file, which holds hmc-password, is readable by its group or others\n"
+			err := guestSettings(Env{Stderr: io.Discard}, &node.Config{}, eff, node.Replicas{Count: 1, First: 1})
+			if !c.refused {
+				testkit.Must(t, err)
+				return
 			}
-			if errs.String() != want {
-				t.Errorf("stderr %q, want %q", errs.String(), want)
+			want := "--vm " + path + ": the file holds hmc-password and " +
+				"is open to its group or others: chmod 600, or give --insecure-files"
+			if exit.Code(err) != 2 || err.Error() != want {
+				t.Errorf("exit %d, %v; want 2 and %q", exit.Code(err), err, want)
 			}
+			eff["insecure-files"] = config.Value{Val: "true", From: "flag"}
+			testkit.Must(t, guestSettings(Env{Stderr: io.Discard}, &node.Config{}, eff, node.Replicas{Count: 1, First: 1}))
 		})
 	}
 }

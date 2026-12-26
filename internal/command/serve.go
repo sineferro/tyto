@@ -115,6 +115,10 @@ The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key,
 of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
 request, and a pair that is gone or no good by then leaves the last good one in use.
 
+A file of credentials that its group or others can read or write is refused with exit 2: that of --accounts, of
+--admin-token-file and of --admin-key, and that of --vm where it holds hmc-password. The group of a file that root owns may
+read it, as Kubernetes mounts a secret. --insecure-files takes them all.
+
 Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
 prints that address after the other two. Elsewhere the flag does nothing.
 

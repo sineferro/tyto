@@ -58,6 +58,9 @@ var Flags = []config.Flag{
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose " +
 		"firmware has its own"},
+	{Name: "insecure-files", Default: "false", Type: "bool", Bare: "true", Help: "take the files of --accounts, " +
+		"--admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or " +
+		"write them"},
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
@@ -467,6 +470,9 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 		return cfg, many, exit.Usagef(format, a...)
 	}
 	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val}
+	if _, perr := strconv.ParseBool(eff["insecure-files"].Val); perr != nil {
+		return bad("--insecure-files is true or false")
+	}
 	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
 		return cfg, many, err
 	}
@@ -519,7 +525,7 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if f := eff["inventory"]; f.From != "" && f.Val == "" {
 		return bad("--inventory is empty: name the file to write")
 	}
-	cfg.Accounts, cfg.Generated, err = accounts(env, eff["accounts"])
+	cfg.Accounts, cfg.Generated, err = accounts(eff)
 	return cfg, many, err
 }
 
@@ -556,9 +562,6 @@ func guestSettings(env Env, cfg *node.Config, eff config.Effective, nodes node.R
 		modelled := replay == "" || platformName != ""
 		if cfg.Host, cfg.Emulate, cfg.EmulateHMC, err = emulation(eff, !modelled, runtime.GOOS, unsandboxed); err != nil {
 			return err
-		}
-		if cfg.EmulateHMC != nil && cfg.EmulateHMC.Password != "" && loose(f.Val) {
-			warnLoose(env, "--vm file, which holds hmc-password,")
 		}
 	case f.From != "":
 		if replay != "" && platformName == "" {
@@ -647,6 +650,9 @@ func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if e.Password != "" && tooOpen(eff, file.Val) {
+		return bad("--vm %s: the file holds hmc-password and %s", file.Val, openToOthers)
+	}
 	e.NoSandbox = unsandboxed
 	if _, hmc := images["hmc"]; !hmc && e.User != "" {
 		return bad("--vm: " + noHMCAccount)
@@ -683,9 +689,10 @@ func imageList(v string) []string {
 // accountsFrom names each source of the accounts setting as a refusal names it.
 var accountsFrom = map[string]string{"flag": "--accounts", "file": "accounts in the settings file"}
 
-// accounts are the accounts the setting v names, or one generated when nothing names any. The flag wins over the
+// accounts are the accounts the setting of that name gives, or one generated when nothing names any. The flag wins over the
 // settings file.
-func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
+func accounts(eff config.Effective) ([]controller.Account, bool, error) {
+	v := eff["accounts"]
 	if v.From == "" {
 		return []controller.Account{generated()}, true, nil
 	}
@@ -700,15 +707,10 @@ func accounts(env Env, v config.Value) ([]controller.Account, bool, error) {
 	case err != nil:
 		return nil, false, exit.Usagef("%s names no file of one user:password:role per line, each role "+
 			"Administrator, Operator or ReadOnly", from)
-	case loose(v.Val):
-		warnLoose(env, "accounts file")
+	case tooOpen(eff, v.Val):
+		return nil, false, exit.Usagef("%s names %s, which %s", from, v.Val, openToOthers)
 	}
 	return got, false, nil
-}
-
-// warnLoose tells of a file of credentials, what, that loose says others may read.
-func warnLoose(env Env, what string) {
-	fmt.Fprintf(env.Stderr, "tyto serve: the %s is readable by its group or others\n", what)
 }
 
 // families are the built-in baselines and the families of the roost the setting names, if any.

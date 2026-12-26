@@ -1102,6 +1102,10 @@ The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key,
 of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
 request, and a pair that is gone or no good by then leaves the last good one in use.
 
+A file of credentials that its group or others can read or write is refused with exit 2: that of --accounts, of
+--admin-token-file and of --admin-key, and that of --vm where it holds hmc-password. The group of a file that root owns may
+read it, as Kubernetes mounts a secret. --insecure-files takes them all.
+
 Where the platform serves IPMI over LAN, at any of its bundles, the node answers it over UDP on --ipmi-addr and
 prints that address after the other two. Elsewhere the flag does nothing.
 
@@ -1148,6 +1152,7 @@ Flags:
   -h, --help[=true|false]             help for serve
       --host-program string           a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
       --image controller=FILE         the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
+      --insecure-files[=true|false]   take the files of --accounts, --admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or write them
       --inventory string              the file to write each node's record to
       --ipmi-addr string              the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated (default ":8623")
       --machine string                the machine the scenario starts; the only one it applies to, by default; only with --scenario

@@ -27,12 +27,16 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
 ## Boundaries
 
 - **Served authentication.** A served node answers a GET of `/redfish`, `/redfish/v1`, `/redfish/v1/$metadata` and
-  `/redfish/v1/odata` without credentials, and a session create; everything else needs an account. Accounts come from
-  the file `--accounts` names, or the settings file's `accounts` key. A file readable by its group or others is
-  accepted with a warning, so keep it at mode 0600, and the `--vm` file too where it holds `hmc-password`. With none given, tyto generates one Administrator and writes its
-  password nowhere but the `--inventory` file. No account ships with tyto. A node keeps the digest of a password a client
-  sets, and where a bundle of its platform serves IPMI, whose logins need it, the password itself: in memory only, never in a
-  log, the status or a snapshot.
+  `/redfish/v1/odata` without credentials, and a session create; everything else needs an account. Accounts come from the
+  file `--accounts` names, or the settings file's `accounts` key. With none given, tyto generates one Administrator and
+  writes its password nowhere but the `--inventory` file. No account ships with tyto. A node keeps the digest of a
+  password a client sets, and where a bundle of its platform serves IPMI, whose logins need it, the password itself: in
+  memory only, never in a log, the status or a snapshot.
+- **Files of credentials.** `serve` refuses with exit 2 a file that its group or others can read or write: the accounts file, the
+  files of `--admin-token-file` and `--admin-key`, and the `--vm` file where it holds `hmc-password`. Keep them at mode 0600. One
+  is taken that root owns and its group may only read (0440 or 0640), as Kubernetes mounts a secret for a user who is not root: give
+  the volume `defaultMode: 0400` and the pod an `fsGroup`. `--insecure-files` takes a file whatever its mode, and then whoever
+  can read it can log in or steer the node.
 - **Inventory file.** `serve --inventory` writes, for each node, its address, the first Administrator's user and
   password, and the serials, UUIDs and MACs it serves, to a file at mode 0600.
 - **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` or from the file that
@@ -44,8 +48,7 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
 - **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`). Keep it off any network the
   tool under test can reach; the run's status reports exposure when it is not, whether it speaks TLS or not. It speaks plain
   HTTP, so that anyone on the network's path reads the token, unless `--admin-cert` and `--admin-key` give it a certificate.
-  TLS keeps the token from those who listen in, and does not keep the tool away: the token alone does that. A key
-  file readable by its group or others is accepted with a warning, as a mounted one often is.
+  TLS keeps the token from those who listen in, and does not keep the tool away: the token alone does that.
 - **The state that a guest reads.** With `state-port` a host's virtual machine reads its machine's state over a port of its own.
   What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
   is among them. Beside them it is told why a value cannot be read, and the PCI addresses of parts from the platform tree.

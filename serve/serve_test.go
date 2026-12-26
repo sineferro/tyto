@@ -490,17 +490,24 @@ func TestServeAccounts(t *testing.T) {
 			}
 		}
 	})
-	t.Run("an accounts file others may read draws a warning", func(t *testing.T) {
-		for _, mode := range []os.FileMode{0o600, 0o640, 0o604} {
-			path := accountsFile(t, byFlag)
-			if err := os.Chmod(path, mode); err != nil {
-				t.Fatal(err)
+	t.Run("an accounts file that is open to others is refused", func(t *testing.T) {
+		path := accountsFile(t, byFlag)
+		testkit.Must(t, os.Chmod(path, 0o640))
+		for from, args := range map[string][]string{"--accounts": {"--accounts", path},
+			"accounts in the settings file": {"--config", settingsFile(t, path)}} {
+			want := "tyto serve: " + from + " names " + path +
+				", which is open to its group or others: chmod 600, or give --insecure-files\n"
+			if code, stderr := refusedWith(t, args...); code != 2 || stderr != want {
+				t.Errorf("exit %d, stderr %q; want 2 and %q", code, stderr, want)
 			}
-			_, _, warned := start(t, "--accounts", path)
-			const warning = "tyto serve: the accounts file is readable by its group or others\n"
-			if got := strings.Contains(warned, warning); got != (mode&0o044 != 0) {
-				t.Errorf("mode %v: stderr %q; want the warning only for a file others may read", mode, warned)
-			}
+		}
+		addr, _, _ := start(t, "--accounts", path, "--insecure-files")
+		if got := readAs(t, addr, byFlag); got != 404 {
+			t.Errorf("with --insecure-files its account reads %d, want 404", got)
+		}
+		const neither = "tyto serve: --insecure-files is true or false\n"
+		if code, stderr := refusedWith(t, "--insecure-files=maybe"); code != 2 || stderr != neither {
+			t.Errorf("exit %d, stderr %q; want 2 and %q", code, stderr, neither)
 		}
 	})
 	t.Run("with none given, one Administrator is generated, its password in the inventory alone", func(t *testing.T) {
