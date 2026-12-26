@@ -286,9 +286,12 @@ func TestSlotPart(t *testing.T) {
 	})
 	t.Run("a device with virtual functions goes the same way, and is back with the host's next start", func(t *testing.T) {
 		const word = "slot 2 without its device until the host's next start, as it has virtual functions"
-		r, v, f, _ := begun(t, in, 2, fakeConf{})
+		r, v, f, _ := begun(t, in, 2, fakeConf{Keep: true})
 		v.Do(partOrder(backend.Part, 1, out))
 		wantAsked(t, v, f, asked)
+		gone(f)
+		f.GuestReset() // told after it
+		r.wantTold(v, machine.GuestReset{Computer: "host", Start: 1})
 		unmet(t, v)
 		v.Do(partOrder(backend.Part, 1, back))
 		wantAsked(t, v, f)
