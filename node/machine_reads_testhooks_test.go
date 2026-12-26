@@ -7,6 +7,8 @@ package node
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +122,23 @@ func TestMachineReads(t *testing.T) {
 		l.Ahead(r.n, time.Hour)
 		if at := clocks(); at.Sub(r.n.clk.Now()).Round(time.Minute) != time.Hour {
 			t.Errorf("a clock set an hour ahead reads %v, the node's %v", at, r.n.clk.Now())
+		}
+	})
+	t.Run("every instant of every read is in UTC, whatever the zone of the host", func(t *testing.T) {
+		zone := time.FixedZone("", 5*3600)
+		r := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch.In(zone)).r
+		r.Fetch(t, "GET", "/redfish/v1", "")
+		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/ac-loss", feedA)
+		adminWant(t, r.n, 200, "POST", "/admin/v1/protocol/faults/add", `{"kind":"reset"}`)
+		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add",
+			`{"at":"`+epoch.Add(time.Hour).In(zone).Format(time.RFC3339)+`","act":"clock-scale","body":{"scale":1}}`)
+		offset := regexp.MustCompile(`T\d\d:\d\d:\d\d(\.\d+)?[+-]\d\d:\d\d"`)
+		for _, path := range []string{"clock", "requests", "protocol/faults", "schedule", "machine", "machine/changes?after=0",
+			"controller/clocks", "snapshot", "status"} {
+			got := adminOf(t, r.n, "GET", "/admin/v1/"+path)
+			if at := offset.FindString(got); at != "" || !strings.Contains(got, `Z"`) {
+				t.Errorf("%s gives the instant %q, or none in UTC", path, at)
+			}
 		}
 	})
 }

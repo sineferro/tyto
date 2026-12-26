@@ -40,9 +40,9 @@ type scaledTimer struct {
 	wait clock.Timer // the base timer that wakes it to look again
 }
 
-// NewScaled returns a node clock reading base's time, at scale 1, with no step added.
+// NewScaled returns a node clock reading base's time in UTC, at scale 1, with no step added.
 func NewScaled(base clock.Clock) *Scaled {
-	now := base.Now()
+	now := base.Now().UTC()
 	return &Scaled{base: base, scale: 1, from: now, baseFrom: now, pending: map[*scaledTimer]struct{}{}}
 }
 
