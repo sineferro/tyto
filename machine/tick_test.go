@@ -494,7 +494,7 @@ func TestSignalGraph(t *testing.T) {
 		})
 	})
 	t.Run("T-MODEL-228", func(t *testing.T) {
-		t.Run("between ticks a reading holds; an absent fault invalidates at once, and the sample holds to the tick",
+		t.Run("between ticks a reading holds; an absent fault invalidates at once, and its end reads what the tick would have",
 			func(t *testing.T) {
 				m, clk := sigRig(t, rigOpts{})
 				clk.Advance(time.Second)
@@ -530,18 +530,74 @@ func TestSignalGraph(t *testing.T) {
 				clk.Advance(500 * time.Millisecond)
 				seq = m.View().Seq()
 				mustDo(t, m, gpuBack, machine.Applied)
-				unsampled := func(k statekey.Key) machine.Change {
-					return machine.Change{Key: k, Value: machine.Value{Text: ticked[k].Text, Validity: machine.NotSampled}}
-				}
+				other, clk2 := sigRig(t, rigOpts{})
+				clk2.Advance(clk.Now().Sub(epoch))
+				never := read(other.View(), sigKeys...)
 				wantBatches(t, since(t, m, seq), batch(gpuBack, clk.Now(), machine.Change{Key: gpuAbsent, Gone: true},
-					unsampled(gpuTemp), unsampled(gpuMargin), unsampled(psuDraw)))
-				clk.Advance(time.Second)
-				temp := wantReading(t, m.View(), gpuTemp, wholeDegrees, 38, 42)
-				if margin := wantReading(t, m.View(), gpuMargin, wholeDegrees, -47, -43); margin != temp-85 {
-					t.Errorf("after the fault cleared the margin reads %v from %v", margin, temp)
+					set(gpuTemp, never[gpuTemp].Text), set(gpuMargin, never[gpuMargin].Text), set(psuDraw, never[psuDraw].Text)))
+				seq, was := m.View().Seq(), other.View().Seq()
+				clk.Advance(10 * time.Second)
+				clk2.Advance(10 * time.Second)
+				got, want := since(t, m, seq), since(t, other, was)
+				if len(got) != len(want) {
+					t.Fatalf("put back, the GPU had %d ticks change a reading, and one never out %d", len(got), len(want))
+				}
+				for i := range got {
+					if !got[i].At.Equal(want[i].At) || !reflect.DeepEqual(changes(got[i]), changes(want[i])) {
+						t.Fatalf("put back, a tick changed %+v, and with one never out %+v", got[i], want[i])
+					}
 				}
 			})
-		t.Run("a power change between ticks invalidates in its own batch and holds the reading", func(t *testing.T) {
+		t.Run("a guard on a signal of a part takes it as the part gets its power back", func(t *testing.T) {
+			hw, state := startHardware(), sigOff()
+			host := hw.Statechart["host"]
+			host.Guards = map[string]string{"power-off": "mirror(q:gpu1.load) == 250.0"}
+			hw.Statechart["host"] = host
+			m, clk := driven(t, rigOpts{hw: hw, state: state})
+			clk.Advance(300 * time.Millisecond)
+			applied(t, m, hostOn, cmd(bmc, machine.Power{Computer: "host", Op: machine.Off}))
+			applied(t, m, gives("9"), hostOn)
+			mustDo(t, m, cmd(bmc, machine.Power{Computer: "host", Op: machine.Off}), machine.Refused)
+		})
+		t.Run("a part that gets its power back reads the regions as they then are, and the others' signals as they are shown",
+			func(t *testing.T) {
+				hw, own, others := startHardware(), statekey.Quantity("gpu1.own"), statekey.Quantity("gpu1.others")
+				hw.Signals["gpu1.own"] = platform.Signal{From: "on(host.power, 5, 0)"}
+				hw.Signals["gpu1.others"] = platform.Signal{From: "sum(psu1.in, 1)"}
+				m, clk := driven(t, rigOpts{hw: hw, state: sigOff()})
+				clk.Advance(1300 * time.Millisecond)
+				applied(t, m, hostOn)
+				wantTexts(t, m, "at the power-on", map[statekey.Key]string{own: "5", psuIn: "40", others: "41"})
+				clk.Advance(time.Second)
+				wantTexts(t, m, "at the next tick", map[statekey.Key]string{own: "5", psuIn: "300", others: "301"})
+			})
+		t.Run("a power-on that is only asked about leaves the next tick as it was", func(t *testing.T) {
+			var ticked [2]map[statekey.Key]machine.Value
+			for i := range ticked {
+				m, clk := sigRig(t, rigOpts{state: sigOff()})
+				clk.Advance(1300 * time.Millisecond)
+				if i > 0 && !m.Takes(hostOn) {
+					t.Fatal("the machine would refuse the power-on")
+				}
+				clk.Advance(time.Second)
+				ticked[i] = read(m.View(), sigKeys...)
+			}
+			if !maps.Equal(ticked[0], ticked[1]) {
+				t.Errorf("once asked the tick reads %+v, want %+v", ticked[1], ticked[0])
+			}
+		})
+		t.Run("parts that get AC back read by the power that came with it, and count from where they were",
+			func(t *testing.T) {
+				m, clk := driven(t, rigOpts{hw: startHardware(), state: sigOn()})
+				clk.Advance(10500 * time.Millisecond)
+				feed := func(on bool) machine.Command { return cmd(operator, machine.Feed{Feed: "feed-a", On: on}) }
+				applied(t, m, feed(false), feed(true))
+				wantTexts(t, m, "as AC is back", map[statekey.Key]string{psuIn: "40", psuAux: "0", psuRating: "3000",
+					statekey.Quantity("fan1.turns"): "30"})
+				clk.Advance(time.Second)
+				wantTexts(t, m, "at the next tick", map[statekey.Key]string{psuIn: "40", statekey.Quantity("fan1.turns"): "33"})
+			})
+		t.Run("a power-off between ticks invalidates in its batch, and a power-on reads the tick's again", func(t *testing.T) {
 			m, clk := sigRig(t, rigOpts{})
 			clk.Advance(1500 * time.Millisecond)
 			ticked := read(m.View(), gpuTemp, gpuMargin)
@@ -552,9 +608,8 @@ func TestSignalGraph(t *testing.T) {
 				machine.Change{Key: gpuMargin, Value: machine.Value{Text: ticked[gpuMargin].Text,
 					Validity: machine.Unpowered}})
 			mustDo(t, m, hostOn, machine.Applied)
-			got := read(m.View(), gpuTemp)
-			if want := (machine.Value{Text: ticked[gpuTemp].Text, Validity: machine.NotSampled}); got[gpuTemp] != want {
-				t.Errorf("powered on again between ticks the sensor reads %+v, want %+v", got[gpuTemp], want)
+			if got := read(m.View(), gpuTemp, gpuMargin); !maps.Equal(got, ticked) {
+				t.Errorf("powered on again between ticks the sensors read %+v, want %+v", got, ticked)
 			}
 		})
 		t.Run("an absent part stays absent through a power cycle and a save and restore", func(t *testing.T) {

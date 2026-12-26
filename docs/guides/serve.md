@@ -599,9 +599,8 @@ What comes over it is lines, each one JSON object, in UTF-8:
   before, with `null` for a key that is no more. A later `all`, with the `unreadable` and the `facts` beside it, takes the
   place of everything.
 - **`unreadable`** has the keys that `all` would have if they could be read now, each with the word that the operator API has for
-  why, its `validity`: `unpowered`, `absent`, `not-sampled` (no reading yet, as in the second after the power came, or one past
-  the range of a number) or `failed` (of a firmware's version, where the image in the flash is found bad). Beside `all` it is the
-  whole list, `{}` if there is none. After that it is what is another since the line before, with `null` for a key that can be
+  why, its `validity`: `unpowered`, `absent`, `not-sampled` (no reading, as of one past the range of a number) or `failed`
+  (of a firmware's version, where the image in the flash is found bad). Beside `all` it is the whole list, `{}` if there is none. After that it is what is another since the line before, with `null` for a key that can be
   read again or is no more, and is left out where nothing is; a line may have it with no `set`. A fault is never in it.
 - **`facts`** has what the roost states of the machine and is no state of it: `card1.pci-address`, [the PCI address of a
   part](#the-pci-address-of-a-part). It is told as `unreadable` is: whole beside `all`, and after that only what is another, as
@@ -619,7 +618,8 @@ What comes over it is lines, each one JSON object, in UTF-8:
   value: `f:card1.absent` (out), `.misseat`, `.dark` (dead after a flash) and `.fallback` (on its other image).
 - **What cannot be read** is in `unreadable` and not in `all`, as the temperature of a part with no power. A key in neither is one
   that the machine does not have at its present level, or a fault that does not stand. The numbers of a part that is out stay.
-- **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
+- **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Those of a part that gets
+  its power back, or is put in, are read as it does, in the same line. Changes that come while a
   line is being read are one line after it.
 - **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
   node hangs or is gone: the port has no sign of life.
