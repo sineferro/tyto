@@ -119,6 +119,15 @@ default "host OS response" = "honours after 2s" from manual
 default "host power delay" = "1s" from manual
 default "controller boot" = "30s" from provisional
 == integrity b1 on []
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1 Pointer:/PartNumber Controller:bmc Rule:stated Source:q:nic1.part-number Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:nic1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1 Pointer:/Ethernet/PermanentMACAddress Controller:bmc Rule:stated Source:q:nic1.mac.P1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1 Pointer:/InfiniBand/PermanentNodeGUID Controller:bmc Rule:stated Source:q:nic1.guid Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1 Pointer:/InfiniBand/PermanentPortGUID Controller:bmc Rule:stated Source:q:nic1.guid.P1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2 Pointer:/InfiniBand/PermanentNodeGUID Controller:bmc Rule:stated Source:q:nic1.guid Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2 Pointer:/InfiniBand/PermanentPortGUID Controller:bmc Rule:stated Source:q:nic1.guid.2 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/TrustedComponents Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/TrustedComponents/RoT1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
@@ -126,17 +135,31 @@ row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/1 Controller:bmc Rule:
 row {Path:/redfish/v1/ComponentIntegrity/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/ComponentIntegrity/Nic1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/EthernetInterfaces/P1 Pointer:/LinkStatus Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/EthernetInterfaces/P1#/LinkStatus Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/EthernetInterfaces/P1 Pointer:/MACAddress Controller:bmc Rule:stated Source:q:nic1.mac.P1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/PartNumber Controller:bmc Rule:stated Source:q:accel1.part-number Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:accel1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/UUID Controller:bmc Rule:stated Source:q:accel1.uuid Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value accel1.fw.active = "2.0"
 value host.power = "on"
 value nic1.fw.active = "1.0"
+value q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State = "Enabled"
 value q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State = "Enabled"
 value q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State = "Enabled"
 value q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/EthernetInterfaces/P1#/LinkStatus = "LinkUp"
 value q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State = "Enabled"
+value q:accel1.part-number = "ACC-100"
 value q:accel1.serial = "SYN-ACC-0001"
+value q:accel1.uuid = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
+value q:nic1.guid = "02005e0300002000"
+value q:nic1.guid.2 = "02005e0300002002"
+value q:nic1.guid.P1 = "02005e0300002001"
+value q:nic1.mac.P1 = "02:00:5E:00:20:01"
+value q:nic1.part-number = "NIC-100"
+value q:nic1.serial = "SYN-NIC-0001"
 system /redfish/v1/Systems/1 = host
 host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
@@ -144,6 +167,15 @@ default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "1s" from manual
 == integrity b2 on []
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1 Pointer:/PartNumber Controller:bmc Rule:stated Source:q:nic1.part-number Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:nic1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1 Pointer:/Ethernet/PermanentMACAddress Controller:bmc Rule:stated Source:q:nic1.mac.P1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1 Pointer:/InfiniBand/PermanentNodeGUID Controller:bmc Rule:stated Source:q:nic1.guid Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1 Pointer:/InfiniBand/PermanentPortGUID Controller:bmc Rule:stated Source:q:nic1.guid.P1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2 Pointer:/InfiniBand/PermanentNodeGUID Controller:bmc Rule:stated Source:q:nic1.guid Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2 Pointer:/InfiniBand/PermanentPortGUID Controller:bmc Rule:stated Source:q:nic1.guid.2 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/TrustedComponents Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/TrustedComponents/RoT1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
@@ -151,17 +183,31 @@ row {Path:/redfish/v1/ComponentIntegrity Pointer:/Members/1 Controller:bmc Rule:
 row {Path:/redfish/v1/ComponentIntegrity/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/ComponentIntegrity/Nic1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/EthernetInterfaces/P1 Pointer:/LinkStatus Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/EthernetInterfaces/P1#/LinkStatus Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/EthernetInterfaces/P1 Pointer:/MACAddress Controller:bmc Rule:stated Source:q:nic1.mac.P1 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/PartNumber Controller:bmc Rule:stated Source:q:accel1.part-number Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:accel1.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/Accel1 Pointer:/UUID Controller:bmc Rule:stated Source:q:accel1.uuid Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value accel1.fw.active = "2.1"
 value host.power = "on"
 value nic1.fw.active = "1.0"
+value q:/redfish/v1/Chassis/1/NetworkAdapters/Nic1#/Status/State = "Enabled"
 value q:/redfish/v1/Chassis/1/TrustedComponents/RoT1#/Status/State = "Enabled"
 value q:/redfish/v1/ComponentIntegrity/Accel1#/Status/State = "Enabled"
 value q:/redfish/v1/ComponentIntegrity/Nic1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/EthernetInterfaces/P1#/LinkStatus = "LinkUp"
 value q:/redfish/v1/Systems/1/Processors/Accel1#/Status/State = "Enabled"
+value q:accel1.part-number = "ACC-100"
 value q:accel1.serial = "SYN-ACC-0001"
+value q:accel1.uuid = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
+value q:nic1.guid = "02005e0300002000"
+value q:nic1.guid.2 = "02005e0300002002"
+value q:nic1.guid.P1 = "02005e0300002001"
+value q:nic1.mac.P1 = "02:00:5E:00:20:01"
+value q:nic1.part-number = "NIC-100"
+value q:nic1.serial = "SYN-NIC-0001"
 system /redfish/v1/Systems/1 = host
 host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:OSRunning For:0s}] Complete:OSRunning NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional

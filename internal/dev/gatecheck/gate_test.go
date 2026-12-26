@@ -175,7 +175,7 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 255 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 259 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") ||
@@ -190,9 +190,9 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
 			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") ||
-			!slices.Contains(m, "T-MODEL-465") || !slices.Contains(m, "T-MODEL-469") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 255 cases from T-MODEL-001 to "+
-				"T-MODEL-469 without T-MODEL-012", model)
+			!slices.Contains(m, "T-MODEL-465") || !slices.Contains(m, "T-MODEL-473") {
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 259 cases from T-MODEL-001 to "+
+				"T-MODEL-473 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003", "T-SETTING-004"}) {
 			t.Errorf("SETTING = %v, want T-SETTING-001 to T-SETTING-004", s)
@@ -284,7 +284,7 @@ func TestParseGates(t *testing.T) {
 			"T-HOST-072", "T-HOST-083", "T-HOST-084", "T-HOST-085", "T-HOST-087", "T-HOST-088", "T-HOST-089",
 			"T-HOST-090", "T-HOST-091", "T-HOST-092", "T-HOST-093", "T-HOST-094", "T-HOST-095", "T-HOST-096",
 			"T-HOST-097", "T-HOST-101", "T-HOST-103", "T-HOST-104", "T-HOST-105", "T-HOST-107", "T-HOST-108",
-			"T-HOST-070", "T-HOST-071"}
+			"T-HOST-109", "T-HOST-070", "T-HOST-071"}
 		dirs := []string{"./internal/dev/layers", "./machine", "./machine/vm", "./machine/vm/efivars", "./node", "./serve",
 			"./testing/roostrun"}
 		journeys := []string{"host-provision", "host-run", "client-power", "client-reset-force-on",

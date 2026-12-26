@@ -141,7 +141,9 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 		s.Kind = cmp.Or(kinds[s.Source],
 			map[byte]quantity.Kind{'"': quantity.Enum, 't': quantity.Bool, 'f': quantity.Bool}[s.Captured.Kind], quantity.Gauge)
 		// Whether a computer is halted the machine finds as it starts, whatever its capture shows.
-		if k, isKey := s.Source.Key(); isKey && k.Class() != statekey.QuantityKey && !halt(k) && s.Captured.Kind != 'n' {
+		k, isKey := s.Source.Key()
+		if part, _, _ := k.Identity(); isKey && (k.Class() != statekey.QuantityKey || part != "") && !halt(k) &&
+			s.Captured.Kind != 'n' {
 			x := reading{key: k, path: s.Path, pointer: s.Pointer, text: s.Captured.Text, index: s.Index,
 				words: b.stated[place].Words}
 			if err := b.read(x); err != nil {
@@ -178,7 +180,8 @@ func (b *Binding) read(x reading) error {
 	return b.set(x)
 }
 
-// set gives x's key its value, unless the machine cannot hold it; no two readings give a key two values.
+// set gives x's key its value, unless the machine cannot hold it; no two readings give a key two values, and one number in two
+// notations is one, which the key has as it was read first.
 func (b *Binding) set(x reading) error {
 	if x.decimal && !platform.Decimal.MatchString(x.text) {
 		return nil
@@ -187,8 +190,14 @@ func (b *Binding) set(x reading) error {
 	if err != nil {
 		return b.refused(x, quantity.ErrWord)
 	}
-	if was, set := b.State[x.key]; set && was != value {
-		return b.refused(x, quantity.ErrQuantity)
+	if _, f, _ := x.key.Identity(); f == statekey.SerialKind || f == statekey.PartNumberKind {
+		value = strings.Trim(value, " ") // as a place may pad it with to a width
+	}
+	if was, set := b.State[x.key]; set {
+		if machine.WrittenAs(x.key, was, value) != was {
+			return b.refused(x, quantity.ErrQuantity)
+		}
+		return nil
 	}
 	b.State[x.key] = value
 	return nil

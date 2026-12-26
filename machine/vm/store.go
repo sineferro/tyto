@@ -87,7 +87,8 @@ type store struct {
 	mu        sync.Mutex
 	path      string
 	disks     int
-	cards     []Card
+	cards     []Card            // each at the address that it has now
+	opened    []Card            // as the VM was opened with them
 	http      string            // the address that an HTTP boot's entry holds of a card that says none, "" for none
 	dev       map[string]device // of the options of the machine that have one
 	shown     []string          // the order that the machine shows before one is known
@@ -107,7 +108,8 @@ type mediaDev struct {
 }
 
 func newStore(path string, options []BootOption, order []string, disks int, cards []Card, http string, redirects int) *store {
-	s := &store{path: path, disks: disks, cards: cards, http: http, dev: map[string]device{}, shown: order, redirects: redirects}
+	s := &store{path: path, disks: disks, cards: cards, opened: cards, http: http,
+		dev: map[string]device{}, shown: order, redirects: redirects}
 	room := map[Device]int{DeviceDisk: disks, DeviceNetwork: len(cards), DeviceHTTP: len(cards), DeviceCD: MaxMedia,
 		DeviceUSB: MaxMedia}
 	seen := map[string]bool{}
@@ -207,10 +209,14 @@ type given struct {
 	noOrder bool // the store could not take an order that it has not got
 }
 
-// provision has the store ready for a process that will run on it as start: it tells the order that the guest left in it,
-// then puts in what the boot is given. A store that cannot be used is left as it is and said so.
+// provision has the store and the cards ready for a process that will run on them as start: it tells the order that the guest
+// left in the store, then puts in what the boot is given. A store that cannot be used is left as it is and said so.
 func (v *VM) provision(start uint64, b backend.Boot) (g given) {
 	s := v.st
+	cards := v.addressed()
+	v.mu.Lock()
+	v.cards = cards
+	v.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unmet = nil
@@ -220,6 +226,7 @@ func (v *VM) provision(start uint64, b backend.Boot) (g given) {
 		return s.lacking(b)
 	}
 	was, _ := st.Bytes()
+	s.readdress(st, cards)
 	last := undo(st, s.taken)
 	v.tellOrder(st, start)
 	var noOption, owed bool

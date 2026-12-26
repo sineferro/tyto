@@ -666,7 +666,8 @@ by it. `BootOrder` stays one for both. A countdown is of the flags that IPMI has
 The address, the mask, the gateway, the MAC, the VLAN and the source of the address are by default what Redfish shows of
 the first address of the manager's first `EthernetInterface`, and none is settable. The set may have another place or a
 constant for each parameter that it has a [key][roost: roost.md#ipmi-1] for, and the status lists the place of
-each that has one, and names those that are constant. Only what Redfish shows changes: the node still listens where it
+each that has one, and names those that are constant. A MAC address that a row of the platform gives to a part is that of the
+new part after a `machine-replace`. Only what Redfish shows changes: the node still listens where it
 did, and its sessions go on.
 
 | Parameter | What it is |

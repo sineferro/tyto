@@ -82,6 +82,9 @@ func identities(s recorded.Store) found {
 	}
 	seen := map[spelling]bool{}
 	add := func(o identity.Original) {
+		if o.Class == identity.Serial {
+			o.Value = strings.Trim(o.Value, " ") // which some places pad to a width, and which is one serial there
+		}
 		// A serial of digits alone is one serial as a string and as a number, so it is drawn as a number is in both.
 		o.Number = o.Number || o.Class == identity.Serial && integer(o.Value)
 		k := spelling{o.Class, o.Class.Spelling(o.Value), o.Number}

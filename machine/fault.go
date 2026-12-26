@@ -25,22 +25,31 @@ func (a Reseat) do(m *Core, tx *txn, _ Source) Result {
 }
 
 // Replace swaps a component for another of the same kind with a new serial, at Serial(Component), which the
-// machine must hold. The new part is reseated well, and no fault of the old one stands on it: no misseat, condition,
-// kept health, set link width, or hold, freeze or offset of its signals.
-type Replace struct{ Component, Serial string }
-
-func (a Replace) form(m *Core, _ Source) (scope, bool) {
-	// A part whose serial nothing binds would be replaced to no effect anyone could see.
-	_, bound := m.head.Value(statekey.Serial(a.Component))
-	return scope{}, m.isPart(a.Component) && bound && a.Serial != "" && savable(a.Serial)
+// machine must hold. Identity is what else is stated of the new part's identity, at keys that the machine started with; what
+// is left out is drawn, and all of it is written as it was at the start. The new part is reseated well, and no fault of the
+// old one stands on it: no misseat, condition, kept health, set link width, or hold, freeze or offset of its signals.
+type Replace struct {
+	Component, Serial string
+	Identity          map[statekey.Key]string
 }
 
-// do puts a new part in place of one: reseated, with its serial, and with no fault the old one had standing, on
+func (a Replace) form(m *Core, _ Source) (scope, bool) {
+	// A new part is told by its serial number, from which its other numbers are drawn, so one that nothing binds makes none.
+	_, bound := m.head.Value(statekey.Serial(a.Component))
+	for k, text := range a.Identity {
+		if !m.mayState(a.Component, k, text) {
+			return scope{}, false
+		}
+	}
+	return scope{}, m.isPart(a.Component) && bound && unpadded(a.Serial) != "" && savable(a.Serial)
+}
+
+// do puts a new part in place of one: reseated, with its identity, and with no fault the old one had standing, on
 // its seating, its health or its signals.
 func (a Replace) do(m *Core, tx *txn, _ Source) Result {
 	m.discard(tx, a.Component)
 	m.reseat(tx, a.Component)
-	tx.put(statekey.Serial(a.Component), a.Serial)
+	m.renew(tx, a)
 	tx.clear(statekey.Faulted(a.Component, statekey.FaultMisseat))
 	for _, k := range []statekey.Key{statekey.Region(a.Component, statekey.HealthRegion),
 		statekey.Region(a.Component, statekey.KeptHealth)} {

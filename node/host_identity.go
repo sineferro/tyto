@@ -3,11 +3,13 @@
 package node
 
 import (
+	"encoding/hex"
 	"encoding/json"
-	"net"
+	"iter"
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine/vm"
 )
@@ -47,19 +49,11 @@ func hostIdentity(t *recorded.Tree, system string) (vm.Identity, []string, error
 func hostCards(t *recorded.Tree, system string, index int) []vm.Card {
 	var cards []vm.Card
 	seen := map[[6]byte]bool{}
-	members, _ := objectAt(t, linkOf(objectAt(t, system)["EthernetInterfaces"]))["Members"].([]any)
-	for _, m := range members[:min(len(members), maxLinks)] {
-		at := linkOf(m)
-		nic := objectAt(t, at)
-		if nic == nil || stateOf(nic) == "Absent" {
-			continue
+	for at, nic := range interfacesOf(t, system) {
+		if mac, ok := addressOf(nic); ok && stateOf(nic) != "Absent" && !seen[mac] {
+			seen[mac] = true
+			cards = append(cards, vm.Card{ID: idOf(nic, at), MAC: mac})
 		}
-		mac, ok := addressOf(nic)
-		if !ok || seen[mac] {
-			continue
-		}
-		seen[mac] = true
-		cards = append(cards, vm.Card{ID: idOf(nic, at), MAC: mac})
 	}
 	if len(cards) == 0 {
 		return []vm.Card{{MAC: [6]byte{0x52, 0x54, 0, 0x12, 0x34, 0x55 + byte(index)}}} //nolint:gosec // at most 64
@@ -67,10 +61,52 @@ func hostCards(t *recorded.Tree, system string, index int) []vm.Card {
 	return cards
 }
 
+// interfacesOf are the EthernetInterfaces of the system at path that the tree holds, by their paths, in the collection's order.
+func interfacesOf(t *recorded.Tree, system string) iter.Seq2[string, map[string]any] {
+	return func(yield func(string, map[string]any) bool) {
+		members, _ := objectAt(t, linkOf(objectAt(t, system)["EthernetInterfaces"]))["Members"].([]any)
+		for _, m := range members[:min(len(members), maxLinks)] {
+			at := linkOf(m)
+			if nic := objectAt(t, at); nic != nil && !yield(at, nic) {
+				return
+			}
+		}
+	}
+}
+
+// cardAddress is the address that the interface that card is of shows now, where the machine holds one that it shows: that of
+// the part that is in the machine.
+func (n *Node) cardAddress(card string) (mac [6]byte, ok bool) {
+	mo, t := n.modelNow(), n.treeNow()
+	for at, nic := range interfacesOf(t, mo.made.System()) {
+		if idOf(nic, at) != card {
+			continue
+		}
+		bound := false
+		for _, r := range mo.made.Binding.Rows {
+			member := strings.TrimPrefix(r.Pointer, "/")
+			if r.Path != t.Kept(at) || !slices.Contains(addressMembers, member) {
+				continue
+			}
+			k, _ := r.Source.Key()
+			if v, held := mo.m.View().Value(k); held {
+				nic[member], bound = v.Text, true
+			}
+		}
+		mac, ok = addressOf(nic)
+		return mac, ok && bound
+	}
+	return mac, false
+}
+
+// addressMembers are where an interface shows an address, the one that it has now first.
+var addressMembers = []string{"MACAddress", "PermanentMACAddress"}
+
 // addressOf is the unicast address of the network interface nic: its MACAddress, or else its PermanentMACAddress.
 func addressOf(nic map[string]any) (mac [6]byte, ok bool) {
-	for _, key := range []string{"MACAddress", "PermanentMACAddress"} {
-		hw, err := net.ParseMAC(textOf(nic, key))
+	for _, key := range addressMembers {
+		_, number, _ := identity.In(textOf(nic, key), identity.MACDigits)
+		hw, err := hex.DecodeString(identity.Digits(number))
 		if err == nil && len(hw) == len(mac) && vm.ValidMAC([6]byte(hw)) {
 			return [6]byte(hw), true
 		}

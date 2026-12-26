@@ -57,16 +57,22 @@ func is(n efivars.Node, typ, sub byte) bool { return n.Type == typ && n.Sub == s
 // rootNode is the root bus that every device of ours is on, by its number in the last four bytes.
 var rootNode = []byte{0xd0, 0x41, 0x03, 0x0a, 0, 0, 0, 0}
 
+// placeOf is the nodes of a boot entry's path that begins at the root and one of our PCI functions, and what is at that.
+func placeOf(p efivars.Path) (nodes []efivars.Node, at pciPlace, ok bool) {
+	nodes, err := p.Nodes()
+	if err != nil || len(nodes) < 3 || !is(nodes[0], typeACPI, subACPI) || !bytes.Equal(nodes[0].Data, rootNode) ||
+		!is(nodes[1], typePCI, subPCI) || len(nodes[1].Data) != 2 {
+		return nil, at, false
+	}
+	at, ok = guestPCI.places[pciAddress{rootBus, int(nodes[1].Data[1]), int(nodes[1].Data[0])}]
+	return nodes, at, ok
+}
+
 // deviceOf is the device that a boot entry's path stands for: the root, a PCI function, and one NVMe node for a disk, or a
 // card's MAC and an IPv4 node, with a URI node for HTTP. Any other path is known to no controller.
 func (s *store) deviceOf(p efivars.Path) (device, bool) {
-	nodes, err := p.Nodes()
-	if err != nil || len(nodes) < 3 || len(nodes) > 5 || !is(nodes[0], typeACPI, subACPI) ||
-		!bytes.Equal(nodes[0].Data, rootNode) || !is(nodes[1], typePCI, subPCI) || len(nodes[1].Data) != 2 {
-		return device{}, false
-	}
-	at, ok := guestPCI.places[pciAddress{rootBus, int(nodes[1].Data[1]), int(nodes[1].Data[0])}]
-	if !ok {
+	nodes, at, ok := placeOf(p)
+	if !ok || len(nodes) > 5 {
 		return device{}, false
 	}
 	switch at.device {

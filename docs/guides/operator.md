@@ -84,7 +84,7 @@ a JSON object.
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ...}`: a new part, seated well, with no fault of the old one's nor an image that waited in it | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out | 204 | modelled, a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
 | `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where its hardware keeps it from running (the key that does), with no AC, and for a part that is out, dark or being flashed |
@@ -348,12 +348,47 @@ be answered across it.
 A snapshot taken while the AC is lost restores with the controllers dark; one taken with AC restores them up, with no
 boot.
 
+### A new part has its own numbers
+
+A row of the platform may give a part, beside its serial number, its part number, UUID, node GUID, and the MAC address and GUID
+of each port: `q:card1.part-number`, `.uuid`, `.guid`, `.mac.P1`, `.guid.P1`. The machine holds each, and every place of a
+name shows it. A MAC address, a GUID or a UUID is one number in whatever notation: each place shows it as the capture writes it
+there, with its separators, its case, `0x`, and what is around it, as in `ACC-<uuid>` or `eth0 <mac>`, and `machine` and the state
+port of a guest tell it as the first place does, by path. Blanks at the ends of a serial number or a part number are notation too:
+they are not told, and a place that pads its number to a width pads that of a new part to it, and cuts none that is longer. Two
+numbers at the places of one name are refused at the start.
+
+After a `machine-replace` the part number is the old part's, as it is the model's, and all the others are new. State those that
+matter in `identity`, each by its name after the part's:
+
+```
+curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identity": {"mac.P1": "02:00:5E:00:30:01"}}' \
+  $O/machine/replace
+```
+
+- **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
+  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those of the capture.
+  One that was stated is to be stated again. A MAC address is a locally administered one that no other part has. No MAC address and
+  GUID are made from each other, though a maker's may be.
+- **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
+- **400** is the answer to a name that no row of the bundle gives the part, to `serial` and `part-number` in `identity`, and to
+  a text that is not one number of the name's kind, in any notation, or a MAC address that is a group's. An address that another
+  part has is taken: two cards with one address are a fault that you may want.
+- **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
+  controller's, and the card of a virtual machine from the next start of its program, which a reboot of the guest is not.
+  What keeps the address that it had: a place that no row binds, as the device path of a boot option, a network port of an
+  emulated BMC, and the file of `--inventory`, which is written at the start.
+- **[Another bundle](#move-to-another-bundle)** may have rows for other numbers. The numbers that the machine holds go
+  with it, those of a part that was never replaced too, though the captures of the two may differ. A place with a row shows the
+  number held, and one without shows the capture. Where a row gives a number that the machine does not hold yet, it is that of
+  the bundle's capture, or a draw where the part was replaced.
+
 ### Follow the machine
 
 `machine` answers everything the node's machine holds, by the keys a snapshot names it by: a region of a part (`host.power`),
-a signal (`q:card1.temp0`), the value a signal was given from outside (`i:shelf.output`), a fault (`f:card1.absent`). A value
-that cannot be read has a `validity` in place of its `value`, as `unpowered`. It is what the machine is, whatever a controller
-shows of it.
+a signal (`q:card1.temp0`), a number of a part (`q:card1.serial`), the value a signal was given from outside (`i:shelf.output`), a
+fault (`f:card1.absent`). A value that cannot be read has a `validity` in place of its `value`, as `unpowered`. It is what the
+machine is, whatever a controller shows of it. Only that a part was replaced is not told there: a snapshot alone holds it.
 
 To follow it, read `machine` once, then ask for the changes after its `seq`, and again after the `seq` that each answer gives:
 

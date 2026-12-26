@@ -1,5 +1,7 @@
 # A machine whose controller reports the integrity of two parts: an accelerator it measures, whose root of trust holds
-# its device certificate, and a network card it does not. Every value is synthetic.
+# its device certificate, and a network card it does not. It shows the identity of both: numbers, a UUID, the card's GUID, the
+# MAC address and the GUID of its first port, which the system's interface shows the MAC address of too, and the GUID of its
+# second, which is of InfiniBand alone. Every value is synthetic.
 apiVersion: roost/v1
 kind: Machine
 family: plain
@@ -50,6 +52,17 @@ resources:
       Name: System
       PowerState: "On"
       Processors: {"@odata.id": /redfish/v1/Systems/1/Processors}
+      EthernetInterfaces: {"@odata.id": /redfish/v1/Systems/1/EthernetInterfaces}
+  - path: /redfish/v1/Systems/1/EthernetInterfaces
+    style: bmc
+    allow: GET
+    collection: {type: EthernetInterfaceCollection, name: Interfaces, members: [/redfish/v1/Systems/1/EthernetInterfaces/P1]}
+  - path: /redfish/v1/Systems/1/EthernetInterfaces/P1
+    style: bmc
+    allow: GET
+    build: EthernetInterface
+    version: v1_12_4
+    body: {Name: Interface, MACAddress: "02:00:5E:00:20:01", LinkStatus: LinkUp}
   - path: /redfish/v1/Systems/1/Processors
     style: bmc
     allow: GET
@@ -59,8 +72,8 @@ resources:
     allow: GET
     build: Processor
     version: v1_20_0
-    body: {Name: Accelerator, ProcessorType: Accelerator, SerialNumber: SYN-ACC-0001,
-      Status: {State: Enabled, Health: OK}}
+    body: {Name: Accelerator, ProcessorType: Accelerator, SerialNumber: SYN-ACC-0001, PartNumber: ACC-100,
+      UUID: 2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b, Status: {State: Enabled, Health: OK}}
   - path: /redfish/v1/Chassis
     style: bmc
     allow: GET
@@ -73,6 +86,37 @@ resources:
     body:
       Name: Chassis
       TrustedComponents: {"@odata.id": /redfish/v1/Chassis/1/TrustedComponents}
+      NetworkAdapters: {"@odata.id": /redfish/v1/Chassis/1/NetworkAdapters}
+  - path: /redfish/v1/Chassis/1/NetworkAdapters
+    style: bmc
+    allow: GET
+    collection: {type: NetworkAdapterCollection, name: Network Adapters, members: [/redfish/v1/Chassis/1/NetworkAdapters/Nic1]}
+  - path: /redfish/v1/Chassis/1/NetworkAdapters/Nic1
+    style: bmc
+    allow: GET
+    build: NetworkAdapter
+    version: v1_12_0
+    body: {Name: Network Card, SerialNumber: SYN-NIC-0001, PartNumber: NIC-100, Status: {State: Enabled, Health: OK},
+      NetworkDeviceFunctions: {"@odata.id": /redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions}}
+  - path: /redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions
+    style: bmc
+    allow: GET
+    collection: {type: NetworkDeviceFunctionCollection, name: Functions,
+      members: [/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1,
+        /redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2]}
+  - path: /redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/1
+    style: bmc
+    allow: GET
+    build: NetworkDeviceFunction
+    version: v1_10_0
+    body: {Name: Function 1, Ethernet: {PermanentMACAddress: "02:00:5E:00:20:01"},
+      InfiniBand: {PermanentPortGUID: "02005e0300002001", PermanentNodeGUID: "02005e0300002000"}}
+  - path: /redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/2
+    style: bmc
+    allow: GET
+    build: NetworkDeviceFunction
+    version: v1_10_0
+    body: {Name: Function 2, InfiniBand: {PermanentPortGUID: "02005e0300002002", PermanentNodeGUID: "02005e0300002000"}}
   - path: /redfish/v1/Chassis/1/TrustedComponents
     style: bmc
     allow: GET

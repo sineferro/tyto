@@ -46,7 +46,9 @@ func (n *Node) hostStateOf(mo *model) (map[string]string, <-chan struct{}) {
 	_, held := mo.m.State()
 	state := map[string]string{}
 	for _, c := range held {
-		if c.Value.Validity == machine.Valid && guestReads(c.Key) {
+		// A quantity that the level does not know is what a part has at another level, and is shown nowhere at this one.
+		known := c.Key.Class() != statekey.QuantityKey || mo.m.MayHold(c.Key)
+		if c.Value.Validity == machine.Valid && known && guestReads(c.Key) {
 			state[c.Key.String()] = c.Value.Text
 		}
 	}

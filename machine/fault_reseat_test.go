@@ -40,6 +40,7 @@ func TestReplace(t *testing.T) {
 	replace := func(serial string) machine.Command {
 		return cmd(operator, machine.Replace{Component: "gpu1", Serial: serial})
 	}
+	gpuNew := statekey.Region("gpu1", statekey.Renewed)
 	// serialed is the powered rig with the GPU's serial bound: a part whose serial the machine holds.
 	serialed := func() rigOpts {
 		s := powered()
@@ -49,7 +50,7 @@ func TestReplace(t *testing.T) {
 	t.Run("a replace gives the part its new serial and changes nothing else", func(t *testing.T) {
 		m := build(t, serialed())
 		applied(t, m, replace("SN-0001"), replace("SN-0002"))
-		wantBatches(t, allBatches(t, m), batch(replace("SN-0001"), epoch, set(gpuSerial, "SN-0001")),
+		wantBatches(t, allBatches(t, m), batch(replace("SN-0001"), epoch, set(gpuSerial, "SN-0001"), set(gpuNew, "")),
 			batch(replace("SN-0002"), epoch, set(gpuSerial, "SN-0002")))
 	})
 	t.Run("a replace puts back a part that was off the bus, as a reseat does", func(t *testing.T) {
@@ -58,7 +59,7 @@ func TestReplace(t *testing.T) {
 		seq := m.View().Seq()
 		mustDo(t, m, replace("SN-0003"), machine.Applied)
 		wantBatches(t, since(t, m, seq), batch(replace("SN-0003"), epoch, machine.Change{Key: gpuAbsent, Gone: true},
-			set(gpuSerial, "SN-0003")))
+			set(gpuSerial, "SN-0003"), set(gpuNew, "")))
 	})
 	t.Run("the new serial survives a snapshot", func(t *testing.T) {
 		m := build(t, serialed())

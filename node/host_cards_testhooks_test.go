@@ -31,6 +31,13 @@ func cardedRig(t *testing.T, nics ...nic) rig { return paddedRig(t, 0, nics...) 
 // paddedRig is cardedRig with pad links before the interfaces to resources that the tree lacks.
 func paddedRig(t *testing.T, pad int, nics ...nic) rig {
 	t.Helper()
+	cfg := identified(t, machines.CraftedNamed(t, "levels", listing(pad, nics...)...))
+	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
+	return cfg
+}
+
+// listing has the levels machine's system list pad links to resources that the tree lacks, and then these interfaces.
+func listing(pad int, nics ...nic) []machines.Change {
 	var links []string
 	for i := range pad {
 		links = append(links, nicsAt+"/gone"+strconv.Itoa(i))
@@ -41,17 +48,14 @@ func paddedRig(t *testing.T, pad int, nics ...nic) rig {
 		bodies.WriteString("  - path: " + nicsAt + "/" + n.id + "\n    style: bmc\n    allow: GET\n" +
 			"    build: EthernetInterface\n    version: v1_12_4\n    body: {Name: Interface, Id: " + n.id + n.body + "}\n")
 	}
-	m := machines.CraftedNamed(t, "levels",
+	return []machines.Change{
 		machines.Replace(levelsFile, "      Model: LEVELS-SYSTEM\n", "      Model: LEVELS-SYSTEM\n"+
 			"      EthernetInterfaces: {\"@odata.id\": "+nicsAt+"}\n"),
 		machines.Replace(levelsFile, "  - path: /redfish/v1/UpdateService\n",
 			"  - path: "+nicsAt+"\n    style: bmc\n    allow: GET\n"+
 				"    collection: {type: EthernetInterfaceCollection, name: Interfaces, members: ["+
 				strings.Join(links, ", ")+"]}\n"+
-				bodies.String()+"  - path: /redfish/v1/UpdateService\n"))
-	cfg := identified(t, m)
-	cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
-	return cfg
+				bodies.String()+"  - path: /redfish/v1/UpdateService\n")}
 }
 
 func mac(last byte) [6]byte { return [6]byte{0x02, 0x00, 0x5e, 0x00, 0x10, last} }

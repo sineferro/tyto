@@ -213,6 +213,9 @@ type Config struct {
 	// Cards are the guest's network cards in order, each with an address of its own. The first MaxCards are given, and Unmet says
 	// of the rest. A guest with none has no network.
 	Cards []Card
+	// Address reads the address that a card, by its ID, has as a process that runs the host starts, and whether there is one to
+	// read; the card keeps the one it had where there is none. It must not wait for the machine. Nil reads none.
+	Address func(card string) (mac [6]byte, ok bool)
 	// Network is where the first card leads, unless the card says; nil leaves it on a network that leads nowhere, as every card
 	// is that says nothing. The entry made for an HTTP boot of any card that says nothing holds its address.
 	Network *Network

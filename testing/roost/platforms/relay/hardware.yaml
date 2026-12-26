@@ -53,3 +53,6 @@ statechart:
       power-off: propagate, dc-cycle: perst, ac-cycle: propagate}}
 hosts:
   host: {complete: OSRunning}
+enclosure:
+  powered: {host.power: "on"}
+  load: chassis.power0

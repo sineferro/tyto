@@ -285,9 +285,12 @@ The guest has one network card, virtio unless [`cards`](#each-card-of-its-own) g
 EthernetInterface of the system that the served tree holds, in the order of the collection, at the PCI addresses `0x10.0` to
 `0x10.7`. A card's address is the interface's `MACAddress`, or else its `PermanentMACAddress`; an interface that is `Absent`,
 or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
-addresses its own tree serves. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's
-number. At most eight cards are given: the rest are listed among the run's divergences, as `host-boot`, with the words "network
-cards with no room", for as long as the guest lives.
+addresses its own tree serves. Where a row of the platform gives the address to a part, the card has that of the part in the
+machine as QEMU starts: after a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers) the guest that runs keeps the old
+one until QEMU starts anew, at its next power-on at the latest, and the boot entries of the card are then at the new one, in their
+order. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
+given: the rest are listed among the run's divergences, as `host-boot`, with the words "network cards with no room", for as long
+as the guest lives.
 
 The boot options of the system stand for the cards in order: the first network option for the first card, the second for the
 second, and so for the options of an HTTP boot. A request for `Pxe` or `UefiHttp` is of the first card.
@@ -595,10 +598,13 @@ What comes over it is lines, each one JSON object, in UTF-8:
   changes to a state that you have not seen; QEMU tells of openings at most once a second, so `all` can take that long. An empty
   line comes before each `all` and means nothing. Where a line after it cannot be read, open the port again for a new `all`.
 - **The keys** are those of `machine` in the [operator API](operator.md#follow-the-machine), and each value is the text that it has
-  there: `q:` and a signal's name, or a part's serial number (`q:card1.serial`); the `power`, `health` and `link-width` of a part;
+  there: `q:` and a signal's name, or a number of a part, as its serial number (`q:card1.serial`), its UUID or the MAC address of
+  a port ([all of them](operator.md#a-new-part-has-its-own-numbers)), which is told in one notation, that of the first place that
+  shows it, where another place may write it otherwise: compare the digits; the `power`, `health` and `link-width` of a part;
   the version of a firmware that is active (`bios.fw.active`); and a fault of a part, which is there while it stands, whatever its
   value: `f:card1.absent` (out), `.misseat`, `.dark` (dead after a flash) and `.fallback` (on its other image).
-- **What cannot be read is left out**, as the temperature of a part with no power. The serial number of a part that is out stays.
+- **What cannot be read is left out**, as the temperature of a part with no power. The numbers of a part that is out stay. A
+  part's PCI address is no key: the guest's own firmware numbers the buses below a root, so tyto does not know it.
 - **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
   line is being read are one line after it.
 - **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
@@ -610,8 +616,8 @@ What comes over it is lines, each one JSON object, in UTF-8:
 
 It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may
 be passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in
-a Redfish body (so a serial number is told only where a row of the platform gives it to a part), and that a fault or a hold
-was put on a signal or on the host by a test.
+a Redfish body (so a number of a part is told only where a row of the node's level gives it to the part), and that a fault or a
+hold was put on a signal or on the host by a test.
 
 A guest that does not read, or stops, holds up nothing: the node keeps one line for it and no more. The port goes one way: what the
 guest writes to it is read and dropped.

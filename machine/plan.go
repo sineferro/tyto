@@ -73,7 +73,7 @@ func (m *Core) build(rules *platform.Rules) bool {
 		for _, k := range []statekey.Key{statekey.Faulted(id, statekey.FaultAbsent), statekey.Faulted(id, statekey.FaultDark),
 			statekey.Faulted(id, statekey.FaultFallback), statekey.Faulted(id, statekey.FaultMisseat),
 			statekey.Region(id, statekey.HealthRegion),
-			statekey.Region(id, statekey.KeptHealth)} {
+			statekey.Region(id, statekey.KeptHealth), statekey.Region(id, statekey.Renewed)} {
 			pl.known[k] = struct{}{}
 		}
 		if c.Board != "" {
@@ -338,6 +338,7 @@ func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string, instal
 		if region && slices.Contains([]string{statekey.BootEnabled, statekey.HealthRegion, statekey.KeptHealth}, p.Name) &&
 			!vocabulary(k, v.Text) ||
 			region && p.Name == statekey.OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
+			region && p.Name == statekey.Renewed && v.Text != "" ||
 			region && (p.Name == statekey.Resets || p.Name == statekey.Supplies) && !countText(v.Text) {
 			return false
 		}
