@@ -75,6 +75,9 @@ curl -sk -u admin:example-password-1 https://127.0.0.1:8443/redfish/v1/Systems
 
 The certificate is made for the run, so a client must be told to trust it or to skip the check, as `-k` does here.
 
+The controllers that tyto simulates answer a `HEAD` as they would a `GET` of the same path, faults that match `GET`
+included, without the body. That is a stand-in: no capture has shown how a BMC answers a `HEAD`.
+
 ## Model a machine from a roost
 
 A replay answers as the capture did and never moves. A **platform tree** of a roost models the machine behind the

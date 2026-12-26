@@ -222,6 +222,21 @@ func TestFaults(t *testing.T) {
 				t.Errorf("the controller saw %+v, want %+v", got, want)
 			}
 		})
+		t.Run("a fault of GET meets a HEAD, and one of HEAD no GET", func(t *testing.T) {
+			r := rigged(t, "seed", defaults)
+			once := fault.Rule{Probability: 1, Count: 1}
+			r.add(t, Fault{Kind: Status, Method: "GET", Path: "/read", Rule: once, Code: 503, Body: ErrorBody})
+			r.add(t, Fault{Kind: Status, Method: "HEAD", Path: "/head", Rule: once, Code: 503, Body: ErrorBody})
+			if head, _ := r.answered(t, "GET", "/head"); statusLine(head) != "HTTP/1.1 200 OK" {
+				t.Errorf("GET met a fault of HEAD: %q", head)
+			}
+			for _, p := range []string{"/read", "/head"} {
+				_, br := r.ask(t, "HEAD", p)
+				if head := headOnly(t, br); statusLine(head) != "HTTP/1.1 503 Service Unavailable" {
+					t.Errorf("HEAD %s answered %q, want the fault's 503", p, head)
+				}
+			}
+		})
 		t.Run("a path matches in either slash form", func(t *testing.T) {
 			r := rigged(t, "seed", defaults)
 			r.add(t, Fault{Kind: Status, Path: "/redfish/v1/Systems", Rule: fault.Rule{Probability: 1}, Code: 503,

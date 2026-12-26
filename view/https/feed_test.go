@@ -29,4 +29,13 @@ func TestFeedEndsItsConnection(t *testing.T) {
 	if body, err := io.ReadAll(br); err != nil || string(body) != "open event" {
 		t.Errorf("the stream is %q, %v, want its body and its event, and then its end", body, err)
 	}
+	c = tlsDial(t, addr)
+	send(t, c, "HEAD /events HTTP/1.1\r\n\r\n")
+	br = bufio.NewReader(c)
+	if head := headOnly(t, br); !slices.Equal(head, want) {
+		t.Errorf("the head of a stream to HEAD is %q, want %q", head, want)
+	}
+	if body, err := io.ReadAll(br); err != nil || len(body) != 0 {
+		t.Errorf("HEAD of a stream sent %q, %v, want nothing after its head, and its end", body, err)
+	}
 }

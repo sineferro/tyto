@@ -631,7 +631,10 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 		}
 		return errTruncated
 	}
-	if a.Feed != nil && r.Method == http.MethodGet {
+	if a.Feed != nil {
+		if r.Method == http.MethodHead {
+			return cmp.Or(wire.WriteHead(w, fedHead(a)), w.Flush(), errFed)
+		}
 		return fed(ctx, cn.conn, cn.br, w, a, cn.guard)
 	}
 	if err := wire.WriteHead(w, framed(a)); err != nil {

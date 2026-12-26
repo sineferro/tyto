@@ -58,7 +58,7 @@ func StatusBodies() []StatusBody { return []StatusBody{ErrorBody, EmptyBody, Giv
 // Fault is one protocol fault: what it does and what it matches.
 type Fault struct {
 	Kind   Kind
-	Method string // "" matches any
+	Method string // "" matches any, and GET a HEAD too
 	Path   string // a path.Match pattern; "" matches any
 	fault.Rule
 	Delay      time.Duration // Latency
@@ -84,9 +84,9 @@ func (f Fault) Clone() fault.Fault {
 	return f
 }
 
-// matches says whether f is for a request of method at p.
+// matches says whether f is for a request of method at p. A fault of GET is for a HEAD too, which is answered as a GET is.
 func (f Fault) matches(method, p string) bool {
-	return (f.Method == "" || f.Method == method) &&
+	return (f.Method == "" || f.Method == method || f.Method == http.MethodGet && method == http.MethodHead) &&
 		(f.Path == "" || matches(f.Path, p) || matches(slashed(f.Path), p))
 }
 

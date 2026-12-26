@@ -147,7 +147,8 @@ func FuzzAuth(f *testing.F) {
 		read := s.Do(context.Background(), &Request{Method: method, Path: path, Header: h})
 		bu, bp, bok := referenceBasic(authorization)
 		rightBasic := bok && bu == user && bp == password && xAuthToken == ""
-		open := method == "GET" && openPaths[path]
+		reads := method == "GET" || method == "HEAD"
+		open := reads && openPaths[path]
 		switch {
 		case method == "POST" && (path == "/redfish/v1/SessionService/Sessions" ||
 			path == "/redfish/v1/SessionService/Sessions/"):
@@ -156,7 +157,7 @@ func FuzzAuth(f *testing.F) {
 			}
 		case open && len(h) == 0:
 			if isAnswer(read, profiled(fuzzRules.Unauthorized)) {
-				t.Fatalf("GET of the open path %q was refused", path)
+				t.Fatalf("%s of the open path %q was refused", method, path)
 			}
 		case open:
 		case !rightBasic:
@@ -164,7 +165,7 @@ func FuzzAuth(f *testing.F) {
 				t.Fatalf("%q %q with credentials that are not the account's alone = %d %q, want the unauthorised form",
 					method, path, read.Status, read.Body)
 			}
-		case method == "GET" && path == "/redfish/v1/Systems":
+		case reads && path == "/redfish/v1/Systems":
 			if read.Status != 200 {
 				t.Fatalf("good Basic credentials = %d %q, want 200", read.Status, read.Body)
 			}

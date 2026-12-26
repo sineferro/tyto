@@ -153,7 +153,8 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 // the order the log lists them. A write whose context ends while it waits is left unanswered and never takes its
 // turn. A controller whose machine has no AC answers nothing and logs nothing. One down after resetting itself
 // answers no read and logs nothing; one that judges writes answers a write in the family's not-ready form, touching
-// nothing.
+// nothing. A HEAD is answered as a GET is, the body included, whose length the view states and which it leaves out; the
+// log lists it as a HEAD.
 func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 	if s.Down() {
 		return s.booting(r)
@@ -177,18 +178,30 @@ func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 			return s.booting(r)
 		}
 	}
-	view := s.view(r)
+	as := asGet(r)
+	view := s.view(as)
 	if s.table == nil {
-		if a, refused := s.gate(r, view.Machine); refused {
+		if a, refused := s.gate(as, view.Machine); refused {
 			return a
 		}
-		return s.dispatch(ctx, r, view)
+		return s.dispatch(ctx, as, view)
 	}
 	c := presented(r.Header)
 	e := s.table.arrive(r, c.kind)
-	a := s.authorised(ctx, r, c, view)
+	a := s.authorised(ctx, as, c, view)
 	s.table.finish(e, a.Status, a.Pinned)
 	return a
+}
+
+// asGet is r, or for a HEAD a copy of it that asks for a GET: the view still needs the method it was sent with, to leave the
+// body out.
+func asGet(r *Request) *Request {
+	if r.Method != http.MethodHead {
+		return r
+	}
+	get := *r
+	get.Method = http.MethodGet
+	return &get
 }
 
 // booting is the answer to r while the controller is down: none without AC, while held or while an AC cycle it handed on
@@ -253,8 +266,9 @@ func (s *Sim) dispatch(ctx context.Context, r *Request, view View) Answer {
 // it, or in pin mode stores a PATCH of it as pins. Answer is the controller's answer alone: it skips the down check,
 // the sessions and their gate, and the writer turn Do takes, so a write it answers does not wait for an operator's
 // Reset or Restore of this controller and may land in the middle of one. Only a caller that already holds the
-// requester's own turn and credentials, as a relay answering for its owner does, may use it.
+// requester's own turn and credentials, as a relay answering for its owner does, may use it. It takes a HEAD as Do does.
 func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
+	r = asGet(r)
 	if s.updates != nil {
 		switch {
 		case r.Method == http.MethodPost && (s.isPush(r.Path) || s.isFormURI(r.Path)):
@@ -352,7 +366,7 @@ func (s *Sim) pin(r *Request) bool {
 	return ok && s.pins.Write(r.Path, values)
 }
 
-// writes are the methods a replay refuses as writes; any other but GET is not allowed, and carries no body.
+// writes are the methods a replay refuses as writes; any other but a read is not allowed, and carries no body.
 var writes = map[string]bool{http.MethodPatch: true, http.MethodPut: true, http.MethodPost: true, http.MethodDelete: true}
 
 // acts says whether path is an action of a resource the capture holds, its own or an OEM one, which a write
