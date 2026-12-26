@@ -1,8 +1,8 @@
 # Write a scenario
 
 A scenario is a client flow written as data: steps, the answers each must give, and values kept for later steps. One
-engine runs it on every machine of a roost that has what it needs, so the same file checks a small fake machine and a
-characterized real one. This guide writes one, from a request to an operator act, and says what `tyto roost check`
+engine runs it on every machine of a roost that has what it needs, so the same file checks a small fake machine and one
+characterized from captures. This guide writes one, from a request to an operator act, and says what `tyto roost check`
 refuses. [run-scenarios.md](run-scenarios.md) runs it. [roost.md][roost: roost.md#scenarios-scenariosyaml] lists every
 key; [operator.md](operator.md) lists the acts.
 

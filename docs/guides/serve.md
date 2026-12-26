@@ -78,7 +78,7 @@ The certificate is made for the run, so a client must be told to trust it or to 
 ## Model a machine from a roost
 
 A replay answers as the capture did and never moves. A **platform tree** of a roost models the machine behind the
-controller: its power, boot progress, firmware levels and controllers move as the real one would, and the operator can
+controller: its power, boot progress, firmware levels and controllers move as the tree states, and the operator can
 press its buttons. Name the tree with `--platform`:
 
 ```
@@ -366,7 +366,7 @@ are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks.
 - **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
   `0xf.0` for slot 8; the device is alone on the bus behind it, with its virtual functions. No other device moves for it. A slot
   not given has no port.
-- **The guest's memory** is shared with every such program, which reads and writes it as a real device does.
+- **The guest's memory** is shared with every such program, which reads and writes it by itself.
 - **When it connects.** The node connects each time that it starts QEMU for the host: at a power-on, at the end of a power cycle,
   and at a reset that gives the boot a target, a new boot order or the like. QEMU's end, as at a power-off, closes the connection.
   So the other program has to take a new connection after the last has ended, and can take the two for the device's power. Any
@@ -426,8 +426,7 @@ refused with exit 2.
   the power button, and a change of the virtual media or the cables wait too, and so does what is asked after them. A forced
   power-off alone does not.
 - **Virtual functions** go with the device. But QEMU keeps their connections until it ends, and cannot be given them again. So the
-  device is back when QEMU next starts for the host, as at a power cycle. Turn the computer off before you take such a card out,
-  as with a real one.
+  device is back when QEMU next starts for the host, as at a power cycle. Turn the computer off before you take such a card out.
 - **The link.** The guest reads the width and the speed that the other program's device tells, at the device and at the port, and
   not the width that the part has in the machine: QEMU has no way to be told it. A width of 0, by `machine-link` or a bad seat, is
   a part without a device. The empty port still reads as trained at the best that it can be.
@@ -593,9 +592,9 @@ What comes over it is lines, each one JSON object, in UTF-8:
 {"format":1,"set":{"f:card1.absent":""},"unreadable":{"q:card1.temp0":"absent"}}
 ```
 
-- **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go wrong; pass
-  over a member or a key that you do not know. It stands for the form of the lines and not for the keys, which may change
-  with a release of tyto as those of the operator API may.
+- **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go
+  wrong; pass over a member or a key that you do not know. It stands for the form of the lines and not for the keys,
+  which are roost's and hold as [its format][roost: keys.md] does.
 - **`all`** is the whole state, and is sent each time that the port is opened. **`set`** is what is another since the line
   before, with `null` for a key that is no more. A later `all`, with the `unreadable` and the `facts` beside it, takes the
   place of everything.
@@ -865,8 +864,7 @@ which firmware level every controller runs.
 
 ```
 $ ls testing/roost/platforms
-boot  counted  desync  enumerated  integrity  levels  media  pair  refuse  relay  riser  riser-default  stage  stepped
-stored  surface  update  uplevels
+boot  card  counted  desync  ...
 ```
 
 - A tree with one bundle needs no more than `--platform`.
@@ -1050,6 +1048,7 @@ goes bad. At the start the same is a usage error.
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
+[roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md
 [roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml

@@ -23,9 +23,10 @@ redfish 127.0.0.1:8443
 admin 127.0.0.1:9443
 ```
 
-It runs until stopped, so give it its own terminal, or run it in the background and keep its process id to stop it with
-`kill -INT`. A node serves the roost's machine: a `--platform` node models it, so its power and boot move as the real
-one's would, and a `--replay` node serves a capture and never moves.
+It runs until stopped, so run it in the background and keep its process id to stop it with `kill -INT`, or give it its
+own terminal and export the same token in the one you type the rest in. A node serves the roost's machine: a
+`--platform` node models it, so its power and boot move as its platform tree states, and a `--replay` node serves a
+capture and never moves.
 
 In the examples below, `R` is the Redfish address, `O` the operator API and `AUTH` its token header:
 
@@ -87,11 +88,13 @@ which is refused, and one that goes forward, which is taken.
 
 ## 4. Break the protocol
 
-A **fault** changes how the node answers the requests it matches, to test how the tool copes. Add one as
-[operator.md](operator.md#a-fault-for-one-answer) does, a 503 for the next read of the Systems collection, and the tool
-meets it:
+A **fault** changes how the node answers the requests it matches, to test how the tool copes. This one answers the next
+read of the Systems collection with 503, and the tool meets it:
 
 ```
+$ curl -s -H "$AUTH" -d '{"kind": "status", "status": 503, "path": "/redfish/v1/Systems", "count": 1}' \
+      $O/protocol/faults/add
+{"id":1,"kind":"status","path":"/redfish/v1/Systems","probability":1,"count":1,"status":503,"body":"error",...}
 $ curl -sk -u admin:example-password-1 --retry 2 --retry-delay 0 -o /dev/null -w '%{http_code}\n' $R/redfish/v1/Systems
 200
 ```
@@ -147,8 +150,18 @@ so a client's write is refused and changes nothing; `--replay-writes=pin` turns 
 ### Make a controller report state out of step
 
 A BMC may answer a write with success and then not apply it, or apply it only at the next reset. A machine whose
-controller set has the `desync` capability models that. Arm it for one attempt, and the tool's next
-write of that effect is answered as done while the machine keeps its old state:
+controller set has the `desync` capability models that. The `boot` platform has none, so stop the node and start one of
+a platform that has it, which serves IPMI over LAN too. `R`, `O` and `AUTH` stay as they are:
+
+```
+$ tyto serve --roost testing/roost --platform desync --accounts accounts --addr 127.0.0.1:8443 --admin-addr 127.0.0.1:9443 \
+      --ipmi-addr 127.0.0.1:8623
+redfish 127.0.0.1:8443
+admin 127.0.0.1:9443
+ipmi 127.0.0.1:8623
+```
+
+Arm it for one attempt, and the tool's next write of that effect is answered as done while the machine keeps its old state:
 
 ```
 $ curl -s -H "$AUTH" -d '{"controller": "bmc", "effect": "boot-order"}' $O/desync/arm
@@ -162,8 +175,17 @@ pattern. The capability's rules are in [capabilities.md][roost: capabilities.md#
 ### Make the service hang or crash
 
 A BMC's web service may hang under load or die and come back, while the machine keeps running. A machine whose
-controller set has the `surface-life` capability models that. `surface-set` puts the Redfish service in a state, and
-the state ends of itself after a `for`:
+controller set has the `surface-life` capability models that. Stop the node again, and start the platform that has it:
+
+```
+$ tyto serve --roost testing/roost --platform surface --accounts accounts --addr 127.0.0.1:8443 --admin-addr 127.0.0.1:9443 \
+      --ipmi-addr 127.0.0.1:8623
+redfish 127.0.0.1:8443
+admin 127.0.0.1:9443
+ipmi 127.0.0.1:8623
+```
+
+`surface-set` puts the Redfish service in a state, and the state ends of itself after a `for`:
 
 ```
 $ curl -s -H "$AUTH" -d '{"controller": "bmc", "surface": "redfish", "state": "crashed", "for": "1m"}' $O/surface/set

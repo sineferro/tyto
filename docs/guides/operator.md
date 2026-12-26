@@ -157,13 +157,14 @@ power() { curl -sk -u admin:example-password-1 $R/redfish/v1/Systems/1 | grep -o
 
 ### Advance the clock
 
-The node runs on its own clock, which you can step. Every timer in the model, such as a controller's boot or a host's power
-delay, runs on it. `by` is a Go duration, a positive one of at most 24 hours. An advance that would take the clock past
+The node runs on its own clock, which you can step. The operator API gives every instant in UTC, with as many decimals of a
+second as it has, so compare two as times and not as texts. Every timer in the model, such as a controller's boot or a host's
+power delay, runs on it. `by` is a Go duration, a positive one of at most 24 hours. An advance that would take the clock past
 the last second of the year 9999 is refused 400 before it moves the clock or fires an entry.
 
 ```
 $ curl -s -H "$AUTH" -d '{"by": "90s"}' $O/clock/advance
-{"now":"2026-12-08T15:00:45.61057431-05:00","scale":1}
+{"now":"2026-12-08T20:00:45.61057431Z","scale":1}
 ```
 
 `clock-scale` makes the clock run faster, or slower, than the wall: `{"scale": 2}` doubles it. At
@@ -358,11 +359,12 @@ port of a guest tell it as the first place does, by path. Blanks at the ends of 
 they are not told, and a place that pads its number to a width pads that of a new part to it, and cuts none that is longer. Two
 numbers at the places of one name are refused at the start.
 
-After a `machine-replace` the part number is the old part's, as it is the model's, and all the others are new. State those that
-matter in `identity`, each by its name after the part's:
+After a `machine-replace` the part number is the old part's, as it is the model's, and all the others are new. State
+those that matter in `identity`, each by its name after the part's. This one ran against
+`tyto serve --roost testing/roost --platform integrity --bundle b1`:
 
 ```
-curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identity": {"mac.P1": "02:00:5E:00:30:01"}}' \
+$ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identity": {"mac.P1": "02:00:5E:00:30:01"}}' \
   $O/machine/replace
 ```
 
@@ -397,11 +399,12 @@ $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
 {"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
-A key that the machine no longer holds has `"gone": true`. The keys and their values are the machine's own and may change with
-a release of tyto. Read `machine` again where `whole` is false, as the node no longer has every change since then, and where
-`life` is not the one you read it in: events are numbered within a life, which a move to another level or a restart after a
-crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts its lives and its
-events from the start. A node given a `--seed` has the same one in every run, so leave the flag out where you need to tell.
+A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
+hold as its format does. Read `machine` again where `whole` is false, as the node no longer has every change since then,
+and where `life` is not the one you read it in: events are numbered within a life, which a move to another level or a
+restart after a crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts
+its lives and its events from the start. A node given a `--seed` has the same one in every run, so leave the flag out
+where you need to tell.
 
 A computer that the hardware file has run only while something holds, such as a card in one of its modes, has `host.halted`
 where that kept it from starting: the key that did, as `card.mode.active`. It has power and runs nothing until a reset or a
@@ -412,11 +415,12 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 ### Install an image on a computer
 
 Some computers, such as the one of a card, are installed by an image that is written to them from outside. Where the hardware
-file says so with [`install`][roost: roost.md#hardwareyaml], this is how one arrives:
+file says so with [`install`][roost: roost.md#hardwareyaml], this is how one arrives, here at
+`tyto serve --roost testing/roost --platform card`:
 
 ```
-$ curl -s -H "$AUTH" $O/machine/install -d '{"computer": "host", "images":
-    [{"component": "disk", "firmware": "os", "version": "3.0"}, {"component": "card", "firmware": "nic", "version": "41.0"}]}'
+$ curl -s -H "$AUTH" -d '{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"},
+      {"component": "card", "firmware": "nic", "version": "41.0"}]}' $O/machine/install
 ```
 
 The computer resets, or starts if it is off, as by any reset or start: its guards and the power constraints may refuse it, and it
@@ -446,11 +450,12 @@ the image for the reasons that `machine-install` is refused for, and the run is 
 
 ### Give a signal a value from outside
 
-Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware file
-gives such a signal [`input`][roost: roost.md#hardwareyaml], and whoever knows the value sets it:
+Some values are not the node's to decide: what a power shelf puts out follows from every load on its bus. The hardware
+file gives such a signal [`input`][roost: roost.md#hardwareyaml], and whoever knows the value sets it. The `card`
+platform has one, which says whether the other end asserts a line:
 
 ```
-$ curl -s -H "$AUTH" -d '{"signal": "shelf.output", "value": "3100.5"}' $O/machine/input
+$ curl -s -H "$AUTH" -d '{"signal": "card.asserted", "value": "1"}' $O/machine/input
 ```
 
 The signal, and what reads it, show the value from the next tick. The signal keeps every decimal you gave; what reads it is
@@ -474,10 +479,10 @@ $ curl -s -H "$AUTH" -d '{"after": "5m", "act": "machine-ac-loss", "body": {"fee
 {"id":1,"due":"2026-03-04T12:05:00Z"}
 ```
 
-To name the instant and not the wait, give `at` in place of `after`: a date and time with its offset from UTC, as `clock` gives
-the node's own, on the node clock. So several nodes can be given one act for one moment, however long it takes to reach them all.
-An instant that has gone by is due as the add is made, as a wait of `0s` is, and the answer's `due` shows it; one over 720 hours
-ahead is a 400, `too-late`, as a wait over 720 hours is.
+To name the instant and not the wait, give `at` in place of `after`: a date and time with its offset from UTC or a `Z`,
+as `clock` gives the node's own, on the node clock. So several nodes can be given one act for one moment, however long
+it takes to reach them all. An instant that has gone by is due as the add is made, as a wait of `0s` is, and the
+answer's `due` shows it; one over 720 hours ahead is a 400, `too-late`, as a wait over 720 hours is.
 
 The wait counts from the call, on the node clock: wall time unless you advance or rescale the clock, and then the schedule
 follows it. A `clock-advance` past an entry's due instant is made in steps, so the act sees the clock at that instant, not at the
@@ -510,10 +515,10 @@ closed before it serves included.
 
 `snapshot` is read when its request arrives, and a tool may change the node before that. The act `snapshot-take` takes the
 snapshot and the node keeps it, so it can be [scheduled](#schedule-an-act): a program that drives many nodes gives them all
-one instant, and fetches the snapshots when it likes, with no pause of their clocks, whatever tools go on doing.
+one instant by `at`, and fetches the snapshots when it likes, with no pause of their clocks, whatever tools go on doing.
 
 ```
-$ curl -s -H "$AUTH" -d '{"at": "2026-03-04T12:10:00Z", "act": "snapshot-take", "body": {"name": "site-7"}}' $O/schedule/add
+$ curl -s -H "$AUTH" -d '{"after": "10m", "act": "snapshot-take", "body": {"name": "site-7"}}' $O/schedule/add
 {"id":2,"due":"2026-03-04T12:10:00Z"}
 $ curl -s -H "$AUTH" "$O/snapshot/taken?name=site-7"
 {"reason":"not-taken"}
@@ -564,7 +569,7 @@ by name: see [what an emulated BMC serves](serve.md#what-an-emulated-bmc-serves)
 A controller whose set has the `desync` capability can answer success to a write or an action and then not do it, or
 do it at a later event, as the set's rules say ([capabilities.md][roost: capabilities.md#desync]). The machine keeps
 the truth, and the controller reports it unless a rule says it reports the value that was asked. `desync-arm` makes the
-next attempt of an effect desync, as the rule for it says:
+next attempt of an effect desync, as the rule for it says, here at `tyto serve --roost testing/roost --platform desync`:
 
 ```
 $ curl -s -H "$AUTH" -d '{"controller": "bmc", "effect": "boot-order"}' $O/desync/arm
@@ -752,8 +757,12 @@ node's end ends the fetch, and the run is `abandoned`.
 A set that states `requires` takes an update only while what it states of the machine holds: the first that does not refuses the
 update in its form, before any of an image is read or fetched, and the run says no `by`.
 
+The two calls below ran against `tyto serve --roost testing/roost --platform update`. This one has the image of that digest
+refused:
+
 ```
-$ curl -s -H "$AUTH" -d '{"sha256": "<64 hex>", "refuse": "bad-image"}' $O/update/expect
+$ curl -s -H "$AUTH" -d '{"sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "refuse": "bad-image"}' \
+      $O/update/expect
 {"id":1}
 ```
 
@@ -875,6 +884,8 @@ hash, each a digest of its own index from 1 to 254 and of a type SPDM 1.2 holds 
 slot from 0 to 7. The refusal names the reason. A node that attests no part refuses `--test-ca`. Without it the
 certificates are served as captured, the action is not supported, and a part the CA could not sign is served as
 captured too.
+
+The root of a node served with `--platform integrity --bundle b1 --test-ca --deployment-id lab`:
 
 ```
 $ curl -s -H "$AUTH" $O/attestation/root
@@ -1042,6 +1053,7 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: capabilities.md#firmware-update]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#firmware-update
 [roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
 [roost: capabilities.md#stored-settings]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#stored-settings
+[roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md
 [roost: roost.md#imagesyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#imagesyaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

@@ -18,6 +18,9 @@ import (
 	"github.com/sineferro/tyto/internal/command"
 )
 
+// adminSecret is the operator API's token of the nodes that a test starts.
+const adminSecret = "0123456789abcdef0123"
+
 // serve starts tyto serve on the platform tree of the roost at dir, through the command line, and returns the node's
 // status once it answers, as the operator API gives it. The node is stopped when the test ends.
 func serve(tb testing.TB, dir, tree string) map[string]any {
@@ -30,7 +33,18 @@ func serve(tb testing.TB, dir, tree string) map[string]any {
 // admin-pw-1.
 func serveAs(tb testing.TB, dir, tree string) (redfish string, status map[string]any) {
 	tb.Helper()
-	const token = "0123456789abcdef0123"
+	redfish, admin := started(tb, "--roost", dir, "--platform", tree)
+	code, body := asks(tb, admin, http.MethodGet, "status", "")
+	if err := json.Unmarshal(body, &status); code != 200 || err != nil {
+		tb.Fatalf("the status is %d: %v", code, err)
+	}
+	return redfish, status
+}
+
+// started runs tyto serve with args on addresses of the system's choosing until the test ends, and returns those of its
+// Redfish service, which has serveAs's account, and of its operator API.
+func started(tb testing.TB, args ...string) (redfish, admin string) {
+	tb.Helper()
 	accounts := filepath.Join(tb.TempDir(), "accounts")
 	if err := os.WriteFile(accounts, []byte("admin:admin-pw-1:Administrator\n"), 0o600); err != nil {
 		tb.Fatal(err)
@@ -40,9 +54,9 @@ func serveAs(tb testing.TB, dir, tree string) (redfish string, status map[string
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		command.Run(ctx, []string{"serve", "--roost", dir, "--platform", tree, "--addr", testkit.Loopback(),
-			"--admin-addr", testkit.Loopback(), "--accounts", accounts},
-			[]string{"TYTO_ADMIN_TOKEN=" + token}, strings.NewReader(""), in, io.Discard)
+		command.Run(ctx, append([]string{"serve", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback(),
+			"--ipmi-addr", testkit.Loopback(), "--accounts", accounts}, args...),
+			[]string{"TYTO_ADMIN_TOKEN=" + adminSecret}, strings.NewReader(""), in, io.Discard)
 		in.Close()
 	}()
 	tb.Cleanup(func() {
@@ -50,33 +64,39 @@ func serveAs(tb testing.TB, dir, tree string) (redfish string, status map[string
 		io.Copy(io.Discard, out)
 		<-done
 	})
-	var admin string
 	for sc := bufio.NewScanner(out); sc.Scan(); {
 		if a, ok := strings.CutPrefix(sc.Text(), "redfish "); ok {
 			redfish = a
 		}
 		if a, ok := strings.CutPrefix(sc.Text(), "admin "); ok {
-			admin = a
-			break
+			return redfish, a
 		}
 	}
-	if admin == "" {
-		tb.Fatal("tyto serve did not start")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+admin+"/admin/v1/status", nil)
+	tb.Fatal("tyto serve did not start")
+	return "", ""
+}
+
+// asks is what the operator API at admin answers a call with.
+func asks(tb testing.TB, admin, method, path, body string) (int, []byte) {
+	tb.Helper()
+	req, err := http.NewRequestWithContext(tb.Context(), method, "http://"+admin+"/admin/v1/"+path, strings.NewReader(body))
 	if err != nil {
 		tb.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+adminSecret)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
 		tb.Fatal(err)
 	}
-	return redfish, status
+	return resp.StatusCode, b
 }
 
 // serveExit runs tyto serve on the platform tree of the roost at dir, through the command line, and returns its exit

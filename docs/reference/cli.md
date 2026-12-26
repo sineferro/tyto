@@ -1077,8 +1077,8 @@ an endpoint a stand-in that is there and does not work; status's divergences cou
 and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes unbidden
 turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has a host.
 
---host-program names a program that a modelled node runs as the software of that host instead: what an operating system
-and its services are on a real one. The machine walks the POST, and the program is started at boot complete with no
+--host-program names a program that a modelled node runs as the software of that host instead, in place of an operating
+system and its services. The machine walks the POST, and the program is started at boot complete with no
 arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and no other
 variable that begins with TYTO_ reaches it. Its standard streams are the host's serial console. A press of the power
 button and a graceful shutdown or restart are a SIGTERM to it; its end after one, or by itself with status 0, turns the

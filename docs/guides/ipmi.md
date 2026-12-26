@@ -1,8 +1,8 @@
 # Use IPMI over LAN
 
 A node can answer IPMI over LAN beside Redfish. The two are views of one machine and one controller: what a client does
-over one, the other shows. IPMI holds no state of the machine, but it has sessions of its own, and it can be wrong as a
-real surface can: it may hang, crash, show what was true a while ago, or say that something was done that was not.
+over one, the other shows. IPMI holds no state of the machine, but it has sessions of its own, and it can be wrong: it
+may hang, crash, show what was true a while ago, or say that something was done that was not.
 
 If you test a tool that talks IPMI, read on as far as [Break it](#break-it). If you write the files of a platform, read
 [State it for a platform](#state-it-for-a-platform) too. [How each part behaves](#how-each-part-behaves) is to look

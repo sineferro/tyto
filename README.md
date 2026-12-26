@@ -53,6 +53,8 @@ Testing a specific tool: [record a client][roost: record.md] to see what it asks
   codes](docs/reference/exit-codes.md), [the roost check](docs/reference/roost-check.md),
   [glossary](docs/reference/glossary.md).
 - The data, in roost: [the roost format][roost: roost.md] and its [capabilities][roost: capabilities.md].
+  A tyto reads roosts as the roost release that it is built with does, which `tyto version` names: a roost that says something
+  newer passes a newer `roost check`, and `tyto roost check` refuses it.
   A roost made for v0.5.1 or earlier works as it is: [what changed in its files][roost: old-roost.md].
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md), [how tyto is tested and built](docs/development.md).
 

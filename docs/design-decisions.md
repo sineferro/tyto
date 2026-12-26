@@ -20,8 +20,8 @@ serves a well-behaved service; a tool tested only against those learns nothing a
 serves what a roost states a particular controller does: its status codes, headers, error bodies, refusals, relays, session
 limits and timing. See [the characterization lens](concepts.md#the-characterization-lens).
 
-**Captured defects are reproduced, never repaired.** A dangling link, a wrong type or an inconsistent format is what
-the tool under test will meet on the real unit, so it is what tyto serves.
+**Captured defects are reproduced, never repaired.** A dangling link, a wrong type or an inconsistent format that a
+capture holds is one that a tool has to cope with, so tyto serves it.
 
 **A run says what it invented.** A simulator that fills gaps silently misleads the tool it tests. Every value a run
 serves that did not come from a capture is listed in the operator status, with a word for where it came from

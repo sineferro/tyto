@@ -118,9 +118,9 @@ eight. Where the first card leads is the `network` mapping:
 reads of it. Beside the choices above a card can be one end of a cable to another machine's: a pair of unix sockets, `socket` and
 `peer`, with no root and no bridge. See [each card of its own](serve.md#each-card-of-its-own).
 
-A card in `cards` can also be of another model: `eth0: {outside: true, model: e1000e}` is QEMU's Intel 82574L. Choose it for a
-tool that looks for the server's cards on PCI: Linux has its interface on the PCI device itself, as a real card's is, and a
-virtio card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
+A card in `cards` can also be of another model: `eth0: {outside: true, model: e1000e}` is QEMU's Intel 82574L. Choose it
+for a tool that looks for the server's cards on PCI: Linux has its interface on the PCI device itself, and a virtio
+card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
 emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
 
 The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's
