@@ -76,7 +76,7 @@ standard error and goes on without it.
 | `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
 | `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
-| `time-shift` | file | `0s` | shift every timestamp by this duration |
+| `time-shift` | file | `0s` | add this, in whole seconds, to the times that tell when the input was taken: the dates in HTTP headers, the start and end of a run, and in bodies the times that a machine's clock wrote or that a part was made at, with their copies; it hides dates as well as it can, so read the report's review before sharing; IPMI dumps, in-band output and metrics keep theirs, which it lists |
 | `drop-etags` | file | `false` | drop the ETag of each body the run changed, which hashes the original values |
 | `emit-map` | flag, file |  | a new directory for the identity map, which holds originals: git-ignored, outside the output |
 | `map-in` | flag, file |  | a directory holding the identity map of an earlier run, whose originals join the sweep |
@@ -162,7 +162,7 @@ standard error and goes on without it.
 | `report` | flag, file |  | the report file; default \<output name\>.sanitize-report.json beside the output; inside a git work tree it must be git-ignored |
 | `keep-logs` | file | `false` | keep log entries, swept in place, instead of dropping them |
 | `replace-oui` | file | `false` | replace each MAC's OUI with 02:5A:5A |
-| `time-shift` | file | `0s` | shift every timestamp by this duration |
+| `time-shift` | file | `0s` | add this, in whole seconds, to the times that tell when the input was taken: the dates in HTTP headers, the start and end of a run, and in bodies the times that a machine's clock wrote or that a part was made at, with their copies; it hides dates as well as it can, so read the report's review before sharing; IPMI dumps, in-band output and metrics keep theirs, which it lists |
 | `emit-map` | flag, file |  | a new directory for the identity map, which holds originals: git-ignored, outside the output |
 | `map-in` | flag, file |  | a directory holding the identity map of an earlier run, whose originals join the sweep |
 | `max-input` | file | `4294967296` | the most bytes a capture directory's files and bodies may total; raises 4 GiB |
