@@ -124,6 +124,71 @@ func TestDesyncTogether(t *testing.T) {
 			t.Errorf("report %+v, want the later order alone to stand", rep)
 		}
 	})
+	t.Run("one deferred or dropped outlives one before it that sets the same key", func(t *testing.T) {
+		for outcome, held := range map[string]int{platform.DesyncDeferred: 1, platform.DesyncDropped: 0} {
+			w := worldOf(t, "s", patterned(asked(rule("media", outcome)), platform.DesyncPattern{Every: 2, Offset: 1}),
+				rule("boot-order", platform.DesyncDeferred))
+			w.write("b", "a")
+			if got := w.together(media(0, "x"), media(0, "y"), media(1, "x")); got != machine.Applied {
+				t.Fatalf("%s: answered %s", outcome, got)
+			}
+			shown := func(s machine.Instant) string {
+				v, _ := s.Value(statekey.Attached("host", "s0"))
+				return v.Text
+			}
+			rep := w.b.Report()
+			if len(rep.Deferred) != held || shown(w.core.View()) != "x" || shown(w.b.View()) != "y" {
+				t.Errorf("%s: report %+v, the machine has %q and the controller %q; want x, and y as asked last", outcome, rep,
+					shown(w.core.View()), shown(w.b.View()))
+			}
+			w.b.Do(machine.Command{From: ctl, Act: machine.Reset{Target: "host", Class: machine.DCCycle}})
+			if got, want := shown(w.core.View()), map[int]string{1: "y", 0: "x"}[held]; got != want || shown(w.b.View()) != "y" {
+				t.Errorf("%s: after the event the machine has %q and the controller %q, want %q and y", outcome, got,
+					shown(w.b.View()), want)
+			}
+		}
+	})
+	t.Run("one deferred is superseded by one after it that sets the same key", func(t *testing.T) {
+		w := worldOf(t, "s", patterned(asked(rule("media", platform.DesyncDeferred)),
+			platform.DesyncPattern{Every: 3, Offset: 1}))
+		w.together(media(0, "x"), media(0, "y"), media(0, "z"))
+		v, _ := w.b.View().Value(statekey.Attached("host", "s0"))
+		if rep := w.b.Report(); len(rep.Deferred) != 0 || v.Text != "z" {
+			t.Errorf("report %+v, the controller has %q, want the last alone to stand", rep, v.Text)
+		}
+	})
+	t.Run("one deferred after another deferred is superseded by a later command", func(t *testing.T) {
+		w := worldOf(t, "s", rule("media", platform.DesyncDeferred))
+		w.arm("media", 2)
+		w.together(media(0, "x"), media(1, "x"))
+		w.b.Do(machine.Command{From: ctl, Act: media(1, "y")})
+		if rep := w.b.Report(); len(rep.Deferred) != 1 || rep.Deferred[0].ID != 2 {
+			t.Errorf("report %+v, want the first alone to wait", rep)
+		}
+	})
+	t.Run("one deferred outlives one before it that comes after another's landing", func(t *testing.T) {
+		w := worldOf(t, "s", rule("boot-order", platform.DesyncDeferred),
+			patterned(rule("media", platform.DesyncDeferred), platform.DesyncPattern{Every: 2, Offset: 1}))
+		w.arm("boot-order", 1)
+		w.write("b", "a")
+		w.together(machine.Reset{Target: "host", Class: machine.DCCycle}, media(0, "x"), media(0, "y"))
+		if rep := w.b.Report(); w.order() != orderBA || len(rep.Deferred) != 1 || rep.Deferred[0].Effect != "media" {
+			t.Errorf("order %s, report %+v; want the order landed and the image to wait", w.order(), rep)
+		}
+	})
+	t.Run("one deferred until another before it waits for the next", func(t *testing.T) {
+		w := worldOf(t, "s", rule("boot-order", platform.DesyncDeferred))
+		w.arm("boot-order", 1)
+		cycle := machine.Reset{Target: "host", Class: machine.DCCycle}
+		w.together(cycle, machine.BootOrder{Computer: "host", Entries: []string{"b", "a"}})
+		if rep := w.b.Report(); w.order() == orderBA || len(rep.Deferred) != 1 {
+			t.Errorf("order %s, report %+v; want the write to wait", w.order(), rep)
+		}
+		w.b.Do(machine.Command{From: ctl, Act: cycle})
+		if rep := w.b.Report(); w.order() != orderBA || len(rep.Deferred) != 0 {
+			t.Errorf("order %s, report %+v; want the write landed at the next cycle", w.order(), rep)
+		}
+	})
 	t.Run("one deferred until another of them lands at it", func(t *testing.T) {
 		w := worldOf(t, "s", rule("boot-order", platform.DesyncDeferred))
 		w.arm("boot-order", 1)
