@@ -40,7 +40,8 @@ type keeper struct {
 // keepsDate says whether the firmware is given a date.
 func (c *Controller) keepsDate() bool { return c.cfg.Recipe.Clock != nil && c.cfg.Time != nil }
 
-// write sets the firmware's clock through the debug port.
+// write sets the firmware's clock through the debug port, which needs no patch of the emulator: its clock has no time until
+// something sets it, and forgets it at a reset.
 func (k *keeper) write() {
 	c := k.c
 	ctx, cancel := context.WithCancel(k.r.ctx)

@@ -115,7 +115,8 @@ Several nodes in one process, by `--count`, take the ports that follow.
 
 Where the platform states nothing, a node does what is in the middle column. The status lists each of these values: as
 `provisional` where it is tyto's default, so a guess for your machine, as `manual` where the platform states it, and as
-`client` where a client set it.
+`client` where a client set it. A default follows what a public open-source BMC does, also where the IPMI specification asks
+otherwise.
 
 A key of the *family* says how its controllers answer, and one of the *set* how this controller is set up. Each links to
 the reference.

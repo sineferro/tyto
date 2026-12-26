@@ -818,9 +818,11 @@ not begin and the host's virtual machine does not launch before. A firmware that
 the host to start after the wait with no boot request, whatever one an earlier start left, and the node logs it once for the
 start. The clear has a bound of its own, 15 seconds, so an answer that comes late in the wait is cleared all the same, and a
 clear the firmware refuses is logged. The operator's level move, a snapshot and a restore are refused on such a node. Where
-the node moves itself to the level of new firmware during the wait, the start goes on waiting for the same answer. Only a
-start by power coming on is held, and only on a node that emulates its BMC; a simulated controller's start is never held,
-and neither is a reset of the host by itself.
+the node moves itself to the level of new firmware during the wait, the start goes on waiting for the same answer. Every
+start is held so, be it by power coming on, by a reset of the host or by one that its guest makes itself, since a BIOS reads
+its controller's boot request at every POST; a reset that comes during a wait is part of that wait. A start that installs an
+image is not, nor one that the hardware keeps from running. Only a node that emulates its BMC does this: a start under a
+simulated controller is never held.
 
 What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it

@@ -70,6 +70,9 @@ To take a release of roost:
 Never tag tyto on a roost that is not published: nobody could build it. When a release of roost mends the sanitizer, tyto
 needs one too, for `tyto capture` holds the sanitizer it was built with.
 
+Each repository has a test roost and a copy of the DMTF mockups of its own. They began equal and may drift. Nothing compares
+them, on purpose: such a check would tie each new scenario here to a release of roost.
+
 ## Test layers
 
 - **Unit tests** sit beside the code, in each package. Most take no network and no files outside `t.TempDir()`.
@@ -125,6 +128,9 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
   `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys
   ([make targets and CI](#make-targets-and-ci)).
   [host-vm.md](guides/host-vm.md) is the guide to the host itself.
+- **Tests that boot a guest or a firmware are few**, and each is a whole journey on one node. What the emulator said is recorded
+  and replayed in unit tests, which is where the negative cases go. A new journey replaces or extends one, or its change
+  says why neither will do.
 - **Fixtures built from a seed**, roost's `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
   fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the

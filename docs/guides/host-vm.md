@@ -66,6 +66,9 @@ with the node, whichever way the node ends, on Linux.
 
 ## What the guest boots
 
+tyto prepares no image and installs nothing in the guest. Bring any image; one with cloud-init can install what you need at
+its first boot.
+
 The firmware finds its boot options from what the model says: the guest's disks, its network cards and the images a client
 inserted, each by the device it stands for. A boot order that you write, and a boot override, are written to the guest's EFI
 variables before the next boot; a boot order the guest writes is shown once it reboots or goes off. An override is the
@@ -123,10 +126,11 @@ for a tool that looks for the server's cards on PCI: Linux has its interface on 
 card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
 emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
 
-The user network is unrestricted: the guest reaches what the machine that runs the node reaches. The operator's
-`machine-cable` pulls a card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come
-back when it is put back. `machine-link` does the same for a port whose other end is down, and a port is up only where
-neither holds. See [the network](serve.md#the-guests-network) for the rules.
+The user network is unrestricted: the guest reaches what the machine that runs the node reaches, a cloud's metadata service
+and the credentials it gives out included ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a
+card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put back.
+`machine-link` does the same for a port whose other end is down, and a port is up only where neither holds. See [the
+network](serve.md#the-guests-network) for the rules.
 
 ## Devices in PCIe slots
 

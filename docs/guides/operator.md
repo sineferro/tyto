@@ -722,7 +722,8 @@ Where any digest is stated, an image none names is refused; where none is, it is
 counts it as unmapped. An entry of [`images.yaml`][roost: roost.md#imagesyaml] with a `size` names an image by its first
 bytes, so that a text of your own may be joined to the end, as some images are configured. The digest a run shows is of
 the whole image as sent, the one `sha256sum` prints for your file, and so is the one an expectation gives; nothing else
-of the text is kept or logged. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in
+of the text is kept or logged. Whoever has the image and this digest can try passwords for a text that you joined to it, so
+put none in it that could be guessed. A run's `sets` are the slots it wrote, as `<component>.<firmware>`. The counts in
 `status` are of every update the node has run, those that `updates` no longer lists included.
 
 Where the set's `task` states `payload`, the task holds the request that made it as `Payload`: its method, path, headers that

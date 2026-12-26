@@ -31,7 +31,8 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   file `--accounts` names, or the settings file's `accounts` key. With none given, tyto generates one Administrator and
   writes its password nowhere but the `--inventory` file. No account ships with tyto. A node keeps the digest of a
   password a client sets, and where a bundle of its platform serves IPMI, whose logins need it, the password itself: in
-  memory only, never in a log, the status or a snapshot.
+  memory only, never in a log, the status or a snapshot. The digest is a plain SHA-256 with no salt, and a snapshot has it, so
+  whoever reads a snapshot can guess a weak password: give a served account no password that is used anywhere else.
 - **Files of credentials.** `serve` refuses with exit 2 a file that its group or others can read or write: the accounts file, the
   files of `--admin-token-file` and `--admin-key`, and the `--vm` file where it holds `hmc-password`. Keep them at mode 0600. One
   is taken that root owns and its group may only read (0440 or 0640), as Kubernetes mounts a secret for a user who is not root: give
@@ -53,6 +54,10 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
   is among them. Beside them it is told why a value cannot be read, and the PCI addresses of parts from the platform tree.
   What the guest writes to the port is dropped.
+- **The guest's network.** A guest whose card leads outside (`network` with none of its keys or with `tftp`, `bootfile` or
+  `http`, and a card in `cards` with one of these or `outside`) reaches all that the machine running tyto reaches. On a machine
+  in a cloud that includes the cloud's metadata service, at `169.254.169.254`, which may give out that machine's credentials.
+  Where you do not trust what runs in the guest, use a tap or a pair of sockets, or block the address on the machine.
 - **A device in a guest's slot.** The program at a socket that `slots` names shares the memory of the host's virtual machine, all
   of it, to read and to write. Name the sockets of programs that you trust with it.
 - **Raw input is refused.** An `UNSANITIZED` file marks raw output, and serve refuses what carries one

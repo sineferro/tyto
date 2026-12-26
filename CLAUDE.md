@@ -34,6 +34,14 @@ A BMC capture, a recorded trace, an identity map and a sanitizer key hold real n
   its value.
 - Nothing in tyto names a real vendor's product, a real site, a real unit or a client tool that is not public. Tests
   ask the machine under test for its values instead of writing a vendor's literals.
+- That holds for shapes too. An artificial machine is not a real one with its names taken out: never give it the combination of
+  behaviours that one real unit shows, nor an OEM member, a header quirk or a rule copied from a private roost, which can tell
+  its vendor without a name. Invent another that tests the same thing, and spread behaviours over several machines. Write a
+  scenario from what DMTF or a public manual specifies, not as the sequence of calls that one private tool makes. What a public
+  implementation or client does may be used.
+- Take facts from public sources only, and never cite, quote or paraphrase a document marked confidential. Take facts, and no
+  code, from sources under another licence, nor code generated from their definitions: tyto is under BSD-3-Clause alone. A source
+  under the GPL or a similar licence serves a test only as an outside dependency fetched when the test runs.
 - Agents push or change a remote only when the user asks.
 
 ## Verify by exit code
@@ -129,6 +137,9 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 - Tests first: write the cases, see them fail, then implement.
 - Every behaviour has a test that fails when it breaks: a positive one, a negative one, or both where each catches
   something the other misses. No near-duplicates.
+  Where a unit test and an end-to-end test pin the same behaviour, keep the cheaper one that still fails when it breaks.
+- Tests that boot a guest or a firmware are few whole journeys, without a positive and negative pair for each behaviour: the
+  negative cases are unit tests that replay what an emulator said.
 - No test passes on a stub's zero values.
 - No tautological test: a test pins behaviour a reader or client relies on, not the code's shape or incidental values.
 - A gate case is a subtest named by its case id, `t.Run("T-CAP-042", ...)`, or a case line naming the scenarios that

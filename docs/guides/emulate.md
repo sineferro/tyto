@@ -163,6 +163,10 @@ The KCS channel, the serial port of the host's console and the power lines are f
 from the probe's report and from the firmware's console log, `console.log` in the probe's `--out`, along with what the
 board's documents and device tree say.
 
+tyto never changes an image: what the board has to tell it goes in by [`environment`](#the-emulation-file). An example is the
+clock. QEMU runs the AST2600's counter at 1 GHz, and a firmware that takes it for 1.2 GHz loses one second in six. Have the
+boot command run `fdt set /timer clock-frequency "<1000000000>"`.
+
 The report has these parts for it:
 
 - **The lines the device trees name.** The probe reads the device trees in the image, up to eight that each name a

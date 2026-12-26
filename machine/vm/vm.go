@@ -37,7 +37,9 @@
 // on them: the store is read, the entries and variables we put in before are taken out, and then the order that was written, the
 // shell's place and the boot request go in, as a store that is written whole beside itself and renamed over, and only if its
 // bytes differ. A request is the next boot, asked at each launch while it stands, and the setup is a bit that the firmware
-// clears; neither changes the guest's order. What a boot request names is a device of the VM, by the entry the firmware has for
+// clears; neither changes the guest's order, since an installer that changed it meanwhile would make putting it back a guess.
+// The order never goes by QEMU's bootindex, for which the firmware rewrites the guest's own and drops its entries that match
+// no device given one. What a boot request names is a device of the VM, by the entry the firmware has for
 // it or one that is made.
 // A store that cannot be read, or has a write of the firmware's pending, is left as it is and the boot goes on without what it
 // was asked, which Unmet says. A boot that finds nothing runs on a copy of the store, with no disk and no network, and
