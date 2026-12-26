@@ -85,6 +85,7 @@
 //   - power.go: the feed, a computer's power and resets, and what guards and constrains them; cascade.go: how each goes on to
 //     the parts below
 //   - fault.go: parts pulled, replaced, badly seated or unwell, and their links; hold.go: signals held, offset or given
+//   - pci.go: what a computer finds by its PCI layout, and what a broken bridge takes from it
 //   - flash.go, found.go: firmware written, realised, cut short and read back; install.go: an image that installs a computer;
 //     choice.go: the choices of parts, and what keeps a computer from running
 //   - mailbox.go: boot requests, boot orders and settings; attached.go: virtual media, cables and the

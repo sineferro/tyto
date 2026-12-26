@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -130,16 +131,21 @@ func TestHostOpens(t *testing.T) {
 			t.Errorf("without a layout the start = %v, want %v", err, ErrNoPCILayout)
 		}
 	})
-	t.Run("a part is fitted while it works, and the VM is told what carries it", func(t *testing.T) {
+	t.Run("the VM is told what of the layout is gone, and what carries each part", func(t *testing.T) {
 		cfg := levelRig(t, "counted", machines.Replace("platforms/counted/hardware.yaml", "  chassis: {kind: chassis}\n",
 			"  chassis: {kind: chassis}\n  chip1: {kind: chip, board: card1}\n"+
 				"  chip2: {kind: chip, board: card1}\nlinks:\n  card1: {width: 8}\n"),
 			machines.Replace("platforms/counted/hardware.yaml", "hosts:\n", "  chip2: {parent: card1, regions: [power], "+
-				"parentEvents: {ac-loss: propagate, power-on: propagate, power-off: propagate}}\nhosts:\n"))
+				"parentEvents: {ac-loss: propagate, power-on: propagate, power-off: propagate}}\nhosts:\n"),
+			machines.Write("platforms/counted/pci/host/invented.yaml", partsPCI("card1", "chip1", "chip2", "chassis")))
 		cfg.Host = hostCfg(t).Host
+		cfg.Host.PCILayout = true
 		fs := hostsFaked(t)
 		n := modelServed(t, cfg).n
-		fitted := fs.opened()[0].cfg.Fitted
+		fitted := func(part string) bool {
+			at := pci.Address{Bus: 0x40, Device: uint8(1 + slices.Index([]string{"card1", "chip1", "chip2", "chassis"}, part))}
+			return !fs.opened()[0].cfg.Gone()[at]
+		}
 		if got := fs.opened()[0].cfg.Boards; got["chip1"] != "card1" || got["card1"] != "" {
 			t.Errorf("the boards are %v", got)
 		}
@@ -172,7 +178,19 @@ func TestHostOpens(t *testing.T) {
 		is("the chassis out", true, false, false)
 		absent("chip1", true)
 		n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a"}})
-		is("no AC", false, false, false)
+		is("no AC, which is no fault of a part", true, true, false)
+	})
+	t.Run("a move to a level without the layout leaves the guest's as it was opened", func(t *testing.T) {
+		cfg := levelRig(t, "levels", bridged, machines.Write("platforms/levels/pci/host/one.yaml", bridgedPCI))
+		cfg.Host = hostCfg(t).Host
+		cfg.Host.PCILayout = true
+		fs := hostsFaked(t)
+		n := modelServed(t, cfg).n
+		adminWant(t, n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+		adminWant(t, n, 204, "POST", "/admin/v1/machine/remove", `{"component":"switch1"}`)
+		if got := fs.opened()[0].cfg.Gone(); len(got) != 5 {
+			t.Errorf("gone are %v, want the switch, its ports, the card and the drive", got)
+		}
 	})
 	t.Run("a Check opens none", func(t *testing.T) {
 		fs := hostsFaked(t)
@@ -197,6 +215,16 @@ functions:
   - {address: "0000:41:00.0", parent: "0000:40:01.0", id: "bbbb:0002", class: "030200", part: card1,
      unsaid: [subsystem, revision, numa, link, maxLink]}
 `
+
+// partsPCI is a PCI layout with an endpoint for each part, on one root at the device numbers from 1 on.
+func partsPCI(parts ...string) string {
+	head, _, _ := strings.Cut(countedPCI, "  - {")
+	for i, part := range parts {
+		head += fmt.Sprintf("  - {address: \"0000:40:%02x.0\", root: \"0000:40\", id: \"bbbb:0002\", class: \"030200\",\n"+
+			"     part: %s, unsaid: [subsystem, revision, numa, link, maxLink]}\n", i+1, part)
+	}
+	return head
+}
 
 func directories(hs []*fakeHost) []string {
 	var out []string

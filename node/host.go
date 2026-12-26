@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/software"
@@ -113,18 +114,21 @@ func (n *Node) openHost() error {
 		state = n.hostState
 	}
 	var functions []platform.PCIFunction
+	var gone func() map[pci.Address]bool
 	if h.PCILayout {
 		layout := n.model.pl.PCI[n.model.computer]
 		if layout == nil {
 			return errors.Join(ErrHost, ErrNoPCILayout)
 		}
 		functions = layout.Functions
+		tree := machine.NewPCITree(n.model.computer, functions) // the one that the guest keeps through a move to another level
+		gone = func() map[pci.Address]bool { return n.modelNow().m.Gone(tree) }
 	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: cards, Address: n.cardAddress, Network: h.network(n.index),
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
-		PCI: functions, Boards: boardsOf(n.model.pl), Fitted: func(part string) bool { return n.modelNow().m.Works(part) },
+		PCI: functions, Boards: boardsOf(n.model.pl), Gone: gone,
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {

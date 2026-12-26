@@ -343,25 +343,80 @@ func (m *Core) seated(out []string, part string) []string {
 	return out
 }
 
-// shown is the width a part's link shows, as get reads the state: the width it is set to train at, capped by the
-// faults standing on it: none while it or a part carrying it is out, and its width seated badly while it or a part
-// carrying it sits badly.
+// shown is the width a part's link shows, as get reads the state: the one it trains at, as far as the bridges that it is
+// behind leave it that.
 func (m *Core) shown(get func(statekey.Key) (Value, bool), part string) string {
+	lanes, _ := m.reached(get, "", part, nil)
+	return strconv.Itoa(min(m.trained(get, part), lanes))
+}
+
+// trained is the width that a part's link is set to train at, capped by the faults standing on it: none while it or a part
+// carrying it is out, and its width seated badly while it or a part carrying it sits badly.
+func (m *Core) trained(get func(statekey.Key) (Value, bool), part string) int {
 	l := m.pl.links[part]
 	v, _ := get(statekey.Region(part, statekey.LinkSet))
 	w, _ := strconv.Atoi(v.Text)
 	for p := part; p != ""; p = m.hw.Components[p].Board {
 		if _, out := get(statekey.Faulted(p, statekey.FaultAbsent)); out {
-			return "0"
+			return 0
 		}
 		if _, bad := get(statekey.Faulted(p, statekey.FaultMisseat)); bad {
 			w = min(w, l.misseated)
 		}
 	}
-	return strconv.Itoa(w)
+	return w
 }
 
-// relink shows each link at the width its set width and its faults give it.
+// startLinks gives a start the widths of the links that it leaves out. One that gives a link no set width takes the width it
+// shows as set, as a capture shows it, or else the link's own, which it is also where the bridges above the link are why it
+// shows what it does.
+func (m *Core) startLinks(vals map[statekey.Key]Value) {
+	get := func(k statekey.Key) (Value, bool) { v, ok := vals[k]; return v, ok }
+	var seen []string
+	for id, l := range m.pl.links {
+		set := statekey.Region(id, statekey.LinkSet)
+		if _, ok := vals[set]; ok {
+			continue
+		}
+		if v, ok := vals[statekey.Region(id, statekey.LinkWidth)]; ok {
+			vals[set] = v
+			seen = append(seen, id)
+		} else {
+			vals[set] = Value{Text: strconv.Itoa(l.width), Validity: Valid}
+		}
+	}
+	for _, id := range seen {
+		set := statekey.Region(id, statekey.LinkSet)
+		was := vals[set]
+		vals[set] = Value{Text: strconv.Itoa(m.pl.links[id].width), Validity: Valid}
+		if w := m.shown(get, id); w != was.Text || w == strconv.Itoa(m.trained(get, id)) {
+			vals[set] = was
+		}
+	}
+	for id := range m.pl.links {
+		shown := statekey.Region(id, statekey.LinkWidth)
+		w := m.shown(get, id)
+		if _, ok := vals[shown]; !ok || w != strconv.Itoa(m.trained(get, id)) {
+			vals[shown] = Value{Text: w, Validity: Valid}
+		}
+	}
+}
+
+// retakeLinks takes the widths shown in vals, a snapshot's, anew. One of another level may have been behind bridges that this
+// machine's layout does not have it behind, so a narrower width than the link has by itself is no fault of the snapshot, as a
+// wider one is.
+func (m *Core) retakeLinks(vals map[statekey.Key]Value) {
+	get := func(k statekey.Key) (Value, bool) { v, ok := vals[k]; return v, ok }
+	for id := range m.pl.links {
+		k := statekey.Region(id, statekey.LinkWidth)
+		if v, ok := vals[k]; ok && widthText(v.Text, m.trained(get, id)) {
+			v.Text = m.shown(get, id)
+			vals[k] = v
+		}
+	}
+}
+
+// relink shows each link at the width its set width, its faults and the bridges above it give it.
 func (m *Core) relink(tx *txn) {
 	for _, id := range m.pl.parts {
 		if _, ok := m.pl.links[id]; !ok {

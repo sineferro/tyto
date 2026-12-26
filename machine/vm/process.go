@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
@@ -162,7 +163,11 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	if !host {
 		args = append(args, v.layout.args(nil)...)
 	} else if !b.Nothing { // last, as the program puts a device that names no bus on the root that it was given last
-		args = append(args, v.layout.args(v.cfg.Fitted)...)
+		var gone map[pci.Address]bool
+		if v.cfg.Gone != nil {
+			gone = v.cfg.Gone()
+		}
+		args = append(args, v.layout.args(gone)...)
 	}
 	var port *report
 	var inherited []*os.File

@@ -32,6 +32,7 @@ type plan struct {
 	offsets map[statekey.Key]string // the key of each signal's offset to its signal
 	links   map[string]link         // each part with a link, by id
 	carries map[string][]string     // the parts each part carries, sorted
+	trees   []*PCITree              // the PCI functions of the computers that have a layout; none where no layout can cut a part
 }
 
 // link is what a part's link trains at: its width seated well, and seated badly.

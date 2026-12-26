@@ -163,6 +163,7 @@ type rigOpts struct {
 	hosts   map[string]machine.Host
 	history int
 	seed    uint64
+	pci     []*machine.PCITree
 
 	supplied []string
 }
@@ -182,7 +183,7 @@ func build(t testing.TB, o rigOpts) *machine.Core {
 		o.history = 1 << 16
 	}
 	m, err := machine.New(machine.Config{SKU: "rig", Hardware: o.hw, State: o.state, Clock: o.clk,
-		Seed: o.seed, Delays: o.delays, Hosts: o.hosts, History: o.history, Supplied: o.supplied})
+		Seed: o.seed, Delays: o.delays, Hosts: o.hosts, History: o.history, Supplied: o.supplied, PCI: o.pci})
 	if err != nil || m == nil {
 		t.Fatalf("New = %v, %v", m, err)
 	}
@@ -425,8 +426,15 @@ func wantValue(t testing.TB, m machine.Machine, key statekey.Key, text, why stri
 // restoresInto requires a save of m to restore into a new machine built with o; what names the save.
 func restoresInto(t testing.TB, m *machine.Core, o rigOpts, what string) {
 	t.Helper()
-	if err := build(t, o).Restore(bytes.NewReader(saved(t, m))); err != nil {
+	to := build(t, o)
+	if err := to.Restore(bytes.NewReader(saved(t, m))); err != nil {
 		t.Errorf("%s: %v", what, err)
+		return
+	}
+	for k, v := range everything(m) { // which a restore works out anew
+		if k.Class() == statekey.RegionKey && k.Name() == statekey.LinkWidth {
+			wantValue(t, to, k, v.Text, what+", restored")
+		}
 	}
 }
 

@@ -86,11 +86,14 @@ func (h *hosted) layout() []string {
 
 // A guest that is shown a PCI layout boots from its disk with its cards where they were, and has the layout's roots, one of
 // another domain among them, device numbers, functions and links. A part that is pulled is there until the guest is next powered
-// on, and one put back likewise.
+// on, one put back likewise, and a switch goes with all that is behind it.
 func TestHostLayoutJourney(t *testing.T) {
 	qemu, img := realHost(t)
 	t.Run("T-HOST-100", func(t *testing.T) {
-		cfg := hostRig(t, qemu, img, machines.Write("platforms/counted/pci/host/invented.yaml", inventedLayout))
+		const ofSwitch = `parent: "0000:40:01.0", `
+		cfg := hostRig(t, qemu, img, machines.Replace("platforms/counted/hardware.yaml", "  chassis: {kind: chassis}\n",
+			"  chassis: {kind: chassis}\n  switch1: {kind: switch}\n"), machines.Write("platforms/counted/pci/host/invented.yaml",
+			strings.Replace(inventedLayout, ofSwitch, ofSwitch+"part: switch1, ", 1)))
 		cfg.Host.PCILayout = true
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		card := "0000:40/01.0/00.0/04.0/00.0=bbbb:0002,030200,cccc:0012,a1,16.0x8,32.0x16"
@@ -153,5 +156,11 @@ func TestHostLayoutJourney(t *testing.T) {
 		h.act("reseat", `{"component":"card1"}`)
 		cycled()
 		leg(t, "and is back after it is put back", func(t *testing.T) { has(t, all) })
+		h.use(t)
+		h.act("remove", `{"component":"switch1"}`)
+		cycled()
+		leg(t, "a switch that is out takes all that is behind it", func(t *testing.T) {
+			has(t, slices.DeleteFunc(slices.Clone(all), func(f string) bool { return strings.HasPrefix(f, "0000:40/01.0/") }))
+		})
 	})
 }

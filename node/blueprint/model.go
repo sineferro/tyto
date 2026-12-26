@@ -5,6 +5,7 @@ package blueprint
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,7 +62,8 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 	}
 	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
-		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl)}
+		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl),
+		PCI: trees(pl)}
 	var untouched []statekey.Key
 	if cfg.State, untouched, err = machine.Start(cfg, mo.Computer); err != nil {
 		return nil, modelRefused(stepStart, err)
@@ -99,6 +101,15 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 		return nil, modelRefused(stepBelief, err)
 	}
 	return mo, nil
+}
+
+// trees are the PCI functions of each computer that has a layout of them at the bundle.
+func trees(pl *platform.Platform) []*machine.PCITree {
+	var out []*machine.PCITree
+	for _, computer := range slices.Sorted(maps.Keys(pl.PCI)) {
+		out = append(out, machine.NewPCITree(computer, pl.PCI[computer].Functions))
+	}
+	return out
 }
 
 // supplied are the components a part played for an emulated controller is the configuration port of: it has to learn each

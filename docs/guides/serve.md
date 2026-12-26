@@ -87,7 +87,10 @@ tyto serve --roost testing/roost --platform boot --accounts accounts
 
 The tree's set names the capture it is served from, so `--platform` alone serves the tree's own capture. Add
 `--replay DIR` to model another capture on the tree. The capture must fit the tree, and `serve` refuses one that does
-not, with exit 4; [roost.md][roost: roost.md] says what a tree requires of it.
+not, with exit 4; [roost.md][roost: roost.md] says what a tree requires of it. One thing is not refused but shown otherwise than
+captured: where the capture has a switch out, or its link at no lanes, and a link [behind
+it](operator.md#a-switch-takes-what-is-behind-it) up, the node starts with that link at 0, and has it at the captured width once
+the switch is mended.
 
 A modelled node serves the same Redfish surface, with the machine's state bound into the answers, and IPMI over LAN
 where its platform states it. A client that powers the system off sees it go off, after the delay the model gives. The
@@ -429,7 +432,8 @@ refused with exit 2.
   device is back when QEMU next starts for the host, as at a power cycle. Turn the computer off before you take such a card out.
 - **The link.** The guest reads the width and the speed that the other program's device tells, at the device and at the port, and
   not the width that the part has in the machine: QEMU has no way to be told it. A width of 0, by `machine-link` or a bad seat, is
-  a part without a device. The empty port still reads as trained at the best that it can be.
+  a part without a device, and so is one [behind a switch that is out](operator.md#a-switch-takes-what-is-behind-it). The empty
+  port still reads as trained at the best that it can be.
 - **Memory.** The firmware leaves room in a port that is empty as the guest starts. A 32-bit memory region of 16 MiB found none
   there once the device came, where one of 1 MiB did, and 64-bit prefetchable ones of 4 GiB.
 - **With `pci-layout`** the functions of the layout that have the same `part`, or one that it carries by `board`, and what is
@@ -522,9 +526,10 @@ driver that a cluster installs because it saw the numbers.
   with nothing behind it, or a switch, as trained at the best it can be. A stand-in on bus 00 itself shows no link. A subsystem or
   a revision that is unsaid is 0.
 - **Parts that are out.** A function of which the layout names the `part` is there while that part works, as [the device of a
-  slot](#a-slot-with-a-part) is. Pull the part, or cut its power or its link, and the function is gone with all that is below it
-  when QEMU is next started for the host: at a power-on, at the end of a power cycle, and at a reset that gives the boot a target
-  or the like. Until then the guest keeps it. A function with no `part` is always there, so a layout made without the parts never
+  slot](#a-slot-with-a-part) is. Pull the part, or cut its power or its link, and the function is gone with all that is below
+  it, by [the rule that the machine goes by](operator.md#a-switch-takes-what-is-behind-it), when QEMU is next started for the
+  host: at a power-on, at the end of a power cycle, and at a reset that gives the boot a target or the like. Until then the
+  guest keeps it. A function with no `part` is there while what it is behind is, so a layout made without the parts never
   changes. Where function 0 of a device is out, the whole device is, with what is below it, as a guest does not find the others
   without it. A part that a slot has is the slot's device alone.
 - **A move to another level** leaves the layout as it was opened, though the [state port](#the-pci-address-of-a-part) tells the

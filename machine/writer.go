@@ -354,6 +354,7 @@ func (m *Core) drain(now time.Time) {
 			tx.as = p.As
 			m.end(tx, p.Due, p.Target, p.Event)
 		}
+		m.relink(tx)
 		m.commit(tx, cause, p.Due, now)
 	}
 }

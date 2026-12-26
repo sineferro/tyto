@@ -139,6 +139,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -239,9 +240,9 @@ type Config struct {
 	// Boards is the part that carries each part of the machine that one does. A part that a slot has is not shown, nor what it
 	// carries.
 	Boards map[string]string
-	// Fitted says whether a part of the machine works, as a process that runs the host starts: the functions of one that does not
-	// are left out with all below them. It must not wait for the machine. Nil has every part work.
-	Fitted func(part string) bool
+	// Gone are the functions of PCI that the computer does not find, as a process that runs the host starts, each with all that
+	// is behind it and, for a function 0, the rest of its device. It must not wait for the machine. Nil has it find them all.
+	Gone func() map[pci.Address]bool
 	// Options are the boot options the computer shows, in the order it lists them, and the device of the VM each stands for. The
 	// order of their entries in the guest's variables is read back as an order of these.
 	Options []BootOption

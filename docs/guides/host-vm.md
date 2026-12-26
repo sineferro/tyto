@@ -179,10 +179,10 @@ that one, at other numbers, in the same order and with the same tree below; the 
 and the device numbers with the real machine, and not the addresses.
 
 The guest's own disks and cards stay as they are beside it, so a tool that counts network cards counts the stand-ins too. A part
-that the layout names is gone from the guest at the power-on after it is pulled. What cannot be shown is counted by reason in the
-run's divergences. A boot takes longer with a layout, a minute or more with some of over a hundred ports: how long depends on the
-number of ports, on that of root buses and on the shape of the tree. See [the PCI layout, in the
-guest](serve.md#the-pci-layout-in-the-guest) for the rules.
+that the layout names is gone from the guest at the power-on after it is pulled, a switch with all that is behind it. What
+cannot be shown is counted by reason in the run's divergences. A boot takes longer with a layout, a minute or more with some of
+over a hundred ports: how long depends on the number of ports, on that of root buses and on the shape of the tree. See [the PCI
+layout, in the guest](serve.md#the-pci-layout-in-the-guest) for the rules.
 
 ## The state of the machine
 

@@ -9,9 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -45,6 +49,29 @@ func invented(t *testing.T, lines ...string) []platform.PCIFunction {
 		out = append(out, f)
 	}
 	return out
+}
+
+// goneOf is what a machine's computer does not find of fs with the parts of out taken out of it.
+func goneOf(t *testing.T, fs []platform.PCIFunction, out ...string) map[pci.Address]bool {
+	t.Helper()
+	hw := &platform.Hardware{SKU: "box", Computers: map[string]platform.Computer{"host": {}},
+		Components: map[string]platform.Component{},
+		Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion}}}}
+	for _, f := range fs {
+		if f.Part != "" {
+			hw.Components[f.Part] = platform.Component{Kind: "part"}
+		}
+	}
+	state := map[statekey.Key]machine.Value{statekey.UnitPower: {Text: statekey.Main, Validity: machine.Valid}}
+	for _, part := range out {
+		state[statekey.Faulted(part, statekey.FaultAbsent)] = machine.Value{Validity: machine.Valid}
+	}
+	tree := machine.NewPCITree("host", fs)
+	m, err := machine.New(machine.Config{SKU: "box", Hardware: hw, State: state, Clock: clock.NewDriven(time.Unix(0, 0)),
+		History: 1, PCI: []*machine.PCITree{tree}})
+	must(t, err)
+	t.Cleanup(m.Stop)
+	return m.Gone(tree)
 }
 
 // board has two extra roots: one with a switch of two ports, whose second has a device of two functions, and a port with
@@ -410,34 +437,35 @@ func TestLayoutArguments(t *testing.T) {
 				want = append(want, "-device", a)
 			}
 		}
-		got := p.args(func(part string) bool { return !slices.Contains(c.out, part) })
+		got := p.args(goneOf(t, fs, c.out...))
 		if !slices.Equal(got, want) {
 			t.Errorf("%s:\ngot\n%s\nwant\n%s", c.name, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 	}
 	t.Run("an empty port is one more of the ports, and a device whose function 0 is out is out whole", func(t *testing.T) {
-		p := layoutOf(invented(t, "40:03.0 root 060000 hub1", "40:03.1 root 060400", "40:04.0 root 060400",
-			"41:00.0 40:03.1 020000", "42:00.0 40:04.0 020000 nic1", "42:00.1 40:04.0 020000"), ownDevices{})
+		fs := invented(t, "40:03.0 root 060000 hub1", "40:03.1 root 060400", "40:04.0 root 060400",
+			"41:00.0 40:03.1 020000", "42:00.0 40:04.0 020000 nic1", "42:00.1 40:04.0 020000")
+		p := layoutOf(fs, ownDevices{})
 		port := func(place, chassis, more string) string {
 			return "pcie-root-port,id=pci-0000-40-" + place + ",bus=pci-root-40,chassis=" + chassis +
 				",slot=0,hotplug=off,x-speed=2_5,x-width=1,addr=0x" + strings.TrimPrefix(place, "0") + more
 		}
-		got := p.args(func(part string) bool { return part != "nic1" })
+		got := p.args(goneOf(t, fs, "nic1"))
 		root, end := "pxb-pcie,id=pci-root-40,bus=pcie.0,bus_nr=64,addr=0x19.0,multifunction=on", port("04.0", "3", "")
 		if want := []string{"-device", root, "-device", port("03.0", "1", ",multifunction=on"), "-device",
 			port("03.1", "2", ",multifunction=on"), "-device", end}; len(got) != 10 || !slices.Equal(got[:8], want) {
 			t.Errorf("with the first of two functions out\n%s, want\n%s, and what is behind the second port",
 				strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		got = p.args(func(part string) bool { return part == "" })
+		got = p.args(goneOf(t, fs, "hub1", "nic1"))
 		if want := []string{"-device", root, "-device", end}; !slices.Equal(got, want) {
 			t.Errorf("with the function 0 of the ports out\n%s, want\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 	})
 	t.Run("functions that differ by their domain alone, below the roots at the numbers they are given", func(t *testing.T) {
-		got := layoutOf(invented(t, "0001:00:00.0 root 060400", "0001:01:00.0 0001:00:00.0 020000 nic1",
-			"0002:00:00.0 root 060400", "0002:01:00.0 0002:00:00.0 020000 nic2"), ownDevices{}).args(
-			func(part string) bool { return part != "nic1" })
+		fs := invented(t, "0001:00:00.0 root 060400", "0001:01:00.0 0001:00:00.0 020000 nic1",
+			"0002:00:00.0 root 060400", "0002:01:00.0 0002:00:00.0 020000 nic2")
+		got := layoutOf(fs, ownDevices{}).args(goneOf(t, fs, "nic1"))
 		port := ",slot=0,hotplug=off,x-speed=2_5,x-width=1,addr=0x0.0"
 		want := []string{"-device", "pxb-pcie,id=pci-root-09,bus=pcie.0,bus_nr=9,addr=0x19.0,multifunction=on",
 			"-device", "pxb-pcie,id=pci-root-0b,bus=pcie.0,bus_nr=11,addr=0x19.1,multifunction=on",
@@ -507,8 +535,8 @@ func TestLayoutOfHost(t *testing.T) {
 
 		c := full()
 		c.PCI = invented(t, append(slices.Clone(board), "a0:06.0 root 088000")...)
-		out := "riser1"
-		c.Fitted = func(part string) bool { return part != out }
+		gone := goneOf(t, c.PCI, "riser1")
+		c.Gone = func() map[pci.Address]bool { return gone }
 		v, err := Open(r.settings(), c)
 		must(t, err)
 		t.Cleanup(v.Close)
@@ -517,13 +545,13 @@ func TestLayoutOfHost(t *testing.T) {
 		if got, want := r.next().Args, layout.args(nil); !slices.Equal(got[max(0, len(got)-len(want)):], want) {
 			t.Errorf("the settings are proved with %q, want %q at the end", got, want)
 		}
-		out = ""
+		gone = nil
 		if want := slices.Concat(without, layout.args(nil)); !slices.Equal(r.start(v, 1).Args, want) {
 			t.Error("the host has other arguments than those of one with no layout, and then the layout's")
 		}
-		out = "riser1"
+		gone = goneOf(t, c.PCI, "riser1")
 		v.Do(order(backend.Kill, 1))
-		if got, want := r.start(v, 2).Args, slices.Concat(without, layout.args(c.Fitted)); !slices.Equal(got, want) {
+		if got, want := r.start(v, 2).Args, slices.Concat(without, layout.args(gone)); !slices.Equal(got, want) {
 			t.Errorf("with a part out the host has\n%q, want\n%q", got, want)
 		}
 		if got, want := v.Unmet(), []string{"PCI functions left out, behind no port: 1"}; !slices.Equal(got, want) {
