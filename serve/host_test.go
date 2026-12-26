@@ -304,9 +304,11 @@ func TestHostSettings(t *testing.T) {
 			t.Error("a file that is not there was read")
 		}
 	})
-	t.Run("a refusal says what is wrong with the file in its own words, never what the file said", func(t *testing.T) {
-		_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nsecret-key: 4412\n"))
-		if err == nil || strings.Contains(err.Error(), "secret-key") || strings.Contains(err.Error(), "4412") {
+	t.Run("a refusal names the file, the line and the key, never a value", func(t *testing.T) {
+		path := vmFile(t, "qemu: q\ndirectory: d\nsecret-key: 4412\n")
+		_, err := hostSettings(path)
+		if msg := fmt.Sprint(err); !strings.HasPrefix(msg, "--vm "+path+": ") || !strings.Contains(msg, "line 3: /secret-key") ||
+			strings.Contains(msg, "4412") {
 			t.Errorf("the refusal is %v", err)
 		}
 	})
@@ -440,7 +442,7 @@ func TestServeHost(t *testing.T) {
 		}, "the directory cannot be made"},
 		"a file that does not read": {func(t *testing.T, p *qemutest.Program) []string {
 			return levels(t, "--vm", vmFile(t, "speed: 3\n"))
-		}, "--vm: the file holds a key it does not take"},
+		}, "has an unknown field"},
 	} {
 		t.Run(name+" refuses the start, naming it", func(t *testing.T) {
 			p := qemutest.NewProgram(t)

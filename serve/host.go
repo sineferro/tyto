@@ -97,30 +97,37 @@ func (n networkFile) network(at func(string) string) vm.Network {
 
 var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 5, KeyWork: 1 << 10}
 
+// ofFile has the refusal err of the settings file at path say which file it is of.
+func ofFile(path string, err *error) {
+	if *err != nil {
+		*err = exit.Usagef("--vm %s: %w", path, *err)
+	}
+}
+
 // settingsFile is the settings file at path read and decoded, and where a path in it points: a relative path in it is the
 // directory of the file's.
 func settingsFile(path string) (f hostFile, at func(string) string, doc *yaml.Node, err error) {
 	bad := func(why string) (hostFile, func(string) string, *yaml.Node, error) {
-		return hostFile{}, nil, nil, exit.Usagef("--vm: %s", why)
+		return hostFile{}, nil, nil, exit.Usagef("%s", why)
 	}
 	data, err := yamlfile.ReadFile(path, hostLimits.Bytes)
 	if err != nil {
-		return bad("names no readable file")
+		return bad("no readable file is there")
 	}
 	root, err := yamlfile.New(hostLimits).Parse(data)
 	if err != nil || root.Content[0].Kind != yaml.MappingNode {
 		return bad("the file is not one YAML mapping")
 	}
 	doc = root.Content[0]
-	switch err := yamlfile.Numbers(reflect.TypeFor[hostFile](), doc, ""); {
-	case err != nil:
+	if err := yamlfile.Numbers(reflect.TypeFor[hostFile](), doc, ""); err != nil {
 		return bad(numberRules)
-	case yamlfile.Decode(doc, &f) != nil:
-		return bad("the file holds a key it does not take, or a value of the wrong kind")
+	}
+	if err := yamlfile.Decode(doc, &f); err != nil {
+		return bad("it " + err.Error()) // in fixed words, with the line and the key and never the value
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return bad("names no readable file")
+		return bad("no readable file is there")
 	}
 	at = func(p string) string {
 		if p == "" || filepath.IsAbs(p) {
@@ -141,16 +148,17 @@ func program(p string, at func(string) string) string {
 
 // hostSettings reads the settings file at path, which has the host run as a virtual machine. A relative path in it is the
 // directory of the file's, except a program named without a directory, which the path of programs looks up.
-func hostSettings(path string) (*node.HostVM, error) {
+func hostSettings(path string) (h *node.HostVM, err error) {
+	defer ofFile(path, &err)
 	f, at, doc, err := settingsFile(path)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case f.QEMU == "" || f.Directory == "":
-		return nil, exit.Usagef("--vm: the file must give qemu and directory")
+		return nil, exit.Usagef("the file must give qemu and directory")
 	case f.Emulator != "":
-		return nil, exit.Usagef("--vm: emulator is the program of a controller --emulate runs: name it with --emulate")
+		return nil, exit.Usagef("emulator is the program of a controller --emulate runs: name it with --emulate")
 	case f.HMCUser != "" || f.HMCPassword != "":
 		return nil, exit.Usagef(noHMCAccount)
 	}
@@ -158,39 +166,40 @@ func hostSettings(path string) (*node.HostVM, error) {
 }
 
 // noHMCAccount refuses an account of the HMC where no HMC is emulated.
-const noHMCAccount = "--vm: hmc-user and hmc-password are the account of an hmc --emulate runs: name it with --emulate"
+const noHMCAccount = "hmc-user and hmc-password are the account of an hmc --emulate runs: name it with --emulate"
 
 // emulatorSettings reads the settings file at path of a run that emulates the BMC: it gives emulator and directory, and
 // the host, where it gives qemu too, which otherwise runs no virtual machine.
-func emulatorSettings(path string) (*node.HostVM, *node.EmulatedBMC, error) {
+func emulatorSettings(path string) (h *node.HostVM, e *node.EmulatedBMC, err error) {
+	defer ofFile(path, &err)
 	f, at, doc, err := settingsFile(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	switch {
 	case f.Emulator == "" || f.Directory == "":
-		return nil, nil, exit.Usagef("--vm: the file must give emulator and directory")
+		return nil, nil, exit.Usagef("the file must give emulator and directory")
 	case (f.HMCUser == "") != (f.HMCPassword == ""):
-		return nil, nil, exit.Usagef("--vm: hmc-user and hmc-password are one account: give both or neither")
+		return nil, nil, exit.Usagef("hmc-user and hmc-password are one account: give both or neither")
 	}
-	e := &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
+	e = &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
 		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "accelerator", "network", "cards", "slots",
 			"state-port", "pci-layout"} {
 			if keyed(doc, k) {
-				return nil, nil, exit.Usagef("--vm: code, vars, memory, processors, disk, accelerator, network, cards, " +
+				return nil, nil, exit.Usagef("code, vars, memory, processors, disk, accelerator, network, cards, " +
 					"slots, state-port and pci-layout are the host's, which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
 	}
-	h, err := hostOf(f, at, doc)
+	h, err = hostOf(f, at, doc)
 	return h, e, err
 }
 
 // hostOf is the host a settings file f that gives qemu and directory runs.
 func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, error) {
-	bad := func(why string) (*node.HostVM, error) { return nil, exit.Usagef("--vm: %s", why) }
+	bad := func(why string) (*node.HostVM, error) { return nil, exit.Usagef("%s", why) }
 	if (f.Code == "") != (f.Vars == "") {
 		return bad("code and vars are given both or neither")
 	}
@@ -265,7 +274,7 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 		}
 		err := h.Slots.Check()
 		if part, ok := errors.AsType[*vm.PartError](err); ok {
-			return nil, exit.Usagef("--vm: slots %d and %d both name %q, and a part is the device of one slot alone", part.Slot,
+			return nil, exit.Usagef("slots %d and %d both name %q, and a part is the device of one slot alone", part.Slot,
 				part.Another, part.Part)
 		}
 		if len(h.Slots) == 0 || err != nil {

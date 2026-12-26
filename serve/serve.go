@@ -639,7 +639,7 @@ func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool)
 	}
 	e.NoSandbox = unsandboxed
 	if _, hmc := images["hmc"]; !hmc && e.User != "" {
-		return bad(noHMCAccount)
+		return bad("--vm: " + noHMCAccount)
 	}
 	of := func(c string) *node.EmulatedBMC {
 		path, ok := images[c]
