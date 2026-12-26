@@ -273,7 +273,7 @@ func TestSlotAbsent(t *testing.T) {
 		late := filepath.Join(r.root, "late")
 		c := r.config()
 		c.Slots = Slots{2: {Socket: there}, 5: {Socket: late}, 7: {Socket: late + "r"}}
-		c.State = func() (map[string]string, <-chan struct{}) { return nil, nil } // which a process is given more for
+		c.State = func() (State, <-chan struct{}) { return State{}, nil } // which a process is given more for
 		v := r.openWith(c)
 		v.Do(order(backend.Start, 1))
 		r.wantTold(v, lostFor(1, fmt.Sprintf("slot 5: no program listens at %q; slot 7: no program listens at %q", late,
@@ -513,6 +513,6 @@ func TestLayoutBesideOwnDevices(t *testing.T) {
 	shows("00:09.0 end, 00:12.0 end, 00:1b.0 end, 00:1c.0 end, 02:01.0 root", 0x02)
 	c.Slots[2] = Slot{Socket: "/r/b"}
 	c.Redirects = []string{"/e/usb1.sock"}
-	c.State = func() (map[string]string, <-chan struct{}) { return nil, nil }
+	c.State = func() (State, <-chan struct{}) { return State{}, nil }
 	shows("00:12.0 end, 02:01.0 root", 0x09)
 }

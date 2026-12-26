@@ -96,18 +96,6 @@ func (o ownDevices) has(p pciPlace) bool {
 	return true
 }
 
-// inSlot says whether a slot has the device of the part, or of one that carries it.
-func (o ownDevices) inSlot(part string) bool {
-	for ; part != ""; part = o.boards[part] {
-		for _, slot := range o.slots {
-			if slot.Part == part {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // shown is a function of a layout as the guest is given it, and the layout's root bus that it is below.
 type shown struct {
 	*platform.PCIFunction
@@ -177,7 +165,7 @@ func layoutOf(fs []platform.PCIFunction, own ownDevices) pciLayout {
 			on00 := f.Address.On() == pci.Bus{} && !further[pci.Bus{}]
 			taken := on00 && !guestPCI.free(int(f.Address.Device), own.has)
 			d.as, reason = showing(f, parent, on00, taken, bridged[f.Address], beside[f.Address])
-			if own.inSlot(f.Part) {
+			if own.slots.Have(f.Part, own.boards) {
 				d.as, reason = 0, inSlot
 			}
 			out = d.as == 0

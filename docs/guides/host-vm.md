@@ -180,8 +180,9 @@ guest](serve.md#the-pci-layout-in-the-guest) for the rules.
 ## The state of the machine
 
 With `state-port: true` in the settings file a program in the guest reads the state of its own machine, such as temperatures,
-health, link widths and parts that are gone, as lines of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine
-as it is, and not what the BMC shows. See [the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
+health, link widths and parts that are gone, why a value cannot be read, and a part's PCI address in the platform's layout, as lines
+of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine as it is, and not what the BMC shows. See
+[the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
 
 ## Media
 

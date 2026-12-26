@@ -108,7 +108,7 @@ func (n *Node) openHost() error {
 		}
 	}
 	options, order := hostOptions(n.tree, n.model.made.System())
-	var state func() (map[string]string, <-chan struct{})
+	var state func() (vm.State, <-chan struct{})
 	if h.StatePort {
 		state = n.hostState
 	}
@@ -120,15 +120,11 @@ func (n *Node) openHost() error {
 		}
 		functions = layout.Functions
 	}
-	boards := map[string]string{}
-	for part, c := range n.model.pl.Hardware.Components {
-		boards[part] = c.Board
-	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
 		Cards: cards, Address: n.cardAddress, Network: h.network(n.index),
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
-		PCI: functions, Boards: boards, Fitted: func(part string) bool { return n.modelNow().m.Works(part) },
+		PCI: functions, Boards: boardsOf(n.model.pl), Fitted: func(part string) bool { return n.modelNow().m.Works(part) },
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
@@ -136,6 +132,15 @@ func (n *Node) openHost() error {
 	}
 	n.host, n.hostDisks = v, len(disks)
 	return nil
+}
+
+// boardsOf is the part that carries each part.
+func boardsOf(pl *platform.Platform) map[string]string {
+	boards := map[string]string{}
+	for part, c := range pl.Hardware.Components {
+		boards[part] = c.Board
+	}
+	return boards
 }
 
 // openProgram has the node's program be the host's software, which is told the computer's identity and not its drives.

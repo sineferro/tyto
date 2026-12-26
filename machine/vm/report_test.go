@@ -27,11 +27,11 @@ func newFacts(held map[string]string) *facts {
 	return &facts{held: held, more: make(chan struct{}), read: make(chan struct{}, 1<<16)}
 }
 
-func (f *facts) state() (map[string]string, <-chan struct{}) {
+func (f *facts) state() (State, <-chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.read <- struct{}{}
-	return maps.Clone(f.held), f.more
+	return State{All: maps.Clone(f.held)}, f.more
 }
 
 // set gives a key a value, or takes it away with none.
@@ -65,13 +65,16 @@ func got[T any](t *testing.T, what string, c <-chan T) T {
 
 func lineRead(t *testing.T, f *fake) string { t.Helper(); return got(t, "a line of the port", f.Told) }
 
+// noMore ends an opening's line of a machine all of which can be read, and of which no facts are known.
+const noMore = `,"unreadable":{},"facts":{}}` + "\n"
+
 func TestStatePort(t *testing.T) {
 	t.Run("T-HOST-087", func(t *testing.T) {
 		r, m := newRig(t), newFacts(map[string]string{"host.power": "on", "q:card1.temp0": "41.5"})
 		f := r.start(r.openPort(m), 1)
 		f.PortOpen(true)
 		f.ReadPort()
-		wantAll := `{"format":1,"all":{"host.power":"on","q:card1.temp0":"41.5"}}` + "\n"
+		wantAll := `{"format":1,"all":{"host.power":"on","q:card1.temp0":"41.5"}` + noMore
 		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != wantAll {
 			t.Fatalf("an opening is told %q, %q", a, b)
 		}
@@ -87,7 +90,7 @@ func TestStatePort(t *testing.T) {
 		m.set("f:card1.absent", "")
 		// The program may leave out that the port was closed in between.
 		f.PortOpen(true)
-		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{"host.power":"on"}}`+"\n" {
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{"host.power":"on"}`+noMore {
 			t.Errorf("another opening is told %q, %q", a, b)
 		}
 	})
@@ -96,7 +99,7 @@ func TestStatePort(t *testing.T) {
 		f := r.start(r.openPort(newFacts(map[string]string{})), 1)
 		f.PortOpen(true)
 		f.ReadPort()
-		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{}}`+"\n" {
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{}`+noMore {
 			t.Errorf("told %q, %q", a, b)
 		}
 	})
@@ -182,10 +185,44 @@ func TestStatePort(t *testing.T) {
 		}
 		f.PortOpen(true)
 		f.ReadPort()
-		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{"host.power":"on"}}`+"\n" {
+		if a, b := lineRead(t, f), lineRead(t, f); a != "\n" || b != `{"format":1,"all":{"host.power":"on"}`+noMore {
 			t.Errorf("told %q, %q", a, b)
 		}
 		r.none(v)
+	})
+}
+
+func TestLineOf(t *testing.T) {
+	const temp, serial, address = "q:card1.temp0", "q:card1.serial", "card1.pci-address"
+	type texts = map[string]string
+	read := State{All: texts{temp: "41", serial: "S-1"}, Facts: texts{address: "0000:41:00.0"}}
+	dark := func(why string) State {
+		return State{All: texts{serial: "S-1"}, Unreadable: texts{temp: why}, Facts: read.Facts}
+	}
+	off := dark("unpowered")
+	t.Run("T-HOST-110", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			was  *State
+			is   State
+			want string
+		}{
+			"an opening": {nil, off, "\n" + `{"format":1,"all":{"q:card1.serial":"S-1"},` +
+				`"unreadable":{"q:card1.temp0":"unpowered"},"facts":{"card1.pci-address":"0000:41:00.0"}}` + "\n"},
+			"what can be read no more": {&read, off,
+				`{"format":1,"set":{"q:card1.temp0":null},"unreadable":{"q:card1.temp0":"unpowered"}}` + "\n"},
+			"what can be read again": {&off, read,
+				`{"format":1,"set":{"q:card1.temp0":"41"},"unreadable":{"q:card1.temp0":null}}` + "\n"},
+			"another reason": {&off, dark("absent"), `{"format":1,"unreadable":{"q:card1.temp0":"absent"}}` + "\n"},
+			"what could not be read and is no more": {&off, State{All: off.All, Facts: off.Facts},
+				`{"format":1,"unreadable":{"q:card1.temp0":null}}` + "\n"},
+			"another fact": {&read, State{All: read.All, Facts: texts{address: "0000:42:00.0"}},
+				`{"format":1,"facts":{"card1.pci-address":"0000:42:00.0"}}` + "\n"},
+			"nothing": {&off, dark("unpowered"), ""},
+		} {
+			if got := string(lineOf(c.was, c.is)); got != c.want {
+				t.Errorf("%s is told as\n%swant\n%s", name, got, c.want)
+			}
+		}
 	})
 }
 

@@ -100,8 +100,8 @@ func TestPartIdentity(t *testing.T) {
 			t.Helper()
 			state, _ := fs.opened()[0].cfg.State()
 			for k, text := range shown {
-				if state[k] != text {
-					t.Errorf("the guest is told %s = %q, and Redfish shows %q", k, state[k], text)
+				if state.All[k] != text {
+					t.Errorf("the guest is told %s = %q, and Redfish shows %q", k, state.All[k], text)
 				}
 			}
 		}
@@ -118,7 +118,7 @@ func TestPartIdentity(t *testing.T) {
 			adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before))
 		guest, _ := fs.opened()[0].cfg.State()
 		_, held := r.n.Machine().View().Value(mark)
-		if _, tells := guest[mark]; !held || tells ||
+		if _, tells := guest.All[mark]; !held || tells ||
 			slices.ContainsFunc(state.State, func(v operator.MachineValue) bool { return v.Key == mark }) ||
 			slices.ContainsFunc(changes.Changes, func(c operator.MachineChange) bool { return c.Key == mark }) ||
 			len(changes.Changes) != len(cardsOwn) || changes.Seq != state.Seq {
@@ -342,7 +342,8 @@ func TestPartAcrossLevels(t *testing.T) {
 				t.Helper()
 				var body map[string]any
 				testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", nicsAt+"/a").Body, &body))
-				told, _ := fs.opened()[0].cfg.State()
+				state, _ := fs.opened()[0].cfg.State()
+				told := state.All
 				for k, member := range members {
 					shown, want := body[member], captured[at][k]
 					if slices.Contains(map[string][]string{"b1": c.one, "b2": c.two}[at], k) {

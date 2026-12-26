@@ -106,8 +106,9 @@
 // time with all of it.
 //
 // Where Config.State is set the guest has a virtio-serial port named StatePort, on which it reads the state of its machine:
-// lines of JSON, all of it each time that the port is opened and then each change. A guest that does not read holds nothing
-// up: what changes meanwhile is told as one change once it reads. What the guest writes to the port is read and dropped.
+// lines of JSON, all of it each time that the port is opened and then each change, with why the rest cannot be read, and what
+// the roost states of it. A guest that does not read holds nothing up: what changes meanwhile is told as one change when it does.
+// What the guest writes to the port is read and dropped.
 //
 // Where Config.RTC is set the process starts with its RTC at the time that gives, the clock of the host, or, where a
 // reset launches it again within a start, at what the guest of that start last set. A change of the RTC that the guest
@@ -221,9 +222,9 @@ type Config struct {
 	Network *Network
 	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
 	IPMI *IPMI
-	// State reads what the guest is told of its machine, a text by each key, and gives a channel that closes once that may be
-	// another; it is called on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
-	State func() (state map[string]string, changed <-chan struct{})
+	// State reads what the guest is told of its machine, and gives a channel that closes once that may be another; it is called
+	// on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
+	State func() (state State, changed <-chan struct{})
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// guest has the console's port alone.
 	SecondPort bool

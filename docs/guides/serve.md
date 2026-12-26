@@ -526,7 +526,8 @@ driver that a cluster installs because it saw the numbers.
   or the like. Until then the guest keeps it. A function with no `part` is always there, so a layout made without the parts never
   changes. Where function 0 of a device is out, the whole device is, with what is below it, as a guest does not find the others
   without it. A part that a slot has is the slot's device alone.
-- **A move to another level** leaves the layout as it was opened. A boot that finds nothing to boot has none.
+- **A move to another level** leaves the layout as it was opened, though the [state port](#the-pci-address-of-a-part) tells the
+  addresses of the new level's. A boot that finds nothing to boot has none.
 
 What QEMU cannot show is left out with all that is below it, and the run's `divergences` list each reason as `host-boot`, with the
 number of functions, as in "PCI functions left out, behind no port: 12":
@@ -584,16 +585,28 @@ other device moves for it, and without the setting there is none.
 What comes over it is lines, each one JSON object, in UTF-8:
 
 ```
-{"format":1,"all":{"card1.power":"on","host.power":"on","node.power":"main","q:card1.serial":"SYN-CRD-0001","q:card1.temp0":"40.7"}}
+{"format":1,"all":{"card1.power":"on","q:card1.temp0":"40.7"},"unreadable":{},"facts":{"card1.pci-address":"0000:41:00.0"}}
 {"format":1,"set":{"q:card1.temp0":"41.2"}}
-{"format":1,"set":{"f:card1.absent":"","q:card1.temp0":null}}
+{"format":1,"set":{"card1.power":"off","q:card1.temp0":null},"unreadable":{"q:card1.temp0":"unpowered"}}
+{"format":1,"set":{"f:card1.absent":""},"unreadable":{"q:card1.temp0":"absent"}}
 ```
 
 - **`format`** is on every line and is 1. It becomes another number only where a program that reads this one would go wrong; pass
   over a member or a key that you do not know. It stands for the form of the lines and not for the keys, which may change
   with a release of tyto as those of the operator API may.
 - **`all`** is the whole state, and is sent each time that the port is opened. **`set`** is what is another since the line
-  before, with `null` for a key that is no more. A later `all` takes the place of everything.
+  before, with `null` for a key that is no more. A later `all`, with the `unreadable` and the `facts` beside it, takes the
+  place of everything.
+- **`unreadable`** has the keys that `all` would have if they could be read now, each with the word that the operator API has for
+  why, its `validity`: `unpowered`, `absent`, `not-sampled` (no reading yet, as in the second after the power came, or one past
+  the range of a number) or `failed` (of a firmware's version, where the image in the flash is found bad). Beside `all` it is the
+  whole list, `{}` if there is none. After that it is what is another since the line before, with `null` for a key that can be
+  read again or is no more, and is left out where nothing is; a line may have it with no `set`. A fault is never in it.
+- **`facts`** has what the roost states of the machine and is no state of it: `card1.pci-address`, [the PCI address of a
+  part](#the-pci-address-of-a-part). It is told as `unreadable` is: whole beside `all`, and after that only what is another, as
+  after a move to another level, with `null` for one that is no more.
+- **An older tyto** has neither: an `all` without `unreadable` beside it is of one that does not say why a value is missing, and
+  one without `facts` of one that tells no address. `{}` says that there is none.
 - **Begin at the first `all`.** The port may still hold the end of what an earlier reader left, which is a part of a line, or
   changes to a state that you have not seen; QEMU tells of openings at most once a second, so `all` can take that long. An empty
   line comes before each `all` and means nothing. Where a line after it cannot be read, open the port again for a new `all`.
@@ -603,8 +616,8 @@ What comes over it is lines, each one JSON object, in UTF-8:
   shows it, where another place may write it otherwise: compare the digits; the `power`, `health` and `link-width` of a part;
   the version of a firmware that is active (`bios.fw.active`); and a fault of a part, which is there while it stands, whatever its
   value: `f:card1.absent` (out), `.misseat`, `.dark` (dead after a flash) and `.fallback` (on its other image).
-- **What cannot be read is left out**, as the temperature of a part with no power. The numbers of a part that is out stay. A
-  part's PCI address is no key: the guest's own firmware numbers the buses below a root, so tyto does not know it.
+- **What cannot be read** is in `unreadable` and not in `all`, as the temperature of a part with no power. A key in neither is one
+  that the machine does not have at its present level, or a fault that does not stand. The numbers of a part that is out stay.
 - **How often**: at each change of the machine, so mostly at each second, when the signals are sampled. Changes that come while a
   line is being read are one line after it.
 - **Silence says nothing.** A line comes only where something is another. No line means that the machine is quiet, or that its
@@ -617,10 +630,27 @@ What comes over it is lines, each one JSON object, in UTF-8:
 It is the machine as it is, whatever a controller shows of it or whether one answers. Never told are BIOS settings, which may
 be passwords, the addresses of images, what clients asked of the machine, a value that the machine knows only by its place in
 a Redfish body (so a number of a part is told only where a row of the node's level gives it to the part), and that a fault or a
-hold was put on a signal or on the host by a test.
+hold was put on a signal or on the host by a test. No word in `unreadable` tells of one: a sum that a hold drives past the range
+of a number is `not-sampled`, as it is where a value given from outside does so.
 
 A guest that does not read, or stops, holds up nothing: the node keeps one line for it and no more. The port goes one way: what the
 guest writes to it is read and dropped.
+
+#### The PCI address of a part
+
+`card1.pci-address` is where the platform's PCI layout has the part, as the roost states it: domain, bus, device and function, in
+lower case hexadecimal, as `0000:41:00.0`. **It is not an address in the guest**, where that place is empty or another device's: the
+guest's firmware numbers its own buses, and tyto does not know how. Use it to show where the layout has the part, not to open
+a device.
+
+It comes from the [PCI layout](#the-pci-layout-in-the-guest) that the platform tree has for the computer at the node's bundle,
+from the functions that name their `part`; of several of one part it is the lowest. It is told whether or not `pci-layout` shows
+the layout to the guest, and stays while the part is out. With no layout, or no function that names the part, there is no key. Nor
+is there one for a part that one of the guest's [`slots`](#the-guests-pcie-slots) has, or for one that it carries by `board`: that
+device is real to the guest, which has its address.
+
+To give a roost the addresses, name the parts as the layout is made: `tyto roost pci` with
+`--parts 0000:41:00.0=card1,0000:61:00.0=card2` ([the PCI layout][roost: PCI layout]).
 
 ### Cables and virtual media
 
@@ -961,6 +991,9 @@ curl -s --unix-socket /tmp/tyto-admin.sock -H "Authorization: Bearer $TYTO_ADMIN
     http://localhost/admin/v1/status
 ```
 
+The node prints the address as the flag takes it, a line `admin unix:/tmp/tyto-admin.sock` or `admin 127.0.0.1:9443`. For `curl`,
+leave out the `unix:`.
+
 The socket is made at mode 0600 and removed when the node stops. One that a killed run left at the path is replaced; a socket
 that a program has open, or anything else there, is not, and the start is refused. The operator API changes what the node answers, so keep it
 off any network the tool under test can reach: the loopback default or a socket. `status` reports `exposure` when it is
@@ -1008,6 +1041,7 @@ short change nothing: the last good one stays in use, and standard error says so
 the same is a usage error.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
+[roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout
 [roost: capture.md]: https://github.com/sineferro/roost/blob/main/docs/guides/capture.md
 [roost: roost.md]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml

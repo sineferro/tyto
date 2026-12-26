@@ -41,6 +41,18 @@ const MaxFunctions = 128
 // ends. The one that proves the settings has the ports alone, and one whose boot finds nothing has neither.
 type Slots map[int]Slot
 
+// Have says whether a slot has the device of the part, or of one that carries it; boards has the part that carries each.
+func (s Slots) Have(part string, boards map[string]string) bool {
+	for ; part != ""; part = boards[part] {
+		for _, slot := range s {
+			if slot.Part == part {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Slot is the device of a slot, which another program serves by vfio-user: the unix socket of its physical function, and its
 // virtual functions, where it has any. "%n" in a path is the node's number once a node has it.
 //

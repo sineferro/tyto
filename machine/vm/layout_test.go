@@ -498,7 +498,7 @@ func TestLayoutOfHost(t *testing.T) {
 		full := func() Config {
 			c := r.disked("S-1")
 			c.Redirects, c.Identity = []string{"/e/usb1.sock"}, Identity{Product: "Box 1"}
-			c.State = func() (map[string]string, <-chan struct{}) { return nil, nil }
+			c.State = func() (State, <-chan struct{}) { return State{}, nil }
 			return c
 		}
 		plain := r.openWith(full())
