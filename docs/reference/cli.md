@@ -26,6 +26,7 @@ Available Commands:
   record      Record a Redfish client's traffic to a BMC
   roost       Make, check or compare a roost
   serve       Serve a simulated node
+  version     Print the version of this build
 
 Flags:
   -h, --help[=true|false]      help for tyto
@@ -697,7 +698,7 @@ as one that carries the UNSANITIZED marker, or whose marker cannot be looked for
 cannot be read does, all with the exit of a policy refusal.
 
 A line holds the capture, the class of the gap, the file of the roost that would say it, how many answers or states show it,
-and where in that file, or for a measure in the capture, it belongs. The classes:
+and where in that file, or for a measure or an identity in the capture, it belongs. The classes:
 
   answer-form    an answer the capture shows, the form of a not-found or an unauthorised one, that the family states no form of
   header-order   the headers of the unauthorised answer, which the family states in another order
@@ -705,6 +706,8 @@ and where in that file, or for a measure in the capture, it belongs. The classes
   error-form     the error bodies of its failures: the envelope, the code and the message id, which the family states none of
   quantity       a measure the capture shows that no stated row of the platform tree binds, listed at the set of the
                  controller that answered it, where a row binds it
+  identity       a serial or part number, a UUID, a MAC address or a GUID the capture shows of a part of the hardware, as a
+                 stated row says whose the resource is, that no stated row of the platform tree binds, listed as a measure is
   state          a named state the capture records that the set's entry for it does not tag
   level          the level of a relayed controller that the set's entry for it does not tag
   fingerprint    answers the family's fingerprint names no controller of, but for the known ones below
@@ -1155,4 +1158,16 @@ Flags:
       --seed string               the node's seed, in hex, from which every draw is made, so that a run repeats: session ids and tokens, IPMI sessions, the draws of protocol faults and of desync. Two runs of one seed repeat each other, so a login recorded in one works in the other; drawn afresh for each node where not given; status reports it
       --test-ca[=true|false]      attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root
       --vm string                 YAML file that has the node run the host of the computer its BMC powers as a virtual machine: qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), code and vars (the firmware's code and variables template, both or neither; beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk made, 1024 by default), directory (the node's files, required) and network (where the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, vfio-user: the socket on which another program serves the PCI device in that slot of the guest, and functions: the count of its virtual functions and the vfio-user of each, %f in it its number), state-port (true for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and hmc-password (the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its firmware serves without one); only with a modelled node whose BMC powers a computer that has a host. The program runs in its seccomp sandbox, which denies it spawning, raising its privileges, setting its resources and what is obsolete: Linux alone has it
+```
+
+## `tyto version`
+
+```text
+Print the version of this build, then the format it reads, as --version does.
+
+Usage:
+  tyto version [flags]
+
+Flags:
+  -h, --help[=true|false]   help for version
 ```
