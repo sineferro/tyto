@@ -89,6 +89,7 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	if err != nil {
 		return err
 	}
+	tree = tagged(n.cfg, bp, tree)
 	mo, err := n.modelOf(bp, res, tree)
 	if err != nil {
 		return err

@@ -321,9 +321,14 @@ read:
 | key | |
 | --- | --- |
 | `tap` | the name of a tap that you made for the node's user, with no script (`ip tuntap add dev NAME mode tap user USER`), which the first card is on; `%n` stands for the node's number, and more than one node needs it. A tap that is not there or cannot be opened ends the start with exit 2, naming it; the other cards lead nowhere. Taps are for Linux |
-| `tftp` | a directory, relative to the file's own, that the program's own network serves by TFTP; this and the keys below put the first card on that network, which is unrestricted: it reaches what the machine reaches |
+| `tftp` | a directory, relative to the file's own, that the program's own network serves by TFTP; this and the keys below put the first card on that network, which is unrestricted but for a cloud's metadata address: it reaches what the machine reaches |
 | `bootfile` | the name of the file in `tftp` that a network boot is told to fetch; needs `tftp` |
 | `http` | an `http` or `https` address, with no login and of at most 1024 characters, that an HTTP boot fetches: the boot entry that the node makes for an HTTP boot holds it |
+| `metadata` | what the guest finds at `169.254.169.254`, a cloud's metadata address. Left out, nothing answers there. `open` lets the guest reach what the machine reaches there; `unix:` and the path of a socket, relative to the file's directory, with `%n` for the node's number, or a host and port, lead port 80 of the address to a service of yours, by HTTP and one request at a time |
+| `setup` | a directory of seeds, relative to the file's own, with which cloud-init sets the guest up at its first boot ([the guide](cloud-init.md)); not with `metadata`, and for one card |
+
+A QEMU that takes no rule for that address runs without `metadata` and `setup` as before, and the log says that the address is open.
+With `setup`, or a service in `metadata`, the start is then refused with exit 2.
 
 `network: {}` is the program's own network alone, with outside access. An address of the machine that runs the node is reached
 from the guest as `10.0.2.2`.
@@ -345,7 +350,7 @@ cards:
 | key | |
 | --- | --- |
 | `socket` and `peer` | the two ends of a cable, both given: the unix datagram socket that this card has, which the node's program makes, and the one of the card at the other end, whose file has the two the other way round. Each Ethernet frame is one datagram. The other end need not be there: what is sent then is lost, and it may come and go. The directory of `socket` has to be there, a socket that an earlier run left in its place is replaced, and anything else in its place, a socket that a program still has open too, ends the start with exit 2 |
-| `tap`, `tftp`, `bootfile`, `http` | as in `network` |
+| `tap`, `tftp`, `bootfile`, `http`, `metadata`, `setup` | as in `network` |
 | `outside` | `true` for the program's own network alone, as `network: {}` is |
 | `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
 | `model` | `virtio`, which is meant where it is left out, or `e1000e`, QEMU's Intel 82574L, whose interface Linux has on the PCI device itself, and whose driver the guest needs. It is at the same PCI address and has the same MAC, and the firmware of QEMU 11.1 boots from it by network and by HTTP as from a virtio card. It shows 1000 Mb/s, and its `speed` can be no other |

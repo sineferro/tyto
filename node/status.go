@@ -50,6 +50,10 @@ func (n *Node) Validity() operator.Validity {
 					operator.Divergence{Kind: operator.HostBoot, Where: mo.computer, What: what})
 			}
 		}
+		if n.setup != nil {
+			v.Divergences = append(v.Divergences,
+				operator.Divergence{Kind: hostSetup, Where: mo.computer, What: n.setup.Word()})
+		}
 		if set := mo.ipmi(); set != nil {
 			ctl := n.current()
 			channel, _ := ctl.IPMITable(context.Background(), nil).Channel()

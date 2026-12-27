@@ -67,7 +67,7 @@ with the node, whichever way the node ends, on Linux.
 ## What the guest boots
 
 tyto prepares no image and installs nothing in the guest. Bring any image; one with cloud-init can install what you need at
-its first boot.
+its first boot, from a directory that you name: see [Set up a guest with cloud-init](cloud-init.md).
 
 The firmware finds its boot options from what the model says: the guest's disks, its network cards and the images a client
 inserted, each by the device it stands for. A boot order that you write, and a boot override, are written to the guest's EFI
@@ -114,6 +114,8 @@ eight. Where the first card leads is the `network` mapping:
 - left out: nowhere. A guest that boots by network finds no server.
 - `tftp` and `bootfile`: the program's own network serves that directory by TFTP, and a network boot fetches the file. `http`
   names an address that an HTTP boot fetches.
+- `metadata` and `setup`: what the guest finds at a cloud's metadata address, `169.254.169.254`, on the program's own network. Left
+  out, nothing answers there. See [below](#the-metadata-address).
 - `tap`: a tap you made for the node's user beforehand, with no script, as root:
   `ip tuntap add dev tap0 mode tap user USER`. The node refuses to start when the tap is missing and names it. Taps are for Linux.
 
@@ -126,11 +128,28 @@ for a tool that looks for the server's cards on PCI: Linux has its interface on 
 card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
 emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
 
-The user network is unrestricted: the guest reaches what the machine that runs the node reaches, a cloud's metadata service
-and the credentials it gives out included ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a
+The user network is unrestricted but for [one address](#the-metadata-address): the guest reaches what the machine that runs the node
+reaches ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a
 card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put back.
 `machine-link` does the same for a port whose other end is down, and a port is up only where neither holds. See [the
 network](serve.md#the-guests-network) for the rules.
+
+### The metadata address
+
+A machine in a cloud gets its credentials at `169.254.169.254`, and a guest on the program's own network would reach that too. So the
+node closes the address to the guest, that one alone, on every card on that network. One line of the settings changes what is there:
+
+```yaml
+network: {setup: seeds}                     # tyto sets the guest up: see the guide to cloud-init
+network: {metadata: "unix:/run/my-metadata"}  # your own service, by HTTP: a unix socket, or a host and port as 127.0.0.1:8080
+network: {metadata: open}                   # the guest reaches what this machine reaches there
+```
+
+Your own service gets the guest's requests one at a time, with the path and headers that the guest sent.
+
+It needs a QEMU that takes a rule for an address outside of the guest's network, as the project's own does. The node asks it as it
+starts. With one that does not, a file that names no service runs all the same and the log says that the address is open, while one
+with `setup` or a service of your own is refused.
 
 ## Devices in PCIe slots
 

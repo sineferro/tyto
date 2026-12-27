@@ -171,14 +171,24 @@ func (p *Placement) Under(t *recorded.Tree) *recorded.Tree {
 	if len(p.given) == 0 {
 		return t
 	}
-	v := &view{Store: t.Store(), by: map[string][]written{}}
+	by := map[string][]written{}
 	for name, value := range p.given {
 		for i := range p.places[name].At {
 			path, pointer := platform.PlaceOf(&p.places[name].At[i])
 			path = trimmed(t.Kept(path))
-			v.by[path] = append(v.by[path], written{pointer, value})
+			by[path] = append(by[path], written{pointer, value})
 		}
 	}
+	return under(t, by)
+}
+
+// Written is t with the JSON value at pointer of the resource at path, which is left as it is where it holds nothing there.
+func Written(t *recorded.Tree, path, pointer string, value []byte) *recorded.Tree {
+	return under(t, map[string][]written{trimmed(t.Kept(path)): {{pointer, value}}})
+}
+
+func under(t *recorded.Tree, by map[string][]written) *recorded.Tree {
+	v := &view{Store: t.Store(), by: by}
 	for path := range v.by {
 		v.ends = append(v.ends, []byte(path+`"`), []byte(path+`/"`))
 	}

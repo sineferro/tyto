@@ -36,6 +36,11 @@ Internal codecs:
 - `internal/rmcp`, `internal/bmcext`: the datagrams of IPMI over LAN, and an emulated controller's in-band channel.
 - `internal/dirlock`: the lock on a directory. roost has the same package, internal to it.
 
+The guest's metadata address:
+
+- `internal/cloudinit`: the service that gives a guest's cloud-init its setup. It knows nothing of what runs the guest.
+- `internal/httpstream`: HTTP over the one byte stream that the program in qemu has for an address, and the way to a user's service.
+
 Test support:
 
 - `testing/ipmiclient`: a remote console of IPMI over LAN.

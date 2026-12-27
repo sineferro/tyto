@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/internal/natural"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
@@ -45,6 +46,16 @@ func (n *Node) hostIdentity() vm.Identity {
 		chassis := read(at)
 		id.ChassisManufacturer, id.ChassisSerial, id.ChassisAsset = textOf(chassis, "Manufacturer"),
 			textOf(chassis, "SerialNumber"), textOf(chassis, "AssetTag")
+	}
+	return id
+}
+
+// guestIdentity is what the guest's firmware tells: the identity of the computer, with the tag by which cloud-init knows a
+// machine that has a setup where this one has, whatever a client wrote.
+func (n *Node) guestIdentity() vm.Identity {
+	id := n.hostIdentity()
+	if n.setup != nil {
+		id.ChassisAsset = cloudinit.AssetTag
 	}
 	return id
 }

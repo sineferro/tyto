@@ -1,0 +1,27 @@
+## template: jinja
+#cloud-config
+# Sets up a guest of Debian, Ubuntu or AlmaLinux, and tells how that went. Copy it to a seed as user_data, and make it yours.
+users:
+  - name: admin
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - ssh-ed25519 PUT-YOUR-PUBLIC-KEY-HERE
+packages:
+  - jq
+write_files:
+  - path: /etc/example.conf
+    content: |
+      name = {{ v1.local_hostname }}
+      rack = {{ ds.meta_data.place.rack | default("unknown") }}
+  - path: /var/lib/example-setup.sh
+    permissions: "0700"
+    content: |
+      # The first step that fails ends the setup, which then has failed.
+      jq --version
+runcmd:
+  - |
+    if sh -eu /var/lib/example-setup.sh > /var/log/example-setup.log 2>&1; then said=succeeded; else said=failed; fi
+    # What has been written has to be on the disk before the machine may be powered off.
+    sync
+    curl -fsS -m 30 --retry 3 -d "" http://169.254.169.254/$said

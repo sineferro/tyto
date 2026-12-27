@@ -98,7 +98,8 @@ func TestCommandLine(t *testing.T) {
 }
 
 // The whole command line of a guest that has every device there is, as each of its processes is given it: what the settings
-// are proved with leads its redirected port nowhere, and a boot that finds nothing has the devices of no disk, card or port.
+// are proved with leads its redirected port nowhere and has no rule for the metadata address, which the program is asked about
+// then, and a boot that finds nothing has the devices of no disk, card or port.
 func TestWholeCommandLine(t *testing.T) {
 	r := newRig(t)
 	s := r.settings()
@@ -122,13 +123,13 @@ func TestWholeCommandLine(t *testing.T) {
 			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
 			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d"}
 	}
-	devices := func(redirect string) []string {
+	devices := func(rule, redirect string) []string {
 		return []string{
 			"-drive", "if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=" + r.dir + "/disk0.raw",
 			"-device", "nvme,drive=disk0,serial=S-1,addr=0x11.0,multifunction=on",
 			"-drive", "if=none,id=disk1,format=raw,discard=unmap,detect-zeroes=unmap,file=" + r.dir + "/disk1.raw",
 			"-device", "nvme,drive=disk1,serial=S-2,addr=0x11.1,multifunction=on",
-			"-netdev", "user,id=net0,ipv6=off,tftp=" + r.root + ",bootfile=boot.efi",
+			"-netdev", "user,id=net0,ipv6=off,tftp=" + r.root + ",bootfile=boot.efi" + rule,
 			"-device", "virtio-net-pci,netdev=net0,id=nic0,mac=52:54:00:12:34:56,addr=0x10.0,multifunction=on",
 			"-netdev", "user,id=net1,ipv6=off,restrict=on",
 			"-device", "virtio-net-pci,netdev=net1,id=nic1,mac=52:54:00:12:34:57,addr=0x10.1,multifunction=on",
@@ -157,9 +158,9 @@ func TestWholeCommandLine(t *testing.T) {
 			t.Errorf("%s:\ngot  %q\nwant %q", what, got, want)
 		}
 	}
-	holds("the proof of the settings", base("vars.fd"), devices("null,id=redir1"), last)
+	holds("the proof of the settings", base("vars.fd"), devices("", "null,id=redir1"), last)
 	v.Do(order(backend.Start, 1))
-	holds("a start", base("vars.fd"), devices("socket,id=redir1,path=/e/usb1.sock,reconnect-ms=500"), last)
+	holds("a start", base("vars.fd"), devices(closedRule, "socket,id=redir1,path=/e/usb1.sock,reconnect-ms=500"), last)
 	v.Do(backend.Order{Op: backend.Reset, Start: 1, Resets: 1, Boot: backend.Boot{Nothing: true}})
 	holds("a boot that finds nothing", base("vars-none.fd"), last)
 }

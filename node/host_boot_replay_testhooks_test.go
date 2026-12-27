@@ -49,7 +49,8 @@ type bootReplay struct {
 func replayedBoots(t *testing.T) *bootReplay {
 	t.Helper()
 	cfg, p := hostRunnable(t)
-	cfg.Host.Network = &vm.Network{HTTP: bootAddress}
+	// Open, as the program would else be asked for more than it was as it was recorded.
+	cfg.Host.Network = &vm.Network{HTTP: bootAddress, Metadata: vm.MetadataOpen}
 	path, err := filepath.Abs(filepath.Join("..", "machine", "vm", "testdata", "boot.rec"))
 	testkit.Must(t, err)
 	b := &bootReplay{t: t, prog: p, path: path, vars: filepath.Join(cfg.Host.Directory, "node-1", "vars.fd"),

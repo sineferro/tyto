@@ -126,7 +126,10 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		}
 		args = append(commandLine(v.set.Accelerator, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
 			!v.set.NoSandbox),
-			networkArgs(v.cards, v.cfg.Network)...)
+			networkArgs(v.cards, v.cfg.Network, v.closing)...)
+		if v.closing {
+			args = append(args, v.metadataArgs()...)
+		}
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 		if host {
 			fits, with = v.fit()
@@ -263,6 +266,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.goroutine(func() { v.watch(p) })
 		if v.cfg.IPMI != nil {
 			v.bridge(p)
+		}
+		if v.closing && !p.nothing {
+			v.serveMetadata(p)
 		}
 	}
 	return p, nil

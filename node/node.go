@@ -28,6 +28,7 @@ import (
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
@@ -141,13 +142,14 @@ type Node struct {
 	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
-	faults         *fault.Table   // kept across lives, as the operator set them
-	pins           *pins.Pins     // operator state: a restart keeps them
-	ledger         *update.Ledger // the firmware updates the controllers took, and the images expected
-	host           hostBackend    // the virtual machine or the program that runs the host, nil for none
-	hostDisks      int            // the drives the VM was given
-	bmc            bmc            // how the node drives the controller that answers as its BMC
-	behind         *emulatedBMC   // the emulated controller behind it, nil for none
+	faults         *fault.Table       // kept across lives, as the operator set them
+	pins           *pins.Pins         // operator state: a restart keeps them
+	ledger         *update.Ledger     // the firmware updates the controllers took, and the images expected
+	host           hostBackend        // the virtual machine or the program that runs the host, nil for none
+	hostDisks      int                // the drives the VM was given
+	setup          *cloudinit.Service // what sets the VM's guest up; nil without a setup
+	bmc            bmc                // how the node drives the controller that answers as its BMC
+	behind         *emulatedBMC       // the emulated controller behind it, nil for none
 	// att is what the controllers attest with, which outlives each life and each model: the test CA, the node's number, the
 	// symptoms the operator armed, which a restart keeps and a snapshot does not hold, and the machine's state as the node
 	// first started, which the captured measurements are of. The parts stay the ones measured then across a level move.
@@ -278,6 +280,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
+		n.tree = tagged(cfg, bp, n.tree)
 		if n.model, err = n.modelOf(bp, r, n.tree); err != nil {
 			return nil, err
 		}

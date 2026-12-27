@@ -17,6 +17,7 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
@@ -71,6 +72,61 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("network %+v, %v; want none", got.Network, err)
 		}
 	})
+	t.Run("metadata", func(t *testing.T) {
+		seeds := t.TempDir()
+		for text, want := range map[string]vm.Network{
+			"metadata: open":                  {Metadata: vm.MetadataOpen},
+			"metadata: \"127.0.0.1:8080\"":    {Metadata: "127.0.0.1:8080"},
+			"metadata: \"unix:/run/m%n\"":     {Metadata: "unix:/run/m%n"},
+			"metadata: \"unix:run/m\"":        {Metadata: "unix:DIR/run/m"},
+			"setup: " + seeds:                 {Setup: seeds},
+			"setup: ., tftp: .":               {Setup: "DIR", TFTP: "DIR"},
+			"tftp: ., metadata: \"[::1]:80\"": {TFTP: "DIR", Metadata: "[::1]:80"},
+		} {
+			for _, in := range []string{"network: {%s}\n", "cards: {a: {%s}}\n"} {
+				path := vmFile(t, "qemu: q\ndirectory: d\n"+fmt.Sprintf(in, text))
+				want := want
+				for _, s := range []*string{&want.Metadata, &want.Setup, &want.TFTP} {
+					*s = strings.ReplaceAll(*s, "DIR", filepath.Dir(path))
+				}
+				h, err := hostSettings(path)
+				if err != nil {
+					t.Errorf("%s: %v", text, err)
+					continue
+				}
+				got := h.Cards["a"]
+				if h.Network != nil {
+					got = *h.Network
+				}
+				if got != want {
+					t.Errorf("%s: %+v, want %+v", text, got, want)
+				}
+			}
+		}
+	})
+	for text, want := range map[string]string{
+		"network: {metadata: }":                      "metadata is open, or",
+		"network: {metadata: \"\"}":                  "metadata is open, or",
+		"network: {metadata: closed}":                "metadata is open, or",
+		"network: {metadata: \"http://h:80\"}":       "metadata is open, or",
+		"network: {setup: }":                         "metadata is open, or",
+		"network: {setup: absent}":                   "setup is a directory, and it is there",
+		"network: {setup: vm.yaml}":                  "setup is a directory, and it is there",
+		"network: {setup: ., metadata: open}":        "two services for one address",
+		"network: {setup: ., tap: tap0}":             "not for one on a tap or a cable",
+		"network: {metadata: open, tap: tap0}":       "not for one on a tap or a cable",
+		"cards: {a: {setup: ., socket: x, peer: y}}": "not for one on a tap or a cable",
+		"cards: {a: {setup: absent}}":                "setup is a directory, and it is there",
+		"cards: {a: {setup: .}, b: {setup: .}}":      "a guest is set up once",
+		"network: {setup: ., bootfile: b}":           "a boot file needs a directory",
+	} {
+		t.Run("refused: "+text, func(t *testing.T) {
+			if _, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\n"+text+"\n")); exit.Code(err) != 2 ||
+				!strings.Contains(err.Error(), want) {
+				t.Errorf("%v, want %q", err, want)
+			}
+		})
+	}
 	t.Run("T-HOST-085", func(t *testing.T) {
 		path := vmFile(t, "qemu: q\ndirectory: d\ncards:\n"+
 			"  \"1\": {socket: run/a%n, peer: /site/b, speed: 25000}\n"+
@@ -507,6 +563,17 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a seed that cannot be served is named, and a program that cannot lead a guest to it is told of as that",
+		func(t *testing.T) {
+			for want, err := range map[string]error{"setup: the seed of node-3: user_data: ": &cloudinit.SeedError{
+				Machine: "node-3", File: "user_data", Err: errors.New("why")},
+				"cannot lead a guest to a service": vm.ErrNoMetadata} {
+				got := hostRefused(errors.Join(node.ErrHost, err), true)
+				if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
+					t.Errorf("the refusal is %v, want %s in it", got, want)
+				}
+			}
+		})
 	t.Run("a program without the device of a slot is told of as that", func(t *testing.T) {
 		if err := hostRefused(errors.Join(node.ErrHost, vm.ErrNoSlots), true); !strings.Contains(err.Error(), "vfio-user-pci") {
 			t.Errorf("the refusal is %v", err)

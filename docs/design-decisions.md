@@ -154,6 +154,11 @@ leaves the node as it was and a test never runs on half a state.
 an operating system sees of its own hardware. QEMU's guest agent would have to be pushed to from outside, vsock needs a kernel
 module on the host, fw_cfg does not change while a guest runs, and a disk would be a drive that the BMC does not list.
 
+**A cloud's metadata address is closed to a guest unless its user opens it.** Nobody who boots an image under a simulator means to
+hand it the credentials of the machine below, and nobody would notice that it had them. So the safe state is the one that needs no
+setting, and where the QEMU at hand cannot give it, the log says so rather than that a working setup stops. What serves a guest there
+answers over a socket that QEMU holds open, and not by a program that QEMU starts for each connection, which its sandbox denies.
+
 **Divergence is the model differing from the hardware.** Where tyto answers otherwise than the real platform would, the
 platform tree states it in `divergences.yaml`, and a run lists it. A gap that is stated is a gap a test can account
 for.

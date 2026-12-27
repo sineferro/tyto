@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
 )
@@ -91,11 +92,50 @@ type networkFile struct {
 	TFTP     string `yaml:"tftp"`
 	Bootfile string `yaml:"bootfile"`
 	HTTP     string `yaml:"http"`
+	// Metadata is what the guest finds at a cloud's metadata address, and Setup the directory of the seeds of its setup. Each is
+	// nil where the file has none.
+	Metadata *string `yaml:"metadata"`
+	Setup    *string `yaml:"setup"`
 }
 
 func (n networkFile) network(at func(string) string) vm.Network {
-	return vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
+	out := vm.Network{Tap: n.Tap, TFTP: at(n.TFTP), Bootfile: n.Bootfile, HTTP: n.HTTP}
+	if n.Metadata != nil {
+		out.Metadata = *n.Metadata
+		if path, ok := strings.CutPrefix(out.Metadata, "unix:"); ok {
+			out.Metadata = "unix:" + at(path)
+		}
+	}
+	if n.Setup != nil {
+		out.Setup = at(*n.Setup)
+	}
+	return out
 }
+
+// misled is why what n, as the mapping m gives it, has the guest find at the metadata address cannot be, "" where it can.
+func (n networkFile) misled(m *yaml.Node, on vm.Network) string {
+	metadata, setup := keyed(m, "metadata"), keyed(m, "setup")
+	other := on
+	other.Metadata, other.Setup = "", ""
+	switch {
+	case !metadata && !setup:
+		return ""
+	case blank(n.Metadata, m, "metadata") || blank(n.Setup, m, "setup"):
+		return metadataRules
+	case on.Tap+on.Socket+on.Peer != "":
+		return "metadata and setup are for a card on the program's own network, and not for one on a tap or a cable, whose " +
+			"guest reaches only what is there"
+	case metadata && setup:
+		return "metadata and setup are two services for one address: give one of them"
+	case other.Check() == nil && on.Check() != nil:
+		return metadataRules
+	}
+	return ""
+}
+
+const metadataRules = "metadata is open, or the service that the guest finds at " + vm.MetadataAddress + ": unix: and the " +
+	"path of a socket, no longer than a unix socket's may be, or a host and port; left out, the guest finds nothing there. " +
+	"setup is a directory, and it is there"
 
 var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 5, KeyWork: 1 << 10}
 
@@ -227,6 +267,9 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	if n := f.Network; n != nil {
 		first := n.network(at)
 		h.Network = &first
+		if why := n.misled(valued(doc, "network"), first); why != "" {
+			return bad(why)
+		}
 		if first.Check() != nil {
 			return bad("network cannot be used: " + networkRules)
 		}
@@ -236,6 +279,7 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 			return bad("cards is a mapping with a mapping for each card, in place of network")
 		}
 		h.Cards = map[string]vm.Network{}
+		setups := 0
 		for port, c := range f.Cards {
 			if port == "" {
 				return bad("cards names each card by the Id of its EthernetInterface, which is not empty")
@@ -244,11 +288,20 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 				return bad("cards is a mapping with a mapping for each card, in place of network")
 			}
 			n := c.network(at)
+			if why := c.misled(valued(valued(doc, "cards"), port), n); why != "" {
+				return bad(why)
+			}
+			if n.Setup != "" {
+				setups++
+			}
 			if n.Check() != nil || c.Outside && n.Tap+n.Socket+n.Peer != "" || c.Model != nil && n.Model == "" {
 				return bad("a card in cards cannot be used: socket and peer are two paths, given both, and exclude the " +
 					"rest, a speed is in Mb/s, a model is virtio or e1000e, whose speed is 1000, " + networkRules)
 			}
 			h.Cards[port] = n
+		}
+		if setups > 1 {
+			return bad("setup is of one card in cards: a guest is set up once")
 		}
 	}
 	if keyed(doc, "slots") {
@@ -415,12 +468,18 @@ func hostRefused(err error, sandboxed bool) error {
 		return exit.Usagef("--vm: slot %d names %q, which is no part of the machine: give the name of one of the components in "+
 			"the platform's hardware.yaml, or no part", part.Slot, part.Part)
 	}
+	if seed, ok := errors.AsType[*cloudinit.SeedError](err); ok {
+		return exit.Usagef("--vm: setup: %v", seed)
+	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
 		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket, a " +
 			"slot's control socket counted"},
 		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
 		{vm.ErrNoFunctions, "the vfio-user-pci of the program in qemu cannot be a virtual function (sriov-pf), which functions " +
 			"in slots needs"},
+		{vm.ErrNoMetadata, "the program in qemu cannot lead a guest to a service at " + vm.MetadataAddress + ", which " +
+			"setup, and metadata with a service, need: take the project's QEMU, a release whose guestfwd takes an address " +
+			"outside of the guest's network, or leave the key out"},
 		{node.ErrNoPCILayout, "pci-layout is given, and the platform tree has no PCI layout for the computer at this bundle"},
 		{vm.ErrNoLayout, "pci-layout is given, and nothing of the computer's PCI layout can be shown"},
 		{vm.ErrNoPCI, "the program in qemu lacks a device that pci-layout needs, such as pcie-placeholder"},
@@ -428,8 +487,9 @@ func hostRefused(err error, sandboxed bool) error {
 		{vm.ErrFirmware, "the firmware files in code and vars, or beside the program, are not readable"},
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},
 		{vm.ErrDirectory, "the directory cannot be made, or it or a file in it cannot be read or written"},
-		{vm.ErrLongDirectory, "the directory is too long: a socket is made in the node's part of it, for functions in slots or " +
-			"for the guest's IPMI, whose whole path may be no longer than a unix socket's"},
+		{vm.ErrLongDirectory, "the directory is too long: a socket is made in the node's part of it, for functions in " +
+			"slots, for the guest's IPMI or for a service at the metadata address, whose whole path may be no longer than " +
+			"a unix socket's"},
 		{vm.ErrInUse, "the directory is in use by another node or process"},
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
 		{vm.ErrNoKVM, "accelerator is kvm, and /dev/kvm is not there or cannot be opened by this user for reading and writing: " +
