@@ -481,8 +481,9 @@ Content-Type: application/json
 {"serialNumber":"SYN-NIC-0002","partNumber":"NIC-100","mac":"02:00:5e:00:30:01","guid":"02:00:5e:03:00:00:30:01"}
 ```
 
-`mac` and `guid` are those of the device's first port, in lower case with colons. Any member may be left out, and what is left out
-stays as the program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
+`mac` and `guid` are those of one port, in lower case with colons. Where the roost names several ports of a part for one of the two,
+and a single one for the other, it is that one. With several for both neither is told, as nothing says which one the device has. Any
+member may be left out, and what is left out stays as the program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
 
 | status | what it says | what the node does |
 |---|---|---|
@@ -499,10 +500,10 @@ stays as the program has it: `{}` changes nothing, and is sent for a part withou
   gave it stay: the node says who the card is, and does not make it a new one.
 - **What is told** is what the machine has of the part that the slot names, at that moment: `q:card1.serial`, `.part-number`,
   `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by `board`, or that
-  carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent where no row binds
-  one, where it cannot be read, where the text is no such number, as `N/A` or a group's address, or where the part has a MAC
-  address, or a port's GUID, at more than one port, as nothing says which is the first. None is made up, and the device has its
-  own then.
+  carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent where no row
+  binds one, where it cannot be read, where the text is no such number, as `N/A` or a group's address, or where the part has a
+  MAC address and a port's GUID at more than one port each, as nothing says which one the device has. None is made up, and the
+  device has its own then.
 - **When.** At each start of QEMU for the host, before it, and before a part that is back is put in. The run that proves the
   settings tells nobody. Another [bundle](operator.md#move-to-another-bundle) may show a number that the one before had no row
   for: the program is told it at the next connection. A restore needs the computer off, so the next power-on tells what was
