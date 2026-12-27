@@ -356,7 +356,9 @@ func TestSurfaceSettled(t *testing.T) {
 			act    func(t *testing.T, r *replay)
 			want   func(t *testing.T, r *replay)
 		}{
-			"a set": {func(*testing.T, *replay) {}, func(t *testing.T, r *replay) { wantSet(t, r.n, "crashed", "") }, refused},
+			// Each makes an operator call before the gate is armed, after which the gate has looked at the start's surface.
+			"a set": {func(t *testing.T, r *replay) { wantSet(t, r.n, "up", "") },
+				func(t *testing.T, r *replay) { wantSet(t, r.n, "crashed", "") }, refused},
 			"an advance that ends a stuck state": {func(t *testing.T, r *replay) { wantSet(t, r.n, "stuck", "1m") },
 				func(t *testing.T, r *replay) { advancedBy(t, r.n, "1m") }, refused},
 			"a reset of the controller": {func(t *testing.T, r *replay) { wantSet(t, r.n, "crashed", "") },
