@@ -47,12 +47,12 @@ func (m *Core) counters() {
 	}
 }
 
-// undergo is part, or every part where part is "", going through evs: each of its counters whose row names one resets,
-// and its condition and the health it keeps end where the platform says one of them ends them.
+// undergo is part, or every part that is fed where part is "", going through evs: each of its counters whose row names one
+// resets, and its condition and the health it keeps end where the platform says one of them ends them.
 func (m *Core) undergo(tx *txn, part string, evs ...string) {
 	for _, c := range m.sig.counts {
 		named := slices.ContainsFunc(evs, func(ev string) bool { return slices.Contains(c.resetOn, ev) })
-		if (part == "" || c.part == part) && named {
+		if (part == "" && !m.unfed(tx.lostFeeds, c.part) || c.part == part) && named {
 			c.reset(tx)
 		}
 	}

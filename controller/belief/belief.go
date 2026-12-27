@@ -304,7 +304,7 @@ func (b *Machine) Took(c machine.Command, at time.Time, targets []statekey.Key, 
 	}
 	var due []*pending
 	b.deferred = slices.DeleteFunc(b.deferred, func(d *pending) bool {
-		if d.after <= b.told && b.hits(d.until, c) {
+		if d.after <= b.told && b.hits(d.until, c, targets) {
 			due = append(due, d)
 			return true
 		}
@@ -389,8 +389,9 @@ func (b *Machine) patterned(r platform.DesyncEffect, n int) bool {
 }
 
 // hits says whether c is the event named until: of the controller's own computer, of the node's mains, or for
-// controller-reset, of the controller.
-func (b *Machine) hits(until string, c machine.Command) bool {
+// controller-reset, of the controller. targets are the keys that c set: a feed that comes back sets the unit's power, but where
+// another gives AC already.
+func (b *Machine) hits(until string, c machine.Command, targets []statekey.Key) bool {
 	switch a := c.Act.(type) {
 	case machine.Reset:
 		switch until {
@@ -406,7 +407,7 @@ func (b *Machine) hits(until string, c machine.Command) bool {
 	case machine.Install: // which resets the computer as it begins
 		return until == "host-reset" && a.Computer == b.computer
 	case machine.Feed:
-		return until == "ac-cycle" && a.On
+		return until == "ac-cycle" && a.On && slices.Contains(targets, statekey.UnitPower)
 	case machine.Power:
 		return until == "power-on" && a.Op == machine.On && a.Computer == b.computer
 	}

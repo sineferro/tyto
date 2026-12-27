@@ -149,21 +149,22 @@ var callTexts = map[string]callText{
 	},
 	"machine-ac-loss": {
 		group: groupMachine, summary: "Cut an AC feed",
-		text: "Cuts an external feed of the machine. What loses all its power by that goes off, controllers too: " +
-			"they answer nothing, and their sessions end.",
+		text: "Cuts an external feed of the machine. The parts that it alone feeds, such as its power supplies, lose their " +
+			"power, and the rest runs on. The last feed takes the AC with it: every computer and part goes off, " +
+			"controllers too, which answer nothing, and their sessions end.",
 		example: `{"feed":"feed-a"}`, refuses: []string{"bad-body", "invalid"},
 	},
 	"machine-ac-restore": {
 		group: groupMachine, summary: "Bring an AC feed back",
-		text: "Brings back a feed that was cut. The controllers boot. A computer stays off, unless its hardware " +
-			"file has it start with the AC.",
+		text: "Brings back a feed that was cut, and the parts that it feeds have power again. Where the machine had no AC, " +
+			"the controllers boot. A computer stays off, unless its hardware file has it start with the AC.",
 		example: `{"feed":"feed-a"}`, refuses: []string{"bad-body", "invalid"},
 	},
 	"machine-ac-cycle": {
 		group: groupMachine, summary: "Cut the AC of a computer and bring it back",
 		text: "Takes the AC of a computer away and brings it back in one instant. The controllers boot and sessions " +
 			"end. A computer that was on starts again, and one that was off stays off. Firmware that waits for an AC " +
-			"cycle becomes active.",
+			"cycle becomes active. A feed that is cut stays so, and the parts that it alone feeds go through nothing.",
 		example: `{"computer":"host"}`, refuses: []string{"bad-body", "invalid"},
 	},
 

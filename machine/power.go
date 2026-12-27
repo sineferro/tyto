@@ -25,11 +25,22 @@ func (a Feed) form(m *Core, _ Source) (scope, bool) {
 	return scope{}, m.hw.Power.Sources[a.Feed].External
 }
 
-// do switches the node's AC. Without AC nothing has power, whatever a part's chart says, and no transition
-// survives; AC coming back is an AC cycle to every part.
+// do switches the feed, and with the last one that was left, or the first one back, the node's AC. Without AC nothing has
+// power, whatever a part's chart says, and no transition survives; AC coming back is an AC cycle to every part that has a feed
+// again. While another feed gives AC, only the parts that this one alone feeds lose their power or have it back.
 func (a Feed) do(m *Core, tx *txn, _ Source) Result {
-	switch node := tx.text(statekey.UnitPower); {
-	case !a.On && node != statekey.ACOff:
+	dark := tx.text(statekey.UnitPower) == statekey.ACOff
+	switch gone := dark || slices.Contains(tx.lostFeeds, a.Feed); {
+	case a.On != gone:
+		if a.On { // it is there already, which a hook that waits for AC takes for its return
+			tx.put(statekey.UnitPower, tx.text(statekey.UnitPower))
+		}
+	case !a.On && !m.lastFeed(tx.lostFeeds, a.Feed):
+		m.unfeed(tx, a.Feed)
+	case a.On && !dark:
+		m.feedAgain(tx, a.Feed)
+	case !a.On:
+		tx.lostFeeds = nil
 		tx.put(statekey.UnitPower, statekey.ACOff)
 		m.undergo(tx, "", lost...)
 		m.interrupt(tx, m.pl.parts)
@@ -48,7 +59,8 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 		for id := range m.hw.Computers {
 			m.told(tx, id, backend.Kill)
 		}
-	case a.On && node == statekey.ACOff:
+	default:
+		tx.lostFeeds = slices.DeleteFunc(m.feeds(), func(f string) bool { return f == a.Feed })
 		tx.put(statekey.UnitPower, statekey.Standby)
 		m.undergo(tx, "", "ac-restore", string(ACCycle))
 		m.realise(tx, m.pl.parts, string(ACCycle)) // a computer that comes on with AC is to find it made
@@ -57,6 +69,86 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 		m.supply(tx, m.pl.parts)
 	}
 	return Result{}
+}
+
+// feeds are the external feeds of the hardware, sorted.
+func (m *Core) feeds() []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(m.hw.Power.Sources)),
+		func(f string) bool { return !m.hw.Power.Sources[f].External })
+}
+
+// lastFeed says whether every external feed but feed is one of lost.
+func (m *Core) lastFeed(lost []string, feed string) bool {
+	return !slices.ContainsFunc(m.feeds(), func(f string) bool { return f != feed && !slices.Contains(lost, f) })
+}
+
+// CutsAC says whether the loss of feed now would leave the machine with no AC, as it has none already where it has lost all.
+func (m *Core) CutsAC(feed string) (cuts bool) {
+	m.submit(func() {
+		cuts = m.hw.Power.Sources[feed].External &&
+			(m.head.text(statekey.UnitPower) == statekey.ACOff || m.lastFeed(m.lostFeeds, feed))
+	})
+	return cuts
+}
+
+// unfed says whether part has no power as the feeds of lost are: every source that feeds it is one of them, or, where none
+// feeds it, what it takes its power through has none, the part above it in its chart or else the board that carries it.
+func (m *Core) unfed(lost []string, part string) bool {
+	if len(lost) == 0 || part == "" {
+		return false
+	}
+	fed := false
+	for source, parts := range m.hw.Power.Graph {
+		if slices.Contains(parts, part) {
+			if !slices.Contains(lost, source) {
+				return false
+			}
+			fed = true
+		}
+	}
+	if ch, charted := m.hw.Statechart[part]; charted && !fed {
+		return m.unfed(lost, ch.Parent)
+	}
+	return fed || m.unfed(lost, m.hw.Components[part].Board)
+}
+
+// fedBy are the parts that have power as the feeds of with are lost and none as those of without are.
+func (m *Core) fedBy(with, without []string) []string {
+	return slices.DeleteFunc(slices.Clone(m.pl.parts), func(p string) bool { return m.unfed(with, p) || !m.unfed(without, p) })
+}
+
+// unfeed takes a feed that is not the last, and with it all power of the parts that no other source feeds.
+func (m *Core) unfeed(tx *txn, feed string) {
+	was := tx.lostFeeds
+	tx.lostFeeds = slices.Sorted(slices.Values(append(slices.Clone(was), feed)))
+	parts := m.fedBy(was, tx.lostFeeds)
+	m.interrupt(tx, parts)
+	for _, p := range parts {
+		m.undergo(tx, p, lost...)
+		if k := statekey.Region(p, statekey.PowerRegion); m.pl.owner[k] != "" {
+			tx.put(k, statekey.PowerOff)
+		}
+		if k := statekey.Region(p, statekey.BootProgress); tx.text(k) != "" {
+			m.progress(tx, p, statekey.BootNone, tx.at)
+		}
+	}
+}
+
+// feedAgain brings a feed back to a machine that has AC, which is an AC cycle to the parts that had no power without it.
+func (m *Core) feedAgain(tx *txn, feed string) {
+	was := tx.lostFeeds
+	tx.lostFeeds = slices.DeleteFunc(slices.Clone(was), func(f string) bool { return f == feed })
+	parts := m.fedBy(tx.lostFeeds, was)
+	for _, p := range parts {
+		m.undergo(tx, p, "ac-restore", string(ACCycle))
+	}
+	m.realise(tx, parts, string(ACCycle))
+	for _, p := range parts {
+		if !slices.Contains(parts, m.hw.Statechart[p].Parent) { // which passes it on
+			m.deliver(tx, p, "ac-restore")
+		}
+	}
+	m.supply(tx, parts)
 }
 
 // Power is a power request to a computer.
@@ -152,7 +244,8 @@ func (m *Core) supply(tx *txn, parts []string) {
 		if _, held := m.pl.known[k]; !held {
 			continue
 		}
-		if _, out := tx.get(statekey.Faulted(p, statekey.FaultAbsent)); out || tx.text(statekey.UnitPower) == statekey.ACOff {
+		if _, out := tx.get(statekey.Faulted(p, statekey.FaultAbsent)); out || tx.text(statekey.UnitPower) == statekey.ACOff ||
+			m.unfed(tx.lostFeeds, p) {
 			continue
 		}
 		n, _ := strconv.ParseUint(tx.text(k), 10, 64)
@@ -259,6 +352,8 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 // a computer in the middle of a reset comes back from and one in the middle of a power request does not. A host reset or a DC
 // cycle leaves a computer that is off so, or turns it on where the hardware says that it does, which a second one then asks for
 // again. One that is forced passes the guard of that power-on as it does its own; one that can be skipped is for its own alone.
+// An AC cycle takes and returns the feeds that the machine has: one that is lost stays so, and what has no power without it goes
+// through nothing.
 func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	key, ev := statekey.Region(a.Target, statekey.PowerRegion), string(a.Class)
 	on := tx.text(key) == statekey.PowerOn
@@ -399,7 +494,8 @@ func (m *Core) follow(tx *txn) {
 }
 
 // constrained names the first power constraint, by id, that refuses the request ev; "" when none does. A part
-// is healthy while it is present and its power region, if it has one, is on; it is asked only of a node with AC.
+// is healthy while it is present, a feed it has is there and its power region, if it has one, is on; it is asked only of a node
+// with AC.
 func (m *Core) constrained(tx *txn, ev string) string {
 	absent := func(id string) bool { _, ok := tx.get(statekey.Faulted(id, statekey.FaultAbsent)); return ok }
 	for _, r := range m.pl.rules {
@@ -409,7 +505,8 @@ func (m *Core) constrained(tx *txn, ev string) string {
 		n := 0
 		for _, id := range m.pl.parts {
 			v, charted := tx.get(statekey.Region(id, statekey.PowerRegion))
-			if m.hw.Components[id].Kind == r.Kind && !absent(id) && (!charted || v.Text == statekey.PowerOn) &&
+			if m.hw.Components[id].Kind == r.Kind && !absent(id) && !m.unfed(tx.lostFeeds, id) &&
+				(!charted || v.Text == statekey.PowerOn) &&
 				tx.text(statekey.Region(id, statekey.HealthRegion)) != statekey.HealthCritical {
 				n++
 			}

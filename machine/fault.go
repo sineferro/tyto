@@ -443,6 +443,9 @@ func (m *Core) heal(tx *txn, part string, evs []string) {
 		parts = []string{part}
 	}
 	for _, p := range parts {
+		if part == "" && m.unfed(tx.lostFeeds, p) {
+			continue
+		}
 		h, k := statekey.Region(p, statekey.HealthRegion), statekey.Region(p, statekey.KeptHealth)
 		if v, ok := tx.get(h); ok && ends && v.Text != statekey.HealthOK {
 			tx.put(h, statekey.HealthOK)

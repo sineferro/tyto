@@ -467,6 +467,32 @@ func TestDesyncLandsAt(t *testing.T) {
 			}
 		})
 	}
+	for _, c := range []struct {
+		name  string
+		acts  []machine.Act
+		lands bool
+	}{
+		{"the return of a feed beside one that gave AC all along", []machine.Act{machine.Feed{Feed: "spare"},
+			machine.Feed{Feed: "spare", On: true}}, false},
+		{"the return of one feed of two that were lost", []machine.Act{machine.Feed{Feed: "spare"}, machine.Feed{Feed: "feed"},
+			machine.Feed{Feed: "spare", On: true}}, true},
+		{"the return of a feed that was never lost", []machine.Act{machine.Feed{Feed: "feed", On: true}}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := rule("boot-order", platform.DesyncDeferred)
+			r.Until = "ac-cycle"
+			w := worldOf(t, "s", r)
+			w.sources["spare"] = platform.PowerSource{External: true}
+			w.arm("boot-order", 1)
+			w.write("b", "a")
+			for _, act := range c.acts {
+				w.operate(act)
+			}
+			if landed := w.order() == orderBA; landed != c.lands {
+				t.Errorf("landed = %v, want %v", landed, c.lands)
+			}
+		})
+	}
 	t.Run("an AC cycle of any computer lands what waits for one", func(t *testing.T) {
 		r := rule("boot-order", platform.DesyncDeferred)
 		r.Until = "ac-cycle"

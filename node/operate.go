@@ -160,7 +160,7 @@ func (n *Node) acOff() bool { return n.model.acOff() }
 // cutsAC says whether a, a Feed or an AC cycle, takes the machine's AC.
 func (mo *model) cutsAC(a machine.Act) bool {
 	if f, ok := a.(machine.Feed); ok {
-		return !f.On && mo.pl.Hardware.Power.Sources[f.Feed].External
+		return !f.On && mo.m.CutsAC(f.Feed)
 	}
 	r, _ := a.(machine.Reset)
 	_, known := mo.pl.Hardware.Computers[r.Target]

@@ -340,7 +340,7 @@ it, the node is as it was, sessions included.
 
 ### Lose the AC
 
-The controllers are powered by the machine. `machine-ac-loss` takes the AC from a feed: the computers lose their power, and the
+The controllers are powered by the machine. `machine-ac-loss` takes the AC from the feed: the computers lose their power, and the
 controllers go dark with them. While the AC is lost the BMC answers nothing at all: it drops every connection unanswered, a
 write or a login included, and every session ends. `machine-ac-restore` brings the AC back; the computers stay off, unless the
 hardware file has one start with the AC, and each controller boots as after its reset, for the boot its platform's wiring gives
@@ -349,8 +349,17 @@ loss are gone. `machine-ac-cycle` is a loss and a return in one instant: the con
 under way when the AC changes lands before the change, and one still waiting is dropped; only a read already under way may be
 answered across it.
 
+A machine with several external feeds, one for half of its power supplies and one for the other, has AC while one of them is
+left. The loss of a feed takes the power of the parts that no other source feeds, and of what they carry, and the computers,
+the controllers and their sessions go on. A supply without input counts as a failed one does for the constraints of the
+hardware file: with too few left they refuse the requests that they name, and what runs goes on running. The BMC shows it where
+the platform binds the `power` of a supply, as its `LineInputStatus`, the health of its redundancy set or the state of an IPMI
+sensor. Only the loss of the last feed is the loss of the AC above, in whatever order they go, and the first one back returns
+it, to the parts that this feed feeds. Each later one is an AC cycle to its own parts alone: firmware that waits for one becomes
+active in them. `machine-ac-cycle` takes and returns the feeds that the machine has at that time, and a lost one stays lost.
+
 A snapshot taken while the AC is lost restores with the controllers dark; one taken with AC restores them up, with no
-boot.
+boot. A feed that was lost beside another is lost again.
 
 ### A new part has its own numbers
 
