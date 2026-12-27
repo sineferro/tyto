@@ -324,6 +324,39 @@ func (p Parts) following(part string, stated map[statekey.Key]string, drawn bool
 	return lacked, own
 }
 
+// Kept is the first of the keys stated, which Check took, whose address another part has at the start and has still, where the
+// node is not drawn. So has another number of the part's own, unless one of the two is the card's and the other its port's.
+func (p Parts) Kept(stated map[statekey.Key]string) (statekey.Key, bool) {
+	addressAt := func(k statekey.Key, text string) string {
+		if _, f := p.partOf(k); f == statekey.UUIDKind {
+			return ""
+		}
+		return AddressOf(p.digitsAt(k, text))
+	}
+	stays := map[string][]statekey.Key{} // by address
+	for k, v := range p.begun {
+		part, _ := p.partOf(k)
+		lacked, _ := p.following(part, stated, false)
+		if _, given := stated[k]; !given && !slices.Contains(lacked, k) {
+			stays[addressAt(k, v.Text)] = append(stays[addressAt(k, v.Text)], k)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(stated)) {
+		address := addressAt(k, stated[k])
+		if address == addressAt(k, p.begun[k].Text) {
+			continue
+		}
+		part, f := p.partOf(k)
+		if slices.ContainsFunc(stays[address], func(at statekey.Key) bool {
+			other, kind := p.partOf(at)
+			return other != part || kind == f
+		}) {
+			return k, true
+		}
+	}
+	return "", false
+}
+
 // Renames gives the function that writes a text of the capture as a node with these numbers shows it, where that text is the
 // serial number of one of their keys at the start, in any case, or holds another number of theirs or one made from the same
 // address. Exact is a text to be shown in its own case, as one that is not the start's is. A number that two keys started with,

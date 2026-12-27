@@ -184,3 +184,30 @@ func TestStatedRefused(t *testing.T) {
 		})
 	}
 }
+
+// On a node that shows its capture as it is but for what is stated, no address may be stated that another part has there still.
+func TestStatedKept(t *testing.T) {
+	rig := modelledCfg(t, machines.CraftedNamed(t, "integrity", machines.Replace("platforms/integrity/controllers/bmc/L1.yaml",
+		`"q:nic1.guid.2"`, `"q:accel1.guid.2"`)), "b1")
+	const accel = "02:00:5E:00:20:02"
+	for name, c := range map[string]struct {
+		parts map[string]map[string]string
+		drawn bool
+		at    string // where it is refused
+	}{
+		"which another part has":       {map[string]map[string]string{"nic1": {"mac.P1": accel}}, false, `node 1, "nic1", "mac.P1": `},
+		"which it is given up by":      {map[string]map[string]string{"nic1": {"mac.P1": accel}, "accel1": {"guid.2": "02005e0300003002"}}, false, ""},
+		"which is drawn for that part": {map[string]map[string]string{"nic1": {"mac.P1": accel}}, true, ""},
+	} {
+		t.Run("one "+name, func(t *testing.T) {
+			nodes, err := rig.Bind(t, Replicas{Count: 1, Deployment: "lab", Deployed: c.drawn, Stated: given{1: c.parts}},
+				clock.NewDriven(epoch))
+			for _, n := range nodes {
+				n.Close()
+			}
+			if c.at == "" && err != nil || c.at != "" && (!errors.Is(err, ErrKept) || !strings.HasPrefix(err.Error(), c.at)) {
+				t.Errorf("Bind = %v, want a refusal at %q", err, c.at)
+			}
+		})
+	}
+}

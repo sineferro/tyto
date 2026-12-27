@@ -20,6 +20,7 @@ import (
 var (
 	ErrNoNode = errors.New("the run serves no node of this number")
 	ErrNoPart = errors.New("the platform gives no part of this name a number")
+	ErrKept   = errors.New("another part has the address in the capture and keeps it")
 	ErrTwice  = errors.New("the address is stated of another part or port too")
 )
 
@@ -48,8 +49,12 @@ func ofStated(node int, err error) error {
 	if !ok {
 		return err
 	}
-	part, name, _ := strings.Cut(unfit.Key.Name(), ".")
-	return &StatedError{node, part, name, fmt.Errorf("IPMI cannot show it: %w", unfit.Err)}
+	return statedAt(node, unfit.Key, fmt.Errorf("IPMI cannot show it: %w", unfit.Err))
+}
+
+func statedAt(node int, k statekey.Key, err error) *StatedError {
+	part, name, _ := strings.Cut(k.Name(), ".")
+	return &StatedError{node, part, name, err}
 }
 
 // statedNumbers are the numbers given of the nodes of, by the keys of their parts, or a StatedError for the first that cannot be.
@@ -90,6 +95,9 @@ func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string)
 				}
 				out[node][k] = text
 			}
+		}
+		if k, kept := of.Parts.Kept(out[node]); kept && !of.Drawn {
+			return nil, statedAt(node, k, ErrKept)
 		}
 	}
 	return out, nil

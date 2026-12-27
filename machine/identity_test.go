@@ -394,3 +394,38 @@ func TestReplaceIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestKept(t *testing.T) {
+	const uuid = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
+	state := map[statekey.Key]machine.Value{}
+	for id, text := range map[string]string{"nic1.mac.1": "02:00:5e:00:20:01", "nic1.mac.2": "02:00:5e:00:20:02",
+		"nic1.guid": "02005e0300002000", "nic1.guid.2": "02005e0300002002", "nic1.guid.7": "1122334455667701",
+		"nic1.serial": "SN-1", "nic1.uuid": "N/A", "gpu1.guid.1": "02005e0300002001", "gpu1.guid.2": "02005e0300003001",
+		"gpu1.uuid": uuid, "gpu1.serial": "SN-2"} {
+		state[statekey.Quantity(id)] = valid(text)
+	}
+	parts := machine.PartsOf(&platform.Hardware{}, state)
+	for name, c := range map[string]struct {
+		id, text string
+		with     string // what is stated of gpu1.guid.2
+		kept     bool
+	}{
+		"another part's, in another form":            {id: "nic1.mac.1", text: "0200.5e00.3001", kept: true},
+		"another part's that has one stated":         {id: "nic1.mac.1", text: "02:00:5e:00:30:01", with: "02005e0300004001"},
+		"its own from the start, which another has":  {id: "nic1.mac.1", text: "02:00:5e:00:20:01"},
+		"one that its other port moves away from":    {id: "nic1.mac.1", text: "02:00:5e:00:20:02"},
+		"its other port's, which does not follow it": {id: "nic1.guid.2", text: "1122334455667701", kept: true},
+		"its port's, which the card may have":        {id: "nic1.guid", text: "1122334455667701"},
+		"another part's UUID":                        {id: "nic1.uuid", text: uuid},
+		"another part's serial number":               {id: "nic1.serial", text: "SN-2"},
+	} {
+		k := statekey.Quantity(c.id)
+		stated := map[statekey.Key]string{k: c.text}
+		if c.with != "" {
+			stated[statekey.Quantity("gpu1.guid.2")] = c.with
+		}
+		if got, kept := parts.Kept(stated); kept != c.kept || kept && got != k {
+			t.Errorf("%s: %q, %v", name, got, kept)
+		}
+	}
+}
