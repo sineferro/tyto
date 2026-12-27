@@ -20,6 +20,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/controller"
@@ -59,8 +60,9 @@ type Config struct {
 	Index     int        // the node's number in its deployment, from 1; 0 is a lone node's 1
 	Log       io.Writer  // where the node writes its crash markers; nil for nowhere
 	// Place are the values the node shows at the places its platform declares, by name; one not given shows as captured.
-	Place map[string]string
-	view  *recorded.Tree // the capture under the node's own identity; nil serves it as captured
+	Place   map[string]string
+	view    *recorded.Tree          // the capture under the node's own identity; nil serves it as captured
+	numbers map[statekey.Key]string // those that the node's parts start with in place of the numbers that view shows
 	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
 	blueprint func() (*blueprint.Blueprint, error)
 	// GraphQL has the operator API of a modelled node answer questions about its machine.

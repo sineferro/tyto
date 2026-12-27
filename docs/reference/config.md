@@ -267,6 +267,7 @@ standard error and goes on without it.
 | `count` | flag, file | `1` | the number of nodes to serve, from 1 to 64 |
 | `deployment-id` | flag, file |  | the deployment the nodes' identities are drawn for; with --count above 1, or set, each node serves its own |
 | `node-number` | flag, file | `1` | the number in the deployment of the first node served, whose identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id |
+| `identity` | flag, file |  | YAML file of numbers that parts of the nodes start with, real ones too: under nodes, by the node's number and the part, serial, part-number, uuid, guid, mac.\<port\> and guid.\<port\>, as machine-replace takes them; what is left out follows from an address given or is as without the file; only with a modelled node |
 | `place` | flag, file |  | the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured |
 | `test-ca` | flag, file | `false` | attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root |
 | `inventory` | flag, file |  | the file to write each node's record to |

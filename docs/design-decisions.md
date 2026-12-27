@@ -206,6 +206,15 @@ addresses of one maker's prefix all move by one distance in a node of a deployme
 the whole machine, not the card: it needs no guess of which addresses are one card's, and two nodes meet no more often than if
 each address were drawn by itself. Where a move would meet an earlier node, the next one is tried.
 
+**Scattered addresses are numbered in a row by tyto, not by the sanitizer.** A sanitizer that kept distances would tell which
+addresses are of one card, so it draws each by itself. tyto makes machines up, and has the rows of the platform to say which
+addresses are one part's. It numbers those in a row where it draws them, and leaves a capture that is served as it is alone. Whether
+they are scattered is judged by the capture and never by a snapshot, so a restore cannot change the rule.
+
+**What a node is to have by key is worked out first.** The numbers that `--identity` states, those that follow and those in a
+row are one list by the machine's keys. The capture's texts are then swapped by it, which reaches the places that no row binds, and
+the machine starts with it, which reaches a number that a text cannot tell, as the part number that eight cards share.
+
 **Real clients get real time.** A virtual clock suits a scripted driver that triggers each step. A client with its own
 wall-clock timeouts runs against the wall or a scaled clock (`clock-scale`), since advancing virtual time under it would
 test timeouts it never set.

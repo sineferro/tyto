@@ -33,8 +33,9 @@ type Settings struct {
 	Index     int         // the node's number among its replicas
 	Seed      []byte      // the node's, which the replicas share
 	Ledger    *update.Ledger
-	Attesting capability.Attesting // with no Start until the node has had a model
-	NextID    func() int           // the ids of the armed and deferred entries of every controller
+	Attesting capability.Attesting    // with no Start until the node has had a model
+	NextID    func() int              // the ids of the armed and deferred entries of every controller
+	Numbers   map[statekey.Key]string // the numbers that the node's parts start with in place of those of its bodies
 }
 
 // Model is the machine of one node, which is the hardware and outlives every crash of a controller, and the binding its
@@ -59,6 +60,12 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 	d, err := bp.derived.With(ownOf(r, t))
 	if err != nil {
 		return nil, modelRefused(stepDerive, err)
+	}
+	if len(s.Numbers) > 0 {
+		d.Values = maps.Clone(d.Values) // which nodes may share
+		for k, text := range s.Numbers {
+			d.Values[k] = machine.Value{Text: text, Validity: machine.Valid}
+		}
 	}
 	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
@@ -101,6 +108,11 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 		return nil, modelRefused(stepBelief, err)
 	}
 	return mo, nil
+}
+
+// Parts are the numbers of the machine's parts as the capture has them.
+func (bp *Blueprint) Parts() machine.Parts {
+	return machine.PartsOf(&bp.pl.Hardware, bp.derived.Values)
 }
 
 // trees are the PCI functions of each computer that has a layout of them at the bundle.

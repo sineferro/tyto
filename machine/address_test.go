@@ -5,6 +5,7 @@ package machine_test
 import (
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,15 +46,14 @@ func carded(numbers map[string]string, beside string) rigOpts {
 func TestAddressesFollow(t *testing.T) {
 	const beside = "02:00:5e:00:99:03"
 	card := map[string]string{"mac.1": "02:00:5e:00:20:01", "mac.2": "02:00:5e:00:20:02", "mac.3": "02:00:5e:00:20:03",
-		"mac.0":   "02:00:5e:00:20:09",
-		"mac.far": "02:00:5e:10:20:01", "mac.other": "02:00:5f:00:20:01", "mac.under": "02:00:5f:00:20:00",
-		"guid": "02005e0300002000", "guid.2": "02005e0300002002", "guid.7": "1122334455667701", "guid.8": "1122334455667702",
+		"mac.0": "02:00:5e:00:20:09",
+		"guid":  "02005e0300002000", "guid.2": "02005e0300002002", "guid.7": "1122334455667701", "guid.8": "1122334455667702",
 		"uuid": "N/A"}
 	const local, own = `^02:5a:5a:`, `^025a5a0300`
 	for name, c := range map[string]struct{ stated, want map[string]string }{ // want has a pattern where it starts with ^
 		"one stated leads those of its prefix": {map[string]string{"mac.2": "02:00:5e:00:30:02"}, map[string]string{
-			"mac.1": "02:00:5e:00:30:01", "mac.3": "02:00:5e:00:30:03", "mac.far": "02:00:5e:10:30:01",
-			"guid": "02005e0300003000", "guid.2": "02005e0300003002", "mac.other": local}},
+			"mac.1": "02:00:5e:00:30:01", "mac.3": "02:00:5e:00:30:03", "guid": "02005e0300003000",
+			"guid.2": "02005e0300003002"}},
 		"one of another prefix": {map[string]string{"mac.1": "02:11:22:00:30:ff"}, map[string]string{
 			"mac.2": "02:11:22:00:31:00", "guid": "02112203000030fe", "guid.2": "0211220300003100"}},
 		"past the end of the count it goes round": {map[string]string{"mac.1": "02:00:5e:ff:ff:ff"}, map[string]string{
@@ -71,8 +71,6 @@ func TestAddressesFollow(t *testing.T) {
 		"a MAC address leads before the GUID made from it": {
 			map[string]string{"guid.2": "02005e0300004002", "mac.2": "02:00:5e:00:30:02"},
 			map[string]string{"mac.1": "02:00:5e:00:30:01", "guid.2": "02005e0300004002"}},
-		"two prefixes led to one": {map[string]string{"mac.1": "02:11:22:00:30:01", "mac.other": "02:11:22:00:30:04"},
-			map[string]string{"mac.3": "02:11:22:00:30:03", "mac.under": local}},
 		"one that would be all zeros is drawn": {map[string]string{"mac.3": "00:00:00:00:00:02"},
 			map[string]string{"mac.2": "00:00:00:00:00:01", "mac.1": local}},
 		"one that is led to a number stated is drawn": {
@@ -182,6 +180,99 @@ func TestAddressesFollow(t *testing.T) {
 	})
 }
 
+// The addresses of a card that are not near to each other, as a sanitizer draws each by itself, are numbered in a row.
+func TestAddressesInARow(t *testing.T) {
+	const beside = "02:00:5e:00:99:03"
+	card := map[string]string{"mac.P1": "02:00:5e:5a:81:02", "mac.P2": "02:00:5e:5a:07:44", "mac.P10": "02:00:5e:5a:33:90",
+		"guid": "02005e03005ac3d1", "guid.P1": "02005e03005a8102", "guid.P2": "0x02005e03005a0744",
+		"guid.P11": "02005e03005a0001",
+		"guid.x1":  "5a5a5a5a11112222", "guid.x2": "5a5a5a5a99990000"}
+	for name, c := range map[string]struct{ stated, want map[string]string }{
+		"the ports count as a person does, each GUID with its port and the rest behind them": {
+			map[string]string{"mac.P1": "02:11:22:00:30:01"}, map[string]string{"mac.P2": "02:11:22:00:30:02",
+				"mac.P10": "02:11:22:00:30:03", "guid.P1": "0211220300003001", "guid.P2": "0x0211220300003002",
+				"guid.P11": "0211220300003004", "guid": "0211220300003005"}},
+		"any port leads": {map[string]string{"mac.P10": "02:11:22:00:30:03"}, map[string]string{
+			"mac.P1": "02:11:22:00:30:01", "mac.P2": "02:11:22:00:30:02", "guid": "0211220300003005"}},
+		"and a GUID": {map[string]string{"guid": "0211220300003005"}, map[string]string{
+			"mac.P1": "02:11:22:00:30:01", "guid.P2": "0x0211220300003002"}},
+		"of several stated the first in the row leads": {
+			map[string]string{"mac.P2": "02:11:22:00:30:02", "mac.P10": "02:11:22:00:50:00"}, map[string]string{
+				"mac.P1": "02:11:22:00:30:01", "mac.P10": "02:11:22:00:50:00", "guid": "0211220300003005"}},
+		"the count goes round": {map[string]string{"mac.P1": "02:11:22:ff:ff:ff"}, map[string]string{
+			"mac.P2": "02:11:22:00:00:00", "mac.P10": "02:11:22:00:00:01"}},
+		"GUIDs that are made from no address have a row of their own": {
+			map[string]string{"guid.x1": "aabbccddee0000ff"}, map[string]string{"guid.x2": "aabbccddee000100"}},
+		"one that another part has is drawn": {map[string]string{"mac.P1": "02:00:5e:00:99:02"}, map[string]string{
+			"mac.P2": "", "mac.P10": "02:00:5e:00:99:04"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := renumbered(t, build(t, carded(card, beside)), card, c.stated)
+			for id, want := range c.want {
+				if want == "" && (got[id] == beside || got[id] == card[id]) || want != "" && got[id] != want {
+					t.Errorf("%s is %s, want %s", id, got[id], want)
+				}
+			}
+		})
+	}
+	t.Run("256 apart or of two makers is no longer near", func(t *testing.T) {
+		first := map[string]string{"mac.P1": "02:11:22:00:30:00"}
+		for second, next := range map[string]string{
+			"02:00:5e:00:20:ff": "02:11:22:00:30:ff", "02:00:5e:00:21:00": "02:11:22:00:30:01",
+			"02:00:5f:00:20:01": "02:11:22:00:30:01"} {
+			two := map[string]string{"mac.P1": "02:00:5e:00:20:00", "mac.P2": second}
+			if got := renumbered(t, build(t, carded(two, beside)), two, first); got["mac.P2"] != next {
+				t.Errorf("beside %s the second is %s, want %s", second, got["mac.P2"], next)
+			}
+		}
+	})
+	t.Run("a machine that started without the first draws from another, and the first comes before it", func(t *testing.T) {
+		ports := map[string]string{"mac.P1": card["mac.P1"], "mac.P2": card["mac.P2"], "mac.P10": card["mac.P10"]}
+		few := map[string]string{"mac.P2": card["mac.P2"], "mac.P10": card["mac.P10"]}
+		m, from := build(t, carded(ports, beside)), build(t, carded(few, beside))
+		own, held := renumbered(t, m, ports, nil), renumbered(t, from, ports, nil)
+		mustRestore(t, m, saved(t, from))
+		got := numbersOf(m, ports)
+		first, second := countOf(t, got["mac.P1"]), countOf(t, got["mac.P2"])
+		if got["mac.P2"] != held["mac.P2"] || got["mac.P10"] != held["mac.P10"] || (first+1)%(1<<24) != second ||
+			(second+1)%(1<<24) != countOf(t, got["mac.P10"]) || maps.Equal(got, own) {
+			t.Errorf("restored %v, want %v and P1 before them, and not %v", got, held, own)
+		}
+	})
+	t.Run("whatever they were, the ports are in a row", func(t *testing.T) {
+		draws := rand.New(rand.NewPCG(1, 2))
+		for range 200 {
+			ports, few := map[string]string{}, map[string]string{}
+			n := 2 + draws.IntN(11)
+			for i := 1; i <= n; i++ {
+				ports[fmt.Sprintf("mac.P%d", i)] = fmt.Sprintf("02:00:5e:%02x:%02x:%02x", i*16, draws.IntN(256),
+					draws.IntN(256))
+			}
+			for i := 1; i <= 1+draws.IntN(n); i++ {
+				few[fmt.Sprintf("mac.P%d", i)] = ports[fmt.Sprintf("mac.P%d", i)]
+			}
+			m := build(t, carded(ports, beside))
+			got := renumbered(t, m, ports, nil)
+			for i := 2; i <= n; i++ {
+				a, b := got[fmt.Sprintf("mac.P%d", i-1)], got[fmt.Sprintf("mac.P%d", i)]
+				if (countOf(t, a)+1)%(1<<24) != countOf(t, b) || a[:8] != b[:8] {
+					t.Fatalf("P%d has %s and P%d %s, of %v", i-1, a, i, b, ports)
+				}
+			}
+			from := build(t, carded(few, beside))
+			renumbered(t, from, ports, nil)
+			mustRestore(t, m, saved(t, from))
+			if restored := numbersOf(m, ports); !maps.Equal(restored, got) {
+				t.Fatalf("a machine that started with %d of %d ports comes to %v, want %v", len(few), n, restored, got)
+			}
+			mustDo(t, m, cmd(operator, machine.Replace{Component: "gpu1", Serial: "SN-0000"}), machine.Applied)
+			if again := numbersOf(m, ports); !maps.Equal(again, ports) {
+				t.Fatalf("the part of the start has %v, want %v", again, ports)
+			}
+		}
+	})
+}
+
 // countOf is the last 24 bits of an address in any notation.
 func countOf(t *testing.T, text string) uint64 {
 	t.Helper()
@@ -193,11 +284,14 @@ func countOf(t *testing.T, text string) uint64 {
 	return n
 }
 
-// Addresses of one prefix stay as far apart as they were, whichever of them the machine started with, and none is another part's.
+// Addresses that are near stay as far apart as they were and others come in a row, whichever of them the machine started with,
+// and none is another part's.
 func FuzzAddressesFollow(f *testing.F) {
 	f.Add(uint32(0x2001), uint32(1), uint32(0), false)
 	f.Add(uint32(0x20ff), uint32(1), uint32(0x30ff), true)
 	f.Add(uint32(0xffffff), uint32(1), uint32(0xffffff), true)
+	f.Add(uint32(0x2001), uint32(255), uint32(0), false)
+	f.Add(uint32(0x2001), uint32(256), uint32(0), false)
 	f.Add(uint32(0x1), uint32(0xfffffd), uint32(0x5a5a5a), true)
 	f.Fuzz(func(t *testing.T, first, gap, to uint32, states bool) {
 		const counts = 1 << 24
@@ -215,6 +309,9 @@ func FuzzAddressesFollow(f *testing.F) {
 		}
 		m := build(t, carded(card, "02:77:77:00:00:01"))
 		got := renumbered(t, m, card, stated)
+		if between := gap % counts; min(between, counts-between) >= 256 {
+			gap = 1
+		}
 		one, two := countOf(t, got["mac.1"]), countOf(t, got["mac.2"])
 		if (one+uint64(gap))%counts != two || countOf(t, got["guid"]) != one ||
 			!strings.HasPrefix(got["mac.1"], prefix) || !strings.HasPrefix(got["mac.2"], prefix) {

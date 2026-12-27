@@ -997,8 +997,10 @@ captured one was from its own. So where the capture has P1 at `02:00:5E:00:20:01
 `02005e0300121c82`. A [new part](operator.md#a-new-part-has-its-own-numbers) keeps the distances too. No two nodes of a deployment
 have one address. Four things to know:
 
-- The distances are those of the capture that is served. `capture sanitize` draws each address by itself, so those of a
-  sanitized capture are scattered already, and stay so.
+- The distances are those of the capture that is served, and `capture sanitize` draws each address by itself. So where a
+  part's own addresses are not near to each other, of one maker and less than 256 apart, the node
+  [numbers them in a row](operator.md#a-new-part-has-its-own-numbers). A part's addresses are those that rows of the platform
+  give it: with `--replay` alone, or no row, scattered ones stay so.
 - UUIDs and serial numbers are drawn each by itself. So is any other GUID, since nothing tells it from a serial number of
   16 hex digits, and so is one of decimal digits alone.
 - Should no move of many tried leave every address of a prefix free, those that are not free are drawn each by itself.
@@ -1006,6 +1008,42 @@ have one address. Four things to know:
 
 To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
 identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
+
+### State the numbers of a part
+
+`--identity` names a YAML file of the numbers that parts of the nodes start with, any of their kind, real ones too:
+
+```yaml
+nodes:
+  1:
+    nic1: {serial: Real-nic-7, mac.P1: "02:11:22:00:30:01"}
+  2:
+    accel1: {uuid: 2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b}
+```
+
+```
+tyto serve --roost testing/roost --platform integrity --bundle b1 --count 2 --deployment-id lab --identity numbers.yaml
+```
+
+A node is named by its number (1 for one that has none), and a part by its name in the platform's `hardware.yaml`. The names of the
+numbers are those of [`machine-replace`](operator.md#a-new-part-has-its-own-numbers): `serial`, `part-number`, `uuid`, `guid`,
+`mac.<port>` and `guid.<port>`. The first card above has the port GUID `0211220300003001`, the node GUID `0211220300003000`
+and the second port's GUID `0211220300003002`, as they are that far apart in the capture.
+
+- **The other addresses of a part follow one that is stated**, as in a new part. A stated serial number, part number or UUID leads
+  nothing: beside it the addresses are as without the file.
+- **All else is as without the file**: the node's own with `--deployment-id` or `--count`, and the capture's for a single node.
+- **They are the numbers of the start.** A guest, a card at its control socket, Redfish, IPMI and `--inventory` show them, and a part
+  replaced has them again when its stated serial number is put in.
+- **Every place shows them**, those that no row binds too, but for a part number and a serial number that two parts have in the
+  capture: those change only where a row binds them to the part. A path and an `Id` stay, and so does a serial number that the
+  capture writes as a JSON number, unless the one stated is of digits alone.
+- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, a text that is no number of its kind, the
+  MAC address of a group, a part or a node that is not in the run, and one address for two parts or ports. The message names the
+  place and never the number. A computer or a chassis is a part here where a row gives it a number, as `q:host.serial`.
+- The file is read once. No log has its numbers, but the inventory and a snapshot do. A node of the file does not
+  [move to another bundle](operator.md#move-to-another-bundle), as one of a deployment does not.
+- A BMC that `--emulate` runs shows what its own firmware reads, and not these.
 
 Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
 what the machine shows of it, and `--place` gives it:

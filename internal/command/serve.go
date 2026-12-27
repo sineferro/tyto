@@ -139,6 +139,13 @@ same 508 reserved ones, so the last node's number times the capture's addresses 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
 node N of one run of them all has. Its addresses are the ones given, whatever its number.
 
+--identity names a YAML file of numbers that parts of a modelled node start with, any of their kind, real ones too. Under
+nodes, by the node's number and then the part's name in the platform's hardware.yaml, it gives serial, part-number, uuid, guid,
+mac.<port> and guid.<port>, as machine-replace takes them. The other addresses of a part follow one that is given, as in a new
+part. All else is as without the file: the node's own under --deployment-id or --count, and the capture's otherwise. A number
+that no row of the platform gives the part, a text that is no number of its kind, the MAC address of a group, a part or a
+node that is not there and one address given twice end the start with exit 2, naming the place and never the number.
+
 --place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
 place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is
 refused.`

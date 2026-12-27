@@ -21,10 +21,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/sanitize/classed"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/framing"
+	"github.com/sineferro/tyto/machine"
 )
 
 // redraws bounds the keys one replica tries before its identity is refused as colliding with another's.
@@ -69,6 +71,9 @@ type replica struct {
 	numbers map[string]string // by the number a member holds as one, each a number too
 	lengths []int             // of the texts swapped, longest first
 	members map[string]bool   // where a short value is swapped wherever it stands
+	exact   map[string]bool   // of the texts replaced, those whose own is written in its own case
+	shown   []string          // what it serves for each value found
+	parts   map[statekey.Key]string
 }
 
 // identities are the identity values the capture's answers hold: those the classed members of its bodies hold, and the MACs
@@ -204,25 +209,91 @@ func rewritten(s recorded.Store) []importer.Resource {
 	return out
 }
 
-// Draw is n views of s, each serving the identity of a node of deployment in place of the capture's own, from the node
-// numbered first on: a node's identity depends on the deployment and its number alone, never on first or n. An error where
-// the nodes up to the last cannot be told apart.
-func Draw(s recorded.Store, deployment string, first, n int) ([]recorded.Store, error) {
-	rs, err := replicas(identities(s), deployment, first+n-1)
+// Nodes are the nodes of one run that serve a capture, numbered from First on.
+type Nodes struct {
+	Deployment   string
+	Drawn        bool // each has an identity of its own; else it is the capture's, but for what is stated
+	First, Count int
+	Parts        machine.Parts                   // of the machine that the capture shows; none for a replay
+	Stated       map[int]map[statekey.Key]string // of each node's parts, by its number; Parts.Check took them
+}
+
+// View is what one node serves in place of the capture, and which numbers of its parts were worked out by their keys.
+type View struct {
+	Store   recorded.Store
+	Numbers map[statekey.Key]string
+}
+
+// Draw is a view of s for each of the nodes d. What is drawn of a node depends on the deployment, its number and what is stated
+// in the run alone, never on First or Count. An error where the nodes up to the last cannot be told apart.
+func Draw(s recorded.Store, d Nodes) ([]View, error) {
+	rs, err := replicas(identities(s), d)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]recorded.Store, n)
-	for i, r := range rs[first-1:] {
-		out[i] = served{s, r}
+	out := make([]View, d.Count)
+	for i, r := range rs[d.First-1:] {
+		out[i] = View{served{s, r}, r.parts}
 	}
 	return out, nil
 }
 
-// replicas draw the identities of nodes 1 to n of deployment: node i's under the HMAC keyed by the deployment id
-// over i, no value drawn that an earlier node holds, drawn again under the next key should one slip through. So
-// node i's identity depends on the deployment id and i alone, never on n.
-func replicas(f found, deployment string, n int) ([]*replica, error) {
+// replicas draw the identities of the nodes of d, from the first of the deployment on: node i's under the HMAC keyed by the
+// deployment id over i, no value drawn that an earlier node holds or that is stated of any, drawn again under the next key should
+// one slip through. So node i's identity depends on the deployment id, i and what is stated alone, never on the last. What is
+// worked out by the keys of its parts then takes the place of what was drawn.
+func replicas(f found, d Nodes) ([]*replica, error) {
+	last := d.First + d.Count - 1
+	if d.Drawn && last*addressesV4(f) > identity.MaxIPv4 {
+		return nil, errIdentities
+	}
+	captured := make([]string, len(f.values))
+	for k, v := range f.values {
+		captured[k] = v.Value
+	}
+	taken, stated, addresses := map[[2]string]bool{}, map[[2]string]bool{}, map[string]bool{}
+	for _, numbers := range d.Stated {
+		for k, text := range numbers {
+			if c, number := d.Parts.Number(k, text); number != "" {
+				stated[c.Held(number)], addresses[addressOf(number)] = true, true
+			}
+		}
+	}
+	o := identity.Options{WholeMAC: true, KeepDistances: true, Taken: func(c identity.Class, p string) bool {
+		return taken[c.Held(p)] || stated[c.Held(p)] || f.present[c.Held(p)]
+	}}
+	out := make([]*replica, 0, last)
+	for i := 1; i <= last; i++ {
+		drew := captured
+		if d.Drawn {
+			var err error
+			if drew, err = drawnApart(f, d.Deployment, i, taken, o); err != nil {
+				return nil, err
+			}
+		}
+		mine := map[string]bool{}
+		for _, p := range drew {
+			mine[addressOf(p)] = true
+		}
+		numbers := d.Parts.Numbers(d.Stated[i], d.Drawn, replicaKey(d.Deployment, i, 0), func(address string) bool {
+			return addresses[address] || mine[address]
+		})
+		r := swapped(f, drew, d.Parts.Renames(numbers))
+		r.parts = numbers
+		for k, p := range r.shown {
+			taken[f.values[k].Class.Held(p)], addresses[addressOf(p)] = true, true
+		}
+		for k, text := range numbers {
+			_, number := d.Parts.Number(k, text)
+			addresses[addressOf(number)] = true
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// addressesV4 is how many IPv4 addresses of f each node draws its own of.
+func addressesV4(f found) int {
 	v4 := map[string]bool{}
 	for _, v := range f.values {
 		if a, _, _, ok := identity.ParseAddr(v.Value); ok && v.Class == identity.IP && a.Is4() && !identity.Kept(a) &&
@@ -230,38 +301,34 @@ func replicas(f found, deployment string, n int) ([]*replica, error) {
 			v4[a.String()] = true
 		}
 	}
-	if n*len(v4) > identity.MaxIPv4 {
-		return nil, errIdentities
-	}
-	taken := map[[2]string]bool{}
-	o := identity.Options{WholeMAC: true, KeepDistances: true, Taken: func(c identity.Class, p string) bool {
-		return taken[c.Held(p)] || f.present[c.Held(p)]
-	}}
-	out := make([]*replica, 0, n)
-	for i := 1; i <= n; i++ {
-		var r *replica
-		for try := 0; r == nil; try++ {
-			if try == redraws {
-				return nil, errIdentities
-			}
-			drew, err := draw(replicaKey(deployment, i, try), f.values, o)
-			if err != nil {
-				continue
-			}
-			clash := false
-			for k, p := range drew {
-				clash = clash || taken[f.values[k].Class.Held(p)] && !pinned(f.values[k])
-			}
-			if !clash {
-				r = swapped(f, drew)
-				for k, p := range drew {
-					taken[f.values[k].Class.Held(p)] = true
-				}
-			}
+	return len(v4)
+}
+
+// drawnApart are the values drawn of node i for those of f, none of them taken.
+func drawnApart(f found, deployment string, i int, taken map[[2]string]bool, o identity.Options) ([]string, error) {
+	for try := range redraws {
+		drew, err := draw(replicaKey(deployment, i, try), f.values, o)
+		if err != nil {
+			continue
 		}
-		out = append(out, r)
+		clash := false
+		for k, p := range drew {
+			clash = clash || taken[f.values[k].Class.Held(p)] && !pinned(f.values[k])
+		}
+		if !clash {
+			return drew, nil
+		}
 	}
-	return out, nil
+	return nil, errIdentities
+}
+
+// addressOf is the MAC address that p is or that it is made from, or p itself.
+func addressOf(p string) string {
+	digits := identity.Digits(p)
+	if a, ok := identity.CardAddressIn(digits, digits); ok {
+		return a.String()
+	}
+	return p
 }
 
 // pinned says whether a value's pseudonym has no freedom to differ between nodes: an IPv4 network or broadcast
@@ -278,23 +345,33 @@ func replicaKey(deployment string, i, try int) []byte {
 	return h.Sum(nil)
 }
 
-// swapped is the replica that serves drew[k] for f.values[k] as written, and in each other notation its class is
-// written in: a MAC's or UUID's, and an address bare, which an IPv4-mapped one holds.
-func swapped(f found, drew []string) *replica {
-	r := &replica{swaps: map[string]string{}, numbers: map[string]string{}, members: f.members}
+// swapped is the replica that serves drew[k] for f.values[k] as written, or what renamed gives for that value, and in each other
+// notation its class is written in: a MAC's or UUID's, and an address bare, which an IPv4-mapped one holds.
+func swapped(f found, drew []string, renamed func(string) (to string, exact, ok bool)) *replica {
+	r := &replica{swaps: map[string]string{}, numbers: map[string]string{}, members: f.members, exact: map[string]bool{},
+		shown: slices.Clone(drew)}
+	for k, v := range f.values {
+		if to, exact, ok := renamed(v.Value); ok {
+			r.shown[k], r.exact[strings.ToLower(v.Value)] = to, exact
+		}
+	}
 	put := func(from, to string) {
 		k := strings.ToLower(from)
-		if _, ok := r.swaps[k]; !ok && k != strings.ToLower(to) {
+		if _, ok := r.swaps[k]; !ok && (k != strings.ToLower(to) || r.exact[k]) {
 			r.swaps[k] = to
 		}
 	}
 	for k, v := range f.values {
-		put(v.Value, drew[k])
+		p := r.shown[k]
+		put(v.Value, p)
 		if v.Number {
-			r.numbers[v.Value] = drew[k]
+			r.numbers[v.Value] = p
+			if !integer(p) {
+				r.numbers[v.Value] = drew[k] // a JSON number can be no other text
+			}
 		}
 		from, err1 := identity.Notations(v.Class, v.Value)
-		to, err2 := identity.Notations(v.Class, drew[k])
+		to, err2 := identity.Notations(v.Class, p)
 		if err1 == nil && err2 == nil && len(from) == len(to) {
 			for j := range from {
 				put(from[j], to[j])
@@ -302,9 +379,9 @@ func swapped(f found, drew []string) *replica {
 		}
 		if v.Class == identity.IP {
 			a, _, _, ok1 := identity.ParseAddr(v.Value)
-			p, _, _, ok2 := identity.ParseAddr(drew[k])
+			b, _, _, ok2 := identity.ParseAddr(p)
 			if ok1 && ok2 {
-				put(a.String(), p.String())
+				put(a.String(), b.String())
 			}
 		}
 	}
@@ -624,7 +701,10 @@ func (r *replica) rewrite(raw []byte, ts []span, escaped bool) []byte {
 					continue
 				}
 				out = append(out, raw[at:t.start+off.at(i)]...)
-				out = append(out, inPlace(styled(found, to), found, written, off, i)...)
+				if !r.exact[strings.ToLower(found)] {
+					to = styled(found, to)
+				}
+				out = append(out, inPlace(to, found, written, off, i)...)
 				at = t.start + off.at(i+n)
 				i += n - 1
 				break

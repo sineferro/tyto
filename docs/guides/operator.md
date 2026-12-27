@@ -115,8 +115,8 @@ a JSON object.
 | `schedule-clear` | `{"id": 1}` or `{"all": true}` | 204 | any node |
 
 `level` is not a machine act: it moves the node to another bundle of its platform tree. A node serving a capture of its own
-(`--replay`, with `--platform` or without it), and a node of several identities (`--count` above 1, or a `--deployment-id`),
-have no such route.
+(`--replay`, with `--platform` or without it), and a node with an identity of its own (`--count` above 1, a `--deployment-id` or
+`--identity`), have no such route.
 
 `controller-reports` with `stopped` is a controller whose report service hangs: its metric report entries keep the values
 and `Timestamp`s they held, with nothing to mark them stale, while the machine and every other read move on. An entry
@@ -390,20 +390,26 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
 ```
 
 - **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
-  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those of the capture,
-  whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
+  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those that the node started
+  with, whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
   no address that another part has is drawn.
 - **Addresses keep their distances.** All of a part's MAC addresses that have one maker's prefix, the first three bytes, move by
   one distance: where P1 ended in `20:01` and P2 in `20:02`, P2 is still the one after P1. A GUID with `0300` or `fffe` in its
   middle counts as the MAC address that it is made from, and is made so from the new one. So a node GUID that was one less than
   the port's still is. Of any other GUID the first five bytes are the prefix. The last three bytes count round: after
   `ff:ff:ff` comes `00:00:00`, and the prefix stays. UUIDs are drawn each by itself.
+- **Scattered addresses come in a row.** Where a part's addresses at the start are not all of one maker and less than 256 apart, as in
+  most sanitized captures, their distances are no card's. The new part has them one after another: the MAC addresses by the
+  names of the ports, P10 after P2, each GUID that is made from one with it, and behind them the other GUIDs, the ports' before
+  the card's. GUIDs without `0300` or `fffe` are judged by themselves and have a row of their own. A snapshot of a process that
+  started without the first of them brings its numbers as they are, and those that it lacked are put in the row around them:
+  they are then not the ones that this process would have drawn.
 - **The others follow an address that is stated.** The call above moves P1 from `02:00:5E:00:20:01`, so the
   port's GUID goes from `02005e0300002001` to `02005e0300003001`, and the node GUID from `02005e0300002000` to
   `02005e0300003000`. The MAC address of a second port would do the same. A stated GUID leads in the same way, if it is
   made as the old one was. Of several stated for one prefix each holds, with the GUIDs made from it, and the rest follow the
-  one whose old address was the lowest, a MAC address before its GUID. One that would come to an address that the machine has
-  already is drawn, and so are those of another prefix.
+  one whose old address was the lowest, a MAC address before its GUID, or the first of a row. One that would come to an address that the machine has
+  already is drawn. Where nothing of such a row or prefix is stated, all of it is drawn.
 - **A snapshot or a [move](#move-to-another-bundle) keeps this** where the process knows the old number of an address that it is
   given. A process that started without that number takes the address as it is, and draws the ones that it lacks.
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.

@@ -38,7 +38,8 @@ BMC is emulated), and one more is dropped.
 The protocol faults armed on a node are at most 64, over every surface (`fault.MaxFaults` of `view/fault`).
 
 A process serves at most 64 nodes, and a deployment numbers its nodes from 1 to 64 (`serve.maxCount`): past either, serve
-exits 2.
+exits 2. The file of `--identity` is at most 1 MiB, with 65536 YAML nodes and 512 entries in one mapping
+(`serve.identityLimits`).
 
 Each surface has a log of its requests, whose oldest entries give way, and the status counts those that did:
 

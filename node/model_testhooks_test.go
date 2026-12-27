@@ -40,12 +40,12 @@ func TestModelRestart(t *testing.T) {
 	t.Run("T-MODEL-050", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay"}, func(t *testing.T, m *machines.M) {
 			lone := identified(t, m)
-			reps, err := replica.Draw(lone.Capture, "lab", 1, 2)
+			reps, err := replica.Draw(lone.Capture, replica.Nodes{Deployment: "lab", Drawn: true, First: 1, Count: 2})
 			if err != nil {
 				t.Fatal(err)
 			}
 			second := lone
-			second.Index, second.view = 2, reps[1]
+			second.Index, second.view = 2, reps[1].Store
 			accel, card := machines.Replaceable(t, m.PlatformAt(t, m.Bundles(t)[0]))
 			for name, cfg := range map[string]rig{"a lone node": lone, "a replica": second} {
 				var log guardedBuffer

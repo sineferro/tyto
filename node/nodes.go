@@ -28,6 +28,9 @@ type Replicas struct {
 	First      int // the number of the first in the deployment, from 1; 0 is 1
 	Deployment string
 	Deployed   bool // the deployment was named, if only as empty
+	// Stated are the numbers that parts of the nodes start with, by the node's number, the part and the number's name, which is
+	// that of the machine's key after the part's, as serial or mac.P1. It needs a modelled node.
+	Stated map[int]map[string]map[string]string
 }
 
 var (
@@ -38,23 +41,34 @@ var (
 )
 
 // Bind binds reps.Count nodes of the start r and cfg, the i-th on the addresses nth gives, each serving its own identity when
-// there are several or a deployment was named. A node that cannot be bound closes them all.
+// there are several, a deployment was named or numbers are stated. A node that cannot be bound closes them all.
 func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]*Node, error) {
 	if !made(r) {
 		return nil, ErrConfig
 	}
 	first := max(reps.First, 1)
 	var captured *recorded.Tree // which the nodes serve under their own identities; nil for one that serves it as it is
-	var views []recorded.Store
-	if reps.Count > 1 || reps.Deployed {
-		var err error
-		if views, err = replica.Draw(r.Store(), reps.Deployment, first, reps.Count); err != nil {
-			return nil, ErrIdentities
-		}
+	var views []replica.View
+	if drawn := reps.Count > 1 || reps.Deployed; drawn || len(reps.Stated) > 0 {
 		captured = recorded.New(r.Store())
 		cfg.blueprint = sync.OnceValues(func() (*blueprint.Blueprint, error) {
 			return blueprint.Of(r, captured, writeClasses())
 		})
+		of := replica.Nodes{Deployment: reps.Deployment, Drawn: drawn, First: first, Count: reps.Count}
+		if r.Platform() != nil {
+			bp, err := cfg.blueprint()
+			if err != nil {
+				return nil, err
+			}
+			of.Parts = bp.Parts()
+		}
+		var err error
+		if of.Stated, err = statedNumbers(of, reps.Stated); err != nil {
+			return nil, err
+		}
+		if views, err = replica.Draw(r.Store(), of); err != nil {
+			return nil, ErrIdentities
+		}
 	}
 	// Every replica's addresses are settled before any is bound, so a range past the last port fails the same way
 	// whatever holds the first.
@@ -78,7 +92,7 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 			}
 		}
 		if captured != nil {
-			c.view = captured.Under(views[i])
+			c.view, c.numbers = captured.Under(views[i].Store), views[i].Numbers
 		}
 		cfgs[i] = c
 	}

@@ -16,10 +16,13 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/local"
 )
@@ -42,7 +45,7 @@ func valuesOf(values ...identity.Original) found {
 
 func drawnFor(t *testing.T, f found, deployment string, n int) []*replica {
 	t.Helper()
-	rs, err := replicas(f, deployment, n)
+	rs, err := replicas(f, Nodes{Deployment: deployment, Drawn: true, First: 1, Count: n})
 	if err != nil {
 		t.Fatalf("replicas(%q, %d): %v", deployment, n, err)
 	}
@@ -149,7 +152,7 @@ func TestReplicaDraws(t *testing.T) {
 		if len(seen) != 480 {
 			t.Errorf("four nodes serve %d addresses, want 480", len(seen))
 		}
-		if _, err := replicas(valuesOf(ips...), "dense", 5); err == nil {
+		if _, err := replicas(valuesOf(ips...), Nodes{Deployment: "dense", Drawn: true, First: 1, Count: 5}); err == nil {
 			t.Error("600 addresses were drawn from the 508 the reserved networks hold")
 		}
 	})
@@ -221,7 +224,7 @@ func sweeper() *replica {
 		identity.Original{Class: identity.Serial, Value: "400718", Number: true})
 	f.members["HostName"], f.members["SerialNumber"] = true, true
 	return swapped(f, []string{"QX-778109", "02:5A:3C:5A:01:02", "host-2.dom-3.invalid", "192.0.2.9/24", "host-4",
-		"XyZwVu-11", "198.51.100.6", "935526"})
+		"XyZwVu-11", "198.51.100.6", "935526"}, machine.Parts{}.Renames(nil))
 }
 
 func TestReplicaSweep(t *testing.T) {
@@ -433,11 +436,22 @@ func TestReplicaGUID(t *testing.T) {
 	}
 }
 
+// Addresses that are near to each other are drawn with the rest of the capture's, and not in a row of their own.
+func TestReplicaNear(t *testing.T) {
+	parts := machine.PartsOf(&platform.Hardware{}, map[statekey.Key]machine.Value{
+		statekey.MAC("nic1", "P1"): {Text: "02:00:5E:00:20:01"}, statekey.MAC("nic1", "P2"): {Text: "02:00:5E:00:20:05"}})
+	views, err := Draw(everywhere{}, Nodes{Deployment: "near", Drawn: true, First: 1, Count: 1, Parts: parts})
+	if err != nil || len(views[0].Numbers) > 0 {
+		t.Errorf("the numbers %v are worked out by their keys, %v", views[0].Numbers, err)
+	}
+}
+
 // The addresses of a card are as far apart on every node as in the capture, and no node has one of another's.
 func TestReplicaCard(t *testing.T) {
 	const body = `{"P1":{"MACAddress":"02:00:5E:FF:FF:FF"},"P2":{"MACAddress":"02:00:5e:00:00:00"},"Note":"MAC 02005E000001",` +
 		`"InfiniBand":{"NodeGUID":"02005e0300fffffe","PortGUID":"0x0200:5e03:00ff:ffff"},"SerialNumber":"SN-004217"}`
-	views, err := Draw(single{r: importer.Resource{Path: "/p", Status: 200, Body: []byte(body)}}, "deployment-c", 1, 64)
+	views, err := Draw(single{r: importer.Resource{Path: "/p", Status: 200, Body: []byte(body)}},
+		Nodes{Deployment: "deployment-c", Drawn: true, First: 1, Count: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +463,7 @@ func TestReplicaCard(t *testing.T) {
 			InfiniBand   struct{ NodeGUID, PortGUID string }
 			SerialNumber string
 		}
-		if err := json.Unmarshal(v.Resources()[0].Body, &got); err != nil {
+		if err := json.Unmarshal(v.Store.Resources()[0].Body, &got); err != nil {
 			t.Fatal(err)
 		}
 		digits := identity.Digits(got.P1.MACAddress)
@@ -467,6 +481,162 @@ func TestReplicaCard(t *testing.T) {
 			seen[at(n-1)] = i + 1
 		}
 	}
+}
+
+// scattered are the parts of a machine with a card whose addresses a sanitizer drew each by itself, and the body that shows them.
+func scattered() (machine.Parts, string) {
+	state := map[statekey.Key]machine.Value{}
+	for name, text := range map[string]string{"nic1.serial": "SN-004217", "nic1.mac.P1": "02:00:5E:5A:81:02",
+		"nic1.mac.P2": "02:00:5E:5A:07:44", "nic1.guid": "02005e03005ac3d1", "nic1.part-number": "PN-1",
+		"gpu1.part-number": "PN-1", "gpu1.serial": "SN-000001", "gpu2.serial": "SN-000001", "gpu3.serial": "40071899"} {
+		state[statekey.Quantity(name)] = machine.Value{Text: text, Validity: machine.Valid}
+	}
+	return machine.PartsOf(&platform.Hardware{}, state), `{"P1":{"MACAddress":"02:00:5E:5A:81:02"},"P2":{"MACAddress":` +
+		`"02:00:5E:5A:07:44"},"Note":"MAC 02005E5A0744","NodeGUID":"02005e03005ac3d1","PortGUID":"0x0200:5e03:005a:8102",` +
+		`"Spare":"MAC 02:00:5E:5A:99:02","SerialNumber":"SN-004217","PartNumber":"PN-1",` +
+		`"GPU":{"SerialNumber":"SN-000001"},"Third":{"SerialNumber":40071899}}`
+}
+
+type shownCard struct {
+	P1, P2       struct{ MACAddress string }
+	Note, Spare  string
+	NodeGUID     string
+	PortGUID     string
+	SerialNumber string
+	PartNumber   string
+	GPU          struct{ SerialNumber string }
+	Third        struct{ SerialNumber json.Number }
+}
+
+func cards(t *testing.T, d Nodes) ([]View, []shownCard) {
+	t.Helper()
+	parts, body := scattered()
+	d.Parts = parts
+	views, err := Draw(single{r: importer.Resource{Path: "/p", Status: 200, Body: []byte(body)}}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]shownCard, len(views))
+	for i, v := range views {
+		if err := json.Unmarshal(v.Store.Resources()[0].Body, &out[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return views, out
+}
+
+func keyed(numbers map[string]string) map[statekey.Key]string {
+	out := map[statekey.Key]string{}
+	for name, text := range numbers {
+		out[statekey.Quantity(name)] = text
+	}
+	return out
+}
+
+// Addresses that the capture has scattered are in a row on each node, at every place, and no two nodes share one.
+func TestReplicaRow(t *testing.T) {
+	views, shown := cards(t, Nodes{Deployment: "deployment-r", Drawn: true, First: 1, Count: 64})
+	seen := map[string]int{}
+	for i, c := range shown {
+		digits := identity.Digits(c.P1.MACAddress)
+		first, _ := identity.CardAddressIn(digits, digits)
+		at := func(n uint32) string { return first.Moved(identity.CardAddress{Maker: "02005e", Count: n}).String() }
+		guid := func(mac string) string { return mac[:6] + "0300" + mac[6:] }
+		if identity.Digits(c.P2.MACAddress) != at(1) || c.Note != "MAC "+strings.ToUpper(at(1)) ||
+			identity.Digits(c.PortGUID) != guid(at(0)) || c.NodeGUID != guid(at(2)) {
+			t.Errorf("node %d shows %+v, want its addresses in a row", i+1, c)
+		}
+		for n := range uint32(3) {
+			if was, twice := seen[at(n)]; twice {
+				t.Errorf("nodes %d and %d both have %s", was, i+1, at(n))
+			}
+			seen[at(n)] = i + 1
+		}
+		if got := views[i].Numbers[statekey.MAC("nic1", "P2")]; got != c.P2.MACAddress {
+			t.Errorf("node %d starts with P2 at %s and shows %s", i+1, got, c.P2.MACAddress)
+		}
+	}
+	if _, alone := cards(t, Nodes{Deployment: "deployment-r", Drawn: true, First: 7, Count: 1}); alone[0] != shown[6] {
+		t.Errorf("node 7 alone shows %+v, and in the run %+v", alone[0], shown[6])
+	}
+}
+
+func TestReplicaStated(t *testing.T) {
+	var captured [1]shownCard
+	_, body := scattered()
+	if err := json.Unmarshal([]byte(body), &captured[0]); err != nil {
+		t.Fatal(err)
+	}
+	stated := func(d Nodes, numbers map[string]string) shownCard {
+		t.Helper()
+		d.First, d.Count, d.Stated = 1, 2, map[int]map[statekey.Key]string{1: keyed(numbers)}
+		if !d.Drawn {
+			d.Count = 1
+		}
+		_, shown := cards(t, d)
+		return shown[0]
+	}
+	card := map[string]string{"nic1.serial": "Real-sn-9", "nic1.mac.P1": "3c:6d:66:00:30:01", "nic1.part-number": "PN-2",
+		"gpu2.serial": "SN-7", "gpu3.serial": "REAL-3"}
+	t.Run("alone it changes what is stated and what follows from it", func(t *testing.T) {
+		want := captured[0]
+		want.P1.MACAddress, want.P2.MACAddress, want.Note = "3C:6D:66:00:30:01", "3C:6D:66:00:30:02", "MAC 3C6D66003002"
+		want.PortGUID, want.NodeGUID, want.SerialNumber = "0x3c6d:6603:0000:3001", "3c6d660300003003", "Real-sn-9"
+		// A part number and a serial number of two parts name no part in a text, and a JSON number takes no letters.
+		if got := stated(Nodes{}, card); got != want {
+			t.Errorf("the node shows %+v, want %+v", got, want)
+		}
+	})
+	t.Run("a serial number leads no address, and is shown in its own case", func(t *testing.T) {
+		want := captured[0]
+		want.SerialNumber = "sn-004217"
+		if got := stated(Nodes{}, map[string]string{"nic1.serial": "sn-004217"}); got != want {
+			t.Errorf("the node shows %+v, want %+v", got, want)
+		}
+	})
+	t.Run("what follows is no address that a place without a row has", func(t *testing.T) {
+		got := stated(Nodes{}, map[string]string{"nic1.mac.P1": "02:00:5e:5a:99:01"})
+		if got.Spare != captured[0].Spare || got.P2.MACAddress == "02:00:5E:5A:99:02" || got.NodeGUID != "02005e03005a9903" {
+			t.Errorf("the node shows %+v", got)
+		}
+	})
+	t.Run("a serial number of digits is one where the capture writes a JSON number", func(t *testing.T) {
+		if got := stated(Nodes{}, map[string]string{"gpu3.serial": "99887766"}); got.Third.SerialNumber != "99887766" {
+			t.Errorf("the node shows %s", got.Third.SerialNumber)
+		}
+	})
+	t.Run("of a deployment the rest is drawn as without it", func(t *testing.T) {
+		d := Nodes{Deployment: "deployment-s", Drawn: true}
+		want := stated(d, nil)
+		want.P1.MACAddress = "02:00:5E:5A:81:02" // the capture's own number may be stated too
+		want.P2.MACAddress, want.Note, want.PortGUID = "02:00:5E:5A:81:03", "MAC 02005E5A8103", "0x0200:5e03:005a:8102"
+		want.NodeGUID, want.SerialNumber = "02005e03005a8104", "SN-004217"
+		if got := stated(d, map[string]string{"nic1.mac.P1": "02:00:5e:5a:81:02", "nic1.serial": "SN-004217"}); got != want {
+			t.Errorf("the node shows %+v, want %+v", got, want)
+		}
+	})
+	t.Run("an address may move to where another of the part was", func(t *testing.T) {
+		got := stated(Nodes{}, map[string]string{"nic1.mac.P1": "02:00:5e:5a:07:43"})
+		if got.P2.MACAddress != "02:00:5E:5A:07:44" || got.NodeGUID != "02005e03005a0745" {
+			t.Errorf("the node shows %+v", got)
+		}
+	})
+	t.Run("no node is given an address that is stated of another", func(t *testing.T) {
+		d := Nodes{Deployment: "deployment-r", Drawn: true, First: 1, Count: 2}
+		_, before := cards(t, d)
+		for _, second := range []string{before[0].P2.MACAddress, before[0].P1.MACAddress} {
+			d.Stated = map[int]map[statekey.Key]string{2: keyed(map[string]string{"nic1.mac.P1": second})}
+			_, after := cards(t, d)
+			held := map[string]bool{after[0].P1.MACAddress: true, after[0].P2.MACAddress: true}
+			if after[1].P1.MACAddress != second || held[after[1].P1.MACAddress] || held[after[1].P2.MACAddress] {
+				t.Errorf("beside %+v node 2 has %+v", after[0], after[1])
+			}
+		}
+		d.Stated = map[int]map[statekey.Key]string{2: keyed(map[string]string{"nic1.serial": before[0].SerialNumber})}
+		if _, after := cards(t, d); after[0].SerialNumber == before[0].SerialNumber {
+			t.Errorf("two nodes have the serial number %s", after[0].SerialNumber)
+		}
+	})
 }
 
 // single is a store of one answer.
@@ -488,13 +658,13 @@ func TestReplicaOwnNumbersAndHeaders(t *testing.T) {
 			`"Unclassed":700300400500}`),
 		Headers: []importer.Header{{Name: "Location", Value: "https://10.20.30.40/p"},
 			{Name: "X-Port", Value: "02:5A:3C:AA:BB:CC"}}}}
-	views, err := Draw(s, "deployment-n", 1, 300)
+	views, err := Draw(s, Nodes{Deployment: "deployment-n", Drawn: true, First: 1, Count: 300})
 	if err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{"700300400500": true, "https://10.20.30.40/p": true, "02:5A:3C:AA:BB:CC": true}
 	for i, v := range views {
-		r := v.Resources()[0]
+		r := v.Store.Resources()[0]
 		var got struct {
 			SerialNumber, Unclassed json.Number
 			Label                   string
@@ -515,13 +685,13 @@ func TestReplicaOwnNumbersAndHeaders(t *testing.T) {
 }
 
 func TestDraw(t *testing.T) {
-	views, err := Draw(everywhere{}, "deployment-d", 1, 3)
+	views, err := Draw(everywhere{}, Nodes{Deployment: "deployment-d", Drawn: true, First: 1, Count: 3})
 	if err != nil || len(views) != 3 {
 		t.Fatalf("Draw = %d views, %v; want 3", len(views), err)
 	}
 	for i, r := range drawnFor(t, identities(everywhere{}), "deployment-d", 3) {
 		want := served{everywhere{}, r}.Resources()[0].Body
-		if got := views[i].Resources()[0].Body; !bytes.Equal(got, want) || bytes.Equal(got, everywhere{}.one().Body) {
+		if got := views[i].Store.Resources()[0].Body; !bytes.Equal(got, want) || bytes.Equal(got, everywhere{}.one().Body) {
 			t.Errorf("view %d serves %s, want node %d's identity, %s", i, got, i+1, want)
 		}
 	}
