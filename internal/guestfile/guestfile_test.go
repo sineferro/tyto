@@ -140,6 +140,75 @@ func TestKeysOfGPUs(t *testing.T) {
 	}
 }
 
+// What a GPU's signals and those of the parts that carry it are, their kinds say, where one alone fits.
+func TestKindsOfSignals(t *testing.T) {
+	const temperature, power, module, slot, tray = platform.SignalTemperature, platform.SignalPower, platform.SignalModule,
+		platform.SignalSlot, platform.SignalTrayIndex
+	const which = "# The roost does not say which of these signals to show. Name one below keys, by --with:\n"
+	const unsaid = "# The roost does not say what these keys measure. Name those to show below keys, by --with:\n"
+	parts := []string{"gpu0:gpu:base", "gpu1:gpu:base", "base:board:tray", "tray:tray:", "chassis:chassis:", "nic0:nic:tray"}
+	apart := []string{"gpu0:gpu:left", "gpu1:gpu:right", "left:board:tray", "right:board:tray", "tray:tray:"}
+	type kinds map[string]platform.SignalKind
+	for name, c := range map[string]struct {
+		parts             []string
+		signals           kinds
+		given, keys, note string
+	}{
+		"one of each": {parts, kinds{"gpu0.t": temperature, "gpu1.t": temperature, "gpu0.w": power, "gpu1.m": module,
+			"chassis.s": slot, "tray.i": tray}, "",
+			"  module: q:{gpu}.m\n  slot: q:chassis.s\n  trayIndex: q:tray.i\n  temperature: q:{gpu}.t\n" +
+				"  power: q:{gpu}.w\n", ""},
+		"a slot of the GPUs themselves":        {parts, kinds{"gpu0.s": slot, "gpu1.s": slot}, "", "  slot: q:{gpu}.s\n", ""},
+		"a slot of the board that they are on": {parts, kinds{"base.s": slot}, "", "  slot: q:base.s\n", ""},
+		"signals of no kind, whatever their names": {parts, kinds{"gpu0.temperature": "", "chassis.slot": ""}, "", "",
+			unsaid + "#   q:{gpu}.temperature\n"},
+		"a kind that the file has no key for": {parts, kinds{"gpu0.v": platform.SignalVoltage}, "", "", ""},
+		"signals of parts that do not count": {parts, kinds{"chassis.t": temperature, "base.w": power, "tray.m": module,
+			"nic0.s": slot, "nic0.i": tray}, "", "", ""},
+		"two temperatures and two slots": {parts, kinds{"gpu0.t": temperature, "gpu0.u": temperature, "base.s": slot,
+			"chassis.s": slot}, "", "",
+			which + "#   temperature: q:{gpu}.t, q:{gpu}.u\n#   slot: q:base.s, q:chassis.s\n"},
+		"two temperatures, and one of them given": {parts, kinds{"gpu0.t": temperature, "gpu0.u": temperature, "gpu0.w": power},
+			"keys: {temperature: 'q:{gpu}.u'}", "  power: q:{gpu}.w\n  temperature: 'q:{gpu}.u'\n", ""},
+		"GPUs that name it otherwise": {parts, kinds{"gpu0.t0": temperature, "gpu1.t1": temperature}, "", "",
+			which + "#   temperature: q:{gpu}.t0, q:{gpu}.t1\n"},
+		"a slot of one GPU's board alone": {apart, kinds{"left.s": slot}, "", "", which + "#   slot: q:left.s\n"},
+		"a slot of each GPU's board": {apart, kinds{"left.s": slot, "right.s": slot}, "", "",
+			which + "#   slot: q:left.s, q:right.s\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := rack(c.parts)
+			for id, kind := range c.signals {
+				m.Hardware.Signals[id] = platform.Signal{From: "1", Kind: kind}
+			}
+			m.Tells = func(k statekey.Key) bool {
+				_, signal := c.signals[k.Name()]
+				return k.Class() == statekey.FaultKey || k.Class() == statekey.QuantityKey && signal
+			}
+			file, err := GPUs(m, []byte(product+c.given))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, keys, _ := strings.Cut(string(file), "gpus: [gpu0, gpu1]\n")
+			keys, _, _ = strings.Cut(strings.TrimPrefix(keys, "keys:\n"), "faults:\n")
+			notes, _, _ := strings.Cut(string(file), "apiVersion")
+			_, notes, _ = strings.Cut(notes, "\n")
+			if keys != c.keys || notes != c.note {
+				t.Errorf("the keys are\n%s\nand the notes\n%s\nwant\n%s\nand\n%s", keys, notes, c.keys, c.note)
+			}
+		})
+	}
+	t.Run("a key that the port does not tell is not taken", func(t *testing.T) {
+		m := rack([]string{"gpu0:gpu:"}, "q:gpu0.t")
+		m.Hardware.Signals["gpu0.t"] = platform.Signal{From: "1", Kind: temperature}
+		m.Hardware.Signals["gpu0.w"] = platform.Signal{From: "1", Kind: power}
+		file, err := GPUs(m, []byte(product))
+		if err != nil || !strings.Contains(string(file), "keys:\n  temperature: q:{gpu}.t\nfaults:") {
+			t.Errorf("%v, and the file is\n%s", err, file)
+		}
+	})
+}
+
 func TestGPUsRefused(t *testing.T) {
 	var nine []string
 	for i := range 9 {

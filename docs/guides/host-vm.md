@@ -227,9 +227,15 @@ result as they are written:
 | the keys of the UUID, serial and part number, PCI address, fabric GUID, power state and health | the platform, each where the state port tells it of a GPU at least |
 | the links | the parts with a link whose `board` is the GPU, by the numbers at the end of their names, which have the GPU's name in them |
 | the faults | a GPU that is pulled, or left without firmware by a flash, is lost; more by `--with` |
-| the keys of the temperature, the power, the module, the slot, the tray and the chassis | `--with` alone: a roost has signals and does not say what they measure. A comment at the top lists those of the GPUs that are not named |
+| the keys of the temperature, the power and the module | the signals of the GPUs with the [`kind`][roost: roost.md#hardwareyaml] `temperature`, `power` or `module` |
+| the keys of the slot and the tray index | the signal with the kind `slot` or `tray-index`, of the GPUs, of a part that carries them all, by its `board`, or of a part of the kind `chassis` |
+| the key of the chassis' serial number | `--with` alone: a roost does not say which of its parts, or whether the rack around them, is the chassis that NVML means |
 | `mokka`: the driver, the memory and all else of the product | `--with` alone, and required |
 | the far end of a link | nothing: no roost has it |
+
+A signal gives its key only where it is the one that fits. Where a GPU has two temperatures, say, or only a board that carries some
+of the GPUs has a slot, no key is written, and a comment at the top names the signals: name one below `keys`, by `--with`. The same
+goes for the signals of the GPUs that have no `kind`, which the comment lists too. Better still, give them one in the roost.
 
 A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A trained link above
 the best one is refused, and a platform without a PCI layout gives no device. Make the files again when the roost changes, rather
@@ -291,3 +297,5 @@ more layers:
   is `n/a`; see [scenarios.md](scenarios.md).
 
 [development.md](../development.md) says how the journeys are recorded and gated.
+
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml

@@ -11,6 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/internal/natural"
@@ -31,7 +32,12 @@ type keys struct {
 	SerialNumber string `yaml:"serialNumber,omitempty"`
 	PartNumber   string `yaml:"partNumber,omitempty"`
 	PCIAddress   string `yaml:"pciAddress,omitempty"`
+	Module       string `yaml:"module,omitempty"`
 	FabricGUID   string `yaml:"fabricGUID,omitempty"`
+	Slot         string `yaml:"slot,omitempty"`
+	TrayIndex    string `yaml:"trayIndex,omitempty"`
+	Temperature  string `yaml:"temperature,omitempty"`
+	Power        string `yaml:"power,omitempty"`
 	PowerState   string `yaml:"powerState,omitempty"`
 	Health       string `yaml:"health,omitempty"`
 }
@@ -41,8 +47,9 @@ type link struct {
 }
 
 const (
-	gpuKind = "gpu"   // a GPU's, among the components of a platform
-	hole    = "{gpu}" // stands for a GPU's name in a key
+	gpuKind     = "gpu"     // a GPU's, among the components of a platform
+	chassisKind = "chassis" // and the chassis'
+	hole        = "{gpu}"   // stands for a GPU's name in a key
 
 	addressKey = hole + ".pci-address" // a fact beside the state
 
@@ -73,6 +80,10 @@ func GPUs(m *Machine, given []byte) ([]byte, error) {
 	if m.tells(names, addressKey) {
 		f.Keys.PCIAddress = addressKey
 	}
+	measured := m.measured(names)
+	for i, key := range []*string{&f.Keys.Temperature, &f.Keys.Power, &f.Keys.Module, &f.Keys.Slot, &f.Keys.TrayIndex} {
+		*key = measured[i].key()
+	}
 	f.Faults[statekey.Faulted(hole, statekey.FaultAbsent).String()] = lost
 	if slices.ContainsFunc(names, func(gpu string) bool { return len(m.Hardware.Components[gpu].Firmware) > 0 }) {
 		f.Faults[statekey.Faulted(hole, statekey.FaultDark).String()] = lost // only a flash leaves a part so
@@ -96,6 +107,16 @@ func GPUs(m *Machine, given []byte) ([]byte, error) {
 		return nil, err
 	}
 	notes := []string{m.from("gpus")}
+	var open []string
+	for _, x := range measured {
+		if len(x.fit) > 0 && yamlfile.Below(root, "keys", x.member) == nil {
+			open = append(open, "  "+x.member+": "+strings.Join(x.fit, ", "))
+		}
+	}
+	if len(open) > 0 {
+		notes = append(append(notes, "The roost does not say which of these signals to show. Name one below keys, by --with:"),
+			open...)
+	}
 	if more := m.unnamed(names, named); len(more) > 0 {
 		notes = append(notes, "The roost does not say what these keys measure. Name those to show below keys, by --with:")
 		for _, k := range more {
@@ -103,6 +124,64 @@ func GPUs(m *Machine, given []byte) ([]byte, error) {
 		}
 	}
 	return text(root, notes...)
+}
+
+// measure is a member below keys that a signal of a kind shows, and the keys of the signals that fit. One that is not of every
+// GPU, as that of a board which carries only some, does not serve for all.
+type measure struct {
+	member string
+	kind   platform.SignalKind
+	shared bool // whether it is the same for all GPUs
+	fit    []string
+	some   bool // whether one of fit is not of every GPU
+}
+
+// key is the one key that fits, "" for none and for several.
+func (x measure) key() string {
+	if len(x.fit) != 1 || x.some {
+		return ""
+	}
+	return x.fit[0]
+}
+
+// measured are the members that signals show: each a signal of the GPU itself or, where all GPUs share it, one of a part that
+// carries them or of the chassis.
+func (m *Machine) measured(names []string) []measure {
+	out := []measure{{member: "temperature", kind: platform.SignalTemperature}, {member: "power", kind: platform.SignalPower},
+		{member: "module", kind: platform.SignalModule}, {member: "slot", kind: platform.SignalSlot, shared: true},
+		{member: "trayIndex", kind: platform.SignalTrayIndex, shared: true}}
+	carried := m.carried(names)
+	for _, signal := range slices.Sorted(maps.Keys(m.Hardware.Signals)) {
+		kind := m.Hardware.Signals[signal].Kind
+		i := slices.IndexFunc(out, func(x measure) bool { return x.kind == kind })
+		if i < 0 {
+			continue
+		}
+		owner, rest, _ := strings.Cut(signal, ".")
+		gpu := slices.Contains(names, owner)
+		carries := m.Hardware.Components[owner].Kind == chassisKind || carried[owner] > 0
+		if gpu {
+			signal = hole + "." + rest
+		} else if !out[i].shared || !carries {
+			continue
+		}
+		if k := statekey.Quantity(signal).String(); m.tells(names, k) && !slices.Contains(out[i].fit, k) {
+			out[i].fit = append(out[i].fit, k)
+			out[i].some = out[i].some || !gpu && m.Hardware.Components[owner].Kind != chassisKind && carried[owner] < len(names)
+		}
+	}
+	return out
+}
+
+// carried is how many of the GPUs each part carries, itself or by a part that it carries.
+func (m *Machine) carried(names []string) map[string]int {
+	out := map[string]int{}
+	for _, gpu := range names {
+		for part := m.Hardware.Components[gpu].Board; part != ""; part = m.Hardware.Components[part].Board {
+			out[part]++
+		}
+	}
+	return out
 }
 
 func (m *Machine) gpus() []string {
@@ -190,12 +269,12 @@ func (m *Machine) told(root *yaml.Node, names []string) (map[string]bool, error)
 	return named, nil
 }
 
-// unnamed are the keys of the signals of the GPUs that are not among named, sorted.
+// unnamed are the keys of the signals of the GPUs that have no kind and are not among named, sorted.
 func (m *Machine) unnamed(names []string, named map[string]bool) []string {
 	out := map[string]bool{}
-	for signal := range m.Hardware.Signals {
-		gpu, rest, _ := strings.Cut(signal, ".")
-		if k := statekey.Quantity(hole + "." + rest).String(); slices.Contains(names, gpu) && !named[k] {
+	for id, signal := range m.Hardware.Signals {
+		gpu, rest, _ := strings.Cut(id, ".")
+		if k := statekey.Quantity(hole + "." + rest).String(); slices.Contains(names, gpu) && signal.Kind == "" && !named[k] {
 			out[k] = true
 		}
 	}

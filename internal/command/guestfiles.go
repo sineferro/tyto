@@ -40,15 +40,19 @@ the parts of the kind gpu in the platform's hardware.yaml, 1 to 8, in the order 
 PCI layout does not have come last, by their names.
 
   from the roost   the GPUs; the keys of the state port for their UUID, serial number, part number, fabric GUID, power state and
-                   health, each where the port of this platform tells it of one of them; the faults of a lost GPU; and as the
-                   NVLinks of a GPU the parts with a link that name it as their board, by the numbers at the end of their names
+                   health, each where the port of this platform tells it of one of them; those of the temperature, the power and
+                   the module, by the kind of a signal of the GPUs, and of the slot and the tray, by that of a signal of the
+                   GPUs, of a part that carries them all or of the chassis, each where one signal alone fits; the faults of a
+                   lost GPU; and as the NVLinks of a GPU the parts with a link that name it as their board, by the numbers at
+                   the end of their names
   from --with      the member mokka, which says what NVML has of the product, as its memory and its driver: required, with its
-                   version and system.driver_version. And the keys that a roost has no word for: which signal is the
-                   temperature or the power, the module, the slot, the tray and the chassis
+                   version and system.driver_version. And the keys that the roost does not settle: that of the serial number of
+                   the chassis, and of each fact above that no signal has the kind of, or several
 
 --with names a YAML file with members as the file is to have them. They are put in as they are written. One that comes from
-the roost is refused there, and so is a key that the state port of this platform cannot tell. The signals of the GPUs that no key
-names are listed in a comment at the top. The far end of a link is not in the file, as no roost has it.
+the roost is refused there, and so is a key that the state port of this platform cannot tell. A comment at the top lists the
+signals that fit a key which is not in the file, and those of the GPUs that have no kind and that no key names. The far end of a
+link is not in the file, as no roost has it.
 
 The platform is started as tyto serve starts it, without a listener, and refused as serve refuses it.`
 

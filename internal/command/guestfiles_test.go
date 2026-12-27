@@ -14,8 +14,9 @@ import (
 
 const guestFiles = "testdata/guestfiles/"
 
-// accelerated is the test roost with two more GPUs in its machine integrity, links and signals of theirs, and a PCI layout.
-func accelerated(t *testing.T) string {
+// accelerated is the test roost with two more GPUs in its machine integrity, links and signals of theirs, more signals among
+// them, and a PCI layout.
+func accelerated(t *testing.T, more string) string {
 	t.Helper()
 	layout, err := os.ReadFile(guestFiles + "layout.yaml")
 	if err != nil {
@@ -32,6 +33,7 @@ func accelerated(t *testing.T) string {
   accel10-link2: {kind: port, board: accel10}
   accel10-link10: {kind: port, board: accel10}
   accel1-cover: {kind: cover, board: accel1}
+  chassis: {kind: chassis}
 links:
   nic1: {width: 16}
   accel1-link2: {width: 4}
@@ -45,21 +47,30 @@ signals:
   accel2.temp0: {from: "42.0"}
   accel1.power0: {from: "300"}
   nic1.slot: {from: "7"}
-`))
+`+more))
 }
 
 func TestGuestFiles(t *testing.T) {
-	roost := accelerated(t)
+	const kinds = `  accel1.module: {from: "3", kind: module}
+  accel2.module: {from: "1", kind: module}
+  accel10.module: {from: "2", kind: module}
+  accel1.core: {from: "55.5", kind: temperature}
+  accel1.memory: {from: "60.5", kind: temperature}
+  chassis.slot: {from: "12", kind: slot}
+  chassis.tray: {from: "9", kind: tray-index}
+`
+	roost, kinded := accelerated(t, ""), accelerated(t, kinds)
 	ran := func(args ...string) (code int, stdout, stderr string) {
 		var out, errs bytes.Buffer
 		code = Main(append([]string{"roost", args[0], "--roost", roost}, args[1:]...), &out, &errs)
 		return code, out.String(), errs.String()
 	}
 	at := []string{"--platform", "integrity", "--bundle", "b1"}
-	for _, c := range []struct{ golden, command, args string }{
+	for _, c := range []struct{ golden, command, args string }{ // the last --roost holds
 		{"device-accel2", "device", "--part accel2"},
 		{"device-accel1", "device", "--part accel1 --machine integrity --with " + guestFiles + "with-device.yaml"},
 		{"gpus", "gpus", "--with " + guestFiles + "with-gpus.yaml"},
+		{"gpus-kinds", "gpus", "--roost " + kinded + " --with " + guestFiles + "with-product.yaml"},
 	} {
 		t.Run(c.golden, func(t *testing.T) {
 			code, stdout, stderr := ran(append(append([]string{c.command}, at...), strings.Fields(c.args)...)...)
