@@ -161,6 +161,21 @@ func halt(k statekey.Key) bool {
 	return k.Class() == statekey.RegionKey && k.Name() == statekey.Halted
 }
 
+// SharedBy is the key that has the number of k's rows in place of k, which holds none, as the capture has one number for both.
+func (b Binding) SharedBy(k statekey.Key) (statekey.Key, bool) {
+	for _, r := range b.Rows {
+		if r.Source != quantity.SourceOf(k) {
+			continue
+		}
+		for _, was := range b.Overridden {
+			if q, _ := was.Source.Key(); was.Place() == r.Place() {
+				return b.keys[q.Name()].Key()
+			}
+		}
+	}
+	return "", false
+}
+
 // Unstaged is the key of the active value of the choice that k holds the staged value of, which a row of k shows while nothing
 // is staged; "" for any other key.
 func (b *Binding) Unstaged(k statekey.Key) statekey.Key { return b.unstaged[k] }

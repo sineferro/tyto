@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/replica"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
 )
 
@@ -21,6 +22,7 @@ var (
 	ErrNoNode = errors.New("the run serves no node of this number")
 	ErrNoPart = errors.New("the platform gives no part of this name a number")
 	ErrKept   = errors.New("another part has the address in the capture and keeps it")
+	ErrShared = errors.New("the capture has one number for this and for another, which is the one to state")
 	ErrTwice  = errors.New("the address is stated of another part or port too")
 )
 
@@ -58,7 +60,9 @@ func statedAt(node int, k statekey.Key, err error) *StatedError {
 }
 
 // statedNumbers are the numbers given of the nodes of, by the keys of their parts, or a StatedError for the first that cannot be.
-func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string) (map[int]map[statekey.Key]string, error) {
+// bp is the nodes' blueprint, nil where they are not modelled.
+func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string,
+	bp *blueprint.Blueprint) (map[int]map[statekey.Key]string, error) {
 	type holder struct {
 		node int
 		part string
@@ -71,7 +75,7 @@ func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string)
 		}
 		out[node] = map[statekey.Key]string{}
 		for _, part := range slices.Sorted(maps.Keys(given[node])) {
-			if !platform.IsName(part) || !of.Parts.Has(part) {
+			if !platform.IsName(part) || bp == nil {
 				return nil, &StatedError{Node: node, Part: part, Err: ErrNoPart}
 			}
 			for _, name := range slices.Sorted(maps.Keys(given[node][part])) {
@@ -88,6 +92,14 @@ func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string)
 					}
 					if ok {
 						held[a.String()] = by
+					}
+				}
+				if errors.Is(err, machine.ErrNoRow) {
+					if by, shared := bp.SharedBy(k); shared {
+						other, name, _ := strings.Cut(by.Name(), ".")
+						err = fmt.Errorf("%w: %q, %q", ErrShared, other, name)
+					} else if !of.Parts.Has(part) {
+						return nil, &StatedError{Node: node, Part: part, Err: ErrNoPart}
 					}
 				}
 				if err != nil {

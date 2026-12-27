@@ -55,15 +55,15 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 			return blueprint.Of(r, captured, writeClasses())
 		})
 		of := replica.Nodes{Deployment: reps.Deployment, Drawn: drawn, First: first, Count: reps.Count}
+		var bp *blueprint.Blueprint
+		var err error
 		if r.Platform() != nil {
-			bp, err := cfg.blueprint()
-			if err != nil {
+			if bp, err = cfg.blueprint(); err != nil {
 				return nil, err
 			}
 			of.Parts = bp.Parts()
 		}
-		var err error
-		if of.Stated, err = statedNumbers(of, reps.Stated); err != nil {
+		if of.Stated, err = statedNumbers(of, reps.Stated, bp); err != nil {
 			return nil, err
 		}
 		if views, err = replica.Draw(r.Store(), of); err != nil {

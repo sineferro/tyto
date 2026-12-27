@@ -211,3 +211,27 @@ func TestStatedKept(t *testing.T) {
 		})
 	}
 }
+
+// Where the capture has one serial number for two parts, the machine has it once, and a refusal names the part that has it.
+func TestStatedShared(t *testing.T) {
+	const file, stated = "machines/integrity.yaml", "stated:\n"
+	rig := modelledCfg(t, machines.CraftedNamed(t, "integrity",
+		machines.Replace(file, "SerialNumber: SYN-ACC-0001", "SerialNumber: SYN-NIC-0001"),
+		machines.Replace(file, "Name: Chassis\n", "Name: Chassis\n      SerialNumber: SYN-CHS-0001\n"),
+		machines.Replace("platforms/integrity/controllers/bmc/L1.yaml", stated,
+			stated+`  - {at: "/redfish/v1/Chassis/1#/SerialNumber", source: "q:chassis.serial"}`+"\n")), "b1")
+	_, err := rig.Bind(t, Replicas{Count: 1, Stated: given{1: {"accel1": {"serial": "Real-7"}}}}, clock.NewDriven(epoch))
+	if want := `node 1, "accel1", "serial": ` + ErrShared.Error() + `: "nic1", "serial"`; !errors.Is(err, ErrShared) ||
+		err.Error() != want {
+		t.Errorf("Bind = %v, want %s", err, want)
+	}
+	nodes, err := rig.Bind(t, Replicas{Count: 1, Stated: given{1: {"nic1": {"serial": "Real-7"}}}}, clock.NewDriven(epoch))
+	testkit.Must(t, err)
+	nodetest.Serving(t, nodes[0])
+	r := nodetest.ReplayAt(t, nodes[0].RedfishAddr().String())
+	for _, path := range []string{"/redfish/v1/Systems/1/Processors/Accel1", "/redfish/v1/Chassis/1/NetworkAdapters/Nic1"} {
+		if body := r.Fetch(t, "GET", path).Body; !strings.Contains(string(body), `"SerialNumber":"Real-7"`) {
+			t.Errorf("%s shows %s", path, body)
+		}
+	}
+}

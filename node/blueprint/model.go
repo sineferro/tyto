@@ -117,6 +117,11 @@ func (bp *Blueprint) Parts() machine.Parts {
 	return machine.PartsOf(&bp.pl.Hardware, bp.derived.Values)
 }
 
+// SharedBy is the key that has the number of k in the capture, where that is one number with another part's.
+func (bp *Blueprint) SharedBy(k statekey.Key) (statekey.Key, bool) {
+	return bp.derived.Binding.SharedBy(k)
+}
+
 // trees are the PCI functions of each computer that has a layout of them at the bundle.
 func trees(pl *platform.Platform) []*machine.PCITree {
 	var out []*machine.PCITree
