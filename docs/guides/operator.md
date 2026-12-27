@@ -414,8 +414,9 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   given. A process that started without that number takes the address as it is, and draws the ones that it lacks.
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
 - **400** is the answer to a name that no row of the bundle gives the part, to `serial` in `identity`, to a blank part number, and to
-  a text that is not one number of the name's kind, in any notation, or a MAC address that is a group's. An address that another
-  part has is taken: two cards with one address are a fault that you may want.
+  a text that is not one number of the name's kind, in any notation, a MAC address that is a group's, or a GUID that is made from
+  one. So it is to a serial or part number with a control character or of over 4096 bytes. An address that another
+  part has is accepted, unlike at the start: two cards with one address are a fault that you may want.
 - **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
   controller's, and the card of a virtual machine from the next start of its program, which a reboot of the guest is not.
   What keeps the address that it had: a place that no row binds, as the device path of a boot option, a network port of an

@@ -1041,14 +1041,25 @@ and the second port's GUID `0211220300003002`, as they are that far apart in the
 - **All else is as without the file**: the node's own with `--deployment-id` or `--count`, and the capture's for a single node.
 - **They are the numbers of the start.** A guest, a card at its control socket, Redfish, IPMI and `--inventory` show them, and a part
   replaced has them again when its stated serial number is put in.
-- **Every place shows them**, those that no row binds too, but for a part number and a serial number that two parts have in the
-  capture: those change only where a row binds them to the part. A path and an `Id` stay, and so does a serial number that the
-  capture writes as a JSON number, unless the one stated is of digits alone.
-- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, a text that is no number of its kind, the
-  MAC address of a group, a part or a node that is not in the run, and one address for two parts or ports. The message names the
-  place and never the number. A computer or a chassis is a part here where a row gives it a number, as `q:host.serial`.
-- The file is read once. No log has its numbers, but the inventory and a snapshot do. A node of the file does not
-  [move to another bundle](operator.md#move-to-another-bundle), as one of a deployment does not.
+- **Every place that has the old number shows the new one**, places that no row binds too, but for these, which stay the
+  capture's: a path and an `Id`; a part number, or a serial number that two members of one collection have, where no row binds
+  it to the part; a GUID in another form, as `0x...` or in groups of four, inside of a text or in a member that no row binds and
+  that is not known to hold one; and a serial number that is a JSON number there, unless the one stated is of digits alone. A
+  longer word that has the old number in it, as `<serial>-B`, has the new one in it, unless the capture gives that word as a
+  number of its own.
+- **Two parts that have one serial number** in the capture, as a card and its processor, are mostly one number to the machine,
+  which has the name of one of them. State it of that one, and both show it. Stated of the other it is refused, and the message
+  names the one to state.
+- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, a text that is no number of its
+  kind, has a control character or is longer than 4096 bytes, the MAC address of a group or a GUID that is made from one, a part
+  or a node that is not in the run, and one address for two parts or ports. So it is to a serial or part number that a FRU
+  inventory device of the node shows and cannot hold: one of a single character, of over 63, or outside Latin-1. On a node that
+  shows its capture it is so too to an address that another part has there and keeps. The message names the place and never the
+  number. A computer or a chassis is a part here where a row gives it a number, as `q:host.serial`.
+- The file is read once. No log has its numbers, but the inventory and a snapshot do, and so do the arguments of the QEMU that
+  runs a guest: the computer's serial number and UUID and the cards' MAC addresses, which any user of this machine can read
+  while it runs. A node of the file does not [move to another bundle](operator.md#move-to-another-bundle), as one of a
+  deployment does not.
 - A BMC that `--emulate` runs shows what its own firmware reads, and not these.
 
 Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
