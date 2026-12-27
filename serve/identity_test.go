@@ -3,6 +3,7 @@
 package serve
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,15 +52,15 @@ func TestServeIdentity(t *testing.T) {
 	})
 	rack := `nodes: {1: {nic1: {serial: a}}, 2: {nic1: {serial: 0012345678}}, 64: {other: {uuid: b}}}`
 	t.Run("a node that is served by its number takes its own of the file of a rack", func(t *testing.T) {
-		for number, stated := range map[string]string{"2": "0012345678", "3": ""} {
+		for number, unused := range map[string]int{"2": 2, "3": 3} {
 			rf, _, stderr := launchedNodes(t, "", 1, append(served(rack), "--deployment-id", "lab", "--node-number", number,
 				"--accounts", accountsFile(t, replayAccount))...)
 			_, body := getWith(t, rf[0], "/redfish/v1/Chassis/1/NetworkAdapters/Nic1", loginAt(t, rf[0], replayAccount))
 			got := leaves(t, []byte(body))["/SerialNumber"]
-			if got == "" || got == "a" || (got == "0012345678") != (stated != "") {
-				t.Errorf("node %s shows the serial number %q, stated %q", number, got, stated)
+			if got == "" || got == "a" || (got == "0012345678") != (number == "2") {
+				t.Errorf("node %s shows the serial number %q", number, got)
 			}
-			want := "nodes of the file of --identity that are not in this run: " + map[string]string{"2": "2", "3": "3"}[number] + "\n"
+			want := fmt.Sprintf("nodes of the file of --identity that are not in this run: %d\n", unused)
 			if log := stderr.String(); strings.Count(log, want) != 1 {
 				t.Errorf("the log of node %s is %q, want %q", number, log, want)
 			}
