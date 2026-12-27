@@ -350,13 +350,20 @@ under way when the AC changes lands before the change, and one still waiting is 
 answered across it.
 
 A machine with several external feeds, one for half of its power supplies and one for the other, has AC while one of them is
-left. The loss of a feed takes the power of the parts that no other source feeds, and of what they carry, and the computers,
-the controllers and their sessions go on. A supply without input counts as a failed one does for the constraints of the
-hardware file: with too few left they refuse the requests that they name, and what runs goes on running. The BMC shows it where
-the platform binds the `power` of a supply, as its `LineInputStatus`, the health of its redundancy set or the state of an IPMI
-sensor. Only the loss of the last feed is the loss of the AC above, in whatever order they go, and the first one back returns
-it, to the parts that this feed feeds. Each later one is an AC cycle to its own parts alone: firmware that waits for one becomes
-active in them. `machine-ac-cycle` takes and returns the feeds that the machine has at that time, and a lost one stays lost.
+left. The loss of a feed takes the power of the parts that no other source feeds, and of what has its power through them: what
+they carry that has no chart of its own, and what is charted under them. A source that is itself a part, such as a supply that
+feeds the fans, feeds while it has power; one that is pulled or failed goes on feeding. The computers, the controllers and their
+sessions go on. A supply without input counts as a failed one does for the constraints of the hardware file: with too few left
+they refuse the requests that they name, and what runs goes on running. The BMC shows it where the platform binds the `power` of
+a supply, as its `LineInputStatus`, the health of its redundancy set or the state of an IPMI sensor. Only the loss of the last
+feed is the loss of the AC above, in whatever order they go, and the first one back returns it, to the parts that this feed
+feeds. Each later one is an AC cycle to its own parts alone: firmware that waits for one becomes active in them. One that is
+charted under a computer comes on with it where the computer is on, and else with its next power-on. `machine-ac-cycle` takes
+and returns the feeds that the machine has at that time, and a lost one stays lost.
+
+Give each part that a feed can leave without power a `power` region in its chart. One without has signals that read as unpowered
+while its feed is lost, but it still counts as working for the PCI functions that a host sees, for a VM and for a reseat, which
+go by the power of the part that carries it or of the host.
 
 A snapshot taken while the AC is lost restores with the controllers dark; one taken with AC restores them up, with no
 boot. A feed that was lost beside another is lost again.
@@ -465,8 +472,10 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 `machine/structure` answers what the machine is made of, for a tool that has no files of the roost: its computers and
 controllers, each part with its kind, the `board` that carries it, the `parent` whose events reach it, its firmware and its
 choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with those
-that are an `input`. Beside it is what `machine` answers, `state` and all, at the same instant, so a tool reads this once and
-follows the changes from its `seq`. Here at `tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
+that are an `input`. It does not say which feed is lost, nor does the state, where a part without power may have lost it for
+another reason: whoever switches the feeds has to remember which are out. Beside it is what `machine` answers, `state` and all,
+at the same instant, so a tool reads this once and follows the changes from its `seq`. Here at
+`tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
 
 ```
 $ curl -s -H "$AUTH" $O/machine/structure | jq -c '.structure.components[1], .structure.links[0], (.state[] | select(.key == "card1.link-width"))'

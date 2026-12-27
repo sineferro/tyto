@@ -274,8 +274,10 @@ reads the values again at each power-on, and at each reset that a client, the op
 another by then, the reset ends the program and starts it, in place of asking it to reset the guest. So an asset tag or serial
 number that a client writes, the serial number of a chassis that `machine-replace` puts in, and what a restored snapshot or a
 move to another bundle brings are there from that boot on. A value that a table cannot carry is left out then too, and stops
-nothing. A reboot by the guest's own OS keeps the process, and so the old values, unless the boot has a request or an order
-to be given. A pin is a change of the Redfish answer alone and is not shown to the guest. With an
+nothing. Where the reset itself makes firmware active, and that moves the node to a bundle that shows another identity, the
+guest of that boot can still have the old one, as the node moves only once the reset is made: it gets the new one at the next
+reset that is ordered, or power-on. A reboot by the guest's own OS keeps the process, and so the old values, unless the boot has
+a request or an order to be given. A pin is a change of the Redfish answer alone and is not shown to the guest. With an
 [emulated BMC](emulate.md) a tag that a client writes is its firmware's, and does not reach the guest.
 
 The guest has one NVMe disk for each Drive of that system's Storage resources that the served tree holds, in the order

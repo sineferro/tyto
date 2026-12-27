@@ -316,6 +316,174 @@ func TestFeedIsAnACCycleToItsParts(t *testing.T) {
 	})
 }
 
+// A part of a computer has its power from its feed and its computer both, so it comes on with whichever is back last.
+func TestFeedOfAComputersPart(t *testing.T) {
+	// The slot is under a tray that has no power region, and only passes on what the host sends.
+	rig := func() *platform.Hardware {
+		hw := manyFed()
+		hw.Components["tray"], hw.Components["slot"] = platform.Component{Kind: "tray"}, platform.Component{Kind: "slot"}
+		passes := map[string]string{"ac-loss": "propagate", "power-on": "propagate", "power-off": "propagate"}
+		hw.Statechart["tray"] = chart("host", nil, passes, nil)
+		hw.Statechart["slot"] = chart("tray", []string{statekey.PowerRegion}, maps.Clone(passes), nil)
+		hw.Power.Graph["feed-b"] = append(hw.Power.Graph["feed-b"], "gpu1", "pex1", "slot")
+		return hw
+	}
+	parts := []string{"gpu1", "pex1", "pexport", "slot"}
+	for _, c := range []struct {
+		name string
+		acts []machine.Command
+		want string
+	}{
+		{"the feed lost", []machine.Command{lose("feed-b")}, statekey.PowerOff},
+		{"the feed back beside a host that is on", []machine.Command{lose("feed-b"), regain("feed-b")}, statekey.PowerOn},
+		{"the feed back beside a host that is off", []machine.Command{lose("feed-b"), hostOff, regain("feed-b")},
+			statekey.PowerOff},
+		{"the host on after that", []machine.Command{lose("feed-b"), hostOff, regain("feed-b"), hostOn}, statekey.PowerOn},
+		{"the last feed back, the host on by then", []machine.Command{lose("feed-a"), lose("feed-b"), lose("feed-c"),
+			regain("feed-a"), hostOn, regain("feed-b")}, statekey.PowerOn},
+	} {
+		state := powered()
+		state[pw("slot")] = valid(statekey.PowerOn)
+		m := onFeeds(t, rig(), rigOpts{state: state})
+		applied(t, m, c.acts...)
+		for _, p := range parts {
+			if got := read(m.View(), pw(p))[pw(p)]; got != valid(c.want) {
+				t.Errorf("%s: %s is %v, want %s", c.name, p, got, c.want)
+			}
+		}
+	}
+	t.Run("a tray that keeps the host's power-on to itself has none for its slot", func(t *testing.T) {
+		hw := rig()
+		delete(hw.Statechart["tray"].ParentEvents, "power-on")
+		state := powered()
+		state[pw("slot")] = valid(statekey.PowerOn)
+		m := onFeeds(t, hw, rigOpts{state: state})
+		applied(t, m, lose("feed-b"), regain("feed-b"))
+		if got := read(m.View(), pw("slot"))[pw("slot")]; got != valid(statekey.PowerOff) {
+			t.Errorf("the slot is %v, want it off", got)
+		}
+	})
+	t.Run("a tray that has no power itself passes none on until it has", func(t *testing.T) {
+		hw := rig()
+		hw.Power.Graph["feed-c"] = []string{"tray"}
+		state := powered()
+		state[pw("slot")] = valid(statekey.PowerOn)
+		m := onFeeds(t, hw, rigOpts{state: state})
+		applied(t, m, lose("feed-b"), lose("feed-c"), regain("feed-b"))
+		if got := read(m.View(), pw("slot"))[pw("slot")]; got != valid(statekey.PowerOff) {
+			t.Errorf("with the tray's feed lost the slot is %v, want it off", got)
+		}
+		applied(t, m, regain("feed-c"))
+		if got := read(m.View(), pw("slot"))[pw("slot")]; got != valid(statekey.PowerOn) {
+			t.Errorf("with the tray's feed back the slot is %v, want it on", got)
+		}
+	})
+	t.Run("the return is one AC cycle to it", func(t *testing.T) {
+		hw := rig()
+		gpu := hw.Components["gpu1"]
+		gpu.Choices = map[string]platform.Choice{"mode": {Values: []string{"a", "b"},
+			RealisedBy: platform.ResetSteps{"dc-cycle", "dc-cycle"}}}
+		hw.Components["gpu1"] = gpu
+		hw.Signals = map[string]platform.Signal{"gpu1.ons": {From: "counter(1)"}}
+		hw.Counters = map[string]platform.CounterRow{
+			"on": {Signals: []string{"gpu1.ons"}, Lives: platform.InMachine, ResetOn: []string{"power-on"}}}
+		ons, state := statekey.Quantity("gpu1.ons"), powered()
+		state[pw("slot")], state[ons] = valid(statekey.PowerOn), valid("5")
+		m := onFeeds(t, hw, rigOpts{state: state, supplied: []string{"gpu1"}})
+		mode := func(slot string) statekey.Key { return statekey.Slot("gpu1", "mode", slot) }
+		applied(t, m, stageImage("gpu1", "2.0"), cmd(operator, machine.Choose{Component: "gpu1", Choice: "mode",
+			Slot: statekey.Pending, Value: "b"}), lose("feed-b"), regain("feed-b"))
+		supplies := statekey.Region("gpu1", statekey.Supplies)
+		got := read(m.View(), gpuActive, supplies, mode(statekey.Active), mode(statekey.Passed), ons)
+		want := map[statekey.Key]machine.Value{gpuActive: valid("2.0"), supplies: valid("1"), mode(statekey.Active): valid("a"),
+			mode(statekey.Passed): valid("1"), ons: valid("0")}
+		if !maps.Equal(got, want) {
+			t.Errorf("the part has %v, want %v", got, want)
+		}
+	})
+}
+
+// A supply that is a source feeds while it is fed itself.
+func TestFedSource(t *testing.T) {
+	// The feeds go to the supplies, and the fan is on both of these; the blower is a fan of the second alone.
+	rig := func() *platform.Hardware {
+		hw := manyFed()
+		for _, p := range []string{"psu1", "psu2"} {
+			hw.Power.Sources[p] = platform.PowerSource{}
+		}
+		hw.Statechart["blower"] = hw.Statechart["fan1"]
+		hw.Power.Graph = map[string][]string{"feed-a": {"psu1"}, "feed-b": {"psu2"}, "psu1": {"fan1"}, "psu2": {"fan1", "blower"}}
+		return hw
+	}
+	is := func(m *machine.Core) (out string) {
+		v := m.View()
+		for _, k := range mapPw([]string{"psu1", "psu2", "fan1", "blower"}) {
+			p, _ := v.Value(k)
+			out += p.Text + " "
+		}
+		return out
+	}
+	start := func(t *testing.T, hw *platform.Hardware) *machine.Core {
+		state := powered()
+		state[pw("blower")] = valid(statekey.PowerOn)
+		return onFeeds(t, hw, rigOpts{state: state})
+	}
+	for _, c := range []struct {
+		name string
+		edit func(hw *platform.Hardware)
+		acts []machine.Command
+		want string
+	}{
+		{"a supply with no input feeds nothing", nil, []machine.Command{lose("feed-b")}, "on off on off "},
+		{"nor do two", nil, []machine.Command{lose("feed-b"), lose("feed-a")}, "off off off off "},
+		{"the input back gives what it feeds its power back", nil,
+			[]machine.Command{lose("feed-b"), lose("feed-a"), regain("feed-b")}, "off on on on "},
+		{"a supply that is out feeds as it did", nil,
+			[]machine.Command{cmd(operator, machine.Fault{Target: "psu2", Name: statekey.FaultAbsent})}, "on on on on "},
+		{"a source that is no part has its power from elsewhere", func(hw *platform.Hardware) {
+			hw.Power.Sources["battery"] = platform.PowerSource{}
+			hw.Power.Graph["battery"] = []string{"blower"}
+		}, []machine.Command{lose("feed-b")}, "on off on on "},
+		{"a supply that nothing feeds has its own", func(hw *platform.Hardware) {
+			hw.Power.Graph["feed-b"] = []string{"psu3"}
+		}, []machine.Command{lose("feed-b")}, "on on on on "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			hw := rig()
+			if c.edit != nil {
+				c.edit(hw)
+			}
+			m := start(t, hw)
+			applied(t, m, c.acts...)
+			if got := is(m); got != c.want {
+				t.Errorf("the supplies, the fan and the blower are %q, want %q", got, c.want)
+			}
+		})
+	}
+	t.Run("a board that feeds itself by a supply it carries goes with its feed alone", func(t *testing.T) {
+		hw := rig()
+		delete(hw.Statechart, "psu2")
+		delete(hw.Statechart, "psufan")
+		hw.Components["psu2"] = platform.Component{Kind: "psu", Board: "psu3"}
+		hw.Power.Graph = map[string][]string{"feed-b": {"psu3"}, "psu2": {"psu3", "blower"}, "feed-a": {"psu1"}}
+		m := start(t, hw)
+		applied(t, m, lose("feed-a"))
+		if got := is(m); got != "off  on on " {
+			t.Errorf("after the loss of another feed they are %q", got)
+		}
+		applied(t, m, regain("feed-a"), lose("feed-b"))
+		if got := is(m) + read(m.View(), pw("psu3"))[pw("psu3")].Text; got != "on  on off off" {
+			t.Errorf("after the loss of the feed they and the board are %q", got)
+		}
+		delete(hw.Power.Graph, "feed-b")
+		m = start(t, hw)
+		applied(t, m, lose("feed-a"), lose("feed-b"))
+		if got := read(m.View(), pw("psu3"))[pw("psu3")]; got != valid(statekey.PowerOn) {
+			t.Errorf("a board that no feed feeds is %v after the loss of two others, want it on", got)
+		}
+	})
+}
+
 func TestFeedSnapshot(t *testing.T) {
 	restored := func(t *testing.T, m *machine.Core, blob []byte) error {
 		t.Helper()

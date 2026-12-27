@@ -91,25 +91,43 @@ func (m *Core) CutsAC(feed string) (cuts bool) {
 	return cuts
 }
 
-// unfed says whether part has no power as the feeds of lost are: every source that feeds it is one of them, or, where none
-// feeds it, what it takes its power through has none, the part above it in its chart or else the board that carries it.
+// unfed says whether part has no power as the feeds of lost are. It has it from the sources that feed it, of which one that is a
+// part feeds while it has power itself, or, where none does, from what it takes its power through: the part above it in its
+// chart or else the board that carries it. A part that only itself is found to feed has lost nothing.
 func (m *Core) unfed(lost []string, part string) bool {
-	if len(lost) == 0 || part == "" {
+	if len(lost) == 0 {
 		return false
 	}
-	fed := false
-	for source, parts := range m.hw.Power.Graph {
-		if slices.Contains(parts, part) {
-			if !slices.Contains(lost, source) {
-				return false
-			}
-			fed = true
+	cut, seen := false, map[string]bool{}
+	var fed func(part string) bool
+	fed = func(part string) bool {
+		if part == "" || seen[part] {
+			return part == ""
 		}
+		seen[part] = true
+		sourced := false
+		for source, parts := range m.hw.Power.Graph {
+			if !slices.Contains(parts, part) {
+				continue
+			}
+			sourced = true
+			_, isPart := m.hw.Components[source]
+			switch {
+			case slices.Contains(lost, source):
+				cut = true
+			case m.hw.Power.Sources[source].External || !isPart || fed(source):
+				return true
+			}
+		}
+		if sourced {
+			return false
+		}
+		if ch, charted := m.hw.Statechart[part]; charted {
+			return fed(ch.Parent)
+		}
+		return fed(m.hw.Components[part].Board)
 	}
-	if ch, charted := m.hw.Statechart[part]; charted && !fed {
-		return m.unfed(lost, ch.Parent)
-	}
-	return fed || m.unfed(lost, m.hw.Components[part].Board)
+	return !fed(part) && cut
 }
 
 // fedBy are the parts that have power as the feeds of with are lost and none as those of without are.
@@ -134,7 +152,8 @@ func (m *Core) unfeed(tx *txn, feed string) {
 	}
 }
 
-// feedAgain brings a feed back to a machine that has AC, which is an AC cycle to the parts that had no power without it.
+// feedAgain brings a feed back to a machine that has AC, which is an AC cycle to the parts that had no power without it. What is
+// above them had its power all along, so it sends no power-on of its own to those that wait for one.
 func (m *Core) feedAgain(tx *txn, feed string) {
 	was := tx.lostFeeds
 	tx.lostFeeds = slices.DeleteFunc(slices.Clone(was), func(f string) bool { return f == feed })
@@ -144,11 +163,26 @@ func (m *Core) feedAgain(tx *txn, feed string) {
 	}
 	m.realise(tx, parts, string(ACCycle))
 	for _, p := range parts {
-		if !slices.Contains(parts, m.hw.Statechart[p].Parent) { // which passes it on
-			m.deliver(tx, p, "ac-restore")
+		parent := m.hw.Statechart[p].Parent
+		if slices.Contains(parts, parent) { // which passes it on
+			continue
+		}
+		m.deliver(tx, p, "ac-restore")
+		if m.sendsPower(tx, parent) {
+			m.deliver(tx, p, "power-on")
 		}
 	}
 	m.supply(tx, parts)
+}
+
+// sendsPower says whether the parts charted under part have been sent a power-on that holds: it is on, or passes on that of
+// what is above it.
+func (m *Core) sendsPower(tx *txn, part string) bool {
+	if is, held := tx.get(statekey.Region(part, statekey.PowerRegion)); held || part == "" {
+		return is.Text == statekey.PowerOn
+	}
+	ch := m.hw.Statechart[part]
+	return !m.unfed(tx.lostFeeds, part) && ch.ParentEvents["power-on"] == platform.Propagate && m.sendsPower(tx, ch.Parent)
 }
 
 // Power is a power request to a computer.

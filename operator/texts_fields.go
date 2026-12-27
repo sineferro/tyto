@@ -282,7 +282,7 @@ var fieldTexts = map[string]map[string]string{
 	"StructureSource": {
 		"source":   "The name of the source in the hardware file, such as `psu1`.",
 		"external": "True for one from outside the machine, which `machine-ac-loss` takes away.",
-		"feeds":    "The names of what it feeds: parts, or other sources.",
+		"feeds":    "The names of the parts that it feeds.",
 	},
 	"StructureSignal": {
 		"signal": aSignal,
