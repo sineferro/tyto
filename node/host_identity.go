@@ -142,7 +142,8 @@ func (n *Node) partIdentity(part string) vm.PartIdentity {
 	}
 	macs, guids := ports[statekey.MACKind], ports[statekey.PortGUIDKind]
 	port := first(macs)
-	id := vm.PartIdentity{Serial: texts[statekey.SerialKind], PartNumber: texts[statekey.PartNumberKind]}
+	id := vm.PartIdentity{Serial: texts[statekey.SerialKind], PartNumber: texts[statekey.PartNumberKind],
+		NodeGUID: octets(texts[statekey.NodeGUIDKind], identity.GUIDDigits).String()}
 	if mac := octets(macs[port], identity.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
 		id.MAC = mac.String()
 	}

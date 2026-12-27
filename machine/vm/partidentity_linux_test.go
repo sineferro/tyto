@@ -109,14 +109,16 @@ func TestSlotIdentity(t *testing.T) {
 	const (
 		in, back = `{"c":20}`, `{"c":21}`
 		out      = `{}`
-		first    = `{"serialNumber":"S-1","partNumber":"P-1","mac":"02:00:5e:00:10:01","guid":"02:00:5e:03:00:00:10:01"}`
-		second   = `{"serialNumber":"S-2"}`
+		first    = `{"serialNumber":"S-1","partNumber":"P-1","mac":"02:00:5e:00:10:01","guid":"02:00:5e:03:00:00:10:01",` +
+			`"nodeGuid":"02:00:5e:03:00:00:10:00"}`
+		second = `{"serialNumber":"S-2"}`
 
 		unanswered = "slot 2 without its device, as no program answers at its control socket"
 		untaken    = "slot 2 without its device, as its program did not take the identity of the part"
 		inUse      = "slot 2 without its device, as another connection has it still"
 	)
-	whole := PartIdentity{Serial: "S-1", PartNumber: "P-1", MAC: "02:00:5e:00:10:01", GUID: "02:00:5e:03:00:00:10:01"}
+	whole := PartIdentity{Serial: "S-1", PartNumber: "P-1", MAC: "02:00:5e:00:10:01", GUID: "02:00:5e:03:00:00:10:01",
+		NodeGUID: "02:00:5e:03:00:00:10:00"}
 	// set is a VM whose slot 2 has the part c and a control socket, at which the program answers unless there is none.
 	set := func(t *testing.T, functions int, listens ...string) (*rig, *VM, *cardProgram, *numbered) {
 		t.Helper()
@@ -189,9 +191,9 @@ func TestSlotIdentity(t *testing.T) {
 			t.Error("the host has no device in the slot")
 		}
 		wantTook(t, p, first)
+		r.clk.Advance(defaultLimits.run)
 		numbers.is(PartIdentity{Serial: "S-2"}) // before the order, as the machine has it
 		v.Do(partOrder(backend.Part, 1, back))
-		r.clk.Advance(defaultLimits.run)
 		within(t, "the call at the swap", func() { <-reached })
 		if got := f.SyncFull(); slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "device_add") }) {
 			t.Errorf("the device was put in before the program had answered: %q", got)
@@ -216,8 +218,8 @@ func TestSlotIdentity(t *testing.T) {
 		wantTook(t, p)
 	})
 	t.Run("what a program says to each identity", func(t *testing.T) {
-		const serial, part, mac, guid = `{"serialNumber":"S-1"}`, `{"partNumber":"P-1"}`, `{"mac":"02:00:5e:00:10:01"}`,
-			`{"guid":"02:00:5e:03:00:00:10:01"}`
+		const serial, part, mac, guid, node = `{"serialNumber":"S-1"}`, `{"partNumber":"P-1"}`, `{"mac":"02:00:5e:00:10:01"}`,
+			`{"guid":"02:00:5e:03:00:00:10:01"}`, `{"nodeGuid":"02:00:5e:03:00:00:10:00"}`
 		// lacks has the program have no place for the members named.
 		lacks := func(names ...string) func(string) int {
 			return func(body string) int {
@@ -234,9 +236,9 @@ func TestSlotIdentity(t *testing.T) {
 			word string
 			log  string
 		}{
-			"no address": {lacks("mac", "guid"), []string{first, serial, part, mac, guid}, "",
-				noPlace("MAC address") + noPlace("GUID")},
-			"no part number": {lacks("partNumber"), []string{first, serial, part, mac, guid}, "", noPlace("part number")},
+			"no address": {lacks("mac", "guid", "nodeGuid"), []string{first, serial, part, mac, guid, node}, "",
+				noPlace("MAC address") + noPlace("GUID") + noPlace("node GUID")},
+			"no part number": {lacks("partNumber"), []string{first, serial, part, mac, guid, node}, "", noPlace("part number")},
 			"no serial number": {lacks("serialNumber"), []string{first, serial}, untaken,
 				"slot 2: the program at its control socket answered 422: \"no \\\"such\\\"\"\n"},
 			"a member that is refused alone": {func(body string) int {
@@ -336,9 +338,9 @@ func TestSlotIdentity(t *testing.T) {
 		if !has(f) {
 			t.Error("the host has no device")
 		}
+		r.clk.Advance(defaultLimits.run)
 		p.answers(status(http.StatusConflict))
 		p.called(t)
-		r.clk.Advance(defaultLimits.run)
 		v.Do(partOrder(backend.Part, 1, back))
 		p.called(t)
 		within(t, "the word for the slot", func() {

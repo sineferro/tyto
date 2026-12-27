@@ -23,7 +23,7 @@ func TestPartIdentityOfSlot(t *testing.T) {
 	// one leaves the card one port with a GUID, as it has one with a MAC address.
 	one := machines.Replace(set, "    source: \"q:nic1.guid.2\"}", "    source: \"q:accel1.guid.2\"}")
 	first := vm.PartIdentity{Serial: "SYN-NIC-0001", PartNumber: "NIC-100", MAC: "02:00:5e:00:20:01",
-		GUID: "02:00:5e:03:00:00:20:01"}
+		GUID: "02:00:5e:03:00:00:20:01", NodeGUID: "02:00:5e:03:00:00:20:00"}
 	read := func(t *testing.T, changes ...machines.Change) (*replay, func(string) vm.PartIdentity) {
 		t.Helper()
 		cfg := modelledCfg(t, machines.CraftedNamed(t, "integrity", changes...), "b1")
@@ -48,9 +48,9 @@ func TestPartIdentityOfSlot(t *testing.T) {
 		hostSettled(t, r)
 		snap := snapshotOf(t, r.n)
 		adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1","serial":"SYN-NIC-0002","identity":`+
-			`{"part-number":" NIC-200  ","mac.P1":"02:00:5E:00:30:0A","guid.P1":"02005E030000300A"}}`)
+			`{"part-number":" NIC-200  ","mac.P1":"02:00:5E:00:30:0A","guid.P1":"02005E030000300A","guid":"02005E0300003009"}}`)
 		want(t, "replaced", now("nic1"), vm.PartIdentity{Serial: "SYN-NIC-0002", PartNumber: "NIC-200",
-			MAC: "02:00:5e:00:30:0a", GUID: "02:00:5e:03:00:00:30:0a"})
+			MAC: "02:00:5e:00:30:0a", GUID: "02:00:5e:03:00:00:30:0a", NodeGUID: "02:00:5e:03:00:00:30:09"})
 		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 		want(t, "after a restore", now("nic1"), first)
 		const held = `"q:nic1.part-number"`

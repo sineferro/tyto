@@ -15,12 +15,14 @@ import (
 )
 
 // PartIdentity is what a part of the machine is known by, as the program that serves the device of its slot is told it. A member
-// that is empty is not told. The addresses are those of the part's first port, in lower case with colons.
+// that is empty is not told. The MAC address and the GUID are those of the part's first port, and the node GUID is the part's
+// own, all in lower case with colons.
 type PartIdentity struct {
 	Serial     string `json:"serialNumber,omitempty"`
 	PartNumber string `json:"partNumber,omitempty"`
 	MAC        string `json:"mac,omitempty"`
 	GUID       string `json:"guid,omitempty"`
+	NodeGUID   string `json:"nodeGuid,omitempty"`
 }
 
 // member is an identity of one member, and what the log calls that.
@@ -33,7 +35,8 @@ type member struct {
 func (id PartIdentity) members() []member {
 	return slices.DeleteFunc([]member{{"serial number", PartIdentity{Serial: id.Serial}},
 		{"part number", PartIdentity{PartNumber: id.PartNumber}}, {"MAC address", PartIdentity{MAC: id.MAC}},
-		{"GUID", PartIdentity{GUID: id.GUID}}}, func(m member) bool { return m.PartIdentity == PartIdentity{} })
+		{"GUID", PartIdentity{GUID: id.GUID}}, {"node GUID", PartIdentity{NodeGUID: id.NodeGUID}},
+	}, func(m member) bool { return m.PartIdentity == PartIdentity{} })
 }
 
 const (

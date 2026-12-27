@@ -483,13 +483,14 @@ its own.
 POST /v0/card/identity
 Content-Type: application/json
 
-{"serialNumber":"SYN-NIC-0002","partNumber":"NIC-100","mac":"02:00:5e:00:30:01","guid":"02:00:5e:03:00:00:30:01"}
+{"serialNumber":"SYN-NIC-0002","partNumber":"NIC-100","mac":"02:00:5e:00:30:01",
+ "guid":"02:00:5e:03:00:00:30:01","nodeGuid":"02:00:5e:03:00:00:30:00"}
 ```
 
 `mac` and `guid` are those of the part's first port, by the ports' names in the roost, in lower case with colons: a card's
-others follow from them. The GUID is that of the port whose MAC address is told, where that port has one. Any member may be left
-out, and what is left out stays as the program has it: `{}` changes nothing, and is sent for a part without numbers. The status
-alone decides:
+others follow from them. The GUID is that of the port whose MAC address is told, where that port has one. `nodeGuid` is the
+card's own GUID, which an InfiniBand driver shows as `node_guid`. Any member may be left out, and what is left out stays as the
+program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
 
 | status | what it says | what the node does |
 |---|---|---|
@@ -505,10 +506,10 @@ alone decides:
 - **It is the identity and nothing else.** What the device keeps in its flash, its firmware, its settings and the faults that you
   gave it stay: the node says who the card is, and does not make it a new one.
 - **What is told** is what the machine has of the part that the slot names, at that moment: `q:card1.serial`, `.part-number`,
-  `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by `board`, or that
-  carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent where no row
-  binds one, where it cannot be read, or where the text is no such number, as `N/A` or a group's address. None is made up, and
-  the device has its own then.
+  `.guid`, and `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by
+  `board`, or that carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent
+  where no row binds one, where it cannot be read, or where the text is no such number, as `N/A` or a group's address. None is
+  made up: the device goes on with the one that it was told last, of the part before too, or with its own if it was told none.
 - **When.** At each start of QEMU for the host, before it, and before a part that is back is put in. The run that proves the
   settings tells nobody. Another [bundle](operator.md#move-to-another-bundle) may show a number that the one before had no row
   for: the program is told it at the next connection. A restore needs the computer off, so the next power-on tells what was
