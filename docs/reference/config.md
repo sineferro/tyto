@@ -190,6 +190,17 @@ standard error and goes on without it.
 | `set` | flag |  | the sets to compare, comma-separated, each \<tree\>/\<controller\>/\<level\>; every set that lists captures, by default |
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 
+## `tyto roost device`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
+| `platform` | flag |  | the platform tree; required |
+| `bundle` | flag |  | the bundle of the tree; the tree's only one, by default |
+| `part` | flag |  | the part, a component of the platform's hardware.yaml; required |
+| `machine` | flag |  | the machine of the roost whose serial number of the part is written; without it none is |
+| `with` | flag |  | a YAML file of what the roost does not say |
+
 ## `tyto roost gaps`
 
 | Setting | Given by | Default | Meaning |
@@ -200,6 +211,15 @@ standard error and goes on without it.
 | `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
 | `denylist` | flag |  | a file of words the residual scan reports, one per line, as capture verify takes it |
 | `waivers` | flag |  | a file of waivers for residual findings, as capture verify takes it |
+
+## `tyto roost gpus`
+
+| Setting | Given by | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `roost` | flag, `TYTO_ROOST` | `.` | the roost; the working directory by default |
+| `platform` | flag |  | the platform tree; required |
+| `bundle` | flag |  | the bundle of the tree; the tree's only one, by default |
+| `with` | flag |  | a YAML file of what the roost does not say, at least mokka; required |
 
 ## `tyto roost pci`
 

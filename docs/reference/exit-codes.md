@@ -142,6 +142,15 @@ A command's `--help` lists the same codes.
 | 12 | the capture of a served set stopped before it completed, or a read of its node failed; no set compared differs |
 | 13 | a signal ended the run; the sets compared before it are reported |
 
+## `tyto roost device`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag, a part that the platform does not have, a directory that cannot be used, or a file of --with that cannot be read or put in |
+| 4 | the roost or the start is refused, or the roost and --with lack what the file needs |
+| 5 | internal error |
+
 ## `tyto roost gaps`
 
 | Code | Meaning |
@@ -151,6 +160,15 @@ A command's `--help` lists the same codes.
 | 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
 | 4 | a capture or the roost is refused |
 | 5 | internal error: the capture could not be verified, or standard output could not be written |
+
+## `tyto roost gpus`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag, a part that the platform does not have, a directory that cannot be used, or a file of --with that cannot be read or put in |
+| 4 | the roost or the start is refused, or the roost and --with lack what the file needs |
+| 5 | internal error |
 
 ## `tyto roost init`
 

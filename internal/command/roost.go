@@ -169,7 +169,7 @@ func roostTool() cli.Tool {
 				}
 				return out.Or(err)
 			}},
-		commands.Scaffold(), commands.Gaps(roostcheck.Models), commands.PCI(),
+		commands.Scaffold(), commands.Gaps(roostcheck.Models), commands.PCI(), deviceTool(), gpusTool(),
 	}}
 }
 

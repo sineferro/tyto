@@ -12,7 +12,7 @@ code and their guides are.
 ## `tyto`
 
 ```text
-usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci [flags], tyto fw probe [flags], or tyto --version
+usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci|device|gpus [flags], tyto fw probe [flags], or tyto --version
 
 Usage:
   tyto [flags]
@@ -561,7 +561,9 @@ Usage:
 Available Commands:
   check       Check a roost
   compare     Prove that what tyto serves of a roost is what was captured
+  device      Print cuckoo's file of a part that a guest lists
   gaps        List what a capture shows that the roost does not say
+  gpus        Print owlet's file of the GPUs of a machine
   init        Make a directory a roost
   pci         Write a platform's PCI layout from listings, or compare them with it
   scaffold    Write a platform tree from a sanitized capture
@@ -681,6 +683,47 @@ Flags:
   -h, --help[=true|false]   help for compare
       --roost string        the roost; the working directory by default (default ".")
       --set string          the sets to compare, comma-separated, each <tree>/<controller>/<level>; every set that lists captures, by default
+```
+
+## `tyto roost device`
+
+```text
+Print the file by which cuckoo serves a part of the machine, such as a GPU, as a device that a guest's PCI bus
+lists and that does nothing: its kind ListedDevice. The part is one of the platform's hardware.yaml that a function of the
+platform's PCI layout names, at the bundle given and of the computer that the BMC powers.
+
+  from the roost   the part's name; the ids, the class, the subsystem, the revision, the best link and the trained link of its
+                   function; and with --machine the serial number that the part has in that machine
+  from --with      whatever else the file may hold, as pci.memory and vpd, which no roost has. The best link, pci.maxLink, is
+                   required, and comes from here where the layout does not say it
+
+A subsystem or a revision that the layout does not say is left out, and so is a trained link that was down when it was listed.
+Of a part with several functions the file is of the one with the lowest address that is no bridge, as such a device has one
+function, and says how many are left out.
+
+--with names a YAML file with members as the file is to have them. They are put in as they are written. One that comes from
+the roost is refused there.
+
+The platform is started as tyto serve starts it, without a listener, and refused as serve refuses it.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag, a part that the platform does not have, a directory that cannot be
+      used, or a file of --with that cannot be read or put in
+  4   the roost or the start is refused, or the roost and --with lack what the file needs
+  5   internal error
+
+Usage:
+  tyto roost device [flags]
+
+Flags:
+      --bundle string       the bundle of the tree; the tree's only one, by default
+  -h, --help[=true|false]   help for device
+      --machine string      the machine of the roost whose serial number of the part is written; without it none is
+      --part string         the part, a component of the platform's hardware.yaml; required
+      --platform string     the platform tree; required
+      --roost string        the roost; the working directory by default (default ".")
+      --with FILE           a YAML file of what the roost does not say
 ```
 
 ## `tyto roost gaps`
@@ -818,6 +861,44 @@ Flags:
       --propose[=true|false]   print the YAML that would close each gap, in place of the gaps; not with --json
       --roost string           the roost; the working directory by default (default ".")
       --waivers string         a file of waivers for residual findings, as capture verify takes it
+```
+
+## `tyto roost gpus`
+
+```text
+Print the file by which owlet shows a guest the GPUs of the machine through NVML: its kind GPUs. The GPUs are
+the parts of the kind gpu in the platform's hardware.yaml, 1 to 8, in the order of their PCI addresses, as in NVML; those that the
+PCI layout does not have come last, by their names.
+
+  from the roost   the GPUs; the keys of the state port for their UUID, serial number, part number, fabric GUID, power state and
+                   health, each where the port of this platform tells it of one of them; the faults of a lost GPU; and as the
+                   NVLinks of a GPU the parts with a link that name it as their board, by the numbers at the end of their names
+  from --with      the member mokka, which says what NVML has of the product, as its memory and its driver: required, with its
+                   version and system.driver_version. And the keys that a roost has no word for: which signal is the
+                   temperature or the power, the module, the slot, the tray and the chassis
+
+--with names a YAML file with members as the file is to have them. They are put in as they are written. One that comes from
+the roost is refused there, and so is a key that the state port of this platform cannot tell. The signals of the GPUs that no key
+names are listed in a comment at the top. The far end of a link is not in the file, as no roost has it.
+
+The platform is started as tyto serve starts it, without a listener, and refused as serve refuses it.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag, a part that the platform does not have, a directory that cannot be
+      used, or a file of --with that cannot be read or put in
+  4   the roost or the start is refused, or the roost and --with lack what the file needs
+  5   internal error
+
+Usage:
+  tyto roost gpus [flags]
+
+Flags:
+      --bundle string       the bundle of the tree; the tree's only one, by default
+  -h, --help[=true|false]   help for gpus
+      --platform string     the platform tree; required
+      --roost string        the roost; the working directory by default (default ".")
+      --with FILE           a YAML file of what the roost does not say, at least mokka; required
 ```
 
 ## `tyto roost init`

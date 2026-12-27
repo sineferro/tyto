@@ -191,6 +191,39 @@ health, link widths and parts that are gone, why a value cannot be read, and a p
 of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine as it is, and not what the BMC shows. See
 [the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
 
+## Files for the programs that show a GPU
+
+Two programs beside tyto can show a guest the GPUs of its machine: `cuckoo` serves a [slot](#devices-in-pcie-slots) with a device
+that the PCI bus lists and that does nothing, and `owlet`, in the guest, answers through NVML from the [state of the
+machine](#the-state-of-the-machine). Each reads a file that says what the GPU is. The roost says that already, so tyto writes both
+files from it, to the standard output:
+
+```
+$ tyto roost device --platform rack --bundle b1 --part gpu0 --with device.yaml > gpu0.yaml
+$ tyto roost gpus --platform rack --bundle b1 --with product.yaml > gpus.yaml
+```
+
+What a roost does not have is never made up. It is left out, or you give it in the file of `--with`, whose members go into the
+result as they are written:
+
+| In the file | Comes from |
+| --- | --- |
+| **device:** the ids, the class, the best link | the part's function in the platform's PCI layout, the lowest that is no bridge; a best link that the layout does not say is required of `--with` |
+| the subsystem, the revision, the trained link | the same function; left out where the layout does not say it, and the link where it was down |
+| the serial number | the machine of the roost that `--machine` names; left out without it, and `cuckoo` is then given one as it starts |
+| the ranges of memory, the vital product data, the serial number in PCI configuration space | `--with` alone |
+| **gpus:** the GPUs and their order | the parts of the kind `gpu`, by PCI address, then those without one by name |
+| the keys of the UUID, serial and part number, fabric GUID, power state and health | the platform, each where the state port tells it of a GPU at least |
+| the links | the parts with a link whose `board` is the GPU, by the numbers at the end of their names, which have the GPU's name in them |
+| the faults | a GPU that is pulled, or left without firmware by a flash, is lost; more by `--with` |
+| the keys of the temperature, the power, the module, the slot, the tray and the chassis | `--with` alone: a roost has signals and does not say what they measure. A comment at the top lists those of the GPUs that are not named |
+| `mokka`: the driver, the memory and all else of the product | `--with` alone, and required |
+| the far end of a link, the PCI address | nothing: no roost has the first, and the state port tells the second as a fact beside the state |
+
+A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A platform without a PCI
+layout gives no device. Make the files again when the roost changes, rather than edit them. The [reference](../reference/cli.md)
+has the flags.
+
 ## Media
 
 A virtual media slot a client inserts into is fetched by the node, from the address the client gave, and attached as a read-only

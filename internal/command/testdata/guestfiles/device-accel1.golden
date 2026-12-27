@@ -1,0 +1,15 @@
+# Made by tyto roost device of platforms/integrity at the bundle b1. Make it again rather than edit it.
+apiVersion: cuckoo/v0
+kind: ListedDevice
+name: accel1
+pci:
+  id: bbbb:0002
+  class: "030200"
+  maxLink: {width: 16, speed: 32GT/s}
+  memory:
+    - {bar: 0, size: 16MiB, bits: 32}
+unit:
+  serialNumber: SYN-ACC-0001
+vpd:
+  name: Invented accelerator
+  fields: [{key: PN, value: ACC-100}]

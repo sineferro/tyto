@@ -1,0 +1,8 @@
+# The ranges of memory and the best link, which the roost does not say.
+pci:
+  maxLink: {width: 16, speed: 32GT/s}
+  memory:
+    - {bar: 0, size: 16MiB, bits: 32}
+vpd:
+  name: Invented accelerator
+  fields: [{key: PN, value: ACC-100}]

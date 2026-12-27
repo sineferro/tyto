@@ -1,0 +1,14 @@
+# What NVML says of an invented product.
+keys:
+  temperature: "q:{gpu}.temp0"
+  slot: "q:nic1.slot"
+faults:
+  "f:{gpu}.misseat": lost
+mokka:
+  version: "1.0"
+  system: {driver_version: "999.10", nvml_version: "13.999.10"}
+  device_defaults:
+    name: Invented accelerator
+    pci: {device_id: 0x0002bbbb, subsystem_id: 0x0001bbbb}
+  nvlink:
+    defaults: {duty_cycle: 1e-30} # no traffic

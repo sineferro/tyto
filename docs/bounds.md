@@ -25,6 +25,9 @@ the bound on one: a capture at that bound leaves as much for the rest. Past it, 
 capture refused. Importing a capture takes about 4.5 times its bytes of memory, and the check frees each capture
 before it reads the next, so its peak is one capture's, not the roost's.
 
+`tyto roost device` and `tyto roost gpus` read a file of `--with` of at most 1 MiB, with 65536 YAML nodes and 32 levels. A file
+past any of them is a usage error.
+
 ## What a served node takes and keeps
 
 A node that serves IPMI over LAN reads one datagram at a time, of at most 1024 bytes (`ipmi.MaxDatagram` of `view/ipmi`),
