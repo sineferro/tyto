@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # A release's own binary, for the architecture the image is built for, beside a QEMU: see README.md, "Container image".
 # No command runs, so either architecture builds on the other.
-FROM ghcr.io/sineferro/qemu-build:11.2.0-sineferro-2@sha256:ece3e3b3c5c687b512cc22a450a59ec61fd106ea173fe0c252da07482156296b
+FROM ghcr.io/sineferro/qemu-build:11.2.0-sineferro-3@sha256:2cf71212769a60f928baf2c25dd4f0496baf54eb46563f2012614638d2690605
 ARG TARGETARCH
 ARG VERSION
 LABEL org.opencontainers.image.title="tyto" \
