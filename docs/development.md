@@ -243,6 +243,10 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   this tyto, by `scripts/check-parliament.sh DIR`, where DIR has parliament's source. A change may break it on purpose, so the
   job stands alone: branch protection need not require it, and a release does not wait on it. Where it is red, say in the pull
   request what parliament must change.
+- `owlet.yml` and `cuckoo.yml` do the same for [owlet](https://github.com/sineferro/owlet), which reads the state port in a guest,
+  and [cuckoo](https://github.com/sineferro/cuckoo), whose card is in a slot of the virtual machine. Each takes the other's latest
+  release and its main branch, and `scripts/check-owlet.sh DIR` and `scripts/check-cuckoo.sh DIR` run the test that the project at
+  DIR has for its own side. The scripts' headers list what they need.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.
