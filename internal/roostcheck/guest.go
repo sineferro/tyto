@@ -5,9 +5,9 @@ package roostcheck
 import (
 	"errors"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/internal/guestfile"
 	"github.com/sineferro/tyto/node"
 )

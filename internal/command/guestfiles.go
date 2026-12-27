@@ -6,12 +6,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/program/commands"
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/internal/guestfile"
 	"github.com/sineferro/tyto/internal/roostcheck"
