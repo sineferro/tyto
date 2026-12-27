@@ -8,6 +8,7 @@ keys:
   uuid: q:{gpu}.uuid
   serialNumber: q:{gpu}.serial
   partNumber: q:{gpu}.part-number
+  pciAddress: '{gpu}.pci-address'
   health: '{gpu}.health'
   temperature: "q:{gpu}.temp0"
   slot: "q:nic1.slot"

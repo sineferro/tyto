@@ -181,7 +181,9 @@ func TestHostFacts(t *testing.T) {
 	t.Run("T-HOST-112", func(t *testing.T) {
 		cfg := levelRig(t, "counted", machines.Replace("platforms/counted/hardware.yaml", "  chassis: {kind: chassis}\n",
 			"  chassis: {kind: chassis}\n  chip1: {kind: chip, board: card1}\n"),
-			machines.Write("platforms/counted/pci/host/invented.yaml", pciOf("", "", "card1", "chassis", "chip1", "card1")))
+			machines.Write("platforms/counted/pci/host/invented.yaml", strings.Replace(
+				pciOf("", "", "card1", "chassis", "chip1", "card1"), `{address: "0000:40:01.0", `,
+				`{address: "0000:40:01.0", part: card1, `, 1))) // the bridge, whose address is lower
 		cfg.Host = hostCfg(t).Host
 		_, state := stated(t, cfg)
 		want := texts{"card1.pci-address": "0000:41:00.1", "chassis.pci-address": "0000:41:00.2",

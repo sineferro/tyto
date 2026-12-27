@@ -213,12 +213,12 @@ result as they are written:
 | the serial number | the machine of the roost that `--machine` names; left out without it, and `cuckoo` is then given one as it starts |
 | the ranges of memory, the vital product data, the serial number in PCI configuration space | `--with` alone |
 | **gpus:** the GPUs and their order | the parts of the kind `gpu`, by PCI address, then those without one by name |
-| the keys of the UUID, serial and part number, fabric GUID, power state and health | the platform, each where the state port tells it of a GPU at least |
+| the keys of the UUID, serial and part number, PCI address, fabric GUID, power state and health | the platform, each where the state port tells it of a GPU at least |
 | the links | the parts with a link whose `board` is the GPU, by the numbers at the end of their names, which have the GPU's name in them |
 | the faults | a GPU that is pulled, or left without firmware by a flash, is lost; more by `--with` |
 | the keys of the temperature, the power, the module, the slot, the tray and the chassis | `--with` alone: a roost has signals and does not say what they measure. A comment at the top lists those of the GPUs that are not named |
 | `mokka`: the driver, the memory and all else of the product | `--with` alone, and required |
-| the far end of a link, the PCI address | nothing: no roost has the first, and the state port tells the second as a fact beside the state |
+| the far end of a link | nothing: no roost has it |
 
 A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A trained link above
 the best one is refused, and a platform without a PCI layout gives no device. Make the files again when the roost changes, rather

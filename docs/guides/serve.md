@@ -664,7 +664,7 @@ guest's firmware numbers its own buses, and tyto does not know how. Use it to sh
 a device.
 
 It comes from the [PCI layout](#the-pci-layout-in-the-guest) that the platform tree has for the computer at the node's bundle,
-from the functions that name their `part`; of several of one part it is the lowest. It is told whether or not `pci-layout` shows
+from the functions that name their `part`; of several of one part it is the lowest that is no bridge, if there is one. It is told whether or not `pci-layout` shows
 the layout to the guest, and stays while the part is out. With no layout, or no function that names the part, there is no key. Nor
 is there one for a part that one of the guest's [`slots`](#the-guests-pcie-slots) has, or for one that it carries by `board`: that
 device is real to the guest, which has its address.

@@ -35,9 +35,9 @@ func guestReads(k statekey.Key) bool {
 	return false
 }
 
-// hostFacts are the PCI addresses that the parts of computer have in its layout in pl, each part's the
-// lowest of its functions. A part whose device is another program's, in one of the slots, has none, as the layout has
-// not that device.
+// hostFacts are the PCI addresses that the parts of computer have in its layout in pl: of each part the lowest of its functions,
+// and a bridge's only where it has no other. A part whose device is another program's, in one of the slots, has none, as the
+// layout has not that device.
 func hostFacts(pl *platform.Platform, computer string, slots vm.Slots) map[string]string {
 	facts := map[string]string{}
 	layout := pl.PCI[computer]
@@ -45,8 +45,16 @@ func hostFacts(pl *platform.Platform, computer string, slots vm.Slots) map[strin
 		return facts
 	}
 	boards := boardsOf(pl)
-	lowestLast := func(a, b platform.PCIFunction) int { return b.Address.Compare(a.Address) }
-	for _, f := range slices.SortedFunc(slices.Values(layout.Functions), lowestLast) {
+	bestLast := func(a, b platform.PCIFunction) int {
+		switch {
+		case a.Class.Bridge() == b.Class.Bridge():
+			return b.Address.Compare(a.Address)
+		case a.Class.Bridge():
+			return -1
+		}
+		return 1
+	}
+	for _, f := range slices.SortedFunc(slices.Values(layout.Functions), bestLast) {
 		if f.Part != "" && !slots.Have(f.Part, boards) {
 			facts[f.Part+".pci-address"] = f.Address.String()
 		}

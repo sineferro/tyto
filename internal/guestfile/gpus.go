@@ -29,6 +29,7 @@ type keys struct {
 	UUID         string `yaml:"uuid,omitempty"`
 	SerialNumber string `yaml:"serialNumber,omitempty"`
 	PartNumber   string `yaml:"partNumber,omitempty"`
+	PCIAddress   string `yaml:"pciAddress,omitempty"`
 	FabricGUID   string `yaml:"fabricGUID,omitempty"`
 	PowerState   string `yaml:"powerState,omitempty"`
 	Health       string `yaml:"health,omitempty"`
@@ -41,6 +42,9 @@ type link struct {
 const (
 	gpuKind = "gpu"   // a GPU's, among the components of a platform
 	hole    = "{gpu}" // stands for a GPU's name in a key
+
+	addressKey = hole + ".pci-address" // a fact beside the state
+
 	maxGPUs = 8
 	lost    = "lost" // what a GPU that nobody can reach shows
 )
@@ -65,6 +69,9 @@ func GPUs(m *Machine, given []byte) ([]byte, error) {
 	f.Keys = keys{UUID: at(statekey.UUID), SerialNumber: at(statekey.Serial), PartNumber: at(statekey.PartNumber),
 		FabricGUID: at(statekey.NodeGUID), PowerState: at(region(statekey.PowerRegion)),
 		Health: at(region(statekey.HealthRegion))}
+	if m.tells(names, addressKey) {
+		f.Keys.PCIAddress = addressKey
+	}
 	f.Faults[statekey.Faulted(hole, statekey.FaultAbsent).String()] = lost
 	if slices.ContainsFunc(names, func(gpu string) bool { return len(m.Hardware.Components[gpu].Firmware) > 0 }) {
 		f.Faults[statekey.Faulted(hole, statekey.FaultDark).String()] = lost // only a flash leaves a part so
@@ -117,6 +124,9 @@ func (m *Machine) gpus() []string {
 // tells says whether the port can tell of key, for one of the names at least where the key has a hole for one.
 func (m *Machine) tells(names []string, key string) bool {
 	return slices.ContainsFunc(names, func(gpu string) bool {
+		if key == addressKey {
+			return len(m.functions(gpu)) > 0
+		}
 		k, err := statekey.Parse(strings.ReplaceAll(key, hole, gpu))
 		return err == nil && m.Tells(k)
 	})
