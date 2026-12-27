@@ -145,10 +145,9 @@ network: {metadata: "unix:/run/my-metadata"}  # your own service: a unix socket,
 network: {metadata: open}                   # the guest reaches what this machine reaches there
 ```
 
-Your own service gets a connection for each one that the guest makes to port 80 of the address, with the bytes that the guest sends.
-QEMU itself connects to a unix socket, and the node to a host and port. While nobody listens there, the guest's connection is closed
-as soon as it is made. A service at a unix socket has to keep taking connections: one that hangs with its queue full stops QEMU as it
-connects, and the whole guest with it.
+Your own service gets a connection for each one that the guest makes to port 80 of the address, with the bytes that the guest
+sends. QEMU itself connects to a unix socket, and the node to a host and port. While nobody listens there, or a service at a unix
+socket hangs with its queue full, the guest's connection is closed as soon as it is made.
 
 It needs a QEMU that leads an address outside of the guest's network to a unix socket, as the project's own does. The node asks it as it
 starts. With one that does not, a file that names no service runs all the same and the log says that the address is open, while one
