@@ -6,7 +6,7 @@ sku: synth-integrity
 computers:
   host: {}
 components:
-  accel1: {kind: accelerator, firmware: [fw]}
+  accel1: {kind: gpu, firmware: [fw]}
   nic1: {kind: nic, firmware: [fw]}
 power:
   sources: {feed-a: {external: true}}
@@ -14,7 +14,7 @@ power:
 wiring:
   bmc: {power: host, flash: [accel1, nic1], boot: 1s}
 firmwareRules:
-  accelerator.fw: {realisedBy: ac-cycle, interrupted: recovery, recovery: 0.1-recovery}
+  gpu.fw: {realisedBy: ac-cycle, interrupted: recovery, recovery: 0.1-recovery}
   nic.fw: {realisedBy: ac-cycle}
 statechart:
   host:

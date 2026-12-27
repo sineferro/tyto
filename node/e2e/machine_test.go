@@ -650,7 +650,7 @@ func TestRelayModelServes(t *testing.T) {
 	m := machines.Named(t, "relay")
 	first := m.Bundles(t)[0]
 	pl := m.PlatformAt(t, first)
-	bmc, ctl, accel := componentOf(t, pl, "bmc"), componentOf(t, pl, "relay-controller"), componentOf(t, pl, "accelerator")
+	bmc, ctl, accel := componentOf(t, pl, "bmc"), componentOf(t, pl, "relay-controller"), componentOf(t, pl, "gpu")
 	image := func(c string) string {
 		return pl.Hardware.Components[c].Kind + "." + pl.Hardware.Components[c].Firmware[0]
 	}

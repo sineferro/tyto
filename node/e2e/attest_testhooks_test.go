@@ -568,7 +568,7 @@ func servedLiteralOf(t *testing.T, body, pointer string) string {
 // as an interrupted flash leaves it where the firmware's rule says so.
 func recoveredMeasurements(t *testing.T, m *machines.M, stated bool, part platform.AttestedPart) integrity {
 	t.Helper()
-	rule := m.PlatformAt(t, m.Bundles(t)[0]).Hardware.FirmwareRules["accelerator.fw"]
+	rule := m.PlatformAt(t, m.Bundles(t)[0]).Hardware.FirmwareRules["gpu.fw"]
 	if rule.Recovery == "" {
 		t.Fatal("the platform states no recovery image of the part")
 	}

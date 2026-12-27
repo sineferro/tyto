@@ -11,7 +11,7 @@ components:
   riser: {kind: riser}
   card1: {kind: card, board: riser}
   card2: {kind: card, board: riser}
-  accel1: {kind: accelerator}
+  accel1: {kind: gpu}
   fan1: {kind: fan}
   chassis: {kind: chassis}
 links:
