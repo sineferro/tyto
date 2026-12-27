@@ -355,6 +355,18 @@ func TestLimits(t *testing.T) {
 		return `{machine {component(name: "card1") {` + strings.Repeat("board {carries {", times) + end +
 			strings.Repeat("}}", times) + "}}}"
 	}
+	chain := func(definitions int) string {
+		all := "{machine {structureDigest ...F2}}"
+		for i := 2; i <= definitions; i++ {
+			all += fmt.Sprintf(" fragment F%d on Machine {structureDigest", i)
+			if i < definitions {
+				all += fmt.Sprintf(" ...F%d", i+1)
+			}
+			all += "}"
+		}
+		return all
+	}
+	shared := "fragment F on Query {machine {state(keys: [" + strings.Repeat("$k ", 500) + "]) {key}}}"
 	for _, c := range []struct {
 		name, question string
 		want           error
@@ -372,6 +384,10 @@ func TestLimits(t *testing.T) {
 			}
 			return all + "fragment F12 on Component {kind}"
 		}(), operator.ErrMuch},
+		{"as many definitions as may be", chain(16), nil},
+		{"one more", chain(17), operator.ErrMuch},
+		{"many operations", numbered(200, "query q%d {...F}") + shared, operator.ErrMuch},
+		{"many without a name", strings.Repeat("{...F}", 200) + shared, operator.ErrMuch},
 		{"every key by way of every other", `{machine {state {owner {... on Component {` +
 			strings.Repeat("state {owner {... on Component {", 6) + "kind" + strings.Repeat("}}}", 6) + "}}}}}",
 			operator.ErrMuch},
@@ -382,6 +398,64 @@ func TestLimits(t *testing.T) {
 		}
 		ask(t, all(), `{machine {structureDigest}}`) // the next is answered
 	}
+}
+
+// The library looks at a question again for each of its definitions, before any other limit counts.
+func TestDefinitionsAreCounted(t *testing.T) {
+	many := strings.Repeat("{x}", 40)
+	for _, c := range []struct {
+		name, question string
+		want           int
+	}{
+		{"none", "", 0},
+		{"of every sort", "{a} query b {c {d}} mutation {e} subscription {f} fragment g on H {i}", 5},
+		{"side by side", many, 40},
+		{"objects of a default", `query($a: T = {b: {c: 1}}, $d: [T] = [{b: 1} {b: 2}]) @e(f: {g: 1}) {h}`, 1},
+		{"objects of an argument", `{a(b: {c: {d: 1}}) @e(f: {g: 1}) {h}}`, 1},
+		{"braces in a text", `{a(b: "}{ \"}{ \\") {c}} {d}`, 2},
+		{"braces with escapes", `{a(b: "\u{41}\u{0001F600}") {c}} {d}`, 2},
+		{"braces in a comment", "{a #}{}{ \"\n} #\r{b}", 2},
+		{"braces in a block of text", `{a(b: """}{ " "" \""" }{""") {c}} {d}`, 2},
+		{"after an empty block", `"""""" query a {b} """""" query c {d}`, 2},
+		{"after a block that ends in a backslash", `"""\\""" """ query a {b} {c}`, 2},
+		{"between blocks", `""" """` + many + `""" """`, 40},
+		{"after a text that opens a block", `"a"""" """` + many + `""" """`, 40},
+		{"after a text that opens a block over lines", "\"a\"\"\n\"\"\"" + many, 40},
+		{"after a text with a carriage return", "\"\r\"\"\"\"\"" + many, 40},
+		{"between blocks with a quote in each", `""" " """` + many + `""" " """`, 40},
+		{"after a comment with quotes", "#\"\"\"\n" + many, 40},
+	} {
+		if got := definitions(c.question); got != c.want {
+			t.Errorf("%s: %d definitions, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// However a question is written, the library finds no more definitions in it than are counted. It names each operation without a
+// name beside another, and each fragment that nothing uses.
+func FuzzDefinitions(f *testing.F) {
+	for _, text := range []string{"{a} {b}", `"a"""" {x} """ """ {y} {z}`, "\"a\"\"\n\"\"\" {x} {y}", "\"\"\"\\\"\"\"\"\"\" {x} {y}",
+		`query($a: T = {b: "}{"}) {c} fragment F on T {d}`, "#\"\"\"\n{a} #{\r{b}", `"\u{41}\"" query {a} {b(c: "\uD83D\uDE00}{")}`,
+		`"" "" {x} {y}`, "\ufeff{a} {b}", "\"\r\"\"\"\"\"{a}{b}"} {
+		f.Add(text)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		if len(text) > 500 {
+			return
+		}
+		n := definitions(text)
+		defer func() { _ = recover() }() // of a text that it cannot read
+		q := about(all(), text, func(error) {})
+		found := 0
+		for _, e := range parsed().Exec(context.WithValue(t.Context(), asked{}, q), text, "", nil).Errors {
+			if e.Rule == "LoneAnonymousOperationRule" || e.Rule == "NoUnusedFragmentsRule" {
+				found++
+			}
+		}
+		if n < found {
+			t.Errorf("%q has %d definitions, and %d are counted", text, found, n)
+		}
+	})
 }
 
 // A visit is of a part, a key, a place or a text, however little is asked of it, and other names make it count for more.

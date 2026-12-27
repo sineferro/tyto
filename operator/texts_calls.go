@@ -603,7 +603,7 @@ var reasonTexts = map[string]reasonText{
 	"bad-question":     {400, "The question is no GraphQL, or asks for what the schema does not have."},
 	"too-deep":         {400, "The question has fields within fields more than 16 deep."},
 	"too-much": {400, "The question visits more than 30000 parts, keys and places, each counted as often as it comes by it, " +
-		"has more than 1000 fields, or asks for more than some 2 MiB."},
+		"has more than 1000 fields or more than 16 operations and fragments, or asks for more than some 2 MiB."},
 	graphqlOff: {404, "The node was started with `--graphql=false`."},
 	"no-act":   {400, "There is no such act on this node, or it is one that no schedule entry can make."},
 	"too-late": {400, "The act would be due more than 720 hours ahead, or after the last instant that the " +

@@ -33,6 +33,9 @@ const (
 	fieldSize = 16
 	// maxFields is what a question names, with its fragments written out wherever they are used.
 	maxFields = 1000
+	// maxDefinitions is of operations and fragments. The library looks at what a fragment has again for each operation that comes
+	// to it, and only then counts anything.
+	maxDefinitions = 16
 	// freeNames is how many colons a question has for nothing. Each may give a field another name, by which it is answered once
 	// more, at every part that has it. So with each so many of them a visit counts for one more.
 	freeNames = 16
@@ -69,6 +72,9 @@ type asked struct{}
 // Ask answers a question about m. operation is the one to answer of several, "" for the only one. Its errors are
 // operator.Mistakes, operator.ErrDeep, operator.ErrMuch and that of ctx.
 func Ask(ctx context.Context, m Machine, text, operation string, variables map[string]any) (json.RawMessage, error) {
+	if definitions(text) > maxDefinitions {
+		return nil, operator.ErrMuch
+	}
 	ctx, refuse := context.WithCancelCause(ctx)
 	defer refuse(nil)
 	answer := exec(context.WithValue(ctx, asked{}, about(m, text, refuse)), text, operation, variables)
@@ -93,14 +99,30 @@ func exec(ctx context.Context, text, operation string, variables map[string]any)
 	return s.Exec(ctx, text, operation, variables)
 }
 
-// aside is what of a question gives no field a name: its texts, in which the keys of a machine have colons, and its comments.
-var aside = regexp.MustCompile(`"(?:[^"\\\r\n]|\\.)*"|#[^\r\n]*`)
+// aside is what of a question is not its structure: texts and comments. For the library a text that a quote follows at once opens
+// a block, whatever is in it.
+var aside = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"(?:"(?s:\\"""|.)*?(?:"""|\z))?|#[^\r\n]*`)
+
+// definitions is how many operations and fragments a question has: the braces that nothing is around.
+func definitions(text string) int {
+	n, depth := 0, 0
+	for _, r := range aside.ReplaceAllString(text, " ") {
+		switch r {
+		case '{', '(', '[':
+			if r == '{' && depth == 0 {
+				n++
+			}
+			depth++
+		case '}', ')', ']':
+			depth--
+		}
+	}
+	return n
+}
 
 // weight is what a visit counts in a question.
 func weight(text string) int64 {
-	if !strings.Contains(text, `"""`) { // a block of text ends by other rules, so with one everything counts
-		text = aside.ReplaceAllString(text, " ")
-	}
+	text = aside.ReplaceAllString(text, " ") // the keys of a machine have colons
 	long := 0
 	for name := range strings.FieldsFuncSeq(text, func(r rune) bool {
 		return r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')

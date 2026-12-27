@@ -563,10 +563,10 @@ $ ask '{machine {component(name: "riser") {carries {component link {width} state
   `keys`. A key that the machine does not hold, or that is another owner's, is left out of the list. The `width` of a link is that
   of the structure; what it runs at is in the state, at `<part>.link-width`.
 - **One answer is of one instant**, the one in `extensions`. Follow the changes from its `seq`, as from that of `machine`.
-- **The limits**: fields within fields at most 16 deep, and 30000 parts, keys and places, each counted as often as the
-  question comes by it. Fields under many other names make each count for more. `components`, `signals`, `redfish` and `ipmi`
-  count all that they look through, whatever `kind`, `path` or `keys` leave. A question past a limit is refused whole, never
-  answered in part.
+- **The limits**: 16 operations and fragments in all, fields within fields at most 16 deep, and 30000 parts, keys and places,
+  each counted as often as the question comes by it. Fields under many other names make each count for more. `components`,
+  `signals`, `redfish` and `ipmi` count all that they look through, whatever `kind`, `path` or `keys` leave. A question past a
+  limit is refused whole, never answered in part.
 - **A refusal** has `errors` with a message for people beside the `reason`, whatever its status:
   `{"reason":"too-deep","errors":[{"message":"..."}]}`. The type is `application/json`, or `application/graphql-response+json`
   for a client that accepts it and does not prefer the first.
@@ -1188,7 +1188,7 @@ The reasons a client can meet:
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
 | `bad-question` | 400 | The question is no GraphQL, or asks for what the schema does not have |
 | `too-deep` | 400 | The question has fields within fields more than 16 deep |
-| `too-much` | 400 | The question visits more than 30000 parts, keys and places, or its answer is too large |
+| `too-much` | 400 | The question visits more than 30000 parts, keys and places, has more than 1000 fields or more than 16 operations and fragments, or its answer is too large |
 | `graphql-off` | 404 | The node was started with `--graphql=false` |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
