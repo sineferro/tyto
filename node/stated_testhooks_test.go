@@ -102,7 +102,8 @@ func TestStatedUnfit(t *testing.T) {
 		row   = card + `SerialNumber", source: "q:card1.serial"}` + "\n"
 	)
 	rig := modelledCfg(t, machines.CraftedNamed(t, "counted", machines.Replace(set, byKey, "serialNumber: {value: CHS-1}"),
-		machines.Replace("machines/counted.yaml", "Name: Chassis\n      SerialNumber", "Name: At SYN-CHS-0001\n      SerialNumber"),
+		machines.Replace("machines/counted.yaml", "Name: Chassis\n      SerialNumber",
+			"Name: At SYN-CHS-0001\n      SerialNumber"),
 		machines.Replace(set, "custom: [{value: row A}]", `custom: [{source: "/redfish/v1/Chassis/1#/Name"}]`),
 		machines.Replace(set, row, row+card+`PartNumber", source: "q:card1.part-number"}`+"\n")), "b1")
 	for name, c := range map[string]struct {
@@ -145,18 +146,21 @@ func TestStatedRefused(t *testing.T) {
 		want  error
 		at    string
 	}{
-		"a node that the run has not":        {given{3: {"nic1": {"mac.P1": secret}}}, ErrNoNode, "node 3: "},
-		"a part that is not there":           {given{1: {"nic9": {"mac.P1": secret}}}, ErrNoPart, `node 1, "nic9": `},
-		"a name that no row gives":           {card("mac.P2", secret), machine.ErrNoRow, `node 1, "nic1", "mac.P2": `},
-		"a name that is no number's":         {card("firmware", secret), machine.ErrNoRow, `node 1, "nic1", "firmware": `},
-		"a text that is no address":          {card("mac.P1", "PLANTED"), machine.ErrNumber, `node 1, "nic1", "mac.P1": `},
-		"zeros":                              {card("mac.P1", "00:00:00:00:00:00"), machine.ErrNumber, `node 1, "nic1", "mac.P1": `},
-		"a GUID's place, an address":         {card("guid", secret), machine.ErrNumber, `node 1, "nic1", "guid": `},
-		"a group's address":                  {card("mac.P1", "3d:6d:66:00:30:01"), machine.ErrGroup, `node 1, "nic1", "mac.P1": `},
-		"a line break in a serial number":    {card("serial", "PLANTED\nB"), machine.ErrControl, `node 1, "nic1", "serial": `},
-		"a serial number too long":           {card("serial", "PLANTED"+strings.Repeat("x", 4090)), machine.ErrLong, `node 1, "nic1", "serial": `},
-		"a GUID made from a group's address": {card("guid.P1", "3d6d660300003001"), machine.ErrGroup, `node 1, "nic1", "guid.P1": `},
-		"a blank serial number":              {card("serial", " "), machine.ErrNumber, `node 1, "nic1", "serial": `},
+		"a node that the run has not": {given{3: {"nic1": {"mac.P1": secret}}}, ErrNoNode, "node 3: "},
+		"a part that is not there":    {given{1: {"nic9": {"mac.P1": secret}}}, ErrNoPart, `node 1, "nic9": `},
+		"a name that no row gives":    {card("mac.P2", secret), machine.ErrNoRow, `node 1, "nic1", "mac.P2": `},
+		"a name that is no number's":  {card("firmware", secret), machine.ErrNoRow, `node 1, "nic1", "firmware": `},
+		"a text that is no address":   {card("mac.P1", "PLANTED"), machine.ErrNumber, `node 1, "nic1", "mac.P1": `},
+		"zeros":                       {card("mac.P1", "00:00:00:00:00:00"), machine.ErrNumber, `node 1, "nic1", "mac.P1": `},
+		"a GUID's place, an address":  {card("guid", secret), machine.ErrNumber, `node 1, "nic1", "guid": `},
+		"a group's address":           {card("mac.P1", "3d:6d:66:00:30:01"), machine.ErrGroup, `node 1, "nic1", "mac.P1": `},
+		"a line break in a serial number": {card("serial", "PLANTED\nB"), machine.ErrControl,
+			`node 1, "nic1", "serial": `},
+		"a serial number too long": {card("serial", "PLANTED"+strings.Repeat("x", 4090)), machine.ErrLong,
+			`node 1, "nic1", "serial": `},
+		"a GUID made from a group's address": {card("guid.P1", "3d6d660300003001"), machine.ErrGroup,
+			`node 1, "nic1", "guid.P1": `},
+		"a blank serial number": {card("serial", " "), machine.ErrNumber, `node 1, "nic1", "serial": `},
 		"one address of two nodes": {given{1: {"nic1": {"mac.P1": secret}}, 2: {"nic1": {"mac.P1": secret}}}, ErrTwice,
 			`node 2, "nic1", "mac.P1": `},
 		"one as an address and a GUID": {given{1: {"nic1": {"mac.P1": secret}}, 2: {"nic1": {"guid": "3c6d660300003001"}}},
@@ -195,8 +199,10 @@ func TestStatedKept(t *testing.T) {
 		drawn bool
 		at    string // where it is refused
 	}{
-		"which another part has":       {map[string]map[string]string{"nic1": {"mac.P1": accel}}, false, `node 1, "nic1", "mac.P1": `},
-		"which it is given up by":      {map[string]map[string]string{"nic1": {"mac.P1": accel}, "accel1": {"guid.2": "02005e0300003002"}}, false, ""},
+		"which another part has": {map[string]map[string]string{"nic1": {"mac.P1": accel}}, false,
+			`node 1, "nic1", "mac.P1": `},
+		"which it is given up by": {map[string]map[string]string{"nic1": {"mac.P1": accel},
+			"accel1": {"guid.2": "02005e0300003002"}}, false, ""},
 		"which is drawn for that part": {map[string]map[string]string{"nic1": {"mac.P1": accel}}, true, ""},
 	} {
 		t.Run("one "+name, func(t *testing.T) {
@@ -233,5 +239,15 @@ func TestStatedShared(t *testing.T) {
 		if body := r.Fetch(t, "GET", path).Body; !strings.Contains(string(body), `"SerialNumber":"Real-7"`) {
 			t.Errorf("%s shows %s", path, body)
 		}
+	}
+}
+
+// A place that no row names has the number that it shares with a part, and the refusal gives the place that wants a row.
+func TestStatedSharedPlace(t *testing.T) {
+	rig := modelledCfg(t, machines.CraftedNamed(t, "integrity", machines.Replace("machines/integrity.yaml", "Name: Chassis\n",
+		"Name: Chassis\n      SerialNumber: SYN-ACC-0001\n")), "b1")
+	_, err := rig.Bind(t, Replicas{Count: 1, Stated: given{1: {"accel1": {"serial": "Real-7"}}}}, clock.NewDriven(epoch))
+	if !errors.Is(err, ErrPlace) || !strings.HasSuffix(err.Error(), ": /redfish/v1/Chassis/1#/SerialNumber") {
+		t.Errorf("Bind = %v, want %v and the place", err, ErrPlace)
 	}
 }

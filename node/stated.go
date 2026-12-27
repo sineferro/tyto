@@ -23,6 +23,7 @@ var (
 	ErrNoPart = errors.New("the platform gives no part of this name a number")
 	ErrKept   = errors.New("another part has the address in the capture and keeps it")
 	ErrShared = errors.New("the capture has one number for this and for another, which is the one to state")
+	ErrPlace  = errors.New("the capture has one number for this and for a place that no row names")
 	ErrTwice  = errors.New("the address is stated of another part or port too")
 )
 
@@ -98,6 +99,9 @@ func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string,
 					if by, shared := bp.SharedBy(k); shared {
 						other, name, _ := strings.Cut(by.Name(), ".")
 						err = fmt.Errorf("%w: %q, %q", ErrShared, other, name)
+						if named, _, _ := by.Identity(); named == "" {
+							err = fmt.Errorf("%w: %s", ErrPlace, by.Name())
+						}
 					} else if !of.Parts.Has(part) {
 						return nil, &StatedError{Node: node, Part: part, Err: ErrNoPart}
 					}

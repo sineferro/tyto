@@ -109,7 +109,8 @@ func FuzzHead(f *testing.F) {
 // Any serial number that may be stated comes back as itself from each string of a body, however the capture escapes the old
 // one there, and the entity tag's header says what the body does.
 func FuzzStated(f *testing.F) {
-	for _, s := range []string{"Real-7", `AB"C\D7`, `\`, `"`, `SN/43\u00e8-17"x`, "SN/42\u00e8-17\"x", "SN/42\u00a9-17\"x", "/a/b", "<&>\u2028",
+	for _, s := range []string{"Real-7", `AB"C\D7`, `\`, `"`, `SN/43\u00e8-17"x`, "SN/42\u00e8-17\"x", "SN/42\u00a9-17\"x",
+		"/a/b", "<&>\u2028",
 		"\U0001f600", " a b ", "A\nB", "\x7f", "\u0085", "42", "\\u0041", strings.Repeat("x", 100)} {
 		f.Add(s)
 	}
