@@ -130,6 +130,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 		if host {
 			fits, with = v.fit()
+			v.introduceAll(fits, with)
 		}
 		args = append(args, v.cfg.Slots.args(v.set.Memory, with)...)
 		if host {

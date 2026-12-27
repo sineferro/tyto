@@ -52,6 +52,13 @@ func TestSlotsCheck(t *testing.T) {
 		{"a path that the last virtual function's number makes too long", with(10, longest[:len(longest)-1]+"%f"), false},
 		{"a path that a node's number of two digits makes too long", Slots{1: {Socket: longest[:len(longest)-1] + "%n"}}, false},
 		{"a path that JSON cannot hold", Slots{1: {Socket: "/r/\xff"}}, false},
+		{"a control socket of a part", Slots{1: {Socket: "/r/a", Part: "c", Control: longest}}, runtime.GOOS == "linux"},
+		{"a control socket of no part", Slots{1: {Socket: "/r/a", Control: "/r/b"}}, false},
+		{"a control socket by no whole path", Slots{1: {Socket: "/r/a", Part: "c", Control: "b"}}, false},
+		{"a control socket whose path a node's number makes too long", Slots{1: {Socket: "/r/a", Part: "c",
+			Control: longest[:len(longest)-1] + "%n"}}, false},
+		{"the number of a virtual function in the path of a control socket", Slots{1: {Socket: "/r/a", Part: "c",
+			Control: "/r/b%f"}}, false},
 	} {
 		if err := c.s.Check(); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrSettings) {
 			t.Errorf("%s: %v, want ok = %v", c.name, err, c.ok)
@@ -69,8 +76,8 @@ func TestSlotsOfOnePart(t *testing.T) {
 }
 
 func TestSlotsFor(t *testing.T) {
-	s := Slots{1: {Socket: "/r/%n/a%n"}, 2: {Socket: "/r/b", Functions: Functions{2, "/r/%n/b%f"}}}
-	if got := s.For(7); !maps.Equal(got, Slots{1: {Socket: "/r/7/a7"},
+	s := Slots{1: {Socket: "/r/%n/a%n", Control: "/r/c%n"}, 2: {Socket: "/r/b", Functions: Functions{2, "/r/%n/b%f"}}}
+	if got := s.For(7); !maps.Equal(got, Slots{1: {Socket: "/r/7/a7", Control: "/r/c7"},
 		2: {Socket: "/r/b", Functions: Functions{2, "/r/7/b%f"}}}) {
 		t.Errorf("for node 7: %v", got)
 	}

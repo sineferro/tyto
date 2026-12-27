@@ -257,7 +257,7 @@ func checkNetwork(c Config) error {
 	if err := c.Slots.Check(); err != nil {
 		return err
 	}
-	for _, path := range c.Slots.Sockets() {
+	for _, path := range append(c.Slots.Sockets(), c.Slots.Controls()...) {
 		if held[path] {
 			return ErrShared
 		}

@@ -43,6 +43,8 @@ type limits struct {
 	idle, total time.Duration // of a fetch: with no byte, and altogether
 	launch      time.Duration // that a launch waits for what its boot is asked to start from
 	eject       time.Duration // that a device taken out is waited for
+	control     time.Duration // that the programs of slots have to take the identity of a part
+	again       time.Duration // before a program that was busy is told it again
 }
 
 var defaultLimits = limits{
@@ -51,6 +53,9 @@ var defaultLimits = limits{
 	total:  30 * time.Minute,
 	launch: time.Minute,
 	eject:  5 * time.Second,
+
+	control: 5 * time.Second,
+	again:   500 * time.Millisecond,
 }
 
 const (

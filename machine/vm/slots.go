@@ -58,10 +58,14 @@ func (s Slots) Have(part string, boards map[string]string) bool {
 //
 // A slot that names a part of the machine has its device while that part works, and a new one, by a new connection to the socket,
 // each time that it comes back; the machine tells of that by its orders. One that names none has it always.
+//
+// Control is the socket at which the same program takes the identity of that part, which it is told before each connection; ""
+// tells it nothing.
 type Slot struct {
 	Socket    string
 	Functions Functions
 	Part      string
+	Control   string
 }
 
 // Functions are the virtual functions of a device, numbered from 1: how many there are, and the unix socket of each, in which
@@ -105,7 +109,8 @@ func (s Slots) Check() error {
 		f := slot.Functions
 		ok := runtime.GOOS == "linux" && n >= 1 && n <= MaxSlots && !strings.Contains(slot.Socket, functionNumber) &&
 			(f == Functions{} || f.Count >= 1 && f.Count < MaxFunctions) &&
-			(f.Count <= 1 || strings.Contains(f.Socket, functionNumber))
+			(f.Count <= 1 || strings.Contains(f.Socket, functionNumber)) &&
+			(slot.Control == "" || slot.Part != "" && socketPath(slot.Control) && !strings.Contains(slot.Control, functionNumber))
 		if !ok {
 			return ErrSettings
 		}
@@ -155,11 +160,23 @@ func (s Slots) Sockets() []string {
 	return out
 }
 
+// Controls are the paths of the slots' control sockets, in their shortest form.
+func (s Slots) Controls() []string {
+	var out []string
+	for _, slot := range s {
+		if slot.Control != "" {
+			out = append(out, filepath.Clean(slot.Control))
+		}
+	}
+	return out
+}
+
 // For is s as the node numbered index has it.
 func (s Slots) For(index int) Slots {
 	out := maps.Clone(s)
 	for n, slot := range out {
 		slot.Socket, slot.Functions.Socket = withNumber(slot.Socket, index), withNumber(slot.Functions.Socket, index)
+		slot.Control = withNumber(slot.Control, index)
 		out[n] = slot
 	}
 	return out

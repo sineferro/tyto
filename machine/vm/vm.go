@@ -101,6 +101,13 @@
 // ends, so that the device is back at the next launch. The guest is not shown the width that the part's link has, as QEMU copies
 // that from the device; a part whose link is down is one that does not work.
 //
+// The program of a slot that has a control socket is told the serial number, the part number and the addresses of the part, by an
+// HTTP call, before each connection: ahead of the process that runs the host, and ahead of each device that is put in. What it is
+// told is read then, so that it is never that of a part which is gone. A program that does not take it, or does not answer, gets
+// no connection: the host starts, or goes on, with an empty port, Unmet says why, and the slot is tried again as one with no
+// program is. All programs together have a few seconds of the VM's clock as a host starts, which Close ends and other orders
+// wait for. One with virtual functions is told at a start alone, as it is given at no other time. Open tells nobody anything.
+//
 // Where Config.PCI is given the guest is shown the layout beside its own devices, none of which moves: the root buses, the
 // ports and the switches, and for each endpoint a stand-in with its numbers, which has nothing behind them. What the program
 // cannot show is left out, and Unmet counts it by reason. The guest has one PCI domain, so a root bus of another is shown at a
@@ -238,6 +245,9 @@ type Config struct {
 	// of their own, the first at port 1.
 	Redirects []string
 	Slots     Slots
+	// PartIdentity reads what a part is known by now, the part that is in the machine and not one before it, for a slot with a
+	// control socket, before each connection to its device. It must not wait for the machine.
+	PartIdentity func(part string) PartIdentity
 	// PCI is the layout of the computer's PCI functions, which the guest is shown as far as the program can; nil shows none.
 	PCI []platform.PCIFunction
 	// Boards is the part that carries each part of the machine that one does. A part that a slot has is not shown, nor what it
@@ -294,6 +304,7 @@ type VM struct {
 	cables  map[string]bool   // the ports that are not up, by their ids
 	parts   map[string]uint64 // the parts of the slots that work, and how many times each has gone
 	pend    *pending          // a launch that waits for its images
+	naming  sync.Mutex        // held while programs of slots are told which part they are; of the orders only a launch takes it
 	// deleted are the devices that a process was asked to delete and has not said are gone, which wait for the word.
 	deleted map[string]chan struct{}
 
@@ -357,7 +368,7 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Directory == "" || c.Clock == nil || c.Tell == nil {
+	if c.Directory == "" || c.Clock == nil || c.Tell == nil || len(c.Slots.Controls()) != 0 && c.PartIdentity == nil {
 		return nil, ErrSettings
 	}
 	if c.Log == nil {
