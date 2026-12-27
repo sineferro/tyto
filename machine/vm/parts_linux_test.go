@@ -42,9 +42,9 @@ func TestSlotPart(t *testing.T) {
 		asked    = `device_del {"id":"slotdev2"}`
 		held     = "slot 2 with its old device still, as the guest has not let go of it"
 	)
-	// begun is a host whose slot 1 names no part and slot 2 the part c, started as parts has it, and the command that puts the
-	// device of slot 2 in. The programs are there but for those of absent.
-	begun := func(t *testing.T, parts string, functions int, conf fakeConf, absent ...string) (*rig, *VM, *fake, string) {
+	// opened is a VM whose slot 1 names no part and slot 2 the part c, and the command that puts the device of slot 2 in. The
+	// programs are there but for those of absent.
+	opened := func(t *testing.T, functions int, conf fakeConf, absent ...string) (*rig, *VM, string) {
 		t.Helper()
 		r := newRig(t)
 		for _, name := range []string{"plain", "card", "f1", "f2"} {
@@ -63,11 +63,24 @@ func TestSlotPart(t *testing.T) {
 			t.Errorf("the parts are %q", got)
 		}
 		r.configure(conf)
+		return r, v, `device_add {"driver":"vfio-user-pci","id":"slotdev2","bus":"slot2","socket":{"type":"unix","path":"` +
+			at("card") + `"}}`
+	}
+	// launched is the host of opened, started as parts has it.
+	launched := func(t *testing.T, parts string, functions int, conf fakeConf, absent ...string) (*rig, *VM, *fake, string) {
+		t.Helper()
+		r, v, plug := opened(t, functions, conf, absent...)
 		v.Do(partOrder(backend.Start, 1, parts))
 		f := r.next()
 		f.Sync()
-		return r, v, f, `device_add {"driver":"vfio-user-pci","id":"slotdev2","bus":"slot2","socket":{"type":"unix","path":"` +
-			at("card") + `"}}`
+		return r, v, f, plug
+	}
+	// begun is launched once its guest has run for long enough to be asked for a device.
+	begun := func(t *testing.T, parts string, functions int, conf fakeConf, absent ...string) (*rig, *VM, *fake, string) {
+		t.Helper()
+		r, v, f, plug := launched(t, parts, functions, conf, absent...)
+		r.clk.Advance(defaultLimits.run)
+		return r, v, f, plug
 	}
 	wantAsked := func(t *testing.T, v *VM, f *fake, want ...string) {
 		t.Helper()
@@ -139,7 +152,7 @@ func TestSlotPart(t *testing.T) {
 		wantAsked(t, v, f, plug)
 	})
 	t.Run("a reset comes after the guest was asked, and the new device after the guest let go", func(t *testing.T) {
-		_, v, f, plug := begun(t, in, 0, fakeConf{Keep: true})
+		_, v, f, plug := launched(t, in, 0, fakeConf{Keep: true}) // which need not have run, as the reset takes the device
 		o := partOrder(backend.Reset, 1, back)
 		o.Resets = 1
 		v.Do(o)
@@ -181,6 +194,64 @@ func TestSlotPart(t *testing.T) {
 		f.Await("device_del") // before anything else has the slots looked at
 		wantAsked(t, v, f, asked)
 	})
+	t.Run("a guest that was let go is asked once it has run for a time", func(t *testing.T) {
+		// waits takes the part out of a guest that was let go just now.
+		waits := func(t *testing.T, r *rig, v *VM, f *fake) {
+			t.Helper()
+			v.Do(partOrder(backend.Part, 1, out))
+			wantAsked(t, v, f)
+			must(t, r.clk.BlockUntil(1, failsafe))
+			r.clk.Advance(defaultLimits.run - 1)
+			wantAsked(t, v, f)
+			must(t, r.clk.BlockUntil(1, failsafe))
+			r.clk.Advance(1)
+			f.Await("device_del")
+			wantAsked(t, v, f, asked)
+		}
+		t.Run("by its start", func(t *testing.T) {
+			r, v, f, _ := launched(t, in, 0, fakeConf{Keep: true})
+			waits(t, r, v, f)
+		})
+		t.Run("after it was stopped before that", func(t *testing.T) {
+			r, v, f, _ := launched(t, in, 0, fakeConf{Keep: true})
+			r.clk.Advance(defaultLimits.run - 1)
+			v.Do(order(backend.Pause, 1))
+			v.Do(partOrder(backend.Part, 1, out))
+			r.clk.Advance(defaultLimits.run)
+			wantAsked(t, v, f, "stop")
+			v.Do(order(backend.Resume, 1))
+			wantAsked(t, v, f, "cont")
+			waits(t, r, v, f)
+		})
+		t.Run("after a launch that left it stopped", func(t *testing.T) {
+			r, v, _ := opened(t, 0, fakeConf{Keep: true})
+			v.number = 1
+			v.attach(backend.Attached{Parts: in})
+			v.launch(1, 0, backend.Boot{}, true)
+			f := r.next()
+			r.clk.Advance(defaultLimits.run)
+			v.Do(partOrder(backend.Part, 1, out))
+			wantAsked(t, v, f, "qmp_capabilities")
+			v.Do(order(backend.Resume, 1))
+			wantAsked(t, v, f, "cont")
+			waits(t, r, v, f)
+		})
+		t.Run("by a reset", func(t *testing.T) {
+			r, v, f, _ := launched(t, in, 0, fakeConf{Keep: true})
+			v.Do(order(backend.Pause, 1))
+			o := partOrder(backend.Reset, 1, in)
+			o.Resets = 1
+			v.Do(o)
+			wantAsked(t, v, f, "stop", "system_reset", "cont")
+			waits(t, r, v, f)
+		})
+		t.Run("but at once where it had run for that before it was stopped", func(t *testing.T) {
+			_, v, f, _ := begun(t, in, 0, fakeConf{Keep: true})
+			v.Do(order(backend.Pause, 1))
+			v.Do(partOrder(backend.Part, 1, out))
+			wantAsked(t, v, f, "stop", asked)
+		})
+	})
 	t.Run("each of two slots is asked for at its own time", func(t *testing.T) {
 		r := newRig(t)
 		c := r.config()
@@ -191,6 +262,7 @@ func TestSlotPart(t *testing.T) {
 		v.Do(partOrder(backend.Start, 1, `{"a":0,"c":0}`))
 		f := r.next()
 		f.Sync()
+		r.clk.Advance(defaultLimits.run)
 		const first = `device_del {"id":"slotdev1"}`
 		v.Do(partOrder(backend.Part, 1, `{"c":0}`))
 		wantAsked(t, v, f, first)

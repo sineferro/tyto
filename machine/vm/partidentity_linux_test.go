@@ -191,6 +191,7 @@ func TestSlotIdentity(t *testing.T) {
 		wantTook(t, p, first)
 		numbers.is(PartIdentity{Serial: "S-2"}) // before the order, as the machine has it
 		v.Do(partOrder(backend.Part, 1, back))
+		r.clk.Advance(defaultLimits.run)
 		within(t, "the call at the swap", func() { <-reached })
 		if got := f.SyncFull(); slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "device_add") }) {
 			t.Errorf("the device was put in before the program had answered: %q", got)
@@ -337,6 +338,7 @@ func TestSlotIdentity(t *testing.T) {
 		}
 		p.answers(status(http.StatusConflict))
 		p.called(t)
+		r.clk.Advance(defaultLimits.run)
 		v.Do(partOrder(backend.Part, 1, back))
 		p.called(t)
 		within(t, "the word for the slot", func() {

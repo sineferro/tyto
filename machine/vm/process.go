@@ -57,6 +57,7 @@ type proc struct {
 
 	fittings []*fitting    // the devices of the slots with a part
 	stir     chan struct{} // has the goroutine that tends them look
+	askable  time.Time     // when its guest will have run for long enough to be asked for one; zero until it is let go
 	pulling  sync.Mutex    // held as the guest is asked for some of them, so that a reset comes after that; before the VM's lock
 
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
@@ -95,6 +96,7 @@ func (v *VM) launch(start, resets uint64, b backend.Boot, stopped bool) {
 	if err := p.client.Execute("cont"); err != nil {
 		p.client.Close()
 	}
+	v.runs(p, true)
 }
 
 var errShut = errors.New("vm: closed")

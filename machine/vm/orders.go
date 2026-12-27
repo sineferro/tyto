@@ -108,7 +108,7 @@ func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 	if v.current(start) {
 		v.attach(att)
 		if p, _ := v.live(); p != nil {
-			v.pull(p) // what is asked for before the reset goes with it
+			v.pull(p, true) // what is asked for before the reset goes with it
 		}
 	}
 	written, identity := v.st.given(), v.identity()
@@ -143,6 +143,7 @@ func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 			v.mu.Unlock()
 			if stopped {
 				v.exec(p, "cont")
+				v.runs(p, true)
 			}
 			return
 		}
@@ -204,6 +205,7 @@ func (v *VM) hold(start uint64, stop bool) {
 	v.mu.Unlock()
 	if ok {
 		v.exec(p, map[bool]string{true: "stop", false: "cont"}[stop])
+		v.runs(p, !stop)
 	}
 }
 

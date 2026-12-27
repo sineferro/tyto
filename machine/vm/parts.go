@@ -100,7 +100,7 @@ func (v *VM) fitted(p *proc) Slots {
 // program puts a device in, which waits for the one that serves it.
 func (v *VM) tend(p *proc) {
 	for {
-		v.pull(p)
+		v.pull(p, false)
 		var due time.Time
 		for _, k := range p.fittings {
 			if at := v.place(p, k); due.IsZero() || !at.IsZero() && at.Before(due) {
@@ -126,15 +126,14 @@ func (v *VM) tend(p *proc) {
 
 // pull asks the guest for each device whose part has gone, as for an orderly removal: the device works until the guest has let go
 // of it, as a driver may talk to its device for as long. An operating system that was not up yet as it was asked has to be asked
-// again, and a reset lets go of all that was asked for before it.
-func (v *VM) pull(p *proc) {
+// again, and a reset lets go of all that was asked for before it: ahead of one it need not have run.
+func (v *VM) pull(p *proc, reset bool) {
 	p.pulling.Lock()
 	defer p.pulling.Unlock()
 	for _, k := range p.fittings {
 		v.mu.Lock()
 		now, again := v.cfg.Clock.Now(), k.asked
-		gone, works := v.parts[k.Part]
-		ask := k.there && !again && (!works || gone != k.gone) || again && !now.Before(k.due)
+		ask := v.stale(k) && (reset || !p.askable.IsZero() && !now.Before(p.askable)) || again && !now.Before(k.due)
 		if ask {
 			k.asked, k.due = true, now.Add(v.lim.eject)
 		}
@@ -156,6 +155,27 @@ func (v *VM) pull(p *proc) {
 			v.logRefusal(k, "device_del", no)
 		}
 	}
+}
+
+// stale says whether k has the device of a part that has gone, which was not asked for yet, the VM's lock held.
+func (v *VM) stale(k *fitting) bool {
+	gone, works := v.parts[k.Part]
+	return k.there && !k.asked && (!works || gone != k.gone)
+}
+
+// runs takes that the guest of p was let go, or stopped, just now.
+func (v *VM) runs(p *proc, goes bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	now := v.cfg.Clock.Now()
+	if !p.askable.IsZero() && !now.Before(p.askable) {
+		return
+	}
+	p.askable = time.Time{}
+	if goes {
+		p.askable = now.Add(v.lim.run)
+	}
+	p.wake()
 }
 
 // noDevice is the class of the program's answer that it has no such device.
@@ -181,6 +201,9 @@ func (v *VM) place(p *proc, k *fitting) time.Time {
 			k.word = fmt.Sprintf("slot %d with its old device still, as the guest has not let go of it", k.slot)
 		}
 		return k.due
+	case v.stale(k):
+		k.word = ""
+		return p.askable
 	case !works || k.there:
 		k.word = ""
 	case k.tried && k.gone == gone: // nothing has come since that the guest let go of, or the program did not take
