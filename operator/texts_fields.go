@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package operator
+
+// Texts that several members share.
+const (
+	aComputer    = "The name of the computer in the hardware file, such as `host`."
+	aComponent   = "The name of the part in the hardware file, such as `gpu1`."
+	aController  = "The name of the controller, such as `bmc`."
+	aSignal      = "The name of the signal in the hardware file, such as `gpu1.temp0`."
+	aFirmware    = "The name of the firmware. A part can have more than one."
+	aSlot        = "`active` for what is in use now, `pending` for what waits for the reset that it needs."
+	aPort        = "The name of the network port, as the system that is served lists it."
+	aUp          = "True for a link that is up, false for one that is down."
+	aWidth       = "The width to run at, in lanes, up to the link's own. 0 is no link."
+	aResource    = "The path of the resource, such as `/redfish/v1/Systems/1`."
+	aPointer     = "The place in the resource, as a JSON pointer such as `/Status/Health`."
+	aMetric      = "The metric in the report, by its `MetricId`."
+	aMetricValue = "The metric in the report, by its `MetricProperty`."
+	anID         = "The id that a clear names it by."
+	anEntryToGo  = "The id of the one to clear, as the call that made it or the list gives it."
+	aCountOfOne  = "How many times it applies. 1 when left out, and 0 for no limit."
+	aCountHeld   = "How many times it can apply. Not here when there is no limit."
+	anApplied    = "How many times it applied."
+	aWindow      = "When it applies. From now on, with no end, when left out."
+	aWindowHeld  = "When it applies. Not here when that is always."
+	aFaultMethod = "The HTTP method of the requests that it is for. Any when left out. `GET` is for `HEAD` too."
+	aFaultPath   = "The path of the requests that it is for. `*` in it stands for any text with no slash. Any path " +
+		"when left out."
+	aProbability = "How likely it is to apply to a request that it is for, over 0 and up to 1. 1 when left out."
+	aFaultCount  = "How many requests it applies to. No limit when left out, or 0."
+	aNetFn       = "The network function of the requests that it is for, an even number. Any when left out."
+	aCommand     = "The command of the requests that it is for, which needs `netFn`. Any when left out."
+	aPinned      = "The value to show, in JSON."
+	aSets        = "The version that it sets, by kind of part and name of firmware, as `gpu.fw`."
+	aNow         = "The instant of the node's clock that the answer is of."
+	aSeq         = "The number of the last change that the answer has. Give it as `after` to `machine-changes` to read " +
+		"on."
+	aLife = "The number of the node's life. " +
+		"A move to another bundle begins a new one. Changes are numbered within one life."
+	aStateKey = "The state key: a part or computer, and what of it."
+	aValidity = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`. Not here when it " +
+		"can."
+	anUpdateCtl   = "The controller that it is for. Any when left out."
+	anUpdatePart  = "The part that it is for, by its name in the hardware file. Any when left out."
+	anIPMICode    = "The completion code of the answer. Not here when there was none."
+	anIPMIFault   = "The kind of the protocol fault that applied. Not here when none did."
+	anIPMILevel   = "The privilege level of the session as the request came, as IPMI numbers it."
+	anIPMILength  = "How many bytes of data the request had."
+	anIPMISession = "The number of the session. 0 outside a session."
+	anIPMIChannel = "The number of the channel that it came on."
+	anIPMINetFn   = "The network function."
+	anIPMICommand = "The command of the network function."
+	whenCame      = "When the request came."
+	whenDone      = "When it was answered, or given up."
+)
+
+// fieldTexts are the texts of the members of each body, by the name of its schema and then its own.
+var fieldTexts = map[string]map[string]string{
+	"AddSchedule": {
+		"act":   "The operation id of the act, such as `machine-button`.",
+		"after": "How long from now the act is due, up to `720h`. Give this or `at`.",
+		"at":    "When the act is due. One that has gone by is due now. Give this or `after`.",
+		"body":  "The body that the act takes.",
+	},
+	"Advance": {"by": "How far to go, over `0s` and up to `24h`."},
+	"AppendLog": {"controller": aController, "entry": "The name of the entry in the controller set.", "log": "The " +
+		"name of the log in the controller set."},
+	"ApplyFails": {"controller": aController, "message": "The id of the message to show, one that the controller set " +
+		"states for a failed apply."},
+	"ArmDesync": {
+		"controller": aController,
+		"count":      aCountOfOne,
+		"effect": "The kind of request that goes wrong, such as `power-on` or `boot-order`. The controller set has " +
+			"those that can.",
+		"window": aWindow,
+	},
+	"ArmID": {"id": anID},
+	"ArmWindow": {
+		"after": "How long after it was armed it begins. Not here when that is at once.",
+		"for":   "How long it lasts from there. Not here when it has no end.",
+	},
+	"ArmedRefusal": {
+		"applied": anApplied, "component": anUpdatePart, "controller": anUpdateCtl, "count": aCountHeld,
+		"form": "The refusal that is given.", "id": anID, "window": aWindowHeld,
+	},
+	"ArmedStall": {
+		"applied": anApplied, "component": anUpdatePart, "controller": anUpdateCtl, "count": aCountHeld,
+		"id": anID, "phase": "The phase that updates are held in.", "window": aWindowHeld,
+	},
+	"AttestationRoot": {"root": "The certificate, in PEM."},
+	"AttestationSymptom": {
+		"part": "The name of the part that is attested, such as `gpu1`.",
+		"symptom": "`mismatch` measures other than expected, with a good signature. `missing-certificate` leaves the " +
+			"certificate out. `recovery` measures as if the part ran its recovery image.",
+	},
+	"Cable": {"computer": aComputer, "out": "True to pull the cable, false to plug it in.", "port": aPort},
+	"Captured": {"digest": "The digest of what the capture holds.", "name": "The name of the capture in the " +
+		"roost."},
+	"Choose": {"choice": "The name of the choice in the hardware " +
+		"file.", "component": aComponent, "slot": aSlot, "value": "One of the values of the choice."},
+	"ClearFaultsAll":  {"all": "True, to clear every one."},
+	"ClearFaultsByID": {"id": anEntryToGo},
+	"Clock": {"now": aNow, "scale": "How many seconds pass on the node's clock in a real one. 0 when it " +
+		"stands still."},
+	"Component":     {"component": aComponent},
+	"Computer":      {"computer": aComputer},
+	"ComputerPower": {"computer": aComputer, "power": "`off`, `powering-on`, `on` or `powering-off`."},
+	"Condition":     {"component": aComponent, "health": "The health that the part has from now on."},
+	"ConsoleTyped": {
+		"base64": "The bytes typed, in base64, where they are not all UTF-8. `text` is then empty.",
+		"text":   "What was typed, empty for nothing.",
+	},
+	"ConsoleWrite":    {"computer": aComputer, "text": "The text to write, as it is to come out. No new line is added."},
+	"Controller":      {"controller": aController},
+	"ControllerClock": {"controller": aController, "now": "The instant that the controller takes it to be."},
+	"Desync":          {"controllers": "Each controller that can be out of step with the machine."},
+	"DesyncArmed": {"applied": anApplied, "count": aCountHeld, "effect": "The kind of request that goes " +
+		"wrong.", "id": anID, "window": aWindowHeld},
+	"DesyncCause": {
+		"at": "When it came about.",
+		"by": "`act` for a desync that was armed, `pattern` for one that the controller set has by itself, " +
+			"`stale` for a surface that is stale.",
+		"effect":  "The kind of request that went wrong. Not here for a surface that is stale.",
+		"id":      "The id of the desync that was armed. Not here when none was.",
+		"outcome": "How it went wrong, in the words of the controller set. Not here for a surface that is stale.",
+	},
+	"DesyncController": {
+		"armed":      "The desyncs that are armed.",
+		"controller": aController,
+		"deferred":   "What the controller took from a client and does later.",
+		"differs":    "The values that the controller has otherwise than the machine.",
+		"dropped":    "How many requests the controller took and did not do.",
+		"overflow":   "How many it could not put off, because it had put off as many as it can.",
+		"refused":    "What it put off and the machine then refused.",
+		"unlisted":   "How many more values differ than `differs` has room for. Not here when none do.",
+	},
+	"DesyncDeferred": {
+		"at": "When the controller took it.", "effect": "The kind of request.", "id": "The number of this one.",
+		"until": "The event that it waits for: `host-reset`, `dc-cycle`, `ac-cycle`, `controller-reset` or `power-on`.",
+	},
+	"DesyncDiffer": {
+		"belief":  "The value that the controller has. Null for none.",
+		"cause":   "What put the two out of step.",
+		"key":     aStateKey,
+		"surface": "The surface that shows the value of the controller, such as `redfish`.",
+		"truth":   "The value that the machine has. Null for none.",
+	},
+	"DesyncRefusal": {
+		"at": "When the machine refused it.", "effect": "The kind of request.", "id": "The number that it had among " +
+			"those put off.",
+		"outcome": "What the machine said to it, such as `refused` or `unreachable`.",
+	},
+	"Divergence": {
+		"count": "How many times it was seen. Not here for one that is not counted.",
+		"from":  "Where it is known from. Not here for one that the node saw itself.",
+		"kind":  "What kind it is, such as `expand-bounds` or `ipmi-only`.",
+		"what":  "What differs. Not here when the kind says it all.",
+		"where": "Where it is, such as an account or a computer. Not here when it has no one place.",
+	},
+	"ExpectImage": {
+		"refuse": "The name of the refusal that the image meets, one that a controller set has. Give this or `sets`.",
+		"sets": "The version that the image sets, by kind of part and name of firmware, as `gpu.fw`. Give this or " +
+			"`refuse`.",
+		"sha256": "The SHA-256 digest of the image, in lower-case hex.",
+	},
+	"ExpectedImage": {"id": anID},
+	"Failure": {
+		"at": "When it failed.",
+		"kind": "`panic` for a defect of the simulator, `listen` for a socket that could not be opened again, `host` " +
+			"for a host that was lost, `controller` for an emulated controller that was.",
+		"marker": "The word that finds the line of the node's log that tells of it.",
+		"unit":   "Where in the node: a surface, a controller or a computer.",
+	},
+	"Fault": {
+		"added":   "When it was added. Its window counts from there.",
+		"applied": anApplied,
+		"body":    "The body of the answer: `error`, `empty` or `given`. Only for `status`.",
+		"bytes": "After how many bytes of its body the answer is cut or held. Not here for a kind that does " +
+			"neither, or for a `hang` that sends nothing.",
+		"code":        "The completion code that it answers with. Only for `ipmi-code`.",
+		"command":     "The command that it is for. Not here for any.",
+		"count":       aCountHeld,
+		"delay":       "How long it holds a request. Only for `latency` and `ipmi-latency`.",
+		"given":       "The body that it answers with. Only for `status`.",
+		"holding":     "How many connections it holds open now.",
+		"id":          anID,
+		"kind":        "What it does, as `protocol-faults-add` has it.",
+		"method":      "The HTTP method that it is for. Not here for any.",
+		"netFn":       "The network function that it is for. Not here for any.",
+		"path":        "The path that it is for, as a pattern. Not here for any.",
+		"probability": "How likely it is to apply to a request that it is for, up to 1.",
+		"retryAfter":  "The `Retry-After` header that it answers with. Only for `status`.",
+		"status":      "The HTTP status that it answers with. Only for `status`.",
+		"window":      aWindowHeld,
+	},
+	"Feed":     {"feed": "The name of the external feed in the hardware file, such as `feed-a`."},
+	"Firmware": {"component": aComponent, "firmware": aFirmware, "slot": aSlot, "version": "The version to have there."},
+	"Fixture": {
+		"age":        "How long before now it was taken, by the node's clock.",
+		"controller": aController,
+		"level":      "The firmware level that it is of.",
+		"taken":      "When it was taken.",
+	},
+	"Hold": {"signal": aSignal, "value": "The value to read, as a decimal number in a text."},
+	"HostFault": {"computer": aComputer, "fault": "`post-hang` hangs in the POST, `settings-unconsumed` does not " +
+		"read the settings that wait, `override-ignored-once` ignores a boot override once, `no-bootable-device` finds " +
+		"nothing to boot.", "state": "The state of the POST to hang in. Only for `post-hang`, which needs it."},
+	"HostFaultClear": {"computer": aComputer, "fault": "The fault to clear. `settings-apply-fails` is the one that " +
+		"`controller-apply-fails` arms."},
+	"IPMILogEntry": {
+		"at": whenCame, "channel": anIPMIChannel, "code": anIPMICode, "command": anIPMICommand,
+		"done": whenDone, "fault": anIPMIFault,
+		"length": anIPMILength, "netFn": anIPMINetFn, "privilege": anIPMILevel, "session": anIPMISession,
+	},
+	"IPMIRequest": {
+		"channel": anIPMIChannel, "code": anIPMICode, "command": anIPMICommand, "fault": anIPMIFault,
+		"length": anIPMILength, "netFn": anIPMINetFn, "privilege": anIPMILevel, "session": anIPMISession,
+	},
+	"Install": {"computer": aComputer, "images": "The versions that the image sets, one at least of the part that " +
+		"the hardware file has the install for."},
+	"InstallImage": {"component": aComponent, "firmware": aFirmware, "version": "The version that it has after the " +
+		"install."},
+	"Level": {"bundle": "The name of the bundle in the platform."},
+	"Links": {"links": "The links to set, none of them twice."},
+	"MachineChange": {
+		"at":       "When it changed.",
+		"gone":     "True where the machine has the key no more.",
+		"key":      aStateKey,
+		"seq":      "The number of the change. A later change has a higher one.",
+		"validity": aValidity,
+		"value":    "The value from then on. Not here when it cannot be read, or the key is gone.",
+	},
+	"MachineChanges": {
+		"changes": "The changes, oldest first.",
+		"life":    aLife,
+		"now":     aNow,
+		"seed":    "The seed of the node. Another than before says that this is another run.",
+		"seq":     aSeq,
+		"whole":   "False when some of the changes asked for are not kept, or never were. Read `machine` again then.",
+	},
+	"MachineState": {"life": aLife, "now": aNow, "seq": aSeq, "state": "Every key that the machine has."},
+	"MachineValue": {"key": aStateKey, "validity": aValidity, "value": "The value. Not here when it cannot be read."},
+	"Mode":         {"run": "`L0` for a modelled machine, `R-replay` for a capture that is played back."},
+	"NewBytesFault": {
+		"bytes": "After how many bytes of its body to cut or hold the answer. When left out, `truncate` sends none, " +
+			"and `hang` holds the request before the controller sees it.",
+		"count":  aFaultCount,
+		"kind":   "`truncate` cuts the answer short, `hang` holds it and never ends it.",
+		"method": aFaultMethod, "path": aFaultPath, "probability": aProbability, "window": aWindow,
+	},
+	"NewIPMIBytesFault": {
+		"bytes":   "After how many bytes of its data to cut the answer. None when left out.",
+		"command": aCommand, "count": aFaultCount,
+		"kind":  "`ipmi-truncate` cuts the answer short.",
+		"netFn": aNetFn, "probability": aProbability, "window": aWindow,
+	},
+	"NewIPMICodeFault": {
+		"code": "The completion code to answer with.", "command": aCommand, "count": aFaultCount,
+		"kind":  "`ipmi-code` answers with a completion code, and the request is not carried out.",
+		"netFn": aNetFn, "probability": aProbability, "window": aWindow,
+	},
+	"NewIPMILatencyFault": {
+		"command": aCommand, "count": aFaultCount, "delay": "How long to hold the request, up to `24h`.",
+		"kind":  "`ipmi-latency` holds the request, which is then carried out and answered.",
+		"netFn": aNetFn, "probability": aProbability, "window": aWindow,
+	},
+	"NewIPMIPlainFault": {
+		"command": aCommand, "count": aFaultCount,
+		"kind": "`ipmi-drop` carries the request out and loses the answer, `ipmi-expire` ends its session and does " +
+			"not answer.",
+		"netFn": aNetFn, "probability": aProbability, "window": aWindow,
+	},
+	"NewLatencyFault": {
+		"count": aFaultCount, "delay": "How long to hold the request, up to `24h`.",
+		"kind":   "`latency` holds the request, which is then answered.",
+		"method": aFaultMethod, "path": aFaultPath, "probability": aProbability, "window": aWindow,
+	},
+	"NewPlainFault": {
+		"count": aFaultCount,
+		"kind": "`reset` resets the connection, `tls` sends what no TLS client can read, `expire` ends the session " +
+			"of the request and then answers it, `stale-etag` answers with an ETag of another body.",
+		"method": aFaultMethod, "path": aFaultPath, "probability": aProbability, "window": aWindow,
+	},
+	"NewStatusFault": {
+		"body": "`error` for an error of the controller's own form, `empty` for none, `given` for the one in " +
+			"`given`. `error` when left out.",
+		"count":       aFaultCount,
+		"given":       "The body to answer with, up to 4096 bytes. It goes with a `body` of `given`.",
+		"kind":        "`status` gives another answer, and the controller does not see the request.",
+		"method":      aFaultMethod,
+		"path":        aFaultPath,
+		"probability": aProbability,
+		"retryAfter":  "The `Retry-After` header to send, in seconds or as an HTTP date. None when left out.",
+		"status":      "The HTTP status to answer with. 204, 205 and 304 need a `body` of `empty`.",
+		"window":      aWindow,
+	},
+	"NewWindow": {
+		"after": "How long from now it begins. At once when left out.",
+		"for":   "How long it lasts from there. With no end when left out.",
+	},
+	"OSResponseDelays": {"computer": aComputer, "delay": "How long the OS takes to shut down, over `0s` and up to " +
+		"`24h`.", "response": "`delays` shuts down after the delay."},
+	"OSResponsePlain": {"computer": aComputer, "response": "`honours` shuts down when it is asked to, `ignores` does " +
+		"not."},
+	"Offset": {"by": "The amount to add, as a decimal number in a text. It can be " +
+		"negative.", "signal": aSignal},
+	"PartLink": {"component": aComponent, "width": aWidth},
+	"Pin": {
+		"at": "When it was set.", "controller": aController, "metricId": aMetric, "metricProperty": aMetricValue,
+		"path": aResource, "pointer": aPointer, "value": "The value that it shows.",
+	},
+	"PinTargetByMetric":  {"controller": aController, "metricId": aMetric, "metricProperty": aMetricValue, "path": aResource},
+	"PinTargetByPointer": {"controller": aController, "path": aResource, "pointer": aPointer},
+	"Placed": {
+		"from":  "`start` for a value that was given as the node started, `capture` for the captured one.",
+		"name":  "The name of the place in the platform, such as a slot of a rack.",
+		"value": "The value that the node shows there.",
+	},
+	"PortLink": {"computer": aComputer, "port": aPort, "up": aUp},
+	"Reason":   {"reason": "The reason, as one of the words that the call lists."},
+	"RefuseUpdate": {
+		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
+		"form": "The name of the refusal to give, one that a controller set has.", "window": aWindow,
+	},
+	"Replace": {
+		"component": aComponent,
+		"identity": "What else tells the new part from others, such as a MAC address, by its name in the machine. The " +
+			"node makes up what is not here.",
+		"serial": "The serial number of the new part.",
+	},
+	"ReportRefresh": {"controller": aController, "refresh": "`stopped` to stop the reports, `running` to run them."},
+	"Request": {
+		"at":     whenCame,
+		"auth":   "How the client said who it is: `none`, `basic`, `token` or `other`. Empty for IPMI.",
+		"done":   whenDone,
+		"fault":  "The kind of the protocol fault that applied. Not here when none did.",
+		"ipmi":   "The request, where it came over IPMI. The members of HTTP are then empty.",
+		"method": "The HTTP method.",
+		"path":   "The path.",
+		"pinned": "True where a pin changed the answer, or the request set the value of one.",
+		"query":  "The query, as it was sent.",
+		"status": "The HTTP status of the answer. 0 when there was none.",
+	},
+	"RunValidity": {
+		"dark": "The controllers that the bundle before had and this one has not. The node keeps their " +
+			"state.",
+		"divergences":         "Where the node is known to answer otherwise than the platform would.",
+		"exposure":            "True when this API can be reached from outside the computer that the node runs on.",
+		"failures":            "What failed in the simulator itself.",
+		"fixtures":            "The capture that each controller set was taken from.",
+		"ipmiRequestsDropped": "How many requests over IPMI the list has lost to newer ones.",
+		"mode":                "How the node makes its answers.",
+		"pins":                "The values that are pinned.",
+		"placement":           "What the node shows of where the machine stands.",
+		"requestsDropped":     "How many requests over Redfish the list has lost to newer ones.",
+		"scheduleFailed":      "How many scheduled acts were refused or could not be made.",
+		"solCharactersLost":   "How many characters of a serial console over IPMI reached no client that said so.",
+		"source":              "The values in use that no capture gave, and where each is from.",
+		"uncalibrated":        "The limits of controllers that no capture measured.",
+		"unknown": "How many answers of the capture no family of the roost knows. The node serves them as " +
+			"the BMC's.",
+		"unmodelledUnlisted": "How many more writes the node could not do than `unmodelledWrite` has room for.",
+		"unmodelledWrite":    "The writes of clients that the model cannot do, and refused.",
+		"unvalidated":        "The controllers that run on no profile made for their firmware.",
+		"warnings":           "What else to know, in words.",
+	},
+	"Scale": {"scale": "How many seconds are to pass on the node's clock in a real one: 0, or from 0.001 to 1000."},
+	"Schedule": {
+		"dropped": "How many that are over were forgotten to make room.",
+		"entries": "The acts, by when they are due and then by id.",
+		"now":     aNow,
+	},
+	"ScheduleAdded": {"due": "When the act is due.", "id": anID},
+	"ScheduleEntry": {
+		"act":    "The operation id of the act.",
+		"at":     "When it was made. Not here before that.",
+		"body":   "The body that it is made with.",
+		"due":    "When it is due.",
+		"id":     anID,
+		"reason": "The reason that the act was refused with. Not here when it gave none.",
+		"state": "`pending` before it is made, `fired` when it was done, `failed` when it was refused or could not be " +
+			"done, `cancelled` when it was cleared.",
+		"status": "The HTTP status that the act was answered with. Not here before that.",
+	},
+	"SessionTimeout": {"seconds": "The time without a request, in seconds, over 0."},
+	"SetPinByMetric": {
+		"controller": aController, "metricId": aMetric, "metricProperty": aMetricValue, "path": aResource, "value": aPinned,
+	},
+	"SetPinByPointer": {"controller": aController, "path": aResource, "pointer": aPointer, "value": aPinned},
+	"SetSurface": {
+		"controller": aController,
+		"for": "How long it stays so, over `0s` and up to `24h`. Not with `up` or `restarting`. Until it is set " +
+			"again when left out.",
+		"state": "`up` answers, `stuck` lets requests wait, `crashed` is gone until it is set `up`, `restarting` " +
+			"is gone and comes up by itself, `stale` answers reads from a copy made now.",
+		"surface": "`redfish` or `ipmi`.",
+	},
+	"Signal": {"signal": aSignal},
+	"Sourced": {
+		"controller": aController, "from": "Where the value is from, such as `manual` or `provisional`.",
+		"name": "What the value is of.", "value": "The value.",
+	},
+	"StallUpdate": {
+		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
+		"phase": "The phase to hold the updates in.", "window": aWindow,
+	},
+	"Status": {
+		"captures":      "The captures of the roost that the node has served.",
+		"desync":        "Where controllers are out of step with the machine. Not here when none can be.",
+		"roostDigest":   "The digest of the roost that the node was started from. Not here when there was none.",
+		"roostRevision": "The revision of the roost, as the node was told it. Not here when it was not.",
+		"runValidity":   "What the answers of the node are worth.",
+		"seed":          "What the node draws all its chances from, in hex. The same seed gives the same draws.",
+		"surfaces":      "The state of each surface that can fail by itself.",
+		"updates":       "Counts of the firmware updates. Not here when all are 0.",
+	},
+	"SurfaceStatus": {
+		"by": "What put it in the state: `act` for `surface-set`, `trigger` for a rule of the controller set, " +
+			"`load` for too many requests. Not here when nothing did.",
+		"controller": aController,
+		"since":      "When it came to the state.",
+		"state":      "The state. Beside those of `surface-set`, a load can make it `slow`, `refusing` or `silent`.",
+		"surface":    "`redfish` or `ipmi`.",
+		"trigger":    "Which rule of the controller set it was, by its place there. Only with a `by` of `trigger`.",
+		"until":      "When the state ends by itself. Not here when it does not.",
+	},
+	"TakeSnapshot": {"name": "The name to keep it under."},
+	"Uncalibrated": {"controller": aController, "values": "The names of the limits."},
+	"Unmodelled": {
+		"count": "How many times it came.", "method": "The HTTP method.", "path": "The path.",
+		"property": "The member of the body that the model cannot set. Empty for an upload.",
+	},
+	"Unvalidated": {
+		"controller": "The name of the controller, or `node` for the machine as a whole.",
+		"key":        "The firmware that no profile is for.",
+		"why":        "Why, and what it runs on.",
+	},
+	"UpdateCounts": {
+		"interrupted": "How many were cut off.", "refused": "How many were refused.", "running": "How many are under " +
+			"way.",
+		"unmapped": "How many were taken with an image that nothing names.",
+	},
+	"UpdateExpectation": {"id": anID, "refuse": "The refusal that the image meets.", "sets": aSets, "sha256": "The " +
+		"SHA-256 digest of the image, in hex."},
+	"UpdateOutcome": {
+		"component": aComponent, "firmware": aFirmware,
+		"result": "`fallback` for a part that kept its other image, `recovery` for one that answers only as its " +
+			"recovery does, `dark` for one that is dead.",
+	},
+	"UpdateRun": {
+		"by": "What refused it: `act` for `update-refuse`, `image` for what the image is said to be, or for one that " +
+			"nothing names, `steps` for " +
+			"the firmware steps of the platform. Not here when it was another cause, or none.",
+		"controller": aController,
+		"ended":      "When it was over. Not here before that.",
+		"id":         "The number of the update.",
+		"outcome":    "What an apply that was cut off left behind.",
+		"phase":      "How far it is, or was when it ended.",
+		"sets":       aSets,
+		"sha256":     "The SHA-256 digest of the image, in hex. Not here before all of it came.",
+		"stalled":    "True while a stall holds it.",
+		"started":    "When it began.",
+		"state":      "Where it stands: under way, or how it ended.",
+		"target": "How the client sent the image: `push` as a body, `multipart` as a form, `simple-update` as a " +
+			"place to fetch it from.",
+		"task":     "The task that the controller shows for it. Not here when it shows none.",
+		"unmapped": "True where nothing said what the image is. It then set no version.",
+	},
+	"Updates": {
+		"armed":    "The refusals that are armed.",
+		"dropped":  "How many that are over were forgotten to make room.",
+		"expected": "The images that the node was told of.",
+		"runs":     "The updates, oldest first.",
+		"stalls":   "The stalls that are armed.",
+	},
+	"Window": {
+		"after": "How long after it was added it begins. Not here when that is at once.",
+		"for":   "How long it lasts from there. Not here when it has no end.",
+	},
+}

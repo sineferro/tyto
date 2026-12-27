@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine"
 )
 
 // reasonWords are the reasons that the sources in dir, the node's or the operator API's own, give a refusal with, by the call
@@ -86,6 +89,26 @@ func TestReasonWords(t *testing.T) {
 		slices.Sort(documented)
 		if !slices.Equal(words, documented) {
 			t.Errorf("the guide's table of reasons is\n%v\nand the code's words are\n%v", documented, words)
+		}
+	})
+	t.Run("the calls of the API's document list exactly the words of the code", func(t *testing.T) {
+		words := append(reasonWords(t, "."), reasonWords(t, "../operator")...)
+		// What the API says where nothing names a word, and the constraints that a machine names to an act of the operator.
+		words = append(words, "bad-body", "bad-request", "conflict", "guest-console", "not-running", "absent",
+			statekey.ACOff, machine.InTransition, statekey.Installing, statekey.Applying, statekey.FaultDark)
+		slices.Sort(words)
+		words = slices.Compact(words)
+		document, err := os.ReadFile("../docs/reference/operator-api.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed []string
+		for _, m := range regexp.MustCompile("\\\\n- `([a-z-]+)`: ").FindAllStringSubmatch(string(document), -1) {
+			listed = append(listed, m[1])
+		}
+		slices.Sort(listed)
+		if listed = slices.Compact(listed); !slices.Equal(words, listed) {
+			t.Errorf("the document's reasons are\n%v\nand the code's words are\n%v", listed, words)
 		}
 	})
 }
