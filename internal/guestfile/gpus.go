@@ -167,7 +167,8 @@ func (m *Machine) measured(names []string) []measure {
 		}
 		if k := statekey.Quantity(signal).String(); m.tells(names, k) && !slices.Contains(out[i].fit, k) {
 			out[i].fit = append(out[i].fit, k)
-			out[i].some = out[i].some || !gpu && m.Hardware.Components[owner].Kind != chassisKind && carried[owner] < len(names) ||
+			out[i].some = out[i].some ||
+				!gpu && m.Hardware.Components[owner].Kind != chassisKind && carried[owner] < len(names) ||
 				gpu && slices.ContainsFunc(names, func(other string) bool {
 					s, has := m.Hardware.Signals[other+"."+rest]
 					return has && s.Kind != kind

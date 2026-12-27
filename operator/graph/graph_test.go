@@ -434,8 +434,10 @@ func TestDefinitionsAreCounted(t *testing.T) {
 // However a question is written, the library finds no more definitions in it than are counted. It names each operation without a
 // name beside another, and each fragment that nothing uses.
 func FuzzDefinitions(f *testing.F) {
-	for _, text := range []string{"{a} {b}", `"a"""" {x} """ """ {y} {z}`, "\"a\"\"\n\"\"\" {x} {y}", "\"\"\"\\\"\"\"\"\"\" {x} {y}",
-		`query($a: T = {b: "}{"}) {c} fragment F on T {d}`, "#\"\"\"\n{a} #{\r{b}", `"\u{41}\"" query {a} {b(c: "\uD83D\uDE00}{")}`,
+	for _, text := range []string{"{a} {b}", `"a"""" {x} """ """ {y} {z}`, "\"a\"\"\n\"\"\" {x} {y}",
+		"\"\"\"\\\"\"\"\"\"\" {x} {y}",
+		`query($a: T = {b: "}{"}) {c} fragment F on T {d}`, "#\"\"\"\n{a} #{\r{b}",
+		`"\u{41}\"" query {a} {b(c: "\uD83D\uDE00}{")}`,
 		`"" "" {x} {y}`, "\ufeff{a} {b}", "\"\r\"\"\"\"\"{a}{b}"} {
 		f.Add(text)
 	}
