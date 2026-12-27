@@ -255,8 +255,9 @@ result as they are written:
 | the far end of a link | nothing: no roost has it |
 
 A signal gives its key only where it is the one that fits. Where a GPU has two temperatures, say, or only a board that carries some
-of the GPUs has a slot, no key is written, and a comment at the top names the signals: name one below `keys`, by `--with`. The same
-goes for the signals of the GPUs that have no `kind`, which the comment lists too. Better still, give them one in the roost.
+of the GPUs has a slot, or a signal has another `kind` at another GPU, or none there, no key is written, and a comment at the top
+names the signals: name one below `keys`, by `--with`. The same goes for the signals of the GPUs that have no `kind`, which the
+comment lists too. Better still, give them one in the roost.
 
 A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A trained link above
 the best one is refused, and a platform without a PCI layout gives no device. Make the files again when the roost changes, rather

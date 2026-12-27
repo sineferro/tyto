@@ -127,13 +127,13 @@ func GPUs(m *Machine, given []byte) ([]byte, error) {
 }
 
 // measure is a member below keys that a signal of a kind shows, and the keys of the signals that fit. One that is not of every
-// GPU, as that of a board which carries only some, does not serve for all.
+// GPU, as that of a board which carries only some, does not serve for all, and neither does one of another kind at another GPU.
 type measure struct {
 	member string
 	kind   platform.SignalKind
 	shared bool // whether it is the same for all GPUs
 	fit    []string
-	some   bool // whether one of fit is not of every GPU
+	some   bool // whether one of fit does not serve for every GPU
 }
 
 // key is the one key that fits, "" for none and for several.
@@ -167,7 +167,11 @@ func (m *Machine) measured(names []string) []measure {
 		}
 		if k := statekey.Quantity(signal).String(); m.tells(names, k) && !slices.Contains(out[i].fit, k) {
 			out[i].fit = append(out[i].fit, k)
-			out[i].some = out[i].some || !gpu && m.Hardware.Components[owner].Kind != chassisKind && carried[owner] < len(names)
+			out[i].some = out[i].some || !gpu && m.Hardware.Components[owner].Kind != chassisKind && carried[owner] < len(names) ||
+				gpu && slices.ContainsFunc(names, func(other string) bool {
+					s, has := m.Hardware.Signals[other+"."+rest]
+					return has && s.Kind != kind
+				})
 		}
 	}
 	return out
