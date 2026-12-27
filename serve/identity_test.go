@@ -49,10 +49,34 @@ func TestServeIdentity(t *testing.T) {
 			t.Errorf("the log tells a number: %s", log)
 		}
 	})
+	rack := `nodes: {1: {nic1: {serial: a}}, 2: {nic1: {serial: 0012345678}}, 64: {other: {uuid: b}}}`
+	t.Run("a node that is served by its number takes its own of the file of a rack", func(t *testing.T) {
+		for number, stated := range map[string]string{"2": "0012345678", "3": ""} {
+			rf, _, stderr := launchedNodes(t, "", 1, append(served(rack), "--deployment-id", "lab", "--node-number", number,
+				"--accounts", accountsFile(t, replayAccount))...)
+			_, body := getWith(t, rf[0], "/redfish/v1/Chassis/1/NetworkAdapters/Nic1", loginAt(t, rf[0], replayAccount))
+			got := leaves(t, []byte(body))["/SerialNumber"]
+			if got == "" || got == "a" || (got == "0012345678") != (stated != "") {
+				t.Errorf("node %s shows the serial number %q, stated %q", number, got, stated)
+			}
+			want := "nodes of the file of --identity that are not in this run: " + map[string]string{"2": "2", "3": "3"}[number] + "\n"
+			if log := stderr.String(); strings.Count(log, want) != 1 {
+				t.Errorf("the log of node %s is %q, want %q", number, log, want)
+			}
+		}
+	})
 	for name, c := range map[string]struct {
 		args []string
 		want string
 	}{
+		"a node past the last, by number": {append(served("nodes: {65: {nic1: {serial: a}}}"), "--deployment-id", "lab",
+			"--node-number", "2"), "--identity: node 65: the run serves no node"},
+		"a node beside one that has no number": {served("nodes: {2: {nic1: {serial: a}}}"),
+			"--identity: node 2: the run serves no node"},
+		"a node beside several": {append(served(rack), "--deployment-id", "lab", "--node-number", "2", "--count", "2"),
+			"--identity: node 1: the run serves no node"},
+		"no text of another node": {append(served("nodes: {1: {nic1: {serial: [a]}}}"), "--deployment-id", "lab",
+			"--node-number", "2"), "--identity: line 1: the entry has no value"},
 		"no file":  {at("/absent/x"), "--identity names no readable file"},
 		"a replay": {[]string{"--replay", integrity.dump, "--identity", "x"}, "--identity names parts of a modelled node"},
 		"no YAML":  {served("nodes: [" + planted), "--identity: the file is not YAML"},

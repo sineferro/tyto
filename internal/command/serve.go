@@ -144,7 +144,8 @@ nodes, by the node's number and then the part's name in the platform's hardware.
 mac.<port> and guid.<port>, as machine-replace takes them. The other addresses of a part follow one that is given, as in a new
 part. All else is as without the file: the node's own under --deployment-id or --count, and the capture's otherwise. A number
 that no row of the platform gives the part, a text that is no number of its kind, the MAC address of a group, a part or a
-node that is not there and one address given twice end the start with exit 2, naming the place and never the number.
+node that is not there and one address given twice end the start with exit 2, naming the place and never the number. With
+--node-number and no --count the file may name the nodes from 1 to 64 that others serve: the log says how many.
 
 --place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
 place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is

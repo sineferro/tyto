@@ -1008,7 +1008,10 @@ have one address. Four things to know:
 - Nothing compares two deployments: nodes of two ids may come to share an address, though rarely.
 
 To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
-identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
+identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64. One file of
+[`--identity`](#state-the-numbers-of-a-part) does for them all: a node started by its number alone takes its own part of it, and
+the log says how many nodes of the file are not in the run. What stands there of those is read as text and held to nothing else.
+With `--count` above 1 a node that is not in the run is refused.
 
 ### State the numbers of a part
 

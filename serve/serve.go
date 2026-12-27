@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -238,6 +239,9 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	if many.Count > 1 && !many.Deployed {
 		fmt.Fprintln(cfg.Log, "tyto serve: no deployment id: the nodes' identities are drawn for the empty one")
 	}
+	if many.unused > 0 {
+		fmt.Fprintf(cfg.Log, "tyto serve: nodes of the file of --identity that are not in this run: %d\n", many.unused)
+	}
 	if cfg.Generated {
 		// The password goes in no log: the inventory, readable by its owner alone, is the one place it is written.
 		a, where := cfg.Accounts[0], "name --inventory to have its password written"
@@ -323,6 +327,7 @@ type replicaSettings struct {
 	// drawn is an operator token no one gave, which the run tells once.
 	drawn        bool
 	endWithStdin bool
+	unused       int // nodes of the file of --identity that others serve
 }
 
 // maxCount is the most nodes of a deployment, and so the last one's number.
@@ -529,6 +534,13 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 		}
 		if many.Stated, err = identityFile(f.Val); err != nil {
 			return cfg, many, err
+		}
+		if eff["node-number"].From != "default" && many.Count == 1 { // the file may be that of the whole deployment
+			all := len(many.Stated)
+			maps.DeleteFunc(many.Stated, func(n int, _ map[string]map[string]string) bool {
+				return n != many.First && n <= maxCount
+			})
+			many.unused = all - len(many.Stated)
 		}
 	}
 	if many.endWithStdin, err = strconv.ParseBool(eff["end-with-stdin"].Val); err != nil {
