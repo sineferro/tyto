@@ -42,6 +42,8 @@ Reads are `GET` and take no body:
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
 | `snapshot/taken?name=site-7` | the snapshot that the act `snapshot-take` kept under that name ([below](#take-a-snapshot-at-an-instant); a modelled node only) |
 
+Questions about the machine in GraphQL go to `POST graphql` ([below](#ask-in-graphql); a modelled node only).
+
 On a node whose BMC runs from its firmware image, the three request logs are refused with `bmc-emulated-simulated`: the
 node reads none of the firmware's requests. `snapshot` is refused with it too, and `machine/power`, which reads the
 machine and not the controller, is how to see whether a computer has power.
@@ -525,6 +527,46 @@ has `f:<part>.absent` and `f:<part>.dark`, and a staged value the active one too
 that the platform names only by its place, as `q:/redfish/v1/Chassis#/Status/State`. A path with no row shows nothing of the
 machine by the platform's rows. The boot request, the virtual media, a computer's settings and its network links are shown too and
 have no row here, nor has anything of a controller that runs from its firmware image, as only the firmware knows what it shows.
+
+### Ask in GraphQL
+
+`POST graphql` answers a question in [GraphQL](https://graphql.org) about the one machine of the node: what `machine`,
+`machine/structure` and `machine/presentation` answer, joined and cut to what you ask for, in the same words.
+[The schema](../reference/schema.graphql) lists it all. Every field that leads to another part has one that leads back. A
+question only reads: acts are the calls above. These ran at `tyto serve --roost testing/roost --platform riser`, first the
+temperatures, each with the part it is of and where Redfish shows it:
+
+```
+$ ask() { jq -n --arg q "$1" '{query: $q}' | curl -s -H "$AUTH" -d @- $O/graphql; }
+$ ask '{machine {signals(kind: "temperature") {signal owner {... on Component {component kind}}
+      state {value validity} redfish {path pointer}}}}' | jq -c '.data.machine.signals[], .extensions'
+{"signal":"accel1.temp0","owner":{"component":"accel1","kind":"gpu"},"state":[{"value":"41.0","validity":null}],"redfish":[{"path":"/redfish/v1/Chassis/1/Thermal","pointer":"/Temperatures/0/ReadingCelsius"}]}
+{"signal":"chassis.inlet0","owner":{"component":"chassis","kind":"chassis"},"state":[{"value":"24.5","validity":null}],"redfish":[{"path":"/redfish/v1/Chassis/1/Thermal","pointer":"/Temperatures/1/ReadingCelsius"}]}
+{"life":0,"seq":0,"now":"2026-12-27T14:10:21.757712564Z"}
+```
+
+Then what a riser takes with it, once it is out:
+
+```
+$ curl -s -H "$AUTH" -d '{"component": "riser"}' $O/machine/remove
+$ ask '{machine {component(name: "riser") {carries {component link {width} state(keys: ["f:card1.absent"]) {key value}}}}}' | jq -c .
+{"data":{"machine":{"component":{"carries":[{"component":"card1","link":{"width":16},"state":[{"key":"f:card1.absent","value":"riser"}]},{"component":"card2","link":{"width":1},"state":[]}]}}},"extensions":{"life":0,"seq":5,"now":"2026-12-27T14:10:21.768637336Z"}}
+```
+
+- **State** is asked for by key, at the machine or at what owns the keys: `state(keys: ["host.power"])`, or all of it without
+  `keys`. A key that the machine does not hold, or that is another owner's, is left out of the list. The `width` of a link is that
+  of the structure; what it runs at is in the state, at `<part>.link-width`.
+- **One answer is of one instant**, the one in `extensions`. Follow the changes from its `seq`, as from that of `machine`.
+- **The limits**: fields within fields at most 16 deep, and 30000 parts, keys and places, each counted as often as the
+  question comes by it. Fields under many other names make each count for more. `components`, `signals`, `redfish` and `ipmi`
+  count all that they look through, whatever `kind`, `path` or `keys` leave. A question past a limit is refused whole, never
+  answered in part.
+- **A refusal** has `errors` with a message for people beside the `reason`, whatever its status:
+  `{"reason":"too-deep","errors":[{"message":"..."}]}`. The type is `application/json`, or `application/graphql-response+json`
+  for a client that accepts it and does not prefer the first.
+
+The node makes what a question needs and drops it with the answer. `--graphql=false` turns the call off, which then answers 404
+with `graphql-off`; a replay does not have it.
 
 ### Install an image on a computer
 
@@ -1096,13 +1138,16 @@ answered a query of those collections as if it had none, the family's rules now 
 ## Errors
 
 A 400 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
-is never made of what you sent. Every other refusal is a bare status, with no body and no content type. The API judges a
+is never made of what you sent. Every other refusal is a bare status, with no body and no content type, but for those of
+[`graphql`](#ask-in-graphql), which all have a body of their own form. The API judges a
 call in this order, and each step reads nothing the one before refused:
 
 - **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
+  `graphql` answers it with a reason where it is turned off.
 - **405**: The method is not one the path takes; the answer carries `Allow`.
-- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links` and 20 KiB for `schedule-add`.
+- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, 20 KiB for `schedule-add`
+  and 32 KiB for `graphql`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
@@ -1135,6 +1180,10 @@ The reasons a client can meet:
 | `no-entry` | 400 | A clear names an id the node does not hold, or a target with no pin |
 | `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
+| `bad-question` | 400 | The question is no GraphQL, or asks for what the schema does not have |
+| `too-deep` | 400 | The question has fields within fields more than 16 deep |
+| `too-much` | 400 | The question visits more than 30000 parts, keys and places, or its answer is too large |
+| `graphql-off` | 404 | The node was started with `--graphql=false` |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |

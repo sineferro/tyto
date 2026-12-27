@@ -3,7 +3,10 @@
 package operator_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,9 +37,7 @@ func call(h http.Handler, method, target, auth string, r io.Reader, length int64
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	return w
+	return serve(h, req)
 }
 
 // refusedAs says w is a refusal of the status and nothing more: a 400 or a 409 gives exactly one reason, and any other
@@ -258,11 +259,12 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 		var calls int
 		b := watched(&calls)
 		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Power = nil, nil, nil, nil, nil, nil
-		b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation = nil, nil, nil, nil, nil
+		b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation, b.Ask = nil, nil, nil, nil, nil, nil
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
 			method, body := sampleOf(t, r.Path)
 			held := strings.HasPrefix(r.ID, "machine") || strings.HasPrefix(r.ID, "snapshot") || r.ID == "restore" ||
+				r.ID == "graphql" ||
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
 			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
 			if held {
@@ -283,7 +285,28 @@ func newReq(method, target, body string) *http.Request {
 func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	return w
+	return plain(req, w)
+}
+
+// plain is w, or for a refusal of a question, which has its reason and an error with a message whatever the status, the refusal
+// that any other call would give. So what holds for every call is held of questions too.
+func plain(req *http.Request, w *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+	var no struct {
+		Reason string
+		Errors []struct{ Message string }
+	}
+	if req.URL.Path != graphqlAt || w.Code < 400 || w.Header().Get("Content-Type") != "application/json" ||
+		json.Unmarshal(w.Body.Bytes(), &no) != nil || no.Reason == "" || len(no.Errors) == 0 || no.Errors[0].Message == "" {
+		return w
+	}
+	as := httptest.NewRecorder()
+	maps.Copy(as.Header(), w.Header())
+	if as.Code = w.Code; w.Code == 400 || w.Code == 409 {
+		fmt.Fprintf(as.Body, "{\"reason\":%q}\n", no.Reason)
+	} else {
+		as.Header().Del("Content-Type")
+	}
+	return as
 }
 
 // The token is asked for at each request, so one that changed is refused from then on. The node's own acts go on.

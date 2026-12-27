@@ -4,6 +4,7 @@ package node
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/operator/graph"
 )
 
 // machineStructure is what the node's machine is made of and its state, for the operator.
@@ -30,6 +32,25 @@ func (n *Node) machinePresentation() operator.MachinePresentation {
 	p.Life = life
 	p.StructureDigest, p.PresentationDigest = n.digestsOf(mo)
 	return p
+}
+
+// questioned is the node's machine as a question finds it. Nothing of it is held.
+func (n *Node) questioned() graph.Machine {
+	mo, life := n.living()
+	in, state := n.heldBy(mo)
+	return graph.Machine{Moment: operator.Moment{Life: life, Seq: in.Seq(), Now: in.Now()},
+		Structure: structureOf(mo.pl), State: state,
+		Owner:        func(key string) string { return ownerOf(&mo.pl.Hardware, statekey.Key(key)) },
+		Digests:      func() (string, string) { return n.digestsOf(mo) },
+		Presentation: func() operator.MachinePresentation { return n.presentationOf(mo) }}
+}
+
+// ask answers a question about the node's machine, for the operator.
+func (n *Node) ask(ctx context.Context, text, operation string, variables map[string]any) (json.RawMessage, operator.Moment,
+	error) {
+	m := n.questioned()
+	data, err := graph.Ask(ctx, m, text, operation, variables)
+	return data, m.Moment, err
 }
 
 // digests are those of a model's structure and presentation, made when they are first asked for: neither changes with it.

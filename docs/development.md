@@ -17,6 +17,7 @@ Simulator:
   rows that status says of them.
 - `node/board`: an emulated controller wired to a node's machine and sockets, which knows its node by a few values and
   functions.
+- `operator`, `operator/graph`: the operator API, and what answers its questions in GraphQL.
 - `controller`, `machine`: the simulated management controller, and what every machine offers its observers.
 - `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.

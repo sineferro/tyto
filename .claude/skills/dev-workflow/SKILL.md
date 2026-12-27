@@ -75,6 +75,7 @@ Regenerate only what the change moves, then `git diff` it and read every line be
 | Machine schema | `go test -tags testhooks ./machine -run '^TestRoostSchema$' -update` |
 | CLI and exit-code references | `go test ./internal/command -run '^TestReferences$' -update` |
 | Operator document and encodings | `go test -tags testhooks ./operator -update` |
+| Schema of GraphQL | `go test ./operator/graph -run '^TestSchemaIsWritten$' -update` |
 
 The goldens of node, and that of what a start derives, each take their own flag:
 

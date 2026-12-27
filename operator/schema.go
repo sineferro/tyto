@@ -140,6 +140,12 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[RedfishPlace]():               "RedfishPlace",
 	reflect.TypeFor[IPMISensor]():                 "IPMISensor",
 	reflect.TypeFor[ControllerClock]():            "ControllerClock",
+	reflect.TypeFor[questionBody]():               "Question",
+	reflect.TypeFor[answeredBody]():               "Answered",
+	reflect.TypeFor[Moment]():                     "Moment",
+	reflect.TypeFor[unansweredBody]():             "Unanswered",
+	reflect.TypeFor[Mistake]():                    "Mistake",
+	reflect.TypeFor[Location]():                   "MistakeLocation",
 }
 
 func namer(t reflect.Type, _ string) string {

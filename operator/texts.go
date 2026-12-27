@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -27,9 +28,9 @@ const aboutAPI = "The operator API of one node, by which a test or a person read
 	"A node serves only the calls that it has a part for, and only those are in the document that it gives at " +
 	"`/admin/v1/openapi.json`. A node that only replays a capture has no machine, and none of the calls on one.\n\n" +
 	"A call that is refused changes nothing. A 400 and a 409 have the body `{\"reason\": \"<word>\"}`, with a word " +
-	"that is listed at each call. Every other refusal is a status with no body. Beside those of each call, a path " +
-	"that the node does not have is answered with 404, and a method that a path does not take with 405, where " +
-	"`Allow` has the one that it does."
+	"that is listed at each call. Every other refusal is a status with no body, but for those of `graphql`. Beside those " +
+	"of each call, a path that the node does not have is answered with 404, and a method that a path does not take with 405, " +
+	"where `Allow` has the one that it does."
 
 // The groups of the calls.
 const (
@@ -95,6 +96,10 @@ func describeCall(op *huma.Operation) {
 	for code, r := range op.Responses {
 		if status, _ := strconv.Atoi(code); status >= http.StatusBadRequest {
 			r.Description = t.refusal(status, op.MaxBodyBytes)
+			if op.Metadata[question] == true {
+				r.Description = strings.NewReplacer(" There is no body.", inItsForm, " The answer has none.", inItsForm).
+					Replace(r.Description)
+			}
 		} else if r.Description == http.StatusText(status) {
 			r.Description = "The answer."
 			if r.Content == nil {
@@ -103,6 +108,9 @@ func describeCall(op *huma.Operation) {
 		}
 	}
 }
+
+// inItsForm is said of a refusal of a question where other calls have no body.
+const inItsForm = " The body is as for every refusal of a question."
 
 // refusal describes the answer of status to a call that reads max bytes of a body.
 func (t callText) refusal(status int, max int64) string {

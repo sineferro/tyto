@@ -248,3 +248,21 @@ func TestServeModelRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestServeGraphQL(t *testing.T) {
+	mo := modelled(t)
+	t.Setenv("TYTO_TEST_FAMILY", "") // the platform's own capture
+	const question = `{"query":"{machine {structureDigest}}"}`
+	for _, c := range []struct {
+		flags  []string
+		status int
+	}{{nil, 200}, {[]string{"--graphql"}, 200}, {[]string{"--graphql=false"}, 404}} {
+		redfish, admin, _ := launched(t, "", mo.alone(c.flags...)...)
+		nodetest.AdminWant(t, listening{redfish, admin}, c.status, "POST", "/admin/v1/graphql", question)
+	}
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	const want = "tyto serve: --graphql is true or false\n"
+	if code, stdout, stderr := ranServe(t, "", mo.alone("--graphql=no")...); code != 2 || stdout != "" || stderr != want {
+		t.Errorf("--graphql=no: exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+	}
+}

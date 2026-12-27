@@ -3,6 +3,7 @@
 package operator
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"time"
@@ -187,6 +188,9 @@ type Backend struct {
 	// Structure is what the machine is made of, with its state, and Presentation how it is shown.
 	Structure    func() MachineStructure
 	Presentation func() MachinePresentation
+	// Ask answers a question in GraphQL about the machine, as graph.Ask does; nil where questions are turned off, which a node
+	// with a machine then says.
+	Ask func(ctx context.Context, text, operation string, variables map[string]any) (json.RawMessage, Moment, error)
 	// Clocks is the time on each controller's own clock, by name, but for one whose firmware keeps it.
 	Clocks func() []ControllerClock
 

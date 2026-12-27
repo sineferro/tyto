@@ -238,10 +238,18 @@ simulated machine. See [the operator API](guides/operator.md).
 pin or a fault changed. Pins are never saved in a snapshot, so a restored state is the machine's, not the last test's
 overrides.
 
+**A question in GraphQL reads what the plain calls read.** The schema has the types of `machine`, `machine/structure` and
+`machine/presentation`, under their names, and a key of the state is asked for by its text: a field for each would be a
+second list of keys to keep. The schema has one type, `Machine`, at its root, so another server can have it below a machine
+of its own. The node makes the structure for each question, and the presentation for one that asks for it, and holds neither,
+as with the plain calls. A question is measured as it is walked and refused whole past a limit, since half an answer reads as
+a machine with fewer parts.
+
 **Its contract is generated.** The OpenAPI document is generated from the routes the server runs, and pinned by a
 golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400 and a 409 say why in one
 word of a fixed list, so that a client can tell causes apart, and the word never quotes the request; every other refusal is a
-status alone. See [the reference](reference/operator-api.json).
+status alone, but for those of a question in GraphQL, whose clients read `errors`. See
+[the reference](reference/operator-api.json).
 
 ## Testing
 
@@ -272,10 +280,10 @@ See [development](development.md) for how these run.
 
 ## Dependencies and interfaces
 
-**The standard library first, then the de facto library for the job.** Cobra for the command line, the de facto YAML
-library under tyto's strict reader, an OpenAPI framework for the operator API, `os.Root` for confined file access. A
-dependency is less code to own. Custom code needs a stated reason, and the few there are say so in their package
-comment: roost's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
+**The standard library first, then the de facto library for the job.** Cobra for the command line, the de facto YAML library
+under tyto's strict reader, an OpenAPI framework for the operator API, a GraphQL library for its questions, `os.Root` for
+confined file access. A dependency is less code to own. Custom code needs a stated reason, and the few there are say so in
+their package comment: roost's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
 
 **The release binary links a fixed list of modules.** A test holds it to `scripts/release-modules.txt`, so a test-only
 dependency cannot reach the release by accident.

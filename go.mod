@@ -6,6 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/graph-gophers/graphql-go v1.11.3
 	github.com/sineferro/roost v0.8.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stmcginnis/gofish v0.29.0

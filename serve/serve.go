@@ -72,6 +72,8 @@ var Flags = []config.Flag{
 		"from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed " +
 		"under it; the operator API gives its root"},
 	{Name: "inventory", Help: "the file to write each node's record to"},
+	{Name: "graphql", Default: "true", Type: "bool", Bare: "true", Help: "have the operator API of a modelled node answer " +
+		"questions in GraphQL, each of which takes some memory while it is answered"},
 	{Name: "replay-writes", Default: "refuse", Help: "what a write does: refuse, as the family refuses it, or pin, " +
 		"stored as an operator pin"},
 	{Name: "platform", Help: "the platform tree of --roost to model the capture on"},
@@ -475,6 +477,9 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	}
 	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
 		return cfg, many, err
+	}
+	if cfg.GraphQL, err = strconv.ParseBool(eff["graphql"].Val); err != nil {
+		return bad("--graphql is true or false")
 	}
 	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
 		return bad("--replay-writes is refuse or pin")

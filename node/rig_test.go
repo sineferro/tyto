@@ -29,6 +29,7 @@ type rig struct {
 	HostProgram string
 	Emulate     *EmulatedBMC
 	EmulateHMC  *EmulatedBMC
+	GraphQL     bool
 }
 
 // config is the node's own settings.
@@ -36,7 +37,7 @@ func (c rig) config() Config {
 	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
-		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites}
+		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites, GraphQL: c.GraphQL}
 	if c.view != nil {
 		cfg.view = recorded.New(c.view)
 	}

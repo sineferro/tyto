@@ -270,6 +270,7 @@ standard error and goes on without it.
 | `place` | flag, file |  | the value every node shows at a place that the platform's placement names, as slot=12 or slot=12,index=11; one not given shows as captured |
 | `test-ca` | flag, file | `false` | attest with a test CA whose root is drawn from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed under it; the operator API gives its root |
 | `inventory` | flag, file |  | the file to write each node's record to |
+| `graphql` | flag, file | `true` | have the operator API of a modelled node answer questions in GraphQL, each of which takes some memory while it is answered |
 | `replay-writes` | flag, file | `refuse` | what a write does: refuse, as the family refuses it, or pin, stored as an operator pin |
 | `platform` | flag, file |  | the platform tree of --roost to model the capture on |
 | `bundle` | flag, file |  | the bundle of the --platform tree the node runs; the tree's only one, by default |

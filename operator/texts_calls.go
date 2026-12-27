@@ -117,6 +117,15 @@ var callTexts = map[string]callText{
 			"`presentationDigest` with it. A controller that runs from its own firmware image is left out, as only " +
 			"that firmware knows what it shows.",
 	},
+	"graphql": {
+		group: groupMachine, summary: "Ask about the machine in GraphQL",
+		text: "Answers a question in [GraphQL](../guides/operator.md#ask-in-graphql) about what the machine is made of, " +
+			"its state, and how it is shown, all at one instant. [The schema](schema.graphql) has what can be asked. " +
+			"Nothing can be changed by a question. Every refusal has `errors` beside its `reason`. A client that accepts " +
+			"`application/graphql-response+json`, and does not prefer `application/json`, is answered with that type.",
+		example: `{"query":"{machine {signals(kind: \"temperature\") {signal state {value validity}}}}"}`,
+		refuses: []string{"bad-body", "bad-question", "too-deep", "too-much", graphqlOff},
+	},
 	"machine-power": {
 		group: groupMachine, summary: "Read the power of the computers",
 		text: "Gives the power state of each computer of the machine.",
@@ -591,7 +600,12 @@ var reasonTexts = map[string]reasonText{
 	"bundle-refused":   {400, "The node cannot serve that bundle."},
 	"not-snapshot":     {400, "The body is not a snapshot that this node could have saved."},
 	"no-entry":         {400, "The node holds nothing of that id, or no pin at that place."},
-	"no-act":           {400, "There is no such act on this node, or it is one that no schedule entry can make."},
+	"bad-question":     {400, "The question is no GraphQL, or asks for what the schema does not have."},
+	"too-deep":         {400, "The question has fields within fields more than 16 deep."},
+	"too-much": {400, "The question visits more than 30000 parts, keys and places, each counted as often as it comes by it, " +
+		"has more than 1000 fields, or asks for more than some 2 MiB."},
+	graphqlOff: {404, "The node was started with `--graphql=false`."},
+	"no-act":   {400, "There is no such act on this node, or it is one that no schedule entry can make."},
 	"too-late": {400, "The act would be due more than 720 hours ahead, or after the last instant that the " +
 		"clock can reach."},
 

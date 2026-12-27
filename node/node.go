@@ -62,6 +62,8 @@ type Config struct {
 	view  *recorded.Tree // the capture under the node's own identity; nil serves it as captured
 	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
 	blueprint func() (*blueprint.Blueprint, error)
+	// GraphQL has the operator API of a modelled node answer questions about its machine.
+	GraphQL bool
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool

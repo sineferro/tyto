@@ -267,7 +267,7 @@ func TestAnswers(t *testing.T) {
 	} {
 		h := handler(secret, failing(c.err))
 		for _, r := range routes {
-			if strings.Contains(r.path, "/machine") || r.path == "/admin/v1/controller/clocks" ||
+			if strings.Contains(r.path, "/machine") || r.path == graphqlAt || r.path == "/admin/v1/controller/clocks" ||
 				r.path == "/admin/v1/status" || strings.HasSuffix(r.path, "requests") ||
 				r.path == "/admin/v1/clock" || r.path == "/admin/v1/protocol/faults" || r.path == "/admin/v1/updates" ||
 				r.path == "/admin/v1/schedule" || r.path == "/admin/v1/attestation/root" {
