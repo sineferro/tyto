@@ -277,7 +277,8 @@ for anything else goes on at once. See [cables and virtual media](serve.md#cable
 ## Identity and disks
 
 The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the machine, so
-a tool that reads the guest's DMI data and one that reads Redfish see the same. A value that changes while the guest runs, as
+a tool that reads the guest's DMI data and one that reads Redfish see the same. Only the asset tag of a guest that is
+[set up by cloud-init](cloud-init.md) is always `OpenStack Compute`. A value that changes while the guest runs, as
 an asset tag that a client writes to the chassis, is there after the computer's next power-on or reset, as a server's
 firmware writes its tables when it boots. That is any reset that a client or the operator asks for. A reboot that the guest
 makes by itself does not show it, unless a boot request or a boot order was waiting for that boot. The guest has one NVMe

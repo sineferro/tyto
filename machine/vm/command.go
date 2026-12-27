@@ -55,8 +55,7 @@ func commandLine(accel, code, vars string, disks []drive, memory, processors int
 		"-device", "qemu-xhci,id=usb" + guestPCI.option(mediaUSB, 0),
 	}
 	if sandboxed {
-		// Nothing the program is given has to spawn: a tap is opened with no script, and a command that is denied closes
-		// its connection as the one we give would.
+		// Nothing the program is given has to spawn: a tap is opened with no script, and a rule connects to a socket.
 		args = append(args, "-sandbox", qemu.Sandbox)
 	}
 	for i, d := range disks {
