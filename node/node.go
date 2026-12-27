@@ -405,7 +405,7 @@ func listenAdmin(addr string) (net.Listener, error) {
 	if strings.HasPrefix(path, "@") {
 		return nil, ErrListen // an abstract socket has no file and no mode, so any local user may connect to it
 	}
-	return unixsocket.Listen(path, listenSocket)
+	return unixsocket.Listen(path, unixsocket.ListenOwned)
 }
 
 func (n *Node) log(format string, a ...any) {

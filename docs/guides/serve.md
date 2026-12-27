@@ -324,10 +324,10 @@ read:
 | `tftp` | a directory, relative to the file's own, that the program's own network serves by TFTP; this and the keys below put the first card on that network, which is unrestricted but for a cloud's metadata address: it reaches what the machine reaches |
 | `bootfile` | the name of the file in `tftp` that a network boot is told to fetch; needs `tftp` |
 | `http` | an `http` or `https` address, with no login and of at most 1024 characters, that an HTTP boot fetches: the boot entry that the node makes for an HTTP boot holds it |
-| `metadata` | what the guest finds at `169.254.169.254`, a cloud's metadata address. Left out, nothing answers there. `open` lets the guest reach what the machine reaches there; `unix:` and the path of a socket, relative to the file's directory, with `%n` for the node's number, or a host and port, lead port 80 of the address to a service of yours, by HTTP and one request at a time |
+| `metadata` | what the guest finds at `169.254.169.254`, a cloud's metadata address. Left out, nothing answers there. `open` lets the guest reach what the machine reaches there; `unix:` and the path of a socket, relative to the file's directory, with `%n` for the node's number, or a host and port, lead port 80 of the address to a service of yours, with a connection for each of the guest's |
 | `setup` | a directory of seeds, relative to the file's own, with which cloud-init sets the guest up at its first boot ([the guide](cloud-init.md)); not with `metadata`, and for one card |
 
-A QEMU that takes no rule for that address runs without `metadata` and `setup` as before, and the log says that the address is open.
+A QEMU that cannot lead that address to a socket runs without `metadata` and `setup` as before, and the log says that the address is open.
 With `setup`, or a service in `metadata`, the start is then refused with exit 2.
 
 `network: {}` is the program's own network alone, with outside access. An address of the machine that runs the node is reached

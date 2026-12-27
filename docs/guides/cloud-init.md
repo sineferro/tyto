@@ -38,7 +38,7 @@ for the third node. Each file is looked for there first, and only where it is no
 | `user_data` | cloud-init's user data: a `#cloud-config` file, a script, or any other form that it takes |
 | `vendor_data.json` | vendor data, which the user data overrides: a JSON string that holds a `#cloud-config` file or a script, or a list of them |
 | `network_data.json` | the network's configuration, in OpenStack's form; without it the guest asks for an address by DHCP on its first card |
-| `files/` | whatever the guest is to fetch, from `http://169.254.169.254/files/`, directories and ranges included |
+| `files/` | whatever the guest is to fetch, from `http://169.254.169.254/files/`, directories and ranges included, several at once if it likes |
 
 - Each machine needs one of `user_data` and `vendor_data.json`. The start is refused where a machine has neither, where one of the
   three files is larger than 1 MiB, and where a JSON file is not valid. The refusal names the file, and nothing that is in it.
@@ -75,8 +75,6 @@ give it a fresh disk, or run `cloud-init clean` on the guest.
 
 - **Let the setup reach the disk.** End it with `sync`, as the example does, and shut the guest down rather than cut its power right
   after. A guest whose files were not on the disk yet can come up without a network, for good.
-- **Fetch one file at a time.** The guest's connections to the service share one line, so two at once spoil each other. Give every
-  `curl` a `-m`, and a `--retry`.
 - **The asset tag** of the chassis is `OpenStack Compute` for the guest, by which cloud-init knows such a machine, and in Redfish
   where the chassis shows a tag. Maker, model and serial number stay the machine's own. A firmware image that serves Redfish itself
   shows its own.

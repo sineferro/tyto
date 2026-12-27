@@ -478,8 +478,8 @@ func hostRefused(err error, sandboxed bool) error {
 		{vm.ErrNoFunctions, "the vfio-user-pci of the program in qemu cannot be a virtual function (sriov-pf), which functions " +
 			"in slots needs"},
 		{vm.ErrNoMetadata, "the program in qemu cannot lead a guest to a service at " + vm.MetadataAddress + ", which " +
-			"setup, and metadata with a service, need: take the project's QEMU, a release whose guestfwd takes an address " +
-			"outside of the guest's network, or leave the key out"},
+			"setup, and metadata with a service, need: take the project's QEMU, a release whose guestfwd takes " +
+			"connect: and an address outside of the guest's network, or leave the key out"},
 		{node.ErrNoPCILayout, "pci-layout is given, and the platform tree has no PCI layout for the computer at this bundle"},
 		{vm.ErrNoLayout, "pci-layout is given, and nothing of the computer's PCI layout can be shown"},
 		{vm.ErrNoPCI, "the program in qemu lacks a device that pci-layout needs, such as pcie-placeholder"},
@@ -488,8 +488,8 @@ func hostRefused(err error, sandboxed bool) error {
 		{vm.ErrVariables, "the variables in vars, or the directory's copy of them, cannot be read as a variable store"},
 		{vm.ErrDirectory, "the directory cannot be made, or it or a file in it cannot be read or written"},
 		{vm.ErrLongDirectory, "the directory is too long: a socket is made in the node's part of it, for functions in " +
-			"slots, for the guest's IPMI or for a service at the metadata address, whose whole path may be no longer than " +
-			"a unix socket's"},
+			"slots, for the guest's IPMI, or for setup or a host and port in metadata, whose whole path may be no longer " +
+			"than a unix socket's"},
 		{vm.ErrInUse, "the directory is in use by another node or process"},
 		{vm.ErrDisks, "the computer has more disks than the virtual machine holds"},
 		{vm.ErrNoKVM, "accelerator is kvm, and /dev/kvm is not there or cannot be opened by this user for reading and writing: " +

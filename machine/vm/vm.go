@@ -78,10 +78,10 @@
 //
 // A guest on the program's own network finds nothing at MetadataAddress, where the machine that runs the program may be given
 // its credentials by a cloud, unless Network.Metadata says otherwise. Open asks the program for that, as it takes one with a
-// rule for an address outside of the guest's network. Without it the guest runs with the address open, and Config.Warn is told;
-// a service of ours or of the user's at the address is refused then. Such a service is asked over one stream for all of the
-// guest's connections, as the program would start a command for each otherwise, which its sandbox denies: it answers one request
-// at a time.
+// rule for an address outside of the guest's network that leads to a unix socket. Without it the guest runs with the address
+// open, and Config.Warn is told; a service of ours or of the user's at the address is refused then. The program connects to the
+// socket of such a service for each of the guest's connections: to the user's own, or to one of ours, which is there from Open
+// to Close.
 //
 // Each of Config.Slots gives the guest a root port at a place of its own on the root bus, and behind it the device that another
 // program serves at the slot's socket; without them the guest has no port. The process that runs the host connects as it starts,
@@ -183,7 +183,7 @@ var (
 	// ErrNoFunctions is the refusal of virtual functions by a program whose vfio-user device cannot be one.
 	ErrNoFunctions = errors.New("vm: program without vfio-user virtual functions")
 	// ErrNoMetadata is the refusal of a service at MetadataAddress by a program that cannot lead a guest there.
-	ErrNoMetadata = errors.New("vm: program without rules for an address outside of the guest's network")
+	ErrNoMetadata = errors.New("vm: program without rules that lead an address outside of the guest's network to a socket")
 	// ErrNoLayout is the refusal of a PCI layout of which nothing can be shown.
 	ErrNoLayout = errors.New("vm: nothing of the PCI layout can be shown")
 	// ErrNoPCI is the refusal of a PCI layout by a program that lacks a device it takes.
@@ -441,8 +441,12 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 		v.layout = layout
 		err = v.prove()
 	}
+	if err == nil {
+		err = v.serveMetadata()
+	}
 	if err != nil {
 		v.endBase()
+		v.wait()
 		v.lock.Close()
 		return nil, err
 	}
@@ -559,9 +563,6 @@ func (v *VM) Close() {
 		v.dropAll()
 		_ = os.Remove(filepath.Join(v.cfg.Directory, noneFile))
 		_ = os.Remove(filepath.Join(v.cfg.Directory, ipmiSocket))
-		for i := range v.cards {
-			_ = os.Remove(filepath.Join(v.cfg.Directory, metadataSocket(i)))
-		}
 		v.lock.Close()
 	})
 }

@@ -35,18 +35,18 @@ func TestNetworkArguments(t *testing.T) {
 			"virtio-net-pci,netdev=net0,id=nic0,mac=52:54:00:12:34:56,addr=0x10.0,multifunction=on",
 			"-netdev", nowhere("1"), "-device",
 			"virtio-net-pci,netdev=net1,id=nic1,mac=52:54:00:12:34:57,addr=0x10.1,multifunction=on"}
-		if got := networkArgs(cards(2), nil, false); !slices.Equal(got, want) {
+		if got := networkArgs(cards(2), nil, "", false); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})
 	t.Run("a guest without a card has no network", func(t *testing.T) {
-		if got := networkArgs(nil, &Network{}, false); len(got) != 0 {
+		if got := networkArgs(nil, &Network{}, "", false); len(got) != 0 {
 			t.Errorf("got %q", got)
 		}
 	})
 	t.Run("the eight cards are the eight functions of one slot, each with names that are its own", func(t *testing.T) {
 		var addrs, nets []string
-		for _, a := range networkArgs(cards(MaxCards), nil, false) {
+		for _, a := range networkArgs(cards(MaxCards), nil, "", false) {
 			if _, at, ok := strings.Cut(a, ",addr="); ok {
 				addrs = append(addrs, strings.TrimSuffix(at, ",multifunction=on"))
 			}
@@ -59,7 +59,7 @@ func TestNetworkArguments(t *testing.T) {
 		}
 	})
 	t.Run("a tap is the first card's alone, which the program is told not to set up or take down", func(t *testing.T) {
-		got := networkArgs(cards(2), &Network{Tap: "tap3"}, false)
+		got := networkArgs(cards(2), &Network{Tap: "tap3"}, "", false)
 		if got[1] != "tap,id=net0,ifname=tap3,script=no,downscript=no" || got[5] != nowhere("1") {
 			t.Errorf("got %q", got)
 		}
@@ -74,7 +74,7 @@ func TestNetworkArguments(t *testing.T) {
 			{Network{TFTP: "/srv/tftp", Bootfile: "boot.efi"}, "user,id=net0,ipv6=off,tftp=/srv/tftp,bootfile=boot.efi"},
 			{Network{HTTP: "http://192.0.2.1/boot.efi"}, "user,id=net0,ipv6=off"},
 		} {
-			got := networkArgs(cards(2), &c.n, false)
+			got := networkArgs(cards(2), &c.n, "", false)
 			if got[1] != c.want || got[5] != nowhere("1") {
 				t.Errorf("%+v: got %q, want %q", c.n, got, c.want)
 			}
@@ -88,7 +88,7 @@ func TestNetworkArguments(t *testing.T) {
 			{Network{Tap: "a,b"}, "tap,id=net0,ifname=a,,b,script=no,downscript=no"},
 			{Network{TFTP: "/a,b", Bootfile: "c,d"}, "user,id=net0,ipv6=off,tftp=/a,,b,bootfile=c,,d"},
 		} {
-			if got := networkArgs(cards(1), &c.n, false); len(got) != 4 || got[1] != c.want {
+			if got := networkArgs(cards(1), &c.n, "", false); len(got) != 4 || got[1] != c.want {
 				t.Errorf("%+v: got %q, want %q", c.n, got, c.want)
 			}
 		}
@@ -114,7 +114,7 @@ func TestCardNetworks(t *testing.T) {
 			"virtio-net-pci,netdev=net3,id=nic3,mac=52:54:00:12:34:59,addr=0x10.3,multifunction=on",
 			"-netdev", "user,id=net4,ipv6=off,tftp=/srv", "-device",
 			"virtio-net-pci,netdev=net4,id=nic4,mac=52:54:00:12:34:5a,addr=0x10.4,multifunction=on"}
-		if got := networkArgs(cs, nil, false); !slices.Equal(got, want) {
+		if got := networkArgs(cs, nil, "", false); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})
@@ -126,11 +126,11 @@ func TestCardNetworks(t *testing.T) {
 			n.Model, other.Model, other.Speed = ModelVirtio, ModelE1000E, 1000*(i%2)
 			virtio[i].Network, e1000e[i].Network = &n, &other
 		}
-		want := networkArgs(virtio, nil, false)
+		want := networkArgs(virtio, nil, "", false)
 		for i, a := range want {
 			want[i] = strings.Replace(a, "virtio-net-pci,", "e1000e,", 1)
 		}
-		if got := networkArgs(e1000e, nil, false); !slices.Equal(got, want) {
+		if got := networkArgs(e1000e, nil, "", false); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})

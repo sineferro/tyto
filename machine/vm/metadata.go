@@ -3,15 +3,13 @@
 package vm
 
 import (
-	"context"
 	"net"
-	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/httpstream"
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/tyto/internal/unixsocket"
 )
 
 // MetadataAddress is where a cloud gives a machine its data, its credentials among them. A guest on the program's own network
@@ -50,41 +48,42 @@ func validMetadata(s string) bool {
 // own says whether n is the program's own network, which reaches what the machine that runs the program reaches.
 func (n *Network) own() bool { return n != nil && !n.Nowhere && n.Tap == "" && n.Socket == "" }
 
-// serves says whether a service is at MetadataAddress for the guest on n.
-func (n *Network) serves() bool {
-	network, _ := metadataAt(n.Metadata)
-	return n.own() && (n.Setup != "" || network != "")
+// metadataSocket is the socket at which the program finds the service that card i, on n, has at MetadataAddress: the user's own,
+// or one of ours in the VM's directory dir. It is "" where the card has no service.
+func (n *Network) metadataSocket(dir string, i int) (path string, ours bool) {
+	network, addr := metadataAt(n.Metadata)
+	switch {
+	case !n.own() || n.Setup == "" && network == "":
+		return "", false
+	case network == "unix":
+		return addr, false
+	}
+	return filepath.Join(dir, "metadata"+strconv.Itoa(i)+".sock"), true
 }
 
 // closes says whether the program has to keep the guest on n from the MetadataAddress of the machine that runs it.
 func (n *Network) closes() bool { return n.own() && n.Metadata != MetadataOpen }
 
-// metadataSocket is the socket in the VM's directory at which the program takes the answers to card i from us.
-func metadataSocket(i int) string { return "metadata" + strconv.Itoa(i) + ".sock" }
-
-func metadataID(i int) string { return "metadata" + strconv.Itoa(i) }
-
-// guestForward is the rule of the program's own network that leaves the guest nothing at MetadataAddress but what is at to. A
-// port that nobody uses closes the address, as a rule for one port takes all others with it.
-func guestForward(port int, to string) string {
-	return "tcp:" + MetadataAddress + ":" + strconv.Itoa(port) + "-" + to
+// guestForward is the rule of the program's own network that leaves the guest nothing at MetadataAddress but port, and has the
+// program connect to the socket at path for each of the guest's connections to that.
+func guestForward(port int, path string) string {
+	return "tcp:" + MetadataAddress + ":" + strconv.Itoa(port) + "-connect:" + path
 }
 
 // unclosedWords are what Config.Warn is told of a program that cannot close the address.
 const unclosedWords = "the QEMU of the host cannot close " + MetadataAddress + " to the guest: where this machine runs in a " +
 	"cloud, the guest can get its credentials there"
 
-// closed is the rule that leaves nothing there: a connection to its port is closed at once. The sandbox lets no command run, so
-// that closes it too.
-var closed = guestForward(9, "cmd:false")
+// closed is the rule that leaves nothing there. No program can listen below a file, so a connection to its port ends at once.
+var closed = guestForward(9, "/dev/null/closed")
 
-// metadataRule is the option for the network n of card i.
-func (n *Network) metadataRule(i int) string {
-	switch {
-	case !n.closes():
+// metadataRule is the option for the network n of card i of the VM in dir.
+func (n *Network) metadataRule(dir string, i int) string {
+	if !n.closes() {
 		return ""
-	case n.serves():
-		return ",guestfwd=" + guestForward(80, "chardev:"+metadataID(i))
+	}
+	if path, _ := n.metadataSocket(dir, i); path != "" {
+		return ",guestfwd=" + quote(guestForward(80, path))
 	}
 	return ",guestfwd=" + closed
 }
@@ -98,24 +97,14 @@ func (v *VM) eachNetwork(f func(i int, n *Network)) {
 	}
 }
 
-// metadataArgs are the streams of the cards that have a service at MetadataAddress. The program has one for all connections of a
-// guest, as its sandbox starts no command for each.
-func (v *VM) metadataArgs() []string {
-	var args []string
-	v.eachNetwork(func(i int, n *Network) {
-		if n.serves() {
-			args = append(args, "-chardev", "socket,id="+metadataID(i)+",path="+
-				qemu.Quote(filepath.Join(v.cfg.Directory, metadataSocket(i)))+",server=on,wait=off")
-		}
-	})
-	return args
-}
-
 // askMetadata asks the program that p runs whether it can close MetadataAddress, where a card needs it to, and is ErrNoMetadata
 // where it cannot and a card has a service there.
 func (v *VM) askMetadata(p *proc) error {
 	closes, serves := false, false
-	v.eachNetwork(func(_ int, n *Network) { closes, serves = closes || n.closes(), serves || n.serves() })
+	v.eachNetwork(func(i int, n *Network) {
+		path, _ := n.metadataSocket(v.cfg.Directory, i)
+		closes, serves = closes || n.closes(), serves || path != ""
+	})
 	if !closes {
 		return nil
 	}
@@ -133,29 +122,27 @@ func (v *VM) askMetadata(p *proc) error {
 	return nil
 }
 
-// serveMetadata answers what the guest asks at MetadataAddress until the process ends.
-func (v *VM) serveMetadata(p *proc) {
-	ctx, cancel := context.WithCancel(context.Background())
-	v.goroutine(func() { <-p.client.Done(); cancel() })
+// serveMetadata has the services that are not at a socket of their own answer at ours until the VM closes.
+func (v *VM) serveMetadata() error {
+	var err error
 	v.eachNetwork(func(i int, n *Network) {
-		if !n.serves() {
+		path, ours := n.metadataSocket(v.cfg.Directory, i)
+		if !ours || err != nil {
 			return
 		}
-		h := v.cfg.Setup
-		if n.Setup == "" {
-			h = httpstream.Forward(metadataAt(n.Metadata))
+		_ = os.Remove(path) // that of a run which was killed: the directory is this VM's alone
+		var l net.Listener
+		if l, err = unixsocket.ListenOwned(path); err != nil {
+			err = &SocketError{path}
+			return
 		}
-		v.goroutine(func() { v.answerMetadata(ctx, filepath.Join(v.cfg.Directory, metadataSocket(i)), h) })
+		b := defaultGuestBounds
+		l = guestListener{l, make(chan struct{}, b.conns), b.stall}
+		if n.Setup != "" {
+			v.goroutine(func() { answer(v.base, l, v.cfg.Setup, b) })
+		} else {
+			v.goroutine(func() { pass(v.base, l, n.Metadata, b) })
+		}
 	})
-}
-
-// answerMetadata has h answer on the program's socket at path, on a new stream after each that is of no more use.
-func (v *VM) answerMetadata(ctx context.Context, path string, h http.Handler) {
-	for ctx.Err() == nil {
-		conn, err := new(net.Dialer).DialContext(ctx, "unix", path)
-		if err != nil {
-			return
-		}
-		httpstream.Serve(ctx, conn, h)
-	}
+	return err
 }

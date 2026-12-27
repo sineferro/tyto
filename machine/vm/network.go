@@ -43,8 +43,9 @@ type Network struct {
 	// there. "%n" in them is as in Tap. They exclude the rest.
 	Socket, Peer string
 	// Metadata is what the guest finds at MetadataAddress, on the program's own network alone: nothing where it is empty, what
-	// the machine that runs the program finds there where it is MetadataOpen, and else the HTTP service at the unix socket
-	// ("unix:" and its path, "%n" in it as in Tap) or the host and port that it names, which is asked one request at a time.
+	// the machine that runs the program finds there where it is MetadataOpen, and else the service at the unix socket
+	// ("unix:" and its path, "%n" in it as in Tap) or the host and port that it names, which gets a connection for each of the
+	// guest's to port 80 there.
 	Metadata string
 	// Setup is a directory with the seed of the guest's setup, which Config.Setup serves at MetadataAddress, on the program's own
 	// network alone. It excludes Metadata.
@@ -83,9 +84,9 @@ type TapError struct{ Name string }
 
 func (e *TapError) Error() string { return "vm: tap " + strconv.Quote(e.Name) + " cannot be opened" }
 
-// SocketError is a socket that cannot be made, a card's or the one that a program is tried with: its directory is not there, or
-// what is in its place is no socket, or one that another has open, which the program would take away. The path is the user's own
-// setting, or in the directory that is.
+// SocketError is a socket that cannot be made, a card's, one of a service at MetadataAddress, or the one that a program is tried
+// with: its directory is not there, or what is in its place is no socket, or one that another has open, which the program would
+// take away. The path is the user's own setting, or in the directory that is.
 type SocketError struct{ Path string }
 
 func (e *SocketError) Error() string {
@@ -189,9 +190,9 @@ func networkOf(i int, c Card, first *Network) *Network {
 	return c.Network
 }
 
-// networkArgs are the guest's cards: each a device of its own on a network of its own. closing says whether the program can keep
-// a guest from MetadataAddress.
-func networkArgs(cards []Card, first *Network, closing bool) []string {
+// networkArgs are the cards of the guest of the VM in dir: each a device of its own on a network of its own. closing says whether
+// the program can keep a guest from MetadataAddress.
+func networkArgs(cards []Card, first *Network, dir string, closing bool) []string {
 	var args []string
 	for i, c := range cards {
 		dev := "net" + strconv.Itoa(i)
@@ -201,7 +202,7 @@ func networkArgs(cards []Card, first *Network, closing bool) []string {
 				back = n.backend(dev)
 			}
 			if closing {
-				back += n.metadataRule(i)
+				back += n.metadataRule(dir, i)
 			}
 			if n.Model == ModelE1000E {
 				driver = "e1000e"
@@ -264,7 +265,7 @@ func checkNetwork(c Config) error {
 		if n.Setup != "" {
 			setups++
 		}
-		if n.serves() && len(filepath.Join(c.Directory, metadataSocket(i))) > maxSocket {
+		if path, ours := n.metadataSocket(c.Directory, i); ours && len(path) > maxSocket {
 			return ErrLongDirectory
 		}
 		own := n.Tap // a path has a slash, which a tap's name has not

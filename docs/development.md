@@ -38,8 +38,8 @@ Internal codecs:
 
 The guest's metadata address:
 
-- `internal/cloudinit`: the service that gives a guest's cloud-init its setup. It knows nothing of what runs the guest.
-- `internal/httpstream`: HTTP over the one byte stream that the program in qemu has for an address, and the way to a user's service.
+- `internal/cloudinit`: the service that gives a guest's cloud-init its setup. It knows nothing of what runs the guest, which
+  `machine/vm` leads there.
 
 Test support:
 

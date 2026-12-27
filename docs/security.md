@@ -61,8 +61,8 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   Only that address is closed: a cloud's other ones, and whatever else the machine reaches, stay in reach. Where you do not
   trust what runs in the guest, use a tap or a pair of sockets.
 - **The setup of a guest.** With `setup` the node serves a machine's seed to that machine's guest alone, over a socket in the
-  node's directory. Every user and program on the guest can read it. No log, error, snapshot or answer of the operator API holds
-  anything of a seed, or of the text that a guest sends with its report.
+  node's directory that only the node's user can open. Every user and program on the guest can read it. No log, error, snapshot or
+  answer of the operator API holds anything of a seed, or of the text that a guest sends with its report.
 - **A device in a guest's slot.** The program at a socket that `slots` names shares the memory of the host's virtual machine, all
   of it, to read and to write. Name the sockets of programs that you trust with it. The one at `control`
   is told the serial number and the addresses of the slot's part.
