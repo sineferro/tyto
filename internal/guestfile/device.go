@@ -5,9 +5,13 @@ package guestfile
 import (
 	"fmt"
 	"slices"
+	"strconv"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/yamlfile"
 )
 
 // device is a file of cuckoo's kind ListedDevice, as far as a roost can say it.
@@ -53,6 +57,16 @@ func lanesOf(l *pci.Link) (*lanes, error) {
 	return &lanes{l.Width, l.Speed}, nil
 }
 
+// above says whether l has more lanes or a higher speed than best, which may be written by a user.
+func above(l *lanes, best *yaml.Node) bool {
+	if l == nil {
+		return false
+	}
+	width, err := strconv.Atoi(yamlfile.Below(best, "width").Value)
+	speed := slices.Index(speeds, pci.Speed(yamlfile.Below(best, "speed").Value))
+	return err == nil && l.Width > width || speed >= 0 && slices.Index(speeds, l.Speed) > speed
+}
+
 // Device is cuckoo's file of the part, with what given has besides. Such a device has one function: the part's lowest that is
 // no bridge. The part's serial number is in the file where serial asks for it.
 func Device(m *Machine, part string, serial bool, given []byte) ([]byte, error) {
@@ -95,6 +109,9 @@ func Device(m *Machine, part string, serial bool, given []byte) ([]byte, error) 
 		if err := needs(root, "the layout does not say it of "+f.Address.String(), "pci", "maxLink", of); err != nil {
 			return nil, err
 		}
+	}
+	if above(d.PCI.Link, yamlfile.Below(root, "pci", "maxLink")) {
+		return nil, fmt.Errorf("%w: the link that the layout has of %s is above the best that it can", ErrRoost, f.Address)
 	}
 	notes := []string{m.from("device")}
 	if n := len(fs) - 1; n > 0 {

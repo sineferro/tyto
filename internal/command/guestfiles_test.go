@@ -125,6 +125,21 @@ func TestGuestFiles(t *testing.T) {
 			}
 		})
 	}
+	if err := os.WriteFile(badly, bytes.Repeat([]byte("#"), 1<<20+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := ran("device", "--platform", "integrity", "--part", "accel2", "--with", badly); code != 2 ||
+		stderr != "tyto roost device: --with: the file is over the byte limit\n" {
+		t.Errorf("with a file of a byte over 1 MiB: exit %d, stderr %q", code, stderr)
+	}
+	for command, args := range map[string][]string{"device": {"--part", "accel2"},
+		"gpus": {"--with", guestFiles + "with-gpus.yaml"}} {
+		var errs bytes.Buffer
+		code := Main(append(append([]string{"roost", command, "--roost", roost}, at...), args...), fullDisk{}, &errs)
+		if want := "tyto roost " + command + ": internal error: no space left on device\n"; code != 5 || errs.String() != want {
+			t.Errorf("%s with standard output full: exit %d, stderr %q; want 5 and %q", command, code, errs.String(), want)
+		}
+	}
 	t.Run("a tree with several bundles and none named", func(t *testing.T) {
 		code, _, stderr := ran("device", "--platform", "integrity", "--part", "accel2")
 		if want := "tyto roost device: platforms/integrity is refused: the tree has several bundles: name one\n"; code != 2 ||

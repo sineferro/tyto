@@ -220,8 +220,8 @@ result as they are written:
 | `mokka`: the driver, the memory and all else of the product | `--with` alone, and required |
 | the far end of a link, the PCI address | nothing: no roost has the first, and the state port tells the second as a fact beside the state |
 
-A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A platform without a PCI
-layout gives no device. Make the files again when the roost changes, rather than edit them. The [reference](../reference/cli.md)
+A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A trained link above
+the best one is refused, and a platform without a PCI layout gives no device. Make the files again when the roost changes, rather than edit them. The [reference](../reference/cli.md)
 has the flags.
 
 ## Media

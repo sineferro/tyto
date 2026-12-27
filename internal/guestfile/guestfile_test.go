@@ -86,6 +86,47 @@ func TestLinkOfDevice(t *testing.T) {
 	})
 }
 
+func TestLinkAboveTheBest(t *testing.T) {
+	for given, refused := range map[string]bool{
+		"{width: 8, speed: 16GT/s}":  false,
+		"{width: 4, speed: 16GT/s}":  true,
+		"{width: 16, speed: 8GT/s}":  true,
+		"{width: 16, speed: 32GT/s}": false,
+	} {
+		m := rack([]string{"gpu0:gpu:"})
+		m.at("0000:01:00.0", "gpu0").Link = &pci.Link{Width: 8, Speed: "16GT/s"}
+		_, err := Device(m, "gpu0", false, []byte("pci: {maxLink: "+given+"}"))
+		if refused != (err != nil) || refused && !strings.HasSuffix(err.Error(), "0000:01:00.0 is above the best that it can") {
+			t.Errorf("with the best link %s: %v", given, err)
+		}
+	}
+}
+
+func TestGivenIsBounded(t *testing.T) {
+	m := rack([]string{"gpu0:gpu:"})
+	bytes := product + "#" + strings.Repeat("x", MaxGiven-len(product)-1)
+	deep := func(n int) string { return product + "a: " + strings.Repeat("[", n) + strings.Repeat("]", n) }
+	for name, c := range map[string]struct{ fits, over, says string }{
+		"bytes": {bytes, bytes + "x", "is over the byte limit"},
+		"depth": {deep(29), deep(40), "is nested too deep"},
+		"nodes": {product + many(7), product + many(17), "takes the nodes over their limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := GPUs(m, []byte(c.fits)); err != nil {
+				t.Errorf("one that fits: %v", err)
+			}
+			if _, err := GPUs(m, []byte(c.over)); err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("one over: %v, want %q", err, c.says)
+			}
+		})
+	}
+}
+
+// many is a member of rows lists of 4000 values each.
+func many(rows int) string {
+	return "a:\n" + strings.Repeat("  - ["+strings.Repeat("0,", 4000)+"]\n", rows)
+}
+
 func TestKeysOfGPUs(t *testing.T) {
 	m := rack([]string{"gpu0:gpu:", "gpu1:gpu:"}, "q:gpu1.guid", "gpu0.power", "gpu0.link-set", "q:gpu2.serial")
 	file, err := GPUs(m, []byte(product))
