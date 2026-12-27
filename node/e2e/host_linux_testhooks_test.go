@@ -444,6 +444,9 @@ func (r *recorder) matches(path string, live []byte) {
 		return
 	}
 	if err := qemutest.Differ(want, got); err != nil {
+		if want.QEMU != got.QEMU {
+			t.Logf("the recording %s is of QEMU %s, and the run of %s", filepath.Base(path), want.QEMU, got.QEMU)
+		}
 		again := "make it again with TYTO_TEST_RECORD"
 		if os.Getenv("TYTO_TEST_KERNEL") == "" {
 			again = "the guest has this system's kernel, and the recording's has the one that make journeys gives it"

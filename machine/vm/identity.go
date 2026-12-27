@@ -81,6 +81,14 @@ func identityArgs(id Identity) []string {
 	return args
 }
 
+// identity is the arguments for the identity that the machine has now.
+func (v *VM) identity() []string {
+	if v.cfg.Identity == nil {
+		return nil
+	}
+	return identityArgs(v.cfg.Identity())
+}
+
 // serialMax is the longest serial of an NVMe controller.
 const serialMax = 20
 

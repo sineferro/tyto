@@ -3,6 +3,7 @@
 package machine_test
 
 import (
+	"cmp"
 	"testing"
 	"time"
 
@@ -226,6 +227,87 @@ func TestComputerSource(t *testing.T) {
 	m := build(t, rigOpts{state: standby()})
 	mustDo(t, m, cmd(machine.Source{Kind: machine.Computer, ID: "host"}, hostOn.Act), machine.Unreachable)
 	nothingPublished(t, m, 0, "a computer's power request")
+}
+
+// A cycle that may be skipped is an ordinary one but where the guard on it is all that keeps it: then it is answered as applied
+// and changes nothing.
+func TestSkippedCycle(t *testing.T) {
+	const psu2 = statekey.Key("psu2.power")
+	skips := cmd(bmc, machine.Reset{Target: "host", Class: machine.DCCycle, Skips: true})
+	wakes := func(hw *platform.Hardware) {
+		hw.Hosts = map[string]platform.Host{"host": {ResetWhenOff: platform.ResetStarts}}
+	}
+	skipped := machine.Result{Outcome: machine.Applied, Constraint: machine.Skipped}
+	kept := func(constraint string) machine.Result {
+		return machine.Result{Outcome: machine.Refused, Constraint: constraint}
+	}
+	unguard := func(ev string) func(*platform.Hardware) {
+		return func(hw *platform.Hardware) { delete(hw.Statechart["host"].Guards, ev) }
+	}
+	least := func(ev string) func(*platform.Hardware) {
+		return func(hw *platform.Hardware) {
+			hw.Power.Constraints = map[string]platform.Constraint{"psu-min": {Require: "count(psu, healthy) >= 2", For: ev}}
+		}
+	}
+	unmet := func(s map[statekey.Key]machine.Value) map[statekey.Key]machine.Value {
+		return with(s, pw("psu1"), statekey.PowerOff)
+	}
+	for _, c := range []struct {
+		name  string
+		hw    []func(*platform.Hardware)
+		state map[statekey.Key]machine.Value
+		want  machine.Result
+	}{
+		{"the guard alone", nil, unmet(powered()), skipped},
+		{"the guard and a constraint", []func(*platform.Hardware){least("dc-cycle")}, unmet(powered()), kept("psu-min")},
+		{"a constraint alone", []func(*platform.Hardware){least("dc-cycle")}, with(powered(), psu2, statekey.PowerOff),
+			kept("psu-min")},
+		{"a computer that is off", nil, unmet(standby()),
+			machine.Result{Outcome: machine.Applied, Constraint: statekey.PowerOff}},
+		{"a computer that is off, which it would turn on", []func(*platform.Hardware){wakes, unguard("power-on")},
+			unmet(standby()), skipped},
+		{"that, and the guard of its power-on", []func(*platform.Hardware){wakes}, unmet(standby()), kept("host.power-on")},
+		{"that, and a constraint on its power-on", []func(*platform.Hardware){wakes, unguard("power-on"), least("power-on")},
+			unmet(standby()), kept("psu-min")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			hw := psuHardware(nil)
+			for _, f := range c.hw {
+				f(hw)
+			}
+			c.state[psu2] = cmp.Or(c.state[psu2], valid(statekey.PowerOn))
+			m := build(t, rigOpts{hw: hw, state: c.state})
+			applied(t, m, stageImage("gpu1", "2.0"))
+			before, seq := saved(t, m), m.View().Seq()
+			if got := m.Do(skips); got != c.want {
+				t.Errorf("the cycle = %+v, want %+v", got, c.want)
+			}
+			unchanged(t, m, before, seq)
+		})
+	}
+	t.Run("one under way is asked for again, whatever the guard says by then", func(t *testing.T) {
+		hw := rigHardware()
+		hw.Statechart["host"].Guards["dc-cycle"] = "mirror(pex1.power) == on" // which a cycle turns off as it begins
+		m, _ := driven(t, rigOpts{hw: hw, delays: map[string]machine.Delays{"host": {
+			Resets: map[machine.ResetClass]time.Duration{machine.DCCycle: time.Second}}}})
+		applied(t, m, skips)
+		if got, want := m.Do(skips), (machine.Result{Outcome: machine.Applied, Constraint: machine.InTransition}); got != want {
+			t.Errorf("the cycle again = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("one that the guard lets by is an ordinary cycle, to whoever reads of it too", func(t *testing.T) {
+		m, plain := build(t, rigOpts{}), build(t, rigOpts{})
+		if got := m.Do(skips); got != (machine.Result{Outcome: machine.Applied}) {
+			t.Errorf("the cycle = %+v, want applied", got)
+		}
+		applied(t, plain, reset(bmc, machine.DCCycle))
+		wantBatches(t, allBatches(t, m), allBatches(t, plain)...)
+	})
+	t.Run("only a DC cycle can be skipped, and none that is forced", func(t *testing.T) {
+		refusedAll(t, build(t, rigOpts{}), machine.Invalid,
+			cmd(bmc, machine.Reset{Target: "host", Class: machine.HostReset, Skips: true}),
+			cmd(bmc, machine.Reset{Target: "host", Class: machine.DCCycle, Skips: true, Forced: true}))
+	})
 }
 
 func TestGuards(t *testing.T) {

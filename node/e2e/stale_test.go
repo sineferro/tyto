@@ -159,8 +159,8 @@ func TestStaleRelays(t *testing.T) {
 				if got := servedLiteral(t, r, board, "/PowerState"); got != `"On"` {
 					t.Errorf("a stale relay reads %s after the host went off, want the On the copy holds", got)
 				}
-				if got := r.StatusOf("HEAD", board); got != 405 {
-					t.Errorf("a HEAD through a stale surface = %d, want the relay's 405, open as the copy holds the host", got)
+				if got := r.StatusOf("HEAD", board); got != 200 {
+					t.Errorf("a HEAD through a stale surface = %d, want the relay's 200, open as the copy holds the host", got)
 				}
 				if got := servedLiteral(t, r, m.System(), "/PowerState"); got != `"Off"` {
 					t.Errorf("the BMC reads %s, want the Off it believes, kept by its copy", got)

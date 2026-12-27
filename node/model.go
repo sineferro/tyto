@@ -5,6 +5,7 @@ package node
 import (
 	"maps"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,9 @@ type model struct {
 	host     machine.Host // that computer, as the machine runs it
 	hosted   bool         // that computer has a host, which a backend may run
 	ids      atomic.Int64 // the ids of the armed and deferred entries of every controller
+
+	digesting sync.Once
+	digests   digests // once digesting is done
 
 	facts map[string]string // what the host's guest is told of the machine beside its state; nil where it has no port for it
 }

@@ -127,7 +127,10 @@ var _ Machine = (*Core)(nil)
 //
 //	{"format": 2, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
 //	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
-//	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}]}
+//	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}],
+//	 "lostFeeds": ["<feed>"]}
+//
+// The lost feeds are there only while some external feeds are lost and others are not: without AC all of them are lost.
 //
 // A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
 // moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
@@ -158,6 +161,8 @@ type Core struct {
 	unshown []unshownBatch
 	spare   scratch
 	samples samples // tick.go
+
+	lostFeeds []string // the external feeds lost while another gives the machine AC, sorted; all are where it has none
 
 	sched schedule // writer.go
 	hooks hookSet  // writer.go

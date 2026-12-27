@@ -49,7 +49,7 @@ func TestEveryMethodNeedsCredentials(t *testing.T) {
 						if m != "POST" {
 							paths = append(append([]string{sessionsPath, sessionsPath + "/"}, paths...), "")
 						}
-						if m != "GET" {
+						if m != "GET" && m != "HEAD" {
 							paths = append(paths, openPaths...)
 						}
 						for _, p := range paths {
@@ -116,20 +116,23 @@ func TestOpenQuery(t *testing.T) {
 	tok, _ := r.login(admin)
 	other, _ := r.login(admin2)
 	const q = "$expand=*($levels=2)&only"
-	read := func(h []wire.Header) controllertest.Seen {
+	readBy := func(method string, h []wire.Header) controllertest.Seen {
 		t.Helper()
 		before := len(spy.Seen())
-		got := r.sim.Do(t.Context(), &controller.Request{Method: "GET", Path: "/redfish/v1", RawQuery: q, Header: h})
+		got := r.sim.Do(t.Context(), &controller.Request{Method: method, Path: "/redfish/v1", RawQuery: q, Header: h})
 		seen := spy.Seen()
 		if got.Status != 200 || len(seen) != before+1 {
-			t.Fatalf("GET /redfish/v1?%s = %d with %d relayed, want 200 relayed once", q, got.Status, len(seen)-before)
+			t.Fatalf("%s /redfish/v1?%s = %d with %d relayed, want 200 relayed once", method, q, got.Status, len(seen)-before)
 		}
 		return seen[len(seen)-1]
 	}
+	read := func(h []wire.Header) controllertest.Seen { t.Helper(); return readBy("GET", h) }
 	t.Run("an open path read without good credentials reaches the answerer with no query", func(t *testing.T) {
 		for what, h := range refusedCredentials(tok, other) {
-			if s := read(h); s.RawQuery != "" || s.Path != "/redfish/v1" {
-				t.Errorf("with %s the answerer saw %s?%s, want the path alone", what, s.Path, s.RawQuery)
+			for _, method := range []string{"GET", "HEAD"} {
+				if s := readBy(method, h); s.RawQuery != "" || s.Path != "/redfish/v1" {
+					t.Errorf("%s with %s: the answerer saw %s?%s, want the path alone", method, what, s.Path, s.RawQuery)
+				}
 			}
 		}
 	})

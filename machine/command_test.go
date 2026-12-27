@@ -195,7 +195,8 @@ func orderRows() []orderRow {
 			after("constrained", by("fans-"+ev), noFan)}
 	}
 	moot := func(fs []flaw) []flaw { // a computer that is off has nothing to reset
-		return join(fs[:1], []flaw{{name: "of a computer that is off", want: isApplied, prep: powerDown}, fs[1], fs[2]})
+		return join(fs[:1], []flaw{{name: "of a computer that is off", prep: powerDown,
+			want: machine.Result{Outcome: machine.Applied, Constraint: statekey.PowerOff}}, fs[1], fs[2]})
 	}
 	physical := func(fs []flaw) []flaw {
 		var out []flaw

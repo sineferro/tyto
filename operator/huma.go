@@ -226,6 +226,7 @@ func newAPI(register []func(huma.API)) *api {
 	for _, r := range register {
 		r(a)
 	}
+	describe(a.OpenAPI())
 	mux.HandleFunc(http.MethodGet+" "+documentPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(a.document())
@@ -246,14 +247,14 @@ func (a *api) document() []byte {
 }
 
 // documented gives an operation the answer of each refusal it can make, in place of Huma's error model: a 400 and a
-// 409 give a reason, and the others no body. It gives the cap its body is read to too, which Huma does not write.
+// 409 give a reason, and the others no body. It gives the cap its body is read to too, which Huma does not write,
+// and what the API says of it.
 func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	delete(op.Responses, "default")
 	codes, _ := op.Metadata["refusals"].([]int)
 	for _, c := range append([]int{http.StatusUnauthorized}, codes...) {
-		r := &huma.Response{Description: http.StatusText(c) + ", with no body"}
+		r := &huma.Response{}
 		if c == http.StatusBadRequest || c == http.StatusConflict {
-			r.Description = http.StatusText(c) + ", with its reason"
 			r.Content = map[string]*huma.MediaType{"application/json": {
 				Schema: oapi.Components.Schemas.Schema(reflect.TypeFor[reasonBody](), true, "")}}
 		}
@@ -265,6 +266,7 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 		}
 		op.Extensions["x-max-body-bytes"] = op.MaxBodyBytes
 	}
+	describeCall(op)
 }
 
 // The metadata that marks an operation as one a schedule entry may not name, and as one a node takes one request of at a time.

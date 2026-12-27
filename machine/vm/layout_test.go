@@ -525,7 +525,7 @@ func TestLayoutOfHost(t *testing.T) {
 		r := newRig(t)
 		full := func() Config {
 			c := r.disked("S-1")
-			c.Redirects, c.Identity = []string{"/e/usb1.sock"}, Identity{Product: "Box 1"}
+			c.Redirects, c.Identity = []string{"/e/usb1.sock"}, shows(Identity{Product: "Box 1"})
 			c.State = func() (State, <-chan struct{}) { return State{}, nil }
 			return c
 		}

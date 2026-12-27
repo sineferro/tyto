@@ -120,6 +120,20 @@ func (bl *builder) machineReads() {
 			return &reply[MachineChanges]{c}, nil
 		})
 	}
+	if b.Structure != nil {
+		add(bl, get("machine/structure"), 0, func(context.Context, *struct{}) (*reply[MachineStructure], error) {
+			s := b.Structure()
+			s.State, s.Structure, s.Seed = some(s.State), s.Structure.present(), b.Seed
+			return &reply[MachineStructure]{s}, nil
+		})
+	}
+	if b.Presentation != nil {
+		add(bl, get("machine/presentation"), 0, func(context.Context, *struct{}) (*reply[MachinePresentation], error) {
+			p := b.Presentation()
+			p.PCI, p.Redfish, p.IPMI = some(p.PCI), some(p.Redfish), some(p.IPMI)
+			return &reply[MachinePresentation]{p}, nil
+		})
+	}
 	if b.Clocks != nil {
 		add(bl, get("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
 			return &reply[[]ControllerClock]{some(b.Clocks())}, nil

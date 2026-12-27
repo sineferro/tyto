@@ -123,6 +123,48 @@ func (h *hosted) smbios(t *testing.T) {
 	}
 }
 
+// taggable are the changes that have clients write the asset tag of the counted machine's chassis.
+func taggable() []machines.Change {
+	const at = "  - path: " + countedChassis + "\n    style: bmc\n    allow: GET"
+	return []machines.Change{machines.Replace(countedFile, at+"\n", at+", PATCH\n"),
+		machines.Replace(countedSet, "stored-settings: {resources: [/redfish/v1/Managers/1]}", "stored-settings: {resources: "+
+			"[/redfish/v1/Managers/1], pointers: [{pointer: /AssetTag, kind: string}]}")}
+}
+
+// taggedAnew is a tag that a client writes: the guest has the old one while it runs and after a reboot of its own, and the new
+// one after a reset that the client asks for, which runs it in a new process. It leaves another written, which the guest lacks.
+func (h *hosted) taggedAnew(t *testing.T) {
+	h.use(t)
+	write := func(tag string) {
+		t.Helper()
+		if got := h.Fetch(t, "PATCH", countedChassis, `{"AssetTag":"`+tag+`"}`); got.Status/100 != 2 {
+			t.Fatalf("the asset tag = %d %s", got.Status, got.Body)
+		}
+	}
+	reads := func(when, want string) {
+		t.Helper()
+		testkit.Must(t, h.n.Host().Type("smbios\n"))
+		got := h.console.wait("smbios")
+		tag := got[slices.Index(agent.DMIFields, "chassis_asset_tag")]
+		t.Logf("%s the guest reads the tag %q", when, tag)
+		if tag != want {
+			t.Errorf("%s the guest reads the tag %q, want %q", when, tag, want)
+		}
+	}
+	was, pid := h.shown(countedChassis, "AssetTag")[0], h.pid()
+	write("row 3, rack 9")
+	reads("as it runs on", was)
+	testkit.Must(t, h.n.Host().Type("reboot\n"))
+	h.console.wait("reboot")
+	h.booted()
+	reads("after its own reboot", was)
+	h.reset("ForceRestart")
+	h.booted()
+	exited(t, pid)
+	reads("after a reset", "row 3, rack 9")
+	write("row 4")
+}
+
 // macs is the guest's network interfaces, with the addresses the model shows.
 func (h *hosted) macs(t *testing.T) {
 	h.use(t)

@@ -28,6 +28,7 @@ func FuzzRestore(f *testing.F) {
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuActive)["Text"] = canary }))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuActive)["text"] = "" }))
 	f.Add(mutate(f, blob, func(v map[string]any) { entry(v, gpuStaged)["text"] = "" }))
+	f.Add(mutate(f, blob, func(v map[string]any) { v["lostFeeds"] = []any{"feed-a", 1} }))
 	for _, h := range hostile(f, blob) {
 		if len(h.data) < 4096 {
 			f.Add(h.data)

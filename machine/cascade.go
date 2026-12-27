@@ -24,10 +24,10 @@ func (m *Core) fanOut(tx *txn, part, ev string) {
 
 // deliver gives a part the event its parent sends: the part ignores it, or takes it as it is or as another event,
 // unless its guard on that event fails, and then passes it on to its children. An ignoring or guarded part
-// stops the event below it.
+// stops the event below it, and so does one that no feed gives power.
 func (m *Core) deliver(tx *txn, part, ev string) {
 	act, ok := m.hw.Statechart[part].ParentEvents[ev]
-	if !ok {
+	if !ok || m.unfed(tx.lostFeeds, part) {
 		return
 	}
 	if act != platform.Propagate {

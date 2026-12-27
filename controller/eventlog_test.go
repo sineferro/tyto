@@ -66,6 +66,61 @@ func TestSyncTakesEachEventOnce(t *testing.T) {
 	}
 }
 
+// The logs take one entry of a reset that a client asks for, of the answer to it alone: ahead of what it does, and not of the
+// same reset by another before or after it.
+func TestAskedReset(t *testing.T) {
+	entry := func(event string) platform.LogEntry {
+		return platform.LogEntry{On: []platform.LogTrigger{{Event: event}}}
+	}
+	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
+		"cycled": entry("dc-cycle"), "skipped": entry(platform.LogCycleSkipped),
+		"off": {On: []platform.LogTrigger{{Key: "host.power"}}}}}
+	cycle := machine.Command{From: machine.Source{Kind: machine.Controller, ID: "bmc"},
+		Act: machine.Reset{Target: "host", Class: machine.DCCycle}}
+	done := func(seq uint64) machine.Batch {
+		return machine.Batch{Cause: cycle, Events: []machine.Event{{Seq: seq, Change: machine.Change{Key: "host.power"}}}}
+	}
+	applied := func(constraint string) machine.Result {
+		return machine.Result{Outcome: machine.Applied, Constraint: constraint}
+	}
+	for _, c := range []struct {
+		name                  string
+		before, during, after []machine.Batch
+		answer                machine.Result
+		down                  bool
+		want                  []string
+	}{
+		{"one that begins", nil, []machine.Batch{done(1)}, nil, applied(""), false, []string{"cycled", "off"}},
+		{"one that begins after another's", []machine.Batch{done(1)}, []machine.Batch{done(2)}, nil, applied(""), false,
+			[]string{"off", "cycled", "off"}},
+		{"one skipped after another's", []machine.Batch{done(1)}, nil, nil, applied(machine.Skipped), false,
+			[]string{"off", "skipped"}},
+		{"one under way, before another's", nil, nil, []machine.Batch{done(1)}, applied(machine.InTransition), false,
+			[]string{"off"}},
+		{"one out of reach", nil, nil, nil, machine.Result{Outcome: machine.Unreachable}, false, nil},
+		{"one skipped by a controller that has gone down", nil, nil, nil, applied(machine.Skipped), true, nil},
+		{"one that begins as the controller goes down", nil, []machine.Batch{done(1)}, nil, applied(""), true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
+			h := &history{batches: c.before, whole: true}
+			b := &logbook{m: h, clk: clock.NewDriven(time.Unix(0, 0)), logs: []*grown{g}, crashed: c.down}
+			b.asks(cycle, "dc-cycle")
+			h.batches = slices.Concat(h.batches, c.during)
+			b.answered(c.answer)
+			h.batches = slices.Concat(h.batches, c.after)
+			b.sync()
+			var got []string
+			for _, a := range g.added {
+				got = append(got, a.Entry)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("the log took %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // A hold puts off what the logs take until its release: what the machine did before it is the controller's, and what it
 // does meanwhile is taken on release, unless the release boots the controller, which lost its power with those events.
 func TestHoldPutsOffTheLogs(t *testing.T) {

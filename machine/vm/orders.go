@@ -2,7 +2,11 @@
 
 package vm
 
-import "github.com/sineferro/tyto/machine/backend"
+import (
+	"slices"
+
+	"github.com/sineferro/tyto/machine/backend"
+)
 
 // Do carries out one order, and returns once it has been. It is for one caller at a time, and does nothing once the VM
 // is closed.
@@ -98,7 +102,8 @@ func (v *VM) stop(start uint64) {
 // reset resets the guest of start, which then has been through resets of them. It returns once the program tells that it has,
 // so that no other order comes between the two, or once the wait for that is up, after which the reset is taken to have
 // happened: a program that tells of none must not have its guest's words refused for good. A guest whose boot is given what
-// the process it has was not given is run by a new process: the program takes its variables and its devices only as it starts.
+// the process it has was not given is run by a new process: the program takes its variables, its devices and the identity of the
+// machine only as it starts.
 func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 	if v.current(start) {
 		v.attach(att)
@@ -106,14 +111,14 @@ func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 			v.pull(p) // what is asked for before the reset goes with it
 		}
 	}
-	written := v.st.given()
+	written, identity := v.st.given(), v.identity()
 	v.mu.Lock()
 	if start != v.number {
 		v.mu.Unlock()
 		return
 	}
 	p := v.cur
-	if p != nil && !p.off && !p.replaced(b, written) {
+	if p != nil && !p.off && !p.replaced(b, written, identity) {
 		stopped, turned := p.stopped, make(chan struct{})
 		p.stopped, p.ordered, p.turning, p.ungiven = false, resets, turned, false
 		v.mu.Unlock()
@@ -152,9 +157,11 @@ func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 
 // replaced says whether the boot b needs a new process of the guest p runs in, the VM's lock held: a request is to be put in the
 // store, or an order that it has not got, or what the process lacks or has too much of; or what an earlier request put in the
-// store stands there still, as the firmware has not been seen to take it.
-func (p *proc) replaced(b backend.Boot, written uint64) bool {
-	return b.Target != "" || b.Written != written || b.Nothing != p.nothing || p.asked && !p.taken
+// store stands there still, as the firmware has not been seen to take it; or the identity of the machine is another than the
+// process was given.
+func (p *proc) replaced(b backend.Boot, written uint64, identity []string) bool {
+	return b.Target != "" || b.Written != written || b.Nothing != p.nothing || p.asked && !p.taken ||
+		!slices.Equal(identity, p.identity)
 }
 
 // turn has p be in the boot that its reset began, the lock held: the lookout looks afresh, and the guest's words are of that

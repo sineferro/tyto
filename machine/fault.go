@@ -24,10 +24,11 @@ func (a Reseat) do(m *Core, tx *txn, _ Source) Result {
 	return Result{}
 }
 
-// Replace swaps a component for another of the same kind with a new serial, at Serial(Component), which the
-// machine must hold. Identity is what else is stated of the new part's identity, at keys that the machine started with; what
-// is left out is drawn, and all of it is written as it was at the start. The new part is reseated well, and no fault of the
-// old one stands on it: no misseat, condition, kept health, set link width, or hold, freeze or offset of its signals.
+// Replace swaps a component for another of the same kind with a new serial, at Serial(Component), which the machine must hold.
+// Identity is what else is stated of the new part's identity, at keys that the machine started with; what is left out is
+// drawn, but for a part number, which stays, and all of it is written as it was at the start. The new part is reseated well,
+// and no fault of the old one stands on it: no misseat, condition, kept health, set link width, or hold, freeze or offset of
+// its signals.
 type Replace struct {
 	Component, Serial string
 	Identity          map[statekey.Key]string
@@ -443,6 +444,9 @@ func (m *Core) heal(tx *txn, part string, evs []string) {
 		parts = []string{part}
 	}
 	for _, p := range parts {
+		if part == "" && m.unfed(tx.lostFeeds, p) {
+			continue
+		}
 		h, k := statekey.Region(p, statekey.HealthRegion), statekey.Region(p, statekey.KeptHealth)
 		if v, ok := tx.get(h); ok && ends && v.Text != statekey.HealthOK {
 			tx.put(h, statekey.HealthOK)

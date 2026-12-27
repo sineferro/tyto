@@ -75,6 +75,9 @@ curl -sk -u admin:example-password-1 https://127.0.0.1:8443/redfish/v1/Systems
 
 The certificate is made for the run, so a client must be told to trust it or to skip the check, as `-k` does here.
 
+The controllers that tyto simulates answer a `HEAD` as they would a `GET` of the same path, faults that match `GET`
+included, without the body. That is a stand-in: no capture has shown how a BMC answers a `HEAD`.
+
 ## Model a machine from a roost
 
 A replay answers as the capture did and never moves. A **platform tree** of a roost models the machine behind the
@@ -265,6 +268,17 @@ chassis it links, as its firmware's system and chassis tables, so a tool that re
 reads Redfish see the same. Each replica of `--count` has the identity its own tree serves. A value the machine does
 not show, or that a table cannot carry (longer than 64 characters, or not printable ASCII), is left to the program's
 default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left out.
+
+The program makes these tables as it starts, so the guest goes on with the ones it has until it has a new process. The node
+reads the values again at each power-on, and at each reset that a client, the operator or the machine makes: where one is
+another by then, the reset ends the program and starts it, in place of asking it to reset the guest. So an asset tag or serial
+number that a client writes, the serial number of a chassis that `machine-replace` puts in, and what a restored snapshot or a
+move to another bundle brings are there from that boot on. A value that a table cannot carry is left out then too, and stops
+nothing. Where the reset itself makes firmware active, and that moves the node to a bundle that shows another identity, the
+guest of that boot can still have the old one, as the node moves only once the reset is made: it gets the new one at the next
+reset that is ordered, or power-on. A reboot by the guest's own OS keeps the process, and so the old values, unless the boot has
+a request or an order to be given. A pin is a change of the Redfish answer alone and is not shown to the guest. With an
+[emulated BMC](emulate.md) a tag that a client writes is its firmware's, and does not reach the guest.
 
 The guest has one NVMe disk for each Drive of that system's Storage resources that the served tree holds, in the order
 of the links, each with the drive's serial number. A drive whose `Status.State` is `Absent` is none, and so is one the

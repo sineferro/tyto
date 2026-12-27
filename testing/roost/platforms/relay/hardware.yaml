@@ -11,7 +11,7 @@ components:
   bmc: {kind: bmc, firmware: [image]}
   board: {kind: board}
   relayctl: {kind: relay-controller, board: board, firmware: [fw]}
-  accel1: {kind: accelerator, board: board, firmware: [fw]}
+  accel1: {kind: gpu, board: board, firmware: [fw]}
   chassis: {kind: chassis}
   fan1: {kind: fan}
   psu1: {kind: psu, firmware: [fw]}
@@ -35,7 +35,7 @@ wiring:
 firmwareRules:
   bios.fw: {realisedBy: host-reset}
   bmc.image: {realisedBy: controller-reset}
-  accelerator.fw: {realisedBy: ac-cycle}
+  gpu.fw: {realisedBy: ac-cycle}
   relay-controller.fw: {realisedBy: controller-reset}
   psu.fw: {realisedBy: ac-cycle}
 statechart:

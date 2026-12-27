@@ -78,3 +78,38 @@ func Registrations(token func() string, b Backend, arrange func([]func())) (http
 	slices.SortFunc(out, func(a, b Registered) int { return strings.Compare(a.Path, b.Path) })
 	return h, out
 }
+
+// Texts names what there is a text for, as TestDocumentTexts looks for it in the document.
+func Texts() []string {
+	var out []string
+	for id, c := range callTexts {
+		out = append(out, id)
+		for name := range c.params {
+			out = append(out, id+"."+name)
+		}
+		for word := range c.means {
+			out = append(out, id+" reason "+word)
+		}
+	}
+	for schema, members := range fieldTexts {
+		for member := range members {
+			out = append(out, "member "+schema+"."+member)
+		}
+	}
+	for word := range reasonTexts {
+		out = append(out, "reason "+word)
+	}
+	for _, g := range groups {
+		out = append(out, "group "+g.Name)
+	}
+	return out
+}
+
+// Refusals are the reasons that the texts of each call have it list.
+func Refusals() map[string][]string {
+	out := map[string][]string{}
+	for id, c := range callTexts {
+		out[id] = c.refuses
+	}
+	return out
+}

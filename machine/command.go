@@ -42,7 +42,8 @@ const (
 type Act interface {
 	// form says what the act is of when from gives it, and false where it is malformed or names nothing the machine has.
 	form(m *Core, from Source) (scope, bool)
-	// do has tx do the act, which from gave and reaches. It answers with no outcome, or with why tx is not to be committed.
+	// do has tx do the act, which from gave and reaches. It answers with no outcome, or where tx is not to be committed with the
+	// command's answer.
 	do(m *Core, tx *txn, from Source) Result
 }
 
@@ -60,7 +61,8 @@ type scope struct {
 }
 
 // Result is how the machine answered a command. Constraint is the id of the hardware constraint that refused it, or Stopped. Of
-// a reset that is applied it is InTransition where one of its class is under way already, to which it added nothing.
+// a host reset or a DC cycle that is applied it is empty where the reset begins, and else says why it added nothing: InTransition
+// where one is under way already, statekey.PowerOff where the computer is off and stays so, or Skipped.
 type Result struct {
 	Outcome    Outcome
 	Constraint string
@@ -132,6 +134,9 @@ func (Tick) do(*Core, *txn, Source) Result    { return invalid }
 // InTransition is the constraint that refuses a power request of a computer with another under way, unless it asks for the
 // same or turns the power off under a start or a reset.
 const InTransition = "transition"
+
+// Skipped is the constraint of a DC cycle that is applied by doing nothing, as the computer's guard on it keeps it.
+const Skipped = "skipped"
 
 // Contradicted is the constraint that refuses an act which gives one choice two values.
 const Contradicted = "contradicted"

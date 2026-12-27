@@ -90,6 +90,11 @@ type logbook struct {
 	held, booting, crashed, unpowered bool
 	until                             time.Time
 	restoring                         bool // a restore is under way, whose machine events are no controller's
+
+	// asked is the reset that a client is asking the machine for, and event the event it is to the logs as it begins; no act
+	// where none is, or once the logs took it.
+	asked machine.Command
+	event string
 }
 
 // grown is one log as the controller grows it.
@@ -249,6 +254,9 @@ func (b *logbook) sync() <-chan struct{} {
 			if ev.Seq <= b.seq {
 				continue
 			}
+			if b.asked.Act != nil && bt.Cause == b.asked {
+				b.began(bt.At)
+			}
 			if ev.Key == statekey.UnitPower {
 				b.unpowered = !ev.Gone && ev.Value.Text == statekey.ACOff
 			}
@@ -269,6 +277,40 @@ func (b *logbook) sync() <-chan struct{} {
 	}
 	b.up(b.clk.Now())
 	return more
+}
+
+// asks has the logs take the start of reset, which a client asks the machine for next, as event: after what the machine did
+// before it and ahead of what it does. answered must follow with the machine's answer.
+func (b *logbook) asks(reset machine.Command, event string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	b.asked, b.event = reset, event
+}
+
+// answered has the logs take r, the answer to the reset asked for: that it was skipped, or that it began where the machine has no
+// event of it, as the controller is told that one is done which a desync keeps from the machine.
+func (b *logbook) answered(r machine.Result) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sync()
+	now := b.clk.Now()
+	switch {
+	case r.Outcome != machine.Applied:
+	case r.Constraint == machine.Skipped && !b.down():
+		b.fire(platform.LogCycleSkipped, now)
+	case r.Constraint == "" && b.asked.Act != nil:
+		b.began(now)
+	}
+	b.asked = machine.Command{}
+}
+
+// began appends what the start of the reset asked for names, at at, once. It requires b.mu held.
+func (b *logbook) began(at time.Time) {
+	b.asked = machine.Command{}
+	if !b.down() {
+		b.fire(b.event, at)
+	}
 }
 
 func (b *logbook) down() bool { return b.booting || b.crashed || b.unpowered }

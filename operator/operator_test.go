@@ -375,6 +375,8 @@ var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/machine/power", ""},
 	{"GET", "/admin/v1/machine", ""},
 	{"GET", "/admin/v1/machine/changes", ""},
+	{"GET", "/admin/v1/machine/structure", ""},
+	{"GET", "/admin/v1/machine/presentation", ""},
 	{"GET", "/admin/v1/controller/clocks", ""},
 	{"POST", "/admin/v1/clock/advance", `{"by":"1s"}`},
 	{"POST", "/admin/v1/clock/scale", `{"scale":2}`},
@@ -471,6 +473,8 @@ func watched(called *int) operator.Backend {
 		Power:          func() []operator.ComputerPower { *called++; return nil },
 		Machine:        func() operator.MachineState { *called++; return operator.MachineState{} },
 		Changes:        func(uint64) operator.MachineChanges { *called++; return operator.MachineChanges{} },
+		Structure:      func() operator.MachineStructure { *called++; return operator.MachineStructure{} },
+		Presentation:   func() operator.MachinePresentation { *called++; return operator.MachinePresentation{} },
 		Clocks:         func() []operator.ControllerClock { *called++; return nil },
 	}
 }
@@ -682,24 +686,42 @@ func TestMachineReads(t *testing.T) {
 	b := operator.Backend{
 		Seed: "0a1b",
 		Machine: func() operator.MachineState {
-			return operator.MachineState{Now: noon, Life: 2, Seq: 7, State: []operator.MachineValue{
-				{Key: "host.power", Value: &text}, {Key: "q:card.temp", Validity: "unpowered"}}}
+			return operator.MachineState{Now: noon, Life: 2, Seq: 7, StructureDigest: "ab", PresentationDigest: "cd",
+				State: []operator.MachineValue{
+					{Key: "host.power", Value: &text}, {Key: "q:card.temp", Validity: "unpowered"}}}
 		},
 		Changes: func(after uint64) operator.MachineChanges {
 			asked = append(asked, after)
-			return operator.MachineChanges{Now: noon, Life: 2, Seq: 9, Whole: true, Changes: []operator.MachineChange{
-				{Seq: 8, At: noon, MachineValue: operator.MachineValue{Key: "host.power", Value: &text}},
-				{Seq: 9, At: noon, MachineValue: operator.MachineValue{Key: "f:card.absent"}, Gone: true}}}
+			return operator.MachineChanges{Now: noon, Life: 2, Seq: 9, StructureDigest: "ab", PresentationDigest: "cd",
+				Whole: true, Changes: []operator.MachineChange{
+					{Seq: 8, At: noon, MachineValue: operator.MachineValue{Key: "host.power", Value: &text}},
+					{Seq: 9, At: noon, MachineValue: operator.MachineValue{Key: "f:card.absent"}, Gone: true}}}
+		},
+		Structure: func() operator.MachineStructure {
+			return operator.MachineStructure{MachineState: operator.MachineState{Now: noon, Life: 2, Seq: 7,
+				StructureDigest: "ab", PresentationDigest: "cd"},
+				Structure: operator.Structure{Links: []operator.StructureLink{{Component: "card", Width: 4}}}}
+		},
+		Presentation: func() operator.MachinePresentation {
+			return operator.MachinePresentation{Life: 2, StructureDigest: "ab", PresentationDigest: "cd",
+				IPMI: []operator.IPMISensor{{Controller: "bmc", Sensor: 0, Key: "host.power"}}}
 		},
 		Clocks: func() []operator.ControllerClock { return []operator.ControllerClock{{Controller: "bmc", Now: noon}} },
 	}
 	at, _ := json.Marshal(noon)
 	reads := map[string]string{
-		"machine": `{"now":` + string(at) + `,"life":2,"seq":7,"state":[{"key":"host.power","value":"on"},` +
+		"machine": `{"now":` + string(at) + `,"life":2,"seq":7,` +
+			`"structureDigest":"ab","presentationDigest":"cd","state":[{"key":"host.power","value":"on"},` +
 			`{"key":"q:card.temp","validity":"unpowered"}]}`,
-		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,"whole":true,"seed":"0a1b",` +
+		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,` +
+			`"structureDigest":"ab","presentationDigest":"cd","whole":true,"seed":"0a1b",` +
 			`"changes":[{"seq":8,"at":` + string(at) + `,"key":"host.power","value":"on"},{"seq":9,"at":` +
 			string(at) + `,"key":"f:card.absent","gone":true}]}`,
+		"machine/structure": `{"now":` + string(at) + `,"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd",` +
+			`"state":[],"seed":"0a1b","structure":{"computers":[],"controllers":[],"components":[],` +
+			`"links":[{"component":"card","width":4}],"power":[],"signals":[]}}`,
+		"machine/presentation": `{"life":2,"structureDigest":"ab","presentationDigest":"cd","pci":[],"redfish":[],` +
+			`"ipmi":[{"controller":"bmc","sensor":0,"key":"host.power"}]}`,
 		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `}]`,
 	}
 	h := operator.Handler(bearing(secret), b)

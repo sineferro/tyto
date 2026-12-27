@@ -84,12 +84,12 @@ func choiceKeys(part, choice string) (active, pend, passed statekey.Key) {
 		statekey.Slot(part, choice, statekey.Passed)
 }
 
-// realiseChoices takes each staged value of those of parts that are there one step on where ev, which ends, is a reset that its
-// next step waits for, and makes it active at the last. A part's power coming back is one step, whatever brings it: tx takes
-// none a second one, and a part whose computer is yet to come on keeps the steps that the power-on takes for it.
+// realiseChoices takes each staged value of those of parts that are there and fed one step on where ev, which ends, is a reset
+// that its next step waits for, and makes it active at the last. A part's power coming back is one step, whatever brings it: tx
+// takes none a second one, and a part whose computer is yet to come on keeps the steps that the power-on takes for it.
 func (m *Core) realiseChoices(tx *txn, parts []string, ev string) {
 	for _, part := range parts {
-		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out {
+		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out || m.unfed(tx.lostFeeds, part) {
 			continue
 		}
 		choices := m.hw.Components[part].Choices

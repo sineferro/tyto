@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -153,9 +154,11 @@ func TestRelayHead(t *testing.T) {
 		}
 		t.Run("open", func(t *testing.T) {
 			head, got := r.Fetch(t, "HEAD", path), r.Fetch(t, "GET", path)
-			if head.Status != 405 || len(head.Body) != 0 || length(t, head) != "0" || got.Status != 200 || len(got.Body) == 0 {
-				t.Errorf("HEAD %s = %d with %d bytes, length %s; GET = %d with %d bytes; want 405 and no body, then the resource",
-					path, head.Status, len(head.Body), length(t, head), got.Status, len(got.Body))
+			if head.Status != 200 || len(head.Body) != 0 || length(t, head) != strconv.Itoa(len(got.Body)) || got.Status != 200 ||
+				len(got.Body) == 0 || !reflect.DeepEqual(head.Headers, got.Headers) {
+				t.Errorf("HEAD %s = %d with %d bytes, head %v; GET = %d with %d bytes, head %v; want 200 both on one head, "+
+					"and no body to HEAD", path, head.Status, len(head.Body), head.Headers, got.Status, len(got.Body),
+					got.Headers)
 			}
 		})
 		t.Run("shut", func(t *testing.T) {

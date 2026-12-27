@@ -31,6 +31,8 @@ type world struct {
 	core *machine.Core
 	b    *belief.Machine
 	ids  int
+
+	sources map[string]platform.PowerSource // of its hardware
 }
 
 func valid(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
@@ -41,13 +43,14 @@ func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
 	const p = "propagate"
 	w := &world{t: t, clk: clock.NewDriven(epoch)}
 	var err error
+	w.sources = map[string]platform.PowerSource{"feed": {External: true}, "spare": {}}
 	w.core, err = machine.New(machine.Config{SKU: "neutral", Clock: w.clk, History: 1 << 12,
 		Hardware: &platform.Hardware{SKU: "neutral", Computers: map[string]platform.Computer{"host": {}, "other": {}},
 			Components: map[string]platform.Component{"bios": {Kind: "bios", Firmware: []string{"fw"}},
 				"bmc": {Kind: "bmc", Firmware: []string{"image"}}, "disk": {Kind: "bios", Firmware: []string{"fw"}},
 				"card": {Kind: "card", Choices: map[string]platform.Choice{
 					"mode": {Values: []string{"Smart", "Plain"}, RealisedBy: platform.ResetSteps{"host-reset"}}}}},
-			Power: platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
+			Power: platform.Power{Sources: w.sources},
 			Wiring: map[string]platform.Wiring{"ctl": {Power: "host", Flash: []string{"bios", "bmc", "card"}},
 				"peer": {Power: "other", Flash: []string{"disk"}}},
 			Hosts: map[string]platform.Host{"host": {Install: &platform.HostInstall{Part: "bios", State: "New", For: time.Hour}},
@@ -55,7 +58,8 @@ func worldOf(t *testing.T, seed string, rules ...platform.DesyncEffect) *world {
 			FirmwareRules: map[string]platform.FirmwareRule{"bios.fw": {RealisedBy: "host-reset"},
 				"bmc.image": {RealisedBy: "controller-reset"}},
 			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
-				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}},
+				ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p},
+				Guards:       map[string]string{"dc-cycle": "mirror(other.power) == off"}},
 				"other": {Regions: []string{statekey.PowerRegion, statekey.BootProgress},
 					ParentEvents: map[string]string{"ac-loss": p, "ac-restore": p,
 						"host-reset": p, "dc-cycle": p, "ac-cycle": p}},

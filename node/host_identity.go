@@ -21,25 +21,27 @@ const (
 	maxLinks = 1024
 )
 
-// hostIdentity reads from the capture as the node serves it the identity of the system at path, and the serials of its
-// drives. The chassis is the first the system links; the drives are those of the system's storage resources, in the order
-// of the links, that the tree holds and whose slot is not empty. A SimpleStorage is not read: it lists devices inline and
-// has no resource for a drive, so it has no serial of a drive's. Anything the tree does not show is empty or missing, not
-// guessed. At most vm.MaxDisks+1 drives are returned, one more than the VM holds, so that it may refuse. A storage
-// that links more than maxLinks is ErrStorage: to leave the rest out would be to lose disks unsaid.
-func hostIdentity(t *recorded.Tree, system string) (vm.Identity, []string, error) {
-	sys := objectAt(t, system)
-	if sys == nil {
-		return vm.Identity{}, nil, nil
+// hostIdentity is the identity of the computer that the node's BMC powers, as its machine and its controllers hold it now: with
+// what a client wrote and an operator replaced, and as the capture has it before the node's first life. The chassis is the first
+// that the system links. What none shows is empty, not guessed.
+func (n *Node) hostIdentity() vm.Identity {
+	n.mu.Lock()
+	mo, l, t := n.model, n.life, n.tree
+	n.mu.Unlock()
+	read := func(path string) map[string]any { return objectAt(t, path) }
+	if l != nil {
+		view := mo.m.View()
+		read = func(path string) map[string]any { return objectIn(l.ctl.Body(t.Kept(path), view)) }
 	}
+	sys := read(mo.made.System())
 	id := vm.Identity{Manufacturer: textOf(sys, "Manufacturer"), Product: textOf(sys, "Model"),
 		Serial: textOf(sys, "SerialNumber"), UUID: textOf(sys, "UUID"), SKU: textOf(sys, "SKU")}
-	if chassis := objectAt(t, firstLink(sys["Links"], "Chassis")); chassis != nil {
+	if at := firstLink(sys["Links"], "Chassis"); at != "" {
+		chassis := read(at)
 		id.ChassisManufacturer, id.ChassisSerial, id.ChassisAsset = textOf(chassis, "Manufacturer"),
 			textOf(chassis, "SerialNumber"), textOf(chassis, "AssetTag")
 	}
-	drives, err := drivesOf(t, sys)
-	return id, drives, err
+	return id
 }
 
 // hostCards are the network cards of the system at path as the node serves them: its EthernetInterfaces in the order of the
@@ -176,11 +178,15 @@ func deviceOf(path string) vm.Device {
 	return ""
 }
 
-// drivesOf is the serials of the drives the system's storage lists.
-func drivesOf(t *recorded.Tree, sys map[string]any) ([]string, error) {
+// hostDrives are the serials of the drives of the system at path as the node serves it: those of its storage resources, in the
+// order of the links, that the tree holds and whose slot is not empty. A SimpleStorage is not read: it lists devices inline and
+// has no resource for a drive, so it has no serial of a drive's. At most vm.MaxDisks+1 are returned, one more than the VM holds,
+// so that it may refuse. A storage that links more than maxLinks is ErrStorage: to leave the rest out would be to lose disks
+// unsaid.
+func hostDrives(t *recorded.Tree, system string) ([]string, error) {
 	var serials []string
 	seen := map[string]bool{}
-	members, _ := objectAt(t, linkOf(sys["Storage"]))["Members"].([]any)
+	members, _ := objectAt(t, linkOf(objectAt(t, system)["Storage"]))["Members"].([]any)
 	if len(members) > maxLinks {
 		return nil, ErrStorage
 	}
@@ -211,11 +217,16 @@ func objectAt(t *recorded.Tree, path string) map[string]any {
 		return nil
 	}
 	r, ok := t.Store().Resource(t.Kept(path))
-	if !ok || r.Status/100 != 2 || len(r.Body) > maxBody {
+	if !ok || r.Status/100 != 2 {
 		return nil
 	}
+	return objectIn(r.Body)
+}
+
+// objectIn is the JSON object that body is, nil for none.
+func objectIn(body []byte) map[string]any {
 	var o map[string]any
-	if json.Unmarshal(r.Body, &o) != nil {
+	if len(body) > maxBody || json.Unmarshal(body, &o) != nil {
 		return nil
 	}
 	return o

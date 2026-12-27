@@ -133,16 +133,16 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 	return Result{}
 }
 
-// realise has the choices and the pending images of those of parts that are there go through ev.
+// realise has the choices and the pending images of those of parts that are there and fed go through ev.
 func (m *Core) realise(tx *txn, parts []string, ev string) {
 	m.realiseChoices(tx, parts, ev)
 	m.realiseImages(tx, parts, ev)
 }
 
-// realiseImages makes active the pending images that ev realises in those of parts that are there.
+// realiseImages makes active the pending images that ev realises in those of parts that are there and fed.
 func (m *Core) realiseImages(tx *txn, parts []string, ev string) {
 	for _, part := range parts {
-		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out {
+		if _, out := tx.get(statekey.Faulted(part, statekey.FaultAbsent)); out || m.unfed(tx.lostFeeds, part) {
 			continue
 		}
 		for _, f := range m.hw.Components[part].Firmware {

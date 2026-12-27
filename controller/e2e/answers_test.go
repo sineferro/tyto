@@ -221,7 +221,7 @@ func TestAnswer(t *testing.T) {
 	t.Run("a method that is neither a read nor a write is not allowed, with no body, even where nothing was captured",
 		func(t *testing.T) {
 			s, _ := sim(src, wrapped)
-			for _, method := range []string{"HEAD", "OPTIONS", "get", "TRACE"} {
+			for _, method := range []string{"OPTIONS", "get", "head", "TRACE"} {
 				for _, p := range []string{"/redfish/v1", "/redfish/v1/Gone", "/redfish/v1/Nope"} {
 					got := ask(s, method, p)
 					if got.Status != 405 || len(got.Body) != 0 || len(without(got.Header, "Date")) != 0 {

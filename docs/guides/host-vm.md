@@ -56,7 +56,7 @@ The computer's power, its POST and its boot progress stay the machine's. The gue
 | --- | --- |
 | powered on | starts the program, with the guest's clock set from the node's |
 | powered off, or loses power (a hold of the button, an AC loss) | ends the program with a signal, never by asking it |
-| reset | asks the program to reset the guest; one that is off is started |
+| reset | asks the program to reset the guest, or starts it anew where the boot needs what it takes only as it starts; one that is off is started |
 | cycled (DC or AC) | ends the program, and starts it again when the power comes back |
 | asked to shut down or restart | tells the guest, which answers or not; a restart powers on if the guest is off in five minutes |
 
@@ -204,10 +204,14 @@ for anything else goes on at once. See [cables and virtual media](serve.md#cable
 
 ## Identity and disks
 
-The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the machine, so a
-tool that reads the guest's DMI data and one that reads Redfish see the same. It has one NVMe disk for each drive of the system's
-Storage resources. The disks are files in the node's directory, `disk0.raw`, `disk1.raw` and so on, made sparse the first time
-and never changed after: put an image at `disk0.raw` before the first start, and the guest boots it.
+The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the machine, so
+a tool that reads the guest's DMI data and one that reads Redfish see the same. A value that changes while the guest runs, as
+an asset tag that a client writes to the chassis, is there after the computer's next power-on or reset, as a server's
+firmware writes its tables when it boots. That is any reset that a client or the operator asks for. A reboot that the guest
+makes by itself does not show it, unless a boot request or a boot order was waiting for that boot. The guest has one NVMe
+disk for each drive of the system's Storage resources. The disks are files in the node's directory, `disk0.raw`, `disk1.raw`
+and so on, made sparse the first time and never changed after: put an image at `disk0.raw` before the first start, and the
+guest boots it.
 See [identity and disks](serve.md#the-guests-identity-and-disks).
 
 An [image installed on the computer](operator.md#install-an-image-on-a-computer) is not written to them. The machine kills the guest

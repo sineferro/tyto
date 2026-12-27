@@ -379,6 +379,7 @@ func (m *Core) finish(tx *txn, at, now time.Time) {
 		}
 		m.publish(Batch{Cause: d.cause, At: at, Events: events}, d.left)
 	}
+	m.lostFeeds = tx.lostFeeds
 	m.reschedule(tx.sched)
 	m.console(tx)
 	m.number(tx)

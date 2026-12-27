@@ -119,11 +119,12 @@ them, on purpose: such a check would tie each new scenario here to a release of 
   (`KERNELDIR`), runs the host tests of `node/e2e`, then `make scenarios HOST=vm`. The unit tests of the VM package replay
   recordings of what crossed the program's monitor and console, committed under its `testdata/`, so they run without QEMU.
   A journey compares its run with the committed recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>`
-  writes the run's recordings there, to copy over the committed ones where the change is meant. A recording names the
+  writes the run's recordings there, to copy over the committed ones where the change is meant. A run on another release of
+  QEMU than the recording's is compared like any other, and one that differs says both releases. A recording names the
   guest by a digest of its bytes, so the guest's program is built by the toolchain `go.mod` names, which Go fetches where
   the one installed is another, or another build of the same release: a move of that toolchain makes the recordings
   again. The digest covers the kernel too, so a journey run by `go test` alone, on a guest of the system's own kernel, differs
-  from its recording at the head: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without
+  from its recording by the guest: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without
   QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
   `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys
   ([make targets and CI](#make-targets-and-ci)).

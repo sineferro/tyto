@@ -44,8 +44,8 @@ func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 			partIx[part] = p
 			region := statekey.Region(part, statekey.PowerRegion)
 			_, owned := m.pl.owner[region]
-			m.sig.parts = append(m.sig.parts, partPlan{absent: statekey.Faulted(part, statekey.FaultAbsent), region: region,
-				owned: owned})
+			m.sig.parts = append(m.sig.parts, partPlan{id: part, absent: statekey.Faulted(part, statekey.FaultAbsent),
+				region: region, owned: owned})
 		}
 		m.sig.plans[i].part = p
 		m.sig.plans[i].inputs = g.Inputs(i)
@@ -120,6 +120,7 @@ type sigPlan struct {
 
 // partPlan is the keys that say whether a part's signals may be sampled.
 type partPlan struct {
+	id             string
 	absent, region statekey.Key
 	owned          bool // whether the part has a power region of its own
 }
@@ -227,13 +228,14 @@ func (m *Core) validities(tx *txn, between bool) []Validity {
 }
 
 // own is whether a part lets its signals be sampled: a part with no power region of its own is powered while
-// the node has AC.
+// the node has AC, and the part a feed.
 func (m *Core) own(tx *txn, part int) Validity {
 	p := m.sig.parts[part]
 	if _, ok := tx.get(p.absent); ok {
 		return Absent
 	}
-	if p.owned && tx.text(p.region) != statekey.PowerOn || !p.owned && tx.text(statekey.UnitPower) == statekey.ACOff {
+	if p.owned && tx.text(p.region) != statekey.PowerOn ||
+		!p.owned && (tx.text(statekey.UnitPower) == statekey.ACOff || m.unfed(tx.lostFeeds, p.id)) {
 		return Unpowered
 	}
 	return Valid

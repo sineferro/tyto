@@ -19,17 +19,22 @@ import (
 // errFed is the end of an answer whose body went on: nothing framed it, so the connection ends with it.
 var errFed = errors.New("https: a fed answer ended the connection")
 
-// fed writes a, whose body goes on: its head with no length, its body, then each part its feed sends, as it comes, each
-// write under the guard, until the feed closes, the client goes or ctx ends.
-func fed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, w *bufio.Writer, a controller.Answer,
-	guard time.Duration) error {
-	headers := make([]wire.Header, 0, len(a.Header))
+// fedHead is the head of a, whose body goes on: it states no length, and that the connection ends with the body.
+func fedHead(a controller.Answer) *wire.Response {
+	headers := make([]wire.Header, 0, len(a.Header)+1)
 	for _, h := range a.Header {
 		if !strings.EqualFold(h.Name, "Content-Length") && !strings.EqualFold(h.Name, "Transfer-Encoding") {
 			headers = append(headers, h)
 		}
 	}
 	headers = append(headers, wire.Header{Name: "Connection", Value: "close"})
+	return &wire.Response{Status: a.Status, Reason: http.StatusText(a.Status), Headers: headers}
+}
+
+// fed writes a, whose body goes on: its head with no length, its body, then each part its feed sends, as it comes, each
+// write under the guard, until the feed closes, the client goes or ctx ends.
+func fed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, w *bufio.Writer, a controller.Answer,
+	guard time.Duration) error {
 	// Nothing more is read of the connection but its end, which says the client has gone: what it sends meanwhile is
 	// dropped.
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
@@ -57,8 +62,7 @@ func fed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, w *bufio.Writer,
 		}
 		return w.Flush()
 	}
-	if err := wire.WriteHead(w, &wire.Response{Status: a.Status, Reason: http.StatusText(a.Status),
-		Headers: headers}); err != nil {
+	if err := wire.WriteHead(w, fedHead(a)); err != nil {
 		return err
 	}
 	if err := write(append([][]byte{a.Body}, a.Parts...)...); err != nil {

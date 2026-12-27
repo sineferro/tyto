@@ -277,10 +277,16 @@ func TestDiffer(t *testing.T) {
 			}
 			differs(t, with, "recording differs: step 6: console")
 		})
-		t.Run("another program or guest differs", func(t *testing.T) {
-			for was, now := range map[string]string{`"qemu":"11.1.3"`: `"qemu":"11.1.4"`,
-				`"guest":"made up"`: `"guest":"another"`} {
-				differs(t, strings.Replace(journey, was, now, 1), "recording differs: head")
+		t.Run("another guest differs", func(t *testing.T) {
+			differs(t, strings.Replace(journey, `"guest":"made up"`, `"guest":"another"`, 1), "recording differs: guest")
+		})
+		t.Run("another release of the program alone does not differ", func(t *testing.T) {
+			other := strings.Replace(journey, `"qemu":"11.1.3"`, `"qemu":"11.1.4"`, 1)
+			if other == journey {
+				t.Fatal("the journey names no such release")
+			}
+			if err := Differ(recorded(t, journey), recorded(t, other)); err != nil {
+				t.Fatal(err)
 			}
 		})
 		t.Run("a committed recording with a command left out differs", func(t *testing.T) {
