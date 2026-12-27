@@ -984,10 +984,26 @@ symptom as it drops pins. Symptoms are the node's: they stay across a controller
 in a snapshot. A part no set names, or a symptom of
 another word, is a 400.
 
+### Resets that a guard keeps
+
+The hardware can put a guard on a computer's DC cycle, such as that a part is healthy. A cycle that a client asks for while the
+guard does not hold is refused, and changes nothing. A set can have its controller take it all the same, by the act
+[`dc-cycle-or-skip`][roost: capabilities.md#reset], for each way that a client can ask: the answer is then that of a cycle that is
+done, the machine is not changed, and the cycle is not made up for once the guard holds. What else refuses a cycle, such as a
+transition under way, a power constraint, or the guard on the power-on of a computer that a reset turns on, refuses this one
+too. The guard is read once, as the cycle is asked for. An [event log](#event-logs-and-events) can tell of a cycle that was
+skipped, and nothing else does.
+
 ### Event logs and events
 
 A controller whose set has the `event-log` capability appends to its logs as the machine's events happen, by the model
 the set states ([capabilities.md][roost: capabilities.md#event-log]), and `controller-log` appends an entry by its name.
+An entry can also wait for a reset of the computer that a client asked the controller for, over Redfish or IPMI, or for one
+that was [skipped](#resets-that-a-guard-keeps). It stands after those of what the machine did before the reset, and ahead of
+those of what the reset does. There is none for a reset that is refused, or that adds nothing because one is under way or the
+computer is off and stays so, nor for one that the operator, the computer's own OS or the controller by itself makes: a
+graceful restart is of the OS. A controller told that a cycle is done which [a desync](#desync-a-controller-that-reports-state-out-of-step) keeps from the machine has the
+entry.
 The collection of a log lists what is appended in the form of what was captured, links or whole entries, or as the model's
 `members` says.
 With `event-service`, each entry appended is also an event: pushed to each destination a client subscribed, and written
@@ -1139,6 +1155,7 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: capabilities.md#desync]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#desync
 [roost: capabilities.md#event-log]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#event-log
 [roost: capabilities.md#firmware-update]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#firmware-update
+[roost: capabilities.md#reset]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset
 [roost: capabilities.md#reset-keeps-sessions]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset-keeps-sessions
 [roost: capabilities.md#stored-settings]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#stored-settings
 [roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md

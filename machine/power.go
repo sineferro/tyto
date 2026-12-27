@@ -102,12 +102,15 @@ type Reset struct {
 	Class  ResetClass
 	// Forced has a DC cycle take no guard of the computer's. The power constraints hold it still.
 	Forced bool `json:",omitempty"`
+	// Skips has a DC cycle that the computer's guard on it alone keeps be answered as Applied, for Skipped, and do nothing. One
+	// that the guard lets by is a DC cycle like any other from then on, in the history too. It is an act to do by itself.
+	Skips bool `json:",omitempty"`
 	// Spares has a controller's own reset leave the applies of its parts under way, where the parts carry them out themselves.
 	Spares bool `json:",omitempty"`
 }
 
 func (a Reset) form(m *Core, _ Source) (scope, bool) {
-	if a.Forced && a.Class != DCCycle {
+	if (a.Forced || a.Skips) && a.Class != DCCycle || a.Forced && a.Skips {
 		return scope{}, false
 	}
 	if _, wired := m.hw.Wiring[a.Target]; a.Class == ControllerReset && wired {
@@ -119,6 +122,11 @@ func (a Reset) form(m *Core, _ Source) (scope, bool) {
 func (a Reset) do(m *Core, tx *txn, from Source) Result {
 	if a.Class == ControllerReset {
 		return m.realiseOwn(tx, a)
+	}
+	if a.Skips { // whether it is skipped is settled here, so that nothing that puts it off or reads of it asks again
+		plain := a
+		plain.Skips = false
+		tx.cause = Command{From: from, Act: plain}
 	}
 	r := m.reset(tx, tx.at, a, from.Kind == Operator && a.Class == ACCycle)
 	if r.Outcome == Refused && from.Kind == Operator && a.Class == HostReset {
@@ -250,7 +258,7 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 // parts follow its power. An operator's AC cycle is physical: it takes no guard, and it ends a transition in progress, which
 // a computer in the middle of a reset comes back from and one in the middle of a power request does not. A host reset or a DC
 // cycle leaves a computer that is off so, or turns it on where the hardware says that it does, which a second one then asks for
-// again. One that is forced passes the guard of that power-on as it does its own.
+// again. One that is forced passes the guard of that power-on as it does its own; one that can be skipped is for its own alone.
 func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	key, ev := statekey.Region(a.Target, statekey.PowerRegion), string(a.Class)
 	on := tx.text(key) == statekey.PowerOn
@@ -270,18 +278,24 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	if !physical {
 		constraint = m.constrained(tx, ev)
 	}
+	kept := !physical && !a.Forced && !m.allows(tx, a.Target, ev)
 	switch {
 	case !on && !wakes && a.Class != ACCycle:
-		return Result{}
+		return Result{Constraint: statekey.PowerOff}
 	case tx.text(statekey.UnitPower) == statekey.ACOff:
 		return refuse(physical, "ac-off")
-	case !physical && !a.Forced && !m.allows(tx, a.Target, ev):
+	case kept && !a.Skips:
 		return refused(a.Target + "." + ev)
 	case constraint != "":
 		return refused(constraint)
 	case !on && wakes:
 		tx.forced = a.Forced
-		return m.power(tx, now, Power{Computer: a.Target, Op: On}, false)
+		if r := m.power(tx, now, Power{Computer: a.Target, Op: On}, false); !kept || r.Outcome != "" {
+			return r
+		}
+	}
+	if kept { // nothing else does: an answer with an outcome has the machine keep nothing of tx
+		return Result{Outcome: Applied, Constraint: Skipped}
 	}
 	m.resetting(tx, a)
 	switch d := m.delays[a.Target].Resets[a.Class]; {

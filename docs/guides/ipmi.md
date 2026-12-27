@@ -522,6 +522,8 @@ These are refused:
 - a power cycle when it is off, whatever act the set has it do, with the code for `state`; a cycle that is under way has it
   off for its time too;
 - a control that a power constraint or another transition under way does not let, with the code for `state`;
+- a power cycle that a guard of the hardware does not let, with the code for `state`. Where the set has the control do
+  [`dc-cycle-or-skip`][roost: capabilities.md#reset] it answers 00h and [skips the cycle](operator.md#resets-that-a-guard-keeps);
 - one under an update that locks the controller's writes, with the code for `busy`.
 
 Lockdown leaves every control open, as it does a Redfish reset of the system.
@@ -971,4 +973,5 @@ fault.
 [roost: roost.md#scenarios-scenariosyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#scenarios-scenariosyaml
 [roost: roost.md#sensor-data-records]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#sensor-data-records
 [roost: roost.md#serial-over-lan]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#serial-over-lan
+[roost: capabilities.md#reset]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#reset
 [roost: roost.md#the-system-event-log]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#the-system-event-log

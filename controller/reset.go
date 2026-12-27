@@ -167,7 +167,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	// A controller whose own image is dark does not boot, so its reset realises nothing.
 	if s.id != "" && !s.bricked(s.m.View()) {
 		own := machine.Reset{Target: s.id, Class: machine.ControllerReset}
-		r := s.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: own})
+		r := s.m.Do(machine.Command{From: s.source(), Act: own})
 		// An unwired controller is a fault of the platform, not of a client. A node with no power is no fault, nor is one
 		// whose end overtook the reset.
 		if r.Outcome != machine.Applied && r.Constraint != statekey.ACOff && r.Constraint != machine.Stopped {
@@ -300,10 +300,26 @@ func ActOf(a platform.ResetAct, c string) machine.Act {
 		return machine.Reset{Target: c, Class: machine.DCCycle}
 	case platform.ActDCCycleForced:
 		return machine.Reset{Target: c, Class: machine.DCCycle, Forced: true}
+	case platform.ActDCCycleOrSkip:
+		return machine.Reset{Target: c, Class: machine.DCCycle, Skips: true}
 	case platform.ActACCycle:
 		return machine.Reset{Target: c, Class: machine.ACCycle}
 	}
 	return nil
+}
+
+// actFor is actOn for a client, on whichever surface it asked: the logs take what their models state for a reset of the computer
+// that comes of it, which they do not for one that the controller makes by itself.
+func (s *Sim) actFor(act machine.Act) machine.Result {
+	reset, ok := act.(machine.Reset)
+	if !ok || s.book == nil {
+		return s.actOn(act)
+	}
+	reset.Skips = false // as the machine has it in its history
+	s.book.asks(machine.Command{From: s.source(), Act: reset}, string(reset.Class))
+	r := s.actOn(act)
+	s.book.answered(r)
+	return r
 }
 
 // actOn has the machine carry out act, a write's, from the controller, and gives its answer. An AC cycle, which takes
@@ -319,8 +335,10 @@ func (s *Sim) actOn(act machine.Act) machine.Result {
 		s.wmu.Unlock()
 		return machine.Result{Outcome: machine.Applied}
 	}
-	return s.m.Do(machine.Command{From: machine.Source{Kind: machine.Controller, ID: s.id}, Act: act})
+	return s.m.Do(machine.Command{From: s.source(), Act: act})
 }
+
+func (s *Sim) source() machine.Source { return machine.Source{Kind: machine.Controller, ID: s.id} }
 
 // handOn hands on the AC cycle a request asked for, if one waits, once the request has given its turn. The controller
 // stays down until the cycle is over: a hold some other act lets go of meanwhile does not bring it up.

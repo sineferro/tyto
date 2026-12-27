@@ -562,3 +562,37 @@ func TestDesyncTruth(t *testing.T) {
 		t.Error("the truth of the machine's own view is not that view")
 	}
 }
+
+// A cycle that the machine skips is no attempt that a rule desyncs, nor a cycle that a write kept until one lands at. One that
+// the machine's guard lets by is kept as any other, and refused where the guard no longer does as it lands.
+func TestDesyncSkippedCycle(t *testing.T) {
+	skips := machine.Command{From: ctl, Act: machine.Reset{Target: "host", Class: machine.DCCycle, Skips: true}}
+	cycles := rule("power-cycle", platform.DesyncDeferred)
+	cycles.Until = "host-reset"
+	w := worldOf(t, "s", cycles, rule("boot-order", platform.DesyncDeferred))
+	w.arm("boot-order", 1)
+	w.write("b", "a")
+	w.arm("power-cycle", 1)
+	kept := func(n int, when string) {
+		t.Helper()
+		if rep := w.b.Report(); len(rep.Deferred) != n || w.order() != orderAB {
+			t.Errorf("%s %+v is deferred and the order is %s, want %d and the order as it was", when, rep.Deferred, w.order(), n)
+		}
+	}
+	w.operate(machine.Power{Computer: "other", Op: machine.On}) // which the guard is on
+	if got := w.b.Do(skips); got != (machine.Result{Outcome: machine.Applied, Constraint: machine.Skipped}) {
+		t.Errorf("the guarded cycle = %+v, want it skipped", got)
+	}
+	kept(1, "after a skipped cycle")
+	w.operate(machine.Power{Computer: "other", Op: machine.Off})
+	if got := w.b.Do(skips); got.Outcome != machine.Applied {
+		t.Errorf("the cycle = %+v, want it answered as applied", got)
+	}
+	kept(2, "after a cycle that a rule puts off")
+	w.operate(machine.Power{Computer: "other", Op: machine.On})
+	w.operate(machine.Reset{Target: "host", Class: machine.HostReset})
+	kept(1, "after the event it waited for")
+	if rep := w.b.Report(); len(rep.Refused) != 1 || rep.Refused[0].Effect != "power-cycle" {
+		t.Errorf("refused %+v, want the cycle that landed at a guard", rep.Refused)
+	}
+}

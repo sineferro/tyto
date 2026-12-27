@@ -124,7 +124,8 @@ included.
 
 **A physical act is not a request.** The operator's button, AC cycle and reseat apply with their physical effect,
 which may be none (a button with AC off does nothing); a controller's request goes through the machine's guards and
-can be refused. A person at the machine is not asked for permission.
+can be refused. A person at the machine is not asked for permission. A controller that says a cycle is done which a guard
+kept says so by its set; the machine alone settles that the guard is all that keeps it, for every surface.
 
 **A broken switch takes the host's way, and not the parts.** What carries a part and what the host reaches it through are two
 matters: the hardware file says the first, the PCI layout the second. So a part behind a switch that is out keeps its power

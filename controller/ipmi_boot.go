@@ -242,7 +242,7 @@ func (s *Sim) enact(path string, act machine.Act, overIPMI bool) machine.Result 
 		}
 	}
 	if len(acts) > 0 {
-		if r = s.actOn(machine.All(acts...)); r.Outcome != machine.Applied {
+		if r = s.actFor(machine.All(acts...)); r.Outcome != machine.Applied {
 			return r
 		}
 	}

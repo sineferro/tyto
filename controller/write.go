@@ -344,7 +344,7 @@ func (s *Sim) carryOut(acted ActionOutcome, props []Property, now time.Time) Ans
 		return s.reply(*bad, now, acted.Property, capped(arg), acted.Property)
 	}
 	if acted.Act != nil {
-		if r := s.actOn(acted.Act); r.Outcome != machine.Applied {
+		if r := s.actFor(acted.Act); r.Outcome != machine.Applied {
 			return s.reply(s.refusedBy(r), now, "")
 		}
 	}
