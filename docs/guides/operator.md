@@ -452,7 +452,7 @@ To follow it, read `machine` once, or `machine/structure`, then ask for the chan
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"edd361e1b4dc4ce85c03d57fa9bc0f0c541e22eafdcb0fdf2ffeda90fbe129cb","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
@@ -472,11 +472,11 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 
 `machine/structure` answers what the machine is made of, for a tool that has no files of the roost: its computers and
 controllers, each part with its kind, the `board` that carries it, the `parent` whose events reach it, its firmware and its
-choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with those
-that are an `input`. It does not say which feed is lost, nor does the state, where a part without power may have lost it for
-another reason: whoever switches the feeds has to remember which are out. Beside it is what `machine` answers, `state` and all,
-at the same instant, so a tool reads this once and follows the changes from its `seq`. Here at
-`tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
+choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with the
+`kind` of each that has one, as `temperature`, and those that are an `input`. It does not say which feed is lost, nor does
+the state, where a part without power may have lost it for another reason: whoever switches the feeds has to remember which
+are out. Beside it is what `machine` answers, `state` and all, at the same instant, so a tool reads this once and follows the
+changes from its `seq`. Here at `tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
 
 ```
 $ curl -s -H "$AUTH" $O/machine/structure | jq -c '.structure.components[1], .structure.links[0], (.state[] | select(.key == "card1.link-width"))'
@@ -487,7 +487,7 @@ $ curl -s -H "$AUTH" $O/machine/presentation | jq -c '.redfish[] | select(.key =
 {"controller":"bmc","path":"/redfish/v1/Chassis/1/PCIeDevices/Card1","pointer":"/PCIeInterface/LanesInUse","key":"card1.link-width","owner":"card1"}
 $ curl -s -H "$AUTH" -d '{"component": "card1", "width": 4}' $O/machine/link
 $ curl -s -H "$AUTH" "$O/machine/changes?after=0" | jq -c '.structureDigest[:8], (.changes[] | select(.key == "card1.link-width"))'
-"edd361e1"
+"a2d4fd9e"
 {"seq":4,"at":"2026-12-27T02:06:24.813852233Z","key":"card1.link-width","value":"4"}
 ```
 

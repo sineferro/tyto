@@ -88,7 +88,8 @@ func structureOf(pl *platform.Platform) operator.Structure {
 			return operator.StructureSource{Source: id, External: s.External, Feeds: feeds}
 		}),
 		Signals: rowsOf(hw.Signals, func(id string, s platform.Signal) operator.StructureSignal {
-			return operator.StructureSignal{Signal: id, Owner: ownerOf(hw, statekey.Quantity(id)), Input: s.Input}
+			return operator.StructureSignal{Signal: id, Owner: ownerOf(hw, statekey.Quantity(id)),
+				Kind: string(s.Kind), Input: s.Input}
 		}),
 	}
 }

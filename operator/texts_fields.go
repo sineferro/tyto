@@ -287,7 +287,10 @@ var fieldTexts = map[string]map[string]string{
 	"StructureSignal": {
 		"signal": aSignal,
 		"owner":  "The computer or the part that it is of, or `node`. Empty when that is not known.",
-		"input":  "True for one that takes its value from outside the machine. Not here for any other.",
+		"kind": "What it is, in the one unit that the kind has: `temperature` (degrees Celsius), `power` (watts), " +
+			"`energy` (joules), `voltage` (volts), `current` (amperes) or `rotation` (revolutions per minute), or with no " +
+			"unit `module`, `slot` or `tray-index`. More kinds may come. Not here where the hardware file does not say.",
+		"input": "True for one that takes its value from outside the machine. Not here for any other.",
 	},
 	"MachinePresentation": {
 		"life":               aLife,
