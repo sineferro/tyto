@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/replica"
+	"github.com/sineferro/tyto/node/blueprint"
 )
 
 // Why a number may not be stated, beside what machine.Parts says of its text.
@@ -39,6 +41,16 @@ func (e *StatedError) Error() string {
 }
 
 func (e *StatedError) Unwrap() error { return e.Err }
+
+// ofStated is err as the refusal of a number stated of the node where that is what no FRU inventory device can hold.
+func ofStated(node int, err error) error {
+	unfit, ok := errors.AsType[*blueprint.NumberError](err)
+	if !ok {
+		return err
+	}
+	part, name, _ := strings.Cut(unfit.Key.Name(), ".")
+	return &StatedError{node, part, name, fmt.Errorf("IPMI cannot show it: %w", unfit.Err)}
+}
 
 // statedNumbers are the numbers given of the nodes of, by the keys of their parts, or a StatedError for the first that cannot be.
 func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string) (map[int]map[statekey.Key]string, error) {

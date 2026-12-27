@@ -51,6 +51,8 @@ type Model struct {
 	ports  []string          // the ids of the network interfaces its system lists, which an act may name
 	ledger *update.Ledger
 	start  map[statekey.Key]string // the machine's state as the level starts it, which no later level's is
+
+	numbers map[statekey.Key]string // the settings'
 }
 
 // Model builds the machine and binding of a node of the start r, its capture as t serves it, so that a replica's own identity
@@ -67,7 +69,7 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 			d.Values[k] = machine.Value{Text: text, Validity: machine.Valid}
 		}
 	}
-	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger}
+	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, numbers: s.Numbers}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
 		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl),
 		PCI: trees(pl)}

@@ -99,7 +99,7 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 	nodes, err := built(r, cfgs, clk)
 	for _, n := range nodes {
 		if err == nil {
-			err = n.open(clk)
+			err = ofStated(n.index, n.open(clk))
 		}
 	}
 	if err != nil {
