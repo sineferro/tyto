@@ -16,13 +16,13 @@ import (
 // ErrDiffer is a run that did not go as its recording did: the error Differ wraps, with the step it differs at and its kind.
 var ErrDiffer = errors.New("recording differs")
 
-// Differ says how got departs from the recording want, by what a journey relies on: the program and the guest, then which
-// commands were sent and with what arguments, which events and replies came, and which reports the guest made at its console,
-// in order. Times, offsets, identifiers and counts are not compared: an event or a report that comes again at once is the
-// same. Its error wraps ErrDiffer and names the step and its kind in fixed words, never what a step held.
+// Differ says how got departs from the recording want, by what a journey relies on: the guest, then which commands were sent
+// and with what arguments, which events and replies came, and which reports the guest made at its console, in order. The
+// release of the program, times, offsets, identifiers and counts are not compared: an event or a report that comes again at
+// once is the same. Its error wraps ErrDiffer and names the step and its kind in fixed words, never what a step held.
 func Differ(want, got *Recording) error {
-	if want.QEMU != got.QEMU || want.Guest != got.Guest {
-		return fmt.Errorf("%w: head", ErrDiffer)
+	if want.Guest != got.Guest {
+		return fmt.Errorf("%w: guest", ErrDiffer)
 	}
 	w, g := relied(want), relied(got)
 	for i := range min(len(w), len(g)) {
