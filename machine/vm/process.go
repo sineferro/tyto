@@ -31,6 +31,8 @@ type proc struct {
 	*qemu.Process
 	start uint64
 
+	identity []string // the arguments that it was given for the identity of the machine
+
 	offset  time.Duration // how far ahead of the node's time its RTC was started
 	resets  uint64        // how many resets the machine had ordered of the start when the boot that runs began
 	ordered uint64        // the same once the reset under way has happened, if one is
@@ -145,7 +147,8 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	} else {
 		args = append(args, other...)
 	}
-	args = append(append(args, identityArgs(v.cfg.Identity)...), ipmiArgs(v.cfg.IPMI, v.cfg.Directory)...)
+	identity := v.identity()
+	args = append(append(args, identity...), ipmiArgs(v.cfg.IPMI, v.cfg.Directory)...)
 	var offset time.Duration
 	if v.cfg.RTC != nil {
 		var at time.Time
@@ -187,7 +190,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 	if unmade != nil {
 		p.Err = unmade
 	}
-	p.offset = offset
+	p.offset, p.identity = offset, identity
 	p.resets, p.ordered = resets, resets
 	p.nothing, p.asked, p.setup, p.ungiven, p.noOrder = b.Nothing, g.asked, g.setup, g.ungiven, g.noOrder
 	if host {

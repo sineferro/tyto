@@ -269,6 +269,15 @@ reads Redfish see the same. Each replica of `--count` has the identity its own t
 not show, or that a table cannot carry (longer than 64 characters, or not printable ASCII), is left to the program's
 default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left out.
 
+The program makes these tables as it starts, so the guest goes on with the ones it has until it has a new process. The node
+reads the values again at each power-on, and at each reset that a client, the operator or the machine makes: where one is
+another by then, the reset ends the program and starts it, in place of asking it to reset the guest. So an asset tag or serial
+number that a client writes, the serial number of a chassis that `machine-replace` puts in, and what a restored snapshot or a
+move to another bundle brings are there from that boot on. A value that a table cannot carry is left out then too, and stops
+nothing. A reboot by the guest's own OS keeps the process, and so the old values, unless the boot has a request or an order
+to be given. A pin is a change of the Redfish answer alone and is not shown to the guest. With an
+[emulated BMC](emulate.md) a tag that a client writes is its firmware's, and does not reach the guest.
+
 The guest has one NVMe disk for each Drive of that system's Storage resources that the served tree holds, in the order
 of the links, each with the drive's serial number. A drive whose `Status.State` is `Absent` is none, and so is one the
 tree has no resource for. A SimpleStorage resource is not read: it lists devices inline and has no Drive to take a serial

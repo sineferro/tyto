@@ -63,7 +63,7 @@ func TestHostIdentity(t *testing.T) {
 			cfg := storedRig(t)
 			fs := hostsFaked(t)
 			r := modelServed(t, cfg)
-			got := fs.opened()[0].cfg.Identity
+			got := fs.opened()[0].cfg.Identity()
 			var sys struct{ Manufacturer, Model, SerialNumber, UUID, SKU string }
 			testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", admitted.LevelsSystem).Body, &sys))
 			want := vm.Identity{Manufacturer: sys.Manufacturer, Product: sys.Model, Serial: sys.SerialNumber, UUID: sys.UUID,
@@ -83,17 +83,17 @@ func TestHostIdentity(t *testing.T) {
 			for i, r := range nodes {
 				var sys struct{ SerialNumber, UUID string }
 				testkit.Must(t, json.Unmarshal(r.Fetch(t, "GET", admitted.LevelsSystem).Body, &sys))
-				if id := got[i].cfg.Identity; id.Serial != sys.SerialNumber || id.UUID != sys.UUID {
+				if id := got[i].cfg.Identity(); id.Serial != sys.SerialNumber || id.UUID != sys.UUID {
 					t.Errorf("replica %d serves %+v and its VM was given %q and %q", i+1, sys, id.Serial, id.UUID)
 				}
 			}
-			a, b := got[0].cfg.Identity, got[1].cfg.Identity
+			a, b := got[0].cfg.Identity(), got[1].cfg.Identity()
 			if a.Serial == b.Serial || a.UUID == b.UUID || a.Product != b.Product {
 				t.Errorf("replicas %+v and %+v: want the serial and UUID each its own and the model the same", a, b)
 			}
 		})
 		t.Run("a system that shows none of it, and links no chassis, gives none", func(t *testing.T) {
-			if got := openedWith(t, hostCfg(t)).Identity; got != (vm.Identity{Product: "LEVELS-SYSTEM"}) {
+			if got := openedWith(t, hostCfg(t)).Identity(); got != (vm.Identity{Product: "LEVELS-SYSTEM"}) {
 				t.Errorf("identity %+v, want the model alone", got)
 			}
 		})
@@ -163,6 +163,102 @@ func TestHostIdentity(t *testing.T) {
 				t.Errorf("%d disks", len(got))
 			}
 		})
+	})
+}
+
+// taggable are the changes that have clients write the asset tag of the chassis at path, in the file, by the controller of set.
+func taggable(file, path, set, settings string) []machines.Change {
+	at := "  - path: " + path + "\n    style: bmc\n    allow: GET"
+	return []machines.Change{machines.Replace(file, at+"\n", at+", PATCH\n"), machines.Replace(set, settings,
+		"stored-settings: {resources: [/redfish/v1/Managers/1], pointers: [{pointer: /AssetTag, kind: string}]}")}
+}
+
+// The VM asks for the identity at each start of its program, and is given what the machine and its controllers hold then.
+func TestHostIdentityNow(t *testing.T) {
+	served := func(t *testing.T, cfg rig) (*replay, func() vm.Identity) {
+		t.Helper()
+		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
+		fs := hostsFaked(t)
+		r := modelServed(t, cfg)
+		return r, fs.opened()[0].cfg.Identity
+	}
+	tag := func(t *testing.T, r *replay, path, text string) {
+		t.Helper()
+		if got := r.Fetch(t, "PATCH", path, `{"AssetTag":`+text+`}`); got.Status/100 != 2 {
+			t.Fatalf("the asset tag = %d %s", got.Status, got.Body)
+		}
+	}
+	const chassis = "/redfish/v1/Chassis/1"
+	linked := machines.Replace(countedFile, "      Name: System\n      Links: {", "      Name: System\n      Model: Box 1\n"+
+		"      Links: {Chassis: [{\"@odata.id\": "+chassis+"}], ")
+	t.Run("T-HOST-116", func(t *testing.T) {
+		r, now := served(t, levelRig(t, "counted", append(taggable(countedFile, chassis, countedSet,
+			"stored-settings: {resources: [/redfish/v1/Managers/1]}"), linked)...))
+		want := vm.Identity{Product: "Box 1", ChassisSerial: "SYN-CHS-0001", ChassisAsset: "rack 7"}
+		is := func(what string) {
+			t.Helper()
+			if got := now(); got != want {
+				t.Errorf("%s: the identity is %+v, want %+v", what, got, want)
+			}
+		}
+		is("at the start")
+		tag(t, r, chassis, `"rack 9"`)
+		want.ChassisAsset = "rack 9"
+		is("a tag written")
+		adminWant(t, r.n, 204, "POST", "/admin/v1/pins/set",
+			`{"controller":"bmc","path":"`+chassis+`","pointer":"/AssetTag","value":"pinned"}`)
+		is("a tag pinned in what Redfish shows")
+		resetAs(t, r, "ForceOff")
+		hostSettled(t, r)
+		snap := snapshotOf(t, r.n)
+		tag(t, r, chassis, `""`)
+		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace", `{"component":"chassis","serial":"SYN-CHS-0002"}`)
+		before := want
+		want.ChassisAsset, want.ChassisSerial = "", "SYN-CHS-0002"
+		is("a tag emptied and the chassis replaced")
+		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
+		want = before
+		is("a snapshot restored")
+	})
+	t.Run("a chassis that another controller answers for has the tag that this one was given", func(t *testing.T) {
+		const board = "/redfish/v1/Chassis/Board_0"
+		const file = "machines/relay.yaml"
+		r, now := served(t, levelRig(t, "relay",
+			machines.Replace(file, "path: "+board+"\n    style: relay\n    allow: GET\n",
+				"path: "+board+"\n    style: relay\n    allow: GET, PATCH\n"),
+			machines.Replace(file, "    body: {Name: Board_0}\n",
+				"    body: {Name: Board_0, Manufacturer: Boards, AssetTag: a}\n"),
+			machines.Replace(file, `      Links: {ManagedBy: [{"@odata.id": /redfish/v1/Managers/1}]}`,
+				`      Links: {Chassis: [{"@odata.id": `+board+`}]}`),
+			machines.Replace("platforms/relay/controllers/satellite/L1.yaml",
+				"{resources: [/redfish/v1/Systems/Board_0/Memory/Dimm_0]}", "{pointers: [{pointer: /AssetTag, kind: string}]}")))
+		tag(t, r, board, `"b"`)
+		if got := now(); got.ChassisManufacturer != "Boards" || got.ChassisAsset != "b" {
+			t.Errorf("the identity is %+v", got)
+		}
+	})
+	t.Run("a move to another bundle keeps the tag, and has the rest as that level shows it", func(t *testing.T) {
+		body := "    body: {Name: Chassis, Model: LEVELS-BOARD}\n"
+		at := "  - path: /redfish/v1/Chassis/Self\n"
+		rest := "    style: bmc\n    allow: GET, PATCH\n    build: Chassis\n    version: v1_29_0\n"
+		of := func(when, maker string) string {
+			return at + "    when: [" + when + "]\n" + rest +
+				"    body: {Name: Chassis, Manufacturer: " + maker + ", AssetTag: a}\n"
+		}
+		changes := []machines.Change{machines.Replace(levelsFile, at+strings.Replace(rest, ", PATCH", "", 1)+body,
+			of(`"!l2"`, "First")+of("l2", "Second")),
+			machines.Replace(levelsFile, "      Model: LEVELS-SYSTEM\n",
+				"      Links: {Chassis: [{\"@odata.id\": /redfish/v1/Chassis/Self}]}\n")}
+		for _, level := range []string{"L1", "L2"} {
+			changes = append(changes, machines.Replace("platforms/levels/controllers/bmc/"+level+".yaml", "stated:\n",
+				"  stored-settings: {pointers: [{pointer: /AssetTag, kind: string}]}\nstated:\n"))
+		}
+		r, now := served(t, levelRig(t, "levels", changes...))
+		tag(t, r, "/redfish/v1/Chassis/Self", `"b"`)
+		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+		if got, want := now(), (vm.Identity{ChassisManufacturer: "Second", ChassisAsset: "b"}); got != want {
+			t.Errorf("the identity is %+v, want %+v", got, want)
+		}
 	})
 }
 

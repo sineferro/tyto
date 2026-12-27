@@ -81,8 +81,8 @@ type hostBackend interface {
 }
 
 // openHost opens the VM or the program of a node whose settings ask for one, before any listener is bound, and takes it as
-// the node's. It is given the identity of the computer, and a VM its drives, as the capture the node serves shows them, and
-// is not given them again when the node moves to another level.
+// the node's. A VM reads the computer's identity at each launch, and is given its drives as the capture the node serves shows
+// them now, and not again when the node moves to another level. A program is given the identity once.
 func (n *Node) openHost() error {
 	h := n.cfg.Host
 	if h == nil && n.cfg.HostProgram == "" {
@@ -94,7 +94,7 @@ func (n *Node) openHost() error {
 	if h == nil {
 		return n.openProgram()
 	}
-	id, disks, err := hostIdentity(n.tree, n.model.made.System())
+	disks, err := hostDrives(n.tree, n.model.made.System())
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
@@ -125,7 +125,7 @@ func (n *Node) openHost() error {
 		gone = func() map[pci.Address]bool { return n.modelNow().m.Gone(tree) }
 	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
-		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: id, Disks: disks,
+		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: n.hostIdentity, Disks: disks,
 		Cards: cards, Address: n.cardAddress, Network: h.network(n.index),
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
 		PCI: functions, Boards: boardsOf(n.model.pl), Gone: gone,
@@ -149,7 +149,7 @@ func boardsOf(pl *platform.Platform) map[string]string {
 
 // openProgram has the node's program be the host's software, which is told the computer's identity and not its drives.
 func (n *Node) openProgram() error {
-	id, _, _ := hostIdentity(n.tree, n.model.made.System())
+	id := n.hostIdentity()
 	computer := n.model.computer // the crash is told with no lock held, as a move may be replacing the model
 	p, err := software.Open(software.Config{Path: n.cfg.HostProgram, Node: n.index, Computer: computer,
 		Serial: id.Serial, UUID: id.UUID, Tell: n.tell, Crashed: func(how string) {

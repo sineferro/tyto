@@ -399,15 +399,17 @@ func TestHostRunJourney(t *testing.T) {
 func TestHostFailJourney(t *testing.T) {
 	qemu, img := realHostOf(t, secondPort)
 	t.Run("T-HOST-082", func(t *testing.T) {
-		cfg := hostRig(t, qemu, img, sentAtOnce(), machines.Replace("platforms/counted/hardware.yaml",
-			"noBoot: "+noBootState+"}", "noBoot: "+noBootState+", consolePort: ttyS1}"))
+		cfg := hostRig(t, qemu, img, append(taggable(), sentAtOnce(), machines.Replace("platforms/counted/hardware.yaml",
+			"noBoot: "+noBootState+"}", "noBoot: "+noBootState+", consolePort: ttyS1}"))...)
 		site := testkit.SocketDir(t)
 		cfg.Host.Cards = map[string]vm.Network{"2": {Socket: filepath.Join(site, "near"), Peer: filepath.Join(site, "far"),
 			Speed: 25000}}
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		h.booted()
 		leg(t, "T-HOST-086", func(t *testing.T) { h.cabled(t, filepath.Join(site, "far")) })
+		leg(t, "T-HOST-117", h.taggedAnew)
 		leg(t, "killed guest", h.killedGuest)
+		leg(t, "the power-on after it has the tag written last", h.smbios)
 		leg(t, "T-HOST-036", h.secondPortConsole)
 		leg(t, "T-HOST-048", h.nothingToBoot)
 		marks := map[string]string{"SYN-DRV-0001": "boot-disk-mark"}

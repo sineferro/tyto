@@ -105,7 +105,7 @@ func TestWholeCommandLine(t *testing.T) {
 	s.Memory, s.Processors, s.NoSandbox = 512, 3, true
 	c := r.disked("S-1", "S-2")
 	c.Cards, c.Network, c.Redirects = cards(MaxCards), &Network{TFTP: r.root, Bootfile: "boot.efi"}, []string{"/e/usb1.sock"}
-	c.SecondPort, c.Identity = true, Identity{Product: "Box 1", ChassisSerial: "CH-1"}
+	c.SecondPort, c.Identity = true, shows(Identity{Product: "Box 1", ChassisSerial: "CH-1"})
 	c.IPMI = &IPMI{Address: 0x10, Ask: func(context.Context, uint8, uint8, uint8, []byte) (uint8, []byte) { return 0, nil }}
 	c.RTC = func() (time.Time, time.Duration) { return time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC), time.Hour }
 	v, err := Open(s, c)

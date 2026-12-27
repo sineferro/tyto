@@ -44,8 +44,9 @@
 // A store that cannot be read, or has a write of the firmware's pending, is left as it is and the boot goes on without what it
 // was asked, which Unmet says. A boot that finds nothing runs on a copy of the store, with no disk and no network, and
 // nothing is put in the machine's. A reset takes the process the guest has only where its boot is given something that a process
-// takes only as it starts. The order that the guest's firmware has comes back as one of Config.Options, as the process
-// ends, at its guest's reset and at its handover to a boot entry, and is told where it is not the one last told or given.
+// takes only as it starts, as Config.Identity is where it changed. The order that the guest's firmware has comes back as one of
+// Config.Options, as the process ends, at its guest's reset and at its handover to a boot entry, and is told where it is not the
+// one last told or given.
 //
 // Each order of a start, reset, media, cable or part carries what is attached. A port whose cable is out, or whose other end is
 // down, is the link of its card, set down in the process, and a process that is new has the links as they are before its
@@ -212,8 +213,10 @@ type Config struct {
 	Clock     clock.Clock
 	Log       io.Writer // takes the start of what the program writes to its standard error; nil takes none
 	Tell      func(machine.Act) machine.Result
-	Identity  Identity // what the guest's firmware tells of the machine
 	Disks     []string // the serial of each disk the guest has, in order: at most MaxDisks
+	// Identity reads what the guest's firmware tells of the machine, as a process starts or a reset is ordered, and must not wait
+	// for the machine. Nil tells nothing.
+	Identity func() Identity
 	// Cards are the guest's network cards in order, each with an address of its own. The first MaxCards are given, and Unmet says
 	// of the rest. A guest with none has no network.
 	Cards []Card

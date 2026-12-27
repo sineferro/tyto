@@ -136,6 +136,14 @@ func (s *Sim) unpinned(path string, ks []StoredValue, view View) []byte {
 	return s.run(path, s.withReadings(path, body, view, nil), nil, view)
 }
 
+// Body is the body of the resource at path as the controller that it is of holds it over snap: that of Redfish but for the pins,
+// though the family drops it for now. It is nil where the capture holds no such resource.
+func (s *Sim) Body(path string, snap machine.Instant) []byte {
+	o, view := s.owner(path), Live(snap)
+	ks, _ := o.keptAt(path, view)
+	return o.unpinned(path, ks, view)
+}
+
 // foundAt is the body of the resource at path as the controller has it as of view, nil where the family drops it for now.
 func (s *Sim) foundAt(path string, view View) []byte {
 	if s.leaving(path, view.Machine, nil) == profile.Dropped {
