@@ -223,7 +223,7 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   400: 16 operations and fragments in all, fields within fields 16 deep, 1000 fields with the fragments written out, 30000
   visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`maxDefinitions`, `maxDepth`, `maxFields`,
   `maxVisits` and `maxAnswer` of `operator/graph`). A visit counts for one more with each 16 colons of the question outside its
-  texts, and with each 64 letters of names longer than 20. On a made-up machine of 3000 keys and 5000 places the dearest questions
+  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys and 5000 places the dearest questions
   known that are answered took a tenth of a second and some 20 MB each, and nothing stays once they are answered.
   Of these limits only the first, and the depth of fields, hold while the GraphQL library checks a question against the schema.
   The dearest known there, made for it and all refused in the end: 13 s of one processor and 7 MB, for a variable whose type is

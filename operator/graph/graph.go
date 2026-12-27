@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/graph-gophers/graphql-go"
 	wrong "github.com/graph-gophers/graphql-go/errors"
@@ -125,7 +126,7 @@ func weight(text string) int64 {
 	text = aside.ReplaceAllString(text, " ") // the keys of a machine have colons
 	long := 0
 	for name := range strings.FieldsFuncSeq(text, func(r rune) bool {
-		return r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}) {
 		long += max(0, len(name)-usualName)
 	}

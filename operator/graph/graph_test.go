@@ -504,6 +504,7 @@ func TestVisitsAreCounted(t *testing.T) {
 			`} component(name: """ " """) {kind}}}`, 20},
 		{"a name as long as is free", `{machine {state {` + strings.Repeat("a", 20+63) + `:key}}}`, 10},
 		{"a longer one", `{machine {state {` + strings.Repeat("a", 20+64) + `:key}}}`, 20},
+		{"one in other letters", `{machine {state {` + strings.Repeat("\u00e9", (20+64)/2) + `:key}}}`, 20},
 	} {
 		if got := visits(c.question, nil); got != c.want {
 			t.Errorf("%s counts %d visits, want %d", c.name, got, c.want)
