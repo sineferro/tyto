@@ -51,12 +51,13 @@ type proc struct {
 	setup   bool    // its boot was asked to open the firmware's setup, which has not been told
 	look    lookout // reads its console for the firmware's word on its boot
 
-	few *fewWarnings // what its standard error passes; nil where that is the log
+	few *fewWarnings // what its standard error passes
 
 	report *report // the port that its guest reads the machine's state on; nil where it has none
 
 	fittings []*fitting    // the devices of the slots with a part
 	stir     chan struct{} // has the goroutine that tends them look
+	askable  time.Time     // when its guest will have run for long enough to be asked for one; zero until it is let go
 	pulling  sync.Mutex    // held as the guest is asked for some of them, so that a reset comes after that; before the VM's lock
 
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
@@ -95,6 +96,7 @@ func (v *VM) launch(start, resets uint64, b backend.Boot, stopped bool) {
 	if err := p.client.Execute("cont"); err != nil {
 		p.client.Close()
 	}
+	v.runs(p, true)
 }
 
 var errShut = errors.New("vm: closed")
@@ -126,10 +128,11 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		}
 		args = append(commandLine(v.set.Accelerator, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
 			!v.set.NoSandbox),
-			networkArgs(v.cards, v.cfg.Network)...)
+			networkArgs(v.cards, v.cfg.Network, v.cfg.Directory, v.closing)...)
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 		if host {
 			fits, with = v.fit()
+			v.introduceAll(fits, with)
 		}
 		args = append(args, v.cfg.Slots.args(v.set.Memory, with)...)
 		if host {
@@ -179,13 +182,8 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		port, inherited, err = newReport()
 		unmade = errors.Join(unmade, err)
 	}
-	stderr := qemu.Capped(&v.logMu, v.cfg.Log, maxStderr)
-	var few *fewWarnings
-	if v.cfg.Slots.functions() {
-		few = &fewWarnings{to: stderr}
-		stderr = few
-	}
-	p := newProc(v.set.QEMU, args, stderr, start, inherited...)
+	few := &fewWarnings{to: qemu.Capped(&v.logMu, v.cfg.Log, maxStderr)}
+	p := newProc(v.set.QEMU, args, few, start, inherited...)
 	p.report, p.few, p.fittings = port, few, fits
 	if unmade != nil {
 		p.Err = unmade

@@ -7,7 +7,7 @@ package node
 import (
 	"slices"
 
-	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"

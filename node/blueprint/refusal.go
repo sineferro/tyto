@@ -6,9 +6,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 )
 

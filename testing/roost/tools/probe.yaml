@@ -1,9 +1,10 @@
 # A synthetic tool for the test roost: it sends one GET and prints the answer as the JSON the node sent.
+# It has no go.mod: a directory with one is left out of the module zip, by which tyto compares its copy of these files.
 apiVersion: roost/v1
 kind: Tool
 build:
   steps:
-    - [go, build, -trimpath, -o, "{install}/probe", .]
+    - [go, build, -trimpath, -o, "{install}/probe", main.go]
   exe: probe
 run:
   argv: ["{auth}", --url, "{url}", "{args}"]

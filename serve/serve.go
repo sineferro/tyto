@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -17,13 +18,13 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/internal/provenance"
@@ -66,12 +67,17 @@ var Flags = []config.Flag{
 		"or set, each node serves its own"},
 	{Name: "node-number", Default: "1", Type: "number", Help: "the number in the deployment of the first node served, whose " +
 		"identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id"},
+	{Name: "identity", Help: "YAML file of numbers that parts of the nodes start with, real ones too: under nodes, by the " +
+		"node's number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes " +
+		"them; what is left out follows from an address given or is as without the file; only with a modelled node"},
 	{Name: "place", Type: "name=value", Help: "the value every node shows at a place that the platform's placement names, as " +
 		"slot=12 or slot=12,index=11; one not given shows as captured"},
 	{Name: "test-ca", Default: "false", Type: "bool", Bare: "true", Help: "attest with a test CA whose root is drawn " +
 		"from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed " +
 		"under it; the operator API gives its root"},
 	{Name: "inventory", Help: "the file to write each node's record to"},
+	{Name: "graphql", Default: "true", Type: "bool", Bare: "true", Help: "have the operator API of a modelled node answer " +
+		"questions in GraphQL, each of which takes some memory while it is answered"},
 	{Name: "replay-writes", Default: "refuse", Help: "what a write does: refuse, as the family refuses it, or pin, " +
 		"stored as an operator pin"},
 	{Name: "platform", Help: "the platform tree of --roost to model the capture on"},
@@ -233,6 +239,9 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	if many.Count > 1 && !many.Deployed {
 		fmt.Fprintln(cfg.Log, "tyto serve: no deployment id: the nodes' identities are drawn for the empty one")
 	}
+	if many.unused > 0 {
+		fmt.Fprintf(cfg.Log, "tyto serve: nodes of the file of --identity that are not in this run: %d\n", many.unused)
+	}
 	if cfg.Generated {
 		// The password goes in no log: the inventory, readable by its owner alone, is the one place it is written.
 		a, where := cfg.Accounts[0], "name --inventory to have its password written"
@@ -318,6 +327,7 @@ type replicaSettings struct {
 	// drawn is an operator token no one gave, which the run tells once.
 	drawn        bool
 	endWithStdin bool
+	unused       int // nodes of the file of --identity that others serve
 }
 
 // maxCount is the most nodes of a deployment, and so the last one's number.
@@ -364,6 +374,9 @@ func refusedNode(err error, sandboxed bool) error {
 	}
 	if e, ok := errors.AsType[*node.ListenError](err); ok {
 		return exit.Usagef("cannot listen on %s", listenerFlags[e.Listener])
+	}
+	if e, ok := errors.AsType[*node.StatedError](err); ok {
+		return exit.Usagef("--identity: %v", e)
 	}
 	if e, ok := errors.AsType[*placement.ValueError](err); ok {
 		return exit.Usagef("--place %s: %v", e.Name, e)
@@ -476,6 +489,9 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
 		return cfg, many, err
 	}
+	if cfg.GraphQL, err = strconv.ParseBool(eff["graphql"].Val); err != nil {
+		return bad("--graphql is true or false")
+	}
 	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
 		return bad("--replay-writes is refuse or pin")
 	}
@@ -512,6 +528,21 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 		return cfg, many, err
 	}
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
+	if f := eff["identity"]; f.From != "" {
+		if eff["replay"].Val != "" && eff["platform"].Val == "" {
+			return bad("--identity names parts of a modelled node: name --platform or --scenario")
+		}
+		if many.Stated, err = identityFile(f.Val); err != nil {
+			return cfg, many, err
+		}
+		if eff["node-number"].From != "default" && many.Count == 1 { // the file may be that of the whole deployment
+			all := len(many.Stated)
+			maps.DeleteFunc(many.Stated, func(n int, _ map[string]map[string]string) bool {
+				return n != many.First && n <= maxCount
+			})
+			many.unused = all - len(many.Stated)
+		}
+	}
 	if many.endWithStdin, err = strconv.ParseBool(eff["end-with-stdin"].Val); err != nil {
 		return cfg, many, exit.Usagef("--end-with-stdin is true or false")
 	}

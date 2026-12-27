@@ -42,6 +42,8 @@ Reads are `GET` and take no body:
 | `snapshot` | the machine's and each controller's durable state, and what any controller holds out of step, as JSON (a modelled node only) |
 | `snapshot/taken?name=site-7` | the snapshot that the act `snapshot-take` kept under that name ([below](#take-a-snapshot-at-an-instant); a modelled node only) |
 
+Questions about the machine in GraphQL go to `POST graphql` ([below](#ask-in-graphql); a modelled node only).
+
 On a node whose BMC runs from its firmware image, the three request logs are refused with `bmc-emulated-simulated`: the
 node reads none of the firmware's requests. `snapshot` is refused with it too, and `machine/power`, which reads the
 machine and not the controller, is how to see whether a computer has power.
@@ -113,8 +115,8 @@ a JSON object.
 | `schedule-clear` | `{"id": 1}` or `{"all": true}` | 204 | any node |
 
 `level` is not a machine act: it moves the node to another bundle of its platform tree. A node serving a capture of its own
-(`--replay`, with `--platform` or without it), and a node of several identities (`--count` above 1, or a `--deployment-id`),
-have no such route.
+(`--replay`, with `--platform` or without it), and a node with an identity of its own (`--count` above 1, a `--deployment-id` or
+`--identity`), have no such route.
 
 `controller-reports` with `stopped` is a controller whose report service hangs: its metric report entries keep the values
 and `Timestamp`s they held, with nothing to mark them stale, while the machine and every other read move on. An entry
@@ -388,13 +390,33 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
 ```
 
 - **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
-  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those of the capture.
-  One that was stated is to be stated again. A MAC address is a locally administered one that no other part has. No MAC address and
-  GUID are made from each other, though a maker's may be.
+  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those that the node started
+  with, whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
+  no address that another part has is drawn.
+- **Addresses keep their distances.** All of a part's MAC addresses that have one maker's prefix, the first three bytes, move by
+  one distance: where P1 ended in `20:01` and P2 in `20:02`, P2 is still the one after P1. A GUID with `0300` or `fffe` in its
+  middle counts as the MAC address that it is made from, and is made so from the new one. So a node GUID that was one less than
+  the port's still is. Of any other GUID the first five bytes are the prefix. The last three bytes count round: after
+  `ff:ff:ff` comes `00:00:00`, and the prefix stays. UUIDs are drawn each by itself.
+- **Scattered addresses come in a row.** Where a part's addresses at the start are not all of one maker and less than 256 apart, as in
+  most sanitized captures, their distances are no card's. The new part has them one after another: the MAC addresses by the
+  names of the ports, P10 after P2, each GUID that is made from one with it, and behind them the other GUIDs, the ports' before
+  the card's. GUIDs without `0300` or `fffe` are judged by themselves and have a row of their own. A snapshot of a process that
+  started without the first of them brings its numbers as they are, and those that it lacked are put in the row around them:
+  they are then not the ones that this process would have drawn.
+- **The others follow an address that is stated.** The call above moves P1 from `02:00:5E:00:20:01`, so the
+  port's GUID goes from `02005e0300002001` to `02005e0300003001`, and the node GUID from `02005e0300002000` to
+  `02005e0300003000`. The MAC address of a second port would do the same. A stated GUID leads in the same way, if it is
+  made as the old one was. Of several stated for one prefix each holds, with the GUIDs made from it, and the rest follow the
+  one whose old address was the lowest, a MAC address before its GUID, or the first of a row. One that would come to an address that the machine has
+  already is drawn. Where nothing of such a row or prefix is stated, all of it is drawn.
+- **A snapshot or a [move](#move-to-another-bundle) keeps this** where the process knows the old number of an address that it is
+  given. A process that started without that number takes the address as it is, and draws the ones that it lacks.
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
 - **400** is the answer to a name that no row of the bundle gives the part, to `serial` in `identity`, to a blank part number, and to
-  a text that is not one number of the name's kind, in any notation, or a MAC address that is a group's. An address that another
-  part has is taken: two cards with one address are a fault that you may want.
+  a text that is not one number of the name's kind, in any notation, a MAC address that is a group's, or a GUID that is made from
+  one. So it is to a serial or part number with a control character or of over 4096 bytes. An address that another
+  part has is accepted, unlike at the start: two cards with one address are a fault that you may want.
 - **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
   controller's, and the card of a virtual machine from the next start of its program, which a reboot of the guest is not.
   What keeps the address that it had: a place that no row binds, as the device path of a boot option, a network port of an
@@ -452,7 +474,7 @@ To follow it, read `machine` once, or `machine/structure`, then ask for the chan
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"edd361e1b4dc4ce85c03d57fa9bc0f0c541e22eafdcb0fdf2ffeda90fbe129cb","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
@@ -472,11 +494,11 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 
 `machine/structure` answers what the machine is made of, for a tool that has no files of the roost: its computers and
 controllers, each part with its kind, the `board` that carries it, the `parent` whose events reach it, its firmware and its
-choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with those
-that are an `input`. It does not say which feed is lost, nor does the state, where a part without power may have lost it for
-another reason: whoever switches the feeds has to remember which are out. Beside it is what `machine` answers, `state` and all,
-at the same instant, so a tool reads this once and follows the changes from its `seq`. Here at
-`tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
+choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with the
+`kind` of each that has one, as `temperature`, and those that are an `input`. It does not say which feed is lost, nor does
+the state, where a part without power may have lost it for another reason: whoever switches the feeds has to remember which
+are out. Beside it is what `machine` answers, `state` and all, at the same instant, so a tool reads this once and follows the
+changes from its `seq`. Here at `tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
 
 ```
 $ curl -s -H "$AUTH" $O/machine/structure | jq -c '.structure.components[1], .structure.links[0], (.state[] | select(.key == "card1.link-width"))'
@@ -487,7 +509,7 @@ $ curl -s -H "$AUTH" $O/machine/presentation | jq -c '.redfish[] | select(.key =
 {"controller":"bmc","path":"/redfish/v1/Chassis/1/PCIeDevices/Card1","pointer":"/PCIeInterface/LanesInUse","key":"card1.link-width","owner":"card1"}
 $ curl -s -H "$AUTH" -d '{"component": "card1", "width": 4}' $O/machine/link
 $ curl -s -H "$AUTH" "$O/machine/changes?after=0" | jq -c '.structureDigest[:8], (.changes[] | select(.key == "card1.link-width"))'
-"edd361e1"
+"a2d4fd9e"
 {"seq":4,"at":"2026-12-27T02:06:24.813852233Z","key":"card1.link-width","value":"4"}
 ```
 
@@ -512,6 +534,46 @@ has `f:<part>.absent` and `f:<part>.dark`, and a staged value the active one too
 that the platform names only by its place, as `q:/redfish/v1/Chassis#/Status/State`. A path with no row shows nothing of the
 machine by the platform's rows. The boot request, the virtual media, a computer's settings and its network links are shown too and
 have no row here, nor has anything of a controller that runs from its firmware image, as only the firmware knows what it shows.
+
+### Ask in GraphQL
+
+`POST graphql` answers a question in [GraphQL](https://graphql.org) about the one machine of the node: what `machine`,
+`machine/structure` and `machine/presentation` answer, joined and cut to what you ask for, in the same words.
+[The schema](../reference/schema.graphql) lists it all. Every field that leads to another part has one that leads back. A
+question only reads: acts are the calls above. These ran at `tyto serve --roost testing/roost --platform riser`, first the
+temperatures, each with the part it is of and where Redfish shows it:
+
+```
+$ ask() { jq -n --arg q "$1" '{query: $q}' | curl -s -H "$AUTH" -d @- $O/graphql; }
+$ ask '{machine {signals(kind: "temperature") {signal owner {... on Component {component kind}}
+      state {value validity} redfish {path pointer}}}}' | jq -c '.data.machine.signals[], .extensions'
+{"signal":"accel1.temp0","owner":{"component":"accel1","kind":"gpu"},"state":[{"value":"41.0","validity":null}],"redfish":[{"path":"/redfish/v1/Chassis/1/Thermal","pointer":"/Temperatures/0/ReadingCelsius"}]}
+{"signal":"chassis.inlet0","owner":{"component":"chassis","kind":"chassis"},"state":[{"value":"24.5","validity":null}],"redfish":[{"path":"/redfish/v1/Chassis/1/Thermal","pointer":"/Temperatures/1/ReadingCelsius"}]}
+{"life":0,"seq":0,"now":"2026-12-27T14:10:21.757712564Z"}
+```
+
+Then what a riser takes with it, once it is out:
+
+```
+$ curl -s -H "$AUTH" -d '{"component": "riser"}' $O/machine/remove
+$ ask '{machine {component(name: "riser") {carries {component link {width} state(keys: ["f:card1.absent"]) {key value}}}}}' | jq -c .
+{"data":{"machine":{"component":{"carries":[{"component":"card1","link":{"width":16},"state":[{"key":"f:card1.absent","value":"riser"}]},{"component":"card2","link":{"width":1},"state":[]}]}}},"extensions":{"life":0,"seq":5,"now":"2026-12-27T14:10:21.768637336Z"}}
+```
+
+- **State** is asked for by key, at the machine or at what owns the keys: `state(keys: ["host.power"])`, or all of it without
+  `keys`. A key that the machine does not hold, or that is another owner's, is left out of the list. The `width` of a link is that
+  of the structure; what it runs at is in the state, at `<part>.link-width`.
+- **One answer is of one instant**, the one in `extensions`. Follow the changes from its `seq`, as from that of `machine`.
+- **The limits**: 16 operations and fragments in all, fields within fields at most 16 deep, and 30000 parts, keys and places,
+  each counted as often as the question comes by it. Fields under many other names make each count for more. `components`,
+  `signals`, `redfish` and `ipmi` count all that they look through, whatever `kind`, `path` or `keys` leave. A question past a
+  limit is refused whole, never answered in part.
+- **A refusal** has `errors` with a message for people beside the `reason`, whatever its status:
+  `{"reason":"too-deep","errors":[{"message":"..."}]}`. The type is `application/json`, or `application/graphql-response+json`
+  for a client that accepts it and does not prefer the first.
+
+The node makes what a question needs and drops it with the answer. `--graphql=false` turns the call off, which then answers 404
+with `graphql-off`; a replay does not have it.
 
 ### Install an image on a computer
 
@@ -1083,13 +1145,16 @@ answered a query of those collections as if it had none, the family's rules now 
 ## Errors
 
 A 400 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
-is never made of what you sent. Every other refusal is a bare status, with no body and no content type. The API judges a
+is never made of what you sent. Every other refusal is a bare status, with no body and no content type, but for those of
+[`graphql`](#ask-in-graphql), which all have a body of their own form. The API judges a
 call in this order, and each step reads nothing the one before refused:
 
 - **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
+  `graphql` answers it with a reason where it is turned off.
 - **405**: The method is not one the path takes; the answer carries `Allow`.
-- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links` and 20 KiB for `schedule-add`.
+- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, 20 KiB for `schedule-add`
+  and 32 KiB for `graphql`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
@@ -1122,6 +1187,10 @@ The reasons a client can meet:
 | `no-entry` | 400 | A clear names an id the node does not hold, or a target with no pin |
 | `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
+| `bad-question` | 400 | The question is no GraphQL, or asks for what the schema does not have |
+| `too-deep` | 400 | The question has fields within fields more than 16 deep |
+| `too-much` | 400 | The question visits more than 30000 parts, keys and places, has more than 1000 fields or more than 16 operations and fragments, its answer is too large, or it has so many variables, spreads and lists that it would take long to check |
+| `graphql-off` | 404 | The node was started with `--graphql=false` |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |

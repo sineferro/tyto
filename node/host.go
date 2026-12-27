@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -108,6 +109,13 @@ func (n *Node) openHost() error {
 			return errors.Join(ErrHost, &PartError{slot, part})
 		}
 	}
+	var setup http.Handler
+	if dir := h.setup(); dir != "" {
+		if n.setup, err = n.openSetup(dir, cards); err != nil {
+			return errors.Join(ErrHost, err)
+		}
+		setup = n.setup
+	}
 	options, order := hostOptions(n.tree, n.model.made.System())
 	var state func() (vm.State, <-chan struct{})
 	if h.StatePort {
@@ -125,9 +133,10 @@ func (n *Node) openHost() error {
 		gone = func() map[pci.Address]bool { return n.modelNow().m.Gone(tree) }
 	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
-		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: n.hostIdentity, Disks: disks,
-		Cards: cards, Address: n.cardAddress, Network: h.network(n.index),
-		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index),
+		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: n.guestIdentity, Disks: disks,
+		Cards: cards, Address: n.cardAddress, Network: h.network(n.index), Setup: setup,
+		Warn:    func(words string) { n.log("%s", words) },
+		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index), PartIdentity: n.partIdentity,
 		PCI: functions, Boards: boardsOf(n.model.pl), Gone: gone,
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))

@@ -7,11 +7,11 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/ingest/recorded"

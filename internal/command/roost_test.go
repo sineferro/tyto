@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/roostcheck"
 )

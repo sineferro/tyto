@@ -23,8 +23,6 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/capture"
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/format/roostdir"
@@ -32,6 +30,8 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/roostcheck"

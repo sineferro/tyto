@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/sanitize"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 )

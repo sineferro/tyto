@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"

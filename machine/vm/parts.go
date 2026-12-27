@@ -18,14 +18,16 @@ import (
 type fitting struct {
 	slot int
 	Slot
-	there  bool      // the program has the device, or is being given it
-	asked  bool      // the guest was asked to let go of it, and has it until it does
-	due    time.Time // when it is asked again
-	late   bool      // it was asked again, and has it still
-	tried  bool      // the program has been given it since the part last came
-	gone   uint64    // how many times the part had gone by then
-	logged bool      // the log has why the guest could not be asked
-	word   string    // what Unmet says
+	there  bool            // the program has the device, or is being given it
+	asked  bool            // the guest was asked to let go of it, and has it until it does
+	due    time.Time       // when it is asked again
+	late   bool            // it was asked again, and has it still
+	tried  bool            // the program has been given it since the part last came
+	gone   uint64          // how many times the part had gone by then
+	logged bool            // the log has why the guest could not be asked
+	word   string          // what Unmet says
+	next   time.Time       // when its program, which did not become the part, is told of it again; zero before
+	said   map[string]bool // what the log has of the identity, which only who tells that uses
 }
 
 func (k *fitting) id() string { return "slotdev" + strconv.Itoa(k.slot) }
@@ -98,7 +100,7 @@ func (v *VM) fitted(p *proc) Slots {
 // program puts a device in, which waits for the one that serves it.
 func (v *VM) tend(p *proc) {
 	for {
-		v.pull(p)
+		v.pull(p, false)
 		var due time.Time
 		for _, k := range p.fittings {
 			if at := v.place(p, k); due.IsZero() || !at.IsZero() && at.Before(due) {
@@ -124,15 +126,14 @@ func (v *VM) tend(p *proc) {
 
 // pull asks the guest for each device whose part has gone, as for an orderly removal: the device works until the guest has let go
 // of it, as a driver may talk to its device for as long. An operating system that was not up yet as it was asked has to be asked
-// again, and a reset lets go of all that was asked for before it.
-func (v *VM) pull(p *proc) {
+// again, and a reset lets go of all that was asked for before it: ahead of one it need not have run.
+func (v *VM) pull(p *proc, reset bool) {
 	p.pulling.Lock()
 	defer p.pulling.Unlock()
 	for _, k := range p.fittings {
 		v.mu.Lock()
 		now, again := v.cfg.Clock.Now(), k.asked
-		gone, works := v.parts[k.Part]
-		ask := k.there && !again && (!works || gone != k.gone) || again && !now.Before(k.due)
+		ask := v.stale(k) && (reset || !p.askable.IsZero() && !now.Before(p.askable)) || again && !now.Before(k.due)
 		if ask {
 			k.asked, k.due = true, now.Add(v.lim.eject)
 		}
@@ -154,6 +155,27 @@ func (v *VM) pull(p *proc) {
 			v.logRefusal(k, "device_del", no)
 		}
 	}
+}
+
+// stale says whether k has the device of a part that has gone, which was not asked for yet, the VM's lock held.
+func (v *VM) stale(k *fitting) bool {
+	gone, works := v.parts[k.Part]
+	return k.there && !k.asked && (!works || gone != k.gone)
+}
+
+// runs takes that the guest of p was let go, or stopped, just now.
+func (v *VM) runs(p *proc, goes bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	now := v.cfg.Clock.Now()
+	if !p.askable.IsZero() && !now.Before(p.askable) {
+		return
+	}
+	p.askable = time.Time{}
+	if goes {
+		p.askable = now.Add(v.lim.run)
+	}
+	p.wake()
 }
 
 // noDevice is the class of the program's answer that it has no such device.
@@ -179,15 +201,38 @@ func (v *VM) place(p *proc, k *fitting) time.Time {
 			k.word = fmt.Sprintf("slot %d with its old device still, as the guest has not let go of it", k.slot)
 		}
 		return k.due
+	case v.stale(k):
+		k.word = ""
+		return p.askable
 	case !works || k.there:
 		k.word = ""
 	case k.tried && k.gone == gone: // nothing has come since that the guest let go of, or the program did not take
 	case k.Functions.Count > 0:
-		k.word = fmt.Sprintf("slot %d without its device until the host's next start, as it has virtual functions", k.slot)
+		if k.next.IsZero() || k.gone != gone { // else it has the word of the start, which left it out
+			k.word = fmt.Sprintf("slot %d without its device until the host's next start, as it has virtual functions", k.slot)
+		}
+	case v.cfg.Clock.Now().Before(k.next):
+		return k.next
 	case !unixsocket.Served(k.Socket):
 		k.word = slotWithout(k.slot, 0, []int{0})
 		return v.cfg.Clock.Now().Add(v.lim.eject)
 	default:
+		if k.Control != "" {
+			v.mu.Unlock()
+			word, busy := v.introduceTo(p, k)
+			v.mu.Lock()
+			if now, works := v.parts[k.Part]; !works || now != gone { // the order that says so has the slots looked at again
+				return time.Time{}
+			}
+			if word != "" {
+				wait := v.lim.eject
+				if busy {
+					wait = v.lim.again
+				}
+				k.tried, k.gone, k.word, k.next = false, gone, word, v.cfg.Clock.Now().Add(wait)
+				return k.next
+			}
+		}
 		k.there, k.tried, k.gone, k.word = true, true, gone, ""
 		v.mu.Unlock()
 		err := p.client.Run("device_add", k.physical("slot"+strconv.Itoa(k.slot), k.id()))

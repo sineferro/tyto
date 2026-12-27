@@ -114,16 +114,19 @@ func TestHangs(t *testing.T) {
 			t.Errorf("the next start was asked %v", got)
 		}
 	})
-	t.Run("what a running program writes to its standard error is kept to a bound", func(t *testing.T) {
+	t.Run("what a running program writes to its standard error is bounded, and has nothing of its guest", func(t *testing.T) {
 		r := newRig(t)
 		v := r.open()
 		f := r.start(v, 1)
-		f.Tell(map[string]any{"stderr": tooHuge})
+		f.Tell(map[string]any{"stderr": "program: Slirp: open_unix(): Connection refused\n" + tooHuge})
 		f.Sync()
 		f.Die()
 		r.wantTold(v, lost(1))
 		if n := len(r.log.String()); n != maxStderr {
 			t.Errorf("the log holds %d bytes, want %d", n, maxStderr)
+		}
+		if strings.Contains(r.log.String(), "Slirp") {
+			t.Error("the log holds a line of the guest's making")
 		}
 	})
 }

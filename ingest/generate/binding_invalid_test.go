@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/ingest/generate"
 )
 

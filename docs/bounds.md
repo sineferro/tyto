@@ -25,6 +25,9 @@ the bound on one: a capture at that bound leaves as much for the rest. Past it, 
 capture refused. Importing a capture takes about 4.5 times its bytes of memory, and the check frees each capture
 before it reads the next, so its peak is one capture's, not the roost's.
 
+`tyto roost device` and `tyto roost gpus` read a file of `--with` of at most 1 MiB, with 65536 YAML nodes and 32 levels. A file
+past any of them is a usage error.
+
 ## What a served node takes and keeps
 
 A node that serves IPMI over LAN reads one datagram at a time, of at most 1024 bytes (`ipmi.MaxDatagram` of `view/ipmi`),
@@ -35,7 +38,8 @@ BMC is emulated), and one more is dropped.
 The protocol faults armed on a node are at most 64, over every surface (`fault.MaxFaults` of `view/fault`).
 
 A process serves at most 64 nodes, and a deployment numbers its nodes from 1 to 64 (`serve.maxCount`): past either, serve
-exits 2.
+exits 2. The file of `--identity` is at most 1 MiB, with 65536 YAML nodes and 512 entries in one mapping
+(`serve.identityLimits`).
 
 Each surface has a log of its requests, whose oldest entries give way, and the status counts those that did:
 
@@ -141,6 +145,9 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
 - PCIe slots: 8 (`vm.MaxSlots`). With any, the guest's memory, as large as ever, is shared memory. The program waits 5 seconds of
   its own for a device in a slot that does not answer: at its start, after which it ends, and at each access of the guest. A
   reset that waits so for longer than the monitor's 10 seconds loses the host.
+- The call at a slot's control socket: 5 seconds of the node's clock for an answer, and for all slots together as the host starts;
+  half a second before a device that is in use is told again (`vm.defaultLimits`); a head of 8 KiB (`vm.maxSaidHead`), and 1 KiB of
+  the body (`vm.maxSaid`).
 - Functions of the devices in PCIe slots: 128 (`vm.MaxFunctions`), the physical ones and those of plain slots counted, over all
   slots of all nodes of a run. Past it serve exits 2 where any is virtual, and warns on the log where none is. It bounds the open
   files that QEMU has on the way to their programs, two at a time for each function whose program reads them, which Linux counts
@@ -152,6 +159,15 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   meanwhile is one line after it. What the guest writes to it is read a buffer at a time and dropped.
 - The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB
   (`efivars.maxName`), and 32 nodes a boot option's path (`efivars.maxNodes`).
+
+- What the guest finds at the metadata address: 64 connections at once for each card (`vm.defaultGuestBounds`); one past
+  them is closed at once. Where that is the guest's setup, a request has 30 seconds to come whole, as a connection has between
+  two, its head is at most about 16 KiB (`vm.maxGuestHead`, and what Go adds) and its body 128 KiB (`vm.maxGuestBody`), and a
+  guest has a minute to take each piece of an answer. A service by host and port has 30 seconds to be reached. Once the guest
+  has ended its side, the service has a minute for each further piece of its answer. Once the service has ended its side, the
+  guest has 10 minutes to end its own. A service at a unix socket of yours has no bound of tyto's.
+- The setup of a guest: `user_data`, `vendor_data.json` and `network_data.json` of 1 MiB each (`cloudinit.maxSeed`), held for as long as the
+  node runs, and a report of 64 KiB (`cloudinit.maxPost`), which is read and dropped. The files beside them are streamed.
 
 ## A host's program
 
@@ -204,6 +220,17 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   of the entry's act is held to that act's own bound, past which it is a 400.
 - Schedule entries: 256 pending (`node.maxPending`), past which an add is a 409, and the 256 finished last (`node.maxKept`). So a
   schedule holds 8 MiB of bodies at most, and a read of `schedule` answers no more than that and what describes each entry.
+- A question in GraphQL: a body of 32 KiB (`operator.maxQuestionBytes`), past which it is a 413. Past the next ones it is a
+  400: 16 operations and fragments in all, fields within fields 16 deep, 1000 fields with the fragments written out, 30000
+  visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`maxDefinitions`, `maxDepth`, `maxFields`,
+  `maxVisits` and `maxAnswer` of `operator/graph`). A visit counts for one more with each 16 colons of the question outside its
+  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys and 5000 places the dearest questions
+  known that are answered took a tenth of a second and some 20 MB each, and nothing stays once they are answered.
+  The GraphQL library checks a question against the schema before most of these limits count, and goes on when the client leaves.
+  So `dear` of `operator/graph` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
+  spreads of fragments and lists, those of types too, come to over 1000, counted once for each operation and fragment, and one where they
+  come to over 30000, counted once for each value in the variables and, but for the lists, for each text of the question. The dearest known that
+  is checked, made for it, took 0.13 s and some 45 MB.
 - A restore body: 80 MiB (`machine.MaxSnapshot` and `node.maxDurable`, the machine's 64 MiB and the 16 MiB durable
   state). Past it, 413.
   One restore body is held at a time.

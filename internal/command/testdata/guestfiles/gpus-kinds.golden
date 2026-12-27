@@ -1,0 +1,28 @@
+# Made by tyto roost gpus of platforms/integrity at the bundle b1. Make it again rather than edit it.
+# The roost does not say which of these signals to show. Name one below keys, by --with:
+#   temperature: q:{gpu}.core, q:{gpu}.memory
+# The roost does not say what these keys measure. Name those to show below keys, by --with:
+#   q:{gpu}.power0
+#   q:{gpu}.temp0
+apiVersion: owlet/v0
+kind: GPUs
+gpus: [accel2, accel1, accel10]
+keys:
+  uuid: q:{gpu}.uuid
+  serialNumber: q:{gpu}.serial
+  partNumber: q:{gpu}.part-number
+  pciAddress: '{gpu}.pci-address'
+  module: q:{gpu}.module
+  slot: q:chassis.slot
+  trayIndex: q:chassis.tray
+  health: '{gpu}.health'
+faults:
+  f:{gpu}.absent: lost
+  f:{gpu}.dark: lost
+links:
+  - widthKey: '{gpu}-link2.link-width'
+  - widthKey: '{gpu}-link10.link-width'
+# What NVML says of an invented product, and nothing more.
+mokka:
+  version: "1.0"
+  system: {driver_version: "999.10", nvml_version: "13.999.10"}

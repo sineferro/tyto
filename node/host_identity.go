@@ -6,11 +6,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"iter"
+	"maps"
+	"net"
 	"slices"
 	"strings"
 
 	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/cloudinit"
+	"github.com/sineferro/tyto/internal/natural"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 )
 
@@ -40,6 +46,16 @@ func (n *Node) hostIdentity() vm.Identity {
 		chassis := read(at)
 		id.ChassisManufacturer, id.ChassisSerial, id.ChassisAsset = textOf(chassis, "Manufacturer"),
 			textOf(chassis, "SerialNumber"), textOf(chassis, "AssetTag")
+	}
+	return id
+}
+
+// guestIdentity is what the guest's firmware tells: the identity of the computer, with the tag by which cloud-init knows a
+// machine that has a setup where this one has, whatever a client wrote.
+func (n *Node) guestIdentity() vm.Identity {
+	id := n.hostIdentity()
+	if n.setup != nil {
+		id.ChassisAsset = cloudinit.AssetTag
 	}
 	return id
 }
@@ -99,6 +115,58 @@ func (n *Node) cardAddress(card string) (mac [6]byte, ok bool) {
 		return mac, ok && bound
 	}
 	return mac, false
+}
+
+// partIdentity is what the part is known by now, as the machine holds the numbers of it by that name, and not those of a part
+// that it carries or that carries it. A number is left out where the machine holds none, or cannot read it now, or holds a text
+// that is no number of its kind. Of several ports they are the first's, from which a card's others follow.
+func (n *Node) partIdentity(part string) vm.PartIdentity {
+	mo := n.modelNow()
+	_, held := mo.m.State()
+	texts := map[statekey.NumberKind]string{}
+	ports := map[statekey.NumberKind]map[string]string{statekey.MACKind: {}, statekey.PortGUIDKind: {}}
+	for _, c := range held {
+		of, kind, port := c.Key.Identity()
+		if of != part || !mo.m.MayHold(c.Key) { // one that the level does not know is shown nowhere
+			continue
+		}
+		text := ""
+		if c.Value.Validity == machine.Valid {
+			text = strings.Trim(c.Value.Text, " ") // as a restored one may be padded
+		}
+		if port != "" {
+			ports[kind][port] = text
+		} else {
+			texts[kind] = text
+		}
+	}
+	macs, guids := ports[statekey.MACKind], ports[statekey.PortGUIDKind]
+	port := first(macs)
+	id := vm.PartIdentity{Serial: texts[statekey.SerialKind], PartNumber: texts[statekey.PartNumberKind],
+		NodeGUID: octets(texts[statekey.NodeGUIDKind], identity.GUIDDigits).String()}
+	if mac := octets(macs[port], identity.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
+		id.MAC = mac.String()
+	}
+	if _, both := guids[port]; !both {
+		port = first(guids)
+	}
+	id.GUID = octets(guids[port], identity.GUIDDigits).String()
+	return id
+}
+
+// first is the port of texts whose name comes first, "" for none.
+func first(texts map[string]string) string {
+	if len(texts) == 0 {
+		return ""
+	}
+	return slices.MinFunc(slices.Collect(maps.Keys(texts)), natural.Compare)
+}
+
+// octets are those of the one number of so many digits in text, none where it has none.
+func octets(text string, digits int) net.HardwareAddr {
+	_, number, _ := identity.In(text, digits)
+	b, _ := hex.DecodeString(identity.Digits(number))
+	return b
 }
 
 // addressMembers are where an interface shows an address, the one that it has now first.

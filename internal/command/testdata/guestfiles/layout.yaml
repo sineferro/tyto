@@ -1,0 +1,18 @@
+apiVersion: roost/v1
+kind: PCILayout
+source:
+  from: an invented computer
+  listings: [{form: functions, sha256: 0000000000000000000000000000000000000000000000000000000000000000}]
+functions:
+  - {address: "0000:40:01.0", root: "0000:40", bus: "41", id: "aaaa:0001", class: "060400",
+     unsaid: [subsystem, revision, numa, link, maxLink]}
+  - {address: "0000:41:00.0", parent: "0000:40:01.0", bus: "42", id: "aaaa:0002", class: "060400", part: accel2,
+     unsaid: [subsystem, revision, numa, link, maxLink]}
+  - {address: "0000:42:00.0", parent: "0000:41:00.0", id: "bbbb:0002", class: "030200", subsystem: "bbbb:0001",
+     revision: "0a", part: accel2, link: {speed: 16GT/s, width: 8}, maxLink: {speed: 32GT/s, width: 16}, unsaid: [numa]}
+  - {address: "0000:42:00.1", parent: "0000:41:00.0", id: "bbbb:0003", class: "040300", part: accel2,
+     unsaid: [subsystem, revision, numa, link, maxLink]}
+  - {address: "0000:c0:01.0", root: "0000:c0", bus: "c1", id: "aaaa:0001", class: "060400", part: nic1,
+     unsaid: [subsystem, revision, numa, link, maxLink]}
+  - {address: "0000:c1:00.0", parent: "0000:c0:01.0", id: "bbbb:0002", class: "030200", part: accel1,
+     unsaid: [subsystem, revision, numa, link, maxLink]}

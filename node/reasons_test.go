@@ -68,7 +68,7 @@ func answeredWords(t *testing.T) []string {
 	if len(words) < 20 {
 		t.Fatalf("only %d reasons found: %v", len(words), words)
 	}
-	words = append(words, "bad-body", "bad-request", "conflict", "guest-console", "not-running", "absent",
+	words = append(words, "graphql-off", "bad-body", "bad-request", "conflict", "guest-console", "not-running", "absent",
 		statekey.ACOff, machine.InTransition, statekey.Installing, statekey.Applying, statekey.FaultDark)
 	slices.Sort(words)
 	return slices.Compact(words)

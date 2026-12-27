@@ -1,0 +1,4 @@
+# What NVML says of an invented product, and nothing more.
+mokka:
+  version: "1.0"
+  system: {driver_version: "999.10", nvml_version: "13.999.10"}

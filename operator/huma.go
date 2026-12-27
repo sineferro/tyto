@@ -77,6 +77,8 @@ func answer(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, errOff):
+		return refuse(http.StatusNotFound, "")
 	case errors.Is(err, ErrConflict):
 		return refuse(http.StatusConflict, reasonOf(err, "conflict"))
 	case errors.Is(err, ErrUnavailable):
@@ -247,8 +249,8 @@ func (a *api) document() []byte {
 }
 
 // documented gives an operation the answer of each refusal it can make, in place of Huma's error model: a 400 and a
-// 409 give a reason, and the others no body. It gives the cap its body is read to too, which Huma does not write,
-// and what the API says of it.
+// 409 give a reason, and the others no body, but for those of a question. It gives the cap its body
+// is read to too, which Huma does not write, and what the API says of it.
 func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	delete(op.Responses, "default")
 	codes, _ := op.Metadata["refusals"].([]int)
@@ -260,6 +262,9 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 		}
 		op.Responses[fmt.Sprint(c)] = r
 	}
+	if op.Metadata[question] == true {
+		answeredInGraphQL(oapi, op)
+	}
 	if op.RequestBody != nil {
 		if op.Extensions == nil {
 			op.Extensions = map[string]any{}
@@ -269,10 +274,12 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	describeCall(op)
 }
 
-// The metadata that marks an operation as one a schedule entry may not name, and as one a node takes one request of at a time.
+// The metadata that marks an operation as one a schedule entry may not name, as one a node takes one request of at a time, and as
+// the one that takes a question, whose refusals have the form of GraphQL.
 const (
 	unschedulable = "unschedulable"
 	inTurn        = "in-turn"
+	question      = "question"
 )
 
 // add registers one operation behind the mapper, so no plain error reaches Huma, and notes h as this node's. An
@@ -294,10 +301,14 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 	if op.Metadata[inTurn] == true {
 		r.turn = new(sync.Mutex)
 	}
-	if op.Method != http.MethodGet {
+	asks := op.Metadata[question] == true
+	switch {
+	case asks:
+		refusals = append(refusals, http.StatusNotFound)
+	case op.Method != http.MethodGet:
 		refusals = append(refusals, http.StatusConflict)
 	}
-	op.Metadata = map[string]any{"refusals": refusals}
+	op.Metadata = map[string]any{"refusals": refusals, question: asks}
 	bl.table[op.Path] = r
 	bl.register = append(bl.register, func(api huma.API) {
 		huma.Register(api, op, func(ctx context.Context, in *I) (*O, error) {

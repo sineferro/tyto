@@ -265,7 +265,8 @@ drives is another matter.
 The guest reads its identity from the machine, not from the settings: the manufacturer, model, serial number, UUID and
 SKU of the ComputerSystem the node serves for that computer, and the manufacturer, serial number and asset tag of the first
 chassis it links, as its firmware's system and chassis tables, so a tool that reads the guest's DMI data and one that
-reads Redfish see the same. Each replica of `--count` has the identity its own tree serves. A value the machine does
+reads Redfish see the same. With [`setup`](cloud-init.md) the asset tag alone may differ: the guest always has `OpenStack
+Compute`, whatever a client writes. Each replica of `--count` has the identity its own tree serves. A value the machine does
 not show, or that a table cannot carry (longer than 64 characters, or not printable ASCII), is left to the program's
 default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left out.
 
@@ -321,9 +322,14 @@ read:
 | key | |
 | --- | --- |
 | `tap` | the name of a tap that you made for the node's user, with no script (`ip tuntap add dev NAME mode tap user USER`), which the first card is on; `%n` stands for the node's number, and more than one node needs it. A tap that is not there or cannot be opened ends the start with exit 2, naming it; the other cards lead nowhere. Taps are for Linux |
-| `tftp` | a directory, relative to the file's own, that the program's own network serves by TFTP; this and the keys below put the first card on that network, which is unrestricted: it reaches what the machine reaches |
+| `tftp` | a directory, relative to the file's own, that the program's own network serves by TFTP; this and the keys below put the first card on that network, which is unrestricted but for a cloud's metadata address: it reaches what the machine reaches |
 | `bootfile` | the name of the file in `tftp` that a network boot is told to fetch; needs `tftp` |
 | `http` | an `http` or `https` address, with no login and of at most 1024 characters, that an HTTP boot fetches: the boot entry that the node makes for an HTTP boot holds it |
+| `metadata` | what the guest finds at `169.254.169.254`, a cloud's metadata address. Left out, nothing answers there. `open` lets the guest reach what the machine reaches there; `unix:` and the path of a socket, relative to the file's directory, with `%n` for the node's number, or a host and port, lead port 80 of the address to a service of yours, with a connection for each of the guest's |
+| `setup` | a directory of seeds, relative to the file's own, with which cloud-init sets the guest up at its first boot ([the guide](cloud-init.md)); not with `metadata`, and for one card |
+
+A QEMU that cannot lead that address to a socket runs without `metadata` and `setup` as before, and the log says that the address is open.
+With `setup`, or a service in `metadata`, the start is then refused with exit 2.
 
 `network: {}` is the program's own network alone, with outside access. An address of the machine that runs the node is reached
 from the guest as `10.0.2.2`.
@@ -345,7 +351,7 @@ cards:
 | key | |
 | --- | --- |
 | `socket` and `peer` | the two ends of a cable, both given: the unix datagram socket that this card has, which the node's program makes, and the one of the card at the other end, whose file has the two the other way round. Each Ethernet frame is one datagram. The other end need not be there: what is sent then is lost, and it may come and go. The directory of `socket` has to be there, a socket that an earlier run left in its place is replaced, and anything else in its place, a socket that a program still has open too, ends the start with exit 2 |
-| `tap`, `tftp`, `bootfile`, `http` | as in `network` |
+| `tap`, `tftp`, `bootfile`, `http`, `metadata`, `setup` | as in `network` |
 | `outside` | `true` for the program's own network alone, as `network: {}` is |
 | `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
 | `model` | `virtio`, which is meant where it is left out, or `e1000e`, QEMU's Intel 82574L, whose interface Linux has on the PCI device itself, and whose driver the guest needs. It is at the same PCI address and has the same MAC, and the firmware of QEMU 11.1 boots from it by network and by HTTP as from a virtio card. It shows 1000 Mb/s, and its `speed` can be no other |
@@ -378,7 +384,8 @@ The key is the slot's number, 1 to 8, and `vfio-user` the path of the unix socke
 the rules of a card's `socket`: relative to the file's directory, `%n` for the node's number, which more than one node needs, at
 most 107 bytes, and no two devices with one socket, a card's included. A mapping that breaks them is refused with exit 2. Slots
 are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks. `functions` gives the device
-[virtual functions](#virtual-functions), and `part` has it follow [a part of the machine](#a-slot-with-a-part).
+[virtual functions](#virtual-functions), `part` has it follow [a part of the machine](#a-slot-with-a-part), and `control` has it
+be [told which part it is](#a-device-that-is-told-which-part-it-is).
 
 - **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
   `0xf.0` for slot 8; the device is alone on the bus behind it, with its virtual functions. No other device moves for it. A slot
@@ -454,6 +461,77 @@ refused with exit 2.
   below them, are not shown, as the slot has the device. The ports of the layout above them stay, with nothing behind them. The
   `divergences` count what is left out.
 
+#### A device that is told which part it is
+
+A device that another program serves has a serial number and addresses of that program's own. The machine has others for the part:
+Redfish and IPMI show those, and `machine-replace` [gives the part new ones](operator.md#a-new-part-has-its-own-numbers). With
+`control` the node tells the program, before each connection, which part its device is, so that the guest finds the card that the
+BMC shows:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card-%n, control: run/card-%n.control}
+```
+
+`control` is the path of a second unix socket of the same program, with the rules of `vfio-user`: `%n` in it, at most 107 bytes,
+and no other device's. It needs `part`, as the numbers are a part's, and takes no `%f`: a device with virtual functions has one
+control socket for all of them. Another mapping is refused with exit 2. Without the key nobody is told anything.
+
+**The call**, for whoever writes such a program (cuckoo is one): HTTP/1.1 over that socket, in a connection of
+its own.
+
+```
+POST /v0/card/identity
+Content-Type: application/json
+
+{"serialNumber":"SYN-NIC-0002","partNumber":"NIC-100","mac":"02:00:5e:00:30:01",
+ "guid":"02:00:5e:03:00:00:30:01","nodeGuid":"02:00:5e:03:00:00:30:00"}
+```
+
+`mac` and `guid` are those of the part's first port, by the ports' names in the roost, in lower case with colons: a card's
+others follow from them. The GUID is that of the port whose MAC address is told, where that port has one. `nodeGuid` is the
+card's own GUID, which an InfiniBand driver shows as `node_guid`. Any member may be left out, and what is left out stays as the
+program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
+
+| status | what it says | what the node does |
+|---|---|---|
+| 204 | the device is that part from now on, or was already | connects |
+| 409 | a machine is connected to the device, which is another part so far: nobody changes a card that is in use | tries again after half a second |
+| 422 | the device has no place for a member, as a GPU has none for a MAC address; nothing was changed | sends each member alone, the serial number first |
+| any other | the identity is not taken, and nothing was changed | leaves the slot empty, and tries again after 5 seconds |
+
+- **After a 422** each member that is refused with 422 again is one that the device does not show, so that the guest reads nothing
+  wrong, and the log names it. The serial number is not one of these: a device that has no place for it gets no connection.
+- **Take the calls one after another**, in the order that they come. The connection to the device comes after the 204, never
+  before it. The call is made before every connection, so nothing has to be kept over a new start of the program.
+- **It is the identity and nothing else.** What the device keeps in its flash, its firmware, its settings and the faults that you
+  gave it stay: the node says who the card is, and does not make it a new one.
+- **What is told** is what the machine has of the part that the slot names, at that moment: `q:card1.serial`, `.part-number`,
+  `.guid`, and `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by
+  `board`, or that carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent
+  where no row binds one, where it cannot be read, or where the text is no such number, as `N/A` or a group's address. None is
+  made up: the device goes on with the one that it was told last, of the part before too, or with its own if it was told none.
+- **When.** At each start of QEMU for the host, before it, and before a part that is back is put in. The run that proves the
+  settings tells nobody. Another [bundle](operator.md#move-to-another-bundle) may show a number that the one before had no row
+  for: the program is told it at the next connection. A restore needs the computer off, so the next power-on tells what was
+  restored.
+- **A program that is not there, or does not answer**, keeps no host from starting, unlike one without `control`: the slot is
+  empty then, and the device comes later as that of a part that is back. All control sockets together have 5 seconds as the host
+  starts, and what is asked of the computer meanwhile waits. A device with virtual functions cannot come later: it is out until
+  QEMU next starts for the host.
+- **While the slot is empty** a divergence says why, beside those above, and the log has what the program answered, the first 1
+  KiB:
+
+  | words | what is so |
+  |---|---|
+  | slot 1 without its device, as no program answers at its control socket | nobody listens there, or not in 5 seconds |
+  | slot 1 without its device, as another connection has it still | 409: the old connection has not ended, or another machine has the device |
+  | slot 1 without its device, as its program did not take the identity of the part | any other answer |
+
+- **A network that knows the card by its address** has to follow. An InfiniBand fabric knows a port by its GUID, so a simulated
+  one must name the GUID that the machine shows, and be told the new one after a swap, or be given the one that `machine-replace`
+  states.
+
 #### Virtual functions
 
 A program that serves a device with SR-IOV has a socket for each function: the physical one's, which is the slot's `vfio-user`,
@@ -494,7 +572,9 @@ it, and refuses another with exit 2.
   not valid", which means nothing here.
 
 The state of the device is the other program's. A `snapshot` of the node is refused while the host is on, with slots as without,
-and one taken while it is off says nothing of the device.
+and one taken while it is off says nothing of the device. tyto never has QEMU save a machine that runs or load one, so no device
+is handed a state from when it was another card. Whoever loads one with QEMU by hand has to tell the program first which part it
+was then.
 
 ### The PCI layout, in the guest
 
@@ -664,7 +744,7 @@ guest's firmware numbers its own buses, and tyto does not know how. Use it to sh
 a device.
 
 It comes from the [PCI layout](#the-pci-layout-in-the-guest) that the platform tree has for the computer at the node's bundle,
-from the functions that name their `part`; of several of one part it is the lowest. It is told whether or not `pci-layout` shows
+from the functions that name their `part`; of several of one part it is the lowest that is no bridge, if there is one. It is told whether or not `pci-layout` shows
 the layout to the guest, and stays while the part is out. With no layout, or no function that names the part, there is no key. Nor
 is there one for a part that one of the guest's [`slots`](#the-guests-pcie-slots) has, or for one that it carries by `board`: that
 device is real to the guest, which has its address.
@@ -912,8 +992,75 @@ a JSON record for each node, at mode 0600: its number, addresses, first Administ
 and MACs it serves, and its places. The operator API's address is `api`, a `host:port` or `unix:<path>` as `--admin-addr`
 takes it, and `apiTLS` is `true` where the API [speaks TLS](#serve-the-operator-api-over-tls).
 
+A node's MAC addresses stay as far apart as the capture's. All that have one maker's prefix, the first three bytes, move by one
+distance, on every card of the machine, and a GUID with `0300` or `fffe` in its middle is made from the moved address as the
+captured one was from its own. So where the capture has P1 at `02:00:5E:00:20:01`, P2 at `02:00:5E:00:20:02` and the node GUID
+`02005e0300002000`, a node that has P1 at `02:00:5E:12:1C:83` has P2 at `02:00:5E:12:1C:84` and the node GUID
+`02005e0300121c82`. A [new part](operator.md#a-new-part-has-its-own-numbers) keeps the distances too. No two nodes of a deployment
+start with one address. Five things to know:
+
+- A part that is put in later draws its addresses in its own machine, and nothing compares them with those of the other nodes.
+- The distances are those of the capture that is served, and `capture sanitize` draws each address by itself. So where a
+  part's own addresses are not near to each other, of one maker and less than 256 apart, the node
+  [numbers them in a row](operator.md#a-new-part-has-its-own-numbers). A part's addresses are those that rows of the platform
+  give it: with `--replay` alone, or no row, scattered ones stay so.
+- UUIDs and serial numbers are drawn each by itself. So is any other GUID, since nothing tells it from a serial number of
+  16 hex digits, and so is one of decimal digits alone.
+- Should no move of many tried leave every address of a prefix free, those that are not free are drawn each by itself.
+- Nothing compares two deployments: nodes of two ids may come to share an address, though rarely.
+
 To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
-identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
+identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64. One file of
+[`--identity`](#state-the-numbers-of-a-part) does for them all: a node started by its number alone takes its own part of it, and
+the log says how many nodes of the file are not in the run. What stands there of those is read as text and held to nothing else.
+With `--count` above 1 a node that is not in the run is refused.
+
+### State the numbers of a part
+
+`--identity` names a YAML file of the numbers that parts of the nodes start with, any of their kind, real ones too:
+
+```yaml
+nodes:
+  1:
+    nic1: {serial: Real-nic-7, mac.P1: "02:11:22:00:30:01"}
+  2:
+    accel1: {uuid: 2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b}
+```
+
+```
+tyto serve --roost testing/roost --platform integrity --bundle b1 --count 2 --deployment-id lab --identity numbers.yaml
+```
+
+A node is named by its number (1 for one that has none), and a part by its name in the platform's `hardware.yaml`. The names of the
+numbers are those of [`machine-replace`](operator.md#a-new-part-has-its-own-numbers): `serial`, `part-number`, `uuid`, `guid`,
+`mac.<port>` and `guid.<port>`. The first card above has the port GUID `0211220300003001`, the node GUID `0211220300003000`
+and the second port's GUID `0211220300003002`, as they are that far apart in the capture.
+
+- **The other addresses of a part follow one that is stated**, as in a new part. A stated serial number, part number or UUID leads
+  nothing: beside it the addresses are as without the file.
+- **All else is as without the file**: the node's own with `--deployment-id` or `--count`, and the capture's for a single node.
+- **They are the numbers of the start.** A guest, a card at its control socket, Redfish, IPMI and `--inventory` show them, and a part
+  replaced has them again when its stated serial number is put in.
+- **Every place that has the old number shows the new one**, places that no row binds too, but for these, which stay the
+  capture's: a path and an `Id`; a part number, or a serial number that two members of one collection have, where no row binds
+  it to the part; a GUID in another form, as `0x...` or in groups of four, inside of a text or in a member that no row binds and
+  that is not known to hold one; and a serial number that is a JSON number there, unless the one stated is of digits alone. A
+  longer word that has the old number in it, as `<serial>-B`, has the new one in it, unless the capture gives that word as a
+  number of its own.
+- **Two parts that have one serial number** in the capture, as a card and its processor, are mostly one number to the machine,
+  which has the name of one of them. State it of that one, and both show it. Stated of the other it is refused, and the message
+  names the one to state.
+- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, a text that is no number of its
+  kind, has a control character or is longer than 4096 bytes, the MAC address of a group or a GUID that is made from one, a part
+  or a node that is not in the run, and one address for two parts or ports. So it is to a serial or part number that a FRU
+  inventory device of the node shows and cannot hold: one of a single character, of over 63, or outside Latin-1. On a node that
+  shows its capture it is so too to an address that another part has there and keeps. The message names the place and never the
+  number. A computer or a chassis is a part here where a row gives it a number, as `q:host.serial`.
+- The file is read once. No log has its numbers, but the inventory and a snapshot do, and so do the arguments of the QEMU that
+  runs a guest: the computer's serial number and UUID and the cards' MAC addresses, which any user of this machine can read
+  while it runs. A node of the file does not [move to another bundle](operator.md#move-to-another-bundle), as one of a
+  deployment does not.
+- A BMC that `--emulate` runs shows what its own firmware reads, and not these.
 
 Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
 what the machine shows of it, and `--place` gives it:

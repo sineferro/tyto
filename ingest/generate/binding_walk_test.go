@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/start/quantity"
 )
 
 // The bodies that can be no metric report and no software inventory are not walked for one, and one whose type is

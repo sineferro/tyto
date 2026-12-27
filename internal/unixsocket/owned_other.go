@@ -2,7 +2,7 @@
 
 //go:build !linux
 
-package node
+package unixsocket
 
 import (
 	"errors"
@@ -22,15 +22,15 @@ const sunPath = qemu.MaxSocket
 // with at most ten digits, and the socket's own name.
 const tempSocket = len("/.a4294967295/s")
 
-var errLong = errors.New("node: a socket path too long to bind or to dial")
+var errLong = errors.New("unixsocket: a socket path too long to bind or to dial")
 
 // link is os.Link, which a test may watch.
 var link = os.Link
 
-// listenSocket binds a socket where no one else may reach it, makes it its owner's alone, and only then links it at
+// ListenOwned binds a socket where no one else may reach it, makes it its owner's alone, and only then links it at
 // path: a chmod at the path would leave a window in which anyone may connect, and the umask is the whole process's. A
 // path too long to dial, or whose binding place would be, is refused before anything is made.
-func listenSocket(path string) (net.Listener, error) {
+func ListenOwned(path string) (net.Listener, error) {
 	dir := filepath.Dir(path)
 	if len(path) > sunPath || len(dir)+tempSocket > sunPath {
 		return nil, errLong
@@ -41,7 +41,7 @@ func listenSocket(path string) (net.Listener, error) {
 	}
 	defer os.RemoveAll(tmp)
 	at := filepath.Join(tmp, "s")
-	ln, err := listen("unix", at)
+	ln, err := net.Listen("unix", at)
 	if err != nil {
 		return nil, err
 	}

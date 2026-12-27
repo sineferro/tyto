@@ -17,6 +17,7 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
@@ -71,6 +72,61 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("network %+v, %v; want none", got.Network, err)
 		}
 	})
+	t.Run("metadata", func(t *testing.T) {
+		seeds := t.TempDir()
+		for text, want := range map[string]vm.Network{
+			"metadata: open":                  {Metadata: vm.MetadataOpen},
+			"metadata: \"127.0.0.1:8080\"":    {Metadata: "127.0.0.1:8080"},
+			"metadata: \"unix:/run/m%n\"":     {Metadata: "unix:/run/m%n"},
+			"metadata: \"unix:run/m\"":        {Metadata: "unix:DIR/run/m"},
+			"setup: " + seeds:                 {Setup: seeds},
+			"setup: ., tftp: .":               {Setup: "DIR", TFTP: "DIR"},
+			"tftp: ., metadata: \"[::1]:80\"": {TFTP: "DIR", Metadata: "[::1]:80"},
+		} {
+			for _, in := range []string{"network: {%s}\n", "cards: {a: {%s}}\n"} {
+				path := vmFile(t, "qemu: q\ndirectory: d\n"+fmt.Sprintf(in, text))
+				want := want
+				for _, s := range []*string{&want.Metadata, &want.Setup, &want.TFTP} {
+					*s = strings.ReplaceAll(*s, "DIR", filepath.Dir(path))
+				}
+				h, err := hostSettings(path)
+				if err != nil {
+					t.Errorf("%s: %v", text, err)
+					continue
+				}
+				got := h.Cards["a"]
+				if h.Network != nil {
+					got = *h.Network
+				}
+				if got != want {
+					t.Errorf("%s: %+v, want %+v", text, got, want)
+				}
+			}
+		}
+	})
+	for text, want := range map[string]string{
+		"network: {metadata: }":                      "metadata is open, or",
+		"network: {metadata: \"\"}":                  "metadata is open, or",
+		"network: {metadata: closed}":                "metadata is open, or",
+		"network: {metadata: \"http://h:80\"}":       "metadata is open, or",
+		"network: {setup: }":                         "metadata is open, or",
+		"network: {setup: absent}":                   "setup is a directory, and it is there",
+		"network: {setup: vm.yaml}":                  "setup is a directory, and it is there",
+		"network: {setup: ., metadata: open}":        "two services for one address",
+		"network: {setup: ., tap: tap0}":             "not for one on a tap or a cable",
+		"network: {metadata: open, tap: tap0}":       "not for one on a tap or a cable",
+		"cards: {a: {setup: ., socket: x, peer: y}}": "not for one on a tap or a cable",
+		"cards: {a: {setup: absent}}":                "setup is a directory, and it is there",
+		"cards: {a: {setup: .}, b: {setup: .}}":      "a guest is set up once",
+		"network: {setup: ., bootfile: b}":           "a boot file needs a directory",
+	} {
+		t.Run("refused: "+text, func(t *testing.T) {
+			if _, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\n"+text+"\n")); exit.Code(err) != 2 ||
+				!strings.Contains(err.Error(), want) {
+				t.Errorf("%v, want %q", err, want)
+			}
+		})
+	}
 	t.Run("T-HOST-085", func(t *testing.T) {
 		path := vmFile(t, "qemu: q\ndirectory: d\ncards:\n"+
 			"  \"1\": {socket: run/a%n, peer: /site/b, speed: 25000}\n"+
@@ -155,7 +211,18 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("one part for two slots: %v", err)
 		}
 	})
-	t.Run("a file has room for eight cards with all that one on sockets has, and eight slots with functions", func(t *testing.T) {
+	t.Run("a control socket", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("slots are for Linux")
+		}
+		path := vmFile(t, "qemu: q\ndirectory: d\nslots: {1: {part: c, vfio-user: /r/a, control: run/%n.control}}\n")
+		got, err := hostSettings(path)
+		want := vm.Slots{1: {Socket: "/r/a", Part: "c", Control: filepath.Join(filepath.Dir(path), "run/%n.control")}}
+		if err != nil || !reflect.DeepEqual(got.Slots, want) {
+			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
+		}
+	})
+	t.Run("a file has room for eight cards with all that one on sockets has, and eight slots with theirs", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
 			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n"+
@@ -167,9 +234,9 @@ func TestHostSettings(t *testing.T) {
 			text += "slots:\n"
 		}
 		for i := range slots {
-			text += fmt.Sprintf("  %d:\n    part: card%d\n    vfio-user: /site/c%d\n"+
+			text += fmt.Sprintf("  %d:\n    part: card%d\n    control: /site/o%d\n    vfio-user: /site/c%d\n"+
 				"    functions:\n      count: 15\n      vfio-user: /site/c%d.%%f\n",
-				i+1, i, i, i)
+				i+1, i, i, i, i)
 		}
 		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots {
 			t.Errorf("settings %+v, %v", got, err)
@@ -247,6 +314,9 @@ func TestHostSettings(t *testing.T) {
 		"a part that is nothing":                   "{1: {vfio-user: /r/x, part: }}",
 		"a part of no name":                        "{1: {vfio-user: /r/x, part: \"\"}}",
 		"a part with no socket":                    "{1: {part: c}}",
+		"a control socket that is nothing":         "{1: {vfio-user: /r/x, part: c, control: }}",
+		"a control socket of no name":              "{1: {vfio-user: /r/x, part: c, control: \"\"}}",
+		"a control socket of no part":              "{1: {vfio-user: /r/x, control: /r/y}}",
 		"functions that are nothing":               "{1: {vfio-user: /r/x, functions: }}",
 		"functions that are none":                  "{1: {vfio-user: /r/x, functions: {}}}",
 		"functions of no count":                    "{1: {vfio-user: /r/x, functions: {count: 0, vfio-user: /r/x%f}}}",
@@ -493,6 +563,17 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a seed that cannot be served is named, and a program that cannot lead a guest to it is told of as that",
+		func(t *testing.T) {
+			for want, err := range map[string]error{"setup: the seed of node-3: user_data: ": &cloudinit.SeedError{
+				Machine: "node-3", File: "user_data", Err: errors.New("why")},
+				"cannot lead a guest to a service": vm.ErrNoMetadata} {
+				got := hostRefused(errors.Join(node.ErrHost, err), true)
+				if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
+					t.Errorf("the refusal is %v, want %s in it", got, want)
+				}
+			}
+		})
 	t.Run("a program without the device of a slot is told of as that", func(t *testing.T) {
 		if err := hostRefused(errors.Join(node.ErrHost, vm.ErrNoSlots), true); !strings.Contains(err.Error(), "vfio-user-pci") {
 			t.Errorf("the refusal is %v", err)
@@ -539,6 +620,16 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a control socket is found among those that come to one name, and is no function", func(t *testing.T) {
+		h := &node.HostVM{Slots: vm.Slots{1: {Socket: "/r/%n1", Part: "c", Control: "/r/%n"}}}
+		if meets(h, 1, 10) || !meets(h, 1, 11) { // the control socket of node 11
+			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
+		}
+		var log strings.Builder
+		if err := crowded(Env{Stderr: &log}, h.Slots, vm.MaxFunctions); err != nil || log.Len() != 0 {
+			t.Errorf("as many plain slots as there may be: %v, %q", err, log.String())
+		}
+	})
 	t.Run("the functions of all nodes are counted together, the plain slots' too", func(t *testing.T) {
 		for _, c := range []struct {
 			slots, virtual, nodes int
@@ -576,7 +667,7 @@ func TestHostRefused(t *testing.T) {
 	t.Run("several nodes do not share a socket", func(t *testing.T) {
 		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
 			for _, h := range []*node.HostVM{{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}},
-				{Slots: vm.Slots{1: {Socket: socket}}}} {
+				{Slots: vm.Slots{1: {Socket: socket}}}, {Slots: vm.Slots{1: {Socket: "/r/%n", Part: "c", Control: socket}}}} {
 				if got := shares(h); got != want {
 					t.Errorf("%s of %+v is shared = %v, want %v", socket, h, got, want)
 				}

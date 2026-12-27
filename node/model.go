@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/ingest/generate"
@@ -48,7 +48,7 @@ type model struct {
 func (n *Node) modelOf(bp *blueprint.Blueprint, r *admission.Resolved, t *recorded.Tree) (*model, error) {
 	mo := &model{pl: r.Platform(), tree: r.Tree(), bundle: r.Bundle(), computer: bp.Computer, host: bp.Host, hosted: bp.Hosted}
 	made, err := bp.Model(r, t, blueprint.Settings{Clock: n.clk, Index: n.index, Seed: n.cfg.Seed, Ledger: n.ledger,
-		Attesting: n.att, NextID: func() int { return int(mo.ids.Add(1)) }})
+		Attesting: n.att, NextID: func() int { return int(mo.ids.Add(1)) }, Numbers: n.cfg.numbers})
 	if err != nil {
 		return nil, err
 	}

@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/admitted"
 )
 

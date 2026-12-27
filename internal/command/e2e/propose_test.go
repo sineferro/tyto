@@ -19,9 +19,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/roost/characterize"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/authortest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/command"
@@ -411,7 +411,7 @@ func TestPropose(t *testing.T) {
 			set := string(readFile(t, dir, "platforms/scaf/controllers/bmc/L1.yaml"))
 			hw := string(readFile(t, dir, "platforms/scaf/hardware.yaml"))
 			row := "  - at: \"" + inlet + "\"\n    source: \"q:chassis.chassis-1-sensors-inlet-reading\"\n"
-			sig := "  chassis.chassis-1-sensors-inlet-reading:\n    from: \"24.5\"\n"
+			sig := "  chassis.chassis-1-sensors-inlet-reading:\n    from: \"24.5\"\n    kind: temperature\n"
 			if !strings.Contains(set, row) || !strings.Contains(hw, sig) {
 				t.Fatalf("the scaffold does not bind the inlet as the test takes it to:\n%s\n%s", set, hw)
 			}
@@ -422,8 +422,8 @@ func TestPropose(t *testing.T) {
 		t.Run("a gauge no row binds is proposed a signal at its reading and a row in its controller's set", func(t *testing.T) {
 			fs := of(fragments(t, proposals(t, unbound(t))), characterize.Quantity)
 			sig := yamlOf(fs, characterize.Quantity, "/signals/chassis.chassis-1-sensors-inlet-reading")
-			if sig != "from: \"24.5\"\n" {
-				t.Errorf("signal %q, want the captured reading", sig)
+			if sig != "from: \"24.5\"\nkind: temperature\n" {
+				t.Errorf("signal %q, want the captured reading and what it is", sig)
 			}
 			if slices.ContainsFunc(fs, func(f fragment) bool { return f.At == "/components/chassis" }) {
 				t.Errorf("proposals %+v, want no chassis where the tree has one", fs)
@@ -496,7 +496,8 @@ func TestPropose(t *testing.T) {
 			writeFile(t, taken, "platforms/scaf/controllers/bmc/L1.yaml", regexp.MustCompile(
 				`(?m)^ *- at: "`+regexp.QuoteMeta(inlet)+`"\n +source: "[^"]*"\n +form: as-captured\n`).ReplaceAllString(set, ""))
 			writeFile(t, taken, "platforms/scaf/hardware.yaml", regexp.MustCompile(
-				`(?m)^ +chassis\.chassis-1-sensors-inlet-reading:\n +from: "[^"]*"\n`).ReplaceAllString(hw, ""))
+				`(?m)^ +chassis\.chassis-1-sensors-inlet-reading:\n +from: "[^"]*"\n +kind: temperature\n`).
+				ReplaceAllString(hw, ""))
 			counted(t, taken, "chassis.[cs][hy]*[st]-[ib]*")
 			if code, said := check(t, taken); code != 0 {
 				t.Fatalf("roost check exited %d on the roost the case needs: %s", code, said)
@@ -2211,7 +2212,7 @@ func TestExponentReadings(t *testing.T) {
 			dir := captured(t, lit)
 			for file, cut := range map[string]string{
 				set:      "  - at: \"" + at + "\"\n    source: \"q:" + id + "\"\n",
-				hardware: "  " + id + ":\n    from: \"" + from + "\"\n",
+				hardware: "  " + id + ":\n    from: \"" + from + "\"\n    kind: temperature\n",
 			} {
 				was := string(readFile(t, dir, file))
 				if !strings.Contains(was, cut) {
@@ -2220,7 +2221,7 @@ func TestExponentReadings(t *testing.T) {
 				writeFile(t, dir, file, strings.Replace(was, cut, "", 1))
 			}
 			fs := of(fragments(t, proposals(t, dir)), characterize.Quantity)
-			if got := yamlOf(fs, characterize.Quantity, "/signals/"+id); got != "from: \""+from+"\"\n" {
+			if got := yamlOf(fs, characterize.Quantity, "/signals/"+id); got != "from: \""+from+"\"\nkind: temperature\n" {
 				t.Errorf("signal %q, want one from %s", got, from)
 			}
 			closes(t, dir, characterize.Quantity)

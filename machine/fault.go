@@ -42,7 +42,7 @@ func (a Replace) form(m *Core, _ Source) (scope, bool) {
 			return scope{}, false
 		}
 	}
-	return scope{}, m.isPart(a.Component) && bound && unpadded(a.Serial) != "" && savable(a.Serial)
+	return scope{}, m.isPart(a.Component) && bound && printable(a.Serial) == nil
 }
 
 // do puts a new part in place of one: reseated, with its identity, and with no fault the old one had standing, on

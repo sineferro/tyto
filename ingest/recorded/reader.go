@@ -7,10 +7,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/controller"
 )
 

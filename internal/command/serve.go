@@ -72,18 +72,22 @@ computer's system that Redfish shows with a unicast address of its own, at most 
 a default address, made apart for each node, where there is none). A card leads nowhere unless the mapping network says
 where the first does: tap (the name of a tap that you made without a script; %n stands for the node's number) or else
 the user network, unrestricted, with tftp (a directory to serve), bootfile (the name in it that a network boot fetches)
-and http (an http or https address that an HTTP boot fetches from); network: {} is the user network alone. The mapping
-cards takes its place and says it of each card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as
-above, outside: true for the user network alone, socket and peer for a cable (the unix datagram socket of this end and
-that of the other), speed, in Mb/s, that the guest reads of the card, and model, virtio by default or e1000e, an Intel
-card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is in the
-guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device, and
-functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at most
-128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the platform's
-hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the host does
-not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
+and http (an http or https address that an HTTP boot fetches from); network: {} is the user network alone. There the
+guest finds nothing at a cloud's metadata address, 169.254.169.254, unless metadata is open or names a service of yours
+(unix: and a socket's path, or a host and port), or setup a directory of seeds for cloud-init. The mapping cards takes
+its place and says it of each card, by the Id of its EthernetInterface: tap, tftp, bootfile, http, metadata and setup
+as above, outside: true for the user network alone, socket and peer for a cable (the unix datagram socket of this end
+and that of the other), speed, in Mb/s, that the guest reads of the card, and model, virtio by default or e1000e, an
+Intel card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is
+in the guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device,
+and functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at
+most 128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the
+platform's hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the
+host does not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
 need listen, and the node connects anew when it comes back, or at the next start for a device with virtual functions.
-Slots are for Linux alone. With state-port: true the guest
+Beside part, control is the unix socket on which that program is told the serial number, the part number and the
+addresses of the part before each connection; where it does not take them the slot stays empty, and the host starts
+without it. Slots are for Linux alone. With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
@@ -134,6 +138,15 @@ same 508 reserved ones, so the last node's number times the capture's addresses 
 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
 node N of one run of them all has. Its addresses are the ones given, whatever its number.
+
+--identity names a YAML file of numbers that parts of a modelled node start with, any of their kind, real ones too. Under
+nodes, by the node's number and then the part's name in the platform's hardware.yaml, it gives serial, part-number, uuid, guid,
+mac.<port> and guid.<port>, as machine-replace takes them. The other addresses of a part follow one that is given, as in a new
+part. All else is as without the file: the node's own under --deployment-id or --count, and the capture's otherwise. A number
+that no row of the platform gives the part, a text that is no number of its kind, the MAC address of a group, a part or a
+node that is not there, one address given twice or that another part keeps, and a serial number that IPMI cannot show end the
+start with exit 2, naming the place and never the number. With --node-number and no --count the file may name the nodes from
+1 to 64 that others serve: the log says how many.
 
 --place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
 place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is

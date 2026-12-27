@@ -33,6 +33,7 @@ func replayBackend() operator.Backend {
 	b := fullBackend(new(int))
 	b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil, nil
 	b.Power, b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation = nil, nil, nil, nil, nil, nil
+	b.Ask = nil
 	b.IPMILog = nil
 	return b
 }
@@ -61,7 +62,7 @@ func TestDocumentGolden(t *testing.T) {
 	t.Run("the document holds nothing a node that lacks a part cannot do", func(t *testing.T) {
 		full, replay := string(document(t, fullBackend(new(int)))), string(document(t, replayBackend()))
 		for _, id := range []string{"machine-button", "machine-power", "machine", "machine-changes",
-			"machine-structure", "machine-presentation", "controller-clocks",
+			"machine-structure", "machine-presentation", "graphql", "controller-clocks",
 			"controller-reset", "level", "snapshot", "snapshot-take", "snapshot-taken", "restore"} {
 			if !strings.Contains(full, `"operationId":"`+id+`"`) || strings.Contains(replay, `"operationId":"`+id+`"`) {
 				t.Errorf("%s is in the full document and not the replay one: want both", id)
@@ -97,12 +98,20 @@ func TestDocumentShape(t *testing.T) {
 	t.Run("every operation needs the token; a 400 and a 409 give a reason, others no body", func(t *testing.T) {
 		for path, item := range doc.Paths {
 			for method, op := range item {
-				if len(op.Security) != 1 || op.Responses["401"].Content != nil || op.Responses["default"].Content != nil {
+				asks := path == graphqlAt // whose refusals have a form of their own
+				if len(op.Security) != 1 || !asks && op.Responses["401"].Content != nil ||
+					op.Responses["default"].Content != nil {
 					t.Errorf("%s %s: security %v, 401 content %v", method, path, op.Security, op.Responses["401"].Content)
 				}
 				for code, r := range op.Responses {
 					reason := code == "400" || code == "409"
 					got := r.Content["application/json"].Schema.Ref
+					if asks {
+						if code[0] != '2' && got != "#/components/schemas/Unanswered" {
+							t.Errorf("%s %s answers %s with the body %v", method, path, code, r.Content)
+						}
+						continue
+					}
 					if code[0] != '2' && (reason && got != "#/components/schemas/Reason" || !reason && r.Content != nil) {
 						t.Errorf("%s %s answers %s with the body %v", method, path, code, r.Content)
 					}
@@ -113,8 +122,12 @@ func TestDocumentShape(t *testing.T) {
 	t.Run("every 200 is JSON, and a snapshot the node refuses is a 409", func(t *testing.T) {
 		for path, item := range doc.Paths {
 			for method, op := range item {
-				if r, ok := op.Responses["200"]; ok && len(r.Content) != 1 {
-					t.Errorf("%s %s answers 200 with content %v, want application/json", method, path, r.Content)
+				types := 1
+				if path == graphqlAt {
+					types = 2 // GraphQL's own beside it
+				}
+				if r, ok := op.Responses["200"]; ok && len(r.Content) != types {
+					t.Errorf("%s %s answers 200 with content %v, want %d types", method, path, r.Content, types)
 				}
 			}
 		}

@@ -12,7 +12,7 @@ code and their guides are.
 ## `tyto`
 
 ```text
-usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci [flags], tyto fw probe [flags], or tyto --version
+usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci|device|gpus [flags], tyto fw probe [flags], or tyto --version
 
 Usage:
   tyto [flags]
@@ -561,7 +561,9 @@ Usage:
 Available Commands:
   check       Check a roost
   compare     Prove that what tyto serves of a roost is what was captured
+  device      Print cuckoo's file of a part that a guest lists
   gaps        List what a capture shows that the roost does not say
+  gpus        Print owlet's file of the GPUs of a machine
   init        Make a directory a roost
   pci         Write a platform's PCI layout from listings, or compare them with it
   scaffold    Write a platform tree from a sanitized capture
@@ -681,6 +683,47 @@ Flags:
   -h, --help[=true|false]   help for compare
       --roost string        the roost; the working directory by default (default ".")
       --set string          the sets to compare, comma-separated, each <tree>/<controller>/<level>; every set that lists captures, by default
+```
+
+## `tyto roost device`
+
+```text
+Print the file by which cuckoo serves a part of the machine, such as a GPU, as a device that a guest's PCI bus
+lists and that does nothing: its kind ListedDevice. The part is one of the platform's hardware.yaml that a function of the
+platform's PCI layout names, at the bundle given and of the computer that the BMC powers.
+
+  from the roost   the part's name; the ids, the class, the subsystem, the revision, the best link and the trained link of its
+                   function; and with --machine the serial number that the part has in that machine
+  from --with      whatever else the file may hold, as pci.memory and vpd, which no roost has. The best link, pci.maxLink, is
+                   required, and comes from here where the layout does not say it
+
+A subsystem or a revision that the layout does not say is left out, and so is a trained link that was down when it was listed.
+Of a part with several functions the file is of the one with the lowest address that is no bridge, as such a device has one
+function, and says how many are left out.
+
+--with names a YAML file with members as the file is to have them. They are put in as they are written. One that comes from
+the roost is refused there.
+
+The platform is started as tyto serve starts it, without a listener, and refused as serve refuses it.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag, a part that the platform does not have, a directory that cannot be
+      used, or a file of --with that cannot be read or put in
+  4   the roost or the start is refused, or the roost and --with lack what the file needs
+  5   internal error
+
+Usage:
+  tyto roost device [flags]
+
+Flags:
+      --bundle string       the bundle of the tree; the tree's only one, by default
+  -h, --help[=true|false]   help for device
+      --machine string      the machine of the roost whose serial number of the part is written; without it none is
+      --part string         the part, a component of the platform's hardware.yaml; required
+      --platform string     the platform tree; required
+      --roost string        the roost; the working directory by default (default ".")
+      --with FILE           a YAML file of what the roost does not say
 ```
 
 ## `tyto roost gaps`
@@ -820,6 +863,48 @@ Flags:
       --waivers string         a file of waivers for residual findings, as capture verify takes it
 ```
 
+## `tyto roost gpus`
+
+```text
+Print the file by which owlet shows a guest the GPUs of the machine through NVML: its kind GPUs. The GPUs are
+the parts of the kind gpu in the platform's hardware.yaml, 1 to 8, in the order of their PCI addresses, as in NVML; those that the
+PCI layout does not have come last, by their names.
+
+  from the roost   the GPUs; the keys of the state port for their UUID, serial number, part number, fabric GUID, power state and
+                   health, each where the port of this platform tells it of one of them; those of the temperature, the power and
+                   the module, by the kind of a signal of the GPUs, and of the slot and the tray, by that of a signal of the
+                   GPUs, of a part that carries them all or of the chassis, each where one signal alone fits; the faults of a
+                   lost GPU; and as the NVLinks of a GPU the parts with a link that name it as their board, by the numbers at
+                   the end of their names
+  from --with      the member mokka, which says what NVML has of the product, as its memory and its driver: required, with its
+                   version and system.driver_version. And the keys that the roost does not settle: that of the serial number of
+                   the chassis, and of each fact above that no signal has the kind of, or several
+
+--with names a YAML file with members as the file is to have them. They are put in as they are written. One that comes from
+the roost is refused there, and so is a key that the state port of this platform cannot tell. A comment at the top lists the
+signals that fit a key which is not in the file, and those of the GPUs that have no kind and that no key names. The far end of a
+link is not in the file, as no roost has it.
+
+The platform is started as tyto serve starts it, without a listener, and refused as serve refuses it.
+
+Exit codes:
+  0   done
+  2   usage error: a bad flag, a part that the platform does not have, a directory that cannot be
+      used, or a file of --with that cannot be read or put in
+  4   the roost or the start is refused, or the roost and --with lack what the file needs
+  5   internal error
+
+Usage:
+  tyto roost gpus [flags]
+
+Flags:
+      --bundle string       the bundle of the tree; the tree's only one, by default
+  -h, --help[=true|false]   help for gpus
+      --platform string     the platform tree; required
+      --roost string        the roost; the working directory by default (default ".")
+      --with FILE           a YAML file of what the roost does not say, at least mokka; required
+```
+
 ## `tyto roost init`
 
 ```text
@@ -939,10 +1024,10 @@ a capture that lacks it. What is written, as new files under platforms/<platform
                                   shows no trace of is not written; a join waits for the host's boot where the capture
                                   shows the host on and past its POST, and answers always where it does not
   hardware.yaml                   the computer, a signal for each gauge and discrete reading the capture shows that holds
-                                  it, an exponent form's as its plain decimal or, past what one holds, as captured, the
-                                  wiring and statechart the model needs, and the state its boot completes at where the capture
-                                  shows the host on and past its POST; a counter is left to gaps --propose, which judges the
-                                  rate one capture cannot show
+                                  it, an exponent form's as its plain decimal or, past what one holds, as captured, with
+                                  its kind where the capture proves one, the wiring and statechart the model needs, and the
+                                  state its boot completes at where the capture shows the host on and past its POST; a
+                                  counter is left to gaps --propose, which judges the rate one capture cannot show
   bundles/b1.yaml                 the one bundle, each controller at its level
   controllers/<id>/<level>.yaml   a set for each controller: the BMC's names the capture, with its image key where the family
                                   reads one and the level of each relayed controller that answered, as the family's key reads
@@ -1059,18 +1144,22 @@ computer's system that Redfish shows with a unicast address of its own, at most 
 a default address, made apart for each node, where there is none). A card leads nowhere unless the mapping network says
 where the first does: tap (the name of a tap that you made without a script; %n stands for the node's number) or else
 the user network, unrestricted, with tftp (a directory to serve), bootfile (the name in it that a network boot fetches)
-and http (an http or https address that an HTTP boot fetches from); network: {} is the user network alone. The mapping
-cards takes its place and says it of each card, by the Id of its EthernetInterface: tap, tftp, bootfile and http as
-above, outside: true for the user network alone, socket and peer for a cable (the unix datagram socket of this end and
-that of the other), speed, in Mb/s, that the guest reads of the card, and model, virtio by default or e1000e, an Intel
-card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is in the
-guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device, and
-functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at most
-128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the platform's
-hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the host does
-not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
+and http (an http or https address that an HTTP boot fetches from); network: {} is the user network alone. There the
+guest finds nothing at a cloud's metadata address, 169.254.169.254, unless metadata is open or names a service of yours
+(unix: and a socket's path, or a host and port), or setup a directory of seeds for cloud-init. The mapping cards takes
+its place and says it of each card, by the Id of its EthernetInterface: tap, tftp, bootfile, http, metadata and setup
+as above, outside: true for the user network alone, socket and peer for a cable (the unix datagram socket of this end
+and that of the other), speed, in Mb/s, that the guest reads of the card, and model, virtio by default or e1000e, an
+Intel card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads nowhere. The mapping slots says what is
+in the guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on which another program serves a PCI device,
+and functions, for one with virtual functions: their count and vfio-user, the socket of each, %f in it its number, at
+most 128 functions over all slots; and part, for a device that follows a part of the machine, by its name in the
+platform's hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the
+host does not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
 need listen, and the node connects anew when it comes back, or at the next start for a device with virtual functions.
-Slots are for Linux alone. With state-port: true the guest
+Beside part, control is the unix socket on which that program is told the serial number, the part number and the
+addresses of the part before each connection; where it does not take them the slot stays empty, and the host starts
+without it. Slots are for Linux alone. With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
@@ -1122,6 +1211,15 @@ same 508 reserved ones, so the last node's number times the capture's addresses 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
 node N of one run of them all has. Its addresses are the ones given, whatever its number.
 
+--identity names a YAML file of numbers that parts of a modelled node start with, any of their kind, real ones too. Under
+nodes, by the node's number and then the part's name in the platform's hardware.yaml, it gives serial, part-number, uuid, guid,
+mac.<port> and guid.<port>, as machine-replace takes them. The other addresses of a part follow one that is given, as in a new
+part. All else is as without the file: the node's own under --deployment-id or --count, and the capture's otherwise. A number
+that no row of the platform gives the part, a text that is no number of its kind, the MAC address of a group, a part or a
+node that is not there, one address given twice or that another part keeps, and a serial number that IPMI cannot show end the
+start with exit 2, naming the place and never the number. With --node-number and no --count the file may name the nodes from
+1 to 64 that others serve: the log says how many.
+
 --place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
 place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is
 refused.
@@ -1149,8 +1247,10 @@ Flags:
       --emulate string                the controllers to run from their own firmware images in an emulator, as the platform tree's emulation file for each says: bmc, hmc, or both as bmc,hmc. The node still listens on --addr and --ipmi-addr and hands what comes, unread, to an emulated bmc's own services, so that only faults of a connection or a datagram apply, and the operator's calls on the simulated controller are refused. An emulated hmc answers what the bmc relays to it. Needs --image and --vm, whose file gives emulator (the program that runs the image, required) and directory (required); only with a modelled node. The emulator runs in its seccomp sandbox, which Linux alone has: elsewhere give --no-sandbox
       --end-with-stdin[=true|false]   end the run, as SIGTERM does, once standard input ends, which it reads and drops: a program that holds the other end of a pipe has the node end with it, however it ends itself
       --family string                 the capture's controller family; the one the capture records, by default; only with --replay
+      --graphql[=true|false]          have the operator API of a modelled node answer questions in GraphQL, each of which takes some memory while it is answered (default true)
   -h, --help[=true|false]             help for serve
       --host-program string           a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
+      --identity string               YAML file of numbers that parts of the nodes start with, real ones too: under nodes, by the node's number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes them; what is left out follows from an address given or is as without the file; only with a modelled node
       --image controller=FILE         the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
       --insecure-files[=true|false]   take the files of --accounts, --admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or write them
       --inventory string              the file to write each node's record to

@@ -6,9 +6,9 @@ import (
 	"cmp"
 	"errors"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/format/roostdir"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"

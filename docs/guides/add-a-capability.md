@@ -66,6 +66,9 @@ A capability is proved on a machine in the test roost, `testing/roost/`, whose v
    `model.txt`, `telemetry.txt`, `ipmi.txt`, `host.txt` or `emulated.txt`): a scenario of the test roost that no such
    line names fails `go test ./internal/dev/gatecheck`.
 
+Most files there are a copy of roost's, and `go test ./testing/local` fails where one differs. Add new files rather than change
+those, and name them in the list of `testing/local/local_test.go`.
+
 [first-roost.md][roost: first-roost.md] walks through the shapes of these files. Check the roost, then run its scenarios:
 
 ```
@@ -102,7 +105,7 @@ Then run the checks in each repository, judged by exit code, over the changed pa
 test -z "$(gofmt -l .)"
 go vet ./... && go vet -tags testhooks ./...
 make lint spdx
-PKGS='./controller/capability ./node'     # in roost: PKGS='./platform ./format/... ./characterize/...'
+PKGS='./controller/capability ./node'     # in roost: PKGS='./platform ./format/... ./start/... ./characterize/...'
 go test -tags testhooks $PKGS && go test $PKGS
 ```
 

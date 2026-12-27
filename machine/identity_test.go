@@ -171,11 +171,12 @@ func TestReplaceIdentity(t *testing.T) {
 			t.Errorf("the serial number is %q", got)
 		}
 	})
-	t.Run("an address that the machine has is not drawn", func(t *testing.T) {
+	t.Run("an address that the machine has is not drawn, nor are its neighbours then", func(t *testing.T) {
 		first := once["gpu1.mac.1"]
 		held := maps.Clone(numbers)
 		held["nic1.mac.1"] = strings.ToLower(strings.ReplaceAll(first, ":", "-"))
-		if got := replaced(t, numbered(held), "SN-1"); got["gpu1.mac.1"] == first || got["gpu1.mac.2"] != once["gpu1.mac.2"] {
+		if got := replaced(t, numbered(held), "SN-1"); got["gpu1.mac.1"] == first ||
+			got["gpu1.mac.2"] == once["gpu1.mac.2"] || !strings.HasPrefix(got["gpu1.mac.2"], "02:5A:5A:") {
 			t.Errorf("beside a part that has it: %v, and first %v", got, once)
 		}
 		m := build(t, numbered(numbers))
@@ -184,7 +185,7 @@ func TestReplaceIdentity(t *testing.T) {
 			t.Errorf("both ports have %s, which the act states of the second", got)
 		}
 	})
-	t.Run("what the act states is the new part's, and the rest is drawn", func(t *testing.T) {
+	t.Run("what the act states is the new part's, its neighbours follow it, and the rest is drawn", func(t *testing.T) {
 		m := build(t, numbered(numbers))
 		const mine = "0200.5eab.cdef"
 		given := stating("gpu1.mac.1", mine)
@@ -200,7 +201,8 @@ func TestReplaceIdentity(t *testing.T) {
 			t.Errorf("the numbers change in no order: %v", events)
 		}
 		want := maps.Clone(once)
-		want["gpu1.mac.1"] = "02:00:5E:AB:CD:EF" // as the old one was written
+		maps.Copy(want, map[string]string{"gpu1.mac.1": "02:00:5E:AB:CD:EF", "gpu1.mac.2": "02:00:5E:AB:CD:F0", // as the old one
+			"gpu1.guid": "02005e0300abcdee", "gpu1.guid.2": "02005e0300abcdee", "gpu1.guid.1": "02005e0300abcdef"})
 		for id := range numbers {
 			if got := numberOf(m, id); got != want[id] {
 				t.Errorf("%s is %q, want %q", id, got, want[id])
@@ -226,12 +228,15 @@ func TestReplaceIdentity(t *testing.T) {
 		for id, text := range map[string]string{"gpu1.part-number": "  ",
 			"gpu1.guid.3": "02005e0300002001", "nic1.mac.1": port,
 			"gpu1.serial": "SN-2", "gpu1.temp0": "41", "gpu1.guid.7": "02005e0300002001", "gpu1.uuid": "any text",
-			"gpu1.guid": "02005e003001"} {
+			"gpu1.guid": "02005e003001", "gpu1.guid.1": "03005e0300002001", "gpu1.guid.2": "01005efffe002002"} {
 			acts = append(acts, swap("SN-1", stating(id, text)))
 		}
 		for _, text := range []string{"N/A", "03:00:5E:00:20:01", "00:00:00:00:00:00", "", "zz-02005e003001",
 			"02:00:5E:00:30:01 02:00:5E:00:30:02"} {
 			acts = append(acts, swap("SN-1", stating("gpu1.mac.1", text)))
+		}
+		for _, control := range []string{"A\nB", "A\x00", "\x7f", "A\u0085B"} {
+			acts = append(acts, swap(control, nil), swap("SN-1", stating("gpu1.part-number", control)))
 		}
 		refusedAll(t, m, machine.Invalid, acts...)
 		mustDo(t, m, swap("SN-1", stating("gpu1.uuid", uuid)), machine.Applied)
@@ -297,6 +302,7 @@ func TestReplaceIdentity(t *testing.T) {
 		}
 		long := strings.Repeat("x", statekey.MaxText+1)
 		mustDo(t, m, swap("SN-2", stating("gpu1.part-number", long)), machine.Invalid)
+		mustDo(t, m, swap("SN-2", stating("gpu1.part-number", "A\nB")), machine.Invalid)
 	})
 	t.Run("another serial number tells of no new part", func(t *testing.T) {
 		m, o := build(t, numbered(numbers)), numbered(nil)
@@ -387,4 +393,65 @@ func TestReplaceIdentity(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestKept(t *testing.T) {
+	const uuid = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
+	state := map[statekey.Key]machine.Value{}
+	for id, text := range map[string]string{"nic1.mac.1": "02:00:5e:00:20:01", "nic1.mac.2": "02:00:5e:00:20:02",
+		"nic1.guid": "02005e0300002000", "nic1.guid.2": "02005e0300002002", "nic1.guid.7": "1122334455667701",
+		"nic1.serial": "SN-1", "nic1.uuid": "N/A", "gpu1.guid.1": "02005e0300002001", "gpu1.guid.2": "02005e0300003001",
+		"gpu1.uuid": uuid, "gpu1.serial": "SN-2"} {
+		state[statekey.Quantity(id)] = valid(text)
+	}
+	parts := machine.PartsOf(&platform.Hardware{}, state)
+	for name, c := range map[string]struct {
+		id, text string
+		with     string // what is stated of gpu1.guid.2
+		kept     bool
+	}{
+		"another part's, in another form":            {id: "nic1.mac.1", text: "0200.5e00.3001", kept: true},
+		"another part's that has one stated":         {id: "nic1.mac.1", text: "02:00:5e:00:30:01", with: "02005e0300004001"},
+		"its own from the start, which another has":  {id: "nic1.mac.1", text: "02:00:5e:00:20:01"},
+		"one that its other port moves away from":    {id: "nic1.mac.1", text: "02:00:5e:00:20:02"},
+		"its other port's, which does not follow it": {id: "nic1.guid.2", text: "1122334455667701", kept: true},
+		"its port's, which the card may have":        {id: "nic1.guid", text: "1122334455667701"},
+		"another part's UUID":                        {id: "nic1.uuid", text: uuid},
+		"another part's serial number":               {id: "nic1.serial", text: "SN-2"},
+	} {
+		k := statekey.Quantity(c.id)
+		stated := map[statekey.Key]string{k: c.text}
+		if c.with != "" {
+			stated[statekey.Quantity("gpu1.guid.2")] = c.with
+		}
+		if got, kept := parts.Kept(stated); kept != c.kept || kept && got != k {
+			t.Errorf("%s: %q, %v", name, got, kept)
+		}
+	}
+}
+
+// A number that two keys started with is, in a text, that of the key that has it in this form. Where two have it so and are not
+// one now, the text tells of neither, and none is taken for the other through the address that both are made from.
+func TestRenamesApart(t *testing.T) {
+	keyed := func(numbers map[string]string) map[statekey.Key]string {
+		out := map[statekey.Key]string{}
+		for id, text := range numbers {
+			out[statekey.Quantity(id)] = text
+		}
+		return out
+	}
+	begun := map[string]string{"nic1.mac.1": "02:00:5e:00:20:01", "nic1.guid.1": "02005e0300002001",
+		"nic1.guid.2": "02005e0300007001", "psu1.guid.2": "02005e0300007001"}
+	state := map[statekey.Key]machine.Value{}
+	for k, text := range keyed(begun) {
+		state[k] = valid(text)
+	}
+	renamed := machine.PartsOf(&platform.Hardware{}, state).Renames(keyed(map[string]string{"nic1.mac.1": "02:00:5e:00:30:01",
+		"nic1.guid.1": "02005e0300004001", "nic1.guid.2": "02005e0300005001"}))
+	for text, want := range map[string]string{"mac 02005E002001": "mac 02005E003001", "0x02005e0300002001": "0x02005e0300004001",
+		"02005e0300007001": ""} {
+		if got, _, ok := renamed(text); got != want || ok != (want != "") {
+			t.Errorf("%s is written as %q, %v, want %q", text, got, ok, want)
+		}
+	}
 }

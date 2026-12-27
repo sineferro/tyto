@@ -67,9 +67,11 @@ type StructureSource struct {
 }
 
 // StructureSignal is a signal, and the computer or the part that it is of. An input takes its value from outside the machine.
+// Kind is what it is, as a temperature, where the hardware file says so.
 type StructureSignal struct {
 	Signal string `json:"signal"`
 	Owner  string `json:"owner"`
+	Kind   string `json:"kind,omitempty"`
 	Input  bool   `json:"input,omitempty"`
 }
 

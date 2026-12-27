@@ -1,0 +1,29 @@
+# Made by tyto roost gpus of platforms/integrity at the bundle b1. Make it again rather than edit it.
+# The roost does not say what these keys measure. Name those to show below keys, by --with:
+#   q:{gpu}.power0
+apiVersion: owlet/v0
+kind: GPUs
+gpus: [accel2, accel1, accel10]
+keys:
+  uuid: q:{gpu}.uuid
+  serialNumber: q:{gpu}.serial
+  partNumber: q:{gpu}.part-number
+  pciAddress: '{gpu}.pci-address'
+  health: '{gpu}.health'
+  temperature: "q:{gpu}.temp0"
+  slot: "q:nic1.slot"
+faults:
+  f:{gpu}.absent: lost
+  f:{gpu}.dark: lost
+  "f:{gpu}.misseat": lost
+links:
+  - widthKey: '{gpu}-link2.link-width'
+  - widthKey: '{gpu}-link10.link-width'
+mokka:
+  version: "1.0"
+  system: {driver_version: "999.10", nvml_version: "13.999.10"}
+  device_defaults:
+    name: Invented accelerator
+    pci: {device_id: 0x0002bbbb, subsystem_id: 0x0001bbbb}
+  nvlink:
+    defaults: {duty_cycle: 1e-30} # no traffic

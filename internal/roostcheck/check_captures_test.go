@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/admission"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 )
 

@@ -67,7 +67,8 @@ var fieldTexts = map[string]map[string]string{
 		"at":    "When the act is due. One that has gone by is due now. Give this or `after`.",
 		"body":  "The body that the act takes.",
 	},
-	"Advance": {"by": "How far to go, over `0s` and up to `24h`."},
+	"Advance":  {"by": "How far to go, over `0s` and up to `24h`."},
+	"Answered": {"data": "The answer, in the form of the question.", "extensions": "What all of the answer is of."},
 	"AppendLog": {"controller": aController, "entry": "The name of the entry in the controller set.", "log": "The " +
 		"name of the log in the controller set."},
 	"ApplyFails": {"controller": aController, "message": "The id of the message to show, one that the controller set " +
@@ -287,7 +288,10 @@ var fieldTexts = map[string]map[string]string{
 	"StructureSignal": {
 		"signal": aSignal,
 		"owner":  "The computer or the part that it is of, or `node`. Empty when that is not known.",
-		"input":  "True for one that takes its value from outside the machine. Not here for any other.",
+		"kind": "What it is, in the one unit that the kind has: `temperature` (degrees Celsius), `power` (watts), " +
+			"`energy` (joules), `voltage` (volts), `current` (amperes) or `rotation` (revolutions per minute), or with no " +
+			"unit `module`, `slot` or `tray-index`. More kinds may come. Not here where the hardware file does not say.",
+		"input": "True for one that takes its value from outside the machine. Not here for any other.",
 	},
 	"MachinePresentation": {
 		"life":               aLife,
@@ -344,7 +348,10 @@ var fieldTexts = map[string]map[string]string{
 		"whole":   "False when some of the changes asked for are not kept, or never were. Read `machine` again then.",
 	},
 	"MachineValue": {"key": aStateKey, "validity": aValidity, "value": "The value. Not here when it cannot be read."},
-	"Mode":         {"run": "`L0` for a modelled machine, `R-replay` for a capture that is played back."},
+	"Mistake": {"locations": "Where in the question.", "message": "What is wrong, for people. It may be another text in " +
+		"the next release."},
+	"MistakeLocation": {"column": "The column, from 1.", "line": "The line, from 1."},
+	"Mode":            {"run": "`L0` for a modelled machine, `R-replay` for a capture that is played back."},
 	"NewBytesFault": {
 		"bytes": "After how many bytes of its body to cut or hold the answer. When left out, `truncate` sends none, " +
 			"and `hang` holds the request before the controller sees it.",
@@ -409,6 +416,7 @@ var fieldTexts = map[string]map[string]string{
 	"Offset": {"by": "The amount to add, as a decimal number in a text. It can be " +
 		"negative.", "signal": aSignal},
 	"PartLink": {"component": aComponent, "width": aWidth},
+	"Moment":   {"life": aLife, "now": aNow, "seq": aSeq},
 	"Pin": {
 		"at": "When it was set.", "controller": aController, "metricId": aMetric, "metricProperty": aMetricValue,
 		"path": aResource, "pointer": aPointer, "value": "The value that it shows.",
@@ -421,7 +429,13 @@ var fieldTexts = map[string]map[string]string{
 		"value": "The value that the node shows there.",
 	},
 	"PortLink": {"computer": aComputer, "port": aPort, "up": aUp},
-	"Reason":   {"reason": "The reason, as one of the words that the call lists."},
+	"Question": {
+		"extensions":    "What a client says beside that. Nothing is done with it.",
+		"operationName": "The operation to answer, where the question has several.",
+		"query":         "The question, in the language of GraphQL.",
+		"variables":     "The values of the variables of the question, by name.",
+	},
+	"Reason": {"reason": "The reason, as one of the words that the call lists."},
 	"RefuseUpdate": {
 		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
 		"form": "The name of the refusal to give, one that a controller set has.", "window": aWindow,
@@ -538,6 +552,10 @@ var fieldTexts = map[string]map[string]string{
 		"controller": "The name of the controller, or `node` for the machine as a whole.",
 		"key":        "The firmware that no profile is for.",
 		"why":        "Why, and what it runs on.",
+	},
+	"Unanswered": {
+		"errors": "Why there is no answer, as GraphQL has it, ten at most.",
+		"reason": "The reason, as one of the words that the call lists, or a word for the status.",
 	},
 	"UpdateCounts": {
 		"interrupted": "How many were cut off.", "refused": "How many were refused.", "running": "How many are under " +

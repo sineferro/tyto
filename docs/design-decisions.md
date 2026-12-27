@@ -154,6 +154,12 @@ leaves the node as it was and a test never runs on half a state.
 an operating system sees of its own hardware. QEMU's guest agent would have to be pushed to from outside, vsock needs a kernel
 module on the host, fw_cfg does not change while a guest runs, and a disk would be a drive that the BMC does not list.
 
+**A cloud's metadata address is closed to a guest unless its user opens it.** Nobody who boots an image under a simulator means to
+hand it the credentials of the machine below, and nobody would notice that it had them. So the safe state is the one that needs no
+setting, and where the QEMU at hand cannot give it, the log says so rather than that a working setup stops. QEMU connects to a
+unix socket anew for each connection of the guest to a service there. So it starts no program, which its sandbox denies, and what
+answers is an ordinary HTTP server, tyto's or yours.
+
 **Divergence is the model differing from the hardware.** Where tyto answers otherwise than the real platform would, the
 platform tree states it in `divergences.yaml`, and a run lists it. A gap that is stated is a gap a test can account
 for.
@@ -194,6 +200,20 @@ it only once the code under test is waiting, so tests wait on events, never on t
 **No `math/rand`.** Every draw is keyed: noise, session tokens and fault probabilities by an HMAC over the node's
 seed and what is drawn, replica identities over the deployment id. The same seed repeats the same draws. A node given
 none draws its own, and status reports it; `--seed` gives it on the command line. Giving one in a scenario is planned.
+
+**A node's addresses move together.** Software finds a card's second port or its GUID by counting from the first, so the
+addresses of one maker's prefix all move by one distance in a node of a deployment, and in a part that is replaced. The unit is
+the whole machine, not the card: it needs no guess of which addresses are one card's, and two nodes meet no more often than if
+each address were drawn by itself. Where a move would meet an earlier node, the next one is tried.
+
+**Scattered addresses are numbered in a row by tyto, not by the sanitizer.** A sanitizer that kept distances would tell which
+addresses are of one card, so it draws each by itself. tyto makes machines up, and has the rows of the platform to say which
+addresses are one part's. It numbers those in a row where it draws them, and leaves a capture that is served as it is alone. Whether
+they are scattered is judged by the capture and never by a snapshot, so a restore cannot change the rule.
+
+**What a node is to have by key is worked out first.** The numbers that `--identity` states, those that follow and those in a
+row are one list by the machine's keys. The capture's texts are then swapped by it, which reaches the places that no row binds, and
+the machine starts with it, which reaches a number that a text cannot tell, as the part number that eight cards share.
 
 **Real clients get real time.** A virtual clock suits a scripted driver that triggers each step. A client with its own
 wall-clock timeouts runs against the wall or a scaled clock (`clock-scale`), since advancing virtual time under it would
@@ -238,10 +258,18 @@ simulated machine. See [the operator API](guides/operator.md).
 pin or a fault changed. Pins are never saved in a snapshot, so a restored state is the machine's, not the last test's
 overrides.
 
+**A question in GraphQL reads what the plain calls read.** The schema has the types of `machine`, `machine/structure` and
+`machine/presentation`, under their names, and a key of the state is asked for by its text: a field for each would be a
+second list of keys to keep. The schema has one type, `Machine`, at its root, so another server can have it below a machine
+of its own. The node makes the structure for each question, and the presentation for one that asks for it, and holds neither,
+as with the plain calls. A question is measured as it is walked and refused whole past a limit, since half an answer reads as
+a machine with fewer parts.
+
 **Its contract is generated.** The OpenAPI document is generated from the routes the server runs, and pinned by a
 golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400 and a 409 say why in one
 word of a fixed list, so that a client can tell causes apart, and the word never quotes the request; every other refusal is a
-status alone. See [the reference](reference/operator-api.json).
+status alone, but for those of a question in GraphQL, whose clients read `errors`. See
+[the reference](reference/operator-api.json).
 
 ## Testing
 
@@ -272,10 +300,10 @@ See [development](development.md) for how these run.
 
 ## Dependencies and interfaces
 
-**The standard library first, then the de facto library for the job.** Cobra for the command line, the de facto YAML
-library under tyto's strict reader, an OpenAPI framework for the operator API, `os.Root` for confined file access. A
-dependency is less code to own. Custom code needs a stated reason, and the few there are say so in their package
-comment: roost's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
+**The standard library first, then the de facto library for the job.** Cobra for the command line, the de facto YAML library
+under tyto's strict reader, an OpenAPI framework for the operator API, a GraphQL library for its questions, `os.Root` for
+confined file access. A dependency is less code to own. Custom code needs a stated reason, and the few there are say so in
+their package comment: roost's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
 
 **The release binary links a fixed list of modules.** A test holds it to `scripts/release-modules.txt`, so a test-only
 dependency cannot reach the release by accident.

@@ -15,13 +15,13 @@ power:
   sources: {feed-a: {external: true}}
   graph: {feed-a: []}
 signals:
-  card1.temp0: {from: "noise(40.0, 1.0)"}
+  card1.temp0: {from: "noise(40.0, 1.0)", kind: temperature}
   card1.errors0: {from: "counter(2)"}
   card1.retrains0: {from: "counter(3)"}
   card1.lifetime0: {from: "counter(1)"}
   chassis.uptime0: {from: "counter(1)"}
-  chassis.energy0: {from: "counter(300)"}
-  chassis.inlet0: {from: "noise(24.0, 0.5)"}
+  chassis.energy0: {from: "counter(300)", kind: energy}
+  chassis.inlet0: {from: "noise(24.0, 0.5)", kind: temperature}
 counters:
   volatile: {signals: ["card*.errors*"], lives: machine, resetOn: [power-off]}
   link: {signals: ["card*.retrains*"], lives: machine, resetOn: [perst, reseat]}

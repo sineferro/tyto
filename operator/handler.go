@@ -65,6 +65,7 @@ func (bl *builder) reads() {
 		})
 	}
 	bl.machineReads()
+	bl.graphql()
 	lists(bl, "requests", b.Requests)
 	lists(bl, "redfish-requests", b.RedfishLog)
 	lists(bl, "ipmi-requests", b.IPMILog)
@@ -219,7 +220,11 @@ func (bl *builder) handler(token func() string) (http.Handler, *api) {
 	a := bl.api()
 	bl.register = nil // the node's handlers hold bl for as long as it runs
 	bl.table[documentPath] = route{method: http.MethodGet}
-	return bearer(token, statusOnly(gate(bl.table, a.mux))), a
+	h := bearer(token, statusOnly(gate(bl.table, a.mux)))
+	if _, held := bl.table[apiPrefix+graphqlPath]; held {
+		h = inGraphQL(h)
+	}
+	return h, a
 }
 
 // capturesOf is the captures served, none where the node names none.

@@ -18,16 +18,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
@@ -58,10 +60,13 @@ type Config struct {
 	Index     int        // the node's number in its deployment, from 1; 0 is a lone node's 1
 	Log       io.Writer  // where the node writes its crash markers; nil for nowhere
 	// Place are the values the node shows at the places its platform declares, by name; one not given shows as captured.
-	Place map[string]string
-	view  *recorded.Tree // the capture under the node's own identity; nil serves it as captured
+	Place   map[string]string
+	view    *recorded.Tree          // the capture under the node's own identity; nil serves it as captured
+	numbers map[statekey.Key]string // those that the node's parts start with in place of the numbers that view shows
 	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
 	blueprint func() (*blueprint.Blueprint, error)
+	// GraphQL has the operator API of a modelled node answer questions about its machine.
+	GraphQL bool
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool
@@ -139,13 +144,14 @@ type Node struct {
 	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
-	faults         *fault.Table   // kept across lives, as the operator set them
-	pins           *pins.Pins     // operator state: a restart keeps them
-	ledger         *update.Ledger // the firmware updates the controllers took, and the images expected
-	host           hostBackend    // the virtual machine or the program that runs the host, nil for none
-	hostDisks      int            // the drives the VM was given
-	bmc            bmc            // how the node drives the controller that answers as its BMC
-	behind         *emulatedBMC   // the emulated controller behind it, nil for none
+	faults         *fault.Table       // kept across lives, as the operator set them
+	pins           *pins.Pins         // operator state: a restart keeps them
+	ledger         *update.Ledger     // the firmware updates the controllers took, and the images expected
+	host           hostBackend        // the virtual machine or the program that runs the host, nil for none
+	hostDisks      int                // the drives the VM was given
+	setup          *cloudinit.Service // what sets the VM's guest up; nil without a setup
+	bmc            bmc                // how the node drives the controller that answers as its BMC
+	behind         *emulatedBMC       // the emulated controller behind it, nil for none
 	// att is what the controllers attest with, which outlives each life and each model: the test CA, the node's number, the
 	// symptoms the operator armed, which a restart keeps and a snapshot does not hold, and the machine's state as the node
 	// first started, which the captured measurements are of. The parts stay the ones measured then across a level move.
@@ -276,6 +282,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
+		n.tree = tagged(cfg, bp, n.tree)
 		if n.model, err = n.modelOf(bp, r, n.tree); err != nil {
 			return nil, err
 		}
@@ -400,7 +407,7 @@ func listenAdmin(addr string) (net.Listener, error) {
 	if strings.HasPrefix(path, "@") {
 		return nil, ErrListen // an abstract socket has no file and no mode, so any local user may connect to it
 	}
-	return unixsocket.Listen(path, listenSocket)
+	return unixsocket.Listen(path, unixsocket.ListenOwned)
 }
 
 func (n *Node) log(format string, a ...any) {

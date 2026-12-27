@@ -76,6 +76,13 @@
 // refused because the computer was in a transition is told again after the next order is carried out, if the guest is then
 // still off, which is not so after a reset; any other refusal ends the matter.
 //
+// A guest on the program's own network finds nothing at MetadataAddress, where the machine that runs the program may be given
+// its credentials by a cloud, unless Network.Metadata says otherwise. Open asks the program for that, as it takes one with a
+// rule for an address outside of the guest's network that leads to a unix socket. Without it the guest runs with the address
+// open, and Config.Warn is told; a service of ours or of the user's at the address is refused then. The program connects to the
+// socket of such a service for each of the guest's connections: to the user's own, or to one of ours, which is there from Open
+// to Close.
+//
 // Each of Config.Slots gives the guest a root port at a place of its own on the root bus, and behind it the device that another
 // program serves at the slot's socket; without them the guest has no port. The process that runs the host connects as it starts,
 // and only that one: Open needs nobody at the sockets. At a start or reset that launches a process, a socket where no program
@@ -100,6 +107,13 @@
 // is not there. A device with virtual functions goes the same way, and they with it, but QEMU keeps their connections until it
 // ends, so that the device is back at the next launch. The guest is not shown the width that the part's link has, as QEMU copies
 // that from the device; a part whose link is down is one that does not work.
+//
+// The program of a slot that has a control socket is told the serial number, the part number and the addresses of the part, by an
+// HTTP call, before each connection: ahead of the process that runs the host, and ahead of each device that is put in. What it is
+// told is read then, so that it is never that of a part which is gone. A program that does not take it, or does not answer, gets
+// no connection: the host starts, or goes on, with an empty port, Unmet says why, and the slot is tried again as one with no
+// program is. All programs together have a few seconds of the VM's clock as a host starts, which Close ends and other orders
+// wait for. One with virtual functions is told at a start alone, as it is given at no other time. Open tells nobody anything.
 //
 // Where Config.PCI is given the guest is shown the layout beside its own devices, none of which moves: the root buses, the
 // ports and the switches, and for each endpoint a stand-in with its numbers, which has nothing behind them. What the program
@@ -131,6 +145,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -167,6 +182,8 @@ var (
 	ErrNoSlots = errors.New("vm: program without vfio-user")
 	// ErrNoFunctions is the refusal of virtual functions by a program whose vfio-user device cannot be one.
 	ErrNoFunctions = errors.New("vm: program without vfio-user virtual functions")
+	// ErrNoMetadata is the refusal of a service at MetadataAddress by a program that cannot lead a guest there.
+	ErrNoMetadata = errors.New("vm: program without rules that lead an address outside of the guest's network to a socket")
 	// ErrNoLayout is the refusal of a PCI layout of which nothing can be shown.
 	ErrNoLayout = errors.New("vm: nothing of the PCI layout can be shown")
 	// ErrNoPCI is the refusal of a PCI layout by a program that lacks a device it takes.
@@ -226,6 +243,10 @@ type Config struct {
 	// Network is where the first card leads, unless the card says; nil leaves it on a network that leads nowhere, as every card
 	// is that says nothing. The entry made for an HTTP boot of any card that says nothing holds its address.
 	Network *Network
+	// Setup answers what the guest asks at MetadataAddress on the card whose Network has a Setup, of which there may be one.
+	Setup http.Handler
+	// Warn is told, as the VM opens, what the guest has that it should not, in one line of fixed words; nil tells nobody.
+	Warn func(words string)
 	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
 	IPMI *IPMI
 	// State reads what the guest is told of its machine, and gives a channel that closes once that may be another; it is called
@@ -238,6 +259,9 @@ type Config struct {
 	// of their own, the first at port 1.
 	Redirects []string
 	Slots     Slots
+	// PartIdentity reads what a part is known by now, the part that is in the machine and not one before it, for a slot with a
+	// control socket, before each connection to its device. It must not wait for the machine.
+	PartIdentity func(part string) PartIdentity
 	// PCI is the layout of the computer's PCI functions, which the guest is shown as far as the program can; nil shows none.
 	PCI []platform.PCIFunction
 	// Boards is the part that carries each part of the machine that one does. A part that a slot has is not shown, nor what it
@@ -276,8 +300,12 @@ type VM struct {
 	vars  string  // the firmware's variables
 	st    *store  // what is in them, and what the machine and the guest know of it
 	disks []drive // the guest's disks, made
-	cards []Card  // the guest's cards, at most MaxCards
-	short bool    // more cards were given than the VM holds
+	// closing says that the program can keep the guest from MetadataAddress, once it has been asked.
+	closing bool
+	// unclosed says that it should and cannot.
+	unclosed bool
+	cards    []Card // the guest's cards, at most MaxCards
+	short    bool   // more cards were given than the VM holds
 	// layout is what is shown of Config.PCI, none until the program has been asked whether it has the devices.
 	layout pciLayout
 	lock   *os.File
@@ -294,6 +322,7 @@ type VM struct {
 	cables  map[string]bool   // the ports that are not up, by their ids
 	parts   map[string]uint64 // the parts of the slots that work, and how many times each has gone
 	pend    *pending          // a launch that waits for its images
+	naming  sync.Mutex        // held while programs of slots are told which part they are; of the orders only a launch takes it
 	// deleted are the devices that a process was asked to delete and has not said are gone, which wait for the word.
 	deleted map[string]chan struct{}
 
@@ -357,7 +386,7 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Directory == "" || c.Clock == nil || c.Tell == nil {
+	if c.Directory == "" || c.Clock == nil || c.Tell == nil || len(c.Slots.Controls()) != 0 && c.PartIdentity == nil {
 		return nil, ErrSettings
 	}
 	if c.Log == nil {
@@ -412,10 +441,17 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 		v.layout = layout
 		err = v.prove()
 	}
+	if err == nil {
+		err = v.serveMetadata()
+	}
 	if err != nil {
 		v.endBase()
+		v.wait()
 		v.lock.Close()
 		return nil, err
+	}
+	if v.unclosed && c.Warn != nil {
+		c.Warn(unclosedWords)
 	}
 	v.goroutine(v.teller)
 	return v, nil
@@ -442,6 +478,9 @@ func (v *VM) lacks(p *proc) error {
 		err = ErrNoSlots
 	case v.cfg.Slots.functions():
 		err = v.takesFunctions(p)
+	}
+	if err == nil {
+		err = v.askMetadata(p)
 	}
 	if err == nil && v.cfg.PCI != nil && slices.ContainsFunc(layoutDevices, func(d string) bool { return !p.has(d) }) {
 		err = ErrNoPCI

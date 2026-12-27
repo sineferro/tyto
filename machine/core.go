@@ -150,7 +150,7 @@ type Core struct {
 	maxHist int
 	seed    uint64
 
-	begun map[statekey.Key]Value // the parts' identities as the machine started
+	parts Parts // the parts' identities as the machine started
 
 	w   writerLoop // writer.go
 	pub published  // writer.go: all that readers see but what computers holds
@@ -222,7 +222,6 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
 		seed:      cfg.Seed,
-		begun:     map[statekey.Key]Value{},
 		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},
 		pub:       published{changed: map[statekey.Key]uint64{}, more: make(chan struct{}), restMore: make(chan struct{})},
 		computers: map[string]*computer{}}
@@ -277,9 +276,6 @@ func newCore(cfg Config) (*Core, error) {
 		if p.Class == statekey.QuantityKey {
 			quantities++
 			m.pl.known[k] = struct{}{}
-			if part, _ := m.partOf(k); part != "" {
-				m.begun[k] = v
-			}
 		}
 	}
 	if quantities > maxQuantities || len(vals)+len(m.hw.Computers) > maxEntries || !m.check(vals, nil, nil) ||
@@ -289,6 +285,7 @@ func newCore(cfg Config) (*Core, error) {
 	if !m.replaceable(vals) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, ErrUnreplaceable)
 	}
+	m.parts = PartsOf(m.hw, vals)
 	m.head = m.sig.lay.view(0, vals)
 	m.pub.cur.Store(m.head)
 	m.pub.rest = m.atRest()

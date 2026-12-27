@@ -1,0 +1,16 @@
+# Made by tyto roost device of platforms/integrity at the bundle b1. Make it again rather than edit it.
+# This is the function 0000:42:00.0. Such a device has one, so others of the part are left out: 1.
+apiVersion: cuckoo/v0
+kind: ListedDevice
+name: accel2
+pci:
+  id: bbbb:0002
+  class: "030200"
+  subsystem: bbbb:0001
+  revision: 0a
+  maxLink:
+    width: 16
+    speed: 32GT/s
+  link:
+    width: 8
+    speed: 16GT/s

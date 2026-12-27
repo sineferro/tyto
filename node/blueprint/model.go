@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"
@@ -33,8 +33,9 @@ type Settings struct {
 	Index     int         // the node's number among its replicas
 	Seed      []byte      // the node's, which the replicas share
 	Ledger    *update.Ledger
-	Attesting capability.Attesting // with no Start until the node has had a model
-	NextID    func() int           // the ids of the armed and deferred entries of every controller
+	Attesting capability.Attesting    // with no Start until the node has had a model
+	NextID    func() int              // the ids of the armed and deferred entries of every controller
+	Numbers   map[statekey.Key]string // the numbers that the node's parts start with in place of those of its bodies
 }
 
 // Model is the machine of one node, which is the hardware and outlives every crash of a controller, and the binding its
@@ -50,6 +51,8 @@ type Model struct {
 	ports  []string          // the ids of the network interfaces its system lists, which an act may name
 	ledger *update.Ledger
 	start  map[statekey.Key]string // the machine's state as the level starts it, which no later level's is
+
+	numbers map[statekey.Key]string // the settings'
 }
 
 // Model builds the machine and binding of a node of the start r, its capture as t serves it, so that a replica's own identity
@@ -60,7 +63,13 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 	if err != nil {
 		return nil, modelRefused(stepDerive, err)
 	}
-	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger}
+	if len(s.Numbers) > 0 {
+		d.Values = maps.Clone(d.Values) // which nodes may share
+		for k, text := range s.Numbers {
+			d.Values[k] = machine.Value{Text: text, Validity: machine.Valid}
+		}
+	}
+	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, numbers: s.Numbers}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
 		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl),
 		PCI: trees(pl)}
@@ -101,6 +110,16 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 		return nil, modelRefused(stepBelief, err)
 	}
 	return mo, nil
+}
+
+// Parts are the numbers of the machine's parts as the capture has them.
+func (bp *Blueprint) Parts() machine.Parts {
+	return machine.PartsOf(&bp.pl.Hardware, bp.derived.Values)
+}
+
+// SharedBy is the key that has the number of k in the capture, where that is one number with another part's.
+func (bp *Blueprint) SharedBy(k statekey.Key) (statekey.Key, bool) {
+	return bp.derived.Binding.SharedBy(k)
 }
 
 // trees are the PCI functions of each computer that has a layout of them at the bundle.

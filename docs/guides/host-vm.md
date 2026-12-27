@@ -67,7 +67,7 @@ with the node, whichever way the node ends, on Linux.
 ## What the guest boots
 
 tyto prepares no image and installs nothing in the guest. Bring any image; one with cloud-init can install what you need at
-its first boot.
+its first boot, from a directory that you name: see [Set up a guest with cloud-init](cloud-init.md).
 
 The firmware finds its boot options from what the model says: the guest's disks, its network cards and the images a client
 inserted, each by the device it stands for. A boot order that you write, and a boot override, are written to the guest's EFI
@@ -114,6 +114,8 @@ eight. Where the first card leads is the `network` mapping:
 - left out: nowhere. A guest that boots by network finds no server.
 - `tftp` and `bootfile`: the program's own network serves that directory by TFTP, and a network boot fetches the file. `http`
   names an address that an HTTP boot fetches.
+- `metadata` and `setup`: what the guest finds at a cloud's metadata address, `169.254.169.254`, on the program's own network. Left
+  out, nothing answers there. See [below](#the-metadata-address).
 - `tap`: a tap you made for the node's user beforehand, with no script, as root:
   `ip tuntap add dev tap0 mode tap user USER`. The node refuses to start when the tap is missing and names it. Taps are for Linux.
 
@@ -126,11 +128,30 @@ for a tool that looks for the server's cards on PCI: Linux has its interface on 
 card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
 emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
 
-The user network is unrestricted: the guest reaches what the machine that runs the node reaches, a cloud's metadata service
-and the credentials it gives out included ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a
+The user network is unrestricted but for [one address](#the-metadata-address): the guest reaches what the machine that runs the node
+reaches ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a
 card's cable, which the guest sees as its carrier going, and Redfish shows the link down. Both come back when it is put back.
 `machine-link` does the same for a port whose other end is down, and a port is up only where neither holds. See [the
 network](serve.md#the-guests-network) for the rules.
+
+### The metadata address
+
+A machine in a cloud gets its credentials at `169.254.169.254`, and a guest on the program's own network would reach that too. So the
+node closes the address to the guest, that one alone, on every card on that network. One line of the settings changes what is there:
+
+```yaml
+network: {setup: seeds}                     # tyto sets the guest up: see the guide to cloud-init
+network: {metadata: "unix:/run/my-metadata"}  # your own service: a unix socket, or a host and port as 127.0.0.1:8080
+network: {metadata: open}                   # the guest reaches what this machine reaches there
+```
+
+Your own service gets a connection for each one that the guest makes to port 80 of the address, with the bytes that the guest
+sends. QEMU itself connects to a unix socket, and the node to a host and port. While nobody listens there, or a service at a unix
+socket hangs with its queue full, the guest's connection is closed as soon as it is made.
+
+It needs a QEMU that leads an address outside of the guest's network to a unix socket, as the project's own does from release
+`11.2.0-sineferro-3` on. The node asks it as it starts. With one that does not, a file that names no service runs all the same and the log says that the address is open, while one
+with `setup` or a service of your own is refused.
 
 ## Devices in PCIe slots
 
@@ -149,6 +170,17 @@ one has to listen when the computer is powered on, or the host does not start an
 take a new connection at each power-on, as a power-off ends the last. If it dies while the guest runs, the device is dead to the
 guest until the next power-on, and a reset may end the host, which the divergences then put down to the slot. The guest's memory
 is shared with it.
+
+A device that is a part of the machine, as a network card, follows it with `part`: pull the card, and the guest loses the device.
+With `control` its program is told the serial number, part number and addresses that the machine has for the part, so that the
+guest and the BMC show one card, after a swap too:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card, control: run/card.control}
+```
+
+The program has to take [the call](serve.md#a-device-that-is-told-which-part-it-is), else the slot stays empty.
 
 A device with SR-IOV has a socket for each of its functions. Say how many virtual ones there are, and where each is served, `%f`
 being its number from 1:
@@ -191,6 +223,46 @@ health, link widths and parts that are gone, why a value cannot be read, and a p
 of JSON from the port `/dev/virtio-ports/tyto.state`. It is the machine as it is, and not what the BMC shows. See
 [the state of the machine, in the guest](serve.md#the-state-of-the-machine-in-the-guest).
 
+## Files for the programs that show a GPU
+
+Two programs beside tyto can show a guest the GPUs of its machine: `cuckoo` serves a [slot](#devices-in-pcie-slots) with a device
+that the PCI bus lists and that does nothing, and `owlet`, in the guest, answers through NVML from the [state of the
+machine](#the-state-of-the-machine). Each reads a file that says what the GPU is. The roost says that already, so tyto writes both
+files from it, to the standard output:
+
+```
+$ tyto roost device --platform rack --bundle b1 --part gpu0 --with device.yaml > gpu0.yaml
+$ tyto roost gpus --platform rack --bundle b1 --with product.yaml > gpus.yaml
+```
+
+What a roost does not have is never made up. It is left out, or you give it in the file of `--with`, whose members go into the
+result as they are written:
+
+| In the file | Comes from |
+| --- | --- |
+| **device:** the ids, the class, the best link | the part's function in the platform's PCI layout, the lowest that is no bridge; a best link that the layout does not say is required of `--with` |
+| the subsystem, the revision, the trained link | the same function; left out where the layout does not say it, and the link where it was down |
+| the serial number | the machine of the roost that `--machine` names; left out without it, and `cuckoo` is then given one as it starts |
+| the ranges of memory, the vital product data, the serial number in PCI configuration space | `--with` alone |
+| **gpus:** the GPUs and their order | the parts of the kind `gpu`, by PCI address, then those without one by name |
+| the keys of the UUID, serial and part number, PCI address, fabric GUID, power state and health | the platform, each where the state port tells it of a GPU at least |
+| the links | the parts with a link whose `board` is the GPU, by the numbers at the end of their names, which have the GPU's name in them |
+| the faults | a GPU that is pulled, or left without firmware by a flash, is lost; more by `--with` |
+| the keys of the temperature, the power and the module | the signals of the GPUs with the [`kind`][roost: roost.md#hardwareyaml] `temperature`, `power` or `module` |
+| the keys of the slot and the tray index | the signal with the kind `slot` or `tray-index`, of the GPUs, of a part that carries them all, by its `board`, or of a part of the kind `chassis` |
+| the key of the chassis' serial number | `--with` alone: a roost does not say which of its parts, or whether the rack around them, is the chassis that NVML means |
+| `mokka`: the driver, the memory and all else of the product | `--with` alone, and required |
+| the far end of a link | nothing: no roost has it |
+
+A signal gives its key only where it is the one that fits. Where a GPU has two temperatures, say, or only a board that carries some
+of the GPUs has a slot, or a signal has another `kind` at another GPU, or none there, no key is written, and a comment at the top
+names the signals: name one below `keys`, by `--with`. The same goes for the signals of the GPUs that have no `kind`, which the
+comment lists too. Better still, give them one in the roost.
+
+A member of `--with` that the roost gives too is refused, and so is a key that the state port cannot tell. A trained link above
+the best one is refused, and a platform without a PCI layout gives no device. Make the files again when the roost changes, rather
+than edit them. The [reference](../reference/cli.md) has the flags.
+
 ## Media
 
 A virtual media slot a client inserts into is fetched by the node, from the address the client gave, and attached as a read-only
@@ -205,7 +277,8 @@ for anything else goes on at once. See [cables and virtual media](serve.md#cable
 ## Identity and disks
 
 The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the machine, so
-a tool that reads the guest's DMI data and one that reads Redfish see the same. A value that changes while the guest runs, as
+a tool that reads the guest's DMI data and one that reads Redfish see the same. Only the asset tag of a guest that is
+[set up by cloud-init](cloud-init.md) is always `OpenStack Compute`. A value that changes while the guest runs, as
 an asset tag that a client writes to the chassis, is there after the computer's next power-on or reset, as a server's
 firmware writes its tables when it boots. That is any reset that a client or the operator asks for. A reboot that the guest
 makes by itself does not show it, unless a boot request or a boot order was waiting for that boot. The guest has one NVMe
@@ -247,3 +320,5 @@ more layers:
   is `n/a`; see [scenarios.md](scenarios.md).
 
 [development.md](../development.md) says how the journeys are recorded and gated.
+
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml

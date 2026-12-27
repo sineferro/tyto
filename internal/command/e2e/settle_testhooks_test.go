@@ -7,7 +7,7 @@ package e2e_test
 import (
 	"testing"
 
-	"github.com/sineferro/roost/characterize/quantity"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/authortest"
 	"github.com/sineferro/roost/testing/machines"
 )

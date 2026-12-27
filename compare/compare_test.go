@@ -28,12 +28,12 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/capture"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"

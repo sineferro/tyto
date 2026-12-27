@@ -47,7 +47,7 @@ power:
   sources: {feed-b: {}, feed-a: {external: true}, feed-c: {}}
   graph: {feed-a: [psu2, psu1], feed-b: [psu1]}
 signals:
-  card1.temp0: {from: "40"}
+  card1.temp0: {from: "40", kind: temperature}
   card1.load0: {from: "5", input: true}
   host.draw0: {from: "on(host.power, 900, 60)"}
 wiring:
@@ -75,7 +75,7 @@ const wantStructure = `{"computers":[{"computer":"host"}],
 "links":[{"component":"card1","width":16},{"component":"drive1","width":4},{"component":"switch1","width":16}],
 "power":[{"source":"feed-a","external":true,"feeds":["psu1","psu2"]},{"source":"feed-b","external":false,"feeds":["psu1"]},
 {"source":"feed-c","external":false,"feeds":[]}],
-"signals":[{"signal":"card1.load0","owner":"card1","input":true},{"signal":"card1.temp0","owner":"card1"},
+"signals":[{"signal":"card1.load0","owner":"card1","input":true},{"signal":"card1.temp0","owner":"card1","kind":"temperature"},
 {"signal":"host.draw0","owner":"host"}]}`
 
 const wantPCI = `[{"computer":"host","functions":[

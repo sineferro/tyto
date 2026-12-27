@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -174,10 +174,10 @@ func TestReplicaStartsAsItsBodies(t *testing.T) {
 	captured := recorded.New(res.Store())
 	bp, err := Of(res, captured, nil)
 	testkit.Must(t, err)
-	views, err := replica.Draw(res.Store(), "lab", 1, 2)
+	views, err := replica.Draw(res.Store(), replica.Nodes{Deployment: "lab", Drawn: true, First: 1, Count: 2})
 	testkit.Must(t, err)
 	for i, view := range views {
-		tree := captured.Under(view)
+		tree := captured.Under(view.Store)
 		mo, err := bp.Model(res, tree, settings())
 		testkit.Must(t, err)
 		mo.Machine.Stop()
@@ -285,4 +285,26 @@ func derivedOn(t *testing.T, req admission.Request) string {
 		fmt.Fprintf(&out, "default %q = %q from %s\n", r.Name, r.Value, r.From)
 	}
 	return out.String()
+}
+
+// The numbers of one node are not those of another that is made of the same blueprint.
+func TestModelNumbers(t *testing.T) {
+	t.Parallel()
+	res := startOf(t, "integrity")
+	captured := recorded.New(res.Store())
+	bp, err := Of(res, captured, nil)
+	testkit.Must(t, err)
+	at := statekey.PartNumber("nic1")
+	first := bp.derived.Values[at].Text
+	for text, numbers := range map[string]map[statekey.Key]string{"NIC-200": {at: "NIC-200"}, first: nil} {
+		s := settings()
+		s.Numbers = numbers
+		mo, err := bp.Model(res, captured, s)
+		testkit.Must(t, err)
+		v, _ := mo.Machine.View().Value(at)
+		mo.Machine.Stop()
+		if v.Text != text || bp.derived.Values[at].Text != first {
+			t.Errorf("the node has %s, want %s, and the capture %s", v.Text, text, bp.derived.Values[at].Text)
+		}
+	}
 }

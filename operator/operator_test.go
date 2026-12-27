@@ -3,6 +3,7 @@
 package operator_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -209,9 +210,7 @@ func send(h http.Handler, method, path, body string) *httptest.ResponseRecorder 
 func sendFrom(h http.Handler, method, path string, body io.Reader) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, body)
 	r.Header.Set("Authorization", "Bearer "+secret)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	return w
+	return serve(h, r)
 }
 
 func TestRequestsAPI(t *testing.T) {
@@ -377,6 +376,7 @@ var routes = []struct{ method, path, body string }{
 	{"GET", "/admin/v1/machine/changes", ""},
 	{"GET", "/admin/v1/machine/structure", ""},
 	{"GET", "/admin/v1/machine/presentation", ""},
+	{"POST", graphqlAt, `{"query":"{machine {structureDigest}}"}`},
 	{"GET", "/admin/v1/controller/clocks", ""},
 	{"POST", "/admin/v1/clock/advance", `{"by":"1s"}`},
 	{"POST", "/admin/v1/clock/scale", `{"scale":2}`},
@@ -473,9 +473,13 @@ func watched(called *int) operator.Backend {
 		Power:          func() []operator.ComputerPower { *called++; return nil },
 		Machine:        func() operator.MachineState { *called++; return operator.MachineState{} },
 		Changes:        func(uint64) operator.MachineChanges { *called++; return operator.MachineChanges{} },
-		Structure:      func() operator.MachineStructure { *called++; return operator.MachineStructure{} },
-		Presentation:   func() operator.MachinePresentation { *called++; return operator.MachinePresentation{} },
-		Clocks:         func() []operator.ControllerClock { *called++; return nil },
+		Ask: func(context.Context, string, string, map[string]any) (json.RawMessage, operator.Moment, error) {
+			*called++
+			return json.RawMessage(`{}`), operator.Moment{}, nil
+		},
+		Structure:    func() operator.MachineStructure { *called++; return operator.MachineStructure{} },
+		Presentation: func() operator.MachinePresentation { *called++; return operator.MachinePresentation{} },
+		Clocks:       func() []operator.ControllerClock { *called++; return nil },
 	}
 }
 
@@ -684,7 +688,7 @@ func TestMachineReads(t *testing.T) {
 	text := "on"
 	var asked []uint64
 	b := operator.Backend{
-		Seed: "0a1b",
+		Seed: "0a1b", ReadGuard: guard,
 		Machine: func() operator.MachineState {
 			return operator.MachineState{Now: noon, Life: 2, Seq: 7, StructureDigest: "ab", PresentationDigest: "cd",
 				State: []operator.MachineValue{

@@ -14,7 +14,7 @@ import (
 
 const wantUsage = "usage: tyto capture [flags], tyto capture sanitize|tag|verify [flags], tyto record [flags], " +
 	"tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], " +
-	"tyto roost init|check|compare|scaffold|gaps|pci [flags], tyto fw probe [flags], or tyto --version\n"
+	"tyto roost init|check|compare|scaffold|gaps|pci|device|gpus [flags], tyto fw probe [flags], or tyto --version\n"
 
 const captureMalformed = "tyto capture: a flag or an argument is unknown or malformed: see tyto capture --help"
 

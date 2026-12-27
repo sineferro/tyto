@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -31,6 +34,16 @@ func (e *DeviceError) Error() string {
 }
 
 func (e *DeviceError) Unwrap() error { return e.Err }
+
+// NumberError is a number that the settings give a part of the machine, and that no FRU inventory device can hold.
+type NumberError struct {
+	Key statekey.Key
+	Err error
+}
+
+func (e *NumberError) Error() string { return e.Err.Error() }
+
+func (e *NumberError) Unwrap() error { return e.Err }
 
 var errNoTextAt = errors.New("a place at which the capture holds no text")
 
@@ -61,13 +74,19 @@ func (mo *Model) ipmiDevices(own controller.Recorded) ([]controller.Device, []pr
 }
 
 // textSource is where a text is read that a device is bound to. It refuses one that no area can hold as the level starts: what
-// a part brings later, which may be as bad, stops no node that recovers or moves.
+// a part brings later, which may be as bad, stops no node that recovers or moves. Where the text is that of a number that the
+// settings give, or has it, that is a NumberError.
 func (mo *Model) textSource(source string, own controller.Recorded) (s controller.TextSource, err error) {
 	var text string
 	if strings.HasPrefix(source, "/") {
 		s.Place = placeOf(&source)
 		if text, err = textAt(own, s.Place); err != nil {
 			return s, err
+		}
+		for _, r := range mo.Binding.Rows {
+			if k, _ := r.Source.Key(); r.Path == s.Place.Path && r.Pointer == s.Place.Pointer && mo.numbers[k] != "" {
+				text = mo.numbers[k] // which the capture's text may not follow, as a part number's does not
+			}
 		}
 	} else {
 		s.Key, _ = quantity.Source(source).Key()
@@ -76,10 +95,16 @@ func (mo *Model) textSource(source string, own controller.Recorded) (s controlle
 		}
 		text = mo.start[s.Key]
 	}
-	if !records.Holds(text) {
-		return s, platform.ErrUnfit
+	if records.Holds(text) {
+		return s, nil
 	}
-	return s, nil
+	for _, k := range slices.Sorted(maps.Keys(mo.numbers)) {
+		_, kind, _ := k.Identity()
+		if (kind == statekey.SerialKind || kind == statekey.PartNumberKind) && strings.Contains(text, mo.numbers[k]) {
+			return s, &NumberError{k, platform.ErrUnfit}
+		}
+	}
+	return s, platform.ErrUnfit
 }
 
 // textAt is the text that own holds at a place.

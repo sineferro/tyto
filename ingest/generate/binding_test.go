@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/characterize/importer"
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
@@ -22,6 +20,8 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/importer"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/wire"
