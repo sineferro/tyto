@@ -229,7 +229,7 @@ func TestReleaseHasNoHook(t *testing.T) {
 		"roost/internal/trace.granting", "roost/internal/record.flushing", "roost/sanitize.stepping",
 		"roost/program/version.overridden",
 		"roost/characterize.stepping", "tyto/compare.passing",
-		"roost/characterize/quantity.bound", "tyto/node.crashing", "tyto/node/board.relaying", "tyto/view/https.heldHook",
+		"roost/start/quantity.bound", "tyto/node.crashing", "tyto/node/board.relaying", "tyto/view/https.heldHook",
 	} {
 		if variable(released, name) {
 			t.Errorf("the release binary holds the variable %s", name)
@@ -240,11 +240,11 @@ func TestReleaseHasNoHook(t *testing.T) {
 	}
 	for _, name := range []string{
 		"roost/format/machinefile.parse", "roost/characterize.decodeBody", "roost/characterize.maxRoostEntries",
-		"roost/characterize/quantity.maxPlaces", "roost/characterize/quantity.maxTries",
-		"roost/characterize/quantity.maxTotal", "roost/characterize/quantity.maxTotalBytes",
-		"roost/characterize/quantity.literalIndex", "roost/characterize/importer.defaults",
-		"roost/characterize/importer.maxRootLinks", "roost/characterize/importer.maxRootBytes",
-		"roost/characterize/importer.toolBounds",
+		"roost/start/quantity.maxPlaces", "roost/start/quantity.maxTries",
+		"roost/start/quantity.maxTotal", "roost/start/quantity.maxTotalBytes",
+		"roost/start/quantity.literalIndex", "roost/start/importer.defaults",
+		"roost/start/importer.maxRootLinks", "roost/start/importer.maxRootBytes",
+		"roost/start/importer.toolBounds",
 		"tyto/ingest/replica.draw",
 		"tyto/emulated/probe.open", "tyto/emulated/probe.stopRun", "tyto/emulated/probe.askOver",
 		"tyto/internal/command.probeRun", "tyto/internal/command.checkRoost",

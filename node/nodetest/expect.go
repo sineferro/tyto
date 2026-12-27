@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/roost/wire"
 )

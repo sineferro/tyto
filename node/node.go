@@ -18,10 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/pins"

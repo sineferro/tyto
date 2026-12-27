@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )

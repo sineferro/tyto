@@ -19,9 +19,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sineferro/roost/characterize"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/authortest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/command"

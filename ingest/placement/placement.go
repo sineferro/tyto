@@ -16,10 +16,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 )
 

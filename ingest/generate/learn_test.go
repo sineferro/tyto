@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 )

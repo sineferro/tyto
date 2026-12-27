@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"

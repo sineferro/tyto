@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node"
 )

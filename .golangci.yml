@@ -88,7 +88,7 @@ linters:
           list-mode: lax
           files: [$all, "!${base-path}/internal/command/**"]
           deny:
-            - pkg: github.com/sineferro/roost/characterize$
+            - pkg: github.com/sineferro/roost/characterize
               desc: only the command line uses the authoring aids
         serve:
           list-mode: lax
@@ -255,7 +255,7 @@ linters:
           pkg: ^github\.com/sineferro/roost/format/capdir$
         # A start is resolved by roost's admission alone, which reads the capture and the platform tree.
         - pattern: ^importer\.(Import|ImportRecords)$
-          pkg: ^github\.com/sineferro/roost/characterize/importer$
+          pkg: ^github\.com/sineferro/roost/start/importer$
           msg: a start is resolved by admission alone
         - pattern: ^platform\.(Load|LoadBundles)$
           pkg: ^github\.com/sineferro/roost/platform$

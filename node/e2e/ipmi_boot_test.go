@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/admission"
 	"github.com/sineferro/roost/clock"
 	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"

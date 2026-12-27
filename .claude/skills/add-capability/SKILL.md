@@ -62,7 +62,7 @@ them.
    `go test -tags testhooks ./characterize/...` there and `./internal/command/e2e` here.
 8. Gate cases take the next free number in their suite's `testing/gates/` file; run `go test ./internal/dev/gatecheck`.
 9. Verify by exit code: gofmt, `go vet` in both tag sets, `make lint spdx`, and tagged and untagged tests of
-   `./platform/... ./format/... ./characterize/...` in roost, of `./controller/capability ./node ./internal/command/e2e` in
-   tyto, and of every package that imports a changed one.
+   `./platform/... ./format/... ./start/... ./characterize/...` in roost, of
+   `./controller/capability ./node ./internal/command/e2e` in tyto, and of every package that imports a changed one.
 10. Report back what the roost states now: the key or the capability's name with its parameters, and the releases of roost and
     tyto that have it. Whoever characterizes the machine runs `roost gaps --propose` again: the line is gone.

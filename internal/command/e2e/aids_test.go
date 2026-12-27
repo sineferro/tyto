@@ -15,10 +15,10 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/characterize"
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/format/machinefile"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/authortest"
 	"github.com/sineferro/roost/testing/machines"
 )

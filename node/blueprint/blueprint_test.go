@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/characterize/admission"
-	"github.com/sineferro/roost/characterize/quantity"
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/start/admission"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"

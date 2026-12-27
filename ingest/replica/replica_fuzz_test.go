@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/characterize/importer"
 	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/start/importer"
 )
 
 // A host found in any string is an address standing in it, at a URL's authority, and nothing past its path.

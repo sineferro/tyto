@@ -102,7 +102,7 @@ Then run the checks in each repository, judged by exit code, over the changed pa
 test -z "$(gofmt -l .)"
 go vet ./... && go vet -tags testhooks ./...
 make lint spdx
-PKGS='./controller/capability ./node'     # in roost: PKGS='./platform ./format/... ./characterize/...'
+PKGS='./controller/capability ./node'     # in roost: PKGS='./platform ./format/... ./start/... ./characterize/...'
 go test -tags testhooks $PKGS && go test $PKGS
 ```
 
