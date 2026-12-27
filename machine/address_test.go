@@ -80,8 +80,6 @@ func TestAddressesFollow(t *testing.T) {
 			"mac.2": local, "mac.3": "02:00:5e:00:99:04", "guid": "02005e0300009901", "guid.2": own}},
 		"a GUID that is made from no address leads none that is": {
 			map[string]string{"guid": "1211111122222222"}, map[string]string{"mac.1": local, "mac.2": local, "guid.2": own}},
-		"nor does one made from a group's lead an address": {map[string]string{"guid.2": "03005e0300003002"}, map[string]string{
-			"mac.1": local, "mac.2": local, "guid": "03005e0300003000"}},
 		"nor one made from zeros": {map[string]string{"guid.2": "0000000300000000"}, map[string]string{
 			"mac.2": local, "mac.1": "00:00:00:ff:ff:ff"}},
 		"a GUID that no address is made into leads its like": {map[string]string{"guid.7": "aabbccddee0000ff"}, map[string]string{

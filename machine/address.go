@@ -19,15 +19,19 @@ import (
 
 const local = "025a5a" // the prefix of a drawn MAC address, a locally administered one
 
-// addressOf is the digits of the address in digits, by which a MAC address and the GUIDs made from it are one.
-func addressOf(digits string) string {
-	a, _ := identity.CardAddressIn(digits, digits)
-	return a.String()
+// AddressOf is the digits of the address that number is in any notation, or that it is made from, by which a MAC address and the
+// GUIDs made from it are one. It is number itself where that is none.
+func AddressOf(number string) string {
+	digits := identity.Digits(number)
+	if a, ok := identity.CardAddressIn(digits, digits); ok {
+		return a.String()
+	}
+	return number
 }
 
-// cards says whether a card may have the number of digits, which is no placeholder, nor the MAC address of a group.
-func cards(digits string) bool {
-	return identity.Digits(digits) != "" && (len(digits) != identity.MACDigits || strings.ContainsAny(digits[1:2], "02468ace"))
+// group says whether the digits are the MAC address of a group.
+func group(digits string) bool {
+	return len(digits) == identity.MACDigits && !strings.ContainsAny(digits[1:2], "02468ace")
 }
 
 // own is a number that a part had at the start, and its address as laid has it.
@@ -106,7 +110,7 @@ type renewal struct {
 // free says whether the part may be given the number that is made from a as like is from its own.
 func (r *renewal) free(a identity.CardAddress, like string) bool {
 	digits := a.As(like)
-	return !r.taken(addressOf(digits)) && cards(digits)
+	return !r.taken(AddressOf(digits)) && identity.Digits(digits) != ""
 }
 
 // draw is the address drawn for o: by the first move that leaves every address of its maker's prefix free.

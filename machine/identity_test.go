@@ -228,7 +228,7 @@ func TestReplaceIdentity(t *testing.T) {
 		for id, text := range map[string]string{"gpu1.part-number": "  ",
 			"gpu1.guid.3": "02005e0300002001", "nic1.mac.1": port,
 			"gpu1.serial": "SN-2", "gpu1.temp0": "41", "gpu1.guid.7": "02005e0300002001", "gpu1.uuid": "any text",
-			"gpu1.guid": "02005e003001"} {
+			"gpu1.guid": "02005e003001", "gpu1.guid.1": "03005e0300002001", "gpu1.guid.2": "01005efffe002002"} {
 			acts = append(acts, swap("SN-1", stating(id, text)))
 		}
 		for _, text := range []string{"N/A", "03:00:5E:00:20:01", "00:00:00:00:00:00", "", "zz-02005e003001",

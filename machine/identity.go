@@ -124,7 +124,8 @@ func (p Parts) Number(k statekey.Key, text string) (identity.Class, string) {
 var (
 	ErrNoRow  = errors.New("no row of the platform gives the part this number")
 	ErrNumber = errors.New("the text is not one number of this kind, or is a placeholder")
-	ErrGroup  = errors.New("the MAC address is a group's, which no card has")
+	ErrGroup  = errors.New("the MAC address, or the one that the GUID is made from, is a group's, which no card has")
+	ErrLong   = fmt.Errorf("the text is longer than %d bytes", statekey.MaxText)
 	// ErrControl is a text that some place of a capture, as a header, could not hold.
 	ErrControl = errors.New("the text has a control character")
 )
@@ -146,7 +147,7 @@ func (p Parts) Check(k statekey.Key, text string) error {
 	switch {
 	case number == "" || before+after != "":
 		return ErrNumber
-	case f == statekey.MACKind && !cards(identity.Digits(number)):
+	case group(AddressOf(number)):
 		return ErrGroup
 	}
 	return nil
@@ -155,6 +156,8 @@ func (p Parts) Check(k statekey.Key, text string) error {
 // printable says why no part has text as its serial or part number.
 func printable(text string) error {
 	switch {
+	case len(text) > maxText:
+		return ErrLong
 	case unpadded(text) == "" || !savable(text):
 		return ErrNumber
 	case strings.ContainsFunc(text, unicode.IsControl):
@@ -239,7 +242,7 @@ func (p Parts) renumber(vals map[statekey.Key]Value, part string, lacked []state
 	had := map[string]bool{}
 	for k, v := range vals {
 		if !slices.Contains(lacked, k) {
-			had[addressOf(p.digitsAt(k, v.Text))] = true
+			had[AddressOf(p.digitsAt(k, v.Text))] = true
 		}
 	}
 	if taken := r.taken; taken == nil {
@@ -259,7 +262,7 @@ func (p Parts) renumber(vals map[statekey.Key]Value, part string, lacked []state
 			continue
 		}
 		to, has := same[o.CardAddress]
-		if !has || !cards(to.As(o.was)) {
+		if !has || identity.Digits(to.As(o.was)) == "" {
 			by, follows := moves[o.Maker]
 			if to = o.Moved(by); !follows || !r.free(to, o.was) {
 				to = r.draw(o)
@@ -267,7 +270,7 @@ func (p Parts) renumber(vals map[statekey.Key]Value, part string, lacked []state
 			same[o.CardAddress] = to
 		}
 		digits := to.As(o.was)
-		had[addressOf(digits)] = true
+		had[AddressOf(digits)] = true
 		vals[o.at] = Value{Text: WrittenAs(o.at, p.begun[o.at].Text, digits), Validity: Valid}
 	}
 }
@@ -313,7 +316,7 @@ func (p Parts) following(part string, stated map[statekey.Key]string, drawn bool
 		if !leads[o.Maker] {
 			continue
 		}
-		own[addressOf(o.was)] = true
+		own[AddressOf(o.was)] = true
 		if _, given := stated[o.at]; !given {
 			lacked = append(lacked, o.at)
 		}

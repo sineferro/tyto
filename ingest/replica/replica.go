@@ -255,7 +255,7 @@ func replicas(f found, d Nodes) ([]*replica, error) {
 	for _, numbers := range d.Stated {
 		for k, text := range numbers {
 			if c, number := d.Parts.Number(k, text); number != "" {
-				stated[c.Held(number)], addresses[addressOf(number)] = true, true
+				stated[c.Held(number)], addresses[machine.AddressOf(number)] = true, true
 			}
 		}
 	}
@@ -273,7 +273,7 @@ func replicas(f found, d Nodes) ([]*replica, error) {
 		}
 		mine := map[string]bool{}
 		for _, p := range drew {
-			mine[addressOf(p)] = true
+			mine[machine.AddressOf(p)] = true
 		}
 		numbers := d.Parts.Numbers(d.Stated[i], d.Drawn, replicaKey(d.Deployment, i, 0), func(address string) bool {
 			return addresses[address] || mine[address]
@@ -281,11 +281,11 @@ func replicas(f found, d Nodes) ([]*replica, error) {
 		r := swapped(f, drew, d.Parts.Renames(numbers))
 		r.parts = numbers
 		for k, p := range r.shown {
-			taken[f.values[k].Class.Held(p)], addresses[addressOf(p)] = true, true
+			taken[f.values[k].Class.Held(p)], addresses[machine.AddressOf(p)] = true, true
 		}
 		for k, text := range numbers {
 			_, number := d.Parts.Number(k, text)
-			addresses[addressOf(number)] = true
+			addresses[machine.AddressOf(number)] = true
 		}
 		out = append(out, r)
 	}
@@ -320,15 +320,6 @@ func drawnApart(f found, deployment string, i int, taken map[[2]string]bool, o i
 		}
 	}
 	return nil, errIdentities
-}
-
-// addressOf is the MAC address that p is or that it is made from, or p itself.
-func addressOf(p string) string {
-	digits := identity.Digits(p)
-	if a, ok := identity.CardAddressIn(digits, digits); ok {
-		return a.String()
-	}
-	return p
 }
 
 // pinned says whether a value's pseudonym has no freedom to differ between nodes: an IPv4 network or broadcast
