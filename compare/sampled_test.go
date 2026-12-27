@@ -48,7 +48,7 @@ func TestRunStated(t *testing.T) {
 		}
 	}
 	gauge := func(from, to string) []machines.Change {
-		return []machines.Change{machines.Replace(hardware, `{from: "`+from+`"}`, `{from: "`+to+`"}`)}
+		return []machines.Change{machines.Replace(hardware, `{from: "`+from+`"`, `{from: "`+to+`"`)}
 	}
 	for _, c := range []struct {
 		name    string
@@ -132,7 +132,7 @@ func TestRunMovedOnSample(t *testing.T) {
 			machines.Replace(machine, `MetricValue: "73000"`, `MetricValue: "73005"`)}},
 		{"a listed reading apart from its sensor", []machines.Change{tagged,
 			machines.Replace(machine, "CardTemp, Reading: 40.0}", "CardTemp, Reading: 41.0}"),
-			machines.Replace(hardware, `{from: "noise(40.0, 1.0)"}`, `{from: "40.00"}`)}},
+			machines.Replace(hardware, `{from: "noise(40.0, 1.0)"`, `{from: "40.00"`)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

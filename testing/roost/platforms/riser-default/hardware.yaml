@@ -20,9 +20,9 @@ power:
   sources: {feed-a: {external: true}}
   graph: {feed-a: []}
 signals:
-  accel1.temp0: {from: "noise(41.0, 1.5)"}
-  chassis.inlet0: {from: "noise(24.5, 0.5)"}
-  fan1.speed0: {from: "5200"}
+  accel1.temp0: {from: "noise(41.0, 1.5)", kind: temperature}
+  chassis.inlet0: {from: "noise(24.5, 0.5)", kind: temperature}
+  fan1.speed0: {from: "5200", kind: rotation}
 wiring:
   bmc: {sensors: ["accel*.*", "chassis.*", "fan*.*"], power: host}
 statechart:

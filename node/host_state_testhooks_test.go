@@ -106,7 +106,7 @@ func cardSignals(why string, more ...string) map[string]string {
 func TestHostUnreadable(t *testing.T) {
 	// What a test put on a signal is in no word: what follows from it is told as it is where the same value came from outside.
 	t.Run("T-HOST-111", func(t *testing.T) {
-		const temp = "  card1.temp0: {from: \"noise(40.0, 1.0)\"}\n"
+		const temp = "  card1.temp0: {from: \"noise(40.0, 1.0)\", kind: temperature}\n"
 		past := map[string]string{"q:card1.total0": "not-sampled"}
 		for name, c := range map[string]struct {
 			act  machine.Act

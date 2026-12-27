@@ -13,7 +13,7 @@ power:
   sources: {feed-a: {external: true}}
   graph: {feed-a: []}
 signals:
-  chassis.power0: {from: "on(host.power, 900, 60)"}
+  chassis.power0: {from: "on(host.power, 900, 60)", kind: power}
 wiring:
   bmc: {sensors: ["chassis.*"], power: host, flash: [bmc]}
   near: {flash: [nearfw]}
