@@ -20,6 +20,20 @@ func partOrder(op backend.Op, start uint64, parts string) backend.Order {
 	return backend.Order{Op: op, Start: start, Attached: backend.Attached{Parts: parts}}
 }
 
+// tended returns once the slots have been looked at since the orders given so far: the room is for one waking, so that of
+// three the second is taken once all is done that the first was for.
+func tended(t *testing.T, v *VM) {
+	t.Helper()
+	v.mu.Lock()
+	p := v.cur
+	v.mu.Unlock()
+	within(t, "the goroutine of the slots", func() {
+		for range 3 {
+			p.stir <- struct{}{}
+		}
+	})
+}
+
 // The device of a slot that names a part goes and comes with the part.
 func TestSlotPart(t *testing.T) {
 	const (
@@ -54,19 +68,6 @@ func TestSlotPart(t *testing.T) {
 		f.Sync()
 		return r, v, f, `device_add {"driver":"vfio-user-pci","id":"slotdev2","bus":"slot2","socket":{"type":"unix","path":"` +
 			at("card") + `"}}`
-	}
-	// tended returns once the slots have been looked at since the orders given so far: the room is for one waking, so that of
-	// three the second is taken once all is done that the first was for.
-	tended := func(t *testing.T, v *VM) {
-		t.Helper()
-		v.mu.Lock()
-		p := v.cur
-		v.mu.Unlock()
-		within(t, "the goroutine of the slots", func() {
-			for range 3 {
-				p.stir <- struct{}{}
-			}
-		})
 	}
 	wantAsked := func(t *testing.T, v *VM, f *fake, want ...string) {
 		t.Helper()
@@ -345,6 +346,10 @@ func TestSlotPart(t *testing.T) {
 			if got := f.SyncFull(); len(got) > 0 {
 				last = got[len(got)-1]
 			}
+		}
+		tended(t, v) // the last may be on its way to the program still
+		if got := f.SyncFull(); len(got) > 0 {
+			last = got[len(got)-1]
 		}
 		if last != plug {
 			t.Errorf("the last command is %s", last)
