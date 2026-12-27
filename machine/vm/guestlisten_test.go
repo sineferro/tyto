@@ -208,9 +208,24 @@ func TestPass(t *testing.T) {
 			t.Error("it stays")
 		}
 	})
-	t.Run("a service that does not end after the guest is let go in time", func(t *testing.T) {
+	t.Run("a guest that does not end after the service is let go in time", func(t *testing.T) {
 		b := bounds
 		b.rest = 20 * time.Millisecond
+		service, dial := far(t, b)
+		conn := dial()
+		must(t, take(t, service).CloseWrite())
+		if _, err := io.Copy(io.Discard, conn); err != nil {
+			t.Errorf("the guest sees the service's end as %v", err)
+		}
+		within(t, "the end of the connection", func() {
+			for err := error(nil); err == nil; {
+				_, err = conn.Write([]byte("x"))
+			}
+		})
+	})
+	t.Run("a service that says nothing after the guest's end is let go in time", func(t *testing.T) {
+		b := bounds
+		b.stall = 20 * time.Millisecond
 		service, dial := far(t, b)
 		conn := dial()
 		held := take(t, service)
@@ -219,6 +234,24 @@ func TestPass(t *testing.T) {
 			t.Error("the guest's connection stays")
 		}
 		_, _ = io.Copy(io.Discard, held)
+	})
+	t.Run("a service may take longer than that for a whole answer after the guest's end", func(t *testing.T) {
+		b := bounds
+		b.stall = 500 * time.Millisecond
+		service, dial := far(t, b)
+		conn := dial()
+		held := take(t, service)
+		must(t, conn.CloseWrite())
+		_, _ = io.Copy(io.Discard, held) // until the end has come
+		for _, piece := range []string{"wh", "o", "le"} {
+			time.Sleep(b.stall * 3 / 5)
+			_, err := io.WriteString(held, piece)
+			must(t, err)
+		}
+		held.Close()
+		if got, err := io.ReadAll(conn); string(got) != "whole" || err != nil {
+			t.Errorf("%q, %v", got, err)
+		}
 	})
 	t.Run("one past the bound is closed", func(t *testing.T) {
 		b := bounds

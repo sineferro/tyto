@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,9 +18,9 @@ import (
 type guestBounds struct {
 	conns int           // at once
 	ask   time.Duration // for a whole request to come, and between two on one connection
-	stall time.Duration // for a piece of an answer to be taken
+	stall time.Duration // for a piece of an answer to be taken, and to come once the guest has ended its side
 	dial  time.Duration // for a service elsewhere to be reached
-	rest  time.Duration // for one side of a connection to end after the other
+	rest  time.Duration // for the guest to end its side of a connection after the service
 }
 
 var defaultGuestBounds = guestBounds{conns: 64, ask: 30 * time.Second, stall: time.Minute, dial: 30 * time.Second,
@@ -114,14 +115,28 @@ func passOne(ctx context.Context, guest stream, addr string, b guestBounds) {
 	defer service.Close()
 	end := func() { guest.Close(); service.Close() }
 	defer context.AfterFunc(ctx, end)()
-	carry := func(to, from stream) {
+	var over atomic.Bool // the guest has ended its side
+	carry := func(to stream, from io.Reader, wait time.Duration) {
 		_, err := io.Copy(to, from)
-		if err != nil || to.CloseWrite() != nil || to.SetReadDeadline(time.Now().Add(b.rest)) != nil {
+		if from == guest {
+			over.Store(true)
+		}
+		if err != nil || to.CloseWrite() != nil || to.SetReadDeadline(time.Now().Add(wait)) != nil {
 			end()
 		}
 	}
 	var asked sync.WaitGroup
-	asked.Go(func() { carry(service, guest) })
-	carry(guest, service)
+	asked.Go(func() { carry(service, guest, b.stall) })
+	carry(guest, readerFunc(func(p []byte) (int, error) {
+		n, err := service.Read(p)
+		if over.Load() {
+			_ = service.SetReadDeadline(time.Now().Add(b.stall))
+		}
+		return n, err
+	}), b.rest)
 	asked.Wait()
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

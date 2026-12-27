@@ -161,10 +161,11 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   (`efivars.maxName`), and 32 nodes a boot option's path (`efivars.maxNodes`).
 
 - What the guest finds at the metadata address: 64 connections at once for each card (`vm.defaultGuestBounds`); one past
-  them is closed at once. Where that is the guest's setup, a request has 30 seconds to come whole, as a connection has between two,
-  its head is at most 16 KiB (`vm.maxGuestHead`) and its body 128 KiB (`vm.maxGuestBody`), and a guest has a minute to take each
-  piece of an answer. A service by host and port has 30 seconds to be reached, and 10 minutes to end after the guest has ended its
-  side, as the guest has after the service. A service at a unix socket of yours has no bound of tyto's.
+  them is closed at once. Where that is the guest's setup, a request has 30 seconds to come whole, as a connection has between
+  two, its head is at most about 16 KiB (`vm.maxGuestHead`, and what Go adds) and its body 128 KiB (`vm.maxGuestBody`), and a
+  guest has a minute to take each piece of an answer. A service by host and port has 30 seconds to be reached. Once the guest
+  has ended its side, the service has a minute for each further piece of its answer. Once the service has ended its side, the
+  guest has 10 minutes to end its own. A service at a unix socket of yours has no bound of tyto's.
 - The setup of a guest: `user_data`, `vendor_data.json` and `network_data.json` of 1 MiB each (`cloudinit.maxSeed`), held for as long as the
   node runs, and a report of 64 KiB (`cloudinit.maxPost`), which is read and dropped. The files beside them are streamed.
 
