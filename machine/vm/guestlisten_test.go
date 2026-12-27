@@ -223,12 +223,20 @@ func TestPass(t *testing.T) {
 			}
 		})
 	})
-	t.Run("a service that says nothing after the guest's end is let go in time", func(t *testing.T) {
+	t.Run("a service that says nothing is let go in time after the guest's end, and not before", func(t *testing.T) {
 		b := bounds
 		b.stall = 20 * time.Millisecond
 		service, dial := far(t, b)
 		conn := dial()
 		held := take(t, service)
+		for _, piece := range []string{"a", "b"} {
+			_, err := io.WriteString(held, piece)
+			must(t, err)
+			if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+				t.Fatalf("while the guest has not ended, %q does not come: %v", piece, err)
+			}
+			time.Sleep(5 * b.stall)
+		}
 		must(t, conn.CloseWrite())
 		if !shut(conn) {
 			t.Error("the guest's connection stays")
