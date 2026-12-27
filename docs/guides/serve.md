@@ -265,7 +265,7 @@ drives is another matter.
 The guest reads its identity from the machine, not from the settings: the manufacturer, model, serial number, UUID and
 SKU of the ComputerSystem the node serves for that computer, and the manufacturer, serial number and asset tag of the first
 chassis it links, as its firmware's system and chassis tables, so a tool that reads the guest's DMI data and one that
-reads Redfish see the same. With [`setup`](cloud-init.md) the asset tag is not the machine's: the guest always has `OpenStack
+reads Redfish see the same. With [`setup`](cloud-init.md) the asset tag alone may differ: the guest always has `OpenStack
 Compute`, whatever a client writes. Each replica of `--count` has the identity its own tree serves. A value the machine does
 not show, or that a table cannot carry (longer than 64 characters, or not printable ASCII), is left to the program's
 default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left out.
