@@ -378,8 +378,8 @@ port of a guest tell it as the first place does, by path. Blanks at the ends of 
 they are not told, and a place that pads its number to a width pads that of a new part to it, and cuts none that is longer. Two
 numbers at the places of one name are refused at the start.
 
-After a `machine-replace` the part number is the old part's, as it is the model's, and all the others are new. State
-those that matter in `identity`, each by its name after the part's. This one ran against
+After a `machine-replace` the part number is the old part's, as it is the model's, unless you state another, and all the others
+are new. State those that matter in `identity`, each by its name after the part's, as `part-number` for a card of another model. This one ran against
 `tyto serve --roost testing/roost --platform integrity --bundle b1`:
 
 ```
@@ -392,7 +392,7 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   One that was stated is to be stated again. A MAC address is a locally administered one that no other part has. No MAC address and
   GUID are made from each other, though a maker's may be.
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
-- **400** is the answer to a name that no row of the bundle gives the part, to `serial` and `part-number` in `identity`, and to
+- **400** is the answer to a name that no row of the bundle gives the part, to `serial` in `identity`, to a blank part number, and to
   a text that is not one number of the name's kind, in any notation, or a MAC address that is a group's. An address that another
   part has is taken: two cards with one address are a fault that you may want.
 - **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the

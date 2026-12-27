@@ -129,7 +129,13 @@ func TestPartIdentity(t *testing.T) {
 		if got := numbersAt(t, r); got["q:nic1.mac.P1"] != "02:00:5E:00:30:01" || got["q:nic1.guid"] != "02005e0300003000" {
 			t.Errorf("a card stated: %v", got)
 		}
-		for _, bad := range []string{`{"part-number":"NIC-200"}`, `{"mac.P2":"02:00:5E:00:30:02"}`, `{"mac.P1":"NIC-1"}`} {
+		adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1","serial":"SYN-NIC-0003",`+
+			`"identity":{"part-number":"NIC-200"}}`)
+		if got := numbersAt(t, r); got["q:nic1.part-number"] != "NIC-200" {
+			t.Errorf("a card of another model: %v", got)
+		}
+		for _, bad := range []string{`{"part-number":" "}`, `{"serial":"X"}`,
+			`{"mac.P2":"02:00:5E:00:30:02"}`, `{"mac.P1":"NIC-1"}`} {
 			adminWant(t, r.n, 400, "POST", replace, `{"component":"nic1","serial":"SYN-NIC-0004","identity":`+bad+`}`)
 		}
 	})

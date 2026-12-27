@@ -223,7 +223,7 @@ func TestReplaceIdentity(t *testing.T) {
 		o.hw.Signals = map[string]platform.Signal{"gpu1.guid.7": {From: "5"}}
 		m := build(t, o)
 		var acts []machine.Command
-		for id, text := range map[string]string{"gpu1.part-number": "GPU-200",
+		for id, text := range map[string]string{"gpu1.part-number": "  ",
 			"gpu1.guid.3": "02005e0300002001", "nic1.mac.1": port,
 			"gpu1.serial": "SN-2", "gpu1.temp0": "41", "gpu1.guid.7": "02005e0300002001", "gpu1.uuid": "any text",
 			"gpu1.guid": "02005e003001"} {
@@ -306,6 +306,26 @@ func TestReplaceIdentity(t *testing.T) {
 			})))
 			if !errors.Is(err, machine.ErrSnapshot) {
 				t.Errorf("%s of %q: %v, want %v", k, text, err, machine.ErrSnapshot)
+			}
+		}
+	})
+	t.Run("a part number that is stated stays until another is, or the part of the start is back", func(t *testing.T) {
+		m := build(t, numbered(map[string]string{"gpu1.part-number": " GPU-100  "}))
+		start := numberOf(m, "gpu1.serial")
+		for _, c := range []struct {
+			serial string
+			stated map[statekey.Key]string
+			want   string
+		}{
+			{"SN-1", stating("gpu1.part-number", "GPU-2"), " GPU-2    "},
+			{"SN-2", nil, " GPU-2    "},
+			{"SN-2", stating("gpu1.part-number", "GPU-3"), " GPU-3    "},
+			{start, nil, " GPU-100  "},
+			{start, stating("gpu1.part-number", "GPU-4"), " GPU-4    "},
+		} {
+			mustDo(t, m, swap(c.serial, c.stated), machine.Applied)
+			if got := numberOf(m, "gpu1.part-number"); got != c.want {
+				t.Errorf("%s with %v has the part number %q, want %q", c.serial, c.stated, got, c.want)
 			}
 		}
 	})

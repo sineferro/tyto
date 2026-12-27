@@ -79,11 +79,14 @@ func (m *Core) digitsAt(k statekey.Key, text string) string {
 	return identity.Digits(number)
 }
 
-// mayState says whether a new part may have text at k: the machine started with a text there of the part, and text is a number of
-// k's kind, with or without what is around that one, and an address a card's.
+// mayState says whether a new part may have text at k: the machine started with a text there of the part, and text is a number
+// of k's kind, with or without what is around that one, and an address a card's. A part number is any text.
 func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 	part, f := m.partOf(k)
 	was, began := m.begun[k]
+	if f == statekey.PartNumberKind {
+		return began && part == component && unpadded(text) != "" && savable(text)
+	}
 	word, _, end := identity.In(was.Text, kinds[f].digits)
 	before, number, after := identity.In(strings.TrimSuffix(strings.TrimPrefix(text, word), end), kinds[f].digits)
 	return began && part == component && number != "" && before+after == "" &&
@@ -91,12 +94,16 @@ func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 }
 
 // renew gives the part that a puts in its identity: what a states, as the machine started with it written, and what identify
-// gives. What the machine holds of the old part for another level goes, as that level has it drawn.
+// gives. A part number that is not stated stays, as it is the model's, but for the part of the start. What the machine holds
+// of the old part for another level goes, as that level has it drawn.
 func (m *Core) renew(tx *txn, a Replace) {
 	vals := maps.Collect(m.head.all())
+	first := unpadded(a.Serial) == unpadded(m.begun[statekey.Serial(a.Component)].Text)
 	var own []statekey.Key
 	for k := range vals {
-		if part, f := m.partOf(k); part == a.Component && f != statekey.PartNumberKind {
+		part, f := m.partOf(k)
+		_, stated := a.Identity[k]
+		if part == a.Component && (f != statekey.PartNumberKind || stated || first) {
 			own = append(own, k)
 			delete(vals, k)
 		}

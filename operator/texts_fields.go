@@ -429,7 +429,7 @@ var fieldTexts = map[string]map[string]string{
 	"Replace": {
 		"component": aComponent,
 		"identity": "What else tells the new part from others, such as a MAC address, by its name in the machine. The " +
-			"node makes up what is not here.",
+			"node makes up what is not here, but for `part-number`, which stays.",
 		"serial": "The serial number of the new part.",
 	},
 	"ReportRefresh": {"controller": aController, "refresh": "`stopped` to stop the reports, `running` to run them."},
