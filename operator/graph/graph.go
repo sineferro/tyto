@@ -146,6 +146,9 @@ func why(errs []*wrong.QueryError) error {
 		case e.Rule == "OverlapValidationLimitExceeded", errors.Is(e.Err, graphql.ErrTooManySelections):
 			return operator.ErrMuch
 		}
+		if e.Message == "graphql-ws protocol header is missing" { // which is of another way to ask
+			e.Message = "no subscriptions are offered by the schema"
+		}
 		m := operator.Mistake{Message: e.Message}
 		for _, at := range e.Locations {
 			m.Locations = append(m.Locations, operator.Location(at))
