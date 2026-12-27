@@ -150,6 +150,17 @@ take a new connection at each power-on, as a power-off ends the last. If it dies
 guest until the next power-on, and a reset may end the host, which the divergences then put down to the slot. The guest's memory
 is shared with it.
 
+A device that is a part of the machine, as a network card, follows it with `part`: pull the card, and the guest loses the device.
+With `control` its program is told the serial number, part number and addresses that the machine has for the part, so that the
+guest and the BMC show one card, after a swap too:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card, control: run/card.control}
+```
+
+The program has to take [the call](serve.md#a-device-that-is-told-which-part-it-is), else the slot stays empty.
+
 A device with SR-IOV has a socket for each of its functions. Say how many virtual ones there are, and where each is served, `%f`
 being its number from 1:
 

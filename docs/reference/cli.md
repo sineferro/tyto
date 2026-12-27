@@ -1151,7 +1151,9 @@ functions, for one with virtual functions: their count and vfio-user, the socket
 hardware.yaml, one that no other slot names. The node connects at each start of the virtual machine, and the host does
 not start where nobody listens. A device with a part is there only while the part works: at a start without it nobody
 need listen, and the node connects anew when it comes back, or at the next start for a device with virtual functions.
-Slots are for Linux alone. With state-port: true the guest
+Beside part, control is the unix socket on which that program is told the serial number, the part number and the
+addresses of the part before each connection; where it does not take them the slot stays empty, and the host starts
+without it. Slots are for Linux alone. With state-port: true the guest
 has a virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true
 it is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
 an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot

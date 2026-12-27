@@ -514,6 +514,16 @@ func TestSlotIdentity(t *testing.T) {
 			t.Errorf("the log has %d bytes of the answer, want %d", got, maxSaid)
 		}
 	})
+	t.Run("an answer whose head does not end is none", func(t *testing.T) {
+		r, v, p, _ := set(t, 0, "card", "control")
+		p.answers(func(w http.ResponseWriter, _ *http.Request, _ string) {
+			w.Header().Set("X", strings.Repeat("x", 4*maxSaidHead))
+			w.WriteHeader(http.StatusNoContent)
+		})
+		v.Do(partOrder(backend.Start, 1, in))
+		started(t, r)
+		unmet(t, r, v, unanswered)
+	})
 	t.Run("a control socket needs who knows the part, and is no other's", func(t *testing.T) {
 		r := newRig(t)
 		c := r.config()

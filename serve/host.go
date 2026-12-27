@@ -73,6 +73,8 @@ type slotFile struct {
 	VFIOUser string `yaml:"vfio-user"`
 	// Part is the part of the machine that the device follows, any that it has, or none.
 	Part *string `yaml:"part"`
+	// Control is the socket at which the program is told which part its device is.
+	Control *string `yaml:"control"`
 	// Functions are the device's virtual functions.
 	Functions *functionsFile `yaml:"functions"`
 }
@@ -253,15 +255,18 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 		h.Slots = vm.Slots{}
 		for number, s := range f.Slots {
 			n, _ := strconv.Atoi(number) // what is no number does not come back as it was written
-			if strconv.Itoa(n) != number || s == nil ||
-				s.Part == nil && keyed(valued(valued(doc, "slots"), number), "part") || s.Part != nil && *s.Part == "" {
+			given := valued(valued(doc, "slots"), number)
+			if strconv.Itoa(n) != number || s == nil || blank(s.Part, given, "part") || blank(s.Control, given, "control") {
 				return bad(slotRules)
 			}
 			slot, virtual := vm.Slot{Socket: at(s.VFIOUser)}, s.Functions
 			if s.Part != nil {
 				slot.Part = *s.Part
 			}
-			if functions := valued(valued(valued(doc, "slots"), number), "functions"); functions != nil {
+			if s.Control != nil {
+				slot.Control = at(*s.Control)
+			}
+			if functions := valued(given, "functions"); functions != nil {
 				if virtual == nil || virtual.Count == 0 {
 					return bad(slotRules)
 				}
@@ -291,7 +296,8 @@ const slotRules = "slots gives slots of the guest by number, 1 to 8, each a mapp
 	"than a unix socket's may be, at which another program serves the slot's device, and functions where the device has " +
 	"virtual functions: a mapping with count and vfio-user, the path at which each is served, with %f for its number, which no " +
 	"other path has; and part where the device is that of a part of the machine: the part's name in the platform's " +
-	"hardware.yaml, a part that no other slot names. The devices of all slots have at most 128 functions together, the " +
+	"hardware.yaml, a part that no other slot names; and control, only with part: the path at which the same program is told " +
+	"the numbers of that part, without %f. The devices of all slots have at most 128 functions together, the " +
 	"physical ones counted. Slots are for Linux"
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
@@ -306,7 +312,7 @@ func shares(h *node.HostVM) bool {
 		}
 	}
 	for _, slot := range h.Slots {
-		if one(slot.Socket) || one(slot.Functions.Socket) {
+		if one(slot.Socket) || one(slot.Functions.Socket) || one(slot.Control) {
 			return true
 		}
 	}
@@ -318,7 +324,8 @@ func shares(h *node.HostVM) bool {
 func meets(h *node.HostVM, first, count int) bool {
 	held := map[string]int{}
 	for number := first; number < first+count; number++ {
-		paths := h.Slots.For(number).Sockets()
+		slots := h.Slots.For(number)
+		paths := append(slots.Sockets(), slots.Controls()...)
 		for _, n := range h.Cards {
 			if n.Socket != "" {
 				paths = append(paths, filepath.Clean(n.For(number).Socket))
@@ -350,6 +357,11 @@ func crowded(env Env, slots vm.Slots, nodes int) error {
 			"and past 1024 it may refuse other programs theirs, a desktop's among them\n", nodes, all, vm.MaxFunctions)
 	}
 	return nil
+}
+
+// blank says whether the mapping m has the key with nothing at it, or an empty name, where v is what was decoded of it.
+func blank(v *string, m *yaml.Node, key string) bool {
+	return v == nil && keyed(m, key) || v != nil && *v == ""
 }
 
 // keyed says whether the mapping m has the key.
@@ -404,7 +416,8 @@ func hostRefused(err error, sandboxed bool) error {
 			"the platform's hardware.yaml, or no part", part.Slot, part.Part)
 	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
-		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket"},
+		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket, a " +
+			"slot's control socket counted"},
 		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
 		{vm.ErrNoFunctions, "the vfio-user-pci of the program in qemu cannot be a virtual function (sriov-pf), which functions " +
 			"in slots needs"},

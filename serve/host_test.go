@@ -155,7 +155,18 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("one part for two slots: %v", err)
 		}
 	})
-	t.Run("a file has room for eight cards with all that one on sockets has, and eight slots with functions", func(t *testing.T) {
+	t.Run("a control socket", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("slots are for Linux")
+		}
+		path := vmFile(t, "qemu: q\ndirectory: d\nslots: {1: {part: c, vfio-user: /r/a, control: run/%n.control}}\n")
+		got, err := hostSettings(path)
+		want := vm.Slots{1: {Socket: "/r/a", Part: "c", Control: filepath.Join(filepath.Dir(path), "run/%n.control")}}
+		if err != nil || !reflect.DeepEqual(got.Slots, want) {
+			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
+		}
+	})
+	t.Run("a file has room for eight cards with all that one on sockets has, and eight slots with theirs", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
 			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n"+
@@ -167,9 +178,9 @@ func TestHostSettings(t *testing.T) {
 			text += "slots:\n"
 		}
 		for i := range slots {
-			text += fmt.Sprintf("  %d:\n    part: card%d\n    vfio-user: /site/c%d\n"+
+			text += fmt.Sprintf("  %d:\n    part: card%d\n    control: /site/o%d\n    vfio-user: /site/c%d\n"+
 				"    functions:\n      count: 15\n      vfio-user: /site/c%d.%%f\n",
-				i+1, i, i, i)
+				i+1, i, i, i, i)
 		}
 		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots {
 			t.Errorf("settings %+v, %v", got, err)
@@ -247,6 +258,9 @@ func TestHostSettings(t *testing.T) {
 		"a part that is nothing":                   "{1: {vfio-user: /r/x, part: }}",
 		"a part of no name":                        "{1: {vfio-user: /r/x, part: \"\"}}",
 		"a part with no socket":                    "{1: {part: c}}",
+		"a control socket that is nothing":         "{1: {vfio-user: /r/x, part: c, control: }}",
+		"a control socket of no name":              "{1: {vfio-user: /r/x, part: c, control: \"\"}}",
+		"a control socket of no part":              "{1: {vfio-user: /r/x, control: /r/y}}",
 		"functions that are nothing":               "{1: {vfio-user: /r/x, functions: }}",
 		"functions that are none":                  "{1: {vfio-user: /r/x, functions: {}}}",
 		"functions of no count":                    "{1: {vfio-user: /r/x, functions: {count: 0, vfio-user: /r/x%f}}}",
@@ -539,6 +553,16 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a control socket is found among those that come to one name, and is no function", func(t *testing.T) {
+		h := &node.HostVM{Slots: vm.Slots{1: {Socket: "/r/%n1", Part: "c", Control: "/r/%n"}}}
+		if meets(h, 1, 10) || !meets(h, 1, 11) { // the control socket of node 11
+			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
+		}
+		var log strings.Builder
+		if err := crowded(Env{Stderr: &log}, h.Slots, vm.MaxFunctions); err != nil || log.Len() != 0 {
+			t.Errorf("as many plain slots as there may be: %v, %q", err, log.String())
+		}
+	})
 	t.Run("the functions of all nodes are counted together, the plain slots' too", func(t *testing.T) {
 		for _, c := range []struct {
 			slots, virtual, nodes int
@@ -576,7 +600,7 @@ func TestHostRefused(t *testing.T) {
 	t.Run("several nodes do not share a socket", func(t *testing.T) {
 		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
 			for _, h := range []*node.HostVM{{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}},
-				{Slots: vm.Slots{1: {Socket: socket}}}} {
+				{Slots: vm.Slots{1: {Socket: socket}}}, {Slots: vm.Slots{1: {Socket: "/r/%n", Part: "c", Control: socket}}}} {
 				if got := shares(h); got != want {
 					t.Errorf("%s of %+v is shared = %v, want %v", socket, h, got, want)
 				}

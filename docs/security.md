@@ -59,7 +59,8 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   in a cloud that includes the cloud's metadata service, at `169.254.169.254`, which may give out that machine's credentials.
   Where you do not trust what runs in the guest, use a tap or a pair of sockets, or block the address on the machine.
 - **A device in a guest's slot.** The program at a socket that `slots` names shares the memory of the host's virtual machine, all
-  of it, to read and to write. Name the sockets of programs that you trust with it.
+  of it, to read and to write. Name the sockets of programs that you trust with it. The one at `control`
+  is told the serial number and the addresses of the slot's part.
 - **Raw input is refused.** An `UNSANITIZED` file marks raw output, and serve refuses what carries one
   ([data-path.md](data-path.md#the-marker)). Output files are created readable by their owner alone.
 - **SimpleUpdate fetch.** A served node's SimpleUpdate makes the simulator GET the URL the client names, from the

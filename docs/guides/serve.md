@@ -378,7 +378,8 @@ The key is the slot's number, 1 to 8, and `vfio-user` the path of the unix socke
 the rules of a card's `socket`: relative to the file's directory, `%n` for the node's number, which more than one node needs, at
 most 107 bytes, and no two devices with one socket, a card's included. A mapping that breaks them is refused with exit 2. Slots
 are for Linux, and need a QEMU that has `vfio-user-pci`, which the start checks. `functions` gives the device
-[virtual functions](#virtual-functions), and `part` has it follow [a part of the machine](#a-slot-with-a-part).
+[virtual functions](#virtual-functions), `part` has it follow [a part of the machine](#a-slot-with-a-part), and `control` has it
+be [told which part it is](#a-device-that-is-told-which-part-it-is).
 
 - **The port.** Each slot given is a PCIe root port, of 32 GT/s and 16 lanes, with the slot's number, at PCI `0x8.0` for slot 1 to
   `0xf.0` for slot 8; the device is alone on the bus behind it, with its virtual functions. No other device moves for it. A slot
@@ -454,6 +455,75 @@ refused with exit 2.
   below them, are not shown, as the slot has the device. The ports of the layout above them stay, with nothing behind them. The
   `divergences` count what is left out.
 
+#### A device that is told which part it is
+
+A device that another program serves has a serial number and addresses of that program's own. The machine has others for the part:
+Redfish and IPMI show those, and `machine-replace` [gives the part new ones](operator.md#a-new-part-has-its-own-numbers). With
+`control` the node tells the program, before each connection, which part its device is, so that the guest finds the card that the
+BMC shows:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card-%n, control: run/card-%n.control}
+```
+
+`control` is the path of a second unix socket of the same program, with the rules of `vfio-user`: `%n` in it, at most 107 bytes,
+and no other device's. It needs `part`, as the numbers are a part's, and takes no `%f`: a device with virtual functions has one
+control socket for all of them. Another mapping is refused with exit 2. Without the key nobody is told anything.
+
+**The call**, for whoever writes such a program (cuckoo is one): HTTP/1.1 over that socket, in a connection of
+its own.
+
+```
+POST /v0/card/identity
+Content-Type: application/json
+
+{"serialNumber":"SYN-NIC-0002","partNumber":"NIC-100","mac":"02:00:5e:00:30:01","guid":"02:00:5e:03:00:00:30:01"}
+```
+
+`mac` and `guid` are those of the device's first port, in lower case with colons. Any member may be left out, and what is left out
+stays as the program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
+
+| status | what it says | what the node does |
+|---|---|---|
+| 204 | the device is that part from now on, or was already | connects |
+| 409 | a machine is connected to the device, which is another part so far: nobody changes a card that is in use | tries again after half a second |
+| 422 | the device has no place for a member, as a GPU has none for a MAC address; nothing was changed | sends each member alone, the serial number first |
+| any other | the identity is not taken, and nothing was changed | leaves the slot empty, and tries again after 5 seconds |
+
+- **After a 422** each member that is refused with 422 again is one that the device does not show, so that the guest reads nothing
+  wrong, and the log names it. The serial number is not one of these: a device that has no place for it gets no connection.
+- **Take the calls one after another**, in the order that they come. The connection to the device comes after the 204, never
+  before it. The call is made before every connection, so nothing has to be kept over a new start of the program.
+- **It is the identity and nothing else.** What the device keeps in its flash, its firmware, its settings and the faults that you
+  gave it stay: the node says who the card is, and does not make it a new one.
+- **What is told** is what the machine has of the part that the slot names, at that moment: `q:card1.serial`, `.part-number`,
+  `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by `board`, or that
+  carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent where no row binds
+  one, where it cannot be read, where the text is no such number, as `N/A` or a group's address, or where the part has a MAC
+  address, or a port's GUID, at more than one port, as nothing says which is the first. None is made up, and the device has its
+  own then.
+- **When.** At each start of QEMU for the host, before it, and before a part that is back is put in. The run that proves the
+  settings tells nobody. Another [bundle](operator.md#move-to-another-bundle) may show a number that the one before had no row
+  for: the program is told it at the next connection. A restore needs the computer off, so the next power-on tells what was
+  restored.
+- **A program that is not there, or does not answer**, keeps no host from starting, unlike one without `control`: the slot is
+  empty then, and the device comes later as that of a part that is back. All control sockets together have 5 seconds as the host
+  starts, and what is asked of the computer meanwhile waits. A device with virtual functions cannot come later: it is out until
+  QEMU next starts for the host.
+- **While the slot is empty** a divergence says why, beside those above, and the log has what the program answered, the first 1
+  KiB:
+
+  | words | what is so |
+  |---|---|
+  | slot 1 without its device, as no program answers at its control socket | nobody listens there, or not in 5 seconds |
+  | slot 1 without its device, as another connection has it still | 409: the old connection has not ended, or another machine has the device |
+  | slot 1 without its device, as its program did not take the identity of the part | any other answer |
+
+- **A network that knows the card by its address** has to follow. An InfiniBand fabric knows a port by its GUID, so a simulated
+  one must name the GUID that the machine shows, and be told the new one after a swap, or be given the one that `machine-replace`
+  states.
+
 #### Virtual functions
 
 A program that serves a device with SR-IOV has a socket for each function: the physical one's, which is the slot's `vfio-user`,
@@ -494,7 +564,9 @@ it, and refuses another with exit 2.
   not valid", which means nothing here.
 
 The state of the device is the other program's. A `snapshot` of the node is refused while the host is on, with slots as without,
-and one taken while it is off says nothing of the device.
+and one taken while it is off says nothing of the device. tyto never has QEMU save a machine that runs or load one, so no device
+is handed a state from when it was another card. Whoever loads one with QEMU by hand has to tell the program first which part it
+was then.
 
 ### The PCI layout, in the guest
 

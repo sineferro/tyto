@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"iter"
+	"net"
 	"slices"
 	"strings"
 
 	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 )
 
@@ -99,6 +102,39 @@ func (n *Node) cardAddress(card string) (mac [6]byte, ok bool) {
 		return mac, ok && bound
 	}
 	return mac, false
+}
+
+// partIdentity is what the part is known by now, as the machine holds the numbers of it by that name, and not those of a part
+// that it carries or that carries it. A number is left out where the machine holds none, or cannot read it now, or holds a text
+// that is no number of its kind, or several, of which none is known to be the first port's.
+func (n *Node) partIdentity(part string) vm.PartIdentity {
+	mo := n.modelNow()
+	_, held := mo.m.State()
+	texts := map[statekey.NumberKind]string{}
+	seen := map[statekey.NumberKind]bool{}
+	for _, c := range held {
+		of, kind, _ := c.Key.Identity()
+		if of != part || !mo.m.MayHold(c.Key) { // one that the level does not know is shown nowhere
+			continue
+		}
+		if texts[kind] = ""; !seen[kind] && c.Value.Validity == machine.Valid {
+			texts[kind] = strings.Trim(c.Value.Text, " ") // as a restored one may be padded
+		}
+		seen[kind] = true
+	}
+	id := vm.PartIdentity{Serial: texts[statekey.SerialKind], PartNumber: texts[statekey.PartNumberKind]}
+	if mac := octets(texts[statekey.MACKind], identity.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
+		id.MAC = mac.String()
+	}
+	id.GUID = octets(texts[statekey.PortGUIDKind], identity.GUIDDigits).String()
+	return id
+}
+
+// octets are those of the one number of so many digits in text, none where it has none.
+func octets(text string, digits int) net.HardwareAddr {
+	_, number, _ := identity.In(text, digits)
+	b, _ := hex.DecodeString(identity.Digits(number))
+	return b
 }
 
 // addressMembers are where an interface shows an address, the one that it has now first.

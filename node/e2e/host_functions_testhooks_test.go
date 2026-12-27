@@ -8,11 +8,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,6 +49,55 @@ func function(device uint16, virtual bool) *vfiouser.Device {
 type slotServer struct {
 	connected atomic.Int32
 	left      chan struct{}
+
+	mu       sync.Mutex
+	attached int      // how many programs are connected
+	identity string   // what the device was last told that it is
+	had      []string // the identity that it had at each connection
+}
+
+// tells has the function take an identity at the control socket at path, and another than it has only while nobody is connected.
+func (s *slotServer) tells(t *testing.T, path string) {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	testkit.Must(t, err)
+	server := &http.Server{ReadHeaderTimeout: failsafe, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.attached > 0 && string(b) != s.identity {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		s.identity = string(b)
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	go func() { _ = server.Serve(l) }()
+	t.Cleanup(func() { server.Close() })
+}
+
+// is requires that the function was the part of this serial number as the last program connected.
+func (s *slotServer) is(t *testing.T, serial string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last := s.had[len(s.had)-1]; !strings.Contains(last, `"serialNumber":"`+serial+`"`) {
+		t.Errorf("the device was %s as the last program connected, want the serial number %s", last, serial)
+	}
+}
+
+// joined counts a program that has connected, and gone one that has left.
+func (s *slotServer) joined() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attached++
+	s.had = append(s.had, s.identity)
+}
+
+func (s *slotServer) gone() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attached--
 }
 
 // serveFunction has the device answer each program that connects to the socket at path, until the test ends.
@@ -61,10 +113,12 @@ func serveFunction(t *testing.T, path string, d *vfiouser.Device) *slotServer {
 			if err != nil {
 				return
 			}
+			s.joined()
 			s.connected.Add(1)
 			go func() {
 				defer c.Close()
 				_ = d.Serve(c)
+				s.gone()
 				select {
 				case s.left <- struct{}{}:
 				default:
@@ -157,7 +211,7 @@ func TestHostSlotFunctions(t *testing.T) {
 
 // The device of a slot that names a part goes and comes with the part while the guest runs: it answers until the guest has let go
 // of it, which ends the connection to the program that serves it, and is back by a new one. The next power-on has it as the part
-// is by then. The PCI layout does not show the part a second time.
+// is by then. The PCI layout does not show the part a second time. The program is told which part it is ahead of each connection.
 func TestHostSlotPart(t *testing.T) {
 	qemu, img := realHost(t)
 	t.Run("T-HOST-106", func(t *testing.T) {
@@ -166,7 +220,8 @@ func TestHostSlotPart(t *testing.T) {
 		cfg.Host.PCILayout = true
 		path := filepath.Join(testkit.SocketDir(t), "card")
 		card := serveFunction(t, path, function(1, true))
-		cfg.Host.Slots = vm.Slots{1: {Socket: path, Part: "card1"}}
+		card.tells(t, path+".control")
+		cfg.Host.Slots = vm.Slots{1: {Socket: path, Part: "card1", Control: path + ".control"}}
 		h := serveHostOn(t, cfg, img, "", journeyClock())
 		// has waits until the guest has the device or has not, and wants as many connections as there have been by then.
 		const uncounted = -1
@@ -192,6 +247,7 @@ func TestHostSlotPart(t *testing.T) {
 		h.reset("On")
 		h.booted()
 		has("at the start", true, 1)
+		card.is(t, "SYN-CRD-0001")
 		pid := h.pid()
 		testkit.Must(t, h.n.Host().Type("watch 0000:00/08.0/00.0\n"))
 		h.console.wait("watching")
@@ -207,6 +263,12 @@ func TestHostSlotPart(t *testing.T) {
 		}
 		h.act("reseat", `{"component":"card1"}`)
 		has("with the part back", true, 2)
+		h.act("replace", `{"component":"card1","serial":"SYN-CARD-0003"}`)
+		for until := time.Now().Add(failsafe); card.connected.Load() < 3 && time.Now().Before(until); {
+			h.layout()
+		}
+		has("with another part", true, 3)
+		card.is(t, "SYN-CARD-0003")
 		h.act("replace", `{"component":"card1","serial":"SYN-CARD-0002"}`)
 		h.act("remove", `{"component":"card1"}`)
 		has("with the part out again, right after it was replaced", false, uncounted)
@@ -219,6 +281,7 @@ func TestHostSlotPart(t *testing.T) {
 		h.reset("On")
 		h.booted()
 		has("after a power cycle", true, before+1)
+		card.is(t, "SYN-CARD-0002")
 		if got := h.n.Validity().Divergences; slices.ContainsFunc(got, func(d operator.Divergence) bool {
 			return d.Kind == operator.HostBoot && strings.Contains(d.What, "slot 1 ")
 		}) {
