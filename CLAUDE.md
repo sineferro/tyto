@@ -121,6 +121,8 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 - Vendor-neutral core: a difference between machines is a difference in roost data. New behaviour arrives only as a
   capability named for what it does, switched on and parameterised from config, proved on an artificial machine in
   the test roost (`testing/roost/`). Never a branch on a vendor, product or firmware level.
+- The test roost is a copy of roost's with files of tyto's own, which `testing/local/local_test.go` lists. A file of the copy
+  is changed in roost.
 - New inputs are roost's formats or tyto's own.
 - Comments:
   - Doc comments state an exported item's contract: what it does, what it promises, what it hides.

@@ -65,7 +65,7 @@ them: the operator's `surface-set`, the triggers of a controller set's `surface-
 **Test CA.** The certificate authority `serve --test-ca` re-signs attested parts under, its root drawn from the
 deployment's id alone. Anyone who knows the id can draw its keys, so it is for tests only.
 
-**Test roost.** tyto's own roost, `testing/roost/`, whose families, trees, machines and scenarios are synthetic. A new
-behaviour is proved on an artificial machine there.
+**Test roost.** tyto's own roost, `testing/roost/`, whose families, trees, machines and scenarios are synthetic: a copy of the
+roost project's, with more machines and scenarios. A new behaviour is proved on an artificial machine there.
 
 [roost: glossary.md]: https://github.com/sineferro/roost/blob/main/docs/reference/glossary.md

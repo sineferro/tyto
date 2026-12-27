@@ -58,20 +58,26 @@ export GOWORK=<scratch>/ws/go.work
 
 What builds the release binary (`release_test.go`, `scripts/release-mutants.sh`) and `TestGoIPMI`, whose client is a module
 of its own, leave the workspace out: they judge the release of roost that `go.mod` names. With a roost that is not
-released, the first fail and the last fails or is skipped.
+released, the first fail and the last fails or is skipped. The test in
+`testing/local` that compares the test roost judges that release too, and fails where it cannot be fetched.
 
 To take a release of roost:
 
 1. Publish it: a tag on roost's `main`.
 2. `go get github.com/sineferro/roost@<tag> && go mod tidy`, here and in `testing/clients/goipmi`.
-3. With `GOWORK=off` and the network: `go test .`, `go test -tags testhooks ./testing/clients`, `make lint` and
+3. Take its test roost: `cp -R "$(go list -m -f '{{.Dir}}' github.com/sineferro/roost)/testing/roost" testing/`, then
+   `chmod -R u+w testing/roost`. `go test ./testing/local` names a file that the release no longer has: remove it.
+4. With `GOWORK=off` and the network: `go test .`, `go test -tags testhooks ./testing/clients`, `make lint` and
    `scripts/release-mutants.sh`. Then the whole of CI.
 
 Never tag tyto on a roost that is not published: nobody could build it. When a release of roost mends the sanitizer, tyto
 needs one too, for `tyto capture` holds the sanitizer it was built with.
 
-Each repository has a test roost and a copy of the DMTF mockups of its own. They began equal and may drift. Nothing compares
-them, on purpose: such a check would tie each new scenario here to a release of roost.
+tyto's test roost, `testing/roost/`, is a copy of roost's with some files of tyto's own beside it, so that a clone holds a whole
+roost to serve from. `go test ./testing/local` fails where a file of the copy is not the one of the release that `go.mod`
+requires. Change such a file in roost, and take it with the release. A machine or a scenario that is tyto's alone needs no
+release of roost: add it here, and to the list in `testing/local/local_test.go`. The copy of the DMTF mockups that each
+repository has is compared by nothing.
 
 ## Test layers
 
@@ -99,7 +105,8 @@ them, on purpose: such a check would tie each new scenario here to a release of 
   line of `testing/gates/emulated-scenarios.list`: its name alone where `make scenarios EMULATE=bmc` runs it, and its
   name and why where it is left off.
 - **The test roost**, `testing/roost/`, is a small roost of artificial machines, families and scenarios. Behaviour is
-  proved on it, never on a real product: a new capability needs a machine here that switches it on.
+  proved on it, never on a real product: a new capability needs a machine here that switches it on. Most of its files are
+  [roost's](#two-repositories).
 - **The stub BMC**, roost's `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules,
   and records what it was asked. Tests that need a BMC talk to it.
 - **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
