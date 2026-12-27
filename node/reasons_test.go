@@ -60,22 +60,29 @@ func reasonWords(t *testing.T, dir string) []string {
 	return words
 }
 
+// answeredWords are the reasons that the operator API can give: those that the sources name, what it says where nothing names a
+// word, and the constraints that a machine names to an act of the operator.
+func answeredWords(t *testing.T) []string {
+	t.Helper()
+	words := append(reasonWords(t, "."), reasonWords(t, "../operator")...)
+	if len(words) < 20 {
+		t.Fatalf("only %d reasons found: %v", len(words), words)
+	}
+	words = append(words, "bad-body", "bad-request", "conflict", "guest-console", "not-running", "absent",
+		statekey.ACOff, machine.InTransition, statekey.Installing, statekey.Applying, statekey.FaultDark)
+	slices.Sort(words)
+	return slices.Compact(words)
+}
+
 func TestReasonWords(t *testing.T) {
 	t.Run("every reason is a word of the form, and the guide's table holds exactly the words of the code", func(t *testing.T) {
-		words := append(reasonWords(t, "."), reasonWords(t, "../operator")...)
-		if len(words) < 20 {
-			t.Fatalf("only %d reasons found: %v", len(words), words)
-		}
+		words := answeredWords(t)
 		form := regexp.MustCompile(`^[a-z][a-z-]{0,31}$`)
 		for _, w := range words {
 			if !form.MatchString(w) {
 				t.Errorf("the reason %q is not a short lower-case hyphenated word", w)
 			}
 		}
-		// What the API says where nothing names a word, and the constraints that a machine names to an act of the operator.
-		words = append(words, "bad-body", "bad-request", "conflict", "guest-console", "not-running", "absent")
-		slices.Sort(words)
-		words = slices.Compact(words)
 		guide, err := os.ReadFile("../docs/guides/operator.md")
 		if err != nil {
 			t.Fatal(err)
@@ -92,12 +99,7 @@ func TestReasonWords(t *testing.T) {
 		}
 	})
 	t.Run("the calls of the API's document list exactly the words of the code", func(t *testing.T) {
-		words := append(reasonWords(t, "."), reasonWords(t, "../operator")...)
-		// What the API says where nothing names a word, and the constraints that a machine names to an act of the operator.
-		words = append(words, "bad-body", "bad-request", "conflict", "guest-console", "not-running", "absent",
-			statekey.ACOff, machine.InTransition, statekey.Installing, statekey.Applying, statekey.FaultDark)
-		slices.Sort(words)
-		words = slices.Compact(words)
+		words := answeredWords(t)
 		document, err := os.ReadFile("../docs/reference/operator-api.json")
 		if err != nil {
 			t.Fatal(err)

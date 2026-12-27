@@ -38,8 +38,12 @@ const (
 		"on."
 	aLife = "The number of the node's life. " +
 		"A move to another bundle begins a new one. Changes are numbered within one life."
-	aStateKey = "The state key: a part or computer, and what of it."
-	aValidity = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`. Not here when it " +
+	aStructureDigest = "The digest of the machine's structure, the same for every machine of the kind. No act, fault or " +
+		"firmware changes it."
+	aPresentationDigest = "The digest of how the machine is shown. Read `machine-presentation` again when it changes."
+	anOwner             = "The computer or the part that the key is of, or `node`. Not here when that is not known."
+	aStateKey           = "The state key: a part or computer, and what of it."
+	aValidity           = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`. Not here when it " +
 		"can."
 	anUpdateCtl   = "The controller that it is for. Any when left out."
 	anUpdatePart  = "The part that it is for, by its name in the hardware file. Any when left out."
@@ -231,7 +235,107 @@ var fieldTexts = map[string]map[string]string{
 		"validity": aValidity,
 		"value":    "The value from then on. Not here when it cannot be read, or the key is gone.",
 	},
+	"MachineStructure": {
+		"seed":               "The node's seed, as `status` has it.",
+		"structure":          "What the machine is made of.",
+		"life":               aLife,
+		"now":                aNow,
+		"seq":                aSeq,
+		"state":              "Every key that the machine has.",
+		"structureDigest":    aStructureDigest,
+		"presentationDigest": aPresentationDigest,
+	},
+	"Structure": {
+		"computers":   "The computers, by name.",
+		"controllers": "The controllers, by name.",
+		"components":  "The parts, by name.",
+		"links":       "The links that parts have to their bus.",
+		"power":       "The sources of power.",
+		"signals":     "The signals that the hardware file names.",
+	},
+	"StructureComputer": {
+		"computer": aComputer,
+	},
+	"StructureController": {
+		"controller": aController,
+		"computer":   "The computer whose power it is wired to. Not here when it is wired to none.",
+		"from":       "The controller by which clients reach it. Not here when they reach it directly.",
+	},
+	"StructureComponent": {
+		"component": aComponent,
+		"kind":      "The kind of part, as the hardware file names it.",
+		"class":     "The class of the part. Not here when the hardware file gives none.",
+		"board":     "The part that carries it. Not here when the hardware file names none.",
+		"parent": "The computer or the part whose resets and power reach it. Not here for a part that follows the whole " +
+			"machine.",
+		"firmware": "The names of the kinds of firmware that it runs. Not here when it runs none.",
+		"choices":  "What can be chosen for it. Not here when nothing can.",
+	},
+	"StructureChoice": {
+		"choice": "The name of the choice in the hardware file.",
+		"values": "The values that it can have. The first is the one that it starts at.",
+	},
+	"StructureLink": {
+		"component": aComponent,
+		"width":     "The most lanes that the link has.",
+	},
+	"StructureSource": {
+		"source":   "The name of the source in the hardware file, such as `psu1`.",
+		"external": "True for one from outside the machine, which `machine-ac-loss` takes away.",
+		"feeds":    "The names of what it feeds: parts, or other sources.",
+	},
+	"StructureSignal": {
+		"signal": aSignal,
+		"owner":  "The computer or the part that it is of, or `node`. Empty when that is not known.",
+		"input":  "True for one that takes its value from outside the machine. Not here for any other.",
+	},
+	"MachinePresentation": {
+		"life":               aLife,
+		"structureDigest":    aStructureDigest,
+		"presentationDigest": aPresentationDigest,
+		"pci":                "The PCI functions of each computer that has a layout.",
+		"redfish":            "Where Redfish shows state keys, with a row for each property and key.",
+		"ipmi":               "The IPMI sensors that read state keys, with a row for each sensor and key.",
+	},
+	"PCILayout": {
+		"computer":  aComputer,
+		"functions": "The PCI functions, by address.",
+	},
+	"PCIFunction": {
+		"address":   "The address, as domain, bus, device and function in hex.",
+		"component": "The part that it is of. Not here when that is not known.",
+		"parent":    "The address of the bridge that it is behind. Not here when it is behind none, or that is not known.",
+		"root":      "The root bus that it is below. Not here when it has a parent, or that is not known.",
+		"bus":       "For a bridge, the number of the bus on its far side.",
+		"class":     "The class code, in hex.",
+		"id":        "The numbers of the vendor and the device, in hex.",
+		"behind":    "The addresses of the functions that have this one for their parent.",
+	},
+	"RedfishPlace": {
+		"controller": aController,
+		"path":       aResource,
+		"pointer":    aPointer,
+		"key":        aStateKey,
+		"owner":      anOwner,
+	},
+	"IPMISensor": {
+		"controller": aController,
+		"sensor":     "The number of the sensor.",
+		"lun":        "The logical unit that the sensor is at. Not here for 0.",
+		"name":       "The name of the sensor. Not here when it has none.",
+		"key":        aStateKey,
+		"owner":      anOwner,
+	},
+	"MachineState": {
+		"life":               aLife,
+		"now":                aNow,
+		"seq":                aSeq,
+		"state":              "Every key that the machine has.",
+		"structureDigest":    aStructureDigest,
+		"presentationDigest": aPresentationDigest,
+	},
 	"MachineChanges": {
+		"structureDigest": aStructureDigest, "presentationDigest": aPresentationDigest,
 		"changes": "The changes, oldest first.",
 		"life":    aLife,
 		"now":     aNow,
@@ -239,7 +343,6 @@ var fieldTexts = map[string]map[string]string{
 		"seq":     aSeq,
 		"whole":   "False when some of the changes asked for are not kept, or never were. Read `machine` again then.",
 	},
-	"MachineState": {"life": aLife, "now": aNow, "seq": aSeq, "state": "Every key that the machine has."},
 	"MachineValue": {"key": aStateKey, "validity": aValidity, "value": "The value. Not here when it cannot be read."},
 	"Mode":         {"run": "`L0` for a modelled machine, `R-replay` for a capture that is played back."},
 	"NewBytesFault": {

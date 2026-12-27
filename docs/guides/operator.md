@@ -31,8 +31,10 @@ Reads are `GET` and take no body:
 | `ipmi-requests` | those that came over IPMI alone, on a node whose platform serves it at any of its bundles: times, channel, session, level, network function, command, completion code, the length of its data, never the data, and any fault; the time of a request that an `ipmi-latency` fault delayed is the end of its wait, not when it came, or when it was dropped; a request that a fault left neither carried out nor answered has no code; a login and a ping are no requests |
 | `clock` | `{"now": ..., "scale": 1}` |
 | `machine/power` | each computer of the machine, by name, and its power as `machine` shows its `<computer>.power`: `[{"computer": "host", "power": "powering-on"}]`, one of `on`, `off`, `powering-on` and `powering-off` (a modelled node only) |
-| `machine` | the state of the machine, by key: `{"now", "life", "seq", "state": [{"key": "host.power", "value": "on"}, ...]}` ([below](#follow-the-machine); a modelled node only) |
+| `machine` | the state of the machine, by key: `{"now", "life", "seq", "structureDigest", "presentationDigest", "state": [{"key": "host.power", "value": "on"}, ...]}` ([below](#follow-the-machine); a modelled node only) |
 | `machine/changes?after=7` | what changed in it after an event, at most 4096 changes (the same) |
+| `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
+| `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key (the same) |
 | `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`; the node's is `clock` (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
@@ -87,7 +89,7 @@ a JSON object.
 | `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out | 204 | modelled, a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
-| `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where its hardware keeps it from running (the key that does), with no AC, and for a part that is out, dark or being flashed |
+| `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where a rule of its hardware keeps it from the reset or the start (`conflict`), with no AC (`ac-off`), and for a part that is `absent`, `dark` or being flashed (`applying`) |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
 | `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
@@ -338,14 +340,14 @@ it, the node is as it was, sessions included.
 
 ### Lose the AC
 
-The controllers are powered by the machine. `machine-ac-loss` takes the AC from a feed: the computers lose their power,
-and the controllers go dark with them. While the AC is lost the BMC answers nothing at all: it drops every connection
-unanswered, a write or a login included, and every session ends. `machine-ac-restore` brings the AC back; the computers
-stay off, and each controller boots as after its reset, for the boot its platform's wiring gives (30 seconds where it
-gives none), so advance the clock past it before the next read. Log in again: the sessions from before the loss are gone.
-`machine-ac-cycle` is a loss and a return in one instant: the controllers lose their sessions and boot. A write under
-way when the AC changes lands before the change, and one still waiting is dropped; only a read already under way may
-be answered across it.
+The controllers are powered by the machine. `machine-ac-loss` takes the AC from a feed: the computers lose their power, and the
+controllers go dark with them. While the AC is lost the BMC answers nothing at all: it drops every connection unanswered, a
+write or a login included, and every session ends. `machine-ac-restore` brings the AC back; the computers stay off, unless the
+hardware file has one start with the AC, and each controller boots as after its reset, for the boot its platform's wiring gives
+(30 seconds where it gives none), so advance the clock past it before the next read. Log in again: the sessions from before the
+loss are gone. `machine-ac-cycle` is a loss and a return in one instant: the controllers lose their sessions and boot. A write
+under way when the AC changes lands before the change, and one still waiting is dropped; only a read already under way may be
+answered across it.
 
 A snapshot taken while the AC is lost restores with the controllers dark; one taken with AC restores them up, with no
 boot.
@@ -429,11 +431,11 @@ a signal (`q:card1.temp0`), a number of a part (`q:card1.serial`), the value a s
 fault (`f:card1.absent`). A value that cannot be read has a `validity` in place of its `value`, as `unpowered`. It is what the
 machine is, whatever a controller shows of it. Only that a part was replaced is not told there: a snapshot alone holds it.
 
-To follow it, read `machine` once, then ask for the changes after its `seq`, and again after the `seq` that each answer gives:
+To follow it, read `machine` once, or `machine/structure`, then ask for the changes after its `seq`, and again after the `seq` that each answer gives:
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"edd361e1b4dc4ce85c03d57fa9bc0f0c541e22eafdcb0fdf2ffeda90fbe129cb","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
@@ -448,6 +450,49 @@ where that kept it from starting: the key that did, as `card.mode.active`. It ha
 power cycle finds that it holds. `host.halted` is `install` while an image is being installed on the computer. Other words may
 come there, for other causes. A choice of a part is at `card.mode.active`,
 what is staged at `card.mode.pending`, and how many of its resets have gone by at `card.mode.passed`.
+
+### Read the structure of the machine
+
+`machine/structure` answers what the machine is made of, for a tool that has no files of the roost: its computers and
+controllers, each part with its kind, the `board` that carries it, the `parent` whose events reach it, its firmware and its
+choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with those
+that are an `input`. Beside it is what `machine` answers, `state` and all, at the same instant, so a tool reads this once and
+follows the changes from its `seq`. Here at `tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
+
+```
+$ curl -s -H "$AUTH" $O/machine/structure | jq -c '.structure.components[1], .structure.links[0], (.state[] | select(.key == "card1.link-width"))'
+{"component":"card1","kind":"card","board":"riser"}
+{"component":"card1","width":16}
+{"key":"card1.link-width","value":"16"}
+$ curl -s -H "$AUTH" $O/machine/presentation | jq -c '.redfish[] | select(.key == "card1.link-width")'
+{"controller":"bmc","path":"/redfish/v1/Chassis/1/PCIeDevices/Card1","pointer":"/PCIeInterface/LanesInUse","key":"card1.link-width","owner":"card1"}
+$ curl -s -H "$AUTH" -d '{"component": "card1", "width": 4}' $O/machine/link
+$ curl -s -H "$AUTH" "$O/machine/changes?after=0" | jq -c '.structureDigest[:8], (.changes[] | select(.key == "card1.link-width"))'
+"edd361e1"
+{"seq":4,"at":"2026-12-27T02:06:24.813852233Z","key":"card1.link-width","value":"4"}
+```
+
+Three things are kept apart:
+
+- **The structure** is the physical machine, and the same for every machine of the kind. No act, fault, choice or firmware changes
+  it, and a part that is out is still in it. `structureDigest` is its digest: two nodes with the same one have the same structure,
+  so one copy serves for both. Only another `hardware.yaml` or `topology.yaml` gives another.
+- **The state** is that of this machine. A part that is out has `f:<part>.absent`, a link its lanes at `<part>.link-width`, a
+  computer without power `off`. `machine` answers it alone, with both digests.
+- **The presentation** is how the machine is shown, which its firmware can change. `presentationDigest` is its digest. Where
+  firmware takes effect that the platform has a bundle for, the node moves to that bundle: `machine/changes` has another `life`,
+  and another `presentationDigest` where the bundle shows the machine in another way. Read `machine/presentation` again when
+  that digest is not the one you had. An image that is only staged changes nothing.
+
+A node makes both for each answer and holds neither. A program that follows many nodes holds one structure for all with its digest.
+
+`machine/presentation` lists the PCI functions with every part in and working, each with its `parent` bridge and what is `behind`
+it; what is out or has no link the state tells. To go from a request of a client to a part, look up its path in `redfish`: a row
+has the property, the key it shows and the `owner` of the key. A place that shows several keys has a row for each: a part's presence
+has `f:<part>.absent` and `f:<part>.dark`, and a staged value the active one too. A row has no `owner` where the key is a reading
+that the platform names only by its place, as `q:/redfish/v1/Chassis#/Status/State`. A path with no row shows nothing of the
+machine by the platform's rows. The boot request, the virtual media, a computer's settings and its network links are shown too and
+have no row here, nor has anything of a controller that runs from its firmware image, as only the firmware knows what it shows.
 
 ### Install an image on a computer
 
@@ -1020,7 +1065,7 @@ The reasons a client can meet:
 | Reason | Status | Meaning |
 |---|---|---|
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
-| `bad-request` | 400 | Refused, for a cause with no word of its own |
+| `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
 | `no-controller` | 400 | The node has no such controller |
 | `no-computer` | 400 | The node has no such computer |
@@ -1046,6 +1091,11 @@ The reasons a client can meet:
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |
 | `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
+| `ac-off` | 409 | The machine has no AC |
+| `transition` | 409 | The power of the computer is changing, or it is in a reset |
+| `install` | 409 | An image is being installed on the computer |
+| `applying` | 409 | A part that the image is for is being flashed |
+| `dark` | 409 | A flash left a part that the image is for dead, and it has to be replaced first |
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |

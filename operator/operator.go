@@ -184,6 +184,9 @@ type Backend struct {
 	// Machine is the state of the node's machine, and Changes what changed in it after an event, at most MaxChanges of them.
 	Machine func() MachineState
 	Changes func(after uint64) MachineChanges
+	// Structure is what the machine is made of, with its state, and Presentation how it is shown.
+	Structure    func() MachineStructure
+	Presentation func() MachinePresentation
 	// Clocks is the time on each controller's own clock, by name, but for one whose firmware keeps it.
 	Clocks func() []ControllerClock
 
@@ -208,12 +211,16 @@ type ComputerPower struct {
 const MaxChanges = 4096
 
 // MachineState is every key of the machine at an instant. Seq is the last event that it includes, from which its changes
-// are read on, and Life the count of the node's lives: events are numbered within one life.
+// are read on, and Life the count of the node's lives: events are numbered within one life. StructureDigest is the digest of
+// what the machine is made of, and PresentationDigest that of how it is shown, each the same for every node that these are the
+// same for. Firmware may change the second, and only as a life begins.
 type MachineState struct {
-	Now   time.Time      `json:"now"`
-	Life  int            `json:"life"`
-	Seq   uint64         `json:"seq"`
-	State []MachineValue `json:"state"`
+	Now                time.Time      `json:"now"`
+	Life               int            `json:"life"`
+	Seq                uint64         `json:"seq"`
+	StructureDigest    string         `json:"structureDigest"`
+	PresentationDigest string         `json:"presentationDigest"`
+	State              []MachineValue `json:"state"`
 }
 
 // MachineValue is one key and its value, or why it cannot be read.
@@ -225,14 +232,16 @@ type MachineValue struct {
 
 // MachineChanges is what changed after an event, in order. Seq is the event to read on from. Whole is false where events
 // between were dropped or never were, and the state is to be read again. Seed is the node's, as status reports it: one that
-// is not the seed read before tells of another run, of a node that draws its own.
+// is not the seed read before tells of another run, of a node that draws its own. The digests are as MachineState has them.
 type MachineChanges struct {
-	Now     time.Time       `json:"now"`
-	Life    int             `json:"life"`
-	Seq     uint64          `json:"seq"`
-	Whole   bool            `json:"whole"`
-	Seed    string          `json:"seed"`
-	Changes []MachineChange `json:"changes"`
+	Now                time.Time       `json:"now"`
+	Life               int             `json:"life"`
+	Seq                uint64          `json:"seq"`
+	StructureDigest    string          `json:"structureDigest"`
+	PresentationDigest string          `json:"presentationDigest"`
+	Whole              bool            `json:"whole"`
+	Seed               string          `json:"seed"`
+	Changes            []MachineChange `json:"changes"`
 }
 
 // MachineChange is a key's new value, or that the machine no longer holds it.

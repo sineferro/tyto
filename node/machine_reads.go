@@ -12,18 +12,23 @@ import (
 	"github.com/sineferro/tyto/operator"
 )
 
-// living is the node's machine and the number of the life it is of.
-func (n *Node) living() (*machine.Core, int) {
+// living is the node's model and the number of the life it is of.
+func (n *Node) living() (*model, int) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.model.m, n.life.number
+	return n.model, n.life.number
 }
 
 // machineState is the machine's state, for the operator.
 func (n *Node) machineState() operator.MachineState {
-	m, life := n.living()
-	in, held := m.State()
+	return n.stateOf(n.living())
+}
+
+// stateOf is the state of the machine of mo, which is of the life numbered so, at one instant.
+func (n *Node) stateOf(mo *model, life int) operator.MachineState {
+	in, held := mo.m.State()
 	s := operator.MachineState{Now: in.Now(), Life: life, Seq: in.Seq()}
+	s.StructureDigest, s.PresentationDigest = n.digestsOf(mo)
 	for _, c := range held {
 		if told(c.Key) {
 			s.State = append(s.State, valueOf(c))
@@ -34,10 +39,11 @@ func (n *Node) machineState() operator.MachineState {
 
 // machineChanges is what changed in the machine after the event after, for the operator.
 func (n *Node) machineChanges(after uint64) operator.MachineChanges {
-	m, life := n.living()
-	in := m.View()
-	batches, _, whole := m.Events(after)
+	mo, life := n.living()
+	in := mo.m.View()
+	batches, _, whole := mo.m.Events(after)
 	out := operator.MachineChanges{Now: in.Now(), Life: life, Seq: after, Whole: whole && after <= in.Seq()}
+	out.StructureDigest, out.PresentationDigest = n.digestsOf(mo)
 	for _, b := range batches {
 		for _, e := range b.Events {
 			if e.Seq <= after {

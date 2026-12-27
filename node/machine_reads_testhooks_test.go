@@ -134,7 +134,7 @@ func TestMachineReads(t *testing.T) {
 			`{"at":"`+epoch.Add(time.Hour).In(zone).Format(time.RFC3339)+`","act":"clock-scale","body":{"scale":1}}`)
 		offset := regexp.MustCompile(`T\d\d:\d\d:\d\d(\.\d+)?[+-]\d\d:\d\d"`)
 		for _, path := range []string{"clock", "requests", "protocol/faults", "schedule", "machine", "machine/changes?after=0",
-			"controller/clocks", "snapshot", "status"} {
+			"machine/structure", "controller/clocks", "snapshot", "status"} {
 			got := adminOf(t, r.n, "GET", "/admin/v1/"+path)
 			if at := offset.FindString(got); at != "" || !strings.Contains(got, `Z"`) {
 				t.Errorf("%s gives the instant %q, or none in UTC", path, at)

@@ -44,6 +44,7 @@ type Blueprint struct {
 	bundle  string             // the bundle of the platform tree the start is at
 	derived generate.Derived   // from the capture as it was captured, under no node's identity
 	writing controller.Binding // what the binding writes, on the profile's forms
+	chosen  []Place            // where the controllers show the choices they take
 	systems map[string]string  // the computer each system resource stands for, by its path
 	classes map[controller.Place]controller.WriteRule
 	// hostPower is the computer's power as the capture showed it, rendered as a request names it; taken is when the capture
@@ -102,7 +103,7 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 		return nil, modelRefused(stepPlaces, err)
 	}
 	bp := &Blueprint{pl: pl, bundle: r.Bundle(), derived: d, Computer: computer, systems: d.Systems, classes: classes,
-		taken:   r.Taken(),
+		chosen: chosenAt(t, places), taken: r.Taken(),
 		writing: d.Binding.Bind(r.Profile().Profile, func(path string) string { return string(t.Owner(path)) })}
 	bp.Host, bp.Hosted = d.Hosts[computer]
 	if key := statekey.Region(computer, statekey.PowerRegion); computer != "" {
@@ -170,33 +171,4 @@ func identifies(set *platform.IPMI, t *recorded.Tree, r quantity.Row) bool {
 	}
 	at := placeOf(&set.Identify.At)
 	return controller.Place{Path: r.Path, Pointer: r.Pointer} == controller.Place{Path: t.Kept(at.Path), Pointer: at.Pointer}
-}
-
-// ShownKeys are the machine keys the bodies of controller id show, which the rows of a stale surface compare for it: each
-// row's key, the active value beside a staged one, and the absent and dark faults of each part a row shows the presence of.
-func (bp *Blueprint) ShownKeys(id answerer.ID) []statekey.Key {
-	bp.keysOnce.Do(func() {
-		sets := map[answerer.ID]map[statekey.Key]bool{}
-		for _, r := range bp.derived.Binding.Rows {
-			c := answerer.ID(r.Controller)
-			set := sets[c]
-			if set == nil {
-				set = map[statekey.Key]bool{}
-				sets[c] = set
-			}
-			if part, ok := r.Source.Part(); ok {
-				set[statekey.Faulted(part, statekey.FaultAbsent)], set[statekey.Faulted(part, statekey.FaultDark)] = true, true
-			} else if k, ok := r.Source.Key(); ok {
-				set[k] = true
-				if active := bp.derived.Binding.Unstaged(k); active != "" {
-					set[active] = true
-				}
-			}
-		}
-		bp.keys = map[answerer.ID][]statekey.Key{}
-		for c, set := range sets {
-			bp.keys[c] = slices.Sorted(maps.Keys(set))
-		}
-	})
-	return bp.keys[id]
 }

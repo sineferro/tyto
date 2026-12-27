@@ -103,6 +103,20 @@ var callTexts = map[string]callText{
 		refuses: []string{"bad-body"},
 		means:   map[string]string{"bad-body": "The number is not one of 0 or more."},
 	},
+	"machine-structure": {
+		group: groupMachine, summary: "Read what the machine is made of",
+		text: "Gives the parts, the computers, the controllers, the links, the power sources, the choices and the " +
+			"signals of the machine, with its state at the same instant. The structure is the same for every machine " +
+			"of the kind: a part that is out is still in it, and the state tells that it is out. Two nodes with the " +
+			"same `structureDigest` have the same structure.",
+	},
+	"machine-presentation": {
+		group: groupMachine, summary: "Read how the machine is shown",
+		text: "Gives the PCI functions that the operating systems find with every part in and working, and where the " +
+			"controllers show each state key, over Redfish and IPMI. Firmware that takes effect can change this, and " +
+			"`presentationDigest` with it. A controller that runs from its own firmware image is left out, as only " +
+			"that firmware knows what it shows.",
+	},
 	"machine-power": {
 		group: groupMachine, summary: "Read the power of the computers",
 		text: "Gives the power state of each computer of the machine.",

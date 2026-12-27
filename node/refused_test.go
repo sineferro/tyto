@@ -20,6 +20,7 @@ func TestEmulatedBMCBackendRefusesTheSimulatedController(t *testing.T) {
 		"Validity": true, "Seed": true, "Captures": true, "RoostDigest": true, "RoostRevision": true,
 		"RestoreBytes": true, "ReadGuard": true, "Clock": true, "Schedule": true, "Faults": true,
 		"Act": true, "Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
+		"Structure": true, "Presentation": true,
 		// Reads and clears, which the simulated controller answers with nothing its clients can meet.
 		"Desync.ClearAll": true, "Desync.Report": true, "Updates.Report": true, "Updates.Counts": true,
 		"Surfaces.List": true, "Attestation.Root": true,
