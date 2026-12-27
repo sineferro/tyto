@@ -388,9 +388,22 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
 ```
 
 - **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
-  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those of the capture.
-  One that was stated is to be stated again. A MAC address is a locally administered one that no other part has. No MAC address and
-  GUID are made from each other, though a maker's may be.
+  part that is put in again, by its serial number, has the numbers that it had, and the part of the start those of the capture,
+  whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
+  no address that another part has is drawn.
+- **Addresses keep their distances.** All of a part's MAC addresses that have one maker's prefix, the first three bytes, move by
+  one distance: where P1 ended in `20:01` and P2 in `20:02`, P2 is still the one after P1. A GUID with `0300` or `fffe` in its
+  middle counts as the MAC address that it is made from, and is made so from the new one. So a node GUID that was one less than
+  the port's still is. Of any other GUID the first five bytes are the prefix. The last three bytes count round: after
+  `ff:ff:ff` comes `00:00:00`, and the prefix stays. UUIDs are drawn each by itself.
+- **The others follow an address that is stated.** The call above moves P1 from `02:00:5E:00:20:01`, so the
+  port's GUID goes from `02005e0300002001` to `02005e0300003001`, and the node GUID from `02005e0300002000` to
+  `02005e0300003000`. The MAC address of a second port would do the same. A stated GUID leads in the same way, if it is
+  made as the old one was. Of several stated for one prefix each holds, with the GUIDs made from it, and the rest follow the
+  one whose old address was the lowest, a MAC address before its GUID. One that would come to an address that the machine has
+  already is drawn, and so are those of another prefix.
+- **A snapshot or a [move](#move-to-another-bundle) keeps this** where the process knows the old number of an address that it is
+  given. A process that started without that number takes the address as it is, and draws the ones that it lacks.
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
 - **400** is the answer to a name that no row of the bundle gives the part, to `serial` in `identity`, to a blank part number, and to
   a text that is not one number of the name's kind, in any notation, or a MAC address that is a group's. An address that another

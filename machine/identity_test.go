@@ -171,11 +171,12 @@ func TestReplaceIdentity(t *testing.T) {
 			t.Errorf("the serial number is %q", got)
 		}
 	})
-	t.Run("an address that the machine has is not drawn", func(t *testing.T) {
+	t.Run("an address that the machine has is not drawn, nor are its neighbours then", func(t *testing.T) {
 		first := once["gpu1.mac.1"]
 		held := maps.Clone(numbers)
 		held["nic1.mac.1"] = strings.ToLower(strings.ReplaceAll(first, ":", "-"))
-		if got := replaced(t, numbered(held), "SN-1"); got["gpu1.mac.1"] == first || got["gpu1.mac.2"] != once["gpu1.mac.2"] {
+		if got := replaced(t, numbered(held), "SN-1"); got["gpu1.mac.1"] == first ||
+			got["gpu1.mac.2"] == once["gpu1.mac.2"] || !strings.HasPrefix(got["gpu1.mac.2"], "02:5A:5A:") {
 			t.Errorf("beside a part that has it: %v, and first %v", got, once)
 		}
 		m := build(t, numbered(numbers))
@@ -184,7 +185,7 @@ func TestReplaceIdentity(t *testing.T) {
 			t.Errorf("both ports have %s, which the act states of the second", got)
 		}
 	})
-	t.Run("what the act states is the new part's, and the rest is drawn", func(t *testing.T) {
+	t.Run("what the act states is the new part's, its neighbours follow it, and the rest is drawn", func(t *testing.T) {
 		m := build(t, numbered(numbers))
 		const mine = "0200.5eab.cdef"
 		given := stating("gpu1.mac.1", mine)
@@ -200,7 +201,8 @@ func TestReplaceIdentity(t *testing.T) {
 			t.Errorf("the numbers change in no order: %v", events)
 		}
 		want := maps.Clone(once)
-		want["gpu1.mac.1"] = "02:00:5E:AB:CD:EF" // as the old one was written
+		maps.Copy(want, map[string]string{"gpu1.mac.1": "02:00:5E:AB:CD:EF", "gpu1.mac.2": "02:00:5E:AB:CD:F0", // as the old one
+			"gpu1.guid": "02005e0300abcdee", "gpu1.guid.2": "02005e0300abcdee", "gpu1.guid.1": "02005e0300abcdef"})
 		for id := range numbers {
 			if got := numberOf(m, id); got != want[id] {
 				t.Errorf("%s is %q, want %q", id, got, want[id])

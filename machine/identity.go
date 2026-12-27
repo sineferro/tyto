@@ -15,16 +15,12 @@ import (
 	"github.com/sineferro/tyto/internal/framing"
 )
 
-// kinds are the numbers that a new part has others of beside its serial number: how many hex digits each has, and the class that
-// it is drawn as.
-var kinds = map[statekey.NumberKind]struct {
-	digits int
-	class  identity.Class
-}{
-	statekey.UUIDKind:     {identity.UUIDDigits, identity.UUID},
-	statekey.NodeGUIDKind: {identity.GUIDDigits, identity.Serial},
-	statekey.PortGUIDKind: {identity.GUIDDigits, identity.Serial},
-	statekey.MACKind:      {identity.MACDigits, identity.MAC},
+// kinds are the numbers that a new part has others of beside its serial number, and how many hex digits each has.
+var kinds = map[statekey.NumberKind]int{
+	statekey.UUIDKind:     identity.UUIDDigits,
+	statekey.NodeGUIDKind: identity.GUIDDigits,
+	statekey.PortGUIDKind: identity.GUIDDigits,
+	statekey.MACKind:      identity.MACDigits,
 }
 
 // WrittenAs is the number that text has, both it and like being at places of k, as like is written: its notation, its case and
@@ -32,11 +28,11 @@ var kinds = map[statekey.NumberKind]struct {
 // number, has the blanks that pad like to its width, and is cut by none.
 func WrittenAs(k statekey.Key, like, text string) string {
 	_, f, _ := k.Identity()
-	if kinds[f].digits == 0 {
+	if kinds[f] == 0 {
 		return padded(like, unpadded(text))
 	}
-	before, was, after := identity.In(like, kinds[f].digits)
-	_, number, _ := identity.In(text, kinds[f].digits)
+	before, was, after := identity.In(like, kinds[f])
+	_, number, _ := identity.In(text, kinds[f])
 	switch digits := identity.Digits(number); {
 	case was == "" || number == "":
 		return text
@@ -75,7 +71,7 @@ func (m *Core) partOf(k statekey.Key) (string, statekey.NumberKind) {
 // digitsAt is the digits of the number that text has at k, "" for none.
 func (m *Core) digitsAt(k statekey.Key, text string) string {
 	_, f := m.partOf(k)
-	_, number, _ := identity.In(text, kinds[f].digits)
+	_, number, _ := identity.In(text, kinds[f])
 	return identity.Digits(number)
 }
 
@@ -89,8 +85,8 @@ func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 		_, held := m.head.Value(k)
 		return (began || held) && part == component && unpadded(text) != "" && savable(text)
 	}
-	word, _, end := identity.In(was.Text, kinds[f].digits)
-	before, number, after := identity.In(strings.TrimSuffix(strings.TrimPrefix(text, word), end), kinds[f].digits)
+	word, _, end := identity.In(was.Text, kinds[f])
+	before, number, after := identity.In(strings.TrimSuffix(strings.TrimPrefix(text, word), end), kinds[f])
 	return began && part == component && number != "" && before+after == "" &&
 		(f != statekey.MACKind || strings.ContainsAny(identity.Digits(number)[1:2], "02468ace"))
 }
@@ -128,64 +124,66 @@ func (m *Core) renew(tx *txn, a Replace) {
 }
 
 // identify gives vals, of a machine of the seed, each number that this machine started with and that vals lacks. It is that of
-// the start, or for a part that was replaced, by one of another serial number, a draw from the seed, that serial number and the
-// number of the start, so that a part put in again has the numbers that it had. A number that the part has at two places it has
-// at both after. No draw gives a number that vals has.
+// the start, or for a part that was replaced, by one of another serial number, what renumber gives.
 func (m *Core) identify(vals map[statekey.Key]Value, seed uint64) {
-	lacked, own := map[string][]statekey.Key{}, map[string][]statekey.Key{}
-	for _, k := range slices.Sorted(maps.Keys(m.begun)) {
-		part, _ := m.partOf(k)
+	lacked := map[string][]statekey.Key{}
+	for k, v := range m.begun {
 		if _, held := vals[k]; !held {
-			vals[k], lacked[part] = m.begun[k], append(lacked[part], k)
-		}
-		if m.digitsAt(k, m.begun[k].Text) != "" {
-			own[part] = append(own[part], k)
+			part, _ := m.partOf(k)
+			vals[k], lacked[part] = v, append(lacked[part], k)
 		}
 	}
 	for _, part := range slices.Sorted(maps.Keys(lacked)) {
 		serial := statekey.Serial(part)
 		_, renewed := vals[statekey.Region(part, statekey.Renewed)]
-		if !renewed || unpadded(vals[serial].Text) == unpadded(m.begun[serial].Text) {
-			continue
-		}
-		taken, had := map[string]bool{}, map[string]string{}
-		for k, v := range vals {
-			if of, _ := m.partOf(k); of != part {
-				taken[m.digitsAt(k, v.Text)] = true
-			}
-		}
-		// All the part's numbers are drawn, those that it has too: one is made from another, and it may have come by some alone.
-		key := framing.Seed([]byte(strconv.FormatUint(seed, 10)), "replace", vals[serial].Text)
-		drawn, stated := m.draw(key, own[part], taken), false
-		for i, k := range own[part] {
-			if has := m.digitsAt(k, vals[k].Text); !slices.Contains(lacked[part], k) {
-				had[m.digitsAt(k, m.begun[k].Text)] = has
-				if has != drawn[i] {
-					taken[has], stated = true, true
-				}
-			}
-		}
-		if stated {
-			drawn = m.draw(key, own[part], taken)
-		}
-		for i, k := range own[part] {
-			if slices.Contains(lacked[part], k) {
-				was := m.begun[k].Text
-				vals[k] = Value{Text: WrittenAs(k, was, cmp.Or(had[m.digitsAt(k, was)], drawn[i])), Validity: Valid}
-			}
+		if renewed && unpadded(vals[serial].Text) != unpadded(m.begun[serial].Text) {
+			key := framing.Seed([]byte(strconv.FormatUint(seed, 10)), "replace", vals[serial].Text)
+			m.renumber(vals, part, lacked[part], key)
 		}
 	}
 }
 
-// draw is the digits by key of the numbers that the machine started with at each of keys, none of them taken.
-func (m *Core) draw(key []byte, keys []statekey.Key, taken map[string]bool) []string {
-	old := make([]identity.Original, len(keys))
-	for i, k := range keys {
-		_, f := m.partOf(k)
-		old[i] = identity.Original{Class: kinds[f].class, Value: m.digitsAt(k, m.begun[k].Text)}
+// renumber gives the part its numbers at the keys that it lacked. The addresses of one maker's prefix all move by one distance,
+// so that they stay as far apart as they were: by that of the lowest that vals has, else by a draw from the key and the prefix
+// alone. So a machine that started with only some of them comes to the same. An address that is made from one that vals has is
+// so after too. No other is one that vals has: where the distance leads to such a one, it is drawn.
+func (m *Core) renumber(vals map[statekey.Key]Value, part string, lacked []statekey.Key, key []byte) {
+	r := renewal{key: key, taken: map[string]bool{}, draws: map[string]address{}}
+	for k, v := range vals {
+		was, now := m.digitsAt(k, m.begun[k].Text), m.digitsAt(k, v.Text)
+		of, _ := m.partOf(k)
+		if a, ok := addressIn(was, was); ok && of == part {
+			r.own = append(r.own, own{k, was, a})
+		}
+		if !slices.Contains(lacked, k) {
+			r.taken[addressOf(now)] = true
+		}
 	}
-	// A machine holds too few numbers for a draw to find none left.
-	drawn, _ := identity.Pseudonyms(key, old, identity.Options{ReplaceOUI: true, WholeMAC: true,
-		Taken: func(_ identity.Class, digits string) bool { return taken[digits] }})
-	return drawn
+	slices.SortFunc(r.own, func(a, b own) int {
+		return cmp.Or(cmp.Compare(a.maker, b.maker), cmp.Compare(a.count, b.count), cmp.Compare(len(a.was), len(b.was)),
+			cmp.Compare(a.at, b.at))
+	})
+	same, moves := map[address]address{}, map[string]address{}
+	for _, o := range slices.Backward(r.own) { // the lowest last, as it goes first
+		now, ok := addressIn(m.digitsAt(o.at, vals[o.at].Text), o.was)
+		if ok && !slices.Contains(lacked, o.at) {
+			same[o.address], moves[o.maker] = now, now.less(o.count)
+		}
+	}
+	for _, o := range r.own {
+		if !slices.Contains(lacked, o.at) {
+			continue
+		}
+		to, has := same[o.address]
+		if !has || !cards(to.as(o.was)) {
+			by, follows := moves[o.maker]
+			if to = o.moved(by); !follows || !r.free(to, o.was) {
+				to = r.draw(o)
+			}
+			same[o.address] = to
+		}
+		digits := to.as(o.was)
+		r.taken[addressOf(digits)] = true
+		vals[o.at] = Value{Text: WrittenAs(o.at, m.begun[o.at].Text, digits), Validity: Valid}
+	}
 }
