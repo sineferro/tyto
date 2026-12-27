@@ -45,5 +45,5 @@ golang.org/x/term v0.49.0/go.mod h1:98Ti7e/jKtf56IfbLHjzwo63eyvRZGwnEtVJcqzstEM=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
-github.com/sineferro/roost v0.8.0 h1:Rxere99zov3aEqdvTIn8hoffi4rzWaBn9XYzlvNoM7Y=
+github.com/sineferro/roost v0.8.0 h1:BMi2tTUs77Y3MNPUcJ2kDhAVO9uFbDQZngaIEyxaagI=
 github.com/sineferro/roost v0.8.0/go.mod h1:s2JAo64FSR5PWJB9GgVWbzwDwLQlkH+sdMF+LvQ8ZuI=

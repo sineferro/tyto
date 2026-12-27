@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,11 @@ func TestRoostIsRoosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	mockup := filepath.Join("testing", "testdata", "dmtf")
+	if theirs, ours := files(t, filepath.Join(module.Dir, mockup)), files(t, filepath.Join("..", "..", mockup)); len(ours) == 0 ||
+		!maps.EqualFunc(theirs, ours, bytes.Equal) {
+		t.Error("the DMTF mockup is not as roost's: change it there, and take the release")
+	}
 	theirs, ours := files(t, filepath.Join(module.Dir, "testing", "roost")), files(t, local.TestRoostDir())
 	for name, body := range theirs {
 		if got, ok := ours[name]; !ok {

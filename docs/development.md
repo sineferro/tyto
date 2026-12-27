@@ -76,8 +76,8 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
 tyto's test roost, `testing/roost/`, is a copy of roost's with some files of tyto's own beside it, so that a clone holds a whole
 roost to serve from. `go test ./testing/local` fails where a file of the copy is not the one of the release that `go.mod`
 requires. Change such a file in roost, and take it with the release. A machine or a scenario that is tyto's alone needs no
-release of roost: add it here, and to the list in `testing/local/local_test.go`. The copy of the DMTF mockups that each
-repository has is compared by nothing.
+release of roost: add it here, and to the list in `testing/local/local_test.go`. The DMTF mockup in
+`testing/testdata/dmtf` is a copy of roost's too, which the same test holds to it.
 
 ## Test layers
 
