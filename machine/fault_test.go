@@ -147,7 +147,7 @@ func TestLinks(t *testing.T) {
 				"no set width":   regexp.MustCompile(`"card1\.link-set":\{[^}]*\},`).ReplaceAll(saved(t, m), nil),
 				"no width shown": regexp.MustCompile(`"card1\.link-width":\{[^}]*\},`).ReplaceAll(saved(t, m), nil),
 				"a width shown that the set width and the faults do not give": regexp.MustCompile(
-					`("card1\.link-width":\{"text":)"4"`).ReplaceAll(saved(t, m), []byte(`$1"2"`)),
+					`("card1\.link-width":\{"text":)"4"`).ReplaceAll(saved(t, m), []byte(`$1"8"`)),
 			} {
 				if err := again.Restore(bytes.NewReader(bad)); err == nil {
 					t.Errorf("a restore took %s", what)

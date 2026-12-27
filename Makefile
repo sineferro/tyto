@@ -3,7 +3,7 @@
 
 SHELL       := bash
 GO          ?= go
-GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+GOLANGCI    ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 GATES       ?= testing/gates/tools.txt
 # The gates files CI judges, which make gate-ci runs.
 CIGATES     := $(addprefix testing/gates/,tools.txt replay.txt model.txt telemetry.txt ipmi.txt host.txt emulated.txt)

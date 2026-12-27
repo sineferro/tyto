@@ -1,0 +1,43 @@
+name: parliament on this tyto
+# The tests with real nodes of parliament's latest release, which runs tyto as a program, on the tyto at hand: on every pull
+# request, on every push to main and by hand. A change may break parliament on purpose, so no other workflow waits on this
+# one, and branch protection does not require it. Red says what the next parliament must change.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: parliament-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parliament:
+    name: the released parliament
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the latest release of parliament
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view -R sineferro/parliament --json tagName --jq .tagName)
+          echo "parliament $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sineferro/parliament
+          ref: refs/tags/${{ steps.latest.outputs.tag }}
+          path: parliament
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            parliament/go.sum
+      - name: its tests with real nodes
+        run: scripts/check-parliament.sh parliament

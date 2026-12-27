@@ -107,7 +107,7 @@ func TestBackendParts(t *testing.T) {
 				}
 				told := want[len(want)-1].Attached.Parts
 				for _, p := range (partsBackend{}).Parts() {
-					if works := strings.Contains(told, strconv.Quote(p)); m.Works(p) != works {
+					if works := strings.Contains(told, strconv.Quote(p)); m.Works("host", p) != works {
 						t.Errorf("after %+v %s works = %t, and the backend is told %s", s.act.Act, p, !works, told)
 					}
 				}

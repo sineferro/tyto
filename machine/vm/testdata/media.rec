@@ -1,4 +1,4 @@
-{"guest":"b2f0cb6d3bd65732df709ccfb98b3e2556f45da64cc9da6f7798fd16b508361b","qemu":"11.1.4"}
+{"guest":"66ae3d96892ab4ca56b49cd493a36586ed0be640bde6a43746dffc57a0549318","qemu":"11.1.4"}
 {"from":{"QMP":{"version":{"qemu":{"micro":4,"minor":1,"major":11},"package":""},"capabilities":["oob"]}}}
 {"to":{"execute":"qmp_capabilities"}}
 {"from":{"return":{}}}
@@ -10,23 +10,23 @@
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
-{"console":"@@guest ready ab0bc019-df6b-4f5b-90e3-a39bc115aab5\n"}
+{"console":"@@guest ready f2d31624-697e-41a8-b350-c4a36435778b\n"}
 {"console":"@@guest link eth0 down\n"}
-{"console":"@@guest link eth0 up\n"}
 {"console":"@@guest link eth1 down\n"}
-{"console":"@@guest link eth1 up\n"}
 {"to":{"arguments":{"driver":"raw","file":{"driver":"file","filename":"/vms/node-1/media1.img","read-only":true},"node-name":"media1","read-only":true},"execute":"blockdev-add"}}
+{"console":"@@guest link eth1 up\n"}
 {"from":{"return":{}}}
 {"to":{"arguments":{"bus":"usb.0","drive":"media1","driver":"usb-storage","id":"usb1","port":"1"},"execute":"device_add"}}
 {"from":{"return":{}}}
+{"console":"@@guest link eth0 up\n"}
 {"console":"@@guest usb add sda disk\n"}
 {"to":{"arguments":{"id":"usb1"},"execute":"device_del"}}
 {"from":{"return":{}}}
 {"from":{"data":{"path":"/machine/peripheral/usb1/usb1.0/legacy[0]"},"event":"DEVICE_DELETED"}}
+{"console":"@@guest usb remove sda disk\n"}
 {"from":{"data":{"device":"usb1","path":"/machine/peripheral/usb1"},"event":"DEVICE_DELETED"}}
 {"to":{"arguments":{"node-name":"media1"},"execute":"blockdev-del"}}
 {"from":{"return":{}}}
-{"console":"@@guest usb remove sda disk\n"}
 {"to":{"arguments":{"driver":"raw","file":{"driver":"file","filename":"/vms/node-1/media1.img","read-only":true},"node-name":"media1","read-only":true},"execute":"blockdev-add"}}
 {"from":{"return":{}}}
 {"to":{"arguments":{"bus":"usb.0","driver":"usb-bot","id":"usb1","port":"1"},"execute":"device_add"}}
@@ -60,11 +60,11 @@
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"console":"BdsDxe: starting Boot000C \"tyto cd 1\" from PciRoot(0x0)/Pci(0x1D,0x0)/USB(0x0,0x0)\n"}
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
-{"console":"@@guest ready 2f2182b4-1662-45c7-b43b-8f067778b65d\n"}
+{"console":"@@guest ready 3535f814-2ee2-4533-a572-5e4001e60120\n"}
 {"typed":"boots\n"}
-{"console":"@@guest link eth0 down\n"}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
+{"console":"@@guest link eth0 down\n"}
 {"console":"@@guest link eth1 down\n"}
 {"console":"@@guest link eth1 up\n"}
 {"console":"@@guest link eth0 up\n"}
@@ -74,7 +74,7 @@
 {"from":{"return":{}}}
 {"from":{"data":{"offset":-1,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"console":"BdsDxe: starting Boot0001 \"UEFI QEMU NVMe Ctrl SYN-DRV-0001 1\" from PciRoot(0x0)/Pci(0x11,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)\n"}
-{"console":"@@guest ready 97110af8-5f6b-4805-9d6b-5b6e9d052b7d\n"}
+{"console":"@@guest ready f71f988a-f3ec-46c5-8a95-200eec9d14c4\n"}
 {"typed":"boots\n"}
 {"console":"@@guest link eth0 down\n"}
 {"console":"@@guest link eth0 up\n"}
@@ -112,7 +112,7 @@
 {"from":{"data":{"offset":0,"qom-path":"/machine/unattached/device[4]/rtc"},"event":"RTC_CHANGE"}}
 {"from":{"data":{"name":"nic0","path":"/machine/peripheral/nic0/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
 {"from":{"data":{"name":"nic1","path":"/machine/peripheral/nic1/virtio-backend"},"event":"NIC_RX_FILTER_CHANGED"}}
-{"console":"@@guest ready bbccf00a-bbbe-44fd-83f0-5bd3b6660d3d\n"}
+{"console":"@@guest ready bd73f940-6e6a-4972-9b29-650637bc3110\n"}
 {"console":"@@guest link eth0 down\n"}
 {"console":"@@guest link eth0 up\n"}
 {"console":"@@guest link eth1 down\n"}

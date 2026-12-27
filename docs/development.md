@@ -222,9 +222,19 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   A tag such as `vX.Y.Z-rc.1` rehearses all of it on a draft marked as a pre-release.
   Push the tag once `main` has passed: Go's module proxy keeps a version from the first time it is asked for.
 - When the release is published, `container.yml` puts its Linux binaries into an image on that of qemu-build and pushes it to
-  `ghcr.io/sineferro/tyto` under the release's tag, with a build provenance attestation. Run it by hand to publish the image
-  of an earlier release. `build.yml` builds the same image from every change's binary, and `scripts/check-container.sh` runs
-  both, a host in a virtual machine included.
+  `ghcr.io/sineferro/tyto` under the release's tag, with a build provenance attestation, which GitHub keeps. Then it puts
+  `latest` on the same digest, if GitHub calls that release the latest: so not for a pre-release, nor for a repair of an older
+  line, which is published with "Set as the latest release" cleared. A release's image is pushed once. Run the workflow by hand,
+  on `main`, for a release that has none, or whose run failed: an image that is there is left as it is, and only what is missing
+  is done. `scripts/image-names.sh` decides that, and `scripts/test-image-names.sh` tests it.
+- Nothing else pushes an image, and the registry holds the releases' tags and `latest` alone, with an entry without a tag for
+  each of a release's two architectures. `build.yml` builds the same image from every change's binary, for both, and runs it by
+  `scripts/check-container.sh`, a host in a virtual machine included; a release runs that before its draft.
+- What tyto changes can break parliament, which runs it as a program. So on every pull request and every push to `main`
+  `parliament.yml` runs the tests with real nodes of [parliament](https://github.com/sineferro/parliament)'s latest release on
+  this tyto, by `scripts/check-parliament.sh DIR`, where DIR has parliament's source. A change may break it on purpose, so the
+  job stands alone: branch protection need not require it, and a release does not wait on it. Where it is red, say in the pull
+  request what parliament must change.
 - On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
   three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
   failed. It runs no lint or short tests: `check` ran those on the commit already.

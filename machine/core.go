@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/sineferro/roost/clock"
@@ -54,7 +53,7 @@ var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 // sampled as the machine starts, a count at zero. Delays are each computer's power and reset times, zero when the profile
 // gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no OS. History is how
 // many batches the event stream keeps. Supplied are the components whose own power coming back is counted, at their
-// Supplies region.
+// Supplies region. PCI are the trees of the computers that have a layout of their PCI functions.
 type Config struct {
 	SKU      string
 	Hardware *platform.Hardware
@@ -65,6 +64,7 @@ type Config struct {
 	Hosts    map[string]Host
 	History  int
 	Supplied []string
+	PCI      []*PCITree
 }
 
 // Delays are one computer's power-on and power-off transition times, and how long each reset class takes.
@@ -224,6 +224,14 @@ func newCore(cfg Config) (*Core, error) {
 	if !m.build(rules) || !savable(cfg.SKU) {
 		return nil, ErrConfig
 	}
+	for _, t := range cfg.PCI {
+		if !t.known(m.hw) {
+			return nil, ErrConfig
+		}
+	}
+	if slices.ContainsFunc(cfg.PCI, (*PCITree).cuts) {
+		m.pl.trees = cfg.PCI
+	}
 	for id := range m.hw.Computers {
 		m.computers[id] = &computer{out: &output{more: make(chan struct{})}}
 	}
@@ -248,20 +256,7 @@ func newCore(cfg Config) (*Core, error) {
 		}
 	}
 	m.startChoices(vals)
-	// A start that gives a link no set width takes the width it shows as set, as a capture shows it, or else its width.
-	for id, l := range m.pl.links {
-		set, shown := statekey.Region(id, statekey.LinkSet), statekey.Region(id, statekey.LinkWidth)
-		if _, ok := vals[set]; !ok {
-			vals[set] = Value{Text: strconv.Itoa(l.width), Validity: Valid}
-			if v, ok := vals[shown]; ok {
-				vals[set] = v
-			}
-		}
-		if _, ok := vals[shown]; !ok {
-			vals[shown] = Value{Text: m.shown(func(k statekey.Key) (Value, bool) { v, ok := vals[k]; return v, ok }, id),
-				Validity: Valid}
-		}
-	}
+	m.startLinks(vals)
 	m.signals(signal.Of(rules.Signals), vals)
 	m.counters()
 	if err := m.clearings(vals); err != nil {

@@ -93,7 +93,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -124,9 +124,10 @@ one. On a relayed controller down after a panic the act is taken, 204, and chang
 stays down, and the `controller-reset` that brings it back ends the stop.
 
 A link shows the width set, capped by the faults standing on its part: none while the part is out, its width seated
-badly while it sits badly; a reseat sets the width back to the link's own. A guest whose [slot names the
-part](serve.md#a-slot-with-a-part) is asked to let go of its device at a width of 0, and sees no other width. An offset
-set under a hold or a freeze shows once a `machine-release` ends the hold; a second release ends the offset. An offset
+badly while it sits badly, and none while [a switch that it is behind](#a-switch-takes-what-is-behind-it) is broken; a
+reseat sets the width back to the link's own. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to
+let go of its device at a width of 0, and sees no other width. An offset set under a hold or a freeze shows once a
+`machine-release` ends the hold; a second release ends the offset. An offset
 the signal's range cannot take, such as one that could drive it past the largest number it can be written as, from the
 value it was given where it is an input given one, is refused 400, and so is one written with a leading zero or as `-0`,
 and any of a signal that the hardware file fixes in exponent form.
@@ -384,6 +385,42 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   with it, those of a part that was never replaced too, though the captures of the two may differ. A place with a row shows the
   number held, and one without shows the capture. Where a row gives a number that the machine does not hold yet, it is that of
   the bundle's capture, or a draw where the part was replaced.
+
+### A switch takes what is behind it
+
+Where the platform tree has a [PCI layout][roost: roost.md#pcicomputernameyaml] for the computer at the node's bundle, a port or
+a switch that it names as a `part` takes from the host all that is behind it while it is broken: out, by itself or with its
+board, dead after a flash, with its link down, or without power while the computer is on or going off. The `hardware.yaml` need
+not say that it carries them, as `board` does. The layout need not be shown to a guest, nor need there be one.
+
+- **The parts behind it are in, and have their power.** They have no fault of their own, no flash of theirs is cut, their signals
+  read on and a power constraint counts them, as a controller has wires of its own to them. The host's way to them is lost: the
+  `link-width` of each is 0, its `link-set` stays, and a guest's [slot](serve.md#a-slot-with-a-part) loses the device.
+- **Mended, all of it is back at once**, each link at the width that it is set to, and a slot's device likewise. What a guest is
+  shown of the layout itself changes only [when QEMU next starts for it](serve.md#the-pci-layout-in-the-guest).
+- **Another way is enough.** A part with functions behind several bridges has its link while one of the ways is whole. A
+  function whose parent the layout leaves unsaid tells of no way.
+- **A part in the layouts of two computers** has one `link-width`, which stays up while either computer has a way to it. The slot
+  of a guest goes by the way of its own computer alone: with that cut it loses the device, whatever the width says, and with
+  only the other's cut it keeps it.
+- **Fewer lanes.** A switch that trains at fewer lanes leaves the links behind it as they are, as each link of PCI Express
+  trains by itself: what goes through it is slower, which tyto does not show. But a port that is a part of its own, a single
+  function, has one link with what is in it: while it trains at fewer lanes than its own, so does that.
+- **What the layout does not name** loses nothing: a bridge with no `part` never breaks, and a part that none of the functions
+  names is behind nothing. A part with no link in `hardware.yaml` has no key that shows the loss, though a guest's slot loses its
+  device.
+- **A device whose function 0 is a part that is out** has its other functions still, until a guest next starts and does not look
+  for them.
+
+This is simpler than a tree of PCI Express in three ways:
+
+- **The links behind a switch whose own link to the host is down** stay up in such a tree, where they are only out of the host's
+  reach. Here each shows 0, as the width is what tells that the host has lost the part.
+- **A broken switch's own width** is 0 where it is out or its link is down. One that is dead or without power shows its width as
+  it was, though its link would be down too.
+- **A port and the card in it** are the two ends of one link, and would show one width. Here each has its own. The card's follows
+  a port that is a part of its own, down to no lanes, but the port's never follows the card's: with the card out or set to fewer
+  lanes, the port shows what it did. A port that is one of a switch's functions has no width of its own to show.
 
 ### Follow the machine
 
@@ -1057,4 +1094,5 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md
 [roost: roost.md#imagesyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#imagesyaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
+[roost: roost.md#pcicomputernameyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#pcicomputernameyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

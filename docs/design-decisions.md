@@ -126,10 +126,21 @@ included.
 which may be none (a button with AC off does nothing); a controller's request goes through the machine's guards and
 can be refused. A person at the machine is not asked for permission.
 
+**A broken switch takes the host's way, and not the parts.** What carries a part and what the host reaches it through are two
+matters: the hardware file says the first, the PCI layout the second. So a part behind a switch that is out keeps its power
+and is present to a controller, and loses its link. The machine works this out from the layout, and tells a guest that starts
+what of its layout is gone, by the same rule. The two can still differ. A guest keeps the layout that it was opened with when the
+machine moves to a level with another, and what it found of that until QEMU next starts for it. It loses a device whole when the
+device's function 0 is out, where the machine has the other functions still. And a part in the layouts of two computers has its
+link while either has a way to it, though the guest of one may have none.
+
 **Replay and model are two starts of one node.** A replayed node serves its capture as it is, with no machine behind
 it. A modelled node starts in the state its capture shows, settled in virtual time, and a capture no settled state
-matches is refused. Both run the same controllers and surfaces, so what a capture answers is served the same way
-whichever start it takes, and a capture can be served before anyone has written a platform tree for it.
+matches is refused. The links behind a broken switch are the exception: a capture that shows a switch out, or its link at no
+lanes, and a card behind it at 16 is started, and the node shows the card at 0. A BMC may tell the width that it last read, and
+that is no reason to refuse the rest. The 16 is what the card's link is set to, and shows once the switch is mended. Both run
+the same controllers and surfaces, so what a capture answers is served the same way whichever start it takes, and a capture can
+be served before anyone has written a platform tree for it.
 
 **An open default over IPMI follows what BMCs do.** Where the behaviour of a BMC over IPMI is open, the default is what a
 public open-source implementation does, read from its source, and not what the specification asks: the aim is what BMCs do,

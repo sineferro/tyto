@@ -123,3 +123,6 @@ func (m *Core) Restore(r io.Reader) error {
 func (m *Core) SampleAnew() {
 	m.submit(func() { m.samples.by, m.samples.same, m.spare = m.sig.graph.Sampler(), false, scratch{} })
 }
+
+// Works says whether a part works, as a Parts backend of computer is told of its own, by what readers are shown now.
+func (m *Core) Works(computer, part string) bool { return m.works(m.View().Value, computer, part) }

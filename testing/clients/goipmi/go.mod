@@ -6,7 +6,7 @@ replace github.com/sineferro/tyto => ../../..
 
 require (
 	github.com/bougou/go-ipmi v0.9.3
-	github.com/sineferro/roost v0.5.0
+	github.com/sineferro/roost v0.6.0
 	github.com/sineferro/tyto v0.0.0-00010101000000-000000000000
 )
 

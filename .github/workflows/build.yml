@@ -24,14 +24,15 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    # linux/arm64 on a machine of its own kind, which can run the image.
+    runs-on: ${{ matrix.runner || 'ubuntu-26.04' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - {os: linux, arch: amd64}
-          - {os: linux, arch: arm64}
+          - {os: linux, arch: arm64, runner: ubuntu-26.04-arm}
           - {os: darwin, arch: amd64, vet: true}
           - {os: darwin, arch: arm64}
           - {os: freebsd, arch: amd64, vet: true}
@@ -74,14 +75,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: the licenses of what the binaries hold
-        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        if: matrix.os == 'linux'
         run: scripts/licenses.sh > dist/LICENSES.txt
-      # As the container workflow publishes it at a release, built from this commit's binary and not pushed.
+      # As the container workflow publishes it at a release, built from this commit's binary and not pushed. What can fail in it
+      # fails here, before there is a draft.
       - name: the container image
-        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        if: matrix.os == 'linux'
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           docker build --build-arg VERSION=local -t local:tyto .
-          scripts/check-container.sh local:tyto "$(dist/tyto-linux-amd64 --version | head -1)"
+          scripts/check-container.sh local:tyto "$("dist/tyto-linux-$ARCH" --version | head -1)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request' && matrix.os == 'linux' && matrix.arch == 'amd64'
         with:

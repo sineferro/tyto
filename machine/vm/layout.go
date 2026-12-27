@@ -323,10 +323,8 @@ func (p pciLayout) words() []string {
 	return out
 }
 
-// args give the guest the layout but for the parts that are not fitted, nil having all of them, and what is below those. A
-// device whose function 0 is not there is left out whole, as no guest looks for the others. Each keeps its place whether or not
-// another is there.
-func (p pciLayout) args(fitted func(part string) bool) []string {
+// args give the guest the layout but for the functions that are gone. Each keeps its place whether or not another is there.
+func (p pciLayout) args(gone map[pci.Address]bool) []string {
 	var args []string
 	id := func(a pci.Address) string {
 		return fmt.Sprintf("pci-%04x-%02x-%02x.%d", a.Domain, a.Bus, a.Device, a.Function)
@@ -342,14 +340,12 @@ func (p pciLayout) args(fitted func(part string) bool) []string {
 			several[firstOf(d.PCIFunction)] = true
 		}
 	}
-	out := map[pci.Address]bool{}
 	chassis := 0 // the program tells ports apart by chassis and slot, and the guest's slots are from 1
 	for _, d := range p.devices {
 		if d.as == rootPort || d.as == downstreamPort || d.as == emptyPort {
 			chassis++
 		}
-		if d.Part != "" && fitted != nil && !fitted(d.Part) || d.Parent != nil && out[*d.Parent] || out[firstOf(d.PCIFunction)] {
-			out[d.Address] = true
+		if gone[d.Address] {
 			continue
 		}
 		bus := rootBus
