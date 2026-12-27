@@ -195,6 +195,11 @@ it only once the code under test is waiting, so tests wait on events, never on t
 seed and what is drawn, replica identities over the deployment id. The same seed repeats the same draws. A node given
 none draws its own, and status reports it; `--seed` gives it on the command line. Giving one in a scenario is planned.
 
+**A node's addresses move together.** Software finds a card's second port or its GUID by counting from the first, so the
+addresses of one maker's prefix all move by one distance in a node of a deployment, and in a part that is replaced. The unit is
+the whole machine, not the card: it needs no guess of which addresses are one card's, and two nodes meet no more often than if
+each address were drawn by itself. Where a move would meet an earlier node, the next one is tried.
+
 **Real clients get real time.** A virtual clock suits a scripted driver that triggers each step. A client with its own
 wall-clock timeouts runs against the wall or a scaled clock (`clock-scale`), since advancing virtual time under it would
 test timeouts it never set.

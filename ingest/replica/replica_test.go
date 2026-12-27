@@ -86,7 +86,8 @@ func TestReplicaDraws(t *testing.T) {
 	t.Run("a node draws under the HMAC keyed by the deployment id over its number, MACs whole", func(t *testing.T) {
 		h := hmac.New(sha256.New, []byte("deployment-a"))
 		h.Write([]byte("7:replica1:21:0"))
-		want, err := identity.Pseudonyms(h.Sum(nil), values.values, identity.Options{WholeMAC: true})
+		want, err := identity.Pseudonyms(h.Sum(nil), values.values,
+			identity.Options{WholeMAC: true, KeepDistances: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -429,6 +430,42 @@ func TestReplicaGUID(t *testing.T) {
 			t.Errorf("node %d serves %q for the GUID %s, want another 16 hex digits of its own", i+1, got, guid)
 		}
 		seen[got] = true
+	}
+}
+
+// The addresses of a card are as far apart on every node as in the capture, and no node has one of another's.
+func TestReplicaCard(t *testing.T) {
+	const body = `{"P1":{"MACAddress":"02:00:5E:FF:FF:FF"},"P2":{"MACAddress":"02:00:5e:00:00:00"},"Note":"MAC 02005E000001",` +
+		`"InfiniBand":{"NodeGUID":"02005e0300fffffe","PortGUID":"0x0200:5e03:00ff:ffff"},"SerialNumber":"SN-004217"}`
+	views, err := Draw(single{r: importer.Resource{Path: "/p", Status: 200, Body: []byte(body)}}, "deployment-c", 1, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for i, v := range views {
+		var got struct {
+			P1, P2       struct{ MACAddress string }
+			Note         string
+			InfiniBand   struct{ NodeGUID, PortGUID string }
+			SerialNumber string
+		}
+		if err := json.Unmarshal(v.Resources()[0].Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		digits := identity.Digits(got.P1.MACAddress)
+		first, _ := identity.CardAddressIn(digits, digits)
+		at := func(n uint32) string { return first.Moved(identity.CardAddress{Maker: "02005e", Count: n}).String() }
+		guid := func(mac string) string { return mac[:6] + "0300" + mac[6:] }
+		if identity.Digits(got.P2.MACAddress) != at(1) || got.Note != "MAC "+strings.ToUpper(at(2)) ||
+			got.InfiniBand.NodeGUID != guid(at(1<<24-1)) || identity.Digits(got.InfiniBand.PortGUID) != guid(at(0)) {
+			t.Errorf("node %d serves %+v, want the addresses as far apart as in the capture", i+1, got)
+		}
+		for n := range uint32(4) {
+			if was, twice := seen[at(n-1)]; twice {
+				t.Errorf("nodes %d and %d both have %s", was, i+1, at(n-1))
+			}
+			seen[at(n-1)] = i + 1
+		}
 	}
 }
 

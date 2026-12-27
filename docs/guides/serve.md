@@ -985,6 +985,20 @@ a JSON record for each node, at mode 0600: its number, addresses, first Administ
 and MACs it serves, and its places. The operator API's address is `api`, a `host:port` or `unix:<path>` as `--admin-addr`
 takes it, and `apiTLS` is `true` where the API [speaks TLS](#serve-the-operator-api-over-tls).
 
+A node's MAC addresses stay as far apart as the capture's. All that have one maker's prefix, the first three bytes, move by one
+distance, on every card of the machine, and a GUID with `0300` or `fffe` in its middle is made from the moved address as the
+captured one was from its own. So where the capture has P1 at `02:00:5E:00:20:01`, P2 at `02:00:5E:00:20:02` and the node GUID
+`02005e0300002000`, a node that has P1 at `02:00:5E:12:1C:83` has P2 at `02:00:5E:12:1C:84` and the node GUID
+`02005e0300121c82`. A [new part](operator.md#a-new-part-has-its-own-numbers) keeps the distances too. No two nodes of a deployment
+have one address. Four things to know:
+
+- The distances are those of the capture that is served. `capture sanitize` draws each address by itself, so those of a
+  sanitized capture are scattered already, and stay so.
+- UUIDs and serial numbers are drawn each by itself. So is any other GUID, since nothing tells it from a serial number of
+  16 hex digits, and so is one of decimal digits alone.
+- Should no move of many tried leave every address of a prefix free, those that are not free are drawn each by itself.
+- Nothing compares two deployments: nodes of two ids may come to share an address, though rarely.
+
 To start the nodes of a deployment one by one, give each `--node-number i` with the same `--deployment-id`: it has the
 identity that node `i` of one run with `--count` has, on the addresses given. The numbers go to 64.
 

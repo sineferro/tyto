@@ -234,7 +234,7 @@ func replicas(f found, deployment string, n int) ([]*replica, error) {
 		return nil, errIdentities
 	}
 	taken := map[[2]string]bool{}
-	o := identity.Options{WholeMAC: true, Taken: func(c identity.Class, p string) bool {
+	o := identity.Options{WholeMAC: true, KeepDistances: true, Taken: func(c identity.Class, p string) bool {
 		return taken[c.Held(p)] || f.present[c.Held(p)]
 	}}
 	out := make([]*replica, 0, n)

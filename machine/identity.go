@@ -148,11 +148,11 @@ func (m *Core) identify(vals map[statekey.Key]Value, seed uint64) {
 // alone. So a machine that started with only some of them comes to the same. An address that is made from one that vals has is
 // so after too. No other is one that vals has: where the distance leads to such a one, it is drawn.
 func (m *Core) renumber(vals map[statekey.Key]Value, part string, lacked []statekey.Key, key []byte) {
-	r := renewal{key: key, taken: map[string]bool{}, draws: map[string]address{}}
+	r := renewal{key: key, taken: map[string]bool{}, draws: map[string]identity.CardAddress{}}
 	for k, v := range vals {
 		was, now := m.digitsAt(k, m.begun[k].Text), m.digitsAt(k, v.Text)
 		of, _ := m.partOf(k)
-		if a, ok := addressIn(was, was); ok && of == part {
+		if a, ok := identity.CardAddressIn(was, was); ok && of == part {
 			r.own = append(r.own, own{k, was, a})
 		}
 		if !slices.Contains(lacked, k) {
@@ -160,29 +160,29 @@ func (m *Core) renumber(vals map[statekey.Key]Value, part string, lacked []state
 		}
 	}
 	slices.SortFunc(r.own, func(a, b own) int {
-		return cmp.Or(cmp.Compare(a.maker, b.maker), cmp.Compare(a.count, b.count), cmp.Compare(len(a.was), len(b.was)),
+		return cmp.Or(cmp.Compare(a.Maker, b.Maker), cmp.Compare(a.Count, b.Count), cmp.Compare(len(a.was), len(b.was)),
 			cmp.Compare(a.at, b.at))
 	})
-	same, moves := map[address]address{}, map[string]address{}
+	same, moves := map[identity.CardAddress]identity.CardAddress{}, map[string]identity.CardAddress{}
 	for _, o := range slices.Backward(r.own) { // the lowest last, as it goes first
-		now, ok := addressIn(m.digitsAt(o.at, vals[o.at].Text), o.was)
+		now, ok := identity.CardAddressIn(m.digitsAt(o.at, vals[o.at].Text), o.was)
 		if ok && !slices.Contains(lacked, o.at) {
-			same[o.address], moves[o.maker] = now, now.less(o.count)
+			same[o.CardAddress], moves[o.Maker] = now, now.From(o.Count)
 		}
 	}
 	for _, o := range r.own {
 		if !slices.Contains(lacked, o.at) {
 			continue
 		}
-		to, has := same[o.address]
-		if !has || !cards(to.as(o.was)) {
-			by, follows := moves[o.maker]
-			if to = o.moved(by); !follows || !r.free(to, o.was) {
+		to, has := same[o.CardAddress]
+		if !has || !cards(to.As(o.was)) {
+			by, follows := moves[o.Maker]
+			if to = o.Moved(by); !follows || !r.free(to, o.was) {
 				to = r.draw(o)
 			}
-			same[o.address] = to
+			same[o.CardAddress] = to
 		}
-		digits := to.as(o.was)
+		digits := to.As(o.was)
 		r.taken[addressOf(digits)] = true
 		vals[o.at] = Value{Text: WrittenAs(o.at, m.begun[o.at].Text, digits), Validity: Valid}
 	}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
@@ -116,6 +117,44 @@ func TestReplicasApart(t *testing.T) {
 			t.Errorf("after its part is replaced the first replica shows %v, want %v", got, was)
 		}
 	})
+}
+
+// A card's addresses follow one another on each node of a deployment as in the capture, and so do those of a card put in later.
+func TestReplicaCardReplaced(t *testing.T) {
+	m := machines.Named(t, "integrity")
+	const card = "/redfish/v1/Chassis/1/NetworkAdapters/Nic1/NetworkDeviceFunctions/"
+	places := [][2]string{{card + "1", "/Ethernet/PermanentMACAddress"}, {card + "1", "/InfiniBand/PermanentPortGUID"},
+		{card + "2", "/InfiniBand/PermanentPortGUID"}, {card + "1", "/InfiniBand/PermanentNodeGUID"},
+		{card + "2", "/InfiniBand/PermanentNodeGUID"}}
+	seen := map[string]bool{}
+	follow := func(what string, r *replay) {
+		t.Helper()
+		var got []string
+		for _, p := range places {
+			got = append(got, identity.Digits(strings.Trim(servedLiteral(t, r, p[0], p[1]), `"`)))
+		}
+		port, ok := identity.CardAddressIn(got[0], got[0])
+		at := func(n uint32) string {
+			a := port.Moved(identity.CardAddress{Maker: port.Maker, Count: n})
+			return a.Maker + "0300" + a.String()[len(a.Maker):]
+		}
+		if want := []string{got[0], at(0), at(1), at(1<<24 - 1), at(1<<24 - 1)}; !ok || !slices.Equal(got, want) {
+			t.Errorf("%s the card has %q, want %q", what, got, want)
+		}
+		if seen[got[0]] {
+			t.Errorf("%s the card has the address %s of an earlier one", what, got[0])
+		}
+		seen[got[0]] = true
+	}
+	seen["02005e002001"] = true // the capture's
+	for i, r := range replicasOf(t, modelledCfg(t, m, m.Bundles(t)[0]), "lab") {
+		follow(fmt.Sprintf("at the start of node %d", i+1), r)
+		if got := r.n.model.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator},
+			Act: machine.Replace{Component: "nic1", Serial: "SYN-NIC-0002"}}); got.Outcome != machine.Applied {
+			t.Fatalf("Replace = %+v", got)
+		}
+		follow(fmt.Sprintf("replaced on node %d", i+1), r)
+	}
 }
 
 func TestModelListeners(t *testing.T) {
