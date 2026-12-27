@@ -287,6 +287,17 @@ func TestReplaceIdentity(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a part number that the machine holds is stated where it began with none", func(t *testing.T) {
+		m := build(t, numbered(nil))
+		mustDo(t, m, swap("SN-1", stating("gpu1.part-number", "GPU-200")), machine.Invalid)
+		mustRestore(t, m, saved(t, build(t, numbered(map[string]string{"gpu1.part-number": "GPU-100"}))))
+		mustDo(t, m, swap("SN-1", stating("gpu1.part-number", "GPU-200")), machine.Applied)
+		if got := numberOf(m, "gpu1.part-number"); got != "GPU-200" {
+			t.Errorf("the part number is %q, want GPU-200", got)
+		}
+		long := strings.Repeat("x", statekey.MaxText+1)
+		mustDo(t, m, swap("SN-2", stating("gpu1.part-number", long)), machine.Invalid)
+	})
 	t.Run("another serial number tells of no new part", func(t *testing.T) {
 		m, o := build(t, numbered(numbers)), numbered(nil)
 		o.state[gpuSerial] = valid("SN-9")

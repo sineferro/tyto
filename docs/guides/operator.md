@@ -402,7 +402,8 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
 - **[Another bundle](#move-to-another-bundle)** may have rows for other numbers. The numbers that the machine holds go
   with it, those of a part that was never replaced too, though the captures of the two may differ. A place with a row shows the
   number held, and one without shows the capture. Where a row gives a number that the machine does not hold yet, it is that of
-  the bundle's capture, or a draw where the part was replaced.
+  the bundle's capture, or a draw where the part was replaced. The serial number that the new bundle's capture has brings back
+  the numbers of that capture, the part number too.
 
 ### A switch takes what is behind it
 

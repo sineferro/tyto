@@ -85,7 +85,9 @@ func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 	part, f := m.partOf(k)
 	was, began := m.begun[k]
 	if f == statekey.PartNumberKind {
-		return began && part == component && unpadded(text) != "" && savable(text)
+		// The part keeps it at a bundle that has no place for it, so a new part may bring one there too.
+		_, held := m.head.Value(k)
+		return (began || held) && part == component && unpadded(text) != "" && savable(text)
 	}
 	word, _, end := identity.In(was.Text, kinds[f].digits)
 	before, number, after := identity.In(strings.TrimSuffix(strings.TrimPrefix(text, word), end), kinds[f].digits)
