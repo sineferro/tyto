@@ -357,7 +357,7 @@ func swapped(f found, drew []string, renamed func(string) (to string, exact, ok 
 	}
 	put := func(from, to string) {
 		k := strings.ToLower(from)
-		if _, ok := r.swaps[k]; !ok && (k != strings.ToLower(to) || r.exact[k]) {
+		if _, ok := r.swaps[k]; !ok { // one that stays too, so that no shorter one is swapped within it
 			r.swaps[k] = to
 		}
 	}
@@ -701,8 +701,10 @@ func (r *replica) rewrite(raw []byte, ts []span, escaped bool) []byte {
 					continue
 				}
 				out = append(out, raw[at:t.start+off.at(i)]...)
-				if !r.exact[strings.ToLower(found)] {
-					to = styled(found, to)
+				if key := strings.ToLower(found); !r.exact[key] {
+					if to = styled(found, to); key == strings.ToLower(to) {
+						to = found
+					}
 				}
 				out = append(out, inPlace(to, found, written, off, i)...)
 				at = t.start + off.at(i+n)

@@ -639,6 +639,53 @@ func TestReplicaStated(t *testing.T) {
 	})
 }
 
+// What is not stated is the capture's to the byte: another part's number that begins with the one stated or holds it, and one in
+// a case or a notation of its own.
+func TestReplicaStays(t *testing.T) {
+	const own = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
+	state := map[statekey.Key]machine.Value{}
+	for name, text := range map[string]string{"nic1.serial": "SYN-NIC-0001", "nic2.serial": "SYN-NIC-0001-2", "gpu1.uuid": own,
+		"gpu2.serial": "ACC-" + own + "-2", "nic1.mac.P1": "02:00:5E:00:20:01"} {
+		state[statekey.Quantity(name)] = machine.Value{Text: text, Validity: machine.Valid}
+	}
+	served := func(t *testing.T, body string, numbers map[string]string) string {
+		t.Helper()
+		views, err := Draw(single{r: importer.Resource{Path: "/p", Status: 200, Body: []byte(body)}}, Nodes{First: 1, Count: 1,
+			Parts: machine.PartsOf(&platform.Hardware{}, state), Stated: map[int]map[statekey.Key]string{1: keyed(numbers)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(views[0].Store.Resources()[0].Body)
+	}
+	const others = `{"Second":{"SerialNumber":"SYN-NIC-0001-2"},"Chassis":{"SerialNumber":"SYN-NIC-0001-B"},` +
+		`"Holds":{"SerialNumber":"ACC-` + own + `-2"},"Text":"syn-nic-0001-b, SYN-NIC-0001-2 and SYN-NIC-00012"`
+	stated := map[string]string{"nic1.serial": "Real-7", "gpu1.uuid": "3b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"}
+	for _, c := range []struct {
+		name, in, want string
+		stated         map[string]string
+	}{
+		{"others that begin with a number stated", others + `,"SerialNumber":"SYN-NIC-0001","UUID":"` + own + `"}`,
+			others + `,"SerialNumber":"Real-7","UUID":"3b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"}`, stated},
+		{"a longer word that is no number of the capture's has the number in it swapped",
+			`{"SerialNumber":"SYN-NIC-0001","Text":"board SYN-NIC-0001-C, not SYN-NIC-0001C"}`,
+			`{"SerialNumber":"Real-7","Text":"board Real-7-C, not SYN-NIC-0001C"}`, stated},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := served(t, c.in, c.stated); got != c.want {
+				t.Errorf("the node serves %s, want %s", got, c.want)
+			}
+		})
+	}
+	t.Run("the numbers of the capture itself change no byte", func(t *testing.T) {
+		const body = `{"SerialNumber":"syn-nic-0001","A":"Syn-Nic-0001 \u0053YN-NIC-0001","MACAddress":"02:00:5e:00:20:01",` +
+			`"B":"mac 02005E002001 02-00-5e-00-20-01","UUID":"2B0C7A51-6d3e-4f82-9a17-c45e08d1f36b"}`
+		same := map[string]string{"nic1.serial": "SYN-NIC-0001", "gpu1.uuid": own, "nic1.mac.P1": "02:00:5E:00:20:01"}
+		if got := served(t, body, same); got != body {
+			t.Errorf("the node serves %s, want %s", got, body)
+		}
+	})
+}
+
 // single is a store of one answer.
 type single struct {
 	everywhere

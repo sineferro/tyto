@@ -311,17 +311,19 @@ func (p Parts) following(part string, stated map[statekey.Key]string, drawn bool
 
 // Renames gives the function that writes a text of the capture as a node with these numbers shows it, where that text is the
 // serial number of one of their keys at the start, in any case, or holds another number of theirs or one made from the same
-// address. Exact is a text to be shown in its own case. A number that two keys started with, and that is not one number now,
-// names neither.
+// address. Exact is a text to be shown in its own case, as one that is not the start's is. A number that two keys started with,
+// and that is not one number now, names neither, and a serial number that stays does so whatever number is in it.
 func (p Parts) Renames(numbers map[statekey.Key]string) func(text string) (to string, exact, ok bool) {
 	serial := func(text string) string { return strings.ToLower(unpadded(text)) }
 	serials, digits := map[string]string{}, map[string]string{} // what each number became, "" for one that is not in numbers
+	begun := map[string]bool{}                                  // the serial numbers, as the start writes them
 	addresses := map[identity.CardAddress]identity.CardAddress{}
 	for _, k := range slices.Sorted(maps.Keys(p.begun)) {
 		became, was := digits, p.digitsAt(k, p.begun[k].Text)
 		_, now := p.Number(k, numbers[k])
 		if _, f := p.partOf(k); f == statekey.SerialKind {
 			became, was = serials, serial(p.begun[k].Text)
+			begun[unpadded(p.begun[k].Text)] = true
 		}
 		if was == "" { // as a part number's always is
 			continue
@@ -337,8 +339,8 @@ func (p Parts) Renames(numbers map[statekey.Key]string) func(text string) (to st
 		}
 	}
 	return func(text string) (string, bool, bool) {
-		if to := serials[serial(text)]; to != "" {
-			return to, true, true
+		if to, bound := serials[serial(text)]; bound {
+			return to, !begun[to], to != ""
 		}
 		for _, n := range []int{identity.MACDigits, identity.GUIDDigits, identity.UUIDDigits} {
 			before, number, after := identity.In(text, n)
