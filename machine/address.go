@@ -127,7 +127,7 @@ func (r *renewal) draw(o own) identity.CardAddress {
 		by = identity.CardAddress{Maker: local, Count: binary.BigEndian.Uint32(sum) % (1 << 24)}
 		if len(o.Maker) != len(local) {
 			by.Maker = hex.EncodeToString(sum[4:])[:len(o.Maker)]
-		} else if r.keepMaker {
+		} else if r.keepMaker && !group(o.String()) { // which a capture may show, and no card has
 			by.Maker = o.Maker
 		}
 		has = !slices.ContainsFunc(r.own, func(x own) bool { return x.Maker == o.Maker && !r.free(x.Moved(by), x.was) })

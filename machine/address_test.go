@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
@@ -235,6 +236,14 @@ func TestAddressesInARow(t *testing.T) {
 		if got["mac.P2"] != held["mac.P2"] || got["mac.P10"] != held["mac.P10"] || (first+1)%(1<<24) != second ||
 			(second+1)%(1<<24) != countOf(t, got["mac.P10"]) || maps.Equal(got, own) {
 			t.Errorf("restored %v, want %v and P1 before them, and not %v", got, held, own)
+		}
+	})
+	t.Run("a group's address that a capture shows gives its maker to none", func(t *testing.T) {
+		first, second := statekey.MAC("nic1", "P1"), statekey.MAC("nic1", "P2")
+		got := machine.PartsOf(&platform.Hardware{}, map[statekey.Key]machine.Value{first: valid("01:00:5e:00:20:01"),
+			second: valid("02:00:5e:00:20:01")}).Numbers(nil, true, []byte("key"), func(string) bool { return false })
+		if !strings.HasPrefix(got[first], "02:5a:5a:") || !strings.HasPrefix(got[second], "02:5a:5a:") {
+			t.Errorf("the ports have %v", got)
 		}
 	})
 	t.Run("whatever they were, the ports are in a row", func(t *testing.T) {
