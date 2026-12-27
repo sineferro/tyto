@@ -706,7 +706,7 @@ func (r *replica) rewrite(raw []byte, ts []span, escaped bool) []byte {
 						to = found
 					}
 				}
-				out = append(out, inPlace(to, found, written, off, i)...)
+				out = append(out, inPlace(to, found, written, off, i, escaped)...)
 				at = t.start + off.at(i+n)
 				i += n - 1
 				break
@@ -720,22 +720,21 @@ func (r *replica) rewrite(raw []byte, ts []span, escaped bool) []byte {
 }
 
 // inPlace is to as it is written in place of found, which stands at i of the text decoded from raw at off: each
-// character to keeps of found, where to keeps found's length, written as found writes it, escapes and all; else a
-// slash escaped if found escapes one.
-func inPlace(to, found string, raw []byte, off offsets, i int) []byte {
-	if len(to) != len(found) {
-		if bytes.Contains(raw[off.at(i):off.at(i+len(found))], []byte(`\/`)) {
-			to = strings.ReplaceAll(to, "/", `\/`)
-		}
-		return []byte(to)
-	}
+// character to keeps of found, where to keeps found's length, written as found writes it, escapes and all; else escaped as a
+// JSON string has to have it where escaped, and a slash if found escapes one.
+func inPlace(to, found string, raw []byte, off offsets, i int, escaped bool) []byte {
+	slashed := bytes.Contains(raw[off.at(i):off.at(i+len(found))], []byte(`\/`))
 	var out []byte
-	for j := range len(to) {
-		if to[j] == found[j] {
-			out = append(out, raw[off.at(i+j):off.at(i+j+1)]...)
-		} else {
-			out = append(out, to[j])
+	for j, n := 0, 0; j < len(to); j += n {
+		_, n = utf8.DecodeRuneInString(to[j:])
+		switch {
+		case len(to) == len(found) && to[j:j+n] == found[j:j+n]:
+			out = append(out, raw[off.at(i+j):off.at(i+j+n)]...)
+			continue
+		case escaped && (to[j] == '"' || to[j] == '\\') || slashed && to[j] == '/':
+			out = append(out, '\\')
 		}
+		out = append(out, to[j:j+n]...)
 	}
 	return out
 }

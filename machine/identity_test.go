@@ -235,6 +235,9 @@ func TestReplaceIdentity(t *testing.T) {
 			"02:00:5E:00:30:01 02:00:5E:00:30:02"} {
 			acts = append(acts, swap("SN-1", stating("gpu1.mac.1", text)))
 		}
+		for _, control := range []string{"A\nB", "A\x00", "\x7f", "A\u0085B"} {
+			acts = append(acts, swap(control, nil), swap("SN-1", stating("gpu1.part-number", control)))
+		}
 		refusedAll(t, m, machine.Invalid, acts...)
 		mustDo(t, m, swap("SN-1", stating("gpu1.uuid", uuid)), machine.Applied)
 		if got := numberOf(m, "gpu1.guid.7"); got != "5" {
@@ -299,6 +302,7 @@ func TestReplaceIdentity(t *testing.T) {
 		}
 		long := strings.Repeat("x", statekey.MaxText+1)
 		mustDo(t, m, swap("SN-2", stating("gpu1.part-number", long)), machine.Invalid)
+		mustDo(t, m, swap("SN-2", stating("gpu1.part-number", "A\nB")), machine.Invalid)
 	})
 	t.Run("another serial number tells of no new part", func(t *testing.T) {
 		m, o := build(t, numbered(numbers)), numbered(nil)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
@@ -124,10 +125,13 @@ var (
 	ErrNoRow  = errors.New("no row of the platform gives the part this number")
 	ErrNumber = errors.New("the text is not one number of this kind, or is a placeholder")
 	ErrGroup  = errors.New("the MAC address is a group's, which no card has")
+	// ErrControl is a text that some place of a capture, as a header, could not hold.
+	ErrControl = errors.New("the text has a control character")
 )
 
 // Check says why the machine may not start with text at k, or have it there in a new part: it has no number of a part there,
-// or text is none of k's kind, with or without what is around the one of the start. A serial or part number is any text.
+// or text is none of k's kind, with or without what is around the one of the start. A serial or part number is any text without
+// control characters.
 func (p Parts) Check(k statekey.Key, text string) error {
 	was, began := p.begun[k]
 	_, f := p.partOf(k)
@@ -135,10 +139,7 @@ func (p Parts) Check(k statekey.Key, text string) error {
 		return ErrNoRow
 	}
 	if kinds[f] == 0 {
-		if unpadded(text) == "" || !savable(text) {
-			return ErrNumber
-		}
-		return nil
+		return printable(text)
 	}
 	word, _, end := identity.In(was.Text, kinds[f])
 	before, number, after := identity.In(strings.TrimSuffix(strings.TrimPrefix(text, word), end), kinds[f])
@@ -151,6 +152,17 @@ func (p Parts) Check(k statekey.Key, text string) error {
 	return nil
 }
 
+// printable says why no part has text as its serial or part number.
+func printable(text string) error {
+	switch {
+	case unpadded(text) == "" || !savable(text):
+		return ErrNumber
+	case strings.ContainsFunc(text, unicode.IsControl):
+		return ErrControl
+	}
+	return nil
+}
+
 // mayState says whether a new part may have text at k beside its serial number.
 func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 	part, f := m.parts.partOf(k)
@@ -159,7 +171,7 @@ func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 	}
 	if _, held := m.head.Value(k); held && f == statekey.PartNumberKind {
 		// The part keeps it at a bundle that has no place for it, so a new part may bring one there too.
-		return unpadded(text) != "" && savable(text)
+		return printable(text) == nil
 	}
 	return m.parts.Check(k, text) == nil
 }

@@ -11,7 +11,10 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/importer"
+	"github.com/sineferro/tyto/machine"
 )
 
 // A host found in any string is an address standing in it, at a URL's authority, and nothing past its path.
@@ -99,6 +102,48 @@ func FuzzHead(f *testing.F) {
 		got := r.head([]importer.Header{{Name: "X-Any", Value: v}})[0].Value
 		if was, now := paths(v), paths(got); !slices.Equal(now, was) {
 			t.Fatalf("a header of %d bytes held the paths %q and holds %q", len(v), was, now)
+		}
+	})
+}
+
+// Any serial number that may be stated comes back as itself from each string of a body, however the capture escapes the old
+// one there, and the entity tag's header says what the body does.
+func FuzzStated(f *testing.F) {
+	for _, s := range []string{"Real-7", `AB"C\D7`, `\`, `"`, `SN/43\u00e8-17"x`, "SN/42\u00e8-17\"x", "SN/42\u00a9-17\"x", "/a/b", "<&>\u2028",
+		"\U0001f600", " a b ", "A\nB", "\x7f", "\u0085", "42", "\\u0041", strings.Repeat("x", 100)} {
+		f.Add(s)
+	}
+	serial, was := statekey.Serial("nic1"), "SN/42\u00e9-17\"x"
+	parts := machine.PartsOf(&platform.Hardware{}, map[statekey.Key]machine.Value{serial: {Text: was}})
+	written := []string{"SN/42\u00e9-17\\\"x", `SN\/42\u00e9-17\"x`, `\u0053N\u002f42\u00E9-17\u0022x`}
+	body := `{"SerialNumber":"` + strings.Join(written, `","B":"`) + `","@odata.etag":"W/\"` + written[0] + `\""}`
+	s := single{r: importer.Resource{Path: "/p", Status: 200, Body: []byte(body),
+		Headers: []importer.Header{{Name: "ETag", Value: `W/"` + was + `"`}}}}
+	f.Fuzz(func(t *testing.T, text string) {
+		if parts.Check(serial, text) != nil {
+			return
+		}
+		views, err := Draw(s, Nodes{First: 1, Count: 1, Parts: parts,
+			Stated: map[int]map[statekey.Key]string{1: {serial: text}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, text := views[0].Store.Resources()[0], strings.Trim(text, " ")
+		var got []string
+		d := json.NewDecoder(bytes.NewReader(r.Body))
+		for {
+			tok, err := d.Token()
+			if err != nil {
+				break
+			}
+			if v, ok := tok.(string); ok {
+				got = append(got, v)
+			}
+		}
+		tag := `W/"` + text + `"`
+		want := []string{"SerialNumber", text, "B", text, "B", text, "@odata.etag", tag}
+		if !json.Valid(r.Body) || !slices.Equal(got, want) || r.Headers[0].Value != tag {
+			t.Fatalf("%q stated is served as %q and in the header as %q", text, r.Body, r.Headers[0].Value)
 		}
 	})
 }
