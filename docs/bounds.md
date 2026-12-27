@@ -226,10 +226,11 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   `maxVisits` and `maxAnswer` of `operator/graph`). A visit counts for one more with each 16 colons of the question outside its
   texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys and 5000 places the dearest questions
   known that are answered took a tenth of a second and some 20 MB each, and nothing stays once they are answered.
-  Of these limits only the first, and the depth of fields, hold while the GraphQL library checks a question against the schema.
-  The dearest known there, made for it and all refused in the end: 13 s of one processor and 7 MB, for a variable whose type is
-  lists within lists, 360 deep, in 14 operations; and 325 MB and 0.15 s, for a fragment that names others that are not there.
-  The check goes on when the client leaves.
+  The GraphQL library checks a question against the schema before most of these limits count, and goes on when the client leaves.
+  So `dear` of `operator/graph` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
+  spreads of fragments and lists, those of types too, come to over 1000, counted once for each operation and fragment, and one where they
+  come to over 30000, counted once for each value in the variables and, but for the lists, for each text of the question. The dearest known that
+  is checked, made for it, took 0.13 s and some 45 MB.
 - A restore body: 80 MiB (`machine.MaxSnapshot` and `node.maxDurable`, the machine's 64 MiB and the 16 MiB durable
   state). Past it, 413.
   One restore body is held at a time.

@@ -388,6 +388,8 @@ func TestLimits(t *testing.T) {
 		{"one more", chain(17), operator.ErrMuch},
 		{"many operations", numbered(200, "query q%d {...F}") + shared, operator.ErrMuch},
 		{"many without a name", strings.Repeat("{...F}", 200) + shared, operator.ErrMuch},
+		{"a type of lists within lists", "query ($k: " + strings.Repeat("[", 900) + "Int" + strings.Repeat("]", 900) + ") {" +
+			strings.Repeat("...F ", 100) + "} " + shared, operator.ErrMuch},
 		{"every key by way of every other", `{machine {state {owner {... on Component {` +
 			strings.Repeat("state {owner {... on Component {", 6) + "kind" + strings.Repeat("}}}", 6) + "}}}}}",
 			operator.ErrMuch},
@@ -427,6 +429,44 @@ func TestDefinitionsAreCounted(t *testing.T) {
 	} {
 		if got := definitions(c.question); got != c.want {
 			t.Errorf("%s: %d definitions, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// What the library would check for long is refused before it begins, and a large question of a usual form is not.
+func TestDear(t *testing.T) {
+	uses := func(n int) string { return "{" + strings.Repeat("a(k: $k) ", n) + "}" }
+	// n operations, each with the variable, that share a fragment
+	several := func(n int, of string, used int) (all string) {
+		for i := range n {
+			all += fmt.Sprintf("query q%d($k: %s) {...F} ", i, of)
+		}
+		return all + "fragment F on Query " + uses(used)
+	}
+	many := func(n int) map[string]any { return map[string]any{"k": slices.Repeat([]any{"card1"}, n)} }
+	for _, c := range []struct {
+		name, question string
+		variables      map[string]any
+		want           bool
+	}{
+		{"thousands of values", "query ($k: [String!]) " + uses(3), many(5000), false},
+		{"many uses of a variable", "query ($k: [String!]) " + uses(990), nil, false},
+		{"more of them", "query ($k: [String!]) " + uses(1000), nil, true},
+		{"many uses in several operations", several(9, "Int", 80), nil, false},
+		{"more there", several(9, "Int", 120), nil, true},
+		{"lists within lists, in several", several(9, strings.Repeat("[", 120)+"Int"+strings.Repeat("]", 120), 1), nil, true},
+		{"many spreads", strings.Repeat("{...F}", 9) + "fragment F on Query {" + strings.Repeat("...F ", 120) + "}", nil, true},
+		{"many uses of many values", "query ($k: [String!]) " + uses(200), many(200), true},
+		{"of values within values", "query ($k: [String!]) " + uses(200),
+			map[string]any{"k": []any{map[string]any{"in": many(200)["k"]}}}, true},
+		{"many spreads of many texts", "{" + strings.Repeat("...F ", 200) + "} fragment F on Query {a(k: [" +
+			strings.Repeat(`"" `, 200) + "])}", nil, true},
+		{"a long name", "query " + strings.Repeat("q", 255) + "{a}", nil, false},
+		{"a longer one", "query " + strings.Repeat("q", 256) + "{a}", nil, true},
+		{"a long text", `{a(k: "` + strings.Repeat("$k ... [", 2000) + `")}`, nil, false},
+	} {
+		if got := dear(c.question, c.variables); got != c.want {
+			t.Errorf("%s: %t, want %t", c.name, got, c.want)
 		}
 	}
 }

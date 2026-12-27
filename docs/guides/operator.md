@@ -1189,7 +1189,7 @@ The reasons a client can meet:
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
 | `bad-question` | 400 | The question is no GraphQL, or asks for what the schema does not have |
 | `too-deep` | 400 | The question has fields within fields more than 16 deep |
-| `too-much` | 400 | The question visits more than 30000 parts, keys and places, has more than 1000 fields or more than 16 operations and fragments, or its answer is too large |
+| `too-much` | 400 | The question visits more than 30000 parts, keys and places, has more than 1000 fields or more than 16 operations and fragments, its answer is too large, or it has so many variables, spreads and lists that it would take long to check |
 | `graphql-off` | 404 | The node was started with `--graphql=false` |
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |

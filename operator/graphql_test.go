@@ -104,7 +104,8 @@ func TestRefusalsInGraphQL(t *testing.T) {
 			of("too-deep", "The question has fields within fields more than 16 deep.")},
 		{"too much", "POST", secret, ok, operator.ErrMuch, 400, of("too-much", "The question visits more than 30000 parts, keys "+
 			"and places, each counted as often as it comes by it, has more than 1000 fields or more than 16 operations and "+
-			"fragments, or asks for more than some 2 MiB.")},
+			"fragments, asks for more than some 2 MiB, or has so many variables, spreads and lists that it would take "+
+			"long to check.")},
 		{"no question", "POST", secret, `{}`, nil, 400,
 			of("bad-body", "The body is not of this call's form, or a value in it is out of its range.")},
 		{"no token", "POST", "x", ok, nil, 401, of("unauthorized", "The call does not bear the node's token.")},
