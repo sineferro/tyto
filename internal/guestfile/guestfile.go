@@ -4,10 +4,8 @@ package guestfile
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -132,13 +130,4 @@ func text(root *yaml.Node, notes ...string) ([]byte, error) {
 func (m *Machine) from(command string) string {
 	return fmt.Sprintf("Made by tyto roost %s of %s at the bundle %s. Make it again rather than edit it.", command, m.Tree,
 		m.Bundle)
-}
-
-var numbered = regexp.MustCompile(`^(.*?)([0-9]*)$`)
-
-// byNumber orders names by the number at their end, so that link10 comes after link9.
-func byNumber(a, b string) int {
-	x, y := numbered.FindStringSubmatch(a), numbered.FindStringSubmatch(b)
-	m, n := strings.TrimLeft(x[2], "0"), strings.TrimLeft(y[2], "0")
-	return cmp.Or(cmp.Compare(x[1], y[1]), cmp.Compare(len(m), len(n)), cmp.Compare(m, n), cmp.Compare(a, b))
 }

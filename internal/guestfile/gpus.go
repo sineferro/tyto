@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/yamlfile"
+	"github.com/sineferro/tyto/internal/natural"
 )
 
 // gpus is a file of owlet's kind GPUs, as far as a roost can say it.
@@ -116,7 +117,7 @@ func (m *Machine) gpus() []string {
 		if len(x) > 0 && len(y) > 0 {
 			return x[0].Address.Compare(y[0].Address)
 		}
-		return cmp.Or(cmp.Compare(min(len(y), 1), min(len(x), 1)), byNumber(a, b))
+		return cmp.Or(cmp.Compare(min(len(y), 1), min(len(x), 1)), natural.Compare(a, b))
 	})
 	return names
 }
@@ -143,7 +144,7 @@ func (m *Machine) links(names []string) ([]link, error) {
 				parts = append(parts, part)
 			}
 		}
-		slices.SortFunc(parts, byNumber)
+		slices.SortFunc(parts, natural.Compare)
 		var of []link
 		for _, part := range parts {
 			if !strings.Contains(part, gpu) {

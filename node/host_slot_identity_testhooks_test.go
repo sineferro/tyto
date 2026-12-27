@@ -68,17 +68,18 @@ func TestPartIdentityOfSlot(t *testing.T) {
 		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", padded)
 		want(t, "with numbers that a snapshot has padded", now("nic1"), first)
 	})
-	t.Run("a number that is no address, or that of a port that nothing tells from others, is left out", func(t *testing.T) {
+	t.Run("of several ports the first one's are told", func(t *testing.T) {
 		_, now := read(t)
-		want(t, "two ports with a GUID, one of them with a MAC address", now("nic1"), first)
-		neither := first
-		neither.GUID = ""
-		_, now = read(t, machines.Replace(set, `"q:nic1.guid.P1"`, `"q:nic1.guid.1"`))
-		want(t, "two ports with a GUID, and the MAC address of a port of another name", now("nic1"), neither)
-		neither.MAC = ""
+		want(t, "the GUID of the port that the MAC address is of", now("nic1"), first)
+		second := first
+		second.GUID = "02:00:5e:03:00:00:20:02"
+		_, now = read(t, machines.Replace(set, `"q:nic1.guid.P1"`, `"q:nic1.guid.10"`))
+		want(t, "ports 2 and 10 with a GUID, and none that the MAC address is of", now("nic1"), second)
 		_, now = read(t, machines.Replace(set, `P1#/MACAddress", source: "q:nic1.mac.P1"`,
 			`P1#/MACAddress", source: "q:nic1.mac.2"`))
-		want(t, "two ports with both", now("nic1"), neither)
+		want(t, "ports 2 and P1 with both", now("nic1"), second)
+	})
+	t.Run("a number that is no address is left out", func(t *testing.T) {
 		permanent := `PermanentMACAddress: "02:00:5E:00:20:01"`
 		for _, text := range []string{"N/A", "00:00:00:00:00:00", "03:00:5E:00:20:01"} {
 			none := first

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"iter"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/internal/natural"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 )
@@ -106,7 +108,7 @@ func (n *Node) cardAddress(card string) (mac [6]byte, ok bool) {
 
 // partIdentity is what the part is known by now, as the machine holds the numbers of it by that name, and not those of a part
 // that it carries or that carries it. A number is left out where the machine holds none, or cannot read it now, or holds a text
-// that is no number of its kind. Of several ports it is known which one the device has where the other kind of address names it.
+// that is no number of its kind. Of several ports they are the first's, from which a card's others follow.
 func (n *Node) partIdentity(part string) vm.PartIdentity {
 	mo := n.modelNow()
 	_, held := mo.m.State()
@@ -128,26 +130,24 @@ func (n *Node) partIdentity(part string) vm.PartIdentity {
 		}
 	}
 	macs, guids := ports[statekey.MACKind], ports[statekey.PortGUIDKind]
+	port := first(macs)
 	id := vm.PartIdentity{Serial: texts[statekey.SerialKind], PartNumber: texts[statekey.PartNumberKind]}
-	if mac := octets(ofPort(macs, guids), identity.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
+	if mac := octets(macs[port], identity.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
 		id.MAC = mac.String()
 	}
-	id.GUID = octets(ofPort(guids, macs), identity.GUIDDigits).String()
+	if _, both := guids[port]; !both {
+		port = first(guids)
+	}
+	id.GUID = octets(guids[port], identity.GUIDDigits).String()
 	return id
 }
 
-// ofPort is the one text of texts, by port, or of several the one of the only port that other has, and else none.
-func ofPort(texts, other map[string]string) string {
-	from := texts
-	if len(texts) > 1 {
-		from = other
+// first is the port of texts whose name comes first, "" for none.
+func first(texts map[string]string) string {
+	if len(texts) == 0 {
+		return ""
 	}
-	if len(from) == 1 {
-		for port := range from {
-			return texts[port]
-		}
-	}
-	return ""
+	return slices.MinFunc(slices.Collect(maps.Keys(texts)), natural.Compare)
 }
 
 // octets are those of the one number of so many digits in text, none where it has none.
