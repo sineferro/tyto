@@ -429,3 +429,29 @@ func TestKept(t *testing.T) {
 		}
 	}
 }
+
+// A number that two keys started with is, in a text, that of the key that has it in this form. Where two have it so and are not
+// one now, the text tells of neither, and none is taken for the other through the address that both are made from.
+func TestRenamesApart(t *testing.T) {
+	keyed := func(numbers map[string]string) map[statekey.Key]string {
+		out := map[statekey.Key]string{}
+		for id, text := range numbers {
+			out[statekey.Quantity(id)] = text
+		}
+		return out
+	}
+	begun := map[string]string{"nic1.mac.1": "02:00:5e:00:20:01", "nic1.guid.1": "02005e0300002001",
+		"nic1.guid.2": "02005e0300007001", "psu1.guid.2": "02005e0300007001"}
+	state := map[statekey.Key]machine.Value{}
+	for k, text := range keyed(begun) {
+		state[k] = valid(text)
+	}
+	renamed := machine.PartsOf(&platform.Hardware{}, state).Renames(keyed(map[string]string{"nic1.mac.1": "02:00:5e:00:30:01",
+		"nic1.guid.1": "02005e0300004001", "nic1.guid.2": "02005e0300005001"}))
+	for text, want := range map[string]string{"mac 02005E002001": "mac 02005E003001", "0x02005e0300002001": "0x02005e0300004001",
+		"02005e0300007001": ""} {
+		if got, _, ok := renamed(text); got != want || ok != (want != "") {
+			t.Errorf("%s is written as %q, %v, want %q", text, got, ok, want)
+		}
+	}
+}
