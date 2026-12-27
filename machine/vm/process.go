@@ -51,7 +51,7 @@ type proc struct {
 	setup   bool    // its boot was asked to open the firmware's setup, which has not been told
 	look    lookout // reads its console for the firmware's word on its boot
 
-	few *fewWarnings // what its standard error passes; nil where that is the log
+	few *fewWarnings // what its standard error passes
 
 	report *report // the port that its guest reads the machine's state on; nil where it has none
 
@@ -182,13 +182,8 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		port, inherited, err = newReport()
 		unmade = errors.Join(unmade, err)
 	}
-	stderr := qemu.Capped(&v.logMu, v.cfg.Log, maxStderr)
-	var few *fewWarnings
-	if v.cfg.Slots.functions() {
-		few = &fewWarnings{to: stderr}
-		stderr = few
-	}
-	p := newProc(v.set.QEMU, args, stderr, start, inherited...)
+	few := &fewWarnings{to: qemu.Capped(&v.logMu, v.cfg.Log, maxStderr)}
+	p := newProc(v.set.QEMU, args, few, start, inherited...)
 	p.report, p.few, p.fittings = port, few, fits
 	if unmade != nil {
 		p.Err = unmade

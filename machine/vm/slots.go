@@ -335,6 +335,10 @@ const placeWarning = "is not valid for"
 // maxWarnings is how many of those are kept of a run.
 const maxWarnings = 8
 
+// refusedWord is in the line that the program has for each connection of the guest to a unix socket that takes none, as that of
+// an address that is closed to it: a guest may have as many as it likes.
+const refusedWord = "Slirp: open_unix()"
+
 // fewWarnings passes on what the program writes to its standard error, a line at a time and without most of the warnings that
 // it repeats, which would fill the room there is before the reason that it ends for.
 type fewWarnings struct {
@@ -360,7 +364,8 @@ func (w *fewWarnings) pass() {
 	if again {
 		w.seen++
 	}
-	if itsEnd := w.last && len(w.line) == 1; !itsEnd && (!again || w.seen <= maxWarnings) {
+	itsEnd := w.last && len(w.line) == 1
+	if !itsEnd && (!again || w.seen <= maxWarnings) && !bytes.Contains(w.line, []byte(refusedWord)) {
 		_, _ = w.to.Write(w.line)
 	}
 	w.line, w.last = w.line[:0], again

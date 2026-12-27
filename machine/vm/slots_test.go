@@ -112,7 +112,8 @@ func TestSlotWithout(t *testing.T) {
 }
 
 // Of the line that the program has for each virtual function past the seventh the first few are kept, which leaves room for the
-// reason that it ends for, and every other line is kept, the last one also where it is not ended.
+// reason that it ends for, none of what it has for each connection of the guest that nobody takes, and every other line, the last
+// one also where it is not ended.
 func TestFewWarnings(t *testing.T) {
 	var out strings.Builder
 	w := &fewWarnings{to: &out}
@@ -132,6 +133,7 @@ func TestFewWarnings(t *testing.T) {
 		say("program: warning: "+strconv.Itoa(i)+" is not valid for it\n", i < maxWarnings)
 		_, _ = w.Write([]byte("\n")) // which is a part of the warning
 		say("program: warning: of another kind\n\n", true)
+		say("program: Slirp: open_unix(): Connection refused\n", false)
 	}
 	say("program: the reason", true)
 	w.flush()
