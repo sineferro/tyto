@@ -90,6 +90,9 @@ func spellNulls(n *yaml.Node) {
 
 func join(own, given *yaml.Node, at string) error {
 	for key, value := range yamlfile.Pairs(given) {
+		if key.Kind != yaml.ScalarNode {
+			return fmt.Errorf("%w: line %d: the name of a member is no text", ErrGiven, key.Line)
+		}
 		has := yamlfile.Below(own, key.Value)
 		switch {
 		case has == nil:

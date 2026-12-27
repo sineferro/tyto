@@ -159,6 +159,7 @@ func TestGPUsRefused(t *testing.T) {
 			"the links of gpu0 and gpu1 differ"},
 		"a link given with a key that the port cannot tell": {[]string{"gpu0:gpu:"}, product + "links: [{widthKey: gpu0.speed}]",
 			"line 2: a key that the state port of this platform does not tell"},
+		"a member whose name is a list": {[]string{"gpu0:gpu:"}, "[0]:\n" + product, "line 1: the name of a member is no text"},
 		"links given beside those of the roost": {[]string{"gpu0:gpu:", "gpu0-l0:port:gpu0"}, product + "links: []",
 			"line 2: /links comes from the roost"},
 	} {
@@ -186,6 +187,7 @@ func FuzzGiven(f *testing.F) {
 	f.Add("mokka:\n  version: |\n    1\n  system: {driver_version: \"\\u0001\"}\n")
 	f.Add("mokka: {version: 0, system: {driver_version: 0}, a: }")
 	f.Add("keys: ~\nfaults: []\nlinks: {a: b}\n" + product)
+	f.Add("[0]:\n" + product)
 	f.Add("links: [a, {widthKey: [b]}]\nfaults: {[a]: b}\n" + product)
 	m := rack([]string{"gpu0:gpu:"}, "q:gpu0.uuid")
 	f.Fuzz(func(t *testing.T, given string) {
