@@ -218,12 +218,20 @@ func (s *Service) open(name string) (*os.File, error) {
 
 func openIn(dir, name string) (*os.File, error) {
 	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, link := os.Lstat(dir); link == nil {
+			return nil, errRegular
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	// Asked first, since to open a pipe waits for its writer.
 	info, err := root.Stat(name)
+	if errors.Is(err, fs.ErrNotExist) && dangles(root, name) {
+		return nil, errRegular
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +239,17 @@ func openIn(dir, name string) (*os.File, error) {
 		return nil, errRegular
 	}
 	return root.Open(name)
+}
+
+// dangles says whether name, which leads to nothing, does so by a link, its own or that of a directory above it.
+func dangles(root *os.Root, name string) bool {
+	for ; name != "."; name = path.Dir(name) {
+		if _, err := root.Lstat(name); err == nil {
+			_, err = root.Stat(name)
+			return errors.Is(err, fs.ErrNotExist)
+		}
+	}
+	return false
 }
 
 // plain is err in words without a path, which a link in the seed may have led to.

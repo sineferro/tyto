@@ -130,6 +130,14 @@ func TestNewRefuses(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "user_data"), filepath.Join(linked, "user_data")); err != nil {
 		t.Fatal(err)
 	}
+	dangling := t.TempDir()
+	if err := os.Symlink("none", filepath.Join(dangling, "user_data")); err != nil {
+		t.Fatal(err)
+	}
+	itself := filepath.Join(t.TempDir(), "node-7")
+	if err := os.Symlink("none", itself); err != nil {
+		t.Fatal(err)
+	}
 	piped := t.TempDir()
 	if err := syscall.Mkfifo(filepath.Join(piped, "user_data"), 0o600); err != nil {
 		t.Fatal(err)
@@ -147,6 +155,8 @@ func TestNewRefuses(t *testing.T) {
 		"vendor data":         {lay(t, map[string]string{"vendor_data.json": "#cloud-config " + secret}), good, false},
 		"network data":        {lay(t, map[string]string{"network_data.json": "{" + secret}), good, false},
 		"a link outside":      {linked, good, false},
+		"a link to nothing":   {dangling, good, false},
+		"itself such a link":  {itself, good, false},
 		"a pipe":              {piped, good, false},
 	} {
 		s, err := New(unit, c.own, c.shared)
@@ -169,13 +179,17 @@ func TestNewRefuses(t *testing.T) {
 func TestLinksStayInside(t *testing.T) {
 	outside := lay(t, map[string]string{"x": secret})
 	dir := lay(t, map[string]string{"user_data": "u", "files/v2.deb": "package"})
-	for name, to := range map[string]string{"now.deb": "v2.deb", "out": filepath.Join(outside, "x"), "up": outside} {
+	for name, to := range map[string]string{"now.deb": "v2.deb", "out": filepath.Join(outside, "x"), "up": outside,
+		"none.deb": "none", "gone": "none", "here": "."} {
 		if err := os.Symlink(to, filepath.Join(dir, "files", name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s := start(t, dir, "")
-	for path, code := range map[string]int{"/files/now.deb": 200, "/files/out": 404, "/files/up/x": 404} {
+	// What is not there is the shared directory's, and what is there and leads nowhere is not.
+	s := start(t, dir, lay(t, map[string]string{"files/out": "shared", "files/none.deb": "shared", "files/gone/x": "shared",
+		"files/here/x": "shared"}))
+	for path, code := range map[string]int{"/files/now.deb": 200, "/files/out": 404, "/files/up/x": 404, "/files/none.deb": 404,
+		"/files/gone/x": 404, "/files/here/x": 200} {
 		if w := ask(s, "GET", path, ""); w.Code != code || strings.Contains(w.Body.String(), secret) {
 			t.Errorf("GET %s: %d %q, want %d", path, w.Code, w.Body, code)
 		}

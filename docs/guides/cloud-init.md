@@ -43,7 +43,8 @@ for the third node. Each file is looked for there first, and only where it is no
 - Each machine needs one of `user_data` and `vendor_data.json`. The start is refused where a machine has neither, where one of the
   three files is larger than 1 MiB, and where a JSON file is not valid. The refusal names the file, and nothing that is in it.
 - The three are read as the node starts, and a file in `files/` when the guest asks for it.
-- A symbolic link that leads out of the machine's directory is refused.
+- A symbolic link that leads out of the machine's directory, or to nothing, is refused: the start for one of the three files, and
+  the guest's request for one in `files/`. The file of the same name in `default` does not stand in for it.
 - Every user and program on the guest can read the seed from the service for as long as the guest runs.
 
 ## What a template can use
