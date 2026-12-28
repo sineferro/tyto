@@ -5,8 +5,10 @@
 package node
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -182,12 +184,12 @@ func TestEmulatedReachedAfterNewAddress(t *testing.T) {
 }
 
 // A number that a FRU inventory device in an EEPROM of the board has is taken, the EEPROM has it at once, and it waits for
-// nothing. One that no place of the board has is the firmware's own.
+// nothing.
 func TestEmulatedNumberInEEPROM(t *testing.T) {
 	const partNumber = "SYN-PRT-0077"
 	e, c := partsRig(t, "4KiB")
 	eeprom := c.Parts()[1].Device
-	if told := toldNumbers(t, e.n).Resources; told[countedBox]["part-number"] == "" || told[cardAt]["part-number"] != "" {
+	if told := toldNumbers(t, e.n).Resources; told[countedBox]["part-number"] == "" {
 		t.Errorf("the numbers told are %v", told)
 	}
 	code, got := adminSend(t, e.n, "PATCH", identityAt, ofResource(countedBox, "part-number", partNumber))
@@ -201,11 +203,70 @@ func TestEmulatedNumberInEEPROM(t *testing.T) {
 	partsSettle(t, "the EEPROM with a part's number", func() bool {
 		return strings.Contains(string(readOf(eeprom, []byte{0, 0}, 512)), "SYN-CHS-0077")
 	})
-	code, got = adminSend(t, e.n, "PATCH", identityAt, ofResource(cardAt, "part-number", "PLANTED"))
-	want := `{"reason":"emulated-own-number","resource":"` + cardAt + `","name":"part-number"}` + "\n"
-	if code != 409 || got != want {
-		t.Errorf("PATCH = %d %s, want %s", code, got, want)
+}
+
+// What is on the mainboard or a part of the machine is its own whoever tells it: it is taken, told, and the computer's at its
+// next start. A number that the controller brings with it, and that no place of its board gives, is the firmware's.
+func TestEmulatedNumbersOfTheMachine(t *testing.T) {
+	const uuid, port = "5e0c7a51-6d3e-4f82-9a17-c45e08d1f36b", boardNICs + "/1"
+	stated := map[string]map[string]string{countedOne: {"serial": "SYN-SYS-0077", "uuid": uuid},
+		countedBox: {"serial": "SYN-CHS-0077"}, port: {"mac": nextAt},
+		cardAt: {"serial": "SYN-CRD-0077", "part-number": "CRD-77"}}
+	is := func(t *testing.T, n *Node) {
+		t.Helper()
+		got := toldNumbers(t, n)
+		for _, at := range []string{countedOne, port} {
+			if !maps.Equal(got.Resources[at], stated[at]) {
+				t.Errorf("%s has %v, want %v", at, got.Resources[at], stated[at])
+			}
+		}
+		if got.Parts["card1"]["serial"] != "SYN-CRD-0077" || got.Parts["chassis"]["serial"] != "SYN-CHS-0077" ||
+			got.Resources[cardAt]["part-number"] != "CRD-77" || got.Waiting != nil {
+			t.Errorf("the numbers told are %+v", got)
+		}
+		if _, told := got.Resources[bmcNIC]; told {
+			t.Error("an address that the firmware has of its own is told")
+		}
+		if id := n.hostIdentity(); id.Serial != "SYN-SYS-0077" || id.UUID != uuid {
+			t.Errorf("the computer is %+v", id)
+		}
+		if got, ok := n.cardAddress("1"); !ok || got != [6]byte{0x02, 0, 0x5e, 0, 0x40, 0x01} {
+			t.Errorf("its network card has %x, %t", got, ok)
+		}
 	}
+	t.Run("given", func(t *testing.T) {
+		e, _ := partsRig(t, "4KiB", boarded()...)
+		body, err := json.Marshal(operator.Numbers{Resources: stated})
+		testkit.Must(t, err)
+		adminWant(t, e.n, 200, "PATCH", identityAt, string(body))
+		is(t, e.n)
+		for name, c := range map[string]struct {
+			body string
+			code int
+			want string
+		}{
+			"the BMC's own": {ofResource(bmcNIC, "mac", nextAt), 409,
+				`{"reason":"emulated-own-number","resource":"` + bmcNIC + `","name":"mac"}` + "\n"},
+			"one that is none": {ofResource(bmcNIC, "uuid", uuid), 400,
+				`{"reason":"invalid","resource":"` + bmcNIC + `","name":"uuid"}` + "\n"},
+		} {
+			if code, got := adminSend(t, e.n, "PATCH", identityAt, c.body); code != c.code || got != c.want {
+				t.Errorf("%s: PATCH = %d %s, want %d %s", name, code, got, c.code, c.want)
+			}
+		}
+	})
+	t.Run("stated for the start", func(t *testing.T) {
+		cfg, _ := partsConfig(t, "4KiB", boarded()...)
+		nodes, err := cfg.Bind(t, Replicas{Count: 1, Stated: given{1: stated}}, clock.NewDriven(epoch))
+		testkit.Must(t, err)
+		nodetest.Serving(t, nodes[0])
+		is(t, nodes[0])
+		nodes, err = cfg.Bind(t, Replicas{Count: 1, Stated: given{1: {bmcNIC: {"mac": nextAt}}}}, clock.NewDriven(epoch))
+		closeAll(nodes)
+		if !errors.Is(err, ErrOwn) {
+			t.Errorf("an address of the BMC's own = %v", err)
+		}
+	})
 }
 
 // An HMC that is emulated has the address of its interface, in the same way.
@@ -252,12 +313,13 @@ func TestEmulatedStated(t *testing.T) {
 		}
 	})
 	t.Run("a number of the firmware's own", func(t *testing.T) {
-		_, p, nodes, err := bound(t, map[string]map[string]string{nicsAt + "/a": {"mac": "02:00:5E:00:77:01"}},
-			listing(0, nic{"a", `, MACAddress: "02:00:5E:00:10:01"`})...)
+		const at = "/redfish/v1/Managers/BMC"
+		_, p, nodes, err := bound(t, map[string]map[string]string{at: {"uuid": "5e0c7a51-6d3e-4f82-9a17-c45e08d1f36b"}},
+			machines.Replace(levelsFile, "Id: BMC, ManagerType: BMC,", "Id: BMC, ManagerType: BMC, UUID: "+unitUUID+","))
 		closeAll(nodes)
 		stated, ok := errors.AsType[*StatedError](err)
-		if !ok || !errors.Is(err, ErrOwn) || !strings.HasPrefix(stated.Error(), `node 1, "`+nicsAt+`/a", "mac": `) ||
-			strings.Contains(err.Error(), "77:01") {
+		if !ok || !errors.Is(err, ErrOwn) || !strings.HasPrefix(stated.Error(), `node 1, "`+at+`", "uuid": `) ||
+			strings.Contains(err.Error(), "5e0c") {
 			t.Errorf("the start = %v", err)
 		}
 		if len(p.Procs) != 0 {

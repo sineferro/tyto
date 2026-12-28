@@ -145,7 +145,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	}
 	s.book.rebooted(until)
 	if factory {
-		s.disarm()
+		s.disarm(func(a machine.Act) { s.actOn(a) })
 	} else {
 		s.invalidate(s.counting())
 	}
@@ -164,8 +164,8 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 		s.ipmi.chassis.lostAC = resets
 	}
 	s.wmu.Unlock()
-	// A controller whose own image is dark does not boot, so its reset realises nothing.
-	if s.id != "" && !s.bricked(s.m.View()) {
+	// A controller whose own image is dark, or that is out, does not boot, so its reset realises nothing.
+	if snap := s.m.View(); s.id != "" && !s.bricked(snap) && !unpowered(snap, s.out) {
 		own := machine.Reset{Target: s.id, Class: machine.ControllerReset}
 		r := s.m.Do(machine.Command{From: s.source(), Act: own})
 		// An unwired controller is a fault of the platform, not of a client. A node with no power is no fault, nor is one
@@ -358,14 +358,14 @@ func (s *Sim) handOn() {
 	s.acCycle(computer)
 }
 
-// Down says whether the controller is down: its machine without AC, held, its own image dark, or booting after a reset as
-// of the node clock. The machine holds the power and the image; the controller holds only its boot.
+// Down says whether the controller is down: its machine without AC, itself out of the machine, held, its own image dark, or
+// booting after a reset as of the node clock. The machine holds the power and the image; the controller holds only its boot.
 func (s *Sim) Down() bool {
 	s.wmu.Lock()
 	until, held := s.downUntil, s.holding || s.cycling
 	s.wmu.Unlock()
 	snap := s.m.View()
-	return held || unpowered(snap) || s.bricked(snap) || s.clk.Now().Before(until)
+	return held || unpowered(snap, s.out) || s.bricked(snap) || s.clk.Now().Before(until)
 }
 
 // bricked says whether a part holding the controller's own image is dark in snap.
@@ -376,8 +376,18 @@ func (s *Sim) bricked(snap machine.Instant) bool {
 	})
 }
 
-// unpowered says whether a controller reading snap has no power: its machine has lost AC.
-func unpowered(snap machine.Instant) bool {
-	v, ok := snap.Value(statekey.UnitPower)
-	return ok && v.Text == statekey.ACOff
+// unpowered says whether a controller reading snap has no power: its machine has lost AC, or holds absent, the key of the part
+// that it is being out.
+func unpowered(snap machine.Instant, absent statekey.Key) bool {
+	return acOff(snap) || holds(snap, absent)
+}
+
+func acOff(snap machine.Instant) bool {
+	v, _ := snap.Value(statekey.UnitPower)
+	return v.Text == statekey.ACOff
+}
+
+func holds(snap machine.Instant, k statekey.Key) bool {
+	_, held := snap.Value(k)
+	return held
 }

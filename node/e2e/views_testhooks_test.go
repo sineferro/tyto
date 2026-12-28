@@ -394,6 +394,9 @@ func (cv *crossView) walk(hw platform.Hardware) {
 		on, part := []string{p}, `{"component":"`+p+`"}`
 		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+statekey.HealthCritical+`"}`)
 		cv.act(conditioned, on, "condition", `{"component":"`+p+`","health":"`+statekey.HealthOK+`"}`)
+		if len(cv.r.n.Machine().Controllers(p)) > 0 {
+			continue // with it out, a controller shows nothing
+		}
 		cv.act(absent, on, "remove", part)
 		if _, linked := hw.Links[p]; linked { // a part that is out has no link to set and no seat to sit badly in
 			adminWant(cv.t, cv.r.n, 409, "POST", "/admin/v1/machine/misseat", part, "absent")

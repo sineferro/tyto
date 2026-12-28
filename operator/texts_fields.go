@@ -458,7 +458,11 @@ var fieldTexts = map[string]map[string]string{
 		"component": aComponent,
 		"identity": "What else tells the new part from others, such as a MAC address, by its name in the machine. The " +
 			"node makes up what is not here, but for `part-number`, which stays.",
-		"serial": "The serial number of the new part.",
+		"resources": "The numbers that the new controller brings at resources of its own, such as the MAC address of its " +
+			"interface, by the path of the resource and the name of the number, as `machine-identity-read` gives them. " +
+			"The node makes up those that are not here. Only for a part that is a controller.",
+		"serial": "The serial number of the new part. A part that is a controller gets one that is made up where it " +
+			"is not here. Any other part needs it.",
 	},
 	"ReportRefresh": {"controller": aController, "refresh": "`stopped` to stop the reports, `running` to run them."},
 	"Request": {

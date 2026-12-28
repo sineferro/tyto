@@ -33,6 +33,7 @@ type proc struct {
 
 	boot     backend.Boot
 	identity []string // the arguments that it was given for the identity of the machine
+	cards    []byte   // the addresses of its cards, none where it was started with nothing
 
 	offset  time.Duration // how far ahead of the node's time its RTC was started
 	resets  uint64        // how many resets the machine had ordered of the start when the boot that runs began
@@ -210,6 +211,11 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		p.Err = unmade
 	}
 	p.offset, p.identity = offset, identity
+	if !b.Nothing {
+		v.mu.Lock()
+		p.cards = addresses(v.cards)
+		v.mu.Unlock()
+	}
 	p.boot, p.direct = b, d != nil
 	p.resets, p.ordered = resets, resets
 	p.nothing, p.asked, p.setup, p.noOrder = b.Nothing, g.asked, g.setup, g.noOrder

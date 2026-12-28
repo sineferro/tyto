@@ -307,8 +307,10 @@ of the first manager of that controller in the capture. One that the capture lac
   is written over at the next start, reset or reboot, since the machine and its board would tell two addresses otherwise. Change it
   by `machine-identity`. Where the firmware changes such a variable once more after a reset that wrote it over, it boots with its own
   until AC returns, and the log says so. All other variables stay as the firmware wrote them.
-- **A number with no such place is the firmware's own**: a UUID that it makes up, or a serial number that it keeps in its flash. tyto
-  refuses to state or change it, since nothing would show it.
+- **A number of the controller with no such place is the firmware's own**: a UUID that it makes up, or a serial number that it keeps
+  in its flash. tyto refuses to state or change it, since nothing would show it.
+- **The numbers of the system, the chassis and the parts, and the addresses of the computer's interfaces, are the machine's**, place
+  or none. A guest and a FRU device in an EEPROM have them. What the firmware's Redfish shows of them is what it read there.
 - **A firmware may keep an address of its own** in its flash, as a user's network settings can, and use that in place of the network
   card's. tyto does not read those.
 

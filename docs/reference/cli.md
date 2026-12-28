@@ -1222,13 +1222,13 @@ node N of one run of them all has. Its addresses are the ones given, whatever it
 nodes, by the node's number and then the part's name in the platform's hardware.yaml, it gives serial, part-number, uuid, guid,
 mac.<port> and guid.<port>, as machine-replace takes them. In place of a part, the path of a Redfish resource gives the mac,
 serial, part-number and uuid that it shows, as machine-identity takes them: the BMC's own address, or the system's serial
-number. The board of a controller that --emulate runs must have a place for the number. The other addresses of a part follow
-one that is given, as in a new part. All else is as without the file: the node's own under --deployment-id or --count, and the
-capture's otherwise. A number that no row of the platform gives the part or that the resource does not show, two texts for one
-number, a text that is no number of its kind, the MAC address of a group, a part or a node that is not there, one address given
-twice or that another part keeps, and a serial number that IPMI cannot show end the start with exit 2, naming the place and
-never the number. With --node-number and no --count the file may name the nodes from
-1 to 64 that others serve: the log says how many.
+number. The board of a controller that --emulate runs must have a place for a number that is that controller's own. The other
+addresses of a part follow one that is given, as in a new part. All else is as without the file: the node's own under
+--deployment-id or --count, and the capture's otherwise. A number that no row of the platform gives the part or that the
+resource does not show, two texts for one number, a text that is no number of its kind, the MAC address of a group, a part or
+a node that is not there, one address given twice or that another part keeps, and a serial number that IPMI cannot show end
+the start with exit 2, naming the place and never the number. With --node-number and no --count the file may name the nodes
+from 1 to 64 that others serve: the log says how many.
 
 --place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
 place not given shows as captured. A name the platform does not declare, or a value outside the place's range, is

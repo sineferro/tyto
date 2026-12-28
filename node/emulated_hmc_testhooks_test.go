@@ -337,26 +337,27 @@ func TestEmulatedHMCActs(t *testing.T) {
 			adminWant(t, e.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "hmc-emulated-simulated")
 		})
 		t.Run("with the HMC alone emulated, the numbers of its firmware stay and are not told", func(t *testing.T) {
-			cfg, p := hmcRig(t, false)
+			const at, serial = "/redfish/v1/Managers/Board_0", "SYN-HMC-0001"
+			cfg, p := hmcRig(t, false, machines.Replace("machines/relay.yaml", "body: {Name: Board_0, ManagerType: BMC,",
+				"body: {Name: Board_0, ManagerType: BMC, SerialNumber: "+serial+","))
 			e, _ := hmcUp(t, cfg, p, 1)
-			told := adminRead[operator.Numbers](t, e.n, "machine/identity").Resources
-			if len(told) == 0 {
-				t.Error("no number of the simulated BMC is told")
+			told := toldNumbers(t, e.n).Resources
+			if told[at] != nil || told[countedBMC]["serial"] == "" {
+				t.Errorf("the numbers told are %v, want those of the simulated BMC and none of the HMC's", told)
 			}
-			owned := slices.DeleteFunc(e.n.model.made.NumberedPaths(), func(path string) bool {
-				return e.n.treeNow().Owner(path) != hmcID
-			})
-			if len(owned) == 0 {
-				t.Fatal("the capture has no number of the HMC's")
+			if code, got := adminSend(t, e.n, "PATCH", identityAt, ofResource(at, "serial", "S")); code != 409 ||
+				got != `{"reason":"emulated-own-number","resource":"`+at+`","name":"serial"}`+"\n" {
+				t.Errorf("PATCH = %d %s", code, got)
 			}
-			for _, path := range owned {
-				if told[path] != nil {
-					t.Errorf("a number of the emulated HMC is told: %v", told[path])
+			others := 0
+			for _, path := range e.n.model.made.NumberedPaths() {
+				if e.n.treeNow().Owner(path) == hmcID && path != at {
+					others++
+					adminWant(t, e.n, 200, "PATCH", identityAt, ofResource(path, "serial", "SYN-ACC-0077"))
 				}
-				if code, got := adminSend(t, e.n, "PATCH", identityAt, ofResource(path, "serial", "S")); code != 409 ||
-					got != `{"reason":"emulated-own-number","resource":"`+path+`","name":"serial"}`+"\n" {
-					t.Errorf("PATCH of %s = %d %s", path, code, got)
-				}
+			}
+			if others == 0 {
+				t.Error("the capture has no number behind the HMC that is not its own")
 			}
 		})
 		t.Run("the clock is not moved beside either", func(t *testing.T) {

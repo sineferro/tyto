@@ -226,7 +226,7 @@ func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 // of the old part for another level goes, as that level has it drawn.
 func (m *Core) renew(tx *txn, a Replace) {
 	vals := maps.Collect(m.head.all())
-	first := unpadded(a.Serial) == unpadded(tx.first.parts.begun[statekey.Serial(a.Component)].Text)
+	first := a.First || unpadded(a.Serial) == unpadded(tx.first.parts.begun[statekey.Serial(a.Component)].Text)
 	var own []statekey.Key
 	for k := range vals {
 		part, f := m.parts.partOf(k)
@@ -238,6 +238,9 @@ func (m *Core) renew(tx *txn, a Replace) {
 	}
 	mark := statekey.Region(a.Component, statekey.Renewed)
 	vals[statekey.Serial(a.Component)], vals[mark] = Value{Text: unpadded(a.Serial), Validity: Valid}, Value{Validity: Valid}
+	if first {
+		delete(vals, mark)
+	}
 	for k, text := range a.Identity {
 		vals[k] = Value{Text: WrittenAs(k, m.parts.begun[k].Text, text), Validity: Valid}
 	}

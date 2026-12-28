@@ -299,9 +299,12 @@ func (m *Core) attend(c string, a *attachment, lost []string) bool {
 // attachedOf is what is attached to a computer, as the machine holds it now.
 func (m *Core) attachedOf(computer string, a *attachment) backend.Attached {
 	images, ports := map[string]string{}, []string{}
+	served := !slices.ContainsFunc(slices.Collect(maps.Keys(m.pl.bodies)), func(ctl string) bool {
+		return m.hw.Wiring[ctl].Power == computer && m.out(m.head.Value, ctl)
+	})
 	for k, v := range m.head.all() {
 		p := k.Parts()
-		if p.Owner != computer {
+		if p.Owner != computer || p.Class == statekey.MediaKey && !served {
 			continue
 		}
 		switch p.Class {

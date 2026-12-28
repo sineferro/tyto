@@ -45,10 +45,10 @@ func put(all map[string]map[string]string, of, name, text string) {
 }
 
 // own says whether the number that the resource at path, in its kept form, shows by the name is the firmware's own: the
-// controller that answers it is emulated, and its board has no place to give the number in.
+// controller that answers it is emulated and brings the number with it, and its board has no place to give it in.
 func (n *Node) own(path, name string) bool {
 	e := n.emulatedOf(n.treeNow().Owner(path))
-	return e != nil && !n.givesNumber(e.id, e.recipe, path, name)
+	return e != nil && n.firmwares(e.id, e.recipe, path, name)
 }
 
 // numbersAt are the numbers that the resource at path, in its kept form, shows now by their names, with what a client wrote,
@@ -111,7 +111,7 @@ func (n *Node) renumber(given operator.Numbers) (operator.Numbers, error) {
 	}
 	if len(s.changed) > 0 {
 		mo.made.Renumbered()
-		if err := operator.Carried(n.actHeld(machine.Renumber{Numbers: n.everywhere(s)})); err != nil {
+		if err := operator.Carried(n.actHeld(machine.Renumber{Numbers: n.everywhere(s), Of: mo.made.Brought()})); err != nil {
 			return operator.Numbers{}, err
 		}
 		n.forget(s)

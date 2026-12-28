@@ -312,10 +312,12 @@ EthernetInterface of the system that the served tree holds, in the order of the 
 `0x10.7`. A card's address is the interface's `MACAddress`, or else its `PermanentMACAddress`; an interface that is `Absent`,
 or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
 addresses its own tree serves. Where a row of the platform gives the address to a part, the card has that of the part in the
-machine as QEMU starts: after a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers) the guest that runs keeps the old
-one until QEMU starts anew, at its next power-on at the latest, as it does after a
-[`machine-identity`](operator.md#change-the-numbers-of-the-hardware), which reaches an address with no such row too, and the boot entries of the card are then at the new one, in their
-order. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
+machine as QEMU starts. After a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers), or a
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware), which reaches an address with no such row too, the guest that
+runs keeps the old one. It has the new one from its next power-on or reset that a client, the operator or the machine makes, as
+with its [identity](#the-guests-identity-and-disks): such a reset ends QEMU and starts it again. The boot entries of the card are
+then at the new address, in their order. A reboot by the guest's own OS keeps the old one, unless the boot has a request or an
+order to be given. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
 given: the rest are listed among the run's divergences, as `host-boot`, with the words "network cards with no room", for as long
 as the guest lives.
 
@@ -983,7 +985,8 @@ faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipm
 `method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
 refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
 `controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
-the update expectations, refusals and stalls, the attestation symptoms, a level move, `snapshot`,
+`machine-remove` and `machine-replace` of the BMC's part or of one that carries it, the update expectations, refusals and
+stalls, the attestation symptoms, a level move, `snapshot`,
 `snapshot-take` and the restore, and the request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the
 simulated controller keeps. The node's clock cannot be scaled or advanced, since the firmware runs on wall time.
 
@@ -1183,7 +1186,8 @@ and the second port's GUID `0211220300003002`, as they are that far apart in the
   deployment does not.
 - **A controller that `--emulate` runs has them from its board**, from its first start on: the address of a network port that its
   emulation file names, and the texts of a FRU device in an EEPROM. What its firmware shows of them is the firmware's own affair. A
-  number of its resources that the board has no place for is refused with exit 2.
+  number of the controller's own that the board has no place for is refused with exit 2. Those of the system, the chassis, the
+  parts and the computer's interfaces are the machine's and taken.
 
 Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
 what the machine shows of it, and `--place` gives it:

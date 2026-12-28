@@ -44,9 +44,9 @@
 // A store that cannot be read, or has a write of the firmware's pending, is left as it is and the boot goes on without what it
 // was asked, which Unmet says. A boot that finds nothing runs on a copy of the store, with no disk and no network, and
 // nothing is put in the machine's. A reset takes the process the guest has only where its boot is given something that a process
-// takes only as it starts, as Config.Identity is where it changed. The order that the guest's firmware has comes back as one of
-// Config.Options, as the process ends, at its guest's reset and at its handover to a boot entry, and is told where it is not the
-// one last told or given.
+// takes only as it starts, as Config.Identity and the address of a card are where they changed. The order that the guest's
+// firmware has comes back as one of Config.Options, as the process ends, at its guest's reset and at its handover to a boot
+// entry, and is told where it is not the one last told or given.
 //
 // Each order of a start, reset, media, cable or part carries what is attached. A port whose cable is out, or whose other end is
 // down, is the link of its card, set down in the process, and a process that is new has the links as they are before its
@@ -279,8 +279,9 @@ type Config struct {
 	// Unlisted are cards that the machine shows nothing of, after those of Cards, each at the end of a cable: no cable act, boot
 	// option or word of Unmet is of one. The guest has all of them or Open refuses them.
 	Unlisted []Card
-	// Address reads the address that a card, by its ID, has as a process that runs the host starts, and whether there is one to
-	// read; the card keeps the one it had where there is none. It must not wait for the machine. Nil reads none.
+	// Address reads the address that a card, by its ID, has as a process that runs the host starts or a reset is ordered, and
+	// whether there is one to read; the card keeps the one it had where there is none. It must not wait for the machine. Nil
+	// reads none.
 	Address func(card string) (mac [6]byte, ok bool)
 	// Network is where the first card leads, unless the card says; nil leaves it on a network that leads nowhere, as every card
 	// is that says nothing. The entry made for an HTTP boot of any card that says nothing holds its address.

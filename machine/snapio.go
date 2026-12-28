@@ -22,8 +22,12 @@ import (
 // The deepest nesting a snapshot may have: the object, its state, and one entry.
 const maxDepth = 3
 
-// snapshotFormat is the format Save writes and the only one Restore reads.
-const snapshotFormat = 2
+// snapshotFormat is the format Save writes. Restore reads it and formatBefore, which has neither setup nor baseline: its machine
+// counts as one that has booted.
+const (
+	snapshotFormat = 3
+	formatBefore   = 2
+)
 
 type snap struct {
 	Format    int                        `json:"format"`
@@ -208,8 +212,9 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	if err == nil {
 		err = w.w.End()
 	}
+	before := w.format == strconv.Itoa(formatBefore)
 	switch {
-	case w.format != "" && w.format != strconv.Itoa(snapshotFormat):
+	case w.format != "" && w.format != strconv.Itoa(snapshotFormat) && !before:
 		return nil, ErrFormat
 	case errors.Is(err, jsonwalk.ErrBound):
 		return nil, ErrTooLarge
@@ -217,7 +222,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrSnapshot
 	case w.format == "":
 		return nil, ErrFormat
-	case w.bad || w.sku == nil || w.seed == nil || w.now == nil || w.sched == nil:
+	case w.bad || before && (w.setup || w.set != nil) || w.sku == nil || w.seed == nil || w.now == nil || w.sched == nil:
 		return nil, ErrSnapshot
 	case *w.sku != m.id:
 		return nil, ErrPlatform

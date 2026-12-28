@@ -227,7 +227,7 @@ var errSurface = operator.Invalid("no-surface", errors.New("node: no such surfac
 
 // Set puts the surface of controller in state, which ends after end where it is not zero. A controller the node does not
 // know, or a surface that is none or that the node serves at no level, is a refusal; a controller that has no such surface
-// at the node's level, a dark one included, or whose own image is dark, is a conflict.
+// at the node's level, a dark one included, or whose own image is dark or that is out of the machine, is a conflict.
 func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	n := s.n
 	n.opmu.Lock()
@@ -251,7 +251,7 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	switch {
 	case id != string(answerer.BMC) || sf == nil:
 		return operator.Conflict("surface-absent")
-	case mo.dark(answerer.BMC):
+	case mo.dark(answerer.BMC) || mo.m.Out(id):
 		return operator.Conflict("controller-dark")
 	}
 	if err := sf.Set(surf.State(state), end); err != nil {

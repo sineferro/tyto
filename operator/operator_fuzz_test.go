@@ -66,6 +66,8 @@ func FuzzOperatorBody(f *testing.F) {
 	for _, c := range scaleCases {
 		seed("/admin/v1/clock/scale", c.body)
 	}
+	seed("/admin/v1/machine/replace", `{"component":"bmc"}`,
+		`{"component":"bmc","resources":{"/redfish/v1/Managers/1/EthernetInterfaces/1":{"mac":"02:00:5E:00:40:01"}}}`)
 	for _, c := range timeoutCases {
 		seed("/admin/v1/controller/session-timeout", c.body)
 	}

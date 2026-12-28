@@ -9,6 +9,7 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -58,15 +59,18 @@ func (n *Node) portAddresses(id answerer.ID, ports []platform.RecipePort) map[st
 	return out
 }
 
+// firmwares says whether the number that the resource at path, in its kept form, shows by the name is one that the controller id,
+// which is emulated by the recipe r, brings with it and that its firmware alone has. A number of a part, of the mainboard or of
+// anything else in the machine is none.
+func (n *Node) firmwares(id answerer.ID, r *platform.Recipe, path, name string) bool {
+	x, has := n.model.made.Numbered(path)[name]
+	return has && n.model.made.Owns(id, x.Key) && !n.givesNumber(id, r, x)
+}
+
 // givesNumber says whether the board of the emulated controller id, whose recipe is r, has a place from which the firmware reads
-// the number that the resource at path, in its kept form, shows by the name: a network port, whose address the boot environment
-// may have too, or a FRU inventory device in an EEPROM.
-func (n *Node) givesNumber(id answerer.ID, r *platform.Recipe, path, name string) bool {
+// the number: a network port, whose address the boot environment may have too, or a FRU inventory device in an EEPROM.
+func (n *Node) givesNumber(id answerer.ID, r *platform.Recipe, number blueprint.Number) bool {
 	made, t := n.model.made, n.treeNow()
-	number, has := made.Numbered(path)[name]
-	if !has {
-		return false
-	}
 	for _, p := range r.Network {
 		if mac, has := made.Numbered(t.Kept(portOf(t, id, p.Port)))["mac"]; has && mac.Whose() == number.Whose() {
 			return true
@@ -104,7 +108,7 @@ func (n *Node) ownStated(recipes map[answerer.ID]*platform.Recipe) error {
 	t := n.treeNow()
 	for _, at := range n.cfg.resources {
 		path := t.Kept(at.Resource)
-		if id := t.Owner(path); recipes[id] != nil && !n.givesNumber(id, recipes[id], path, at.Name) {
+		if id := t.Owner(path); recipes[id] != nil && n.firmwares(id, recipes[id], path, at.Name) {
 			return &StatedError{n.index, at.Resource, at.Name, ErrOwn}
 		}
 	}

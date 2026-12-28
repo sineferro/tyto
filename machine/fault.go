@@ -29,20 +29,32 @@ func (a Reseat) do(m *Core, tx *txn, _ Source) Result {
 // drawn, but for a part number, which stays, and all of it is written as it was at the start. The new part is reseated well,
 // and no fault of the old one stands on it: no misseat, condition, kept health, set link width, or hold, freeze or offset of
 // its signals.
+//
+// A part that is a controller needs no row for its serial number, which the machine then holds from then on. Places are the
+// numbers that the new one has at the keys of places which show a number of the controller's and of no part.
 type Replace struct {
 	Component, Serial string
 	Identity          map[statekey.Key]string
+	Places            map[statekey.Key]string
+	// First says that it is the one of the baseline, which the machine cannot tell of one whose serial number has no row.
+	First bool
 }
 
 func (a Replace) form(m *Core, _ Source) (scope, bool) {
 	// A new part is told by its serial number, from which its other numbers are drawn, so one that nothing binds makes none.
 	_, bound := m.head.Value(statekey.Serial(a.Component))
+	controls := len(m.bodied(a.Component)) > 0
+	for k, text := range a.Places {
+		if !controls || !m.placed(k, text) {
+			return scope{}, false
+		}
+	}
 	for k, text := range a.Identity {
 		if !m.mayState(a.Component, k, text) {
 			return scope{}, false
 		}
 	}
-	return scope{}, m.isPart(a.Component) && bound && printable(a.Serial) == nil
+	return scope{}, m.isPart(a.Component) && (bound || controls) && printable(a.Serial) == nil
 }
 
 // do puts a new part in place of one: reseated, with its identity, and with no fault the old one had standing, on
@@ -51,6 +63,9 @@ func (a Replace) do(m *Core, tx *txn, _ Source) Result {
 	m.discard(tx, a.Component)
 	m.reseat(tx, a.Component)
 	m.renew(tx, a)
+	if len(m.bodied(a.Component)) > 0 {
+		m.swapped(tx, a)
+	}
 	tx.clear(statekey.Faulted(a.Component, statekey.FaultMisseat))
 	for _, k := range []statekey.Key{statekey.Region(a.Component, statekey.HealthRegion),
 		statekey.Region(a.Component, statekey.KeptHealth)} {
@@ -221,6 +236,7 @@ func (m *Core) reseat(tx *txn, part string) {
 		}
 	}
 	m.interrupt(tx, seated)
+	m.unplug(tx, seated)
 	tx.lost = append(tx.lost, seated...)
 	m.realise(tx, seated, string(ACCycle))
 	if in {
@@ -250,6 +266,7 @@ func (m *Core) pull(tx *txn, part string, back bool) {
 			// They were without power while they were out, as they are through a reseat.
 			m.realise(tx, seated, string(ACCycle))
 			m.supply(tx, seated)
+			m.serve(tx, seated)
 		}
 		return
 	}
@@ -261,6 +278,7 @@ func (m *Core) pull(tx *txn, part string, back bool) {
 			}
 			tx.put(statekey.Faulted(p, statekey.FaultAbsent), by)
 			m.interrupt(tx, []string{p})
+			m.unplug(tx, []string{p})
 		}
 	}
 }

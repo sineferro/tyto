@@ -77,6 +77,33 @@ func TestCardAddress(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a reset gives the new one by a new process, and keeps the process that has it", func(t *testing.T) {
+		now, readable = netMAC, true
+		r := opened(t)
+		f := r.begin(1, backend.Boot{})
+		was := given(f)
+		reset := func(n uint64) { r.v.Do(backend.Order{Op: backend.Reset, Start: 1, Resets: n}) }
+		kept := func(what string, n uint64) {
+			t.Helper()
+			f.Sync()
+			reset(n)
+			if got := f.Sync(); !f.Alive() || !slices.Equal(got, []string{"system_reset"}) {
+				t.Fatalf("%s: the process was asked %v", what, got)
+			}
+		}
+		kept("nothing changed", 1)
+		now = fresh
+		reset(2)
+		old := f
+		if f = r.next(); old.Alive() || was == renewed || given(f) != renewed {
+			t.Errorf("the card had %s, and after the reset %s, want %s in a new process", was, given(f), renewed)
+		}
+		kept("the new one has it", 3)
+		now = [6]byte{3, 0, 0x5e, 0, 0x30, 1}
+		kept("an address that no card may have", 4)
+		readable = false
+		kept("an address that is none to read", 5)
+	})
 	t.Run("another VM on the directory finds the card's entries, whatever address they have", func(t *testing.T) {
 		now, readable = fresh, true
 		r := opened(t)

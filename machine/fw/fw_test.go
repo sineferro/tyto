@@ -281,3 +281,27 @@ func TestAllowed(t *testing.T) {
 		}
 	})
 }
+
+// A controller is the component of its id, else the only one whose kind is its id, else the only one that holds its image.
+func TestPart(t *testing.T) {
+	is := func(kind string) platform.Component {
+		return platform.Component{Kind: kind, Firmware: []string{"image"}}
+	}
+	for name, c := range map[string]struct {
+		components map[string]platform.Component
+		want       string
+	}{
+		"by its id":    {map[string]platform.Component{"ctl": is("board"), "x": is("ctl")}, "ctl"},
+		"by its kind":  {map[string]platform.Component{"x": is("ctl"), "holder": is("board")}, "x"},
+		"by its image": {map[string]platform.Component{"holder": is("board"), "gpu1": is("gpu")}, "holder"},
+		"by its image, two of a kind": {map[string]platform.Component{"x": is("ctl"), "y": is("ctl"), "holder": is("board")},
+			"holder"},
+		"none": {map[string]platform.Component{"gpu1": is("gpu")}, ""},
+	} {
+		hw := &platform.Hardware{Components: c.components, Wiring: map[string]platform.Wiring{"ctl": {Flash: []string{"holder"}}},
+			FirmwareRules: map[string]platform.FirmwareRule{"board.image": {RealisedBy: fw.ControllerReset}}}
+		if got := fw.Part(hw, "ctl"); got != c.want {
+			t.Errorf("%s: the part is %q, want %q", name, got, c.want)
+		}
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 )
 
@@ -61,6 +62,7 @@ type sender struct {
 	shell    []byte         // the subscription collection as captured
 	listed   [][]byte       // its members as captured
 	captured [][]byte       // those of them the controller still holds, which it lists, serves as captured and never pushes to
+	renewed  func() bool    // the controller is another than the one captured
 	gone     []string       // the paths of those captured, at any level, that a client deleted or whose id one of its own took
 	client   *http.Client
 	ctx      context.Context // what ends the workers; nil until the controller follows its machine
@@ -93,10 +95,12 @@ type stream struct {
 }
 
 func newSender(s *Sim, e *Events) *sender {
-	snd := &sender{svc: e, clk: s.clk, guard: s.guard, nextSub: 1, nextID: 1}
+	snd := &sender{svc: e, clk: s.clk, guard: s.guard, nextSub: 1, nextID: 1, renewed: func() bool {
+		return s.part != "" && holds(s.m.View(), statekey.Region(s.part, statekey.Renewed))
+	}}
 	if res, ok := s.src.Captured(e.Subscriptions); ok && res.Status/100 == 2 && wholeObject(res.Body) {
 		snd.shell, snd.listed = withoutMember(res.Body, linkName), memberItems(res.Body)
-		snd.captured = slices.Clone(snd.listed)
+		snd.captured = snd.made()
 		snd.nextSub = highestID(snd.listed, nil) + 1
 	}
 	snd.client = pushClient()
@@ -172,7 +176,15 @@ func (snd *sender) halt() {
 // restore does. It requires the logbook's mutex held.
 func (snd *sender) dropped() {
 	snd.halt()
-	snd.subs, snd.captured, snd.gone = nil, slices.Clone(snd.listed), nil
+	snd.subs, snd.captured, snd.gone = nil, snd.made(), nil
+}
+
+// made is the subscriptions captured, of which a controller put in the place of the one captured has none.
+func (snd *sender) made() [][]byte {
+	if snd.renewed != nil && snd.renewed() {
+		return nil
+	}
+	return slices.Clone(snd.listed)
 }
 
 // event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one.

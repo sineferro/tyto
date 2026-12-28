@@ -112,8 +112,8 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
 	cycle, ok := a.(machine.Reset)
 	cycles := ok && cycle.Class == machine.ACCycle
-	if rp, ok := a.(machine.Replace); ok {
-		return n.replace(c, rp.Component)
+	if part := swapped(a); part != "" {
+		return n.exchange(a, part)
 	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
 		r := n.model.m.Do(c)
@@ -121,25 +121,6 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 		return r
 	}
 	return n.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
-}
-
-// replace is the act c, which replaces part. A BMC whose own image lights again with it boots afresh, as whatever was open
-// with it is over, and is held down across the act so that it answers nothing before that boot.
-func (n *Node) replace(c machine.Command, part string) machine.Result {
-	by := ""
-	if n.model.dark(answerer.BMC) {
-		release := n.current().Hold()
-		defer func() { release(by) }() // deferred, as in acHeld
-	}
-	r := n.model.m.Do(c)
-	if r.Outcome == machine.Applied {
-		n.att.Armed.ClearPart(part)
-	}
-	crashPoint(n.index, "act")
-	if !n.model.dark(answerer.BMC) {
-		by = controller.ByRecovery
-	}
-	return r
 }
 
 // console takes what was typed to computer's console, as its host does. It waits for the operator's other acts, so that a
@@ -376,6 +357,7 @@ func (n *Node) backend() operator.Backend {
 		if n.cfg.GraphQL {
 			b.Ask = n.ask
 		}
+		b.Replace = n.replace
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
 		b.ApplyFails = n.applyFails
 		b.Console = n.console

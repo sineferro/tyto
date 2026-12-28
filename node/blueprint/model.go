@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -53,7 +54,11 @@ type Model struct {
 	ledger *update.Ledger
 	start  map[statekey.Key]string // the machine's state as the level starts it, which no later level's is
 
+	tree   *recorded.Tree          // the capture as the node serves it
 	stated map[statekey.Key]string // the settings' numbers
+
+	ownOnce sync.Once
+	own     map[answerer.ID][]Own // once ownOnce is done
 
 	renumbered atomic.Bool // whether the machine may hold a number of a place that it did not start with
 }
@@ -82,7 +87,7 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 			}
 		}
 	}
-	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, stated: s.Numbers}
+	mo := &Model{Blueprint: bp, tree: t, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, stated: s.Numbers}
 	mo.renumbered.Store(placed)
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
 		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl),

@@ -35,6 +35,7 @@ type numbers struct {
 	at     map[statekey.Key][]controller.Place   // the same by their keys
 	keys   map[statekey.Key][]statekey.Key       // by the key of a number that no part has, those of all its places
 	of     map[statekey.Key]statekey.Key         // the number of each of these
+	alone  map[statekey.Key]bool                 // those that tell nothing from another: a placeholder, or a model's number
 }
 
 // Numbered are the numbers that the resource at path, in its kept form, shows by their names.
@@ -133,7 +134,8 @@ func (bp *Blueprint) findNumbers() *numbers {
 		}
 	}
 	out := &numbers{named: map[string]map[string]Number{}, places: map[string][]controller.BoundProperty{},
-		at: map[statekey.Key][]controller.Place{}, keys: map[statekey.Key][]statekey.Key{}, of: map[statekey.Key]statekey.Key{}}
+		at: map[statekey.Key][]controller.Place{}, keys: map[statekey.Key][]statekey.Key{}, of: map[statekey.Key]statekey.Key{},
+		alone: map[statekey.Key]bool{}}
 	add := func(p controller.Place, k statekey.Key) {
 		out.places[p.Path] = append(out.places[p.Path], controller.BoundProperty{Pointer: p.Pointer, Key: k,
 			Kind: controller.Text})
@@ -199,6 +201,9 @@ func (bp *Blueprint) findNumbers() *numbers {
 			}
 			if !machine.IsNumber(n.Key) {
 				continue // a row shows something else there
+			}
+			if !found {
+				out.alone[n.Key] = true
 			}
 			if out.named[r.Path] == nil {
 				out.named[r.Path] = map[string]Number{}
@@ -280,6 +285,7 @@ func (mo *Model) Restored() (act machine.Renumber, due bool) {
 		return act, false
 	}
 	mo.Renumbered()
+	act.Of = mo.Brought()
 	act.Numbers = map[statekey.Key]string{}
 	for _, c := range held {
 		if part, _, _ := c.Key.Identity(); part != "" || !machine.IsNumber(c.Key) || !mo.given(c.Key) {

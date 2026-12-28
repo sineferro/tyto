@@ -461,6 +461,7 @@ func watched(called *int) operator.Backend {
 		Pin:            func(pins.Pin) error { *called++; return nil },
 		Unpin:          func(pins.Target) error { *called++; return nil },
 		Act:            func(machine.Act) machine.Result { *called++; return machine.Result{Outcome: machine.Applied} },
+		Replace:        func(machine.Replace, map[string]map[string]string) error { *called++; return nil },
 		Console:        func(string) ([]byte, error) { *called++; return nil, nil },
 		Controller:     func(string, operator.Call) error { *called++; return nil },
 		Log:            func(string, string, string) error { *called++; return nil },

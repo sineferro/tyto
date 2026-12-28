@@ -133,6 +133,7 @@ func accepting() Backend {
 		Pin:            func(pins.Pin) error { return nil },
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
+		Replace:        func(machine.Replace, map[string]map[string]string) error { return nil },
 		Renumber:       func(Numbers) (Numbers, error) { return Numbers{}, nil },
 		Console:        func(string) ([]byte, error) { return nil, nil },
 		Controller:     func(string, Call) error { return nil },

@@ -89,9 +89,9 @@ a JSON object.
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
-| `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out | 204 | modelled, a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
-| `machine-identity` | `{"parts": {"nic1": {"mac.P1": ...}}, "resources": {"/redfish/v1/...": {"mac": ...}}}`, either or both, by `PATCH`: [other numbers](#change-the-numbers-of-the-hardware) for the hardware that is in | 200, the numbers of what was named | modelled, a part or a resource that has such a number (400, `invalid`, for another), and no number that an emulated controller's firmware has of its own (409) |
+| `machine-reseat` | `{"component": ...}`: with what it carries; a [BMC](#replace-the-bmc) boots again | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out. For a [BMC](#replace-the-bmc) or another controller `serial` may be too, and `resources` can have its numbers | 204 | modelled, a controller, not an emulated one (409), or a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
+| `machine-identity` | `{"parts": {"nic1": {"mac.P1": ...}}, "resources": {"/redfish/v1/...": {"mac": ...}}}`, either or both, by `PATCH`: [other numbers](#change-the-numbers-of-the-hardware) for the hardware that is in | 200, the numbers of what was named | modelled, a part or a resource that has such a number (400, `invalid`, for another), and no number of an emulated controller's own that its board has no place for (409) |
 | `machine-baseline` | `{}`, or `{"again": true}`: the numbers that the hardware has now are [those that it started with](#set-the-numbers-up-before-the-first-boot) | 204 | modelled, before the first boot (409 after it without `again`) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
@@ -101,7 +101,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device. A [BMC](#replace-the-bmc) that is out answers nothing | 204 | modelled, no emulated controller, nor a part that carries one (409) |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -422,7 +422,7 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   one. So it is to a serial or part number with a control character or of over 4096 bytes. An address that another
   part has is accepted, unlike at the start: two cards with one address are a fault that you may want.
 - **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
-  controller's, the card of a virtual machine from the next start of its program, which a reboot of the guest is not, and a
+  controller's, the card of a virtual machine from its next power-on or reset, which a reboot by the guest's own OS is not, and a
   network port of an emulated BMC from its next start.
   What keeps the address that it had: a place that no row binds, as the device path of a boot option, unless a number of the
   part was [changed](#change-the-numbers-of-the-hardware) before, and the file of `--inventory`, which is written at the start.
@@ -432,6 +432,101 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   [changed](#change-the-numbers-of-the-hardware). Where a row gives a number that the machine does not hold yet, it is that of
   the bundle's capture, or a draw where the part was replaced. The serial number that the new bundle's capture has brings back
   the numbers of that capture, the part number too.
+
+### Replace the BMC
+
+A controller that the hardware file lists as a component, a BMC or one behind it, can be taken out, put back and replaced like
+any part, while the computers run. A new one knows nothing of what was done to the old one. This ran against
+`tyto serve --roost testing/roost --platform relay --bundle b1 --seed 5eed`, whose Redfish service is at `$B` and which has the
+account `admin` with the password `admin-pw-1`. Another seed draws other numbers:
+
+```
+$ curl -sk -u admin:admin-pw-1 --data '{"UserName": "lab", "Password": "lab-pw-0123", "RoleId": "Operator"}' \
+  $B/AccountService/Accounts | jq -c '[.UserName, .RoleId]'
+["lab","Operator"]
+$ curl -sk -u lab:lab-pw-0123 $B/Managers/1 | jq .SerialNumber
+"SYN-BMC-0001"
+$ curl -sk -u admin:admin-pw-1 -X PATCH --data '{"Password": "changed-pw-1"}' $B/AccountService/Accounts/1
+$ curl -s -H "$AUTH" -d '{"component": "bmc"}' $O/machine/replace -w '%{http_code}\n'
+204
+```
+
+Once the new BMC has booted, the account that was made is not there, the changed password is refused and the one of the start
+holds, and the serial number is another:
+
+```
+$ for login in lab:lab-pw-0123 admin:changed-pw-1 admin:admin-pw-1; do
+    curl -sk -u $login $B/Managers/1 -o /dev/null -w "$login %{http_code}\n"
+  done
+lab:lab-pw-0123 401
+admin:changed-pw-1 401
+admin:admin-pw-1 200
+$ curl -sk -u admin:admin-pw-1 $B/Managers/1 | jq .SerialNumber
+"RBD-QBR-7064"
+```
+
+A hardware file that has no such component needs a line for it, `bmc: {kind: bmc}` under `components`, and no row for its serial
+number. With that line in a copy of the test roost, this ran against
+`tyto serve --roost /tmp/roost --platform counted --bundle b1 --seed 5eed`.
+A client has set the `ServiceIdentification` of the manager, and the log has an entry of its own:
+
+```
+$ curl -s -H "$AUTH" -d '{"controller": "bmc", "log": "events", "entry": "note"}' $O/controller/log
+$ curl -sk -u admin:admin-pw-1 -X PATCH --data '{"ServiceIdentification": "rack 9"}' $B/Managers/1
+$ seen() {
+    curl -sk -u admin:admin-pw-1 $B/Managers/1 | jq -r .ServiceIdentification
+    curl -sk -u admin:admin-pw-1 $B/Managers/1/LogServices/Events/Entries | jq '.Members | length'
+    curl -sk -u admin:admin-pw-1 $B/Managers/1/EthernetInterfaces/1 | jq -r .MACAddress
+    curl -sk -u admin:admin-pw-1 $B/Chassis/1 | jq -r .SerialNumber
+  }
+$ seen
+rack 9
+3
+02:00:5E:00:00:08
+SYN-CHS-0001
+$ curl -s -H "$AUTH" -d '{"component": "bmc"}' $O/machine/replace
+$ seen        # once it has booted
+rack 7 unit 3
+0
+02:5A:5A:D7:8A:5E
+SYN-CHS-0001
+$ curl -s -H "$AUTH" -d '{"component": "bmc", "serial": "SYN-BMC-0002",
+  "resources": {"/redfish/v1/Managers/1/EthernetInterfaces/1": {"mac": "02:00:5E:00:40:01"}}}' $O/machine/replace
+```
+
+- **It boots as after a return of the AC**, and answers nothing until then. Its accounts and passwords are those that the node
+  starts with, on Redfish and IPMI alike, and its settings are those captured. It has no session, task, subscription, log entry,
+  attached media, load, pin, [desync](#desync-a-controller-that-reports-state-out-of-step) or waiting update of the old one. The
+  certificates that clients gave the old one are gone too, which a reset to factory keeps.
+- **The computers run on**, and what they were told stays with them: BIOS settings that wait for the next boot do too, unless the
+  hardware file says that the BMC holds them. The next boot's target that a client set is gone with the BMC.
+- **The serial numbers and UUIDs of the system and the chassis stay**, and the FRU data that IPMI shows of them. They are on the
+  mainboard or in a FRU of its own, and not on the BMC. So a UUID that the manager shows and the system has too stays.
+- **Its own numbers are new**: the serial number, and the MAC addresses and the UUID at the resources of its manager that no part
+  and no system shares. What is not stated is drawn as for [any new part](#a-new-part-has-its-own-numbers), from the serial number:
+  a drawn MAC address is a locally administered one that the machine has nowhere else. The serial number that the first one had
+  brings all of its numbers back, but nothing else of it. Which one is the first, and with what numbers, goes by the
+  [first boot](#set-the-numbers-up-before-the-first-boot) as for any part: numbers that were set up are the first one's.
+  A placeholder such as `N/A` stays unless a number is stated.
+- **`resources` states them** in the form of [`machine-identity`](#change-the-numbers-of-the-hardware), by the path of the resource
+  and the name of the number, since no row names them. One that is not the controller's own is a 400, as is `resources` for
+  a part that is no controller. A number that a row does give the part goes in `identity`.
+- **The firmware version is the old one's**, as for any part. `machine-firmware` sets another.
+- **Taken out**, by itself or with the board that carries it, it answers neither Redfish nor IPMI, as one without AC. The computers
+  run on, and nothing that only it does happens: no client can switch their power, and its log misses what goes on. For a
+  controller behind the BMC, the BMC answers as for one that is down. `surface-set` on one that is out is a 409, `controller-dark`.
+- **`machine-reseat` puts the same one back**, with its accounts, settings, log and numbers, as after a loss of AC.
+  `machine-replace` puts a new one in the empty place.
+- **An update that it was writing is cut**, in whatever part, with what the [hardware file][roost: roost.md#hardwareyaml]
+  says of an interrupted one. What waited in its own firmware is dropped with it.
+- **What tyto keeps of the run stays**: the requests, the schedule, the armed protocol faults and the list of updates.
+- **An emulated controller cannot be taken out or replaced**, nor can a part that carries one: that is a 409.
+
+Some of this is taken to be so of real hardware, and was not measured on any: that computers run on while a BMC is pulled, that
+this cuts what it was writing into other parts, that the target of the next boot and the attached media go with it, and that BIOS
+settings which wait do not. The firmware version of a new BMC is the old one's by tyto's rule for parts. The settings, accounts
+and certificates of the capture count as what a new BMC starts with, and the log entries and subscriptions of the capture as the
+old one's.
 
 ### Change the numbers of the hardware
 
@@ -490,11 +585,13 @@ From then on the BMC's interface has that address, over Redfish and in IPMI's LA
   and for a serial number any text of fewer than four characters, with no digit, or of one character repeated. Two parts whose
   serial numbers the capture has alike have one, which the path of either gives.
 - **A place that no row binds shows a part's number as the part has it** from the first change of one of that part's numbers on,
-  also after a `machine-replace`. Before that it keeps the captured one, whichever part is in.
+  also after a `machine-replace`. Before that it keeps the captured one, whichever part is in, but for a
+  [controller](#replace-the-bmc), whose number it shows from the first replacement on.
 - **At once**: Redfish, the FRU inventory and LAN configuration of IPMI, GraphQL, `machine`, `machine/changes` and the state
   port of a guest. **At the next start**: what a computer that runs was started with. A guest has a new serial number or UUID
-  of its system from the next power-on or reset that a client, the operator or the machine makes, and its network card a new
-  MAC address from the next start of its program, which a power-on is and a reset only where the guest's identity changed too.
+  of its system from the next power-on or reset that a client, the operator or the machine makes, and so has its
+  network card a new MAC address. A reboot by the guest's own OS brings neither, unless the boot has a request or an order to be
+  given.
   The device of a slot with `control` is told the numbers of its part before its next connection. An interface that had no
   usable address when the node started has no card, and gets none by this.
 - **The numbers stay** through a loss of AC, a reset of a controller, a reset to factory and a move to another bundle, and a
@@ -508,12 +605,16 @@ From then on the BMC's interface has that address, over Redfish and in IPMI's LA
   `contradicted` is two new texts for one number. An address that another part has is accepted.
 - **409, `too-many-numbers`**, is the answer to a change after which the machine would hold more than a snapshot can. It is of
   the whole call and names no number.
-- **An emulated controller has the numbers that its board has a place for**: the MAC address of a network port, and the texts of a
-  FRU device in an EEPROM ([emulate.md](emulate.md#what-the-machine-owns-and-what-the-firmware-does)). The machine has a new one at
+- **What is the machine's can be changed beside an emulated controller too**: the serial numbers and UUIDs of the system and the
+  chassis, the MAC addresses of the computer's interfaces and the numbers of parts, by the path of a resource as well. A guest has
+  them at its next start, and a FRU device in an EEPROM at once.
+- **An emulated controller itself has the numbers that its board has a place for**: the MAC address of a network port, and the texts
+  of a FRU device in an EEPROM ([emulate.md](emulate.md#what-the-machine-owns-and-what-the-firmware-does)). The machine has a new one at
   once. The firmware has an address from the controller's next start, as `controller-reset` is one, and no call starts it by
   itself. Until then `GET` and the answer to a `PATCH` name it under `waiting`, by the controller and the path:
-  `{"waiting": {"bmc": {"/redfish/v1/Managers/1/EthernetInterfaces/1": ["mac"]}}}`. Any other number of its resources is the
-  firmware's own: `GET` leaves it out, and a `PATCH` of it is a 409, `emulated-own-number`.
+  `{"waiting": {"bmc": {"/redfish/v1/Managers/1/EthernetInterfaces/1": ["mac"]}}}`. Any other number that is the
+  controller's, as a new one would [bring it](#replace-the-bmc), is the firmware's own: `GET` leaves it out, and a `PATCH` of it is a
+  409, `emulated-own-number`.
 
 ### Set the numbers up before the first boot
 
@@ -534,8 +635,8 @@ give a machine its numbers after `tyto serve` has started and before anyone uses
   before is then one like any other.
 
 A snapshot holds whether the machine has booted, and the numbers of its start where they are others than those that the process
-started with. A restore takes both from it. One of an older tyto counts as that of a machine that has booted, and an older tyto
-refuses one that was taken before the first boot or that has other numbers of the start.
+started with. A restore takes both from it. One of an older tyto counts as that of a machine that has booted. An older tyto refuses
+one that this tyto took.
 
 ### A switch takes what is behind it
 
@@ -881,9 +982,9 @@ port without sharing it, is refused it. Elsewhere, and wherever the port cannot 
 connection and resets it, and the node's log says so. A request that waits counts among the connections the service
 is open to, so a stuck service can fill its cap. A request met while stuck or crashed uses none of a protocol fault's
 count. A reset of the controller, an AC cycle or loss, a restore, a move to another level, the node's own restart after
-a panic, and a `replace` that brings back the part holding the controller's own image after a flash left it dark each
-end the state, and `surface-set` on a controller whose own image is dark is a 409, and a held connection is reset where
-the service restarted meanwhile. A shutdown, a reset or a move to another level never waits on a held request. `status`
+a panic, and a `machine-replace`, `machine-remove` or `machine-reseat` of the part that the controller is each
+end the state, and `surface-set` on a controller whose own image is dark or that is out is a 409, and a held connection
+is reset where the service restarted meanwhile. A shutdown, a reset or a move to another level never waits on a held request. `status`
 lists each surface with its state, when it began, when it ends of itself and what began it.
 
 The service holds its sessions in memory and saves them as it exits cleanly. So a crash, however it came, ends every
@@ -1277,7 +1378,7 @@ The reasons a client can meet:
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
 | `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
-| `contradicted` | 400 | The numbers of a `machine-identity` give one number two texts |
+| `contradicted` | 400 | The numbers of a `machine-identity`, or the `resources` of a `machine-replace`, give one number two texts |
 | `baseline-frozen` | 409 | A `machine-baseline` without `again` came after the first boot of a computer, or after another one |
 | `too-many-numbers` | 409 | The machine would hold more numbers, after a `machine-identity`, than a snapshot can |
 | `no-controller` | 400 | The node has no such controller |
@@ -1316,9 +1417,9 @@ The reasons a client can meet:
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
-| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, and the node's BMC is an emulated one |
-| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
-| `emulated-own-number` | 409 | The controller runs its firmware in an emulator, which keeps this number itself or makes it up, and the board has no place where tyto could give it |
+| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, or takes it out or replaces it, and the node's BMC is an emulated one |
+| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses to take it out or replace it, the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
+| `emulated-own-number` | 409 | The number is the controller's own, whose firmware runs in an emulator and keeps it itself or makes it up, and the board has no place where tyto could give it |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |
@@ -1337,7 +1438,7 @@ The reasons a client can meet:
 | `no-phases` | 409 | No controller of the node, or not the one named, runs its updates in phases |
 | `surface-absent` | 409 | The controller has no such surface at the node's level |
 | `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost, or did not start: a reset, or a reset to factory, would start nothing, and an AC cycle starts it again |
-| `controller-dark` | 409 | The part that holds the controller's own image is dark |
+| `controller-dark` | 409 | The part that holds the controller's own image is dark, or the controller is out of the machine |
 | `schedule-full` | 409 | 256 schedule entries are pending |
 | `not-pending` | 409 | The schedule entry has fired, failed or been cancelled, or is firing |
 

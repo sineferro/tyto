@@ -243,6 +243,17 @@ addresses at each start, and compares them with those of the last one, so what w
 change does not start the firmware again: a test that gives three numbers wants one start, at a time of its choosing. A number that the
 board has no place for is refused and not held, since the machine would tell one and the firmware another for good.
 
+**A new BMC is the old one emptied.** `machine-replace` of a controller could have ended the node's life and begun another, which
+starts with nothing by itself. But the act is one of a schedule too, which the clock carries out with the node's lock held, and the
+computers and the other controllers have to go on. So the controller stays and each of its stores is set to what it was
+made with, while no request is in it. The danger is a store that is forgotten: a test holds the list of the controller's fields, with
+what a new one has of each, and fails for a field that is not in it.
+
+**A controller may have numbers that no row binds.** Any other part is told from the one before by its serial number, so without a
+row for it a replacement would show nowhere, and is refused. A new controller shows in what it lacks. Its serial number is then held
+by the machine alone, and its MAC addresses are found by where they are, at the resources of its manager. The rest of what those show
+is the board's.
+
 **Real clients get real time.** A virtual clock suits a scripted driver that triggers each step. A client with its own
 wall-clock timeouts runs against the wall or a scaled clock (`clock-scale`), since advancing virtual time under it would
 test timeouts it never set.

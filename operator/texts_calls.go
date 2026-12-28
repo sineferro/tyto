@@ -189,10 +189,17 @@ var callTexts = map[string]callText{
 		group: groupParts, summary: "Put a new part in place of one",
 		text: "Puts another part of the same kind in the place of one, with a serial number of its own. The faults " +
 			"of the old one go with it: a bad seat, a poor health, a hold on its signals. So do its attestation " +
-			"symptoms and the firmware that waited.",
-		example: `{"component":"gpu1","serial":"S0002"}`, refuses: []string{"bad-body", "invalid"},
-		means: map[string]string{"invalid": "The machine has no such part, or states no serial number for it, or the " +
-			"part cannot have the serial number or the identity given."},
+			"symptoms and the firmware that waited. A new BMC, or another controller, holds nothing of the old one's: no " +
+			"account that a client made, setting, certificate, log entry, session, task or update. The computers run on. " +
+			"It needs no serial number here.",
+		example: `{"component":"gpu1","serial":"S0002"}`,
+		refuses: []string{"bad-body", "invalid", "contradicted", "bmc-emulated-simulated", "hmc-emulated-simulated"},
+		means: map[string]string{
+			"invalid": "The machine has no such part, or states no serial number for it, or the part cannot have the " +
+				"serial number, the identity or the numbers of resources given.",
+			"bmc-emulated-simulated": "The part is a BMC that runs its firmware in an emulator, or carries one.",
+			"hmc-emulated-simulated": "The part is an HMC that runs its firmware in an emulator, or carries one.",
+		},
 	},
 	"machine-baseline": {
 		group: groupParts, summary: "Take the present numbers as those of the start",
@@ -214,24 +221,31 @@ var callTexts = map[string]callText{
 			"addresses of a part whose address changes move with it, as far apart as they are, unless they are named " +
 			"too. A number that a resource shows and that is a part's changes the part's. One that is no part's changes " +
 			"wherever the capture has the same one. All of them are taken or none, and the answer has the numbers of the " +
-			"parts and the resources named. A computer that runs has them from its next start. So has a controller that runs " +
-			"its firmware in an emulator, for the addresses under `waiting`: this call does not start it again.",
+			"parts and the resources named. A computer that runs has them from its next " +
+			"power-on or reset, but for a reboot by its own OS. A controller that runs its firmware in an emulator has " +
+			"the addresses under `waiting` from its next start: this call does not start it again.",
 		example: `{"parts":{"nic1":{"mac.P1":"02:00:5E:00:30:01"}},"resources":{` +
 			`"/redfish/v1/Managers/1/EthernetInterfaces/1":{"mac":"02:00:5E:00:40:01"}}}`,
 		refuses: []string{"bad-body", "invalid", "contradicted", "too-many-numbers", "emulated-own-number"},
 		means: map[string]string{
 			"invalid": "The part or the resource named has no such number, or the text given is none of that kind. The body " +
 				"has which, and never the text.",
-			"emulated-own-number": "The resource is one of a controller that runs its firmware in an emulator. The firmware " +
-				"keeps this number itself or makes it up, and the board has no place where tyto could give it one: no " +
-				"network port, and no field of an EEPROM that tyto plays.",
+			"emulated-own-number": "The number is one of a controller's own, and that runs its firmware in an emulator. The " +
+				"firmware keeps this number itself or makes it up, and the board has no place where tyto could give it one: no " +
+				"network port, and no field of an EEPROM that tyto plays. The numbers of the system, the chassis, the parts " +
+				"and the computer's interfaces are the machine's, and can be changed.",
 		},
 	},
 	"machine-remove": {
 		group: groupParts, summary: "Take a part out",
 		text: "Takes a part out of the machine, with all that it carries. It is absent until `machine-reseat` or " +
-			"`machine-replace`. A flash of it is cut off.",
-		example: `{"component":"gpu1"}`, refuses: []string{"bad-body", "invalid"},
+			"`machine-replace`. A flash of it is cut off. A BMC that is out answers nothing, and the computers run on.",
+		example: `{"component":"gpu1"}`,
+		refuses: []string{"bad-body", "invalid", "bmc-emulated-simulated", "hmc-emulated-simulated"},
+		means: map[string]string{
+			"bmc-emulated-simulated": "The part is a BMC that runs its firmware in an emulator, or carries one.",
+			"hmc-emulated-simulated": "The part is an HMC that runs its firmware in an emulator, or carries one.",
+		},
 	},
 	"machine-misseat": {
 		group: groupParts, summary: "Seat a part badly",

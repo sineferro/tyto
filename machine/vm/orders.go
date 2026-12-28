@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"bytes"
 	"slices"
 
 	"github.com/sineferro/tyto/machine/backend"
@@ -109,10 +110,10 @@ func (v *VM) stop(start uint64) {
 
 // reset resets the guest of the order's start, which then has been through as many resets as that says. It returns once the
 // program tells that it has, so that no other order comes between the two, or once the wait for that is up, after which the
-// reset is taken to have happened: a program that tells of none must not have its guest's words refused for good. A guest
-// whose boot is given what the process it has was not given is run by a new process: the program takes its variables, its
-// devices and the identity of the machine only as it starts. The reset that a wanted one is starts from what that says, and no
-// other does.
+// reset is taken to have happened: a program that tells of none must not have its guest's words refused for good. A guest whose
+// boot is given what the process it has was not given is run by a new process: the program takes its variables, its devices,
+// their addresses and the identity of the machine only as it starts. The reset that a wanted one is starts from what that says,
+// and no other does.
 func (v *VM) reset(o backend.Order) {
 	start, resets, b := o.Start, o.Resets, o.Boot
 	if v.current(start) {
@@ -121,7 +122,7 @@ func (v *VM) reset(o backend.Order) {
 			v.pull(p, true) // what is asked for before the reset goes with it
 		}
 	}
-	written, identity := v.st.given(), v.identity()
+	written, identity, cards := v.st.given(), v.identity(), addresses(v.addressed())
 	v.mu.Lock()
 	if start != v.number {
 		v.mu.Unlock()
@@ -136,7 +137,7 @@ func (v *VM) reset(o backend.Order) {
 		return
 	}
 	p := v.cur
-	if p != nil && !p.off && d == nil && !p.replaced(b, written, identity) {
+	if p != nil && !p.off && d == nil && !p.replaced(b, written, identity, cards) {
 		stopped, turned := p.stopped, make(chan struct{})
 		p.stopped, p.ordered, p.turning, p.ungiven = false, resets, turned, false
 		v.mu.Unlock()
@@ -177,11 +178,11 @@ func (v *VM) reset(o backend.Order) {
 
 // replaced says whether the boot b needs a new process of the guest p runs in, the VM's lock held: a request is to be put in the
 // store, or an order that it has not got, or what the process lacks or has too much of; or what an earlier request put in the
-// store stands there still, as the firmware has not been seen to take it; or the identity of the machine is another than the
-// process was given; or it was started from a kernel, which it would load again.
-func (p *proc) replaced(b backend.Boot, written uint64, identity []string) bool {
+// store stands there still, as the firmware has not been seen to take it; or the identity of the machine or the address of a
+// card is another than the process was given; or it was started from a kernel, which it would load again.
+func (p *proc) replaced(b backend.Boot, written uint64, identity []string, cards []byte) bool {
 	return p.direct || b.Target != "" || b.Written != written || b.Nothing != p.nothing || p.asked && !p.taken ||
-		!slices.Equal(identity, p.identity)
+		!slices.Equal(identity, p.identity) || !p.nothing && !bytes.Equal(cards, p.cards)
 }
 
 // turn has p be in the boot that its reset began, the lock held: the lookout looks afresh, and the guest's words are of that

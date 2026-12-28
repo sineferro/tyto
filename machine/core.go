@@ -125,14 +125,15 @@ var _ Machine = (*Core)(nil)
 //
 // A snapshot Save writes, and Restore reads, is one JSON object:
 //
-//	{"format": 2, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
+//	{"format": 3, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
 //	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
 //	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}],
 //	 "lostFeeds": ["<feed>"], "setup": true, "baseline": {"<key>": "<text>"}}
 //
 // The lost feeds are there only while some external feeds are lost and others are not: without AC all of them are lost. The
-// setup is there only while no computer has booted since the machine started, and the baseline only where the numbers that the
-// hardware counts as having started with are others than those that the machine starts with.
+// setup is there only while no computer has booted since the machine started, and the baseline only where the numbers that
+// the hardware counts as having started with are others than those that the machine starts with. Format 2 has neither, and
+// Restore reads it as of a machine that has booted.
 //
 // A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
 // moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",

@@ -460,8 +460,8 @@ At a bundle that serves IPMI, the status lists each such account as a `no-ipmi-l
 
 #### What ends the sessions
 
-Every IPMI session ends at a restore, a restart of the controller, a `machine-replace` that brings back the part holding
-its image, a move between bundles, a crash or a restart of the IPMI service, and as IPMI over LAN is turned off.
+Every IPMI session ends at a restore, a restart of the controller, a
+[`machine-replace`, `machine-remove` or `machine-reseat`](operator.md#replace-the-bmc) of the BMC, a move between bundles, a crash or a restart of the IPMI service, and as IPMI over LAN is turned off.
 
 #### Where IPMI has users of its own
 

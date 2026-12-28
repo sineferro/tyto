@@ -158,13 +158,16 @@ type Backend struct {
 	Pin            func(pins.Pin) error             // pins a value until it is cleared
 	Unpin          func(pins.Target) error          // clears a pin
 	Act            func(machine.Act) machine.Result // a physical act on the node's machine, by the operator
-	Console        func(string) ([]byte, error)     // takes what was typed to a computer's console
-	Controller     func(id string, c Call) error    // a call on the controller id names
-	Desync         Desyncs                          // what the controllers hold out of step with the machine
-	Updates        *Updates                         // the firmware updates the controllers took, and the images expected
-	Surfaces       Surfaces                         // the life of each surface of the controllers
-	Attestation    Attestation                      // the symptoms armed on the parts the controllers attest
-	Snapshot       func() ([]byte, error)           // the node's snapshot
+	// Replace puts a new part in the place of one, a physical act too. Resources are the numbers given for what the controller
+	// that it is shows, by the paths and names of Numbers. A part that is a controller may come without a serial number.
+	Replace     func(a machine.Replace, resources map[string]map[string]string) error
+	Console     func(string) ([]byte, error)  // takes what was typed to a computer's console
+	Controller  func(id string, c Call) error // a call on the controller id names
+	Desync      Desyncs                       // what the controllers hold out of step with the machine
+	Updates     *Updates                      // the firmware updates the controllers took, and the images expected
+	Surfaces    Surfaces                      // the life of each surface of the controllers
+	Attestation Attestation                   // the symptoms armed on the parts the controllers attest
+	Snapshot    func() ([]byte, error)        // the node's snapshot
 	// Log appends the entry its model names entry to the log named log of the controller id names, with no cause.
 	Log func(id, log, entry string) error
 	// ApplyFails arms the next apply of the settings the controller id names stages to fail, showing the message its

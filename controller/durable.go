@@ -277,6 +277,11 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 // within a request.
 func (s *Sim) Restoring() {
 	defer s.operate()()
+	s.discard()
+}
+
+// discard is Restoring for the holder of the writer turn.
+func (s *Sim) discard() {
 	if u := cmp.Or(s.updates, s.carried); u != nil {
 		u.Discard()
 	}
@@ -294,6 +299,11 @@ func (s *Sim) Restoring() {
 // controller is made, or moves only forward. It must not be called from within a request.
 func (s *Sim) Commit(p Prepared) {
 	defer s.operate()()
+	s.commit(p)
+}
+
+// commit is Commit for the holder of the writer turn.
+func (s *Sim) commit(p Prepared) {
 	if s.ntpOn(p.store, s.m.View()) {
 		p.clock.ahead, p.clock.ref = 0, true
 	}

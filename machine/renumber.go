@@ -17,8 +17,12 @@ import (
 // and nothing else that the machine holds changes. Numbers are by the keys of parts, whose addresses follow one another as those
 // of a new part do, by how far apart they are now, and by the keys of places that show a number of no part. The machine holds one
 // of these from then on. A part's number that is given as it is stays so, and leads no other.
+//
+// Of is the component that brings the number of a place with it, as a controller does its own, by the keys of the places. It
+// gives nothing a number.
 type Renumber struct {
 	Numbers map[statekey.Key]string
+	Of      map[statekey.Key]string
 }
 
 // TooManyNumbers is the constraint that refuses a Renumber after which the machine would hold more than it may.
@@ -65,6 +69,10 @@ func (a Renumber) do(m *Core, tx *txn, _ Source) Result {
 		tx.put(k, now[k])
 		tx.put(Renumbered(k), "")
 		part, _ := held.partOf(k)
+		if of := a.Of[k]; of != "" {
+			part = of
+			m.reserial(tx, of, k, now[k])
+		}
 		if _, renewed := m.head.Value(statekey.Region(part, statekey.Renewed)); !tx.first.frozen && !renewed {
 			setUp[k] = now[k]
 		}
@@ -87,6 +95,15 @@ func (a Renumber) do(m *Core, tx *txn, _ Source) Result {
 		return refused(TooManyNumbers)
 	}
 	return Result{}
+}
+
+// reserial has the serial number that the machine holds of a controller no row gives one be the one that its place at k now has.
+func (m *Core) reserial(tx *txn, of string, k statekey.Key, text string) {
+	serial := statekey.Serial(of)
+	_, held := m.head.Value(serial)
+	if _, row := m.parts.begun[serial]; held && !row && KindOf(k) == statekey.SerialKind {
+		tx.put(serial, unpadded(text))
+	}
 }
 
 const renumbered = ".renumbered"

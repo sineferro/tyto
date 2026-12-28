@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
@@ -165,6 +166,40 @@ func TestRunnerGuard(t *testing.T) {
 				t.Error("the Runner holds its lock past the panic")
 			}
 		})
+	}
+}
+
+// cutting is a machine whose one batch cuts the flash of a part, which falls back.
+type cutting struct{ machine.Machine }
+
+func (cutting) Events(uint64) ([]machine.Batch, <-chan struct{}, bool) {
+	return []machine.Batch{{Events: []machine.Event{{Seq: 1, Change: machine.Change{Gone: true,
+		Key: statekey.Slot("bios", "fw", statekey.Applying)}},
+		{Seq: 2, Change: machine.Change{Key: statekey.Faulted("bios", statekey.FaultFallback)}}}}}, nil, true
+}
+
+// An update that the machine has cut is told as cut before the rest is discarded, though no watcher has seen it, and one that
+// the machine knows nothing of is discarded.
+func TestRunnerCatchUp(t *testing.T) {
+	l := NewLedger()
+	cfg := &Config{Ledger: l, Phases: &Phases{}, Rule: func(string, string) FlashRule { return FlashRule{} }}
+	r := New(Controller{Machine: cutting{}, Clock: clock.NewDriven(time.Unix(0, 0)), Tell: shown}, cfg)
+	flash, verify := r.Begin("push", time.Unix(0, 0)), r.Begin("push", time.Unix(0, 0))
+	slots := []slotRun{{component: "bios", firmware: "fw", version: "2", state: slotApplying}}
+	r.flying[flash] = &flight{run: flash, cfg: cfg, phase: PhaseApply, slots: slots, seen: map[statekey.Key]machine.Value{
+		statekey.Slot("bios", "fw", statekey.Applying): {Text: "2"}}}
+	r.flying[verify] = &flight{run: verify, cfg: cfg, phase: PhaseVerify, slots: slices.Clone(slots)}
+	r.CatchUp()
+	r.Discard()
+	got := map[int]Run{}
+	for _, run := range l.Report().Runs {
+		got[run.ID] = run
+	}
+	if cut := got[flash]; cut.State != RunInterrupted || cut.Outcome == nil || cut.Outcome.Result != "fallback" {
+		t.Errorf("the cut update is told as %+v", cut)
+	}
+	if other := got[verify]; other.State != RunAbandoned {
+		t.Errorf("the other is told as %+v", other)
 	}
 }
 

@@ -33,7 +33,7 @@ func replayBackend() operator.Backend {
 	b := fullBackend(new(int))
 	b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil, nil
 	b.Power, b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation = nil, nil, nil, nil, nil, nil
-	b.Ask, b.Numbers, b.Renumber = nil, nil, nil
+	b.Ask, b.Replace, b.Numbers, b.Renumber = nil, nil, nil, nil
 	b.IPMILog = nil
 	return b
 }

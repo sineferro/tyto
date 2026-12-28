@@ -87,9 +87,10 @@ type logbook struct {
 	// The controller is down while it is booting until until, crashed, or without power: what the machine does
 	// meanwhile is lost to it. While it is held, the logs take nothing until it is released, which says whether it lost
 	// its power meanwhile.
-	held, booting, crashed, unpowered bool
-	until                             time.Time
-	restoring                         bool // a restore is under way, whose machine events are no controller's
+	held, booting, crashed, unlit, out bool
+	absent                             statekey.Key // of the part that the controller is, which has no power while it is out
+	until                              time.Time
+	restoring                          bool // a restore is under way, whose machine events are no controller's
 
 	// asked is the reset that a client is asking the machine for, and event the event it is to the logs as it begins; no act
 	// where none is, or once the logs took it.
@@ -125,7 +126,8 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		return nil, nil
 	}
 	snap := s.m.View()
-	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), rtc: s.clock.offset(snap), unpowered: unpowered(snap)}
+	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), rtc: s.clock.offset(snap), absent: s.out,
+		unlit: acOff(snap), out: holds(snap, s.out)}
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
 		if !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
@@ -243,7 +245,8 @@ func (b *logbook) sync() <-chan struct{} {
 	}
 	if !whole || b.restoring {
 		snap := b.m.View()
-		b.seq, b.unpowered, b.rtc = snap.Seq(), unpowered(snap), b.clock.at(b.until).machine
+		b.seq, b.rtc = snap.Seq(), b.clock.at(b.until).machine
+		b.unlit, b.out = acOff(snap), holds(snap, b.absent)
 		b.up(b.clk.Now())
 		b.rtc = b.clock.offset(snap)
 		return more
@@ -257,8 +260,11 @@ func (b *logbook) sync() <-chan struct{} {
 			if b.asked.Act != nil && bt.Cause == b.asked {
 				b.began(bt.At)
 			}
-			if ev.Key == statekey.UnitPower {
-				b.unpowered = !ev.Gone && ev.Value.Text == statekey.ACOff
+			switch ev.Key {
+			case statekey.UnitPower:
+				b.unlit = !ev.Gone && ev.Value.Text == statekey.ACOff
+			case b.absent:
+				b.out = !ev.Gone
 			}
 			if rtc, set := machine.ClockOffsetIn(ev, b.clock.computer()); set {
 				b.rtc = rtc
@@ -313,12 +319,12 @@ func (b *logbook) began(at time.Time) {
 	}
 }
 
-func (b *logbook) down() bool { return b.booting || b.crashed || b.unpowered }
+func (b *logbook) down() bool { return b.booting || b.crashed || b.unlit || b.out }
 
 // up brings the controller up once its boot has ended by at, where it has power: the entries its reset names append,
 // dated as its boot ended, and its subscriptions are pushed to again. It requires b.mu held.
 func (b *logbook) up(at time.Time) {
-	if !b.booting || b.crashed || b.unpowered || at.Before(b.until) {
+	if !b.booting || b.crashed || b.unlit || b.out || at.Before(b.until) {
 		return
 	}
 	b.booting = false
@@ -788,7 +794,8 @@ func (b *logbook) commit(ks []SavedLog) {
 		}
 	}
 	snap := b.m.View()
-	b.seq, b.unpowered, b.restoring, b.booting = snap.Seq(), unpowered(snap), false, false
+	b.seq, b.restoring, b.booting = snap.Seq(), false, false
+	b.unlit, b.out = acOff(snap), holds(snap, b.absent)
 	b.rtc = b.clock.offset(snap)
 	if b.sent != nil {
 		b.sent.dropped()

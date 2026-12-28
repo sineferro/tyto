@@ -363,23 +363,6 @@ func TestIdentityOfTwoParts(t *testing.T) {
 	shows(t, "one part's", r, map[string]string{accel + "#/UUID": next, card + "#/UUID": uuid, box + "#/UUID": uuid})
 }
 
-// The firmware of an emulated BMC has the numbers of its own that its board has no place for.
-func TestIdentityOfEmulated(t *testing.T) {
-	cfg, p := emuRig(t, true, listing(0, nic{"a", `, MACAddress: "02:00:5E:00:10:01"`})...)
-	e, _ := emuUp(t, cfg, p)
-	if len(e.n.model.made.NumberedPaths()) == 0 {
-		t.Fatal("the capture has no number")
-	}
-	if all := adminRead[operator.Numbers](t, e.n, "machine/identity"); len(all.Resources) != 0 {
-		t.Errorf("the numbers told are %+v", all)
-	}
-	const at = nicsAt + "/a"
-	if code, got := adminSend(t, e.n, "PATCH", identityAt, ofResource(at, "mac", "02:00:5E:00:40:01")); code != 409 ||
-		got != `{"reason":"emulated-own-number","resource":"`+at+`","name":"mac"}`+"\n" {
-		t.Errorf("PATCH = %d %s", code, got)
-	}
-}
-
 // A number of a place goes from level to level with the machine, as a part's does.
 func TestIdentityAcrossLevels(t *testing.T) {
 	r := modelServed(t, levelRig(t, "levels", listing(0, nic{"a", `, MACAddress: "02:00:5E:00:10:01"`})...))
