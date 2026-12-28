@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -15,10 +16,14 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/operator"
 )
 
 // maxAdminFile is the most bytes of a file of the operator listener's.
 const maxAdminFile = 64 << 10
+
+// maxReadTokens is the most tokens that may only read. Each request is compared with all of them.
+const maxReadTokens = 64
 
 // kept is what files of the operator listener's hold. They are read at each use, since what mounts them replaces them
 // while the nodes run, and a restart would cut the power of the machines.
@@ -71,14 +76,30 @@ func closedAdminFile(eff config.Effective, flag, path string) ([]byte, error) {
 	return b, err
 }
 
-// adminToken gives cfg the operator API's token: the environment's, the file's, or one drawn where neither is given and
-// the operator listener is private.
-func adminToken(env Env, cfg *node.Config, eff config.Effective) (drawn bool, err error) {
+// adminTokens gives cfg the operator API's tokens, and says whether the admin's was drawn.
+func adminTokens(env Env, cfg *node.Config, eff config.Effective) (drawn bool, err error) {
+	admin, drawn, err := adminToken(env, cfg.AdminAddr, eff)
+	if err != nil {
+		return false, err
+	}
+	readers, err := readTokens(env, eff, admin)
+	if err != nil {
+		return false, err
+	}
+	cfg.AdminToken = admin()
+	cfg.Tokens = func() operator.Tokens { return operator.Tokens{Admin: admin(), Readers: readers()} }
+	return drawn, nil
+}
+
+// adminToken gives the token that may do everything, as it is now: the environment's, the file's, or one drawn where neither
+// is given and the operator listener, at addr, is private.
+func adminToken(env Env, addr string, eff config.Effective) (now func() string, drawn bool, err error) {
 	token, file := eff["admin-token"], eff["admin-token-file"]
+	always := func(token string) func() string { return func() string { return token } }
 	switch {
 	case token.From != "" && file.From != "":
-		return false, exit.Usagef("--admin-token-file and TYTO_ADMIN_TOKEN each give the operator API's token: give one of " +
-			"the two")
+		return nil, false, exit.Usagef("--admin-token-file and TYTO_ADMIN_TOKEN each give the operator API's token: give one " +
+			"of the two")
 	case file.From != "":
 		k, err := keep(env.Stderr, func() (string, error) {
 			b, err := closedAdminFile(eff, "--admin-token-file", file.Val)
@@ -91,17 +112,78 @@ func adminToken(env Env, cfg *node.Config, eff config.Effective) (drawn bool, er
 			}
 			return t, nil
 		})
-		cfg.AdminToken, cfg.AdminTokenNow = k.good, k.now
-		return false, err
-	case token.From == "" && private(cfg.AdminAddr):
-		cfg.AdminToken = rand.Text()
-		return true, nil
+		return k.now, false, err
+	case token.From == "" && private(addr):
+		return always(rand.Text()), true, nil
 	}
-	if cfg.AdminToken = bearable(token.Val); len(cfg.AdminToken) < node.MinToken {
-		return false, exit.Usagef("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes on one line, or name " +
-			"its file with --admin-token-file")
+	t := bearable(token.Val)
+	if len(t) < node.MinToken {
+		return nil, false, exit.Usagef("set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes on one line, or " +
+			"name its file with --admin-token-file")
 	}
-	return false, nil
+	return always(t), false, nil
+}
+
+// readTokens gives the tokens that may only read, as they are now: the one of the environment, those of the file, or none.
+// admin gives the token that none of them may be.
+func readTokens(env Env, eff config.Effective, admin func() string) (now func() []string, err error) {
+	token, file := eff["admin-read-token"], eff["admin-read-token-file"]
+	var read func() ([]string, error)
+	switch {
+	case token.From != "" && file.From != "":
+		return nil, exit.Usagef("--admin-read-token-file and TYTO_ADMIN_READ_TOKEN each give the operator API's tokens that " +
+			"may only read: give one of the two")
+	case file.From != "":
+		read = func() ([]string, error) {
+			b, err := closedAdminFile(eff, "--admin-read-token-file", file.Val)
+			if err != nil {
+				return nil, err
+			}
+			return readTokensIn(string(b), admin())
+		}
+	case token.From != "":
+		read = func() ([]string, error) {
+			switch t := bearable(token.Val); {
+			case len(t) < node.MinToken:
+				return nil, exit.Usagef("TYTO_ADMIN_READ_TOKEN holds no token of at least 16 bytes on one line")
+			case t == admin():
+				return nil, exit.Usagef("TYTO_ADMIN_READ_TOKEN holds the admin's token: a token that may only read is another")
+			default:
+				return []string{t}, nil
+			}
+		}
+	default:
+		return func() []string { return nil }, nil
+	}
+	k, err := keep(env.Stderr, read)
+	return k.now, err
+}
+
+// readTokensIn are the tokens of the text of a file, one a line. It may have none, or the last one could not be ended while
+// the nodes run.
+func readTokensIn(text, admin string) ([]string, error) {
+	var out []string
+	n := 0
+	for line := range strings.SplitSeq(text, "\n") {
+		n++
+		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		t := bearable(line)
+		switch {
+		case len(t) < node.MinToken:
+			return nil, exit.Usagef("--admin-read-token-file holds no token of at least 16 bytes on line %d", n)
+		case t == admin:
+			return nil, exit.Usagef("--admin-read-token-file holds the admin's token on line %d: a token that may only read is "+
+				"another", n)
+		case slices.Contains(out, t):
+			return nil, exit.Usagef("--admin-read-token-file holds the token of line %d twice", n)
+		case len(out) == maxReadTokens:
+			return nil, exit.Usagef("--admin-read-token-file holds more than %d tokens", maxReadTokens)
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // adminCertificate has the operator listener of cfg speak TLS, where a certificate and its key are given.

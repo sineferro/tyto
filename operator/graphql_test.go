@@ -108,7 +108,7 @@ func TestRefusalsInGraphQL(t *testing.T) {
 			"long to check.")},
 		{"no question", "POST", secret, `{}`, nil, 400,
 			of("bad-body", "The body is not of this call's form, or a value in it is out of its range.")},
-		{"no token", "POST", "x", ok, nil, 401, of("unauthorized", "The call does not bear the node's token.")},
+		{"no token", "POST", "x", ok, nil, 401, of("unauthorized", "The call bears no token of the node's.")},
 		{"another method", "GET", secret, "", nil, 405, of("method-not-allowed", "A question is asked by POST.")},
 		{"too long", "POST", secret, long, nil, 413, of("too-large", "The body has more than 32768 bytes.")},
 		{"a client that has gone", "POST", secret, ok, context.Canceled, 500, of("internal", "The node could not answer.")},

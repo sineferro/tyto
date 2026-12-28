@@ -41,11 +41,11 @@ func call(h http.Handler, method, target, auth string, r io.Reader, length int64
 	return serve(h, req)
 }
 
-// refusedAs says w is a refusal of the status and nothing more: a 400 or a 409 gives exactly one reason, and any other
+// refusedAs says w is a refusal of the status and nothing more: a 400, a 403 or a 409 gives exactly one reason, and any other
 // status has no Content-Type and no body.
 func refusedAs(t *testing.T, what string, w *httptest.ResponseRecorder, status int) {
 	t.Helper()
-	if status == 400 || status == 409 {
+	if status == 400 || status == 403 || status == 409 {
 		reasonOf(t, what, w, status)
 		return
 	}
@@ -326,7 +326,7 @@ func TestTokenChanges(t *testing.T) {
 		return machine.Result{Outcome: machine.Applied}
 	}}
 	b.Validity = func() operator.Validity { return operator.Validity{} }
-	h := operator.Handler(func() string { return token }, b)
+	h := operator.Handler(func() operator.Tokens { return operator.Tokens{Admin: token} }, b)
 	const path, act = "/admin/v1/machine/ac-loss", `{"feed":"feed-a"}`
 	bears := func(token string) int {
 		return call(h, "POST", path, "Bearer "+token, strings.NewReader(act), int64(len(act))).Code

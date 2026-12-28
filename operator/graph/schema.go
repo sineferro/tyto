@@ -6,12 +6,13 @@ import (
 	"strings"
 
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/operator"
 )
 
 // Schema is what can be asked, in the language of GraphQL. The types of this package are held to it.
 func Schema() string {
 	return strings.NewReplacer("{validity}", "`"+strings.Join([]string{string(machine.Unpowered), string(machine.Absent),
-		string(machine.Failed), string(machine.NotSampled)}, "`, `")+"`").Replace(schema)
+		string(machine.Failed), string(machine.NotSampled), operator.Withheld}, "`, `")+"`").Replace(schema)
 }
 
 const schema = `schema {

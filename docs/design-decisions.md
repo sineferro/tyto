@@ -293,6 +293,12 @@ output), and the run's status reports when it is exposed. It speaks plain HTTP u
 its certificate, key and token are read again as they are used, since a restart to change one would cut the power of the
 simulated machine. See [the operator API](guides/operator.md).
 
+**A token may do everything, or only read.** There are these two and no users or roles: whoever needs more puts a proxy before
+the API. A call is open to a reader's token only where the table of calls says so, so that a new one is the admin's until
+someone has looked at what its answer can hold. A read that has secrets by its nature, as a snapshot, is the admin's alone. In
+one that is of use without them they are left out for a reader: the seed, from which the tokens of sessions are drawn, and
+values that a client can have written as passwords.
+
 **Operator state is reported, not hidden.** Status lists the pins in force, and the request list marks each answer a
 pin or a fault changed. Pins are never saved in a snapshot, so a restored state is the machine's, not the last test's
 overrides.

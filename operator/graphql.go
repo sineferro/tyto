@@ -104,7 +104,7 @@ func (bl *builder) graphql() {
 		return
 	}
 	add(bl, huma.Operation{Method: http.MethodPost, Path: graphqlPath, DefaultStatus: http.StatusOK,
-		Metadata: map[string]any{question: true}}, maxQuestionBytes,
+		Metadata: map[string]any{question: true, forReaders: true}}, maxQuestionBytes,
 		func(ctx context.Context, in *named[questionBody]) (*reply[answeredBody], error) {
 			if b.Ask == nil {
 				return nil, unanswered(ctx, errOff)
@@ -248,7 +248,7 @@ func (w *questionWriter) refuse(no *told) {
 
 // unansweredTexts are what the refusals say to people that no call lists a reason for.
 var unansweredTexts = map[int]string{
-	http.StatusUnauthorized:          "The call does not bear the node's token.",
+	http.StatusUnauthorized:          "The call bears no token of the node's.",
 	http.StatusNotFound:              "The path is not one of the node's.",
 	http.StatusMethodNotAllowed:      "A question is asked by POST.",
 	http.StatusRequestEntityTooLarge: "The body has more than 32768 bytes.",

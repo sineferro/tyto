@@ -48,9 +48,9 @@ type Config struct {
 	AdminAddr   string // host:port, or unix:<path>
 	IPMIAddr    string // host:port, over UDP; read only where the platform serves IPMI over LAN at one of its levels
 	AdminToken  string
-	// AdminTokenNow gives the token as each request comes, where it may change while the node runs; nil for AdminToken
-	// throughout.
-	AdminTokenNow func() string
+	// Tokens gives the tokens of the operator API as each request comes, the admin's and those that may only read; nil for
+	// AdminToken alone throughout.
+	Tokens func() operator.Tokens
 	// AdminTLS has the operator listener speak TLS; nil has it speak plain HTTP.
 	AdminTLS  *tls.Config
 	Seed      []byte // every draw of the node derives from it; empty draws one for the node, which status reports
@@ -142,7 +142,7 @@ type Node struct {
 	ipmi           net.Listener  // nil for a platform that serves no IPMI over LAN
 	unserved       *surf.Surface // what the IPMI socket suits at a level that serves none
 	cert           tls.Certificate
-	token          func() string // the operator API's now
+	tokens         func() operator.Tokens // the operator API's now
 	clk            *nodeclock.Scaled
 	cfg            Config
 	index          int
@@ -199,7 +199,7 @@ type Node struct {
 	served context.Context // Serve's: a node it has ended moves no more
 }
 
-// MinToken is the fewest bytes the operator API's token may hold.
+// MinToken is the fewest bytes a token of the operator API may hold.
 const MinToken = 16
 
 // New builds the node of a start resolved and binds its listeners.
@@ -266,10 +266,10 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{clk: nodeclock.NewScaled(clk), token: cfg.AdminTokenNow, cfg: cfg, res: r, index: max(cfg.Index, 1),
+	n := &Node{clk: nodeclock.NewScaled(clk), tokens: cfg.Tokens, cfg: cfg, res: r, index: max(cfg.Index, 1),
 		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn()}
-	if n.token == nil {
-		n.token = func() string { return cfg.AdminToken }
+	if n.tokens == nil {
+		n.tokens = func() operator.Tokens { return operator.Tokens{Admin: cfg.AdminToken} }
 	}
 	n.bmc = &simBMC{n}
 	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}

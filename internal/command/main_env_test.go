@@ -50,7 +50,7 @@ func TestStaleVariable(t *testing.T) {
 		func(t *testing.T) {
 			dir := t.TempDir()
 			exported := []string{"TYTO_ROOST=" + dir, "TYTO_KEY=" + dir, "TYTO_USER=u", "TYTO_PASSWORD=p",
-				"TYTO_ADMIN_TOKEN=HUNTER2", "TYTO_ROOST_REVISION=r"}
+				"TYTO_ADMIN_TOKEN=HUNTER2", "TYTO_ADMIN_READ_TOKEN=HUNTER3", "TYTO_ROOST_REVISION=r"}
 			for _, args := range [][]string{{"serve"}, {"record"}, {"fw", "probe"}, {"roost", "init"}, {"roost", "check", dir}} {
 				code, stderr := runWith(t, exported, args...)
 				if strings.Contains(stderr, "reads no such variable") {

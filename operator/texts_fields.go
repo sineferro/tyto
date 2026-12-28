@@ -43,8 +43,10 @@ const (
 	aPresentationDigest = "The digest of how the machine is shown. Read `machine-presentation` again when it changes."
 	anOwner             = "The computer or the part that the key is of, or `node`. Not here when that is not known."
 	aStateKey           = "The state key: a part or computer, and what of it."
-	aValidity           = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`. Not here when it " +
-		"can."
+	aValidity           = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`, or `withheld` for a " +
+		"token that may only read, of a setting or an image's address, which may be or have a password. Not here when it can."
+	noDiffer      = "Null for none, and for a token that may only read where the key is of a setting or an image."
+	noSeed        = "Empty for a token that may only read."
 	anUpdateCtl   = "The controller that it is for. Any when left out."
 	anUpdatePart  = "The part that it is for, by its name in the hardware file. Any when left out."
 	anIPMICode    = "The completion code of the answer. Not here when there was none."
@@ -146,11 +148,11 @@ var fieldTexts = map[string]map[string]string{
 		"until": "The event that it waits for: `host-reset`, `dc-cycle`, `ac-cycle`, `controller-reset` or `power-on`.",
 	},
 	"DesyncDiffer": {
-		"belief":  "The value that the controller has. Null for none.",
+		"belief":  "The value that the controller has. " + noDiffer,
 		"cause":   "What put the two out of step.",
 		"key":     aStateKey,
 		"surface": "The surface that shows the value of the controller, such as `redfish`.",
-		"truth":   "The value that the machine has. Null for none.",
+		"truth":   "The value that the machine has. " + noDiffer,
 	},
 	"DesyncRefusal": {
 		"at": "When the machine refused it.", "effect": "The kind of request.", "id": "The number that it had among " +
@@ -238,7 +240,7 @@ var fieldTexts = map[string]map[string]string{
 		"value":    "The value from then on. Not here when it cannot be read, or the key is gone.",
 	},
 	"MachineStructure": {
-		"seed":               "The node's seed, as `status` has it.",
+		"seed":               "The node's seed, as `status` has it. " + noSeed,
 		"structure":          "What the machine is made of.",
 		"life":               aLife,
 		"now":                aNow,
@@ -381,7 +383,7 @@ var fieldTexts = map[string]map[string]string{
 		"changes": "The changes, oldest first.",
 		"life":    aLife,
 		"now":     aNow,
-		"seed":    "The seed of the node. Another than before says that this is another run.",
+		"seed":    "The seed of the node. Another than before says that this is another run. " + noSeed,
 		"seq":     aSeq,
 		"whole":   "False when some of the changes asked for are not kept, or never were. Read `machine` again then.",
 	},
@@ -457,7 +459,8 @@ var fieldTexts = map[string]map[string]string{
 	"Moment":   {"life": aLife, "now": aNow, "seq": aSeq},
 	"Pin": {
 		"at": "When it was set.", "controller": aController, "metricId": aMetric, "metricProperty": aMetricValue,
-		"path": aResource, "pointer": aPointer, "value": "The value that it shows.",
+		"path": aResource, "pointer": aPointer, "value": "The value that it shows. " +
+			"`null` for a token that may only read, as a client can have written it.",
 	},
 	"PinTargetByMetric":  {"controller": aController, "metricId": aMetric, "metricProperty": aMetricValue, "path": aResource},
 	"PinTargetByPointer": {"controller": aController, "path": aResource, "pointer": aPointer},
@@ -575,9 +578,10 @@ var fieldTexts = map[string]map[string]string{
 		"roostDigest":   "The digest of the roost that the node was started from. Not here when there was none.",
 		"roostRevision": "The revision of the roost, as the node was told it. Not here when it was not.",
 		"runValidity":   "What the answers of the node are worth.",
-		"seed":          "What the node draws all its chances from, in hex. The same seed gives the same draws.",
-		"surfaces":      "The state of each surface that can fail by itself.",
-		"updates":       "Counts of the firmware updates. Not here when all are 0.",
+		"seed": "What the node draws all its chances from, in hex. The same seed gives the same draws. Not " +
+			"here for a token that may only read, as the tokens of sessions over Redfish are drawn from it too.",
+		"surfaces": "The state of each surface that can fail by itself.",
+		"updates":  "Counts of the firmware updates. Not here when all are 0.",
 	},
 	"SurfaceStatus": {
 		"by": "What put it in the state: `act` for `surface-set`, `trigger` for a rule of the controller set, " +

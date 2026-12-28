@@ -39,7 +39,7 @@ func At(at NumberAt, err error) error { return locatedError{at, err} }
 func (bl *builder) numbers() {
 	const path = "machine/identity"
 	if bl.b.Numbers != nil {
-		op := get(path)
+		op := openRead(path)
 		op.OperationID = "machine-identity-read"
 		add(bl, op, 0, func(context.Context, *struct{}) (*reply[Numbers], error) {
 			return &reply[Numbers]{bl.b.Numbers()}, nil

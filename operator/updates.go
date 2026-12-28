@@ -60,7 +60,7 @@ func (bl *builder) updates() {
 	if u == nil {
 		return
 	}
-	add(bl, get("updates"), 0, func(context.Context, *struct{}) (*reply[update.Report], error) {
+	add(bl, openRead("updates"), 0, func(context.Context, *struct{}) (*reply[update.Report], error) {
 		return &reply[update.Report]{u.Report()}, nil
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "update/expect"}, maxActBytes,

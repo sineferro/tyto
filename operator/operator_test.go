@@ -29,8 +29,10 @@ import (
 
 const secret = "s3cret-admin-token"
 
-// bearing gives token at each request, as a node whose token never changes does.
-func bearing(token string) func() string { return func() string { return token } }
+// bearing gives token at each request as the admin's, as a node whose token never changes does.
+func bearing(token string) func() operator.Tokens {
+	return func() operator.Tokens { return operator.Tokens{Admin: token} }
+}
 
 func ask(h http.Handler, method, path, auth string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, nil)

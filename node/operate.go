@@ -390,7 +390,7 @@ func (n *Node) make(act string, body []byte) (status int, reason string) {
 
 // handler is the node's operator API, built once.
 func (n *Node) handler() http.Handler {
-	n.apiOnce.Do(func() { n.api = n.guarded(operator.Handler(n.token, n.backend())) })
+	n.apiOnce.Do(func() { n.api = n.guarded(operator.Handler(n.tokens, n.backend())) })
 	return n.api
 }
 

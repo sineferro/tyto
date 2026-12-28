@@ -22,6 +22,8 @@ Build tyto first, from the repository root, with `go build`. The commands below 
   or `::1`; not a name) or `unix:<path>`, `serve` draws a token from the system's random source and prints it once on
   standard output, as `token <value>` after the addresses; it is in no log, status or file that `serve` writes, but
   whoever reads that output, or a file it is redirected to, has it. On any other address `serve` exits 2 without it.
+- **Tokens that may only read**, if you want any. `TYTO_ADMIN_READ_TOKEN` gives one, or the file that `--admin-read-token-file`
+  names gives up to 64, but not both: see [operator.md](operator.md#a-token-that-may-only-read).
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
   roost `--roost` names.
 
@@ -1332,13 +1334,15 @@ client in. A key file or a token file that is open to its group or others is ref
 
 ### Files that change while the node runs
 
-The certificate and its key are read again at each connection, and a token file at each request, so that they may be replaced
+The certificate and its key are read again at each connection, and each token file at each request, so that they may be replaced
 in place, as Kubernetes replaces a mounted secret, without a restart, which would cut the power of the simulated machine. Once
-a new token is good the old one is refused. A connection that is open keeps the certificate it was made with.
+a new token is good the old one is refused. In the file of `--admin-read-token-file` each token ends as its own line
+goes, and an empty file ends them all. Put a new file in its place in one step (`mv`): of one that is being written, a request
+may find only the first lines. A connection that is open keeps the certificate it was made with.
 
-A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match
-and a token that is too short change nothing: the last good one stays in use, and standard error says so once each time it
-goes bad. At the start the same is a usage error.
+A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match and
+a token that is too short, or one among those that may only read that is the admin's or there twice, change nothing: the last
+good one stays in use, and standard error says so once each time it goes bad. At the start the same is a usage error.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout

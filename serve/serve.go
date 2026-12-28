@@ -38,8 +38,8 @@ import (
 var Program = config.Program{Name: "tyto", Env: "TYTO_", Other: "ROOST_", Roost: "tyto roost"}
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
-// --config, read from the command line alone. The operator API's token comes from the environment or from a file alone, or
-// is drawn where the operator listener is private.
+// --config, read from the command line alone. The operator API's tokens come from the environment or from a file alone, and
+// the admin's is drawn where neither gives it and the operator listener is private.
 var Flags = []config.Flag{
 	{Name: "replay", Help: "the capture directory to serve, or to model with --platform; with --platform alone, the tree's " +
 		"own capture is served"},
@@ -56,12 +56,15 @@ var Flags = []config.Flag{
 	{Name: "admin-key", Help: "file of the key of --admin-cert, in PEM, read again with it"},
 	{Name: "admin-token-file", Help: "file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each " +
 		"request, so that it may be replaced while the node runs"},
+	{Name: "admin-read-token", Env: "TYTO_ADMIN_READ_TOKEN", Secret: true},
+	{Name: "admin-read-token-file", Help: "file of up to 64 tokens of the operator API that may only read, one per line, in " +
+		"place of TYTO_ADMIN_READ_TOKEN, read again at each request, so that one may be added or ended while the node runs"},
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose " +
 		"firmware has its own"},
 	{Name: "insecure-files", Default: "false", Type: "bool", Bare: "true", Help: "take the files of --accounts, " +
-		"--admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or " +
-		"write them"},
+		"--admin-token-file, --admin-read-token-file, --admin-key and, where it holds hmc-password, --vm even where their " +
+		"group or others can read or write them"},
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
@@ -491,7 +494,7 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if _, perr := strconv.ParseBool(eff["insecure-files"].Val); perr != nil {
 		return bad("--insecure-files is true or false")
 	}
-	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
+	if many.drawn, err = adminTokens(env, &cfg, eff); err != nil {
 		return cfg, many, err
 	}
 	if cfg.GraphQL, err = strconv.ParseBool(eff["graphql"].Val); err != nil {

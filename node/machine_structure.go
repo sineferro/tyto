@@ -54,6 +54,7 @@ func (n *Node) questioned() graph.Machine {
 func (n *Node) ask(ctx context.Context, text, operation string, variables map[string]any) (json.RawMessage, operator.Moment,
 	error) {
 	m := n.questioned()
+	m.State = operator.ValuesFor(ctx, m.State)
 	data, err := graph.Ask(ctx, m, text, operation, variables)
 	return data, m.Moment, err
 }

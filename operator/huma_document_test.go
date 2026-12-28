@@ -29,8 +29,10 @@ func document(t *testing.T, b operator.Backend) []byte {
 }
 
 // replayBackend is the parts of a node that replays a capture: none of the machine's, and no snapshot.
-func replayBackend() operator.Backend {
-	b := fullBackend(new(int))
+func replayBackend() operator.Backend { return replaying(new(int)) }
+
+func replaying(called *int) operator.Backend {
+	b := fullBackend(called)
 	b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Level, b.Attestation = nil, nil, nil, nil, nil, nil, nil
 	b.Power, b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation = nil, nil, nil, nil, nil, nil
 	b.Ask, b.Replace, b.Numbers, b.Renumber = nil, nil, nil, nil
@@ -95,7 +97,7 @@ func TestDocumentShape(t *testing.T) {
 	if err := json.Unmarshal(document(t, fullBackend(new(int))), &doc); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("every operation needs the token; a 400 and a 409 give a reason, others no body", func(t *testing.T) {
+	t.Run("every operation needs a token; a 400, a 403 and a 409 give a reason, others no body", func(t *testing.T) {
 		for path, item := range doc.Paths {
 			for method, op := range item {
 				asks := path == graphqlAt // whose refusals have a form of their own
@@ -104,7 +106,7 @@ func TestDocumentShape(t *testing.T) {
 					t.Errorf("%s %s: security %v, 401 content %v", method, path, op.Security, op.Responses["401"].Content)
 				}
 				for code, r := range op.Responses {
-					reason := code == "400" || code == "409"
+					reason := code == "400" || code == "403" || code == "409"
 					got := r.Content["application/json"].Schema.Ref
 					if asks {
 						if code[0] != '2' && got != "#/components/schemas/Unanswered" {
@@ -132,7 +134,7 @@ func TestDocumentShape(t *testing.T) {
 			}
 		}
 		codes := slices.Sorted(maps.Keys(doc.Paths["/admin/v1/snapshot"]["get"].Responses))
-		if want := []string{"200", "401", "409", "500"}; !slices.Equal(codes, want) {
+		if want := []string{"200", "401", "403", "409", "500"}; !slices.Equal(codes, want) {
 			t.Errorf("the snapshot lists the answers %v, want %v", codes, want)
 		}
 	})

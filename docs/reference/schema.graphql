@@ -210,7 +210,7 @@ type StateValue {
   key: String!
   "Its value, null where it cannot be read."
   value: String
-  "Why it cannot be read: `unpowered`, `absent`, `failed`, `not-sampled`. Null where it can."
+  "Why it cannot be read: `unpowered`, `absent`, `failed`, `not-sampled`, `withheld`. Null where it can."
   validity: String
   "What it is of, null where that is not known."
   owner: Owner

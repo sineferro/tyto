@@ -6,19 +6,22 @@ can ask, shows three worked calls, and says how the API refuses. Start a node fi
 
 The complete description, with every body's members and every status, is the OpenAPI document
 [operator-api.json](../reference/operator-api.json). A modelled node serves the same document at
-`/admin/v1/openapi.json`, to a call that bears the token.
+`/admin/v1/openapi.json`, to a call that bears a token.
 
 ## The calls
 
 The API lives under `/admin/v1/` on the operator listener, which answers on `127.0.0.1:9443` unless `--admin-addr` says
 otherwise, over plain HTTP unless the node was given [a certificate](serve.md#serve-the-operator-api-over-tls) for it.
-Every call bears the node's token, which [a file may change](serve.md#files-that-change-while-the-node-runs) while it runs:
+Every call bears a token, the admin's here, which [a file may change](serve.md#files-that-change-while-the-node-runs) while
+it runs:
 
 ```
 export TYTO_ADMIN_TOKEN=...        # the value the node was started with, or the one it printed as "token <value>"
 O=http://127.0.0.1:9443/admin/v1
 AUTH="Authorization: Bearer $TYTO_ADMIN_TOKEN"
 ```
+
+A call with [a token that may only read](#a-token-that-may-only-read) can make the reads alone.
 
 Reads are `GET` and take no body:
 
@@ -153,6 +156,34 @@ escape: `"\r\n"`, `"\u001b[0m"`.
 the API answers 404. The names in a body, such as `host`, `feed-a` and `bmc`, are the ones the platform tree gives; the
 values above are those of the test roost's `boot` platform. A string member is never empty and a member the act does not
 list is refused. Each kind of fault takes its own members, listed in [operator-api.json](../reference/operator-api.json).
+
+### A token that may only read
+
+A node can have more tokens, for people and programs that look and change nothing. `TYTO_ADMIN_READ_TOKEN` gives one, or the
+file that `--admin-read-token-file` names gives up to 64, one per line; empty lines and lines that begin with `#` are passed
+over:
+
+```
+# the dashboard
+example-token-of-the-dashboard
+# the class of this week
+example-token-of-the-class
+```
+
+Each has at least 16 bytes, and none may be the admin's or there twice. Take a line out while the node runs, and that token
+ends while the others go on. Without either setting there are none, and nothing else changes.
+
+Such a token is enough for every read above but `snapshot`, `snapshot/taken` and `schedule`, for the questions in
+[GraphQL](#ask-in-graphql), and for the document at `openapi.json`, which says of each call whether it is, as
+`x-read-only-token`. Any other call is answered with 403 and `{"reason":"read-only"}`, before its body is read, and changes
+nothing. What may be a secret is left out of the answers:
+
+- **The `seed`**, not in `status` and empty in `machine/changes` and `machine/structure`, since the tokens of sessions over
+  Redfish are drawn from it. A reader can tell that a node was started anew only by a `life` or a `seq` that is lower than before.
+- **The value of a setting** (`<computer>.staged.<name>` and `<computer>.setting.<name>`), which can be a password, **and the
+  address of an attached image** (`<computer>.media.<slot>`), which can have one in it. The key is there, with the `validity`
+  `withheld`, in GraphQL too. In the `desync` block of `status` its `truth` and `belief` are null.
+- **The value of a pin** in `status`, which is null: with `--replay-writes=pin` a client can have written it.
 
 ## Worked examples
 
@@ -1412,15 +1443,16 @@ answered a query of those collections as if it had none, the family's rules now 
 
 ## Errors
 
-A 400 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
+A 400, a 403 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
 is never made of what you sent. Every other refusal is a bare status, with no body and no content type, but for those of
 [`graphql`](#ask-in-graphql), which all have a body of their own form. The API judges a
 call in this order, and each step reads nothing the one before refused:
 
-- **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
+- **401**: The call bears no token of the node's. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
   `graphql` answers it with a reason where it is turned off.
 - **405**: The method is not one the path takes; the answer carries `Allow`.
+- **403**: The token may only read, and the call is the admin's alone.
 - **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, 1 MiB for `machine/identity`,
   20 KiB for `schedule-add` and 32 KiB for `graphql`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
@@ -1432,6 +1464,7 @@ The reasons a client can meet:
 
 | Reason | Status | Meaning |
 |---|---|---|
+| `read-only` | 403 | The token [may only read](#a-token-that-may-only-read), and the call is the admin's alone |
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
 | `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |

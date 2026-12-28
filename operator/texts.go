@@ -15,9 +15,12 @@ import (
 
 const aboutAPI = "The operator API of one node, by which a test or a person reads and changes the simulated machine " +
 	"while the tool under test talks to its controllers.\n\n" +
-	"Every call bears the node's token, as `Authorization: Bearer <token>`. It is the one that `tyto serve` was given " +
-	"in `TYTO_ADMIN_TOKEN` or by `--admin-token-file`, or else the one that it printed as it started. There is no " +
-	"login and no session.\n\n" +
+	"Every call bears a token of the node's, as `Authorization: Bearer <token>`. The admin's may do everything. It is the " +
+	"one that `tyto serve` was given in `TYTO_ADMIN_TOKEN` or by `--admin-token-file`, or else the one that it printed as " +
+	"it started. A node may have others that may only read, from `TYTO_ADMIN_READ_TOKEN` or `--admin-read-token-file`. " +
+	"Such a token is enough for the calls whose `x-read-only-token` is true, and every other call answers it with 403. An " +
+	"answer leaves out what may be a secret for it, as the member's description says. There is no login and no " +
+	"session.\n\n" +
 	"A write is an act. Its name is its operation id, by which a scenario and `schedule-add` know it. The names in a " +
 	"body, as those of computers, parts, controllers and feeds, are those of the hardware file, which says what " +
 	"the machine is. A controller set says how a controller behaves, and a bundle which firmware versions go " +
@@ -27,8 +30,8 @@ const aboutAPI = "The operator API of one node, by which a test or a person read
 	"`1h30m`.\n\n" +
 	"A node serves only the calls that it has a part for, and only those are in the document that it gives at " +
 	"`/admin/v1/openapi.json`. A node that only replays a capture has no machine, and none of the calls on one.\n\n" +
-	"A call that is refused changes nothing. A 400 and a 409 have the body `{\"reason\": \"<word>\"}`, with a word " +
-	"that is listed at each call, and that of `machine-identity` names the number too. Every other refusal is a " +
+	"A call that is refused changes nothing. A 400, a 403 and a 409 have the body `{\"reason\": \"<word>\"}`, with a " +
+	"word that is listed at each call, and that of `machine-identity` names the number too. Every other refusal is a " +
 	"status with no body, but for those of `graphql`. Beside those " +
 	"of each call, a path that the node does not have is answered with 404, and a method that a path does not take with 405, " +
 	"where `Allow` has those that it does."
@@ -117,7 +120,9 @@ const inItsForm = " The body is as for every refusal of a question."
 func (t callText) refusal(status int, max int64) string {
 	switch status {
 	case http.StatusUnauthorized:
-		return "The call does not bear the node's token. There is no body."
+		return "The call bears no token of the node's. There is no body."
+	case http.StatusForbidden:
+		return "Forbidden, with this reason:\n\n- `" + readOnly + "`: " + reasonTexts[readOnly].text
 	case http.StatusRequestEntityTooLarge:
 		return fmt.Sprintf("The call's body has more than %d bytes. The answer has none.", max)
 	case http.StatusInternalServerError:
@@ -143,7 +148,7 @@ func (t callText) refusal(status int, max int64) string {
 func describe(o *huma.OpenAPI) {
 	o.Info.Description = aboutAPI
 	o.Components.SecuritySchemes["bearer"].Description =
-		"The node's token. An answer of 401 says that a call does not bear it."
+		"A token of the node's. An answer of 401 says that a call bears none, and one of 403 that its token may only read."
 	used := map[string]bool{}
 	for _, item := range o.Paths {
 		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch} {
