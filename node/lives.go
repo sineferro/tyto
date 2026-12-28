@@ -29,6 +29,7 @@ type life struct {
 	relays  map[answerer.ID]*relay          // a modelled node's way to each relayed controller it serves
 	surface *surf.Surface                   // the life of the Redfish service the BMC serves, nil where its set states none
 	ipmi    *ipmiLife                       // the IPMI over LAN it serves, nil for none
+	codes   map[string]string               // the code that the host's POST gives at each of its states, nil for none
 	loads   func(path string) *surf.Surface // the load ladder of the relayed controller that owns a path, nil for none
 	// pending are the controllers whose load drew a recovery, at most once each, which the life's recoveries restart;
 	// recovering is signalled as one is added.

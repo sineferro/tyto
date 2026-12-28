@@ -114,6 +114,7 @@ only you know about the board, then check the roost with `tyto roost check`.
 | `network` | the network ports, one of which serves Redfish |
 | `lines` | the pins the firmware drives or reads: power, reset, NMI, power good, the buttons and more |
 | `kcs` or `ssif` | the interface the host talks IPMI to the firmware over |
+| `post-codes` | `true` where the firmware watches the host's I/O port 0x80 |
 | `console` | the BMC's serial port that the host's console arrives on |
 | `i2c` | the parts tyto plays on the board's buses |
 | `clock` | where the firmware keeps its date, for a board without a clock chip in `i2c` |
@@ -179,6 +180,9 @@ The report has these parts for it:
   each with its name where the device tree gives one. The firmware waits on these, so a power-good line or a button is
   among them where it is on the main controller. An input the firmware only reads now and then is not told apart from an
   untouched pin.
+- **The I/O ports of the host the firmware watches for POST codes**, `none` where it watches no port. Where `0x80` is the first
+  of them, the emulation file that the probe prints has `post-codes: true`. This needs nothing of the emulator but the SoC's
+  registers, so it says nothing of whether your QEMU can give the firmware the codes.
 - **The pins the firmware drove**, each as `rest 0, last 1, changes seen 37`: its level at rest, its last level and how
   often it was seen to change, with its name. The pins are read every so often, so a count is a least. A restart puts the
   pins back and is not counted, but the firmware driving a pin again after it is, so weigh a count against the restarts. A
@@ -226,6 +230,8 @@ From these:
   took no byte is not served by the firmware. Where none answered, the console log shows which channels the kernel set up;
   try one at a time, turning the host on with `machine-button`, and a BIOS ask that gets no answer is logged by the node as
   `the firmware did not answer in time`. A slow or loaded machine can give the same with the right channel.
+- **The host's POST codes**, `post-codes`. Take it from the report's list of the host's I/O ports. A firmware that watches the
+  port usually has a service that keeps the codes. See [the host's POST codes](#the-hosts-post-codes).
 - **The console's port**, `console`. The console log shows the port that the firmware's console server takes for the host.
   It is used only with a [host virtual machine](host-vm.md).
 
@@ -316,6 +322,42 @@ each controller that is put in.
 - **A firmware may keep an address of its own** in its flash, as a user's network settings can, and use that in place of the network
   card's. tyto does not read those.
 
+## The host's POST codes
+
+A BIOS writes a byte to I/O port 0x80 at each step of its POST, and a BMC that watches the port keeps them, so that a boot that
+stops can be told by its last code. With `post-codes: true` in the recipe the firmware sees the codes of the machine's POST:
+
+- They are the codes that the platform states for the simulated BMC, with the
+  [`post-code`][roost: capabilities.md#post-code] capability of the BMC's set: `init` through the POST's states in turn, and
+  the captured code when the boot is complete. A code is one byte in hexadecimal, `92` or `0x92`. The firmware is given nothing
+  at a state whose code is something else, and none at all where the set does not have the capability; the log says both as the
+  node starts. `off` is what a simulated BMC shows for a host without power. No host writes it, so the firmware does not get it.
+- A boot that hangs at a state (the `post-hang` fault) leaves that state's code as the last. One that finds nothing to boot
+  has written every code but that of the boot's end.
+- The machine never waits for the firmware. A code that the firmware does not take within 5 seconds is dropped, and the log
+  has a line for the boot with how many were:
+
+  ```
+  POST codes of the host that the firmware did not take within 5s, in one boot: 3
+  ```
+- Codes are lost as they are on a board. While the BMC restarts, is out, or is replaced, the host goes on with its POST, and
+  what it wrote then is not given to the firmware later. The firmware is not watching the port until late in its own boot, and
+  what is written before that is lost without a line in the log, since the port does not say that nobody watches it.
+- With a [host virtual machine](host-vm.md) they are still the codes of the machine's POST, not of the guest: tyto does not see
+  what the guest's firmware writes to port 0x80. The code of the boot's end, and those of the states that the POST had not come
+  to by then, come when the guest's firmware hands over to its OS.
+
+The emulator must have the port: the properties `snoop0` and `snoop1` of its LPC device, which stock QEMU does not have. Without
+them the node runs as if the recipe did not name the codes, and the log says so once:
+
+```
+the emulator has no port for the host's POST codes, which the recipe names: the firmware is given none
+```
+
+What the firmware makes of the codes is its own. An OpenBMC image that keeps them shows them in Redfish as the `PostCodes` log of
+its system, with its newest boot first. It sorts them into boots by when it sees the host's power change, so a code that comes
+close to that can be under the boot before, or missing.
+
 ## Take an emulated controller out
 
 [`machine-remove`, `machine-reseat` and `machine-replace`](operator.md#replace-the-bmc) work on a controller that runs its firmware
@@ -390,6 +432,8 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish
   `ForceOff` with success and move no line, and the host stays on. Shut it down through its OS, or hold the machine's power
   button with `machine-button-hold` ([operator.md](operator.md#press-and-hold-a-machines-button)).
+- POST codes come on port 0x80 alone, a byte each. A firmware that watches another port, or that has port 0x80 on the second of
+  the SoC's two channels, is given none.
 - Only a host virtual machine has an OS to talk to the firmware in-band, to use its console port or to join its USB
   devices. With a simulated host, tyto only plays the BIOS, which asks the firmware for the boot options.
 - An image may need what tyto and QEMU do not play: a root of trust that must answer, an encrypted image, or a part that
@@ -427,5 +471,6 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   same as a reset to factory. So an image of 16 GiB
   adds that much reading to each.
 
+[roost: capabilities.md#post-code]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md#post-code
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml

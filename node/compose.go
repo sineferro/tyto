@@ -32,6 +32,7 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 		return nil, nil, err
 	}
 	l := newLife(n.index)
+	l.codes = c.PostCodes
 	clk := nodeclock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
 	shared := []controller.Option{controller.WithPins(t.Pins(n.pins), n.cfg.PinWrites), controller.WithItself(n.itself)}
 	relays, err := n.relays(l, c, t, mo, seed, clk, shared)

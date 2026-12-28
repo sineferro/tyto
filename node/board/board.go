@@ -31,6 +31,8 @@ type Machine struct {
 	Computer string       // the computer the BMC powers, "" for none
 	Host     machine.Host // that computer, as the machine runs it
 	Hosted   bool         // that computer has a host, which asks its BMC what to boot
+	// PostCodes is the code that the host's POST gives at each of its states, nil for none.
+	PostCodes map[string]string
 }
 
 // acOff says whether the machine has lost AC, which takes the power of its controllers.
@@ -98,7 +100,7 @@ func (e *Controller) Begin() {
 	if e.stopFeed == nil {
 		var ctx context.Context
 		ctx, e.stopFeed = context.WithCancel(context.Background())
-		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 {
+		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 || e.recipe.PostCodes {
 			e.fed.Go(func() { e.feed(ctx) })
 		}
 		if e.recipe.Console != "" {

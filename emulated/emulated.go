@@ -166,6 +166,7 @@ type Controller struct {
 	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
 	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
+	portless   bool           // the log says that the emulator has no port for POST codes; the runs' writer's of them alone
 	renewed    bool           // the storage is still to be built for the controller that Renew put in; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
 	tellerDone chan struct{}

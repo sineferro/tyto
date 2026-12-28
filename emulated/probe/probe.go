@@ -93,7 +93,8 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			}
 		}})
 	report := &Report{recipe: *rec, ignored: ignored(rec)}
-	report.named, report.moreNamed = imageLines(cfg.Image)
+	var lpc uint32
+	report.named, report.moreNamed, lpc = imageLines(cfg.Image)
 	switch {
 	case errors.Is(err, emulated.ErrNoQEMU):
 		return report.unstarted("the emulator program is not found or cannot be run", cfg, &log)
@@ -118,6 +119,8 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	var answered int // the restarts there were when the service was last told to answer, or -1 where it never did
 	report.stopped, lost, answered = follow(ctx, cfg, c, s, p, w, words)
 	report.watched, report.watchedUnknown = watched(c, report.named)
+	report.hostPorts, report.hostPortsUnknown = hostPorts(c, lpc)
+	report.recipe.PostCodes = report.recipe.PostCodes || report.hostPorts[0] == postPort // the channel that a node writes to
 	if w.stop(c) != nil {
 		report.inband = Inband{Not: "the trace could not be turned off"}
 	} else {

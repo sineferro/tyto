@@ -1135,6 +1135,9 @@ its controller's boot request at every POST; a reset that comes during a wait is
 image is not, nor one that the hardware keeps from running. Only a node that emulates its BMC does this: a start under a
 simulated controller is never held.
 
+With `post-codes` in the recipe the firmware is given the machine's POST codes on the host's port 0x80, in order, and no start of
+the host or request of its interface waits for that ([emulate.md](emulate.md#the-hosts-post-codes)).
+
 What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
 is lost.

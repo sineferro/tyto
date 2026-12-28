@@ -133,6 +133,14 @@ var livePower = []string{"efuse0", "hsc2", "hsc3"}
 // file names as components of it, powered while the host is, each with a signal for each reading.
 func liveChanges(machineName, file string) []machines.Change {
 	changes := []machines.Change{machines.Write("platforms/"+machineName+"/emulation/bmc.yaml", file)}
+	if machineName == "host" && strings.Contains(file, "post-codes: true") {
+		const acts = "  reset: {acts:"
+		changes = append(changes, machines.Replace("machines/host.yaml", "SKU: SKU-100", `SKU: "AA"`),
+			machines.Replace("platforms/host/hardware.yaml", "power:\n  sources",
+				"components: {bmc: {kind: bmc}}\npower:\n  sources"),
+			machines.Replace("platforms/host/controllers/bmc/L1.yaml", acts,
+				"  post-code: {resource: \"{system}\", pointer: /SKU, \"off\": \"00\", init: [\"0x01\", \"0x19\"]}\n"+acts))
+	}
 	if !strings.Contains(file, "kind: pmbus") {
 		return changes
 	}
@@ -535,6 +543,7 @@ func TestEmulatedLive(t *testing.T) {
 			t.Errorf("the request was taken %d times, and the host holds %q after the second start", n, got)
 		}
 	})
+	t.Run("T-EMUC-191", func(t *testing.T) { livePostCodes(t, boot(t)) })
 	// The second board's steps share one boot, started on a date that is not the wall's.
 	t.Run("T-EMUC-036", func(t *testing.T) {
 		qemu, image := os.Getenv(liveQEMU), os.Getenv(liveCatalina)

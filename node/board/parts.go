@@ -23,7 +23,8 @@ import (
 // the machine, a lock of the node's or the controller's monitor.
 func (e *Controller) feed(ctx context.Context) {
 	mo := e.node.Machine()
-	seq := mo.View().Seq()
+	view := mo.View()
+	seq, host := view.Seq(), e.postOf(mo, view)
 	e.push(ctx, mo)
 	for {
 		batches, more, whole := mo.Events(seq)
@@ -35,13 +36,19 @@ func (e *Controller) feed(ctx context.Context) {
 		if len(batches) > 0 || !whole {
 			e.settle()
 			e.push(ctx, mo)
+			for _, b := range batches {
+				e.c.Post(host.next(b))
+			}
 		}
 		if more == nil {
 			// The machine has stopped: the node runs another where it moved, and none once it ends.
 			if cur := e.node.Machine(); cur.Core != mo.Core {
-				mo, seq = cur, cur.View().Seq()
+				mo, view = cur, cur.View()
+				was := host
+				seq, host = view.Seq(), e.postOf(mo, view)
 				e.settle() // a transition that ended on it before this was shown in no batch the feed reads
 				e.push(ctx, mo)
+				e.c.Post(host.since(was, view)) // and nor was a state of POST that it came to
 				continue
 			}
 			<-ctx.Done()

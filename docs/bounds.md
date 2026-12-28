@@ -106,6 +106,8 @@ A restore is whole or changes nothing.
 
 ## Consoles
 
+- The host's POST codes that wait for an emulated BMC's firmware: 256 (`emulated.maxPosts`), and each for 5 seconds
+  (`emulated.postWait`). Past either a code is dropped, the oldest first, and counted in the log once a boot.
 - What a computer's host wrote to its serial console: the last 64 KiB (`machine.maxOutput`). The oldest bytes go first, and
   a reader is told how many it missed.
 - What was typed to a host and not yet read: 4 KiB (`machine.maxTyped`). What would go past it is refused whole until the host

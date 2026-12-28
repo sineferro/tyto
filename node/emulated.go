@@ -266,9 +266,15 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 func (n *Node) board(id answerer.ID) board.Node {
 	return board.Node{Clock: n.clk, Sim: n.current, Suit: n.suit, Log: n.log,
 		Machine: func() board.Machine {
-			mo := n.modelNow() // an emulated controller is a modelled node's, so there is one
-			return board.Machine{Core: mo.m, Platform: mo.pl, Bundle: mo.bundle, Computer: mo.computer, Host: mo.host,
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			mo := n.model // an emulated controller is a modelled node's, so there is one
+			out := board.Machine{Core: mo.m, Platform: mo.pl, Bundle: mo.bundle, Computer: mo.computer, Host: mo.host,
 				Hosted: mo.hosted}
+			if n.life != nil { // none while the emulator is opened
+				out.PostCodes = n.life.codes
+			}
+			return out
 		},
 		Faults: func() *fault.Table { return n.faults },
 		Acting: func(act func()) {

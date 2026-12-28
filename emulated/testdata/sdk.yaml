@@ -46,6 +46,7 @@ recipes:
       reset-button: {pin: gpioH2, active: low}
       nmi-button: {pin: gpioH3, active: low}
     kcs: 3
+    post-codes: true
     console: ttyS2
     clock: {rtc: two-counter, at: 0x1e781000}
     i2c:                                  # the part the live test finds with the image's own lm75 driver

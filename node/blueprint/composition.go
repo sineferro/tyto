@@ -57,6 +57,8 @@ type Composition struct {
 	IPMI     ipmi.Config
 	Revision func(version string) proto.Revision
 	Remarks  []Remark
+	// PostCodes is the code that the host's POST gives at each of its states, as the BMC's set states them; nil for none.
+	PostCodes map[string]string
 
 	res      *admission.Resolved
 	t        *recorded.Tree

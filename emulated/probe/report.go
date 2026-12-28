@@ -34,8 +34,10 @@ type Report struct {
 	startedCut              bool         // more units were started than are kept, so the list may leave some out
 	named                   []Controller // the controllers of lines the image's device trees name lines of
 	moreNamed               bool
-	watched                 []string // the main controller's pins the firmware has as inputs that interrupt
-	watchedUnknown          string   // why those are not known
+	watched                 []string             // the main controller's pins the firmware has as inputs that interrupt
+	watchedUnknown          string               // why those are not known
+	hostPorts               [len(snoopOn)]uint16 // the host's ports the firmware snoops, by channel, 0 for one that is off
+	hostPortsUnknown        string               // why those are not known
 	pins                    []Pin
 	morePins                bool
 	pinsUnknown             string // why the pins are not known; empty where a sweep was whole
@@ -67,7 +69,8 @@ func (r *Report) unstarted(why string, cfg Config, log *bytes.Buffer) (*Report, 
 	r.lastWords(cfg, log)
 	r.reached, r.end = []Reached{{Stage: StageQEMU}}, StageQEMU
 	r.stopped = why
-	r.pinsUnknown, r.watchedUnknown = "the emulator did not start", "the emulator did not start"
+	const down = "the emulator did not start"
+	r.pinsUnknown, r.watchedUnknown, r.hostPortsUnknown = down, down, down
 	r.noTrace = "not available: the emulator did not start"
 	return r, nil
 }
@@ -160,6 +163,15 @@ func (r *Report) watchedLines() (out []string) {
 	return out
 }
 
+func (r *Report) hostPortLines() (out []string) {
+	for _, p := range r.hostPorts {
+		if p != 0 {
+			out = append(out, fmt.Sprintf("0x%02x", p))
+		}
+	}
+	return out
+}
+
 // namedLines is the named lines under the controller of each, by pin on the main one and by offset on the others.
 func (r *Report) namedLines() (out []string) {
 	for _, c := range r.named {
@@ -233,6 +245,7 @@ const (
 	loaderStopped = "the console has been silent for a minute or more at the loader's stage: the boot stopped there, or its " +
 		"kernel writes to another console"
 	watches     = "inputs of the main gpio controller the firmware watches for edges"
+	snooped     = "i/o ports of the host the firmware watches for post codes"
 	unavailable = "not available: this emulator has no trace of them"
 	ignoredHead = "parts of the recipe the probe cannot run without the platform tree, left out of the run"
 )
@@ -266,6 +279,11 @@ func (r *Report) Write(w io.Writer) {
 		fmt.Fprintf(w, "%s: not known: %s\n", watches, r.watchedUnknown)
 	} else {
 		list(w, watches, r.watchedLines(), false)
+	}
+	if r.hostPortsUnknown != "" {
+		fmt.Fprintf(w, "%s: not known: %s\n", snooped, r.hostPortsUnknown)
+	} else {
+		list(w, snooped, r.hostPortLines(), false)
 	}
 	r.writePins(w, r.morePins)
 	r.writeAddresses(w)

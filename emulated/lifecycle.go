@@ -58,6 +58,7 @@ type run struct {
 	proc     *qemu.Process
 	refused  *refusal
 	ring     *ring
+	posts    *posts
 	client   *qmp.Client
 	reset    chan struct{} // sent to at each reset, for the run's keeper
 	rebooted chan struct{} // sent to at each reset too, for the run's poll
@@ -246,7 +247,7 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	proc := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
 	proc.Cmd.Dir = c.cfg.Directory
 	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number,
-		reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
+		posts: &posts{wake: make(chan struct{}, 1)}, reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
@@ -474,6 +475,9 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	if w != nil {
 		c.goroutine(r, func() { c.watch(r, w) })
 	}
+	if c.cfg.Recipe.PostCodes {
+		c.goroutine(r, func() { c.writePosts(r) })
+	}
 	c.goroutine(r, func() { c.tend(k) })
 	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
 	tick := c.cfg.Clock.NewTimer(pollEvery)
@@ -493,6 +497,7 @@ func (c *Controller) event(r *run, e qmp.Event) {
 	}
 	c.nudgeLines()
 	c.cutLinks(r)
+	r.posts.drop()
 	var d struct{ Guest bool }
 	if json.Unmarshal(e.Data, &d) == nil && d.Guest {
 		c.mu.Lock()

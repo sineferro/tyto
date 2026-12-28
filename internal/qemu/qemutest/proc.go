@@ -40,6 +40,7 @@ type Proc struct {
 	pong       chan struct{}
 	levels     chan bool     // what the fake said a pin it was asked about reads
 	lpc        chan LPCWrite // the bytes the host wrote to the KCS registers
+	codes      chan SnoopWrite
 	Told       chan string   // the lines read from the port of the machine's state, once ReadPort was called
 	Gone       chan struct{} // closed once the connection to it ended, which its end does
 }
@@ -47,6 +48,7 @@ type Proc struct {
 func newProc(t *testing.T, conn net.Conn) (*Proc, bool) {
 	f := &Proc{t: t, conn: conn, pong: make(chan struct{}, 1), Gone: make(chan struct{}), typedMore: make(chan struct{}, 1),
 		sawMore: make(chan struct{}, 1), levels: make(chan bool, 1), lpc: make(chan LPCWrite, 1<<12),
+		codes:     make(chan SnoopWrite, 1<<12),
 		waitsMore: make(chan struct{}, 1), typedAt: -1, Told: make(chan string, 1<<12)}
 	r := bufio.NewReader(conn)
 	line, err := r.ReadBytes('\n')
@@ -95,6 +97,8 @@ func (f *Proc) read(r *bufio.Reader) {
 			LPC      string
 			Val      uint32
 			CD       bool
+			Snoop    string
+			Unread   bool
 		}
 		if json.Unmarshal(line, &m) != nil {
 			continue
@@ -124,6 +128,8 @@ func (f *Proc) read(r *bufio.Reader) {
 		case m.LPC != "":
 			f.lpc <- LPCWrite{Channel: m.LPC, Byte: byte(m.Val), //nolint:gosec // a byte, as the test sends it
 				Command: m.CD}
+		case m.Snoop != "":
+			f.codes <- SnoopWrite{Channel: m.Snoop, Byte: byte(m.Val), Over: m.Unread} //nolint:gosec // a byte, as it was sent
 		case m.Told != "":
 			f.Told <- m.Told
 		case m.Pong:
@@ -394,3 +400,19 @@ func (f *Proc) LPC() <-chan LPCWrite { return f.lpc }
 func (f *Proc) LPCReply(channel string, take bool, str uint32, odr *uint32) {
 	f.Tell(map[string]any{"lpc": map[string]any{"channel": channel, "take": take, "str": str, "odr": odr}})
 }
+
+// SnoopWrite is a byte the host wrote to a snoop channel, and whether it went over one that the firmware had not taken.
+type SnoopWrite struct {
+	Channel string
+	Byte    byte
+	Over    bool
+}
+
+// Codes is the bytes the host wrote to the snoop channels, in order.
+func (f *Proc) Codes() <-chan SnoopWrite { return f.codes }
+
+// TakeCodes has the firmware take each byte of the snoop channels at once, those that wait included, or none from now on.
+func (f *Proc) TakeCodes(take bool) { f.have(map[string]any{"takeCodes": take}) }
+
+// Unread has the snoop channel hold a byte that the firmware has not taken.
+func (f *Proc) Unread(channel string) { f.have(map[string]any{"unread": channel}) }

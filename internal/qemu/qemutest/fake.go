@@ -52,6 +52,7 @@ type Conf struct {
 	Class      string // the class of that error, GenericError if empty
 	RefusePin  string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
 	NoType     string // the device type that it has not, where it has every other that it is asked for
+	Snoops     bool   // its LPC device has the snoop channels of the host's POST codes
 	Events     string // the trace events it lists when asked for them, in place of running, one to a line
 }
 
@@ -64,6 +65,9 @@ const gpioPath = "/machine/soc/gpio"
 // Proc.LPCReply, which acts as the firmware's own reads and writes of the registers do: its read of idrN clears the input-full
 // bit, its write of odrN sets the output-full bit, and its write of strN changes only the state bits.
 const lpcPath = "/machine/soc/lpc"
+
+// Where Conf.Snoops is set the object has the properties snoop0 and snoop1 as well: a write is a byte of the host's, which the
+// firmware takes at once unless Proc.TakeCodes says that it does not, and a read is 1 while the last one is not taken.
 
 // The bits of a KCS status register that the fake knows.
 const (
@@ -213,6 +217,7 @@ type fakeProc struct {
 	gm       sync.Mutex        // the pins
 	pins     map[string]bool   // the level of each pin, false where none was set
 	lpc      map[string]uint32 // the KCS registers, 0 where none was set
+	untaken  bool              // the firmware takes no byte of the snoop channels
 	glitch   bool              // the next read of a pin is preceded by a reset of the firmware's own
 	resetAt  string            // the pin or KCS register whose next set is followed, before its answer, by the firmware's reset
 	holdAt   string            // the pin whose next set is answered only once the test releases it
@@ -297,6 +302,8 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			HoldAt         string
 			Release        bool
 			Ask            string
+			TakeCodes      *bool
+			Unread         string
 			LPC            *struct {
 				Channel string
 				Take    bool
@@ -356,6 +363,15 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			level := f.pins[m.Ask]
 			f.gm.Unlock()
 			f.say(map[string]any{"pin": m.Ask, "level": level})
+		case m.TakeCodes != nil:
+			f.set(func() {
+				if f.untaken = !*m.TakeCodes; !f.untaken {
+					delete(f.lpc, "snoop0")
+					delete(f.lpc, "snoop1")
+				}
+			})
+		case m.Unread != "":
+			f.set(func() { f.lpc[m.Unread] = 1 })
 		case m.LPC != nil:
 			f.gm.Lock()
 			str := "str" + m.LPC.Channel
@@ -504,6 +520,10 @@ func (f *fakeProc) serve(conf Conf) {
 				continue
 			}
 			if onLPC {
+				if conf.Snoops && strings.Contains(string(c.Arguments), `"snoop`) {
+					f.snoop(c.Execute, c.ID, c.Arguments)
+					continue
+				}
 				f.lpcRegister(c.Execute, c.ID, c.Arguments)
 				continue
 			}
@@ -619,6 +639,30 @@ func (f *fakeProc) lpcRegister(command string, id int, args json.RawMessage) {
 	v := f.lpc[a.Property]
 	f.gm.Unlock()
 	f.write(f.qmp, fmt.Sprintf(`{"return": %d, "id": %d}`+"\r\n", v, id))
+}
+
+// snoop answers a read or a write of a snoop channel, and tells the test of each byte the host writes.
+func (f *fakeProc) snoop(command string, id int, args json.RawMessage) {
+	var a struct {
+		Property string
+		Value    uint8
+	}
+	if json.Unmarshal(args, &a) != nil || a.Property != "snoop0" && a.Property != "snoop1" {
+		f.refuse(id)
+		return
+	}
+	f.gm.Lock()
+	unread := f.lpc[a.Property]
+	if command == "qom-set" && f.untaken {
+		f.lpc[a.Property] = 1
+	}
+	f.gm.Unlock()
+	if command == "qom-set" {
+		f.say(map[string]any{"snoop": a.Property, "val": a.Value, "unread": unread != 0})
+		f.done(id)
+		return
+	}
+	f.write(f.qmp, fmt.Sprintf(`{"return": %d, "id": %d}`+"\r\n", unread, id))
 }
 
 // play plays a recording: on the monitor, what QEMU said up to the next thing tyto sent, then that message, required to be
