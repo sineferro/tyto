@@ -178,7 +178,7 @@ func (e *Controller) settle() {
 }
 
 // powering is the order op that powers the computer on. Where it finds the computer off and the machine would take it, what
-// the computer's flashes hold is told first, so that the POST that follows sees it.
+// the computer's flashes hold is told first, as a computer whose host has no interface to the controller has no Ask to tell it.
 func (e *Controller) powering(mo Machine, power string, op machine.PowerOp) machine.Act {
 	a := machine.Power{Computer: mo.Computer, Op: op}
 	if power == statekey.PowerOff && mo.Takes(byBMC(a)) {
@@ -188,8 +188,8 @@ func (e *Controller) powering(mo Machine, power string, op machine.PowerOp) mach
 }
 
 // takeImages tells the machine what the flashes that hold the firmware of parts of the computer hold, as the computer takes
-// its images at its power on. A flash that cannot be read changes nothing, and is logged at the first power on it fails,
-// not again until a power on reads them all. It requires the operator's lock held.
+// its images at each start. A flash that cannot be read changes nothing, and is logged at the first start it fails, not again
+// until a start reads them all. It requires the operator's lock held.
 func (e *Controller) takeImages(mo Machine) {
 	unread := false
 	for _, h := range e.c.ReadHeld(func(part string) bool { return mo.PartOf(mo.Computer, part) }) {
@@ -201,7 +201,7 @@ func (e *Controller) takeImages(mo Machine) {
 			Rewritten: h.Rewritten}))
 	}
 	if unread && !e.unread {
-		e.node.Log("a flash that holds a part's firmware could not be read at the host's power on: the machine keeps what it had")
+		e.node.Log("a flash that holds a part's firmware could not be read at the host's start: the machine keeps what it had")
 	}
 	e.unread = unread
 }

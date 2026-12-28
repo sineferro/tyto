@@ -21,13 +21,19 @@ const (
 	TraceFile = "i2c.trace"
 )
 
-// maxEvents is the most that is read of an emulator's list of its events, which is some hundred KiB.
-const maxEvents = 1 << 20
+// maxList is the most that is read of a list an emulator writes of itself: that of its events is some hundred KiB.
+const maxList = 1 << 20
 
 // Traces says whether the emulator at path lists event among its trace events. One that has not listed them within the
 // bound does not.
 func Traces(clk clock.Clock, path, event string, sandboxed bool, within time.Duration) bool {
-	args := []string{"-no-user-config", "-display", "none", "-trace", "help"}
+	return slices.Contains(strings.Split(lists(clk, path, []string{"-trace", "help"}, sandboxed, within), "\n"), event)
+}
+
+// lists is what the emulator at path writes about itself when run with ask, and ends: nothing where it does not end within
+// the bound.
+func lists(clk clock.Clock, path string, ask []string, sandboxed bool, within time.Duration) string {
+	args := append([]string{"-no-user-config", "-display", "none"}, ask...)
 	if sandboxed {
 		args = append([]string{"-sandbox", qemu.Sandbox}, args...)
 	}
@@ -35,14 +41,14 @@ func Traces(clk clock.Clock, path, event string, sandboxed bool, within time.Dur
 	defer p.HangUp()
 	var mu sync.Mutex
 	var list bytes.Buffer
-	p.Cmd.Stdout = qemu.Capped(&mu, &list, maxEvents)
+	p.Cmd.Stdout = qemu.Capped(&mu, &list, maxList)
 	bound := clk.NewTimer(within)
 	defer bound.Stop()
 	go p.Run()
 	<-p.Started
 	if p.Err != nil {
 		p.Kill()
-		return false
+		return ""
 	}
 	// The program's end is all that ends this stream: nothing is written to it by one that only lists.
 	ended := make(chan struct{})
@@ -54,8 +60,8 @@ func Traces(clk clock.Clock, path, event string, sandboxed bool, within time.Dur
 	case <-ended:
 	case <-bound.C():
 		p.Kill()
-		return false
+		return ""
 	}
 	p.Kill() // the program is waited for, and its list is whole, only once this returns
-	return slices.Contains(strings.Split(list.String(), "\n"), event)
+	return list.String()
 }

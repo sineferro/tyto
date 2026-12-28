@@ -118,11 +118,34 @@ A restore is whole or changes nothing.
   console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
   `solCharactersLost`. It takes no goroutine and no timer of its own.
 
+## The orders to an emulated controller
+
+What an operator asks of an emulated controller while its emulator starts or stops waits for that, one order of a kind: a start,
+a stop, a reset, a reset to factory, a new controller. A later one takes the place of those that it makes moot, so ten resets
+that wait are one. Each call has its answer at once, and what is left does what the last ones asked.
+
+## The eSPI bus of an emulated BMC
+
+- A message of the emulator's: 4 KiB and 11 bytes (`espi.maxPayload`), and each kind has its own least and most. One past them,
+  or out of its place, ends the connection, which is made again after 100 ms.
+- Answers that wait for the firmware to take the one before: 8 (`espi.maxAnswers`). A request past them gets none.
+- The firmware's acknowledgement of a warning, or the emulator's word that it met a wire: a second each (`espi.stepBound`). The
+  wires go on without it.
+- A reset lasts 10 ms at least (`espi.resetHold`).
+- A request of the host's over KCS or SSIF waits for the wires of its boot: 3 seconds in all (`board.bootWait`), of which 2 for
+  the emulator to meet them (`espi.settleBound`). So does a POST code: a second for the machine's part (`board.codeWait`) and the
+  same 2. Where the 2 ran out, nothing waits for them again until a wire changes or the emulator is connected to anew.
+- These waits go by the node's clock, while the emulator runs in real time. With an emulated BMC the operator can neither scale nor
+  advance that clock, so it runs at the real rate too.
+- The firmware's requests for the chipset's flash: one at a time, of at most 4 KiB read or written, or a block of 256 KiB erased.
+  The flash is at most 4 GiB, and counts in what one build writes.
+- The emulator's word on whether it has the device: 10 seconds and 1 MiB (`emulated.espiListed`, `emulated.maxList`).
+
 ## Probing an image
 
 `tyto fw probe` holds what the emulator and the firmware make to these bounds:
 
-- The emulator's list of its trace events: 1 MiB (`emulated.maxEvents`), within 30 seconds (`probe.traceWait`). Without the
+- The emulator's list of its trace events: 1 MiB (`emulated.maxList`), within 30 seconds (`probe.traceWait`). Without the
   event for unanswered I2C starts in it, the report says that there is no list of addresses.
 - The trace of those starts: 16 MiB (`probe.traceBytes`) and 262144 lines (`probe.traceLines`) are read, and the report says
   when there was more. 64 distinct addresses are kept (`probe.maxItems`). The emulator writes the trace in the run's own

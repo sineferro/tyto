@@ -65,13 +65,13 @@ console says were not found, the lines the image's own device trees name, by con
 I2C expander is one tyto cannot wire), the inputs of the main GPIO controller the firmware watches for edges (a
 power-good line, where it is there), the host's I/O ports it watches for POST codes, the pins of the main GPIO
 controller the firmware drove and how often each was seen to change (a pin that toggles is no power line), and the I2C
-addresses nothing answered, where the emulator traces them with its log backend, each with the kernel driver the
-console says took it: one of a fixed list of names, "another driver", or "no driver on the console" for one a program
-asked for, as a scan of the bus does. Of the console it quotes those names alone. Once the service answered, each KCS
-channel and the SSIF the emulation file names is then asked for the device id, each for at most 90s and within
---within: a KCS channel waits up to a minute for the start of the answer, and the SSIF is sent the request again where
-the firmware gave none, as a host does. The report says per channel how it did. The stages, restarts, units and drivers
-it reports take in the time of the asks too.
+addresses nothing answered, where the emulator traces them with its log backend, each with the kernel driver the console
+says took it: one of a fixed list of names, "another driver", or "no driver on the console" for one a program asked for,
+as a scan of the bus does. Of the console it quotes those names alone. Where the emulation file names espi, the channels
+of that bus the firmware readied are listed. Once the service answered, each KCS channel and the SSIF the emulation file
+names is then asked for the device id, each for at most 90s and within --within: a KCS channel waits up to a minute for
+the start of the answer, and the SSIF is sent the request again where the firmware gave none, as a host does. The report
+says per channel how it did. The stages, restarts, units and drivers it reports take in the time of the asks too.
 
 The report is printed, followed by an emulation file as far as the run tells; --out keeps both, as report.txt and
 emulation.yaml, with the console in console.log (its first 4 MiB). Where the emulator ended or did not start, its own
@@ -81,8 +81,8 @@ run directory, under --out or else the temporary directory, holds a unix socket,
 drives too, each flash written in full and the pieces of each eMMC drive copied with their zeros left as holes, so it takes
 the flashes' size in disk and what the pieces hold that is not zero. An image that boots from eMMC needs an emulation
 file that puts it on an eMMC drive, after a blank boot flash of the board's flash size. The run leaves out the parts of
-a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts and its held flashes,
-and the report lists each by kind and place; the printed file still holds them.`
+a given emulation file that need the platform tree around them, its pmbus, pldm and cpld-config parts, its held flashes and
+the chipset's, and the report lists each by kind and place; the printed file still holds them.`
 
 func fwTool() cli.Tool {
 	return cli.Tool{Use: "fw", Short: "Work with a controller's firmware image", Long: fwLong, Exits: fwExits,

@@ -120,7 +120,7 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 		n.bmc.Pressed(a)
 		return r
 	}
-	return n.around(n.model.cutsAC(a), cycles, func() machine.Result { return n.model.m.Do(c) })
+	return n.around(n.model.cutsAC(a) && n.model.m.Takes(c), cycles, func() machine.Result { return n.model.m.Do(c) })
 }
 
 // console takes what was typed to computer's console, as its host does. It waits for the operator's other acts, so that a

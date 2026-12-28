@@ -73,6 +73,11 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	run := *rec
 	run.I2C, run.Levels = nil, nil
 	run.Storage = slices.DeleteFunc(slices.Clone(rec.Storage), func(s platform.RecipeStorage) bool { return s.Holds != nil })
+	if run.ESPI != nil {
+		bus := *run.ESPI
+		bus.Flash = nil
+		run.ESPI = &bus
+	}
 	macs := map[string][6]byte{}
 	for i, p := range run.Network {
 		macs[p.Port] = [6]byte{2, 0, 0, 0, 0, byte(i + 1)}
@@ -93,6 +98,9 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			}
 		}})
 	report := &Report{recipe: *rec, ignored: ignored(rec)}
+	if rec.ESPI != nil {
+		report.espi = &readied{not: "the emulator did not start"}
+	}
 	var lpc uint32
 	report.named, report.moreNamed, lpc = imageLines(cfg.Image)
 	switch {
@@ -126,6 +134,13 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	} else {
 		report.inband = askInband(ctx, cfg, c, s, &run, lost)
 		report.inband.Restarted = answered >= 0 && c.Restarts() > answered
+	}
+	switch {
+	case report.espi == nil:
+	case c.OnESPI():
+		report.espi = &readied{channels: c.ESPIReadied()}
+	default:
+		report.espi = &readied{not: "this emulator has no host to put on it"}
 	}
 	end := cfg.Clock.Now()
 	stopRun(c)
@@ -246,6 +261,9 @@ func ignored(r *platform.Recipe) (out []string) {
 		if s.Holds != nil {
 			out = append(out, fmt.Sprintf("held flash at storage/%d", i))
 		}
+	}
+	if r.ESPI != nil && r.ESPI.Flash != nil {
+		out = append(out, "chipset's flash at espi/flash")
 	}
 	return out
 }

@@ -154,6 +154,7 @@ func (c *Controller) writePosts(r *run) {
 			case postRests:
 				say()
 			case postCode:
+				c.SettleComputer(r.ctx) // no host writes a code before its chipset lets it out of its reset
 				taken, err := c.writePost(r, p)
 				if err != nil {
 					return

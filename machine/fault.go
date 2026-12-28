@@ -50,7 +50,7 @@ func (a Replace) form(m *Core, _ Source) (scope, bool) {
 		}
 	}
 	for k, text := range a.Identity {
-		if !m.mayState(a.Component, k, text) {
+		if m.mayState(m.head.Value, a.Component, k, text) != nil {
 			return scope{}, false
 		}
 	}

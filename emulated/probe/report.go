@@ -48,6 +48,7 @@ type Report struct {
 	unparsed                int    // lines of the trace that were not understood
 	emulator                []byte // the emulator's own last words, as capped, where it ended or did not start
 	inband                  Inband
+	espi                    *readied // nil where the recipe has no such bus
 	ignored                 []string // the parts of the recipe left out of the run, as they are told
 
 	recipe  platform.Recipe
@@ -247,6 +248,7 @@ const (
 	watches     = "inputs of the main gpio controller the firmware watches for edges"
 	snooped     = "i/o ports of the host the firmware watches for post codes"
 	unavailable = "not available: this emulator has no trace of them"
+	readiedHead = "channels of the eSPI bus the firmware readied"
 	ignoredHead = "parts of the recipe the probe cannot run without the platform tree, left out of the run"
 )
 
@@ -287,7 +289,20 @@ func (r *Report) Write(w io.Writer) {
 	}
 	r.writePins(w, r.morePins)
 	r.writeAddresses(w)
+	if r.espi != nil {
+		if r.espi.not != "" {
+			fmt.Fprintf(w, "%s: not known: %s\n", readiedHead, r.espi.not)
+		} else {
+			list(w, readiedHead, r.espi.channels, false)
+		}
+	}
 	r.inband.write(w)
+}
+
+// readied is the channels of the eSPI bus that the firmware readied, or why they are not known.
+type readied struct {
+	not      string
+	channels []string
 }
 
 // writePins writes the pins the firmware drove, and with more that there were others.

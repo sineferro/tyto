@@ -27,6 +27,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/dirlock"
 )
@@ -111,6 +112,8 @@ type Config struct {
 	// emulator's, which carries every connection of the firmware to the link's peer, and must read it to its end: the
 	// emulator stops while nothing does. Its context ends with the run of the emulator, or a reset of the firmware.
 	Links []func(context.Context, net.Conn)
+	// Chipset is what the host's chipset answers over the recipe's eSPI bus, where it has one.
+	Chipset Chipset
 	seams
 }
 
@@ -119,6 +122,8 @@ type Controller struct {
 	cfg   Config
 	args  []string
 	parts []Part
+	chips *espi.Host // the chipset's end of the eSPI bus, nil for none
+	rom   *os.File   // the chipset's flash, nil for none
 	// reconfigured holds that a CPLD configured itself again, until the node looks.
 	reconfigured chan struct{}
 	lock         *os.File
@@ -147,7 +152,7 @@ type Controller struct {
 	macs    map[string][6]byte // what the start made last had, which nothing changes; before any, those at Open
 	cur     *run               // the process that runs or is being launched
 	last    *run               // the run launched last, which may have ended
-	orders  []order
+	orders  []waits
 	starts  uint64       // the starts ordered
 	packets *net.UDPAddr // nil for no UDP forward
 	words   []Word
@@ -165,7 +170,6 @@ type Controller struct {
 
 	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
-	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
 	portless   bool           // the log says that the emulator has no port for POST codes; the runs' writer's of them alone
 	renewed    bool           // the storage is still to be built for the controller that Renew put in; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
@@ -246,12 +250,16 @@ func Open(cfg Config) (*Controller, error) {
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
 		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}, streams: map[int]context.CancelFunc{}}
+	if cfg.Recipe.ESPI != nil {
+		c.findESPI()
+	}
 	c.http = client(func(ctx context.Context) (net.Conn, error) { return c.Dial(ctx, 443) })
 	c.quitCtx, c.quitStop = context.WithCancel(context.Background())
 	if err := c.prepare(); err != nil {
 		c.quitStop()
 		c.closeLinks()
 		c.wg.Wait()
+		c.closeROM()
 		c.removeSockets()
 		lock.Close()
 		return nil, err
@@ -288,6 +296,9 @@ func (c *Controller) prepare() error {
 		return err
 	}
 	c.noteHeld()
+	if err := c.joinESPI(); err != nil {
+		return err
+	}
 	if c.sum, err = imageSum(c.cfg.Image); err != nil {
 		return err
 	}
@@ -444,7 +455,8 @@ func (c *Controller) Dial(ctx context.Context, port int) (net.Conn, error) {
 // and went with its listener.
 func (c *Controller) removeSockets() {
 	dir := c.cfg.Directory
-	paths := append(c.USBSockets(), c.addr.Name, portPath(dir), filepath.Join(dir, uartSocket), filepath.Join(dir, ssifSocket))
+	paths := append(c.USBSockets(), c.addr.Name, portPath(dir), filepath.Join(dir, espiSocket), filepath.Join(dir, uartSocket),
+		filepath.Join(dir, ssifSocket))
 	for _, a := range c.forwards {
 		paths = append(paths, a.Name)
 	}
@@ -477,6 +489,7 @@ func (c *Controller) Close() {
 	c.hookAwaitTeller()
 	<-c.tellerDone
 	c.once.Do(func() {
+		c.closeROM()
 		c.removeSockets()
 		c.lock.Close()
 	})

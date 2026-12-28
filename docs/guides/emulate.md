@@ -97,8 +97,8 @@ so: the boot stopped there, or its kernel writes to another console. The probe c
 The exit code is 0 when the service root answered and 1 when it did not. A slow or loaded machine needs a longer `--within`
 than the default 5 minutes. To probe again with a change, give your file with `--emulation`: any file `tyto serve` takes
 will do. The probe leaves out of its run the parts that need the platform tree around them, the `pmbus`, `pldm` and
-`cpld-config` parts and the held flashes, and its report lists each by kind and place; the file it prints still holds them,
-so the loop keeps them. The
+`cpld-config` parts, the held flashes and the chipset's flash, and its report lists each by kind and place; the file it prints
+still holds them, so the loop keeps them. The
 [command line reference](../reference/cli.md#tyto-fw-probe) lists the flags.
 
 ## The emulation file
@@ -115,6 +115,7 @@ only you know about the board, then check the roost with `tyto roost check`.
 | `lines` | the pins the firmware drives or reads: power, reset, NMI, power good, the buttons and more |
 | `kcs` or `ssif` | the interface the host talks IPMI to the firmware over |
 | `post-codes` | `true` where the firmware watches the host's I/O port 0x80 |
+| `espi` | that the BMC is wired to the host's chipset by an eSPI bus, the signal that is the chipset's temperature, and the flash that belongs to the chipset |
 | `console` | the BMC's serial port that the host's console arrives on |
 | `i2c` | the parts tyto plays on the board's buses |
 | `clock` | where the firmware keeps its date, for a board without a clock chip in `i2c` |
@@ -146,7 +147,7 @@ The reference holds a file to its form. What tyto can do of it is less, and is l
 | the `chip` of a `pmbus` | `mp5990` and `xdp710`, which take no `shunt`, and `ltc4287`, which needs it; each reads `vin`, `vout`, `iout`, `pin` and `temp` |
 | the `chip` of a `cpld-config` | `lcmxo2-4000hc` and `lcmxo3lf-4300c` |
 | the `rtc` of `clock` | `two-counter` |
-| the `format` of a drive's `holds` | `ffs` |
+| the `format` of a `holds`, of a drive or of the chipset's flash | `ffs` |
 | the `pin` of a line | `gpio`, a bank `A` to `Z` or `AA` to `AC`, and a digit 0 to 7 |
 | `console` | `ttyS0` to `ttyS12`, but for the port of the firmware's own console |
 | `i2c` | on the BMC's board alone, not on that of a second controller |
@@ -232,6 +233,8 @@ From these:
   `the firmware did not answer in time`. A slow or loaded machine can give the same with the right channel.
 - **The host's POST codes**, `post-codes`. Take it from the report's list of the host's I/O ports. A firmware that watches the
   port usually has a service that keeps the codes. See [the host's POST codes](#the-hosts-post-codes).
+- **The eSPI bus**, `espi`. Probe with `--emulation` and a file that says `espi: {}`: the report then lists the channels of
+  the bus that the firmware readied, for which it has a driver. One that readied none has no use for the key.
 - **The console's port**, `console`. The console log shows the port that the firmware's console server takes for the host.
   It is used only with a [host virtual machine](host-vm.md).
 
@@ -358,6 +361,48 @@ What the firmware makes of the codes is its own. An OpenBMC image that keeps the
 its system, with its newest boot first. It sorts them into boots by when it sees the host's power change, so a code that comes
 close to that can be under the boot before, or missing.
 
+## The host on the eSPI bus
+
+Many boards wire the BMC to the host's chipset by eSPI. Where the recipe says `espi`, tyto plays the chipset there:
+
+```yaml
+recipes:
+  - # the recipe's other keys
+    espi:
+      temperature: chipset.temp  # a signal of the machine, in degrees Celsius
+      flash: {size: 64MiB, holds: {component: bios, firmware: fw, format: ffs}}  # left out: the BMC reaches none this way
+```
+
+- **The wires.** The firmware sees the computer's power and resets on the virtual wires: `SLP_S5#`, `SLP_S4#`, `SLP_S3#`,
+  `SUS_STAT#` and `PLTRST#` go up in that order as it is powered on, and down as it is powered off, cycled or loses AC. A reset
+  lowers `PLTRST#` alone, for 10 ms. Before `PLTRST#` goes down the firmware is warned by `HOST_RST_WARN`, and has a second to
+  acknowledge it. One that has not readied the channel is not warned. They follow the machine, whoever turned it on or off, and
+  whether its host is simulated or a [virtual machine](host-vm.md).
+- **OOB messages.** The firmware may ask the chipset for its temperature and its clock. The first is the signal that `temperature`
+  names, in whole degrees, or `ff` where the key is left out or the signal has no valid reading. The second is the computer's
+  clock, in UTC. Any other request is taken and gets no answer.
+- **The chipset's flash.** On a board whose BIOS flash belongs to the chipset, the firmware reads, writes and erases it over the
+  bus. tyto carries each request out on the file `chipset.img` of the controller's directory. As on a chip, a write only
+  clears bits, and an erase sets those of whole blocks, of 4, 64, 128 or 256 KiB. A request past the end fails and changes
+  nothing. All of the flash can be written: tyto has no regions and no lock of the chipset's. When the host reads it is told under
+  [Flash the parts](#flash-the-parts).
+- **A restart** of the firmware, of the node, or another controller in its place finds the wires at the computer as it is then.
+  What passed meanwhile is not played again.
+
+The machine waits for none of this. Only a request over KCS or SSIF and a POST code are held, for at most 3 seconds, until the
+wires show the computer that makes them, so that a firmware sees a boot's `PLTRST#` before the boot's first request or code. An
+emulator that takes the connection and then says nothing holds the first of them, and not the ones after it. One that speaks
+another version of the device's protocol has nothing on its bus, and the node logs that once.
+
+The bus needs an AST2600 and an emulator with the device `espi-extern`. With one that lacks the device, the node logs `the
+emulator has no espi-extern device: nothing is on the firmware's eSPI bus` as it starts, and runs the firmware without it. The
+chipset's flash is then neither built nor read, and the BIOS stays at the version the machine has. With a
+machine type that has no eSPI controller, the emulator refuses to start.
+
+tyto does not play the processors' temperatures. The POST codes go by a [way of their
+own](#the-hosts-post-codes). A BIOS flash that is the BMC's own is a drive with [`holds`](#flash-the-parts), however the board
+brings it to the host.
+
 ## Take an emulated controller out
 
 [`machine-remove`, `machine-reseat` and `machine-replace`](operator.md#replace-the-bmc) work on a controller that runs its firmware
@@ -389,9 +434,15 @@ is taken to be so of real hardware, and was not measured on any.
 The firmware may flash what its board lets it reach. tyto plays the part, and what the part then holds becomes a fact of
 the machine:
 
-- **The host's flash**, a `storage` entry with `holds`. When the firmware asserts its power line for a computer that is off,
-  tyto reads the version on the flash and makes it the machine's active one before the computer starts. A flash that holds
-  no image the part would run leaves the version marked as failed.
+- **The host's flash**, a `storage` entry with `holds`, or the [chipset's](#the-host-on-the-espi-bus), `flash` of `espi`. The host
+  reads it as its POST begins, at each power on and each reset, whoever caused it: tyto makes the version on it the machine's
+  active one before the BIOS asks the BMC for anything. A flash that holds no image the part would run leaves the version marked
+  as failed.
+  - What is on the flash has the last word: a version that the operator gave the part by `machine-firmware` lasts until the next
+    start.
+  - While the controller is out, the flash is not read. The first start with one in reads it.
+  - A recipe with neither `kcs` nor `ssif` gives the BIOS no way to the BMC. There the flash is read only as the firmware
+    asserts its power line for a computer that is off, and not at a reset or an operator's power on.
 - **A PLDM device**, `kind: pldm`. The device takes an image of at most 64 MiB, counts and hashes it, keeps none of it, and
   the version it was told becomes the part's. The firmware must also have an MCTP node on the bus and be told of the
   endpoint, which the file alone does not do.
@@ -427,8 +478,8 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
 - A peer cannot refuse a connection over a link. Where an emulated peer's port refuses, or its firmware is not up, tyto
   drops the stream, but the emulator does not end the firmware's connection: a request there gets no answer and ends at
   its client's own timeout.
-- A snapshot holds no part's flash, and an emulated node takes no snapshot at all. What the firmware and the parts have
-  written stays in the node's directory only. It takes none while its controller is out, or after that was replaced, either.
+- A snapshot holds no part's flash, neither a drive's nor the chipset's, and an emulated node takes no snapshot at all.
+  What the firmware and the parts have written stays in the node's directory only. It takes none while its controller is out, or after that was replaced, either.
 - tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish
   `ForceOff` with success and move no line, and the host stays on. Shut it down through its OS, or hold the machine's power
   button with `machine-button-hold` ([operator.md](operator.md#press-and-hold-a-machines-button)).
@@ -461,8 +512,8 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   directory are not built again and not counted. A recipe whose flashes alone pass it is refused when the file is
   checked; one whose image does, when the drives are built, with "the drives would write past the bound on what one
   build writes", which leaves none.
-- Each flash drive is written in full and each piece of the image copied, so a probe, and a node's first start, take
-  that much disk in their directory: the blank rest of an eMMC drive and the zeros of its pieces take none. A reset to
+- Each flash, the chipset's too, is written in full and each piece of the image copied, so a probe, and a node's first
+  start, take that much disk in their directory: the blank rest of an eMMC drive and the zeros of its pieces take none. A reset to
   factory builds a new set beside the old before it replaces it, so the directory briefly holds both. A new controller's set is built once the old
   one's is gone. A probe removes
   its run directory when it ends; a node keeps its drives until you remove its directory.

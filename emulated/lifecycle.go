@@ -53,6 +53,23 @@ const (
 	seat    // a start beside a computer that ran on
 )
 
+// waits is an order that the loop has not taken, and the number of the starts ordered up to it.
+type waits struct {
+	order
+	number uint64
+}
+
+// moot are the orders that come to nothing where one of the kind follows before the loop has taken them.
+var moot = map[order][]order{
+	start:   {start, seat},
+	seat:    {start, seat},
+	stop:    {start, seat, reset, again},
+	reset:   {reset},
+	again:   {again},
+	factory: {reset, again, factory},
+	renew:   {start, seat, stop, reset, again, factory, renew},
+}
+
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
 type run struct {
 	proc     *qemu.Process
@@ -75,14 +92,19 @@ type run struct {
 	over     bool   // it is a start over, after which a firmware that wipes its environment again boots as it is
 }
 
-// order queues o, and gives the number of starts ordered so far.
+// order queues o, and gives the number of starts ordered so far. What o makes moot is dropped, so that never more than one of a
+// kind waits, however long the loop is held.
 func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
-		c.orders = append(c.orders, o)
+		c.orders = slices.DeleteFunc(c.orders, func(w waits) bool { return slices.Contains(moot[o], w.order) })
 		c.gone = c.gone && o != start && o != seat && o != stop
 		if o == start || o == factory || o == seat {
 			c.starts++
+		}
+		// Nothing that waits behind a stop starts a run, once the starts are gone.
+		if o != stop || !slices.ContainsFunc(c.orders, func(w waits) bool { return w.order == stop }) {
+			c.orders = append(c.orders, waits{o, c.starts})
 		}
 	}
 	starts := c.starts
@@ -140,17 +162,15 @@ func (c *Controller) loop() {
 				return
 			default:
 			}
-			switch o {
+			switch o.order {
 			case start, seat:
-				c.launched++
-				c.launch(c.launched, 0, false, o == start)
+				c.launch(o.number, 0, false, o.order == start)
 			case renew:
 				c.renew()
 			case again:
 				c.restart()
 			case factory:
-				c.launched++
-				c.rebuild(c.launched)
+				c.rebuild(o.number)
 			case stop:
 				c.end()
 			case reset:
@@ -459,6 +479,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	})
 	c.keepParts(r)
 	c.keepUART(r)
+	c.keepESPI(r)
 	w := c.newWire(r, powered)
 	if w != nil && w.rest() != nil {
 		c.lose(r)

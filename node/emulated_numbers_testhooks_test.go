@@ -328,3 +328,26 @@ func TestEmulatedStated(t *testing.T) {
 		}
 	})
 }
+
+// A port whose address was a placeholder, and was then given one, has another with another controller.
+func TestEmulatedPlaceholderReplaced(t *testing.T) {
+	for name, given := range map[string]bool{"given an address": true, "given none": false} {
+		t.Run(name, func(t *testing.T) {
+			cfg, p := emuRig(t, true, append(emuManager(), machines.Replace(levelsFile, firstAt, noMAC))...)
+			e, f := emuUp(t, cfg, p)
+			was := cardsOf(f)[0]
+			if given {
+				adminWant(t, e.n, 200, "PATCH", identityAt, ofResource(emuNIC, "mac", nextAt))
+				was = nextAt
+			}
+			adminWant(t, e.n, 204, "POST", replaceAt, theBMC)
+			card, shown := cardsOf(e.run(t))[0], toldNumbers(t, e.n).Resources[emuNIC]["mac"]
+			if card == was || card == noMAC {
+				t.Errorf("the new one's card has %s, after %s", card, was)
+			}
+			if given && (shown != card || !strings.HasPrefix(card, drawnMAC)) || !given && shown != noMAC {
+				t.Errorf("the machine shows %s, and the card has %s", shown, card)
+			}
+		})
+	}
+}

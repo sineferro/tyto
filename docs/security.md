@@ -52,7 +52,9 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   which the tokens of sessions over Redfish are drawn; and no value of a setting, of an attached image's address or of a pin,
   each of which can be or have a password that a client sent. The rest they do see: serial numbers, addresses, the paths and
   queries that clients asked for, and each fault in force. Give each reader a token of their own, so that one can be ended
-  without the others. No log or list says which token a call bore.
+  without the others. No log or list says which token a call bore. A file that is gone, or that `serve` cannot take, when it is
+  read again ends no token: the last good ones stay in force, which standard error says once. An empty file ends them all. After
+  you took a token out, check that a call with it is answered with 401.
 - **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`). Keep it off any network the
   tool under test can reach; the run's status reports exposure when it is not, whether it speaks TLS or not. It speaks plain
   HTTP, so that anyone on the network's path reads the token, unless `--admin-cert` and `--admin-key` give it a certificate.

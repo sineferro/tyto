@@ -49,29 +49,29 @@ func buildWithin(dir, image string, r *platform.Recipe, version func(component, 
 	if err != nil || !st.Mode().IsRegular() {
 		return ErrImage
 	}
-	names := storageNames(r)
+	all := files(r)
 	var todo []int
-	for i, n := range names {
-		if r.Storage[i].Holds != nil && version == nil {
+	for i, f := range all {
+		if f.Holds != nil && version == nil {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, n)); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(dir, f.name)); errors.Is(err, fs.ErrNotExist) {
 			todo = append(todo, i)
 		} else if err != nil {
 			return ErrDirectory
 		}
 	}
 	for _, i := range todo {
-		if !fits(r.Storage[i], st.Size()) {
+		if !fits(all[i].RecipeStorage, st.Size()) {
 			return ErrImageSize
 		}
-		if h := r.Storage[i].Holds; h != nil && !ffs.Holds(version(h.Component, h.Firmware)) {
+		if h := all[i].Holds; h != nil && !ffs.Holds(version(h.Component, h.Firmware)) {
 			return ErrVersion
 		}
 	}
 	// The flashes' sizes are taken off before anything is written; the eMMCs' blocks as they are written.
 	for _, i := range todo {
-		if s := r.Storage[i]; s.As == platform.StorageFlash {
+		if s := all[i]; s.As == platform.StorageFlash {
 			left -= s.Size
 		}
 	}
@@ -86,23 +86,23 @@ func buildWithin(dir, image string, r *platform.Recipe, version func(component, 
 		return err
 	}
 	for _, i := range todo {
-		part := filepath.Join(dir, names[i]+partSuffix)
+		part := filepath.Join(dir, all[i].name+partSuffix)
 		made = append(made, part)
 		held := ""
-		if h := r.Storage[i].Holds; h != nil {
-			if err := forgetKept(filepath.Join(dir, names[i])); err != nil {
+		if h := all[i].Holds; h != nil {
+			if err := forgetKept(filepath.Join(dir, all[i].name)); err != nil {
 				return fail(err)
 			}
 			held = version(h.Component, h.Firmware)
 		}
-		if err := fill(part, r.Storage[i], img, st.Size(), held, &left); err != nil {
+		if err := fill(part, all[i].RecipeStorage, img, st.Size(), held, &left); err != nil {
 			return fail(err)
 		}
 	}
 	for n, i := range todo {
-		if err := os.Rename(made[n], filepath.Join(dir, names[i])); err != nil {
+		if err := os.Rename(made[n], filepath.Join(dir, all[i].name)); err != nil {
 			for _, j := range todo[:n] {
-				os.Remove(filepath.Join(dir, names[j]))
+				os.Remove(filepath.Join(dir, all[j].name))
 			}
 			return fail(ErrDirectory)
 		}

@@ -143,6 +143,12 @@ func fakeMain() {
 	if n := len(os.Args); n > 2 && os.Args[n-2] == "-trace" && os.Args[n-1] == "help" {
 		listEvents(conf)
 	}
+	if n := len(os.Args); n > 2 && os.Args[n-2] == "-device" && strings.HasSuffix(os.Args[n-1], ",help") {
+		if kind := strings.TrimSuffix(os.Args[n-1], ",help"); kind != conf.NoType {
+			fmt.Println(kind + " options:")
+		}
+		os.Exit(0)
+	}
 	ctl, err := net.Dial("tcp", conf.Ctl)
 	if err != nil {
 		os.Exit(9)

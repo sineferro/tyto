@@ -208,17 +208,21 @@ func printable(text string) error {
 	return nil
 }
 
-// mayState says whether a new part may have text at k beside its serial number.
-func (m *Core) mayState(component string, k statekey.Key, text string) bool {
+// MayState says why a new part may not have text at k beside its serial number.
+func (m *Core) MayState(component string, k statekey.Key, text string) error {
+	return m.mayState(m.pub.cur.Load().Value, component, k, text)
+}
+
+func (m *Core) mayState(get func(statekey.Key) (Value, bool), component string, k statekey.Key, text string) error {
 	part, f := m.parts.partOf(k)
 	if part != component || f == statekey.SerialKind {
-		return false
+		return ErrNoRow
 	}
-	if _, held := m.head.Value(k); held && f == statekey.PartNumberKind {
+	if _, held := get(k); held && f == statekey.PartNumberKind {
 		// The part keeps it at a bundle that has no place for it, so a new part may bring one there too.
-		return printable(text) == nil
+		return printable(text)
 	}
-	return m.parts.Check(k, text) == nil
+	return m.parts.Check(k, text)
 }
 
 // renew gives the part that a puts in its identity: what a states, as the machine started with it written, and what identify

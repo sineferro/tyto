@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package board
+
+import (
+	"bytes"
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/machine"
+)
+
+const failsafe = 30 * time.Second
+
+// computerOf is a machine of one computer, which is on, until the test ends.
+func computerOf(t *testing.T) Machine {
+	t.Helper()
+	const p = "propagate"
+	m, err := machine.New(machine.Config{SKU: "neutral", Clock: clock.NewDriven(time.Unix(0, 0)), History: 1 << 10,
+		Hardware: &platform.Hardware{SKU: "neutral", Computers: map[string]platform.Computer{"host": {}},
+			Power:  platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
+			Wiring: map[string]platform.Wiring{"bmc": {Power: "host"}},
+			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion},
+				ParentEvents: map[string]string{
+					"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}}}},
+		State: map[statekey.Key]machine.Value{
+			statekey.UnitPower: {Text: statekey.Main, Validity: machine.Valid},
+			statekey.Region("host", statekey.PowerRegion): {Text: statekey.PowerOn, Validity: machine.Valid}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Stop)
+	return Machine{Core: m, Computer: "host"}
+}
+
+// waited is a context that tells as something waits for its end.
+type waited struct {
+	context.Context
+	told func()
+}
+
+func (w waited) Done() <-chan struct{} { w.told(); return w.Context.Done() }
+
+func resets(t *testing.T, mo Machine) {
+	t.Helper()
+	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: machine.Reset{Target: "host", Class: machine.DCCycle}}
+	if r := mo.Do(c); r.Outcome != machine.Applied {
+		t.Fatalf("a cycle: %+v", r)
+	}
+}
+
+// What waits for the wires to be set to a machine goes on where that machine was restored, and where the node runs another.
+func TestWiresReached(t *testing.T) {
+	first, second := computerOf(t), computerOf(t)
+	var now atomic.Pointer[Machine]
+	now.Store(&first)
+	e := &Controller{c: &emulated.Controller{}, wires: newWires(), node: Node{Machine: func() Machine { return *now.Load() }}}
+	ctx, cancel := context.WithCancel(t.Context())
+	e.fed.Go(func() { e.followComputer(ctx) })
+	t.Cleanup(func() { cancel(); e.fed.Wait() })
+	// reached is closed as the wait is over, and waits as it has begun.
+	reached := func(mo Machine, seq uint64) (over, waits <-chan struct{}) {
+		done, began := make(chan struct{}), make(chan struct{})
+		in := waited{ctx, sync.OnceFunc(func() { close(began) })}
+		go func() { defer close(done); e.wires.reached(in, mo.Core, seq) }()
+		return done, began
+	}
+	ends := func(what string, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(failsafe):
+			t.Fatalf("%s: the wait did not end", what)
+		}
+	}
+	over := func(mo Machine, seq uint64) <-chan struct{} { done, _ := reached(mo, seq); return done }
+	var snap bytes.Buffer
+	if err := first.Save(&snap, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		resets(t, first)
+	}
+	before := first.View().Seq()
+	ends("reset", over(first, before))
+	img, err := first.Prepare(&snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Install(img, nil); err != nil {
+		t.Fatal(err)
+	}
+	after := first.View()
+	if v, _ := after.Value(statekey.Region("host", statekey.Resets)); after.Seq() <= before || v.Text == "3" {
+		t.Errorf("restored it is at %d with %s resets, after %d", after.Seq(), v.Text, before)
+	}
+	ends("restored", over(first, after.Seq()))
+
+	early, waits := reached(second, second.View().Seq())
+	late, too := reached(first, first.View().Seq()+1) // which the machine stops before
+	for _, began := range []<-chan struct{}{waits, too} {
+		select {
+		case <-began:
+		case <-time.After(failsafe):
+			t.Fatal("a wait for what the wires were not set to never began")
+		}
+	}
+	now.Store(&second)
+	first.Stop()
+	ends("the machine that the node runs now", early)
+	ends("a machine that the node ran before", late)
+	ends("the same, asked for later", over(first, first.View().Seq()+1))
+	resets(t, second)
+	ends("reset after it", over(second, second.View().Seq()))
+}
+
+// A code whose machine the wires are never set to is held for a second, and no longer.
+func TestCodeHeld(t *testing.T) {
+	mo, clk := computerOf(t), emutest.NewSpy(time.Unix(0, 0))
+	e := &Controller{wires: newWires(), clk: clk}
+	done := make(chan struct{})
+	go func() { defer close(done); e.holdCode(t.Context(), mo, 0) }()
+	clk.AwaitArms(t, time.Second, 1)
+	clk.Advance(time.Second - 1)
+	select {
+	case <-done:
+		t.Fatal("the code was not held for a second")
+	default:
+	}
+	clk.Advance(1)
+	select {
+	case <-done:
+	case <-time.After(failsafe):
+		t.Fatal("the code was held for longer than a second")
+	}
+}

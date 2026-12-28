@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish/rfbody"
@@ -23,23 +24,47 @@ const (
 	chassis = root + "/Chassis"
 )
 
-// Own is a number that goes with a controller: what the resource at Path shows of Name, and Text that of the baseline. Alone says
-// that it tells nothing from another, as a placeholder or a model's number.
+// Own is a number that goes with a controller: what the resource at Path shows of Name, Text that of the baseline and Now the
+// present one. Began says that Text tells one controller from another, as no placeholder and no model's number does, and Tells
+// that either text does.
 type Own struct {
-	Path, Name, Text string
-	Key              statekey.Key
-	Alone            bool
+	Path, Name, Text, Now string
+	Key                   statekey.Key
+	Began, Tells          bool
 }
 
 // OwnNumbers are the numbers that the controller id brings with it, in the order of their paths and names: those that the
 // resource of its manager and those below it show, and the service root of the BMC, and that no part has. One that a system or a
 // chassis shows too is the board's, but that a chassis may show the address of a controller in it.
 func (mo *Model) OwnNumbers(id answerer.ID) []Own {
-	out := slices.Clone(mo.owned()[id])
-	for i, o := range out {
-		out[i].Text = mo.began(mo.Machine.Compared(), o.Path, mo.Numbered(o.Path)[o.Name])
+	out, now := slices.Clone(mo.owned()[id]), mo.Machine.Compared()
+	for i := range out {
+		o := &out[i]
+		x := mo.Numbered(o.Path)[o.Name]
+		captured := mo.captured(o.Path, x.Pointer)[x.Pointer]
+		o.Text, o.Now = mo.began(now, o.Path, x), captured
+		if v, held := now.Value(o.Key); held {
+			o.Now = strings.Trim(v.Text, " ")
+		}
+		// What the capture shows alone may look like a number, but what the operator gave in its place is one.
+		tells := func(text string) bool {
+			return (text != captured || !mo.numbers().alone[o.Key]) && tells(o.Key, text)
+		}
+		o.Began = tells(o.Text)
+		o.Tells = o.Began || tells(o.Now)
 	}
 	return out
+}
+
+// tells says whether text at k tells one piece of hardware from another.
+func tells(k statekey.Key, text string) bool {
+	switch machine.KindOf(k) {
+	case statekey.PartNumberKind:
+		return false
+	case statekey.SerialKind:
+		return text != "" && !placeholder(text)
+	}
+	return identity.Digits(machine.Bare(k, text)) != ""
 }
 
 // Owns says whether the controller id brings the number at k with it.
@@ -75,7 +100,7 @@ func (mo *Model) findOwned() map[answerer.ID][]Own {
 			}
 			if x.Of == "" && manages &&
 				(below(path, manager) || id == answerer.BMC && strings.TrimSuffix(path, "/") == root) {
-				out[id] = append(out[id], Own{Path: path, Name: name, Key: x.Key, Alone: mo.numbers().alone[x.Key]})
+				out[id] = append(out[id], Own{Path: path, Name: name, Key: x.Key})
 			}
 		}
 	}

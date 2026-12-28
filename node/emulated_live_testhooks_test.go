@@ -141,6 +141,10 @@ func liveChanges(machineName, file string) []machines.Change {
 			machines.Replace("platforms/host/controllers/bmc/L1.yaml", acts,
 				"  post-code: {resource: \"{system}\", pointer: /SKU, \"off\": \"00\", init: [\"0x01\", \"0x19\"]}\n"+acts))
 	}
+	if machineName == "counted" { // its controller is a part, so that another can be put in its place
+		changes = append(changes, machines.Replace("platforms/counted/hardware.yaml", "  chassis: {kind: chassis}\n",
+			"  chassis: {kind: chassis}\n  bmc: {kind: bmc}\n"))
+	}
 	if !strings.Contains(file, "kind: pmbus") {
 		return changes
 	}

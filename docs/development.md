@@ -23,6 +23,7 @@ Simulator:
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
 - `controller/update`: what a controller does with a firmware image: reading, judging and running an update of it.
 - `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
+- `emulated/espi`: the host's chipset, with its flash, on an emulated controller's eSPI bus.
 - `compare`: the comparison of what is served with a capture.
 Commands:
 

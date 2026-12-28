@@ -173,6 +173,10 @@ example-token-of-the-class
 Each has at least 16 bytes, and none may be the admin's or there twice. Take a line out while the node runs, and that token
 ends while the others go on. Without either setting there are none, and nothing else changes.
 
+The file is read again as calls come. One that is gone by then, or that the node cannot take, as with a line that is too short,
+ends no token: those of the last good file go on, and the node says so once on standard error. An empty file is a good one, and
+ends them all. To be sure that a token has ended, make a call with it: the answer is a 401.
+
 Such a token is enough for every read above but `snapshot`, `snapshot/taken` and `schedule`, for the questions in
 [GraphQL](#ask-in-graphql), and for the document at `openapi.json`, which says of each call whether it is, as
 `x-read-only-token`. Any other call is answered with 403 and `{"reason":"read-only"}`, before its body is read, and changes
@@ -454,7 +458,8 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
 - **400** is the answer to a name that no row of the bundle gives the part, to `serial` in `identity`, to a blank part number, and to
   a text that is not one number of the name's kind, in any notation, a MAC address that is a group's, or a GUID that is made from
-  one. So it is to a serial or part number with a control character or of over 4096 bytes. An address that another
+  one. So it is to a serial or part number with a control character or of over 4096 bytes. The answer names the part and the
+  number, as that to a [change of a number](#change-the-numbers-of-the-hardware) does. An address that another
   part has is accepted, unlike at the start: two cards with one address are a fault that you may want.
 - **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
   controller's, the card of a virtual machine from its next power-on or reset, which a reboot by the guest's own OS is not, and a
@@ -542,10 +547,12 @@ $ curl -s -H "$AUTH" -d '{"component": "bmc", "serial": "SYN-BMC-0002",
   a drawn MAC address is a locally administered one that the machine has nowhere else. The serial number that the first one had
   brings all of its numbers back, but nothing else of it. Which one is the first, and with what numbers, goes by the
   [first boot](#set-the-numbers-up-before-the-first-boot) as for any part: numbers that were set up are the first one's.
-  A placeholder such as `N/A` stays unless a number is stated.
+  A place that holds a placeholder, such as `N/A`, keeps it unless a number is stated. One that was given a number since goes
+  with the rest: the next BMC has another one there.
 - **`resources` states them** in the form of [`machine-identity`](#change-the-numbers-of-the-hardware), by the path of the resource
   and the name of the number, since no row names them. One that is not the controller's own is a 400, as is `resources` for
-  a part that is no controller. A number that a row does give the part goes in `identity`.
+  a part that is no controller. A number that a row does give the part goes in `identity`. A `serial` beside another serial
+  number for the same BMC in `resources` is a 400, `contradicted`. A MAC address that another port has is accepted.
 - **The firmware version is the old one's**, as for any part. `machine-firmware` sets another.
 - **Taken out**, by itself or with the board that carries it, it answers neither Redfish nor IPMI, as one without AC. The computers
   run on, and nothing that only it does happens: no client can switch their power, and its log misses what goes on. For a
@@ -1482,7 +1489,7 @@ The reasons a client can meet:
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
 | `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
-| `contradicted` | 400 | The numbers of a `machine-identity`, or the `resources` of a `machine-replace`, give one number two texts |
+| `contradicted` | 400 | The numbers of a `machine-identity`, or the `serial` and the `resources` of a `machine-replace`, give one number two texts |
 | `baseline-frozen` | 409 | A `machine-baseline` without `again` came after the first boot of a computer, or after another one |
 | `too-many-numbers` | 409 | The machine would hold more numbers, after a `machine-identity`, than a snapshot can |
 | `no-controller` | 400 | The node has no such controller |

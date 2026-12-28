@@ -38,7 +38,7 @@ complete. [host-program.md](guides/host-program.md) says what it is told and wha
 `tyto serve --emulate bmc` runs the BMC from its own firmware image under QEMU in place of the simulated controller,
 behind the same operator API, roost and scenarios. The machine stays tyto's: power, the parts' firmware, the clock and the
 faults are its facts, and the firmware sees them through the lines and buses a board gives it: power and reset lines,
-the KCS channel, the serial port, I2C, flash, eMMC and USB. How the image boots and is wired is an emulation file in the
+the KCS channel, eSPI, the serial port, I2C, flash, eMMC and USB. How the image boots and is wired is an emulation file in the
 roost's platform tree. [emulate.md](guides/emulate.md) says how to run one.
 
 ## Surfaces

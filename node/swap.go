@@ -4,6 +4,7 @@ package node
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -56,8 +57,9 @@ func (n *Node) exchange(a machine.Act, part string) machine.Result {
 		}
 		a = rp
 	}
+	c := machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a}
 	do := func() machine.Result {
-		r := mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a})
+		r := mo.m.Do(c)
 		crashPoint(n.index, "act")
 		if replaces && r.Outcome == machine.Applied {
 			n.att.Armed.ClearPart(part)
@@ -81,11 +83,11 @@ func (n *Node) exchange(a machine.Act, part string) machine.Result {
 	if dark && !slices.Contains(ids, string(answerer.BMC)) {
 		ids = append(ids, string(answerer.BMC))
 	}
-	by, was := map[string]string{}, map[string]bool{}
+	by, was, takes := map[string]string{}, map[string]bool{}, mo.m.Takes(c)
 	for _, id := range ids {
 		release := l.holdOne(id)
 		defer func() { release(by[id]) }() // deferred, as in acHeld
-		if was[id] = mo.m.Out(id); !replaces {
+		if was[id] = mo.m.Out(id); !replaces && takes {
 			served[id].LosePower()
 		}
 	}
@@ -165,6 +167,17 @@ func (n *Node) renew(l *life, id string, a machine.Replace) {
 // serial number alone here, and the machine draws the rest.
 func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]string) error {
 	mo, t := n.model, n.treeNow()
+	if a.Serial != "" {
+		if err := machine.Fits(statekey.Serial(a.Component), "", a.Serial); err != nil {
+			return operator.At(operator.NumberAt{Part: a.Component, Name: "serial"}, operator.Invalid("invalid", err))
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(a.Identity)) {
+		if err := mo.m.MayState(a.Component, k, a.Identity[k]); err != nil {
+			at := operator.NumberAt{Part: a.Component, Name: strings.TrimPrefix(k.Name(), a.Component+".")}
+			return operator.At(at, operator.Invalid("invalid", err))
+		}
+	}
 	var own, firmwares []blueprint.Own
 	for _, id := range mo.m.Bodied(a.Component) {
 		for _, o := range mo.made.OwnNumbers(answerer.ID(id)) {
@@ -194,6 +207,9 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 			if said, twice := stated[k]; twice && machine.WrittenAs(k, said, text) != said {
 				return operator.At(at, operator.Invalid("contradicted"))
 			}
+			if name == "serial" && a.Serial != "" && !machine.Same(k, a.Serial, text) {
+				return operator.At(at, operator.Invalid("contradicted"))
+			}
 			stated[k] = machine.Bare(k, text)
 		}
 	}
@@ -208,13 +224,19 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 		}
 		return nil
 	}
-	first, serials := map[statekey.Key]string{}, map[statekey.Key]string{}
+	first, given, serials := map[statekey.Key]string{}, map[statekey.Key]string{}, map[statekey.Key]string{}
+	was := "" // the serial number that a place without one in the baseline was given
 	for _, o := range own {
 		switch {
-		case o.Name == "serial" && !o.Alone:
+		case !o.Tells:
+		case o.Name == "serial" && o.Began:
 			serials[o.Key] = o.Text
-		case (o.Name == "mac" || o.Name == "uuid") && !o.Alone:
+		case o.Name == "serial":
+			serials[o.Key], was = "", cmp.Or(was, o.Now)
+		case o.Began:
 			first[o.Key] = o.Text
+		default:
+			given[o.Key] = o.Now
 		}
 	}
 	began := mo.made.Began()
@@ -223,7 +245,7 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 		started = cmp.Or(started, serials[k])
 	}
 	for _, o := range firmwares {
-		if o.Name == "serial" && !o.Alone {
+		if o.Name == "serial" && o.Began {
 			started = cmp.Or(started, o.Text)
 		}
 	}
@@ -233,9 +255,9 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 				a.Serial = cmp.Or(a.Serial, stated[o.Key])
 			}
 		}
-		a.Serial = cmp.Or(a.Serial, mo.m.NextSerial(a.Component, started))
+		a.Serial = cmp.Or(a.Serial, mo.m.NextSerial(a.Component, cmp.Or(started, was)))
 	}
-	a.Places = maps.Clone(first)
+	a.Places = map[statekey.Key]string{}
 	if a.First = a.Serial == started; a.First {
 		for _, o := range own {
 			if _, held := mo.m.View().Value(o.Key); held && o.Text != "" {
@@ -253,7 +275,13 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 		for _, text := range first {
 			has[machine.AddressOf(identity.Digits(text))] = true
 		}
-		a.Places = mo.m.Drawn(a.Component, a.Serial, first, stated, func(address string) bool { return has[address] })
+		taken := func(address string) bool { return has[address] }
+		a.Places = mo.m.Drawn(a.Component, a.Serial, first, stated, taken)
+		for _, text := range a.Places {
+			has[machine.AddressOf(identity.Digits(text))] = true
+		}
+		// By themselves, so that the others are drawn as they would be without them.
+		maps.Copy(a.Places, mo.m.Drawn(a.Component, a.Serial, unbegun(given), stated, taken))
 	}
 	for k, text := range serials {
 		a.Places[k] = machine.WrittenAs(k, text, a.Serial)
@@ -266,4 +294,22 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 	a.Places = n.everywhere(statement{changed: a.Places, still: map[statekey.Key]string{}})
 	mo.made.Renumbered()
 	return nil
+}
+
+// unbegun are texts to draw by where the baseline has no number: the same for the places that were given one number, and none
+// that tells what it was, so that a serial number brings the same numbers whichever controller it follows.
+func unbegun(given map[statekey.Key]string) map[statekey.Key]string {
+	out, texts := map[statekey.Key]string{}, map[string]string{}
+	for _, k := range slices.Sorted(maps.Keys(given)) {
+		number := identity.Digits(machine.Bare(k, given[k]))
+		if _, has := texts[number]; !has {
+			form := "00:00:00:00:00:%02x"
+			if machine.KindOf(k) == statekey.UUIDKind {
+				form = "00000000-0000-0000-0000-%012x"
+			}
+			texts[number] = fmt.Sprintf(form, len(texts)+1)
+		}
+		out[k] = texts[number]
+	}
+	return out
 }

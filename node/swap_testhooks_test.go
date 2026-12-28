@@ -198,9 +198,47 @@ func TestBMCNumbersStated(t *testing.T) {
 	if _, state := machineHolds(t, r.n); state[statekey.Serial("bmc").String()] != "B-1" {
 		t.Error("the machine does not hold the serial number of its BMC")
 	}
-	adminWant(t, r.n, 204, "POST", replaceAt, body("B-2", countedBMC, "serial", "B-3"))
+	seq = adminRead[operator.MachineState](t, r.n, "machine").Seq
+	twice := `{"reason":"contradicted","resource":"` + countedBMC + `","name":"serial"}` + "\n"
+	if code, got := adminSend(t, r.n, "POST", replaceAt, body("B-2", countedBMC, "serial", "B-3")); code != 400 || got != twice {
+		t.Errorf("two serial numbers for the one = %d %s, want 400 %s", code, got, twice)
+	}
+	if got := adminRead[operator.MachineState](t, r.n, "machine").Seq; got != seq {
+		t.Errorf("the refused call went from %d to %d", seq, got)
+	}
+	adminWant(t, r.n, 204, "POST", replaceAt, body("B-3", countedBMC, "serial", " B-3 "))
 	boots(t, r.n)
 	shows(t, "a serial number where there was none", r, map[string]string{countedBMC + "#/SerialNumber": "B-3"})
+}
+
+// What is wrong with a number of a new part has the answer that it has where the part keeps its place.
+func TestNumbersRefusedAlike(t *testing.T) {
+	r := modelServed(t, modelledCfg(t, machines.Named(t, "integrity"), "b1"))
+	seq := adminRead[operator.MachineState](t, r.n, "machine").Seq
+	for what, c := range map[string][2]string{
+		"a control character in a serial number": {"serial", `A\u0001B`},
+		"a control character in a part number":   {"part-number", `A\u0001B`},
+		"a blank part number":                    {"part-number", " "},
+		"no address":                             {"mac.P1", "N/A"},
+		"the address of a group":                 {"mac.P1", "03:00:5E:00:40:01"},
+		"a number that no row gives":             {"mac.P7", "02:00:5E:00:40:01"},
+	} {
+		name, text := c[0], c[1]
+		with := `"identity":{"` + name + `":"` + text + `"}`
+		if name == "serial" {
+			with = `"serial":"` + text + `"`
+		}
+		want := `{"reason":"invalid","part":"nic1","name":"` + name + `"}` + "\n"
+		for call, b := range map[[2]string]string{{"PATCH", identityAt}: `{"parts":{"nic1":{"` + name + `":"` + text + `"}}}`,
+			{"POST", replaceAt}: `{"component":"nic1",` + with + `}`} {
+			if code, got := adminSend(t, r.n, call[0], call[1], b); code != 400 || got != want {
+				t.Errorf("%s: %s = %d %s, want 400 %s", what, call[1], code, got, want)
+			}
+		}
+	}
+	if got := adminRead[operator.MachineState](t, r.n, "machine").Seq; got != seq {
+		t.Errorf("the refused calls went from %d to %d", seq, got)
+	}
 }
 
 // A manager whose numbers are its own shows those of the new one, and the first one's serial number brings the first's back.
@@ -692,5 +730,37 @@ func TestBMCNumbersAcrossLevels(t *testing.T) {
 			to("b1")
 			is("another, put in at b2,", "SYN-BMC-0002", drawn)
 		})
+	}
+}
+
+// An act that the machine refuses takes nothing from a BMC: the flags that IPMI set, which a loss of power ends, stand.
+func TestRefusedActKeepsBootFlags(t *testing.T) {
+	r := modelServed(t, levelRig(t, "host", machines.Replace("platforms/host/hardware.yaml", "power:\n",
+		"components:\n  bmc: {kind: bmc}\npower:\n")))
+	l := lanOf(t, r)
+	valid := func(what string) bool {
+		t.Helper()
+		got := l.Answers(what, l.Operates(), 0, 0, 0x09, 5, 0, 0) // Get System Boot Options, the flags
+		return len(got) > 2 && got[2]&0x80 != 0
+	}
+	l.Answers("flags", l.Operates(), 0, 0, 0x08, 5, 0xa0, 0x04, 0, 0, 0)
+	if !valid("as set") {
+		t.Fatal("the flags are not valid as they are set")
+	}
+	for what, act := range map[string]machine.Act{
+		"no removal": machine.Fault{Target: "bmc", Name: statekey.FaultAbsent, Arg: "of no such form"},
+		"no cycle":   machine.Reset{Target: "host", Class: machine.ACCycle, Forced: true},
+	} {
+		if got := r.n.act(act); got.Outcome != machine.Invalid {
+			t.Fatalf("%s: %+v", what, got)
+		}
+		if !valid(what) {
+			t.Errorf("%s ends the flags", what)
+		}
+	}
+	adminWant(t, r.n, 204, "POST", reseatAt, theBMC)
+	boots(t, r.n)
+	if valid("reseated") {
+		t.Error("the flags outlast the power of the BMC")
 	}
 }

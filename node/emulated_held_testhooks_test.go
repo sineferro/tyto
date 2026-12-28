@@ -199,7 +199,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				t.Errorf("the active BIOS = %+v, want %+v kept", got, was)
 			}
 			log := e.n.cfg.Log.(*guardedBuffer).String()
-			if n := strings.Count(log, "could not be read at the host's power on"); n != 1 {
+			if n := strings.Count(log, "could not be read at the host's start"); n != 1 {
 				t.Errorf("logged %d times", n)
 			}
 			if _, presses := found(e); len(presses) != 2 {
@@ -219,7 +219,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				pressed(t, e, f, words)
 			}
 			log := e.n.cfg.Log.(*guardedBuffer).String()
-			if n := strings.Count(log, "could not be read at the host's power on"); n != 2 {
+			if n := strings.Count(log, "could not be read at the host's start"); n != 2 {
 				t.Errorf("logged %d times, want once for each time it went", n)
 			}
 		})

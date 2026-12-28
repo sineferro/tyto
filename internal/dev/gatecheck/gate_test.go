@@ -324,10 +324,10 @@ func TestParseGates(t *testing.T) {
 		want := ids("T-EMUC", 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 33, 34, 35, 44, 45, 46, 51,
 			54, 56, 57, 61, 62, 63, 65, 66, 67, 68, 70, 71, 90, 91, 92, 93, 94, 104, 105, 107, 108, 117, 118, 119,
 			120, 121, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 150, 151, 152, 153, 154, 155, 156,
-			157, 158, 159, 163, 164, 165, 166, 169, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189,
-			190, 16)
-		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/ffs", "./emulated/i2c", "./emulated/mctp",
-			"./emulated/probe", "./internal/command", "./machine", "./node"}
+			157, 158, 159, 163, 164, 165, 166, 169, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
+			192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 16)
+		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/espi", "./emulated/ffs", "./emulated/i2c",
+			"./emulated/mctp", "./emulated/probe", "./internal/command", "./machine", "./node"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
 		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
 			!reflect.DeepEqual(e.Cases, cases) {

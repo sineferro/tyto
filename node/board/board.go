@@ -88,8 +88,9 @@ type Controller struct {
 	fed      sync.WaitGroup
 	recipe   *platform.Recipe
 	moved    chan struct{} // gets a value as the machine is replaced, for the console that follows it
-	unread   bool          // the last power on could not read a part's flash, which was logged; the operator's lock holds it
+	unread   bool          // a part's flash could not be read at the last start, which was logged; the operator's lock holds it
 	bios     *inflight     // the BIOS's asks
+	wires    *wires        // how far the eSPI bus was set to the machine
 	// ask is the in-band request of the controller, which a test replaces.
 	ask func(context.Context, emulated.Request) (emulated.Reply, error)
 }
@@ -102,6 +103,9 @@ func (e *Controller) Begin() {
 		ctx, e.stopFeed = context.WithCancel(context.Background())
 		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 || e.recipe.PostCodes {
 			e.fed.Go(func() { e.feed(ctx) })
+		}
+		if e.c.OnESPI() {
+			e.fed.Go(func() { e.followComputer(ctx) })
 		}
 		if e.recipe.Console != "" {
 			e.fed.Go(func() { e.followConsole(ctx) })
@@ -265,12 +269,16 @@ func (e *Controller) Close() {
 func Open(id answerer.ID, node Node, cfg emulated.Config, user, password string) (*Controller, error) {
 	b := &Controller{node: node, id: id, clk: cfg.Clock, sf: surf.New(node.Clock, platform.Surface{}, nil, nil),
 		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), bios: newInflight(), recipe: cfg.Recipe,
-		given: make([]image, len(cfg.Recipe.I2C)), moved: make(chan struct{}, 1), user: user, password: password}
+		given: make([]image, len(cfg.Recipe.I2C)), moved: make(chan struct{}, 1), wires: newWires(),
+		user: user, password: password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg.Time, cfg.Tell, cfg.Version = b.date, b.word, b.activeVersion
 	if id == answerer.BMC {
 		// Only the BMC's firmware sets the controller's clock that the node shows; another's setting stays its own.
 		cfg.TimeSet, cfg.Typed = b.dateSet, b.typed
+	}
+	if cfg.Recipe.ESPI != nil {
+		cfg.Chipset = b.chipset()
 	}
 	c, err := emulated.Open(cfg)
 	if err != nil {
