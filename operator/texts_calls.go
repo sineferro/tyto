@@ -193,14 +193,14 @@ var callTexts = map[string]callText{
 			"of the old one go with it: a bad seat, a poor health, a hold on its signals. So do its attestation " +
 			"symptoms and the firmware that waited. A new BMC, or another controller, holds nothing of the old one's: no " +
 			"account that a client made, setting, certificate, log entry, session, task or update. The computers run on. " +
-			"It needs no serial number here.",
+			"It needs no serial number here. One that runs its firmware in an emulator starts from a fresh copy of its image.",
 		example: `{"component":"gpu1","serial":"S0002"}`,
-		refuses: []string{"bad-body", "invalid", "contradicted", "bmc-emulated-simulated", "hmc-emulated-simulated"},
+		refuses: []string{"bad-body", "invalid", "contradicted", "emulated-own-number"},
 		means: map[string]string{
 			"invalid": "The machine has no such part, or states no serial number for it, or the part cannot have the " +
 				"serial number, the identity or the numbers of resources given.",
-			"bmc-emulated-simulated": "The part is a BMC that runs its firmware in an emulator, or carries one.",
-			"hmc-emulated-simulated": "The part is an HMC that runs its firmware in an emulator, or carries one.",
+			"emulated-own-number": "The new controller runs its firmware in an emulator, and the firmware has that number of " +
+				"its own. The answer names it.",
 		},
 	},
 	"machine-baseline": {
@@ -241,13 +241,9 @@ var callTexts = map[string]callText{
 	"machine-remove": {
 		group: groupParts, summary: "Take a part out",
 		text: "Takes a part out of the machine, with all that it carries. It is absent until `machine-reseat` or " +
-			"`machine-replace`. A flash of it is cut off. A BMC that is out answers nothing, and the computers run on.",
-		example: `{"component":"gpu1"}`,
-		refuses: []string{"bad-body", "invalid", "bmc-emulated-simulated", "hmc-emulated-simulated"},
-		means: map[string]string{
-			"bmc-emulated-simulated": "The part is a BMC that runs its firmware in an emulator, or carries one.",
-			"hmc-emulated-simulated": "The part is an HMC that runs its firmware in an emulator, or carries one.",
-		},
+			"`machine-replace`. A flash of it is cut off. A BMC that is out answers nothing, and the computers run on. " +
+			"The emulator of one that runs its firmware in one is stopped until it is back.",
+		example: `{"component":"gpu1"}`, refuses: []string{"bad-body", "invalid"},
 	},
 	"machine-misseat": {
 		group: groupParts, summary: "Seat a part badly",
@@ -402,14 +398,14 @@ var callTexts = map[string]callText{
 			"them, and firmware that waits for its reset becomes active. The computers run on. A controller that runs its " +
 			"firmware in an emulator is started again with the addresses that `machine/identity` has under `waiting`.",
 		example: `{"controller":"bmc"}`,
-		refuses: []string{"bad-body", "no-controller", "controller-lost", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-controller", "controller-lost", "controller-dark", "bmc-emulated-simulated"},
 	},
 	"controller-factory-default": {
 		group: groupControllers, summary: "Reset a controller to factory",
 		text: "Resets a controller and clears what was stored in it. The settings that clients made go, the " +
 			"accounts are those that it started with, and there is no lockdown.",
 		example: `{"controller":"bmc"}`,
-		refuses: []string{"bad-body", "no-controller", "controller-lost", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-controller", "controller-lost", "controller-dark", "bmc-emulated-simulated"},
 	},
 	"controller-lockdown": {
 		group: groupControllers, summary: "Lock the BMC against writes",
@@ -704,7 +700,8 @@ var reasonTexts = map[string]reasonText{
 	"surface-absent":    {409, "The controller has no such surface at the bundle that the node is at."},
 	"controller-lost": {409, "The controller runs its firmware in an emulator that was lost or did not start. " +
 		"An AC cycle starts it again."},
-	"controller-dark": {409, "The part that holds the controller's own firmware is dead."},
-	"schedule-full":   {409, "256 acts wait already, which is the most that can."},
-	"not-pending":     {409, "The act does not wait any more: it is being made, or it is over."},
+	"controller-dark": {409, "The part that holds the controller's own firmware is dead, or the controller is out of " +
+		"the machine."},
+	"schedule-full": {409, "256 acts wait already, which is the most that can."},
+	"not-pending":   {409, "The act does not wait any more: it is being made, or it is over."},
 }

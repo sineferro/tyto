@@ -39,6 +39,12 @@ func (mo Machine) acOff() bool {
 	return v.Text == statekey.ACOff
 }
 
+// powered says whether the controller has power: the machine has AC, and the controller is in it.
+func (e *Controller) powered() bool {
+	mo := e.node.Machine()
+	return !mo.acOff() && !mo.Out(string(e.id))
+}
+
 // Node is what a controller takes of the node it is in. Each func may be called from any goroutine. None but Acting takes the
 // operator's lock, and the methods of a Controller that say they require it are called inside Acting, or by a node that holds
 // what Acting takes.
@@ -86,7 +92,7 @@ type Controller struct {
 	ask func(context.Context, emulated.Request) (emulated.Reply, error)
 }
 
-// Begin starts the controller where the machine has AC, and the parts that it finds on its buses. It requires the operator's
+// Begin starts the controller where it has power, and the parts that it finds on its buses. It requires the operator's
 // lock held.
 func (e *Controller) Begin() {
 	if e.stopFeed == nil {
@@ -103,32 +109,59 @@ func (e *Controller) Begin() {
 			_ = mo.AttachBIOS(mo.Computer, e)
 		}
 	}
-	if !e.node.Machine().acOff() {
+	if e.powered() {
 		e.run = e.c.Start()
 	}
 }
 
 // Around carries out act, a machine act that may take, give back or cycle AC (cuts says that it takes it, cycles that it is a
-// cycle of it), and then follows AC as the act left it: the controller is started where AC came back or an applied cycle took
-// and returned it, stopped first where it ran, and stopped where AC went. It requires the operator's lock held.
+// cycle of it), and then has the controller follow its power as the act left it. It requires the operator's lock held.
 func (e *Controller) Around(cuts, cycles bool, act func() machine.Result) machine.Result {
-	if cuts || cycles {
+	off := e.node.Machine().acOff()
+	return e.across(cuts || cycles, cycles, act, func(r machine.Result) {
+		if !off && (e.node.Machine().acOff() || cycles && r.Outcome == machine.Applied) {
+			e.unpower()
+		}
+	}, e.c.Start)
+}
+
+// Exchange is Around for an act that takes the controller out of the machine or puts it in, by itself or with what carries it,
+// while the computers and the parts run on. In, it has lost its power, and another one, where another says that the act puts
+// that in, is as one that has never run.
+func (e *Controller) Exchange(in, another bool, act func() machine.Result) machine.Result {
+	return e.across(true, in, act, func(r machine.Result) {
+		if another && r.Outcome == machine.Applied {
+			e.late = 0
+			e.c.Renew()
+		}
+	}, e.c.Seat)
+}
+
+// across carries out act, with nothing asked of the firmware meanwhile where quiet is set, and then follows the controller's
+// power as the act left it: the controller is started, by start, where its power came back or an applied cycle took and returned
+// it, stopped first where it ran, and stopped where its power went. between comes after the stop and before the start. An act
+// that panics is followed as an applied one, since the machine may have taken it.
+func (e *Controller) across(quiet, cycles bool, act func() machine.Result, between func(machine.Result),
+	start func() uint64) (r machine.Result) {
+	if quiet {
 		// A write relayed to a firmware that answers nothing holds the BMC's turn, which the act waits for.
 		defer e.asks.hold()()
 	}
-	off := e.node.Machine().acOff()
-	r := act()
-	on, cycled := !e.node.Machine().acOff(), cycles && r.Outcome == machine.Applied
-	if !off && (!on || cycled) {
-		e.c.Stop()
-		e.run = 0 // a word of the stopped run that was on its way is of no run the node has
-		e.cut()
-		e.unpower()
-	}
-	if on && (off || cycled) {
-		e.run = e.c.Start()
-	}
-	return r
+	was := e.powered()
+	r.Outcome = machine.Applied
+	defer func() {
+		on, cycled := e.powered(), cycles && r.Outcome == machine.Applied
+		if was && (!on || cycled) {
+			e.c.Stop()
+			e.run = 0 // a word of the stopped run that was on its way is of no run the node has
+			e.cut()
+		}
+		between(r)
+		if on && (!was || cycled) {
+			e.run = start()
+		}
+	}()
+	return act()
 }
 
 // answers has the node's sockets suit the firmware: they refuse where it does not answer.
@@ -308,7 +341,7 @@ func (e *Controller) heard(w emulated.Word) {
 		}
 	case emulated.Ready:
 		// A run that was ended may have answered before its end and been told after it: its answer is not the firmware's now.
-		if w.Run == e.run && !e.node.Machine().acOff() {
+		if w.Run == e.run && e.powered() {
 			e.answers(true)
 		}
 		switch e.late {

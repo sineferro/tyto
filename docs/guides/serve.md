@@ -918,7 +918,8 @@ console's last text (64 KiB at most) is written to `console.log` in the controll
 directory, and the log says where. Each start removes the file of the start before.
 
 A controller that is lost stays so until an AC cycle, or AC lost and restored, starts it again: its process ended, its monitor
-broke, it could not be started, or its storage could not be built again. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
+broke, it could not be started, or its storage could not be built again. Taking it out and putting it back starts it too, and so
+does replacing it. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
 `controller-factory-default`, made by a scenario or the schedule too, are refused with 409 and the reason `controller-lost`. A
 lost BMC refuses each Redfish connection and answers no IPMI datagram. What a client asks of a lost HMC through a simulated BMC
 gets the BMC's own not-ready answer.
@@ -987,8 +988,7 @@ faults `status`, `tls`, `truncate`, `expire` and `stale-etag`, `ipmi-code`, `ipm
 `method`, `path`, `netFn` or `command`, a `hang` with `bytes`, pins and desync. The calls on the simulated controller are
 refused with the reason `bmc-emulated-simulated`: the session timeout, `controller-lockdown`, `controller-unlock`,
 `controller-reports`, `controller-log`, `controller-apply-fails`, a call on any controller but the BMC's reset, `surface-set`,
-`machine-remove` and `machine-replace` of the BMC's part or of one that carries it, the update expectations, refusals and
-stalls, the attestation symptoms, a level move, `snapshot`,
+the update expectations, refusals and stalls, the attestation symptoms, a level move, `snapshot`,
 `snapshot-take` and the restore, and the request logs `requests`, `redfish-requests` and `ipmi-requests`, which only the
 simulated controller keeps. The node's clock cannot be scaled or advanced, since the firmware runs on wall time.
 
@@ -1005,6 +1005,10 @@ clock; without either the firmware is given no date. With a `clock`, the firmwar
 reset, whose registers the emulator has cleared by then: a set in the 5 s before a reset or an AC loss can be lost. The acts
 on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the BMC is a reset
 of the emulated machine, which ends the connections the firmware held.
+
+`machine-remove` of an emulated controller, or of a part that carries it, stops its emulator until `machine-reseat` or
+`machine-replace`, whatever else is done meanwhile, and the computer runs on. Put back, it starts on its flash as it left it; a
+new one starts from a fresh copy of the image ([emulate.md](emulate.md#take-an-emulated-controller-out)).
 
 The firmware has the MAC addresses of its network ports from the machine, each time it is started. Where
 [`machine-identity`](operator.md#change-the-numbers-of-the-hardware) gave one another address, the operator's reset, and a reboot

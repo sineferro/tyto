@@ -85,14 +85,58 @@ func (c *Controller) rebuild(number uint64) {
 	if last != nil {
 		last.gs.Wait()
 	}
+	if c.rebuilt(number) && running {
+		c.launch(number, 0, false, false)
+	}
+}
+
+// rebuilt builds the storage anew for the start of the number, and says whether it could, which it tells where not.
+func (c *Controller) rebuilt(number uint64) bool {
 	if err := c.fresh(); err != nil {
 		c.logLine("the storage of the emulator could not be built again from the image")
 		c.fail(Unbuilt, number)
+		return false
+	}
+	c.renewed = false
+	return true
+}
+
+// Renew makes the controller another one of its kind, which has never run: it kills the emulator and removes the storage, and
+// the next start builds it from the image, or launches nothing where it cannot. It returns at once.
+func (c *Controller) Renew() {
+	c.interrupt()
+	c.order(renew)
+}
+
+// renew carries out Renew. The old files go now, so that no other run of the program finds them; one that would not go is
+// replaced by the build.
+func (c *Controller) renew() {
+	defer c.hookRebuilt()
+	c.mu.Lock()
+	last := c.last
+	c.mu.Unlock()
+	c.end()
+	if last != nil {
+		last.gs.Wait()
+	}
+	c.renewed = true
+	dir, err := os.MkdirTemp(c.cfg.Directory, "replaced*"+partSuffix)
+	if err != nil {
 		return
 	}
-	if running {
-		c.launch(number, 0, false, false)
+	defer os.RemoveAll(dir)
+	_ = swap(dir, c.cfg.Directory, c.ownStorage(), nil)
+}
+
+// ownStorage is the names of the storage files that are the controller's: a part's flash is the part's own.
+func (c *Controller) ownStorage() []string {
+	var names []string
+	for i, n := range storageNames(c.cfg.Recipe) {
+		if c.cfg.Recipe.Storage[i].Holds == nil {
+			names = append(names, n)
+		}
 	}
+	return names
 }
 
 // fresh builds the storage as at the first start, with the boot environment written, beside the old, and puts it in its
@@ -106,20 +150,14 @@ func (c *Controller) fresh() error {
 		return ErrDirectory
 	}
 	defer os.RemoveAll(dir)
-	// A part's flash is the part's own: it is not built again.
 	if err := build(dir, c.cfg.Image, c.cfg.Recipe, nil); err != nil {
 		return err
 	}
 	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs(), c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
 		return err
 	}
-	var names []string
-	for i, n := range storageNames(c.cfg.Recipe) {
-		if c.cfg.Recipe.Storage[i].Holds == nil {
-			names = append(names, n)
-		}
-	}
-	if err := swap(dir, c.cfg.Directory, names); err != nil {
+	names := c.ownStorage()
+	if err := swap(dir, c.cfg.Directory, names, names); err != nil {
 		return ErrDirectory
 	}
 	return nil
@@ -128,29 +166,29 @@ func (c *Controller) fresh() error {
 // asideDir is where swap keeps the old files, in the directory it takes the new ones from, until every new one is in place.
 const asideDir = "aside"
 
-// swapSteps is the renames that put the files of names in from in their places in to, in order: each old file aside, each new
+// swapSteps is the renames that put the files of fresh in from in their places in to, in order: each file of old aside, each new
 // one in its place, and last the aside directory renamed, until when a swap that was killed is taken back.
-func swapSteps(from, to string, names []string) [][2]string {
+func swapSteps(from, to string, old, fresh []string) [][2]string {
 	aside := filepath.Join(from, asideDir)
 	var steps [][2]string
-	for _, n := range names {
+	for _, n := range old {
 		steps = append(steps, [2]string{filepath.Join(to, n), filepath.Join(aside, n)})
 	}
-	for _, n := range names {
+	for _, n := range fresh {
 		steps = append(steps, [2]string{filepath.Join(from, n), filepath.Join(to, n)})
 	}
 	return append(steps, [2]string{aside, filepath.Join(from, "replaced")})
 }
 
-// swap puts the files of names in from, a directory of to's that sweep takes, in their places in to. On a failure every step
-// is taken back, and after a kill the next sweep puts the old files back, so that the storage is never part new and part old;
-// only a failure of a rename back, in the same directory as the one that worked, leaves it mixed.
-func swap(from, to string, names []string) error {
+// swap puts the files of fresh in from, a directory of to's that sweep takes, in to, in the place of those of old. On a failure
+// every step is taken back, and after a kill the next sweep puts the old files back, so that the storage is never part new and
+// part old; only a failure of a rename back, in the same directory as the one that worked, leaves it mixed.
+func swap(from, to string, old, fresh []string) error {
 	if err := os.Mkdir(filepath.Join(from, asideDir), 0o700); err != nil {
 		return err
 	}
 	var made [][2]string
-	for _, s := range swapSteps(from, to, names) {
+	for _, s := range swapSteps(from, to, old, fresh) {
 		err := os.Rename(s[0], s[1])
 		switch {
 		case err == nil:

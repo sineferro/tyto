@@ -528,16 +528,22 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				f.AwaitN("qom-set", strings.Count(linesFile, "pin:")) // the lines are at rest again
 				unordered(t, e, f, words)
 			})
-			t.Run("released after a factory default, a computer that runs is left on", func(t *testing.T) {
-				e, _, _ := heldRig(t, levelled)
-				words := logLines(t)
-				running(t, e, words)
-				n := e.clk.Armed(20 * time.Millisecond)
-				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/factory-default", bmcBody)
-				f := e.run(t)
-				e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
-				unordered(t, e, f, words)
-			})
+			for what, call := range map[string][2]string{
+				"a factory default": {"/admin/v1/controller/factory-default", bmcBody},
+				"a reseat":          {reseatAt, theBMC},
+				"a replacement":     {replaceAt, theBMC},
+			} {
+				t.Run("released after "+what+", a computer that runs is left on", func(t *testing.T) {
+					e, _, _ := heldRig(t, levelled)
+					words := logLines(t)
+					running(t, e, words)
+					n := e.clk.Armed(20 * time.Millisecond)
+					adminWant(t, e.n, 204, "POST", call[0], call[1])
+					f := e.run(t)
+					e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
+					unordered(t, e, f, words)
+				})
+			}
 			t.Run("a press line orders nothing of a computer that runs", func(t *testing.T) {
 				e, f, _ := heldRig(t, nil)
 				words, took := logLines(t), countTaken(e)

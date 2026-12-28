@@ -166,6 +166,7 @@ type Controller struct {
 	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
 	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
+	renewed    bool           // the storage is still to be built for the controller that Renew put in; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
 	tellerDone chan struct{}
 	once       sync.Once
@@ -363,6 +364,10 @@ func resolve(addr string) (*net.UDPAddr, error) {
 // until its loss is taken: a Start before that launches nothing, and the word of the loss comes after it. One made once Lost
 // is true, or the word was told, launches.
 func (c *Controller) Start() uint64 { return c.order(start) }
+
+// Seat is Start for a controller that comes into a machine whose computer may have run on without it: the level at which the
+// firmware first has its power line orders nothing, as after a reset.
+func (c *Controller) Seat() uint64 { return c.order(seat) }
 
 // Stop kills the emulator, keeping the storage. It returns at once.
 func (c *Controller) Stop() {

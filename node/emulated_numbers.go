@@ -39,15 +39,20 @@ func portOf(t *recorded.Tree, id answerer.ID, port string) (at string) {
 
 // portAddresses are the addresses that the ports of the recipe of controller id have now: those of the interfaces that they are,
 // as the machine holds them, with the MACAddress or else the PermanentMACAddress; or, for a port that has none, a locally
-// administered one made of the node's number and the port's place, so that no two nodes share one.
+// administered one made of the node's number and the port's place, so that no two nodes share one, and of the serial number of a
+// controller that is not the first.
 func (n *Node) portAddresses(id answerer.ID, ports []platform.RecipePort) map[string][6]byte {
 	kind := byte(0xb0)
 	if id != answerer.BMC {
 		kind = 0xb1
 	}
+	other := uint32(0)
+	if e := n.emulatedOf(id); e != nil {
+		other = e.other.Load()
+	}
 	out, t := make(map[string][6]byte, len(ports)), n.treeNow()
 	for i, p := range ports {
-		out[p.Port] = localMAC(kind, n.index, i)
+		out[p.Port] = localMAC(kind, other, n.index, i)
 		if at := portOf(t, id, p.Port); at != "" {
 			nic := objectAt(t, at)
 			n.layHeld(at, nic)
@@ -91,13 +96,17 @@ func (n *Node) waiting(mo *model) map[string]map[string][]string {
 			continue
 		}
 		for _, port := range e.Waiting() {
+			at := portOf(mo.made.Capture(), id, port)
+			if at == "" {
+				continue // an address made up, which no resource shows
+			}
 			if out == nil {
 				out = map[string]map[string][]string{}
 			}
 			if out[string(id)] == nil {
 				out[string(id)] = map[string][]string{}
 			}
-			out[string(id)][portOf(mo.made.Capture(), id, port)] = []string{"mac"}
+			out[string(id)][at] = []string{"mac"}
 		}
 	}
 	return out

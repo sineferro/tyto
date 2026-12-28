@@ -49,6 +49,8 @@ const (
 	reset
 	again   // the run that asked is started over
 	factory // the storage is built again
+	renew   // the storage is another controller's from now
+	seat    // a start beside a computer that ran on
 )
 
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
@@ -77,8 +79,8 @@ func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
 		c.orders = append(c.orders, o)
-		c.gone = c.gone && o != start && o != stop
-		if o == start || o == factory {
+		c.gone = c.gone && o != start && o != seat && o != stop
+		if o == start || o == factory || o == seat {
 			c.starts++
 		}
 	}
@@ -138,9 +140,11 @@ func (c *Controller) loop() {
 			default:
 			}
 			switch o {
-			case start:
+			case start, seat:
 				c.launched++
-				c.launch(c.launched, 0, false, true)
+				c.launch(c.launched, 0, false, o == start)
+			case renew:
+				c.renew()
 			case again:
 				c.restart()
 			case factory:
@@ -397,7 +401,8 @@ func (c *Controller) fail(kind Kind, number uint64) {
 
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
 // that no two processes share the storage and every word of that run is queued before this one launches. powered says that
-// this is a start of the controller's power, not a start over or one of storage built again.
+// this is a start of the controller's power that its computer had lost too, not a start over, one of storage built again or
+// one beside a computer that ran on.
 func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	c.mu.Lock()
 	running, last := c.cur != nil, c.last
@@ -407,6 +412,9 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	}
 	if last != nil {
 		last.gs.Wait()
+	}
+	if c.renewed && !c.rebuilt(number) {
+		return
 	}
 	macs := c.cfg.MACs()
 	c.mu.Lock()

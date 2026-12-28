@@ -449,34 +449,6 @@ func TestDarkControllerReplaced(t *testing.T) {
 	}
 }
 
-// A controller that runs its firmware in an emulator is not exchanged, nor taken out, with whatever part.
-func TestEmulatedControllerNotExchanged(t *testing.T) {
-	refused := func(t *testing.T, e *emuNode, why string, parts ...string) {
-		t.Helper()
-		seq := adminRead[operator.MachineState](t, e.n, "machine").Seq
-		for _, part := range parts {
-			adminWant(t, e.n, 409, "POST", removeAt, `{"component":"`+part+`"}`, why)
-			adminWant(t, e.n, 409, "POST", replaceAt, `{"component":"`+part+`","serial":"SN-0002"}`, why)
-		}
-		for _, c := range adminRead[operator.MachineChanges](t, e.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes {
-			if slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(c.Key, part+".") }) {
-				t.Errorf("a refused act changed %s", c.Key)
-			}
-		}
-	}
-	t.Run("the BMC", func(t *testing.T) {
-		cfg, p := emuRig(t, true)
-		e, _ := emuUp(t, cfg, p)
-		refused(t, e, "bmc-emulated-simulated", "bmc")
-	})
-	t.Run("the HMC and the board that it is on, and not the simulated BMC before it", func(t *testing.T) {
-		cfg, p := hmcRig(t, false)
-		e, _ := hmcUp(t, cfg, p, 1)
-		refused(t, e, "hmc-emulated-simulated", "relayctl", "board")
-		adminWant(t, e.n, 204, "POST", replaceAt, theBMC)
-	})
-}
-
 // A BMC whose image is on a part of its own is lost with that part, and boots again with another in the place of it: it is the
 // same BMC, with its settings.
 func TestImagePartReplaced(t *testing.T) {

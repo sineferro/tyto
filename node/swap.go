@@ -35,53 +35,48 @@ func swapped(a machine.Act) string {
 // by their paths and names. What a controller's part is not given, its serial number among it, is drawn.
 func (n *Node) replace(a machine.Replace, resources map[string]map[string]string) error {
 	defer n.operated()()
-	if n.runsFirmware(a.Component) == "" {
-		if err := n.newNumbers(&a, resources); err != nil {
-			return err
-		}
+	if err := n.newNumbers(&a, resources); err != nil {
+		return err
 	}
 	return operator.Carried(n.actHeld(a))
 }
 
-// runsFirmware is why the node cannot take part out or put another in its place: a controller that it is or carries runs its
-// firmware in an emulator. It is empty where none does.
-func (n *Node) runsFirmware(part string) string {
-	for _, id := range n.model.m.Controllers(part) {
-		switch {
-		case n.emulatedOf(answerer.ID(id)) == nil:
-		case id == string(answerer.BMC):
-			return "bmc-emulated-simulated"
-		default:
-			return "hmc-emulated-simulated"
-		}
-	}
-	return ""
-}
-
 // exchange is the act a on part. Each simulated controller that part is or carries loses its power with it, and is held down
 // across the act so that it answers nothing before it boots afresh. One that part is itself is another after a replacement. A
-// BMC whose own image is on another part, and lights again as that is replaced, boots too.
+// BMC whose own image is on another part, and lights again as that is replaced, boots too. An emulated controller's emulator
+// stops with it, and starts again on what that one held or, for another, on storage of its own.
 func (n *Node) exchange(a machine.Act, part string) machine.Result {
 	mo, l := n.model, n.lifeNow()
 	rp, replaces := a.(machine.Replace)
 	_, reseats := a.(machine.Reseat)
-	if why := n.runsFirmware(part); why != "" && !reseats {
-		return machine.Result{Outcome: machine.Refused, Constraint: why}
-	}
 	if replaces && rp.Places == nil {
 		if err := n.newNumbers(&rp, nil); err != nil {
 			return machine.Result{Outcome: machine.Invalid}
 		}
 		a = rp
 	}
+	do := func() machine.Result {
+		r := mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a})
+		crashPoint(n.index, "act")
+		if replaces && r.Outcome == machine.Applied {
+			n.att.Armed.ClearPart(part)
+			for _, id := range mo.m.Bodied(part) {
+				n.renew(l, id, rp)
+			}
+		}
+		return r
+	}
 	served := l.controllers()
 	var ids []string
 	for _, id := range mo.m.Controllers(part) {
-		if served[id] != nil && n.emulatedOf(answerer.ID(id)) == nil {
+		if e := n.emulatedOf(answerer.ID(id)); e != nil {
+			act, another := do, replaces && slices.Contains(mo.m.Bodied(part), id)
+			do = func() machine.Result { return e.Exchange(replaces || reseats, another, act) }
+		} else if served[id] != nil {
 			ids = append(ids, id)
 		}
 	}
-	dark := replaces && mo.dark(answerer.BMC)
+	dark := replaces && n.emulatedOf(answerer.BMC) == nil && mo.dark(answerer.BMC)
 	if dark && !slices.Contains(ids, string(answerer.BMC)) {
 		ids = append(ids, string(answerer.BMC))
 	}
@@ -93,16 +88,9 @@ func (n *Node) exchange(a machine.Act, part string) machine.Result {
 			served[id].LosePower()
 		}
 	}
-	r := mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: a})
-	crashPoint(n.index, "act")
+	r := do()
 	if r.Outcome != machine.Applied {
 		return r
-	}
-	if replaces {
-		n.att.Armed.ClearPart(part)
-		for _, id := range mo.m.Bodied(part) {
-			n.renew(l, id)
-		}
 	}
 	for _, id := range ids {
 		switch loses := slices.Contains(mo.m.Controllers(part), id); {
@@ -115,9 +103,18 @@ func (n *Node) exchange(a machine.Act, part string) machine.Result {
 	return r
 }
 
-// renew has the node hold of the controller id, whose part is another now, what it holds of one that was never used: whether it
-// serves it, held down across the act, or holds its state aside.
-func (n *Node) renew(l *life, id string) {
+// renew has the node hold of the controller id, whose part is another now by a, what it holds of one that was never used: whether
+// it serves it, held down across the act, or holds its state aside. Of an emulated one that is what is not its firmware's, as
+// its clock.
+func (n *Node) renew(l *life, id string, a machine.Replace) {
+	if e := n.emulatedOf(answerer.ID(id)); e != nil {
+		e.other.Store(0)
+		if !a.First {
+			e.other.Store(otherOf(a.Serial))
+		}
+		release := l.holdOne(id)
+		defer release("")
+	}
 	n.mu.Lock()
 	if s, aside := n.dark[id]; aside {
 		s.d, s.desync = s.d.Renewed(), nil
@@ -162,19 +159,29 @@ func (n *Node) renew(l *life, id string) {
 
 // newNumbers gives a, the replacement of a controller's part, the numbers that the new controller brings: its serial number,
 // and at the places that show numbers of its own those given in resources, by path and name, or else drawn, as the machine
-// draws a part's. The serial number that the first one has in the baseline brings back the numbers that it has there. Any
-// other part has none of these.
+// draws a part's. The serial number that the first one has in the baseline brings back the numbers that it has there. A number
+// that the firmware of an emulated controller has of its own is neither given nor held. Any other part has none of these.
 func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]string) error {
 	mo, t := n.model, n.treeNow()
-	var own []blueprint.Own
+	var own, firmwares []blueprint.Own
 	for _, id := range mo.m.Bodied(a.Component) {
-		own = append(own, mo.made.OwnNumbers(answerer.ID(id))...)
+		for _, o := range mo.made.OwnNumbers(answerer.ID(id)) {
+			if n.own(n.model, o.Path, o.Name) {
+				firmwares = append(firmwares, o)
+			} else {
+				own = append(own, o)
+			}
+		}
 	}
 	stated := map[statekey.Key]string{}
 	for _, path := range slices.Sorted(maps.Keys(resources)) {
 		for _, name := range slices.Sorted(maps.Keys(resources[path])) {
 			at, text := operator.NumberAt{Resource: path, Name: name}, resources[path][name]
-			i := slices.IndexFunc(own, func(o blueprint.Own) bool { return o.Path == t.Kept(path) && o.Name == name })
+			here := func(o blueprint.Own) bool { return o.Path == t.Kept(path) && o.Name == name }
+			if slices.ContainsFunc(firmwares, here) {
+				return operator.At(at, errOwnNumber)
+			}
+			i := slices.IndexFunc(own, here)
 			if i < 0 {
 				return operator.At(at, operator.Invalid("invalid", machine.ErrNoRow))
 			}
@@ -207,6 +214,11 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 	started := began[statekey.Serial(a.Component)]
 	for _, k := range slices.Sorted(maps.Keys(serials)) {
 		started = cmp.Or(started, serials[k])
+	}
+	for _, o := range firmwares {
+		if o.Name == "serial" && !o.Alone {
+			started = cmp.Or(started, o.Text)
+		}
 	}
 	if a.Serial == "" {
 		for _, o := range own {

@@ -93,7 +93,7 @@ a JSON object.
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-reseat` | `{"component": ...}`: with what it carries; a [BMC](#replace-the-bmc) boots again | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out. For a [BMC](#replace-the-bmc) or another controller `serial` may be too, and `resources` can have its numbers | 204 | modelled, a controller, not an emulated one (409), or a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
+| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out. For a [BMC](#replace-the-bmc) or another controller `serial` may be too, and `resources` can have its numbers | 204 | modelled, a controller, or a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
 | `machine-identity` | `{"parts": {"nic1": {"mac.P1": ...}}, "resources": {"/redfish/v1/...": {"mac": ...}}}`, either or both, by `PATCH`: [other numbers](#change-the-numbers-of-the-hardware) for the hardware that is in | 200, the numbers of what was named | modelled, a part or a resource that has such a number (400, `invalid`, for another), and no number of an emulated controller's own that its board has no place for (409) |
 | `machine-baseline` | `{}`, or `{"again": true}`: the numbers that the hardware has now are [those that it started with](#set-the-numbers-up-before-the-first-boot) | 204 | modelled, before the first boot (409 after it without `again`) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
@@ -104,7 +104,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device. A [BMC](#replace-the-bmc) that is out answers nothing | 204 | modelled, no emulated controller, nor a part that carries one (409) |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device. A [BMC](#replace-the-bmc) that is out answers nothing | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -551,7 +551,12 @@ $ curl -s -H "$AUTH" -d '{"component": "bmc", "serial": "SYN-BMC-0002",
 - **An update that it was writing is cut**, in whatever part, with what the [hardware file][roost: roost.md#hardwareyaml]
   says of an interrupted one. What waited in its own firmware is dropped with it.
 - **What tyto keeps of the run stays**: the requests, the schedule, the armed protocol faults and the list of updates.
-- **An emulated controller cannot be taken out or replaced**, nor can a part that carries one: that is a 409.
+- **An emulated controller is taken out and replaced in the same way**, and so is a part that carries one. Its emulator stops as it
+  goes out, and nothing starts it until it is back: `controller-reset` and `controller-factory-default` are a 409,
+  `controller-dark`, which on a simulated one that is out answer 204 and boot nothing. Put back, it starts on its flash as it left
+  it. A new one starts from a fresh copy of its image, and what the old one had stored is deleted: its serial number brings
+  its numbers back and not its content. A number that is [the firmware's own](#change-the-numbers-of-the-hardware) cannot be
+  stated: that is a 409, `emulated-own-number`. [emulate.md](emulate.md#take-an-emulated-controller-out) has the rest.
 
 Some of this is taken to be so of real hardware, and was not measured on any: that computers run on while a BMC is pulled, that
 this cuts what it was writing into other parts, that the target of the next boot and the attached media go with it, and that BIOS
@@ -1507,8 +1512,8 @@ The reasons a client can meet:
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
-| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, or takes it out or replaces it, and the node's BMC is an emulated one |
-| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses to take it out or replace it, the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
+| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, or is of a snapshot, and the node's BMC is an emulated one |
+| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
 | `emulated-own-number` | 409 | The number is the controller's own, whose firmware runs in an emulator and keeps it itself or makes it up, and the board has no place where tyto could give it |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |

@@ -5,12 +5,14 @@ package node
 import (
 	"context"
 	"errors"
+	"hash/fnv"
 	"io"
 	"net"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
@@ -75,6 +77,8 @@ type emulatedBMC struct {
 	n      *Node
 	id     answerer.ID
 	recipe *platform.Recipe
+	// other tells the addresses made up for this one's ports from those of the first one, 0 for that one.
+	other atomic.Uint32
 }
 
 // Around is the board's; and the BMC's simulated relayed controllers lose their power with it, its own simulated one serving
@@ -88,6 +92,9 @@ func (e *emulatedBMC) Around(cuts, cycles bool, act func() machine.Result) machi
 }
 
 func (e *emulatedBMC) reset(factory bool) error {
+	if e.n.model.m.Out(string(e.id)) {
+		return operator.Conflict("controller-dark")
+	}
 	if !e.Reset(factory) {
 		return errLost
 	}
@@ -252,7 +259,7 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	if err != nil {
 		return nil, errors.Join(ErrEmulated, err)
 	}
-	return &emulatedBMC{c, n, id, recipe}, nil
+	return &emulatedBMC{Controller: c, n: n, id: id, recipe: recipe}, nil
 }
 
 // board is the node as the emulated controller id on it knows it.
@@ -274,9 +281,18 @@ func (n *Node) board(id answerer.ID) board.Node {
 		}}
 }
 
-// localMAC is a locally administered address made of the node's number and the port's place, of a kind of controller.
-func localMAC(kind byte, index, port int) [6]byte {
-	return [6]byte{0x02, 0, 0, kind, byte(index), byte(port)} //nolint:gosec // at most 64 nodes and few ports
+// localMAC is a locally administered address made of the node's number and the port's place, of a kind of controller and, where
+// other is not 0, of one that is in the first one's place.
+func localMAC(kind byte, other uint32, index, port int) [6]byte {
+	//nolint:gosec // at most 64 nodes and few ports
+	return [6]byte{0x02, byte(other >> 8), byte(other), kind, byte(index), byte(port)}
+}
+
+// otherOf is what a new controller with the serial number has its made-up addresses made of, never 0.
+func otherOf(serial string) uint32 {
+	h := fnv.New32a()
+	_, _ = io.WriteString(h, serial)
+	return h.Sum32()%0xffff + 1
 }
 
 // idOf is the Id of the resource o, else the last element of its path at.

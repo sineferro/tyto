@@ -271,7 +271,8 @@ tyto does not know the image's accounts, and the probe does not report them. Loo
 - for a public OpenBMC build, the OpenBMC project's documentation, which states the default account of such builds.
 
 The first start builds the flash from the image in `vms/node-1/bmc` and later starts use it as it is, with whatever the
-firmware has written there. To start again from an image, stop the node and remove that directory.
+firmware has written there. To start again from an image, [replace the controller](#take-an-emulated-controller-out), or stop
+the node and remove that directory.
 
 A recipe may list the images it was tried with by their SHA-256. Another image runs, with a warning in the log.
 
@@ -298,9 +299,10 @@ The numbers of the board are the machine's too, where the board has a place that
 
 `--identity` [states them for the start](serve.md#state-the-numbers-of-a-part), and `machine-identity`
 [changes them later](operator.md#change-the-numbers-of-the-hardware). A port is the interface that has the port's name as its `Id`,
-of the first manager of that controller in the capture. One that the capture lacks has an address that tyto makes up.
+of the first manager of that controller in the capture. One that the capture lacks has an address that tyto makes up, another for
+each controller that is put in.
 
-- **A start** is the first one, a return of AC, `controller-reset`, a reset to factory or a reboot of the firmware itself. Where
+- **A start** is the first one, a return of AC, the controller put back or a new one in its place, `controller-reset`, a reset to factory or a reboot of the firmware itself. Where
   an address changed, a reset or reboot starts the emulator's process again with the new network card. The rest of the flash stays, but
   for a reset to factory.
 - **The variables of `environment` are the board's.** One that a user set inside of the firmware, such as another `ethaddr`,
@@ -313,6 +315,32 @@ of the first manager of that controller in the capture. One that the capture lac
   or none. A guest and a FRU device in an EEPROM have them. What the firmware's Redfish shows of them is what it read there.
 - **A firmware may keep an address of its own** in its flash, as a user's network settings can, and use that in place of the network
   card's. tyto does not read those.
+
+## Take an emulated controller out
+
+[`machine-remove`, `machine-reseat` and `machine-replace`](operator.md#replace-the-bmc) work on a controller that runs its firmware
+in an emulator, and on a part that carries one. The computers run on. The controller has to be a part of the machine: a component
+of the platform's [`hardware.yaml`][roost: roost.md#hardwareyaml], such as `bmc: {kind: bmc}`. The test roost's `host` platform has
+none, so add it to the copy to try this there; without it the calls answer 400.
+
+- **Out**, its emulator is killed, as at a loss of AC: what the firmware had not yet written to its flash is lost, and what it was
+  writing into a part is cut. Nothing starts it while it is out: no return or cycle of AC and no reset, which is refused with
+  `controller-dark`. The node refuses connections meanwhile.
+- **Back in by `machine-reseat`**, it starts on its flash, eMMC and boot environment as it left them, so its accounts and settings
+  are there.
+- **Another one by `machine-replace`** starts from a fresh copy of its image, with the boot environment of a first start and its own
+  MAC address. The old one's storage is deleted as the new one goes in, since nothing can bring it back. The first one's
+  serial number brings its address back, on a fresh copy too. A flash that a part of the machine holds, as the host's, is that
+  part's and stays.
+- **The image has to be there still**, the one that the node was started with. Where it is not, the new controller starts nothing:
+  the run lists a failure, the controller is lost, and each AC cycle or reseat tries again.
+- **A power line read as a level** orders nothing by where the firmware first has it after such a start, so a computer that is on stays
+  on. What the firmware does with its lines after that, it does to the computer.
+- **After a restart of the node itself** the machine is as the roost says, with every part in and the numbers of the start, while the
+  directory holds the storage of the controller that was in last. Remove the directory to have the first start's too.
+
+That real firmware finds its computer on and leaves it so depends on the firmware. That a pull loses only what was not written yet
+is taken to be so of real hardware, and was not measured on any.
 
 ## Flash the parts
 
@@ -358,7 +386,7 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   drops the stream, but the emulator does not end the firmware's connection: a request there gets no answer and ends at
   its client's own timeout.
 - A snapshot holds no part's flash, and an emulated node takes no snapshot at all. What the firmware and the parts have
-  written stays in the node's directory only.
+  written stays in the node's directory only. It takes none while its controller is out, or after that was replaced, either.
 - tyto does what the firmware's lines say. An image whose state manager has no hard-off service can answer a Redfish
   `ForceOff` with success and move no line, and the host stays on. Shut it down through its OS, or hold the machine's power
   button with `machine-button-hold` ([operator.md](operator.md#press-and-hold-a-machines-button)).
@@ -391,10 +419,13 @@ seccomp, give `--no-sandbox`, to `serve` and to `fw probe`. Without it nothing f
   build writes", which leaves none.
 - Each flash drive is written in full and each piece of the image copied, so a probe, and a node's first start, take
   that much disk in their directory: the blank rest of an eMMC drive and the zeros of its pieces take none. A reset to
-  factory builds a new set beside the old before it replaces it, so the directory briefly holds both. A probe removes
+  factory builds a new set beside the old before it replaces it, so the directory briefly holds both. A new controller's set is built once the old
+  one's is gone. A probe removes
   its run directory when it ends; a node keeps its drives until you remove its directory.
 - A large image is read in full to identify it each time a node or a probe starts and at each reset to factory, and
-  again to build the drives that are not there yet, at a first start and at each reset to factory, so an image of 16 GiB
+  again to build the drives that are not there yet, at a first start and at each reset to factory. A new controller takes the
+  same as a reset to factory. So an image of 16 GiB
   adds that much reading to each.
 
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
+[roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
