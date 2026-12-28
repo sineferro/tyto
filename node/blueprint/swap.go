@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 )
 
@@ -36,7 +37,7 @@ type Own struct {
 func (mo *Model) OwnNumbers(id answerer.ID) []Own {
 	out := slices.Clone(mo.owned()[id])
 	for i, o := range out {
-		out[i].Text = mo.began(o.Path, mo.Numbered(o.Path)[o.Name])
+		out[i].Text = mo.began(mo.Machine.Compared(), o.Path, mo.Numbered(o.Path)[o.Name])
 	}
 	return out
 }
@@ -104,29 +105,37 @@ func (mo *Model) Brought() map[statekey.Key]string {
 
 // Began are the texts of the baseline that the numbers of the resources have, by their keys.
 func (mo *Model) Began() map[statekey.Key]string {
-	out := map[statekey.Key]string{}
+	out, now := map[statekey.Key]string{}, mo.Machine.Compared()
 	for _, path := range mo.NumberedPaths() {
 		for _, x := range mo.Numbered(path) {
-			out[x.Key] = mo.began(path, x)
+			out[x.Key] = mo.began(now, path, x)
 		}
 	}
 	return out
 }
 
-func (mo *Model) began(path string, x Number) string {
+func (mo *Model) began(at machine.Compared, path string, x Number) string {
 	for _, k := range mo.KeysOf(x.Key) {
 		// One set up at another bundle may be held by the keys of that alone.
-		if text, has := mo.Machine.BaselineOf(k); has && text != mo.start[k] {
+		if text, has := at.BaselineOf(k); has && text != mo.start[k] {
 			return strings.Trim(text, " ")
 		}
 	}
-	if text, has := mo.Machine.BaselineOf(x.Key); has {
+	if text, has := at.BaselineOf(x.Key); has {
 		return strings.Trim(text, " ")
 	}
-	t := mo.tree
-	r, _ := t.Source(t.Owner(path)).Captured(path)
-	shown, _ := rfbody.Fields(r.Body, x.Pointer)
-	return strings.Trim(shown[x.Pointer].Text, " ")
+	return mo.captured(path, x.Pointer)[x.Pointer]
+}
+
+// captured are the texts that the node's capture has at pointers of the resource at path.
+func (mo *Model) captured(path string, pointers ...string) map[string]string {
+	r, _ := mo.tree.Source(mo.tree.Owner(path)).Captured(path)
+	shown, _ := rfbody.Fields(r.Body, pointers...)
+	out := make(map[string]string, len(pointers))
+	for _, p := range pointers {
+		out[p] = strings.Trim(shown[p].Text, " ")
+	}
+	return out
 }
 
 func below(path, of string) bool {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,17 +48,20 @@ func answerTo(t *testing.T, n *Node, question string) (a graphqlAnswer) {
 }
 
 // ofOwner asks for whatever a part belongs to, by its name.
-const ofOwner = `owner {... on Computer {computer} ... on Component {component} ... on Machine {is: __typename}}`
+const ofOwner = `owner {... on Computer {computer} ... on Component {component} ... on Controller {controller}
+	... on Machine {is: __typename}}`
 
 const everyPart = `{machine {structureDigest presentationDigest
-	computers {computer} controllers {controller computer {computer} from {controller}}
+	computers {computer} controllers {controller component {component} computer {computer} from {controller}}
 	components {component kind class board {component} parent {... on Computer {computer} ... on Component {component}} firmware
 		choices {choice values}}
 	links {component {component} width} power {source external feeds {component}} signals {signal ` + ofOwner + ` kind input}
 	state {key value validity}
 	pci: computers {computer functions {address component {component} root parent {address} bus class id behind {address}}}
 	redfish {controller {controller} path pointer key ` + ofOwner + `}
-	ipmi {controller {controller} sensor lun name key ` + ofOwner + `}}}`
+	ipmi {controller {controller} sensor lun name key ` + ofOwner + `}
+	baselineFrozen swapped: components {component replaced}
+	numbers {name value baseline replaced waiting keys places {path pointer name} ` + ofOwner + `}}}`
 
 // lean is v as JSON has it without what is null, false, 0 or empty, with the name alone for an object of one member. So a part
 // that an answer leads to is the name that the plain calls give for it.
@@ -100,6 +104,18 @@ func lean(t *testing.T, v any) any {
 	return of(is)
 }
 
+// unkind is numbers without the kinds of their owners, which an answer tells by the type.
+func unkind(t *testing.T, numbers []operator.MachineNumber) (out []map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(numbers)
+	testkit.Must(t, err)
+	testkit.Must(t, json.Unmarshal(b, &out))
+	for _, x := range out {
+		delete(x, "ownerKind")
+	}
+	return out
+}
+
 // wantAsPlain requires a question for everything to tell what the plain calls do.
 func wantAsPlain(t *testing.T, n *Node, after string) {
 	t.Helper()
@@ -110,10 +126,19 @@ func wantAsPlain(t *testing.T, n *Node, after string) {
 	for name, want := range map[string]any{"structureDigest": s.StructureDigest, "presentationDigest": s.PresentationDigest,
 		"computers": s.Structure.Computers, "controllers": s.Structure.Controllers, "components": s.Structure.Components,
 		"links": s.Structure.Links, "power": s.Structure.Power, "signals": s.Structure.Signals, "state": s.State,
-		"redfish": p.Redfish, "ipmi": p.IPMI} {
+		"redfish": p.Redfish, "ipmi": p.IPMI, "numbers": unkind(t, p.Numbers), "baselineFrozen": p.Baseline.Frozen} {
 		if is, want := lean(t, got.Data.Machine[name]), lean(t, want); !reflect.DeepEqual(is, want) {
 			t.Errorf("%s: %s is\n%v\nand of the plain calls\n%v", after, name, is, want)
 		}
+	}
+	var swapped []string
+	for _, c := range got.Data.Machine["swapped"].([]any) {
+		if c := c.(map[string]any); c["replaced"] == true {
+			swapped = append(swapped, c["component"].(string))
+		}
+	}
+	if !slices.Equal(swapped, p.Baseline.Replaced) {
+		t.Errorf("%s: the parts %v came in place of others, and by the plain calls %v", after, swapped, p.Baseline.Replaced)
 	}
 	if len(p.PCI) > 0 {
 		if is, want := lean(t, got.Data.Machine["pci"]), lean(t, p.PCI); !reflect.DeepEqual(is, want) {
@@ -132,6 +157,8 @@ func TestQuestions(t *testing.T) {
 			{"machine/input", `{"signal":"card1.load0","value":"7"}`},
 			{"machine/link", `{"component":"switch1","width":0}`},
 			{"machine/remove", `{"component":"riser"}`},
+			{"machine/replace", `{"component":"bmc"}`},
+			{"machine/baseline", `{}`},
 			{"machine/ac-loss", feedA},
 			{"level", `{"bundle":"b2"}`},
 		} {

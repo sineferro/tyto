@@ -227,6 +227,7 @@ func TestEmulatedNumbersOfTheMachine(t *testing.T) {
 		if _, told := got.Resources[bmcNIC]; told {
 			t.Error("an address that the firmware has of its own is told")
 		}
+		asIdentity(t, "beside the firmware", n)
 		if id := n.hostIdentity(); id.Serial != "SYN-SYS-0077" || id.UUID != uuid {
 			t.Errorf("the computer is %+v", id)
 		}

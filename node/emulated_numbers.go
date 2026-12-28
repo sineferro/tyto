@@ -62,15 +62,15 @@ func (n *Node) portAddresses(id answerer.ID, ports []platform.RecipePort) map[st
 // firmwares says whether the number that the resource at path, in its kept form, shows by the name is one that the controller id,
 // which is emulated by the recipe r, brings with it and that its firmware alone has. A number of a part, of the mainboard or of
 // anything else in the machine is none.
-func (n *Node) firmwares(id answerer.ID, r *platform.Recipe, path, name string) bool {
-	x, has := n.model.made.Numbered(path)[name]
-	return has && n.model.made.Owns(id, x.Key) && !n.givesNumber(id, r, x)
+func firmwares(mo *model, id answerer.ID, r *platform.Recipe, path, name string) bool {
+	x, has := mo.made.Numbered(path)[name]
+	return has && mo.made.Owns(id, x.Key) && !givesNumber(mo, id, r, x)
 }
 
 // givesNumber says whether the board of the emulated controller id, whose recipe is r, has a place from which the firmware reads
 // the number: a network port, whose address the boot environment may have too, or a FRU inventory device in an EEPROM.
-func (n *Node) givesNumber(id answerer.ID, r *platform.Recipe, number blueprint.Number) bool {
-	made, t := n.model.made, n.treeNow()
+func givesNumber(mo *model, id answerer.ID, r *platform.Recipe, number blueprint.Number) bool {
+	made, t := mo.made, mo.made.Capture()
 	for _, p := range r.Network {
 		if mac, has := made.Numbered(t.Kept(portOf(t, id, p.Port)))["mac"]; has && mac.Whose() == number.Whose() {
 			return true
@@ -83,7 +83,7 @@ func (n *Node) givesNumber(id answerer.ID, r *platform.Recipe, number blueprint.
 
 // waiting are the names of the numbers that the emulated controllers get at their next start, by the controller and the path of
 // the resource, nil for none.
-func (n *Node) waiting() map[string]map[string][]string {
+func (n *Node) waiting(mo *model) map[string]map[string][]string {
 	var out map[string]map[string][]string
 	for _, id := range []answerer.ID{answerer.BMC, hmcID} {
 		e := n.emulatedOf(id)
@@ -97,7 +97,7 @@ func (n *Node) waiting() map[string]map[string][]string {
 			if out[string(id)] == nil {
 				out[string(id)] = map[string][]string{}
 			}
-			out[string(id)][portOf(n.treeNow(), id, port)] = []string{"mac"}
+			out[string(id)][portOf(mo.made.Capture(), id, port)] = []string{"mac"}
 		}
 	}
 	return out
@@ -108,7 +108,7 @@ func (n *Node) ownStated(recipes map[answerer.ID]*platform.Recipe) error {
 	t := n.treeNow()
 	for _, at := range n.cfg.resources {
 		path := t.Kept(at.Resource)
-		if id := t.Owner(path); recipes[id] != nil && n.firmwares(id, recipes[id], path, at.Name) {
+		if id := t.Owner(path); recipes[id] != nil && firmwares(n.model, id, recipes[id], path, at.Name) {
 			return &StatedError{n.index, at.Resource, at.Name, ErrOwn}
 		}
 	}

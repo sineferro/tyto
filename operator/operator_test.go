@@ -714,7 +714,9 @@ func TestMachineReads(t *testing.T) {
 		},
 		Presentation: func() operator.MachinePresentation {
 			return operator.MachinePresentation{Life: 2, StructureDigest: "ab", PresentationDigest: "cd",
-				IPMI: []operator.IPMISensor{{Controller: "bmc", Sensor: 0, Key: "host.power"}}}
+				Seq: 7, IPMI: []operator.IPMISensor{{Controller: "bmc", Sensor: 0, Key: "host.power"}},
+				Numbers: []operator.MachineNumber{{Name: "serial", Owner: "node", OwnerKind: operator.OwnedByMachine, Value: "2",
+					Baseline: new(""), Keys: []string{}, Places: []operator.NumberPlace{{Path: "/a", Pointer: "/b"}}}}}
 		},
 		Clocks: func() []operator.ControllerClock { return []operator.ControllerClock{{Controller: "bmc", Now: noon}} },
 	}
@@ -730,8 +732,10 @@ func TestMachineReads(t *testing.T) {
 		"machine/structure": `{"now":` + string(at) + `,"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd",` +
 			`"state":[],"seed":"0a1b","structure":{"computers":[],"controllers":[],"components":[],` +
 			`"links":[{"component":"card","width":4}],"power":[],"signals":[]}}`,
-		"machine/presentation": `{"life":2,"structureDigest":"ab","presentationDigest":"cd","pci":[],"redfish":[],` +
-			`"ipmi":[{"controller":"bmc","sensor":0,"key":"host.power"}]}`,
+		"machine/presentation": `{"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd","pci":[],"redfish":[],` +
+			`"ipmi":[{"controller":"bmc","sensor":0,"key":"host.power"}],"baseline":{"frozen":false,"replaced":[]},` +
+			`"numbers":[{"name":"serial","owner":"node","ownerKind":"machine","value":"2","baseline":"",` +
+			`"keys":[],"places":[{"path":"/a","pointer":"/b"}]}]}`,
 		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `}]`,
 	}
 	h := operator.Handler(bearing(secret), b)

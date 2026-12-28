@@ -115,7 +115,9 @@ var callTexts = map[string]callText{
 		text: "Gives the PCI functions that the operating systems find with every part in and working, and where the " +
 			"controllers show each state key, over Redfish and IPMI. Firmware that takes effect can change this, and " +
 			"`presentationDigest` with it. A controller that runs from its own firmware image is left out, as only " +
-			"that firmware knows what it shows.",
+			"that firmware knows what it shows. Beside it are the serial numbers, addresses and other numbers of this " +
+			"machine's hardware, each with its owner, its places and the number that it started with. No change of these " +
+			"gives another digest.",
 	},
 	"graphql": {
 		group: groupMachine, summary: "Ask about the machine in GraphQL",

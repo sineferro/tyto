@@ -626,6 +626,14 @@ func TestBMCNumbersAcrossLevels(t *testing.T) {
 					want[nics+"/1#/UUID"] = uuid
 				}
 				shows(t, what+" at "+bundle, r, want)
+				asIdentity(t, what+" at "+bundle, r.n)
+				for _, x := range machineShown(t, r.n).Numbers {
+					if first := map[string]string{"serial": "SYN-BMC-0001", "uuid": setUp}[x.Name]; *x.Baseline != first ||
+						x.Changed() != (x.Value != first) || x.Replaced != (serial != "SYN-BMC-0001") {
+						t.Errorf("%s at %s: the %s is told as %s, baseline %s, replaced %t", what, bundle, x.Name, x.Value,
+							*x.Baseline, x.Replaced)
+					}
+				}
 			}
 			replace := func(serial string) {
 				t.Helper()

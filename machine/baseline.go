@@ -109,25 +109,52 @@ func (a Baseline) do(m *Core, tx *txn, _ Source) Result {
 	return Result{}
 }
 
+// Compared is the machine at one instant, as View is, beside the baseline that it had then.
+type Compared struct {
+	Instant
+	m     *Core
+	view  *view
+	first *baseline
+}
+
+// Compared is the machine now.
+func (m *Core) Compared() Compared {
+	now := m.clk.Now()
+	m.pub.mu.Lock() // so that no baseline is beside the state before it, or after it
+	defer m.pub.mu.Unlock()
+	v := m.pub.cur.Load()
+	return Compared{stamped{v, now}, m, v, m.pub.first.Load()}
+}
+
+// State is every key that the machine held, in order.
+func (c Compared) State() []Change { return c.view.state() }
+
+// Numbered is as that of Core.
+func (c Compared) Numbered() Parts { return c.m.numbered(c.view) }
+
 // BaselineOf is the number that the machine's hardware counts as having started with at k, a part's or a place's. It has none for
 // a place whose number was never changed and that no row binds: that is the capture's.
-func (m *Core) BaselineOf(k statekey.Key) (string, bool) {
-	b := m.pub.first.Load()
-	if v, has := b.parts.begun[k]; has {
+func (c Compared) BaselineOf(k statekey.Key) (string, bool) {
+	if v, has := c.first.parts.begun[k]; has {
 		return v.Text, true
 	}
-	if text, set := b.set[k]; set {
+	if text, set := c.first.set[k]; set {
 		return text, true
 	}
-	v, has := m.start.Value(k)
+	v, has := c.m.start.Value(k)
 	return v.Text, has
 }
 
 // Frozen says whether the machine is no longer set up, so that a number that changes leaves its baseline.
-func (m *Core) Frozen() bool { return m.pub.first.Load().frozen }
+func (c Compared) Frozen() bool { return c.first.frozen }
 
 // FirstPart says whether the part that is in is the one of the baseline, and none that came in its place.
-func (m *Core) FirstPart(part string) bool {
-	_, renewed := m.pub.cur.Load().Value(statekey.Region(part, statekey.Renewed))
+func (c Compared) FirstPart(part string) bool {
+	_, renewed := c.view.Value(statekey.Region(part, statekey.Renewed))
 	return !renewed
 }
+
+// BaselineOf is as that of Compared, now. So are Frozen and FirstPart.
+func (m *Core) BaselineOf(k statekey.Key) (string, bool) { return m.Compared().BaselineOf(k) }
+func (m *Core) Frozen() bool                             { return m.Compared().Frozen() }
+func (m *Core) FirstPart(part string) bool               { return m.Compared().FirstPart(part) }

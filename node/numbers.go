@@ -33,7 +33,7 @@ func (n *Node) numbers() operator.Numbers {
 			put(out.Resources, path, name, text)
 		}
 	}
-	out.Waiting = n.waiting()
+	out.Waiting = n.waiting(n.model)
 	return out
 }
 
@@ -46,9 +46,9 @@ func put(all map[string]map[string]string, of, name, text string) {
 
 // own says whether the number that the resource at path, in its kept form, shows by the name is the firmware's own: the
 // controller that answers it is emulated and brings the number with it, and its board has no place to give it in.
-func (n *Node) own(path, name string) bool {
-	e := n.emulatedOf(n.treeNow().Owner(path))
-	return e != nil && n.firmwares(e.id, e.recipe, path, name)
+func (n *Node) own(mo *model, path, name string) bool {
+	e := n.emulatedOf(mo.made.Capture().Owner(path))
+	return e != nil && firmwares(mo, e.id, e.recipe, path, name)
 }
 
 // numbersAt are the numbers that the resource at path, in its kept form, shows now by their names, with what a client wrote,
@@ -66,7 +66,7 @@ func (n *Node) numbersAt(path string, unowned bool) map[string]string {
 	out := map[string]string{}
 	for name, x := range named {
 		f := shown[x.Pointer]
-		if f.IsText && (!unowned || x.Of == "" && f.Text != "") && !n.own(path, name) {
+		if f.IsText && (!unowned || x.Of == "" && f.Text != "") && !n.own(n.model, path, name) {
 			out[name] = strings.Trim(f.Text, " ")
 		}
 	}
@@ -97,7 +97,7 @@ func (n *Node) renumber(given operator.Numbers) (operator.Numbers, error) {
 		shown := n.numbersAt(kept, false)
 		for _, name := range slices.Sorted(maps.Keys(given.Resources[path])) {
 			at := operator.NumberAt{Resource: path, Name: name}
-			if n.own(kept, name) {
+			if n.own(mo, kept, name) {
 				return operator.Numbers{}, operator.At(at, errOwnNumber)
 			}
 			was, has := shown[name]
@@ -226,6 +226,6 @@ func (n *Node) numbersOf(given operator.Numbers) operator.Numbers {
 	for path := range given.Resources {
 		out.Resources[path] = n.numbersAt(n.treeNow().Kept(path), false)
 	}
-	out.Waiting = n.waiting()
+	out.Waiting = n.waiting(n.model)
 	return out
 }

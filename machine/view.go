@@ -134,11 +134,16 @@ func (m *Core) View() Instant { return stamped{m.pub.cur.Load(), m.clk.Now()} }
 
 // State is the machine now, as View is, and every key it holds, in order.
 func (m *Core) State() (Instant, []Change) {
-	now := stamped{m.pub.cur.Load(), m.clk.Now()}
+	v := m.pub.cur.Load()
+	return stamped{v, m.clk.Now()}, v.state()
+}
+
+// state is every key that the view holds, in order.
+func (v *view) state() []Change {
 	var held []Change
-	for k, v := range now.all() {
-		held = append(held, Change{Key: k, Value: v})
+	for k, val := range v.all() {
+		held = append(held, Change{Key: k, Value: val})
 	}
 	slices.SortFunc(held, func(a, b Change) int { return cmp.Compare(a.Key, b.Key) })
-	return now, held
+	return held
 }

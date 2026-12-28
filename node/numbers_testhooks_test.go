@@ -305,15 +305,20 @@ func TestIdentityChanged(t *testing.T) {
 	})
 }
 
+// settable are the changes that let a client write the address of the counted machine's BMC.
+func settable() []machines.Change {
+	at := nodetest.TheOnlyLAN
+	return []machines.Change{machines.Replace(countedSet, "stored-settings: {resources: [/redfish/v1/Managers/1]}",
+		"stored-settings: {resources: [/redfish/v1/Managers/1, "+at+"]}"),
+		machines.Replace(countedFile, "  - path: "+at+"\n    style: bmc\n    allow: GET\n",
+			"  - path: "+at+"\n    style: bmc\n    allow: GET, PATCH\n")}
+}
+
 // A client's own setting of an address is over the hardware's, as one of a real controller, until the hardware is given
 // another.
 func TestIdentityUnderSetting(t *testing.T) {
 	at := nodetest.TheOnlyLAN
-	r := modelServed(t, levelRig(t, "counted",
-		machines.Replace(countedSet, "stored-settings: {resources: [/redfish/v1/Managers/1]}",
-			"stored-settings: {resources: [/redfish/v1/Managers/1, "+at+"]}"),
-		machines.Replace(countedFile, "  - path: "+at+"\n    style: bmc\n    allow: GET\n",
-			"  - path: "+at+"\n    style: bmc\n    allow: GET, PATCH\n")))
+	r := modelServed(t, levelRig(t, "counted", settable()...))
 	sets := func(mac string) {
 		t.Helper()
 		if got := r.Fetch(t, "PATCH", at, `{"MACAddress":"`+mac+`"}`); got.Status/100 != 2 {

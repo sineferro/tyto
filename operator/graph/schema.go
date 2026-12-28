@@ -60,12 +60,21 @@ type Machine {
   redfish(path: String, keys: [String!]): [RedfishPlace!]!
   "Every sensor that reads a key, or those of some keys."
   ipmi(keys: [String!]): [IPMISensor!]!
+  "Every number of the hardware that 'machine-identity' can change, or those alone that are not as at first, or that are."
+  numbers(changed: Boolean): [HardwareNumber!]!
+  "The number that a key of the state has."
+  number(key: String!): HardwareNumber
+  "Whether the baseline is settled, by the first boot or by 'machine-baseline'. Before that a number that is given is part of it."
+  baselineFrozen: Boolean!
   "Every key, or those asked for that the machine holds, in the order asked."
   state(keys: [String!]): [StateValue!]!
 }
 
-"What a key or a signal is of: the machine itself for a key of the whole node, as 'node.power'."
-union Owner = Computer | Component | Machine
+"""
+What a key, a signal or a number is of: the machine itself for a key of the whole node, as 'node.power'. Only a number is a
+controller's.
+"""
+union Owner = Computer | Component | Controller | Machine
 
 "A computer of the machine."
 type Computer {
@@ -77,6 +86,8 @@ type Computer {
   children: [Component!]!
   "The signals that are its own, not those of its parts."
   signals: [Signal!]!
+  "The numbers that its system shows and that no part has."
+  numbers: [HardwareNumber!]!
   "The PCI functions that its operating system finds."
   functions: [PCIFunction!]!
   "Where its keys are shown over Redfish."
@@ -91,6 +102,10 @@ type Computer {
 type Controller {
   "Its name."
   controller: String!
+  "The part that it is, whose state tells whether it is out. Null where the hardware file has none for it."
+  component: Component
+  "The numbers that it brings with it, as its own MAC addresses."
+  numbers: [HardwareNumber!]!
   "The computer whose power it is wired to."
   computer: Computer
   "The controller through which clients reach it, null for one that they reach by itself."
@@ -117,6 +132,12 @@ type Component {
   parent: Owner
   "The parts that its events reach."
   children: [Component!]!
+  "The controllers that it is, none for most."
+  controllers: [Controller!]!
+  "Whether it came in place of the first one."
+  replaced: Boolean!
+  "The numbers that are its own. Those of a controller are at the controller."
+  numbers: [HardwareNumber!]!
   "The kinds of firmware that it runs. Their versions are in its state."
   firmware: [String!]!
   "What can be chosen of it. What is chosen is in its state."
@@ -209,6 +230,8 @@ type StateValue {
   owner: Owner
   "The signal that it is of."
   signal: Signal
+  "The number of the hardware that it is."
+  number: HardwareNumber
   "Where it is shown over Redfish."
   redfish: [RedfishPlace!]!
   "The sensors of IPMI that read it."
@@ -246,5 +269,38 @@ type IPMISensor {
   signal: Signal
   "The key as it is now, null where the machine does not hold it, as a fault that is not there."
   state: StateValue
+}
+
+"A number of the hardware, such as a serial number or a MAC address, once however many places show it."
+type HardwareNumber {
+  "What it is, as 'serial', 'uuid', 'mac' or, of a port of a part, 'mac.P1'."
+  name: String!
+  "The number that the machine has now, whatever a client wrote over it at one of its places."
+  value: String!
+  "The number that the hardware counts as having started with, null where that is not known."
+  baseline: String
+  "Whether the part or the controller that has it came in place of the first one."
+  replaced: Boolean!
+  "Whether a controller that runs from its own firmware image has it only from its next start. The machine has it already."
+  waiting: Boolean!
+  "The part, else the controller that brings it, else the computer whose system shows it, else the machine."
+  owner: Owner!
+  "The keys that the state has it by, for one that is no part's once it was changed."
+  keys: [String!]!
+  "Those of them that the machine holds."
+  state: [StateValue!]!
+  "Where Redfish shows it."
+  places: [NumberPlace!]!
+}
+
+"A property of Redfish that shows a number. Without a row of the platform it shows what was captured until the number changes."
+type NumberPlace {
+  "The path of the resource."
+  path: String!
+  "The place in it, as a JSON pointer."
+  pointer: String!
+  "The name that 'machine-identity' has for the number at this resource, null for none."
+  name: String
+  number: HardwareNumber!
 }
 `

@@ -4,6 +4,7 @@ package machine_test
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -56,6 +57,39 @@ func begins(t *testing.T, what string, m *machine.Core, frozen, first bool, seri
 	if got, has := m.BaselineOf(statekey.Quantity(bmcMAC)); got != mac || has != (mac != "") {
 		t.Errorf("%s: the BMC started with %q, want %q", what, got, mac)
 	}
+}
+
+// What the machine has and what it started with are read as of one instant, while the one becomes the other.
+func TestComparedAtOneInstant(t *testing.T) {
+	m := build(t, numbered(twoCards))
+	mustDo(t, m, freezes, machine.Applied)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 2000 {
+			for _, c := range []machine.Command{swapped(fmt.Sprint("SN-", i%2)), anew} {
+				if r := m.Do(c); r.Outcome != machine.Applied {
+					t.Errorf("%+v = %+v", c, r)
+				}
+			}
+		}
+	}()
+	for going := true; going; {
+		select {
+		case <-done:
+			going = false
+		default:
+		}
+		at := m.Compared()
+		v, _ := at.Value(statekey.Serial("gpu1"))
+		began, _ := at.BaselineOf(statekey.Serial("gpu1"))
+		if at.FirstPart("gpu1") != (v.Text == began) {
+			t.Errorf("at %d the first part is in: %t, with %s, and it started with %s", at.Seq(), at.FirstPart("gpu1"),
+				v.Text, began)
+			going = false
+		}
+	}
+	<-done
 }
 
 func TestBaseline(t *testing.T) {

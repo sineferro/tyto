@@ -304,6 +304,10 @@ of its own. The node makes the structure for each question, and the presentation
 as with the plain calls. A question is measured as it is walked and refused whole past a limit, since half an answer reads as
 a machine with fewer parts.
 
+**The numbers of the hardware are beside the presentation, and in no digest.** A digest says that one reading serves for every
+machine of the kind, and a serial number is one machine's. So what is hashed holds no number, no baseline and nothing of what is
+out, and a node that is asked for a digest does not look for the numbers of its capture.
+
 **Its contract is generated.** The OpenAPI document is generated from the routes the server runs, and pinned by a
 golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400 and a 409 say why in one
 word of a fixed list, so that a client can tell causes apart, and the word never quotes the request; every other refusal is a

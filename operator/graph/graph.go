@@ -61,6 +61,9 @@ type Machine struct {
 	// Digests and Presentation are of the same life. They are made for a question that asks for them.
 	Digests      func() (structure, presentation string)
 	Presentation func() operator.MachinePresentation
+	// Baseline and Numbers are of the same instant, and made for a question in the same way.
+	Baseline func() operator.MachineBaseline
+	Numbers  func() []operator.MachineNumber
 }
 
 // parsed is the schema. The first question of the process makes it, and it knows nothing of any node.
@@ -212,13 +215,32 @@ type question struct {
 	refuse context.CancelCauseFunc
 
 	computers, controllers, components, sources, signals func() map[string][]int // each by its own name
-	wired, relayed                                       func() map[string][]int // controllers, by computer and by the one before
+	wired, relayed, bodied                               func() map[string][]int // by computer, the one before and part
 	children, carried, links, fed                        func() map[string][]int // by parent, by board and by part twice
 	given                                                func() map[string][]int // signals, by owner
 	keys                                                 func() map[string][]int // where in the state a key is
 	owned                                                func() map[string][]int // by owner, where in the state its keys are
 	signalOf                                             func() map[string]int   // by key
 	shown                                                func() *shown
+	baseline                                             func() operator.MachineBaseline
+	numbers                                              func() *numbers
+}
+
+// numbers are those of the hardware, by what has each and by the keys of the state.
+type numbers struct {
+	all            []operator.MachineNumber
+	byOwner, byKey map[string][]int // the first by the kind of the owner before its name, as a controller and a part may have one
+}
+
+func waysTo(all []operator.MachineNumber) *numbers {
+	n := &numbers{all: all, byKey: map[string][]int{}}
+	n.byOwner = by(all, func(x *operator.MachineNumber) string { return x.OwnerKind + " " + x.Owner })
+	for i := range all {
+		for _, key := range all[i].Keys {
+			n.byKey[key] = append(n.byKey[key], i)
+		}
+	}
+	return n
 }
 
 // shown is the presentation, and the ways through it.
@@ -284,7 +306,10 @@ func about(m Machine, text string, refuse context.CancelCauseFunc) *question {
 			}
 			return all
 		}),
-		shown: sync.OnceValue(func() *shown { return ways(m.Presentation()) }),
+		shown:    sync.OnceValue(func() *shown { return ways(m.Presentation()) }),
+		baseline: sync.OnceValue(m.Baseline),
+		numbers:  sync.OnceValue(func() *numbers { return waysTo(m.Numbers()) }),
+		bodied:   lazily(s.Controllers, func(c *operator.StructureController) string { return c.Component }),
 	}
 	q.left.Store(maxVisits)
 	q.room.Store(maxAnswer)

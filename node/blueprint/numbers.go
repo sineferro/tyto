@@ -36,6 +36,13 @@ type numbers struct {
 	keys   map[statekey.Key][]statekey.Key       // by the key of a number that no part has, those of all its places
 	of     map[statekey.Key]statekey.Key         // the number of each of these
 	alone  map[statekey.Key]bool                 // those that tell nothing from another: a placeholder, or a model's number
+	shown  map[statekey.Key][]NumberPlace        // by the key of a number, a part's too, all the places that show it, in order
+}
+
+// NumberPlace is a place that shows a number, and the name that the resource has for it, "" where it has none.
+type NumberPlace struct {
+	controller.Place
+	Name string
 }
 
 // Numbered are the numbers that the resource at path, in its kept form, shows by their names.
@@ -213,6 +220,34 @@ func (bp *Blueprint) findNumbers() *numbers {
 	}
 	for _, ks := range out.keys {
 		slices.Sort(ks)
+	}
+	out.shown = out.everyPlace(bound)
+	return out
+}
+
+func (ns *numbers) everyPlace(bound map[controller.Place]statekey.Key) map[statekey.Key][]NumberPlace {
+	names := map[controller.Place]string{}
+	for path, named := range ns.named {
+		for name, x := range named {
+			names[controller.Place{Path: path, Pointer: x.Pointer}] = name
+		}
+	}
+	out := map[statekey.Key][]NumberPlace{}
+	add := func(k statekey.Key, p controller.Place) { out[k] = append(out[k], NumberPlace{p, names[p]}) }
+	for k, places := range ns.at {
+		for _, p := range places {
+			add(k, p)
+		}
+	}
+	for p, k := range bound {
+		if machine.IsNumber(k) {
+			add(cmp.Or(ns.of[k], k), p)
+		}
+	}
+	for _, places := range out {
+		slices.SortFunc(places, func(a, b NumberPlace) int {
+			return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Pointer, b.Pointer))
+		})
 	}
 	return out
 }

@@ -231,8 +231,9 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   400: 16 operations and fragments in all, fields within fields 16 deep, 1000 fields with the fragments written out, 30000
   visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`maxDefinitions`, `maxDepth`, `maxFields`,
   `maxVisits` and `maxAnswer` of `operator/graph`). A visit counts for one more with each 16 colons of the question outside its
-  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys and 5000 places the dearest questions
-  known that are answered took a tenth of a second and some 20 MB each, and nothing stays once they are answered.
+  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys, 5000 places and 2000
+  numbers the dearest questions known that are answered took a tenth of a second and some 20 MB each, and nothing stays once
+  they are answered.
   The GraphQL library checks a question against the schema before most of these limits count, and goes on when the client leaves.
   So `dear` of `operator/graph` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
   spreads of fragments and lists, those of types too, come to over 1000, counted once for each operation and fragment, and one where they

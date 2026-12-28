@@ -12,7 +12,7 @@ import (
 )
 
 // largest is a machine larger than any platform so far: 3000 keys, 5000 places of Redfish, 500 sensors of IPMI, and
-// 400 PCI functions.
+// 400 PCI functions, and 2000 numbers of its hardware.
 func largest() Machine {
 	m := all()
 	s := operator.Structure{Computers: m.Structure.Computers, Controllers: m.Structure.Controllers}
@@ -58,6 +58,15 @@ func largest() Machine {
 	m.Structure, m.State = s, state
 	m.Owner = func(key string) string { return owner[key] }
 	m.Presentation = func() operator.MachinePresentation { return p }
+	var numbers []operator.MachineNumber
+	for i := range 2000 {
+		at := fmt.Sprintf("/redfish/v1/Chassis/Baseboard_%d/Devices/Device_%d", i%200, i)
+		numbers = append(numbers, operator.MachineNumber{Name: "serial", Owner: "node", OwnerKind: "machine",
+			Value: fmt.Sprintf("SN-%08d", i+i%2), Baseline: text(fmt.Sprintf("SN-%08d", i)),
+			Keys:   []string{"q:" + at + "#/SerialNumber"},
+			Places: []operator.NumberPlace{{Path: at, Pointer: "/SerialNumber", Name: "serial"}}})
+	}
+	m.Numbers = func() []operator.MachineNumber { return numbers }
 	return m
 }
 
@@ -84,6 +93,8 @@ var dearest = map[string]string{
 	"round by round": "{machine {redfish {...T owner {...U} state {...V redfish {...T}}}}} fragment T on RedfishPlace {" +
 		"key} fragment V on StateValue {" + copies(6, "__typename") + "} fragment U on Component {" +
 		copies(5, "__typename") + "}",
+	"every number": "{machine {" + copies(2, "numbers {name value baseline replaced keys owner {__typename} "+
+		"places {path name}}") + "}}",
 	"nulls": "{machine {" + copies(9, "state {validity}") + "}}",
 	"round and round": "{machine {power {feeds {fedBy {source} functions {id} link {width} " +
 		"state {key value} signals {signal}}} redfish {path}}}",

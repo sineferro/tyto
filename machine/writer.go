@@ -461,7 +461,9 @@ func (m *Core) publish(b Batch, v *view) {
 // flush shows readers what the writer published and which hosts run, then the hooks what they hold of it, and then gives
 // the backends their orders, so that one which reads the machine sees what its order came of.
 func (m *Core) flush() {
-	m.pub.first.Store(m.first)
+	if len(m.unshown) == 0 {
+		m.pub.first.Store(m.first) // which show does together with the state it goes with
+	}
 	if len(m.unshown) > 0 {
 		m.show()
 	} else if rest := m.atRest(); rest != m.pub.rest {
@@ -513,6 +515,7 @@ func (m *Core) show() {
 	}
 	clear(m.unshown)
 	m.unshown = m.unshown[:0]
+	m.pub.first.Store(m.first)
 	m.pub.cur.Store(m.head)
 	m.pub.rest = m.atRest()
 	close(m.pub.more)

@@ -25,22 +25,21 @@ func (n *Node) machineState() operator.MachineState {
 
 // stateOf is the state of the machine of mo, which is of the life numbered so, at one instant.
 func (n *Node) stateOf(mo *model, life int) operator.MachineState {
-	in, state := n.heldBy(mo)
-	s := operator.MachineState{Now: in.Now(), Life: life, Seq: in.Seq(), State: state}
+	in := mo.m.Compared()
+	s := operator.MachineState{Now: in.Now(), Life: life, Seq: in.Seq(), State: toldOf(in)}
 	s.StructureDigest, s.PresentationDigest = n.digestsOf(mo)
 	return s
 }
 
-// heldBy is an instant of the machine of mo and all that the operator is told of it then.
-func (n *Node) heldBy(mo *model) (machine.Instant, []operator.MachineValue) {
-	in, held := mo.m.State()
+// toldOf is all that the operator is told of what the machine held at an instant.
+func toldOf(in machine.Compared) []operator.MachineValue {
 	var state []operator.MachineValue
-	for _, c := range held {
+	for _, c := range in.State() {
 		if !machine.IsMark(c.Key) {
 			state = append(state, valueOf(c))
 		}
 	}
-	return in, state
+	return state
 }
 
 // machineChanges is what changed in the machine after the event after, for the operator.

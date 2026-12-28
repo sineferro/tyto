@@ -15,6 +15,8 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/operator/graph"
 )
@@ -28,8 +30,9 @@ func (n *Node) machineStructure() operator.MachineStructure {
 // machinePresentation is how the node's machine is shown, for the operator.
 func (n *Node) machinePresentation() operator.MachinePresentation {
 	mo, life := n.living()
+	in := mo.m.Compared()
 	p := n.presentationOf(mo)
-	p.Life = life
+	p.Life, p.Seq, p.Baseline, p.Numbers = life, in.Seq(), baselineOf(mo, in), n.hardwareOf(mo, in)
 	p.StructureDigest, p.PresentationDigest = n.digestsOf(mo)
 	return p
 }
@@ -37,12 +40,14 @@ func (n *Node) machinePresentation() operator.MachinePresentation {
 // questioned is the node's machine as a question finds it. Nothing of it is held.
 func (n *Node) questioned() graph.Machine {
 	mo, life := n.living()
-	in, state := n.heldBy(mo)
+	in := mo.m.Compared()
 	return graph.Machine{Moment: operator.Moment{Life: life, Seq: in.Seq(), Now: in.Now()},
-		Structure: structureOf(mo.pl), State: state,
+		Structure: structureOf(mo.pl), State: toldOf(in),
 		Owner:        func(key string) string { return ownerOf(&mo.pl.Hardware, statekey.Key(key)) },
 		Digests:      func() (string, string) { return n.digestsOf(mo) },
-		Presentation: func() operator.MachinePresentation { return n.presentationOf(mo) }}
+		Presentation: func() operator.MachinePresentation { return n.presentationOf(mo) },
+		Baseline:     func() operator.MachineBaseline { return baselineOf(mo, in) },
+		Numbers:      func() []operator.MachineNumber { return n.hardwareOf(mo, in) }}
 }
 
 // ask answers a question about the node's machine, for the operator.
@@ -53,7 +58,8 @@ func (n *Node) ask(ctx context.Context, text, operation string, variables map[st
 	return data, m.Moment, err
 }
 
-// digests are those of a model's structure and presentation, made when they are first asked for: neither changes with it.
+// digests are those of a model's structure and presentation, made when they are first asked for: neither changes with it. The
+// numbers of the hardware are in neither, as they are the unit's own.
 type digests struct{ structure, presentation string }
 
 func (n *Node) digestsOf(mo *model) (structure, presentation string) {
@@ -91,7 +97,8 @@ func structureOf(pl *platform.Platform) operator.Structure {
 			return operator.StructureComputer{Computer: id}
 		}),
 		Controllers: rowsOf(pl.Topology.Controllers, func(id string, _ platform.Controller) operator.StructureController {
-			return operator.StructureController{Controller: id, Computer: hw.Wiring[id].Power, From: from[id]}
+			return operator.StructureController{Controller: id, Component: fw.Part(hw, id), Computer: hw.Wiring[id].Power,
+				From: from[id]}
 		}),
 		Components: rowsOf(hw.Components, func(id string, c platform.Component) operator.StructureComponent {
 			return operator.StructureComponent{Component: id, Kind: c.Kind, Class: c.Class, Board: c.Board,
@@ -115,8 +122,8 @@ func structureOf(pl *platform.Platform) operator.Structure {
 	}
 }
 
-// presentationOf is how mo is shown, with no digest and of no life. The firmware of an emulated controller shows what it does,
-// which the node does not know.
+// presentationOf is how mo is shown, the same at any instant: with no digest, of no life, and without the numbers. The
+// firmware of an emulated controller shows what it does, which the node does not know.
 func (n *Node) presentationOf(mo *model) operator.MachinePresentation {
 	p := operator.MachinePresentation{PCI: rowsOf(mo.pl.PCI, layoutOf)}
 	for _, x := range mo.made.Places() {
@@ -132,6 +139,57 @@ func (n *Node) presentationOf(mo *model) operator.MachinePresentation {
 		}
 	}
 	return p
+}
+
+// baselineOf is what the operator is told of the baseline of the machine of mo at an instant.
+func baselineOf(mo *model, in machine.Compared) operator.MachineBaseline {
+	b := operator.MachineBaseline{Frozen: in.Frozen()}
+	for _, part := range slices.Sorted(maps.Keys(mo.pl.Hardware.Components)) {
+		if !in.FirstPart(part) {
+			b.Replaced = append(b.Replaced, part)
+		}
+	}
+	return b
+}
+
+// hardwareOf are the numbers of the hardware of mo that the operator may change, as they are at an instant.
+func (n *Node) hardwareOf(mo *model, in machine.Compared) []operator.MachineNumber {
+	waits := map[operator.NumberAt]bool{}
+	for _, by := range n.waiting(mo) {
+		for path, names := range by {
+			for _, name := range names {
+				waits[operator.NumberAt{Resource: path, Name: name}] = true
+			}
+		}
+	}
+	all := mo.made.Hardware(in, func(path, name string) bool { return n.own(mo, path, name) })
+	out := make([]operator.MachineNumber, len(all))
+	for i, x := range all {
+		r := operator.MachineNumber{Name: x.Name, Value: x.Text, Baseline: x.Baseline, Keys: make([]string, len(x.Keys)),
+			Places: make([]operator.NumberPlace, len(x.Places))}
+		part := x.Part
+		switch {
+		case part != "":
+			r.Owner, r.OwnerKind = part, operator.OwnedByPart
+		case x.Controller != "":
+			part = fw.Part(&mo.pl.Hardware, string(x.Controller))
+			r.Owner, r.OwnerKind = string(x.Controller), operator.OwnedByController
+		case x.Computer != "":
+			r.Owner, r.OwnerKind = x.Computer, operator.OwnedByComputer
+		default:
+			r.Owner, r.OwnerKind = statekey.Unit, operator.OwnedByMachine
+		}
+		r.Replaced = part != "" && !in.FirstPart(part)
+		for j, k := range x.Keys {
+			r.Keys[j] = k.String()
+		}
+		for j, p := range x.Places {
+			r.Places[j] = operator.NumberPlace{Path: p.Path, Pointer: p.Pointer, Name: p.Name}
+			r.Waiting = r.Waiting || waits[operator.NumberAt{Resource: p.Path, Name: p.Name}]
+		}
+		out[i] = r
+	}
+	return out
 }
 
 // layoutOf is the PCI functions of computer, of which a bridge comes before what is behind it.

@@ -66,6 +66,14 @@ type (
 		keyed
 		is *operator.IPMISensor
 	}
+	number struct {
+		q  *question
+		is *operator.MachineNumber
+	}
+	numberPlace struct {
+		of *number
+		is *operator.NumberPlace
+	}
 )
 
 func (q *question) computer(i int) *computer {
@@ -80,6 +88,7 @@ func (q *question) link(i int) *link     { return &link{q, &q.Structure.Links[i]
 func (q *question) source(i int) *source { return &source{q, &q.Structure.Power[i]} }
 func (q *question) signal(i int) *signal { return &signal{q, &q.Structure.Signals[i]} }
 func (q *question) value(i int) *value   { return &value{q, &q.State[i]} }
+func (q *question) number(i int) *number { return &number{q, &q.numbers().all[i]} }
 func (q *question) function(i int) *function {
 	f := q.shown().functions[i]
 	f.q = q
@@ -110,7 +119,11 @@ func (q *question) owner(name string) *owner {
 
 func (o *owner) ToComputer() (*computer, bool)   { is, ok := o.is.(*computer); return is, ok }
 func (o *owner) ToComponent() (*component, bool) { is, ok := o.is.(*component); return is, ok }
-func (o *owner) ToMachine() (*whole, bool)       { is, ok := o.is.(*whole); return is, ok }
+func (o *owner) ToController() (*controller, bool) {
+	is, ok := o.is.(*controller)
+	return is, ok
+}
+func (o *owner) ToMachine() (*whole, bool) { is, ok := o.is.(*whole); return is, ok }
 
 // keysOf are the keys of a signal: its own, and that of what it was given from outside.
 func keysOf(signal string) [2]string {
@@ -194,6 +207,14 @@ func (m *whole) Ipmi(a ofKeys) []*sensor {
 	is := among(a.Keys)
 	return some(m.q, len(all), func(i int) bool { return is(all[i].Key) }, m.q.sensor)
 }
+func (m *whole) BaselineFrozen() bool { return m.q.baseline().Frozen }
+func (m *whole) Numbers(a struct{ Changed *bool }) []*number {
+	all := m.q.numbers().all
+	return some(m.q, len(all), func(i int) bool { return a.Changed == nil || all[i].Changed() == *a.Changed }, m.q.number)
+}
+func (m *whole) Number(a struct{ Key string }) *number {
+	return one(m.q, m.q.numbers().byKey, a.Key, m.q.number)
+}
 func (m *whole) State(a ofKeys) []*value {
 	if a.Keys != nil {
 		return m.q.held(*a.Keys, "")
@@ -226,11 +247,18 @@ func (o owning) State(a ofKeys) []*value {
 
 func (c *computer) Computer() string           { return c.q.text(c.name) }
 func (c *computer) Controllers() []*controller { return list(c.q, c.q.wired()[c.name], c.q.controller) }
+func (c *computer) Numbers() []*number         { return c.q.numbersOf(operator.OwnedByComputer, c.name) }
 func (c *computer) Functions() []*function {
 	return list(c.q, c.q.shown().ofComputer[c.name], c.q.function)
 }
 
 func (c *controller) Controller() string { return c.q.text(c.is.Controller) }
+func (c *controller) Component() *component {
+	return one(c.q, c.q.components(), c.is.Component, c.q.component)
+}
+func (c *controller) Numbers() []*number {
+	return c.q.numbersOf(operator.OwnedByController, c.is.Controller)
+}
 func (c *controller) Computer() *computer {
 	return one(c.q, c.q.computers(), c.is.Computer, c.q.computer)
 }
@@ -247,11 +275,16 @@ func (c *controller) Ipmi() []*sensor {
 	return list(c.q, c.q.shown().sensorByController[c.is.Controller], c.q.sensor)
 }
 
-func (c *component) Component() string     { return c.q.text(c.name) }
-func (c *component) Kind() string          { return c.q.text(c.is.Kind) }
-func (c *component) Class() *string        { return c.q.maybe(c.is.Class) }
-func (c *component) Board() *component     { return one(c.q, c.q.components(), c.is.Board, c.q.component) }
-func (c *component) Parent() *owner        { return c.q.owner(c.is.Parent) }
+func (c *component) Component() string  { return c.q.text(c.name) }
+func (c *component) Kind() string       { return c.q.text(c.is.Kind) }
+func (c *component) Class() *string     { return c.q.maybe(c.is.Class) }
+func (c *component) Board() *component  { return one(c.q, c.q.components(), c.is.Board, c.q.component) }
+func (c *component) Parent() *owner     { return c.q.owner(c.is.Parent) }
+func (c *component) Replaced() bool     { return slices.Contains(c.q.baseline().Replaced, c.name) }
+func (c *component) Numbers() []*number { return c.q.numbersOf(operator.OwnedByPart, c.name) }
+func (c *component) Controllers() []*controller {
+	return list(c.q, c.q.bodied()[c.name], c.q.controller)
+}
 func (c *component) Firmware() []string    { return c.q.texts(c.is.Firmware) }
 func (c *component) Carries() []*component { return list(c.q, c.q.carried()[c.name], c.q.component) }
 func (c *component) Choices() []*choice {
@@ -338,6 +371,7 @@ func (v *value) Validity() *string { return v.q.maybe(v.is.Validity) }
 func (v *value) Owner() *owner     { return v.q.owner(v.q.Owner(v.is.Key)) }
 func (v *value) Signal() *signal   { return v.q.signalAt(v.is.Key) }
 func (v *value) Redfish() []*place { return list(v.q, v.q.shown().placeBy[v.is.Key], v.q.place) }
+func (v *value) Number() *number   { return one(v.q, v.q.numbers().byKey, v.is.Key, v.q.number) }
 func (v *value) Ipmi() []*sensor   { return list(v.q, v.q.shown().sensorBy[v.is.Key], v.q.sensor) }
 
 func (k keyed) Controller() *controller {
@@ -354,3 +388,41 @@ func (p *place) Pointer() string { return p.q.text(p.is.Pointer) }
 func (s *sensor) Sensor() int32 { return int32(s.is.Sensor) } //nolint:gosec // it is a byte
 func (s *sensor) Lun() int32    { return int32(s.is.LUN) }    //nolint:gosec // it is two bits
 func (s *sensor) Name() *string { return s.q.maybe(s.is.Name) }
+
+// numbersOf are the numbers that what is of this kind and name has.
+func (q *question) numbersOf(kind, name string) []*number {
+	return list(q, q.numbers().byOwner[kind+" "+name], q.number)
+}
+
+func (n *number) Name() string  { return n.q.text(n.is.Name) }
+func (n *number) Value() string { return n.q.text(n.is.Value) }
+func (n *number) Baseline() *string {
+	if n.is.Baseline == nil {
+		return nil
+	}
+	return new(n.q.text(*n.is.Baseline))
+}
+func (n *number) Replaced() bool  { return n.is.Replaced }
+func (n *number) Waiting() bool   { return n.is.Waiting }
+func (n *number) Keys() []string  { return n.q.texts(n.is.Keys) }
+func (n *number) State() []*value { return n.q.held(n.is.Keys, "") }
+func (n *number) Owner() *owner {
+	if n.is.OwnerKind != operator.OwnedByController {
+		return n.q.owner(n.is.Owner)
+	}
+	if c := one(n.q, n.q.controllers(), n.is.Owner, n.q.controller); c != nil {
+		return &owner{c}
+	}
+	return nil
+}
+func (n *number) Places() []*numberPlace {
+	return some(n.q, len(n.is.Places), nil, func(i int) *numberPlace { return &numberPlace{n, &n.is.Places[i]} })
+}
+
+func (p *numberPlace) Path() string    { return p.of.q.text(p.is.Path) }
+func (p *numberPlace) Pointer() string { return p.of.q.text(p.is.Pointer) }
+func (p *numberPlace) Name() *string   { return p.of.q.maybe(p.is.Name) }
+func (p *numberPlace) Number() *number {
+	p.of.q.visit(1)
+	return p.of
+}

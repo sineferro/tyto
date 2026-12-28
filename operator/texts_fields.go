@@ -260,6 +260,7 @@ var fieldTexts = map[string]map[string]string{
 	},
 	"StructureController": {
 		"controller": aController,
+		"component":  "The part that it is. Not here when the hardware file has none for it.",
 		"computer":   "The computer whose power it is wired to. Not here when it is wired to none.",
 		"from":       "The controller by which clients reach it. Not here when they reach it directly.",
 	},
@@ -296,11 +297,39 @@ var fieldTexts = map[string]map[string]string{
 	},
 	"MachinePresentation": {
 		"life":               aLife,
+		"seq":                "The number of the last change that `numbers` and `baseline` have.",
 		"structureDigest":    aStructureDigest,
 		"presentationDigest": aPresentationDigest,
-		"pci":                "The PCI functions of each computer that has a layout.",
-		"redfish":            "Where Redfish shows state keys, with a row for each property and key.",
-		"ipmi":               "The IPMI sensors that read state keys, with a row for each sensor and key.",
+		"baseline":           "What the hardware counts as having started with. No digest tells it.",
+		"numbers": "Every number of the hardware that `machine-identity` can change, each once. They are this machine's " +
+			"own, and no digest tells them.",
+		"pci":     "The PCI functions of each computer that has a layout.",
+		"redfish": "Where Redfish shows state keys, with a row for each property and key.",
+		"ipmi":    "The IPMI sensors that read state keys, with a row for each sensor and key.",
+	},
+	"MachineBaseline": {
+		"frozen": "Whether a computer has booted, or `machine-baseline` was called, so that a number that changes is " +
+			"another than the baseline's.",
+		"replaced": "The parts that came in place of the first ones.",
+	},
+	"MachineNumber": {
+		"name": "What the number is: `serial`, `part-number`, `uuid`, `guid` or `mac`, those of a part's ports with the port.",
+		"owner": "What has the number: the part, else the controller that brings it, else the computer whose system shows it, " +
+			"else `node`.",
+		"ownerKind": "What the owner is.",
+		"value":     "The number that the machine has now, whatever a client wrote over it at one of its places.",
+		"baseline":  "The number that the hardware counts as having started with. Not here when that is not known.",
+		"replaced":  "True when the part or the controller came in place of the first one.",
+		"waiting": "True when a controller that runs its firmware in an emulator has the number from its next start. The " +
+			"machine has it already.",
+		"keys": "The state keys that have the number. The machine has those of a number of no part once it was changed.",
+		"places": "The properties of Redfish that show the number. One without a row of the platform shows what was captured " +
+			"until the number changes.",
+	},
+	"NumberPlace": {
+		"path":    aResource,
+		"pointer": aPointer,
+		"name":    "The name of the number in `machine-identity` at this resource. Not here when it has none there.",
 	},
 	"PCILayout": {
 		"computer":  aComputer,

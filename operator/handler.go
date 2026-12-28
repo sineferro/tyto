@@ -132,6 +132,7 @@ func (bl *builder) machineReads() {
 		add(bl, get("machine/presentation"), 0, func(context.Context, *struct{}) (*reply[MachinePresentation], error) {
 			p := b.Presentation()
 			p.PCI, p.Redfish, p.IPMI = some(p.PCI), some(p.Redfish), some(p.IPMI)
+			p.Baseline.Replaced, p.Numbers = some(p.Baseline.Replaced), some(p.Numbers)
 			return &reply[MachinePresentation]{p}, nil
 		})
 	}

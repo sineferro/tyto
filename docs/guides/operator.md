@@ -35,7 +35,7 @@ Reads are `GET` and take no body:
 | `machine/changes?after=7` | what changed in it after an event, at most 4096 changes (the same) |
 | `machine/identity` | the numbers of the hardware that can be changed, those of its parts and those that a Redfish resource shows and no part has ([below](#change-the-numbers-of-the-hardware); a modelled node only) |
 | `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
-| `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key (the same) |
+| `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key; and the numbers of its hardware beside [those that it started with](#what-is-not-as-it-was-at-first) (the same) |
 | `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`; the node's is `clock` (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
@@ -685,7 +685,7 @@ To follow it, read `machine` once, or `machine/structure`, then ask for the chan
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"d7761489950b98e5e7db3c74d98315cce68ea1e96fb94fea355fb39fb935b4e6","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
@@ -704,9 +704,9 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 ### Read the structure of the machine
 
 `machine/structure` answers what the machine is made of, for a tool that has no files of the roost: its computers and
-controllers, each part with its kind, the `board` that carries it, the `parent` whose events reach it, its firmware and its
-choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with the
-`kind` of each that has one, as `temperature`, and those that are an `input`. It does not say which feed is lost, nor does
+controllers, each of these with the `component` that it is, each part with its kind, the `board` that carries it, the `parent`
+whose events reach it, its firmware and its choices with their values, the links with their lanes, the sources of power and what
+each feeds, and the signals, with the `kind` of each that has one, as `temperature`, and those that are an `input`. It does not say which feed is lost, nor does
 the state, where a part without power may have lost it for another reason: whoever switches the feeds has to remember which
 are out. Beside it is what `machine` answers, `state` and all, at the same instant, so a tool reads this once and follows the
 changes from its `seq`. Here at `tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
@@ -736,6 +736,8 @@ Three things are kept apart:
   and another `presentationDigest` where the bundle shows the machine in another way. Read `machine/presentation` again when
   that digest is not the one you had. An image that is only staged changes nothing.
 
+The numbers of the hardware are this machine's own, and [neither digest](#what-is-not-as-it-was-at-first) tells of them.
+
 A node makes both for each answer and holds neither. A program that follows many nodes holds one structure for all with its digest.
 
 `machine/presentation` lists the PCI functions with every part in and working, each with its `parent` bridge and what is `behind`
@@ -745,6 +747,61 @@ has `f:<part>.absent` and `f:<part>.dark`, and a staged value the active one too
 that the platform names only by its place, as `q:/redfish/v1/Chassis#/Status/State`. A path with no row shows nothing of the
 machine by the platform's rows. The boot request, the virtual media, a computer's settings and its network links are shown too and
 have no row here, nor has anything of a controller that runs from its firmware image, as only the firmware knows what it shows.
+
+### What is not as it was at first
+
+`machine/presentation` has every number that [`machine/identity`](#change-the-numbers-of-the-hardware) can change, from the start
+on and each once, however many resources show it. This ran against
+`tyto serve --roost testing/roost --platform relay --bundle b1 --seed 5eed`:
+
+```
+$ curl -s -H "$AUTH" $O/machine/presentation | jq -c '.baseline, (.numbers[] | select(.owner == "bmc" and .name == "serial"))'
+{"frozen":false,"replaced":[]}
+{"name":"serial","owner":"bmc","ownerKind":"controller","value":"SYN-BMC-0001","baseline":"SYN-BMC-0001","keys":["q:/redfish/v1/Managers/1#/SerialNumber"],"places":[{"path":"/redfish/v1/Managers/1","pointer":"/SerialNumber","name":"serial"}]}
+```
+
+- **`owner`** is the part that has the number, else the controller that [brings it](#replace-the-bmc), else the computer whose
+  system shows it, else `node`, the machine. `ownerKind` says which, as a controller and the part that it is may have one
+  name. A number that no row of the platform gives a part is not told as the part's, though its resource may be that of the
+  part.
+- **`value`** is the number that the machine has. What a client wrote over it at a place shows there alone.
+- **`baseline`** is the number that the hardware [started with](#set-the-numbers-up-before-the-first-boot), and `replaced`
+  says that the part or the controller came in place of the first one. The `baseline` of the machine says whether it is
+  `frozen`, so that a change no longer sets it up, and lists the parts `replaced`, those without a number too.
+- **`waiting`** is a number that an emulated controller has only from its next start, as in `machine/identity`.
+- **`keys`** are those that `machine/changes` tells the number by. The numbers are as of `seq`, so follow the changes from
+  there. They list nothing of a `machine-baseline`: read the presentation again after one.
+- **No digest tells of a number**, nor of a controller that is another or out: nobody has to read the structure again for one.
+
+The first read of the numbers looks through the whole capture, once for all nodes that serve it: 0.2 s for one of 10,000
+resources. What it finds is kept. Neither `machine`, with its digests, nor `machine/structure` looks.
+
+In [GraphQL](#ask-in-graphql) `numbers(changed: true)` is what is not as it was at first. Here the numbers are settled, the BMC is
+replaced, and an accelerator is given another serial number:
+
+```
+$ curl -s -H "$AUTH" -d '{}' $O/machine/baseline
+$ curl -s -H "$AUTH" -d '{"component": "bmc"}' $O/machine/replace
+$ curl -s -H "$AUTH" -X PATCH -d '{"parts": {"accel1": {"serial": "RELAY-ACC-0002"}}}' $O/machine/identity
+{"parts":{"accel1":{"serial":"RELAY-ACC-0002"}}}
+$ ask '{machine {baselineFrozen numbers(changed: true) {name value baseline replaced
+      owner {... on Component {component} ... on Controller {controller} ... on Computer {computer}}}}}' |
+    jq -c '.data.machine | .baselineFrozen, .numbers[]'
+true
+{"name":"serial","value":"RBD-QBR-7064","baseline":"SYN-BMC-0001","replaced":true,"owner":{"controller":"bmc"}}
+{"name":"uuid","value":"5a5a5a5a-2951-4f79-ab8f-52c650ebdc06","baseline":"00000000-0000-4000-8000-0000000000b1","replaced":true,"owner":{"controller":"bmc"}}
+{"name":"serial","value":"RELAY-ACC-0002","baseline":"RELAY-ACC-0001","replaced":false,"owner":{"component":"accel1"}}
+$ ask '{machine {controller(name: "bmc") {component {component replaced state(keys: ["f:bmc.absent"]) {key}}}}}' | jq -c .data.machine
+{"controller":{"component":{"component":"bmc","replaced":true,"state":[]}}}
+```
+
+A BMC that is out has `f:bmc.absent` there. Once `machine-baseline` takes the present numbers as the first, nothing differs:
+
+```
+$ curl -s -H "$AUTH" -d '{"again": true}' $O/machine/baseline
+$ ask '{machine {numbers(changed: true) {name}}}' | jq -c .data
+{"machine":{"numbers":[]}}
+```
 
 ### Ask in GraphQL
 
@@ -777,8 +834,8 @@ $ ask '{machine {component(name: "riser") {carries {component link {width} state
 - **One answer is of one instant**, the one in `extensions`. Follow the changes from its `seq`, as from that of `machine`.
 - **The limits**: 16 operations and fragments in all, fields within fields at most 16 deep, and 30000 parts, keys and places,
   each counted as often as the question comes by it. Fields under many other names make each count for more. `components`,
-  `signals`, `redfish` and `ipmi` count all that they look through, whatever `kind`, `path` or `keys` leave. A question past a
-  limit is refused whole, never answered in part.
+  `signals`, `redfish`, `ipmi` and `numbers` count all that they look through, whatever `kind`, `path`, `keys` or `changed`
+  leave. A question past a limit is refused whole, never answered in part.
 - **A refusal** has `errors` with a message for people beside the `reason`, whatever its status:
   `{"reason":"too-deep","errors":[{"message":"..."}]}`. The type is `application/json`, or `application/graphql-response+json`
   for a client that accepts it and does not prefer the first.
