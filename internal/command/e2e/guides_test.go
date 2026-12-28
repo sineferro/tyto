@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,7 +13,7 @@ import (
 
 // guideStep is a platform that a guide starts a node of, at its bundle, or a call of curl that sends the operator API a body.
 var guideStep = regexp.MustCompile(`tyto serve --roost testing/roost --platform (\w+)(?: --bundle (\w+))?|` +
-	`-d '(\{[^']*\})'[^$]*\$O/([a-z/-]+)`)
+	`(?:-X (PATCH) )?-d '(\{[^']*\})'[^$]*\$O/([a-z/-]+)`)
 
 // TestGuideActs makes each act that a guide shows, in order, of a node of the platform that the guide last started.
 func TestGuideActs(t *testing.T) {
@@ -38,8 +39,8 @@ func TestGuideActs(t *testing.T) {
 				if admin == "" {
 					_, admin = started(t, append(platform, "--roost", filepath.Join(root, "testing", "roost"))...)
 				}
-				if code, said := asks(t, admin, "POST", m[4], m[3]); code/100 != 2 {
-					t.Errorf("on %v, %s of %s is answered %d %s", platform, m[4], m[3], code, said)
+				if code, said := asks(t, admin, cmp.Or(m[3], "POST"), m[5], m[4]); code/100 != 2 {
+					t.Errorf("on %v, %s of %s is answered %d %s", platform, m[5], m[4], code, said)
 				}
 				acts++
 			}

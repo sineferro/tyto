@@ -289,6 +289,29 @@ sees the machine only through its wires, and what it believes may lag or differ.
 
 The firmware's surfaces are forwarded byte for byte. tyto reads no request and rewrites no answer.
 
+The numbers of the board are the machine's too, where the board has a place that the firmware reads them from:
+
+| The number | Its place | When the firmware has a new one |
+|---|---|---|
+| the MAC address of an interface | the `network` port of the same name, and each variable of `environment` that is `{mac: PORT}` | at the controller's next start |
+| a serial or part number, or another text of a FRU device | the `eeprom` of `i2c` that holds the device | the EEPROM has it at once, and the firmware when it reads it again |
+
+`--identity` [states them for the start](serve.md#state-the-numbers-of-a-part), and `machine-identity`
+[changes them later](operator.md#change-the-numbers-of-the-hardware). A port is the interface that has the port's name as its `Id`,
+of the first manager of that controller in the capture. One that the capture lacks has an address that tyto makes up.
+
+- **A start** is the first one, a return of AC, `controller-reset`, a reset to factory or a reboot of the firmware itself. Where
+  an address changed, a reset or reboot starts the emulator's process again with the new network card. The rest of the flash stays, but
+  for a reset to factory.
+- **The variables of `environment` are the board's.** One that a user set inside of the firmware, such as another `ethaddr`,
+  is written over at the next start, reset or reboot, since the machine and its board would tell two addresses otherwise. Change it
+  by `machine-identity`. Where the firmware changes such a variable once more after a reset that wrote it over, it boots with its own
+  until AC returns, and the log says so. All other variables stay as the firmware wrote them.
+- **A number with no such place is the firmware's own**: a UUID that it makes up, or a serial number that it keeps in its flash. tyto
+  refuses to state or change it, since nothing would show it.
+- **A firmware may keep an address of its own** in its flash, as a user's network settings can, and use that in place of the network
+  card's. tyto does not read those.
+
 ## Flash the parts
 
 The firmware may flash what its board lets it reach. tyto plays the part, and what the part then holds becomes a fact of

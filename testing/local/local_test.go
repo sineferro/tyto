@@ -24,6 +24,7 @@ var added = []string{
 	"scenarios/card-mode.yaml",
 	"scenarios/fault-links.yaml",
 	"scenarios/os-install.yaml",
+	"scenarios/other-numbers.yaml",
 	"scenarios/port-link.yaml",
 	"scenarios/secure-boot.yaml",
 	"scenarios/stored-list.yaml",

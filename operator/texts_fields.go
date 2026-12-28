@@ -99,7 +99,8 @@ var fieldTexts = map[string]map[string]string{
 		"symptom": "`mismatch` measures other than expected, with a good signature. `missing-certificate` leaves the " +
 			"certificate out. `recovery` measures as if the part ran its recovery image.",
 	},
-	"Cable": {"computer": aComputer, "out": "True to pull the cable, false to plug it in.", "port": aPort},
+	"Baseline": {"again": "True to take the numbers anew after the machine's first boot, or after an earlier call."},
+	"Cable":    {"computer": aComputer, "out": "True to pull the cable, false to plug it in.", "port": aPort},
 	"Captured": {"digest": "The digest of what the capture holds.", "name": "The name of the capture in the " +
 		"roost."},
 	"Choose": {"choice": "The name of the choice in the hardware " +
@@ -330,6 +331,14 @@ var fieldTexts = map[string]map[string]string{
 		"key":        aStateKey,
 		"owner":      anOwner,
 	},
+	"Numbers": {
+		"parts": "The numbers of parts by the part, each by its name: `serial`, `part-number`, `uuid`, `guid`, and " +
+			"`mac.` and `guid.` with the name of a port.",
+		"resources": "The numbers that Redfish resources show, by the path of the resource, each by its name: `mac`, " +
+			"`serial`, `part-number` and `uuid`.",
+		"waiting": "The names of the numbers that a controller which runs its firmware in an emulator gets at its next start, " +
+			"by the controller and the path of the resource. Not here when none waits. In a request it states nothing.",
+	},
 	"MachineState": {
 		"life":               aLife,
 		"now":                aNow,
@@ -435,7 +444,12 @@ var fieldTexts = map[string]map[string]string{
 		"query":         "The question, in the language of GraphQL.",
 		"variables":     "The values of the variables of the question, by name.",
 	},
-	"Reason": {"reason": "The reason, as one of the words that the call lists."},
+	"Reason": {
+		"reason":   "The reason, as one of the words that the call lists.",
+		"part":     "The part whose number the refusal is about. Only `machine-identity` gives it, and the two below.",
+		"resource": "The resource whose number it is about.",
+		"name":     "The name of that number.",
+	},
 	"RefuseUpdate": {
 		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
 		"form": "The name of the refusal to give, one that a controller set has.", "window": aWindow,

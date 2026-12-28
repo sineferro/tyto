@@ -91,6 +91,8 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":{"uuid":"U-1","mac.P1":"M-1"}}`,
 			machine.Replace{Component: "gpu3", Serial: "SN-1", Identity: map[statekey.Key]string{
 				statekey.Quantity("gpu3.uuid"): "U-1", statekey.Quantity("gpu3.mac.P1"): "M-1"}}},
+		{"/admin/v1/machine/baseline", `{}`, machine.Baseline{}},
+		{"/admin/v1/machine/baseline", `{"again":true}`, machine.Baseline{Again: true}},
 		{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending","version":"2.0"}`,
 			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"}},
 		{"/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`,
@@ -195,6 +197,7 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/links", `{"links":[]}`},
 			{"/admin/v1/machine/links", `{"links":[{"component":"gpu3","width":8},{"component":"gpu4"}]}`},
 			{"/admin/v1/machine/links", `{"component":"gpu3","width":8}`},
+			{"/admin/v1/machine/baseline", `{"again":"yes"}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0"}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"","out":true}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":"yes"}`},

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -78,15 +79,17 @@ type Word struct {
 
 // Config is what a controller is opened with.
 type Config struct {
-	QEMU       string             // the emulator program
-	NoSandbox  bool               // runs it outside its seccomp sandbox, which only Linux's program has
-	Directory  string             // the controller's own, made if missing and locked from Open to Close
-	Image      string             // the firmware image
-	Recipe     *platform.Recipe   // how it is run
-	MACs       map[string][6]byte // by port of the recipe's network
-	PacketAddr string             // host:port the serving port's UDP service (623) is forwarded from; empty for none
-	TraceI2C   bool               // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
-	Forwards   []int              // further TCP services of the serving port, each forwarded from a socket; 443 not among them
+	QEMU      string           // the emulator program
+	NoSandbox bool             // runs it outside its seccomp sandbox, which only Linux's program has
+	Directory string           // the controller's own, made if missing and locked from Open to Close
+	Image     string           // the firmware image
+	Recipe    *platform.Recipe // how it is run
+	// MACs is the address of each port of the recipe's network, as it is now. Each start has those of its time, and a reset by
+	// the operator or the firmware is one where they changed. It is called from goroutines that Close waits for.
+	MACs       func() map[string][6]byte
+	PacketAddr string // host:port the serving port's UDP service (623) is forwarded from; empty for none
+	TraceI2C   bool   // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
+	Forwards   []int  // further TCP services of the serving port, each forwarded from a socket; 443 not among them
 	Clock      clock.Clock
 	// Version is the version that a flash which holds a part's firmware is built to hold: the one active in that firmware
 	// of the part. It is asked only while such a flash is built.
@@ -140,9 +143,10 @@ type Controller struct {
 	shown  map[string]*press // the presses on the buttons' lines
 	nudge  chan struct{}     // the lines have something to apply
 
-	mu      sync.Mutex // everything below
-	cur     *run       // the process that runs or is being launched
-	last    *run       // the run launched last, which may have ended
+	mu      sync.Mutex         // everything below
+	macs    map[string][6]byte // what the start made last had, which nothing changes; before any, those at Open
+	cur     *run               // the process that runs or is being launched
+	last    *run               // the run launched last, which may have ended
 	orders  []order
 	starts  uint64       // the starts ordered
 	packets *net.UDPAddr // nil for no UDP forward
@@ -155,6 +159,7 @@ type Controller struct {
 	quit    chan struct{}              // closed by Close
 
 	over       *run   // the run that is to be started over
+	overWiped  bool   // because its environment had lost the file's variables
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
 
@@ -192,7 +197,11 @@ func Open(cfg Config) (*Controller, error) {
 	if cfg.Tell == nil {
 		cfg.Tell = func(Word) {}
 	}
-	if _, err := environment(cfg.Recipe, cfg.MACs); err != nil {
+	if cfg.MACs == nil {
+		return nil, ErrSettings
+	}
+	macs := cfg.MACs()
+	if _, err := environment(cfg.Recipe, macs); err != nil {
 		return nil, err
 	}
 	var c *Controller
@@ -206,7 +215,7 @@ func Open(cfg Config) (*Controller, error) {
 	for _, port := range cfg.Forwards {
 		forwards[port] = &net.UnixAddr{Name: forwardSocket(cfg.Directory, port), Net: "unix"}
 	}
-	if _, err := commandLine(cfg.Recipe, parts, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
+	if _, err := commandLine(cfg.Recipe, parts, cfg.Directory, macs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
 		cfg.Forwards); err != nil {
 		return nil, err
 	}
@@ -230,7 +239,7 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, ErrDirectory
 	}
 	_, port, _ := net.SplitHostPort(cfg.PacketAddr)
-	c = &Controller{cfg: cfg, parts: parts, reconfigured: reconfigured, lock: lock,
+	c = &Controller{cfg: cfg, parts: parts, reconfigured: reconfigured, lock: lock, macs: macs,
 		addr: addr, forwards: forwards, packets: packets, repick: port == "0",
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
@@ -261,7 +270,7 @@ func (c *Controller) prepare() error {
 	}
 	c.defaultsAt = at
 	if r := c.cfg.Recipe.Environment; r != nil {
-		want, err := environment(c.cfg.Recipe, c.cfg.MACs)
+		want, err := environment(c.cfg.Recipe, c.macs)
 		if err != nil {
 			return err
 		}
@@ -311,7 +320,7 @@ func (c *Controller) command() error {
 	if a := c.PacketAddr(); a != nil {
 		packets = a.String()
 	}
-	args, err := commandLine(c.cfg.Recipe, c.parts, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox,
+	args, err := commandLine(c.cfg.Recipe, c.parts, c.cfg.Directory, c.given(), c.addr.Name, packets, !c.cfg.NoSandbox,
 		c.cfg.Links, c.cfg.Forwards)
 	if err != nil {
 		return err
@@ -361,8 +370,22 @@ func (c *Controller) Stop() {
 	c.order(stop)
 }
 
-// Reset is the operator's reset of the running emulator. It returns at once.
+// Reset is the operator's reset of the running emulator, which ends it and starts it again on the same storage where a port has
+// another address by now. It returns at once.
 func (c *Controller) Reset() { c.order(reset) }
+
+// given is the addresses that the start made last had.
+func (c *Controller) given() map[string][6]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.macs
+}
+
+// Waiting is the ports, in order, whose address is another than the start made last had: the next start gives it to the firmware.
+func (c *Controller) Waiting() []string {
+	now, had := c.cfg.MACs(), c.given()
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(now)), func(port string) bool { return now[port] == had[port] })
+}
 
 // Lost says whether the emulator was lost, or failed to start, and has not been started since: a Reset or a Factory would
 // then start nothing.

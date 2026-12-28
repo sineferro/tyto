@@ -67,9 +67,10 @@ var Flags = []config.Flag{
 		"or set, each node serves its own"},
 	{Name: "node-number", Default: "1", Type: "number", Help: "the number in the deployment of the first node served, whose " +
 		"identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id"},
-	{Name: "identity", Help: "YAML file of numbers that parts of the nodes start with, real ones too: under nodes, by the " +
-		"node's number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes " +
-		"them; what is left out follows from an address given or is as without the file; only with a modelled node"},
+	{Name: "identity", Help: "YAML file of numbers that the nodes start with, real ones too: under nodes, by the node's " +
+		"number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes them, or " +
+		"by the path of a Redfish resource, mac, serial, part-number and uuid, as machine-identity takes them; what is left " +
+		"out follows from an address given or is as without the file; only with a modelled node"},
 	{Name: "place", Type: "name=value", Help: "the value every node shows at a place that the platform's placement names, as " +
 		"slot=12 or slot=12,index=11; one not given shows as captured"},
 	{Name: "test-ca", Default: "false", Type: "bool", Bare: "true", Help: "attest with a test CA whose root is drawn " +
@@ -534,7 +535,7 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
 	if f := eff["identity"]; f.From != "" {
 		if eff["replay"].Val != "" && eff["platform"].Val == "" {
-			return bad("--identity names parts of a modelled node: name --platform or --scenario")
+			return bad("--identity names numbers of a modelled node: name --platform or --scenario")
 		}
 		if many.Stated, err = identityFile(f.Val); err != nil {
 			return cfg, many, err

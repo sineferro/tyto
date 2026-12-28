@@ -33,6 +33,8 @@ type snap struct {
 	State     map[statekey.Key]snapValue `json:"state"`
 	Scheduled []snapDue                  `json:"scheduled"`
 	LostFeeds []string                   `json:"lostFeeds,omitempty"`
+	Setup     bool                       `json:"setup,omitempty"`
+	Baseline  map[statekey.Key]string    `json:"baseline,omitempty"`
 }
 
 type snapValue struct {
@@ -49,7 +51,7 @@ type snapDue struct {
 
 func (m *Core) encode(now time.Time) ([]byte, error) {
 	s := snap{Format: snapshotFormat, SKU: m.id, Seed: m.seed, Now: now.UTC(), State: map[statekey.Key]snapValue{},
-		Scheduled: []snapDue{}, LostFeeds: m.lostFeeds}
+		Scheduled: []snapDue{}, LostFeeds: m.lostFeeds, Setup: !m.first.frozen, Baseline: m.first.set}
 	for k, v := range m.head.all() {
 		s.State[k] = snapValue(v)
 	}
@@ -66,6 +68,7 @@ type Image struct {
 	vals  map[statekey.Key]Value
 	sched []pending
 	lost  []string // the external feeds
+	first *baseline
 }
 
 // Saved is the instant the snapshot was taken at, on the clock of its instants.
@@ -168,7 +171,7 @@ func (m *Core) install(img *Image, rest bool) {
 	for i, p := range img.sched {
 		sched[i] = pending{Due: now.Add(p.Due.Sub(img.now)), Target: p.Target, Event: p.Event, As: p.As}
 	}
-	m.seed, m.lostFeeds = img.seed, img.lost
+	m.seed, m.lostFeeds, m.first = img.seed, img.lost, img.first
 	for id, c := range m.computers {
 		c.typed = nil
 		k := statekey.Region(id, statekey.BootEntries)
@@ -198,7 +201,8 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}
-	limit := min(maxEntries, len(m.pl.known)+(3+2*maxSettings+maxMedia+maxCables+maxLinksDown)*len(m.hw.Computers)+maxQuantities)
+	of := 3 + 2*maxSettings + maxMedia + maxCables + maxLinksDown // each computer
+	limit := min(maxEntries, len(m.pl.known)+of*len(m.hw.Computers)+2*maxQuantities)
 	w := walker{w: jsonwalk.New(data), limit: limit}
 	err = w.top()
 	if err == nil {
@@ -257,13 +261,32 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrSnapshot
 	}
 	m.startChoices(w.vals) // a snapshot of before the hardware had one holds no value of it
-	m.identify(w.vals, *w.seed)
+	if !m.begins(w.set) {
+		return nil, ErrSnapshot
+	}
+	first := m.baselineOf(!w.setup, w.set, *w.seed)
+	first.parts.identify(w.vals, *w.seed)
 	m.retakeLinks(w.vals)
 	if !m.check(w.vals, ends, installs) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes, ends, installs) ||
 		w.lost != nil && !m.loses(w.vals, w.lost) {
 		return nil, ErrSnapshot
 	}
-	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched, lost: w.lost}, nil
+	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched, lost: w.lost, first: first}, nil
+}
+
+// begins says whether the baseline of a machine can have set, which are numbers and the marks of parts that came in place.
+func (m *Core) begins(set map[statekey.Key]string) bool {
+	for k, text := range set {
+		p := k.Parts()
+		if p.Class == statekey.RegionKey && p.Name == statekey.Renewed && m.isPart(p.Owner) && text == "" {
+			continue
+		}
+		_, signal := m.hw.Signals[k.Name()]
+		if p.Class != statekey.QuantityKey || signal || !IsNumber(k) || !savable(string(k)) || !savable(text) {
+			return false
+		}
+	}
+	return true
 }
 
 // loses says whether a machine in the state vals can have lost the feeds of lost and no other: some external ones, each named
@@ -299,9 +322,11 @@ type walker struct {
 	vals  map[statekey.Key]Value
 	sched []pending
 	lost  []string
+	setup bool
+	set   map[statekey.Key]string
 }
 
-var tops = []string{"format", "sku", "seed", "now", "state", "scheduled", "lostFeeds"}
+var tops = []string{"format", "sku", "seed", "now", "state", "scheduled", "lostFeeds", "setup", "baseline"}
 
 func (w *walker) text() (string, error) {
 	s, err := w.w.Text(6*maxText + 2)
@@ -412,6 +437,13 @@ func (w *walker) top() error {
 		case k == "lostFeeds" && kind == '[':
 			w.lost = []string{}
 			return w.elements(w.feed)
+		case k == "setup" && kind == 't':
+			w.setup = true
+			_, err := w.w.Raw(maxText)
+			return err
+		case k == "baseline" && kind == '{':
+			w.set = map[statekey.Key]string{}
+			return w.members(w.first)
 		}
 		return w.misplaced(2)
 	})
@@ -462,6 +494,21 @@ func (w *walker) entry(k string) error {
 	}
 	w.vals[key] = Value{Text: f["text"], Validity: Validity(f["validity"])}
 	return nil
+}
+
+func (w *walker) first(k string) error {
+	if w.entries++; w.entries > w.limit {
+		return jsonwalk.ErrBound
+	}
+	if w.w.Kind() != '"' {
+		return w.misplaced(3)
+	}
+	s, err := w.text()
+	if _, dup := w.set[statekey.Key(k)]; dup && err == nil {
+		return jsonwalk.ErrShape
+	}
+	w.set[statekey.Key(k)] = s
+	return err
 }
 
 func (w *walker) feed() error {

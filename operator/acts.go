@@ -48,6 +48,9 @@ type (
 		// Identity is what else is stated of the new part, by the name of the machine's key after the part.
 		Identity map[string]string `json:"identity,omitempty" minProperties:"1" maxProperties:"64"`
 	}
+	baselineBody struct {
+		Again bool `json:"again,omitempty"`
+	}
 	firmwareBody struct {
 		Component string `json:"component" minLength:"1"`
 		Firmware  string `json:"firmware" minLength:"1"`
@@ -288,6 +291,7 @@ func (bl *builder) acts() {
 		}
 		return r
 	})
+	act(bl, "baseline", func(b baselineBody) machine.Act { return machine.Baseline{Again: b.Again} })
 	act(bl, "firmware", func(b firmwareBody) machine.Act {
 		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
 	})

@@ -103,8 +103,8 @@ func (bl *builder) entry(b scheduleBody) (add func(Schedule) (int, time.Time, er
 	}
 	v := vocab()
 	a, ok := v.find(b.Act)
-	r, held := bl.table[a.Path]
-	if !ok || !held || r.method != a.Method || r.alone {
+	r, held := bl.table[a.Path][a.Method]
+	if !ok || !held || r.alone {
 		return nil, Invalid("no-act")
 	}
 	if served(v.handler, a, b.Body) != nil {

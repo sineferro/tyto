@@ -1218,13 +1218,16 @@ same 508 reserved ones, so the last node's number times the capture's addresses 
 --node-number N serves node N of the deployment first, for nodes that are started one by one: it has the identity that
 node N of one run of them all has. Its addresses are the ones given, whatever its number.
 
---identity names a YAML file of numbers that parts of a modelled node start with, any of their kind, real ones too. Under
+--identity names a YAML file of numbers that a modelled node starts with, any of their kind, real ones too. Under
 nodes, by the node's number and then the part's name in the platform's hardware.yaml, it gives serial, part-number, uuid, guid,
-mac.<port> and guid.<port>, as machine-replace takes them. The other addresses of a part follow one that is given, as in a new
-part. All else is as without the file: the node's own under --deployment-id or --count, and the capture's otherwise. A number
-that no row of the platform gives the part, a text that is no number of its kind, the MAC address of a group, a part or a
-node that is not there, one address given twice or that another part keeps, and a serial number that IPMI cannot show end the
-start with exit 2, naming the place and never the number. With --node-number and no --count the file may name the nodes from
+mac.<port> and guid.<port>, as machine-replace takes them. In place of a part, the path of a Redfish resource gives the mac,
+serial, part-number and uuid that it shows, as machine-identity takes them: the BMC's own address, or the system's serial
+number. The board of a controller that --emulate runs must have a place for the number. The other addresses of a part follow
+one that is given, as in a new part. All else is as without the file: the node's own under --deployment-id or --count, and the
+capture's otherwise. A number that no row of the platform gives the part or that the resource does not show, two texts for one
+number, a text that is no number of its kind, the MAC address of a group, a part or a node that is not there, one address given
+twice or that another part keeps, and a serial number that IPMI cannot show end the start with exit 2, naming the place and
+never the number. With --node-number and no --count the file may name the nodes from
 1 to 64 that others serve: the log says how many.
 
 --place slot=12 has every node show 12 at the place slot, where the platform's placement.yaml says a tool reads it. A
@@ -1257,7 +1260,7 @@ Flags:
       --graphql[=true|false]          have the operator API of a modelled node answer questions in GraphQL, each of which takes some memory while it is answered (default true)
   -h, --help[=true|false]             help for serve
       --host-program string           a program that the node runs as the software of the host of the computer its BMC powers, from the end of each boot until that host shuts down, is reset or loses its power: a path, or a name looked up on the path of programs. It is given no arguments; TYTO_NODE, TYTO_COMPUTER, TYTO_SERIAL and TYTO_UUID in its environment say which host it is, and its standard streams are the host's serial console. It runs as you do, in no sandbox. What it started ends with it, but for a process of another user, as sudo starts one, what a daemon runs for it, as a container, and, on any system but Linux, what left its process group. Only with a modelled node whose BMC powers a computer that has a host; excludes a --vm file that gives qemu
-      --identity string               YAML file of numbers that parts of the nodes start with, real ones too: under nodes, by the node's number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes them; what is left out follows from an address given or is as without the file; only with a modelled node
+      --identity string               YAML file of numbers that the nodes start with, real ones too: under nodes, by the node's number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes them, or by the path of a Redfish resource, mac, serial, part-number and uuid, as machine-identity takes them; what is left out follows from an address given or is as without the file; only with a modelled node
       --image controller=FILE         the firmware image of each controller --emulate runs, as bmc=FILE or bmc=FILE,hmc=FILE; one that the emulation file does not list runs too, with a warning
       --insecure-files[=true|false]   take the files of --accounts, --admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or write them
       --inventory string              the file to write each node's record to

@@ -182,6 +182,10 @@ type Backend struct {
 
 	// Power is each computer of the node's machine, by name, and whether it has power.
 	Power func() []ComputerPower
+	// Numbers are the numbers of the machine's hardware as they are now, all that may be changed, and Renumber gives it others:
+	// all that it is given or none. It gives those of the parts and the resources named as they are then.
+	Numbers  func() Numbers
+	Renumber func(Numbers) (Numbers, error)
 	// Machine is the state of the node's machine, and Changes what changed in it after an event, at most MaxChanges of them.
 	Machine func() MachineState
 	Changes func(after uint64) MachineChanges

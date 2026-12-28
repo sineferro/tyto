@@ -371,6 +371,7 @@ func (n *Node) backend() operator.Backend {
 	if n.model != nil {
 		b.Attestation = attests{n}
 		b.Power, b.Machine, b.Changes, b.Clocks = n.computerPower, n.machineState, n.machineChanges, n.controllerClocks
+		b.Numbers, b.Renumber = n.numbers, n.renumber
 		b.Structure, b.Presentation = n.machineStructure, n.machinePresentation
 		if n.cfg.GraphQL {
 			b.Ask = n.ask

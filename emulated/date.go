@@ -170,8 +170,8 @@ func (k *keeper) resume() {
 }
 
 // tend does what a run needs done beside its monitor's handler, until it ends: at each reset, a start over where the boot
-// environment has lost the file's variables, else the date written again; and between them the date read. Nothing is read
-// at a reset, as the emulator has zeroed the registers before it tells of one.
+// environment has lost the file's variables or a port has another address, else the date written again; and between them the
+// date read. Nothing is read at a reset, as the emulator has zeroed the registers before it tells of one.
 func (c *Controller) tend(k *keeper) {
 	var tick clock.Timer
 	defer stopTimer(&tick)
@@ -190,8 +190,8 @@ func (c *Controller) tend(k *keeper) {
 			k.look()
 		case <-k.r.reset:
 			wiped := c.wiped()
-			if wiped && !k.r.over {
-				c.startOver(k.r)
+			if wiped && !k.r.over || len(c.Waiting()) > 0 {
+				c.startOver(k.r, wiped)
 				return
 			}
 			if wiped && !k.again {

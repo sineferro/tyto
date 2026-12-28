@@ -356,6 +356,9 @@ func orderRows() []orderRow {
 			malformed("of a part with no serial", func(a *machine.Replace) { a.Component = "psu1" }),
 			malformed("with no serial", func(a *machine.Replace) { a.Serial = "" }),
 			malformed("with a serial too long", func(a *machine.Replace) { a.Serial = long })}),
+		byOperator("other numbers", machine.Renumber{Numbers: map[statekey.Key]string{gpuSerial: "S2"}}, nil, []flaw{
+			malformed("of none", func(a *machine.Renumber) { a.Numbers = nil }),
+			malformed("too long", func(a *machine.Renumber) { a.Numbers = map[statekey.Key]string{gpuSerial: long} })}),
 		byOperator("a held signal", machine.SetSignal{Quantity: "gpu1.temp", Text: "50"}, nil, []flaw{
 			malformed("of no signal", func(a *machine.SetSignal) { a.Quantity = "none" }),
 			malformed("at no number", func(a *machine.SetSignal) { a.Text = "none" })}),

@@ -45,3 +45,8 @@ func (l *lockedBuffer) String() string {
 
 // indexed is i, as the drive's index a loaded recipe carries.
 func indexed(i int) *int { return &i }
+
+// at is a board whose port eth0 has the address mac.
+func at(mac [6]byte) func() map[string][6]byte {
+	return func() map[string][6]byte { return map[string][6]byte{"eth0": mac} }
+}

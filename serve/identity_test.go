@@ -79,7 +79,7 @@ func TestServeIdentity(t *testing.T) {
 		"no text of another node": {append(served("nodes: {1: {nic1: {serial: [a]}}}"), "--deployment-id", "lab",
 			"--node-number", "2"), "--identity: line 1: the entry has no value"},
 		"no file":  {at("/absent/x"), "--identity names no readable file"},
-		"a replay": {[]string{"--replay", integrity.dump, "--identity", "x"}, "--identity names parts of a modelled node"},
+		"a replay": {[]string{"--replay", integrity.dump, "--identity", "x"}, "--identity names numbers of a modelled node"},
 		"no YAML":  {served("nodes: [" + planted), "--identity: the file is not YAML"},
 		"another key": {served("nodes: {1: {nic1: {serial: a}}}\n" + planted + ": 1"),
 			"--identity: the file is one mapping, nodes"},
@@ -93,6 +93,8 @@ func TestServeIdentity(t *testing.T) {
 		"one name twice":    {served("nodes: {1: {nic1: {serial: a, serial: b}}}"), "--identity: the file"},
 		"a number no row gives": {served(`nodes: {1: {nic1: {mac.P7: "` + planted + `"}}}`),
 			`--identity: node 1, "nic1", "mac.P7": no row of the platform`},
+		"a number that a resource does not show": {served(`nodes: {1: {/redfish/v1/Nope: {mac: "` + planted + `"}}}`),
+			`--identity: node 1, "/redfish/v1/Nope", "mac": the capture shows no such number there`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)

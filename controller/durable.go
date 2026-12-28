@@ -420,6 +420,13 @@ func (s *Sim) land(ks []StoredValue, sv *ServiceCertificate) {
 	s.ntpClock(s.storeNow(), s.m.View())
 }
 
+// Forget takes what a client set at places out of the configuration store, whose captured value or the machine's then shows.
+func (s *Sim) Forget(places []Place) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	s.store = slices.DeleteFunc(slices.Clone(s.store), func(k StoredValue) bool { return slices.Contains(places, k.Place) })
+}
+
 // put is keep with wmu held.
 func (s *Sim) put(ks []StoredValue) {
 	was := s.ipmi.lan.on(s.store)

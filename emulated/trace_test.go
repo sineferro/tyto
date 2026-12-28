@@ -35,7 +35,7 @@ func TestTraceI2C(t *testing.T) {
 					Storage: []platform.RecipeStorage{{As: "flash", Index: indexed(0), Size: 32 << 10,
 						Pieces: []platform.RecipePiece{{}}}},
 					Network: []platform.RecipePort{{Port: "eth0", Serves: true}}, Ready: platform.RecipeReady{Within: time.Hour}},
-				MACs: map[string][6]byte{"eth0": {2}}, TraceI2C: traced,
+				MACs: at([6]byte{2}), TraceI2C: traced,
 				Clock: clock.NewDriven(time.Unix(0, 0))})
 			if err != nil {
 				t.Fatalf("Open: %v", err)

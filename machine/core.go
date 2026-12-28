@@ -128,9 +128,11 @@ var _ Machine = (*Core)(nil)
 //	{"format": 2, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
 //	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
 //	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}],
-//	 "lostFeeds": ["<feed>"]}
+//	 "lostFeeds": ["<feed>"], "setup": true, "baseline": {"<key>": "<text>"}}
 //
-// The lost feeds are there only while some external feeds are lost and others are not: without AC all of them are lost.
+// The lost feeds are there only while some external feeds are lost and others are not: without AC all of them are lost. The
+// setup is there only while no computer has booted since the machine started, and the baseline only where the numbers that the
+// hardware counts as having started with are others than those that the machine starts with.
 //
 // A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
 // moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
@@ -150,7 +152,8 @@ type Core struct {
 	maxHist int
 	seed    uint64
 
-	parts Parts // the parts' identities as the machine started
+	start *view // the state that the machine started in
+	parts Parts // the parts' identities in it
 
 	w   writerLoop // writer.go
 	pub published  // writer.go: all that readers see but what computers holds
@@ -162,7 +165,8 @@ type Core struct {
 	spare   scratch
 	samples samples // tick.go
 
-	lostFeeds []string // the external feeds lost while another gives the machine AC, sorted; all are where it has none
+	lostFeeds []string  // the external feeds lost while another gives the machine AC, sorted; all are where it has none
+	first     *baseline // baseline.go
 
 	sched schedule // writer.go
 	hooks hookSet  // writer.go
@@ -287,7 +291,9 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m.parts = PartsOf(m.hw, vals)
 	m.head = m.sig.lay.view(0, vals)
+	m.start, m.first = m.head, &baseline{parts: m.parts}
 	m.pub.cur.Store(m.head)
+	m.pub.first.Store(m.first)
 	m.pub.rest = m.atRest()
 	for id, c := range m.computers {
 		c.run = &hostRun{m.running(id), make(chan struct{})}

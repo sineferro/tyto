@@ -155,13 +155,17 @@ func (c *Controller) loop() {
 	}
 }
 
-// reset asks the running process to reset. A failed ask is dropped: it means the monitor has broken, and the run's own
-// monitor goroutine tells that loss.
+// reset asks the running process to reset, or starts it over where a port has another address, which the emulator takes only as
+// it starts. A failed ask is dropped: it means the monitor has broken, and the run's own monitor goroutine tells that loss.
 func (c *Controller) reset() {
 	c.mu.Lock()
 	r := c.cur
 	c.mu.Unlock()
 	if r == nil || r.client == nil {
+		return
+	}
+	if len(c.Waiting()) > 0 {
+		c.relaunch(r, r.over)
 		return
 	}
 	_ = r.client.Execute("system_reset")
@@ -404,7 +408,15 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	if last != nil {
 		last.gs.Wait()
 	}
-	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); {
+	macs := c.cfg.MACs()
+	c.mu.Lock()
+	c.macs = macs
+	c.mu.Unlock()
+	err := c.command()
+	if err == nil {
+		err = reconcile(c.cfg.Directory, c.cfg.Recipe, macs, c.defaultsAt)
+	}
+	switch {
 	case errors.Is(err, errUnreadable):
 		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
 	case err != nil:
@@ -454,9 +466,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	if w != nil {
 		c.goroutine(r, func() { c.watch(r, w) })
 	}
-	if c.keepsDate() || c.cfg.Recipe.Environment != nil {
-		c.goroutine(r, func() { c.tend(k) })
-	}
+	c.goroutine(r, func() { c.tend(k) })
 	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
 	tick := c.cfg.Clock.NewTimer(pollEvery)
 	c.goroutine(r, func() { c.poll(r, bound, tick) })

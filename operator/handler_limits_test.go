@@ -24,7 +24,7 @@ func TestBodyCaps(t *testing.T) {
 			if r.Max == 0 {
 				continue
 			}
-			method, _ := sampleOf(t, r.Path)
+			method := r.Method
 			t.Run(r.ID, func(t *testing.T) {
 				var called int
 				h := handler(secret, watched(&called))

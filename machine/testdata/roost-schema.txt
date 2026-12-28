@@ -12,4 +12,4 @@ words key mailbox items: apply-failed boot-consumed boot-consumed-next boot-enab
 words key regions: boot-progress boot-progress-since clock-offset firmware-activation halted health health-kept link-set link-width os-response power renewed resets supplies
 words node power states: ac-off main standby
 words snapshot format: 2
-words snapshot members: format lostFeeds now scheduled seed sku state
+words snapshot members: baseline format lostFeeds now scheduled seed setup sku state

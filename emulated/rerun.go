@@ -23,31 +23,37 @@ func (c *Controller) wiped() bool {
 		return false
 	}
 	defer f.Close()
-	b, err := pending(f, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt)
+	b, err := pending(f, c.cfg.Recipe, c.given(), c.defaultsAt)
 	return err == nil && b != nil
 }
 
 // startOver asks for r's process to be ended and started again on the same storage: the emulator holds the flash in memory,
-// and would not see the environment written to its file.
-func (c *Controller) startOver(r *run) {
+// and would not see the environment written to its file, and gives a port its address only as it starts. wiped says that the
+// environment had lost the file's variables.
+func (c *Controller) startOver(r *run, wiped bool) {
 	c.mu.Lock()
-	c.over = r
+	c.over, c.overWiped = r, wiped
 	c.mu.Unlock()
 	c.order(again)
 }
 
-// restart carries out startOver, unless the run has since ended or is to, which is judged again once the emulator has
-// stopped, as one step with taking the run off the controller. The emulator is stopped first, so that it completes what it
-// was writing to the flash. The new run is of the same start, and keeps its count of the firmware's restarts.
+// restart carries out startOver, unless the run has since ended or is to.
 func (c *Controller) restart() {
 	c.mu.Lock()
 	r := c.over
+	over := c.overWiped
 	c.over = nil
 	stale := r == nil || r != c.cur || r.ours
 	c.mu.Unlock()
-	if stale {
-		return
+	if !stale {
+		c.relaunch(r, r.over || over)
 	}
+}
+
+// relaunch ends r and starts the emulator again on the same storage, unless the run has ended or is to, which is judged once the
+// emulator has stopped, as one step with taking the run off the controller. The emulator is stopped first, so that it completes
+// what it was writing to the flash. The new run is of the same start, and keeps its count of the firmware's restarts.
+func (c *Controller) relaunch(r *run, over bool) {
 	_ = r.client.Execute("stop")
 	c.mu.Lock()
 	took := r == c.cur && !r.ours
@@ -58,7 +64,7 @@ func (c *Controller) restart() {
 	c.mu.Unlock()
 	if took {
 		c.finish(r)
-		c.launch(r.number, restarts, true, false)
+		c.launch(r.number, restarts, over, false)
 	}
 }
 
@@ -104,7 +110,7 @@ func (c *Controller) fresh() error {
 	if err := build(dir, c.cfg.Image, c.cfg.Recipe, nil); err != nil {
 		return err
 	}
-	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
+	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs(), c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
 		return err
 	}
 	var names []string

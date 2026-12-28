@@ -193,10 +193,18 @@ func (e *Controller) Reset(factory bool) bool {
 		e.cut()
 		return true
 	}
+	starts := len(e.c.Waiting()) > 0 // the reset ends the process then and starts another
 	e.c.Reset()
-	e.drop()
+	if starts {
+		e.cut()
+	} else {
+		e.drop()
+	}
 	return true
 }
+
+// Waiting is the network ports whose address the firmware gets at its next start.
+func (e *Controller) Waiting() []string { return e.c.Waiting() }
 
 // USBSockets are the sockets of the USB ports the controller exports to the host.
 func (e *Controller) USBSockets() []string { return e.c.USBSockets() }

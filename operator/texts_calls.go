@@ -194,6 +194,39 @@ var callTexts = map[string]callText{
 		means: map[string]string{"invalid": "The machine has no such part, or states no serial number for it, or the " +
 			"part cannot have the serial number or the identity given."},
 	},
+	"machine-baseline": {
+		group: groupParts, summary: "Take the present numbers as those of the start",
+		text: "Has the parts that are in, and the numbers that the hardware has now, count as those that the machine started " +
+			"with: the serial number of such a part brings it back after another took its place. It changes no number. " +
+			"Until the first boot of a computer, or this call, `machine-identity` changes the numbers of the start itself.",
+		example: `{}`, refuses: []string{"bad-body", "baseline-frozen"},
+	},
+	"machine-identity-read": {
+		group: groupParts, summary: "Read the numbers of the hardware",
+		text: "Gives every number that `machine-identity` can change, as it is now: the serial and part numbers, UUIDs, " +
+			"MAC addresses and GUIDs of the parts, and the numbers that resources show and no part has, such as the MAC " +
+			"address of a BMC's own interface. What it gives can be sent back as it is, which changes nothing.",
+	},
+	"machine-identity": {
+		group: groupParts, summary: "Change the numbers of the hardware",
+		text: "Gives the hardware that is in the machine other numbers. It is the same hardware: nothing is taken out or " +
+			"loses its power, and its faults, holds and firmware stay. What is not named stays, but that the other " +
+			"addresses of a part whose address changes move with it, as far apart as they are, unless they are named " +
+			"too. A number that a resource shows and that is a part's changes the part's. One that is no part's changes " +
+			"wherever the capture has the same one. All of them are taken or none, and the answer has the numbers of the " +
+			"parts and the resources named. A computer that runs has them from its next start. So has a controller that runs " +
+			"its firmware in an emulator, for the addresses under `waiting`: this call does not start it again.",
+		example: `{"parts":{"nic1":{"mac.P1":"02:00:5E:00:30:01"}},"resources":{` +
+			`"/redfish/v1/Managers/1/EthernetInterfaces/1":{"mac":"02:00:5E:00:40:01"}}}`,
+		refuses: []string{"bad-body", "invalid", "contradicted", "too-many-numbers", "emulated-own-number"},
+		means: map[string]string{
+			"invalid": "The part or the resource named has no such number, or the text given is none of that kind. The body " +
+				"has which, and never the text.",
+			"emulated-own-number": "The resource is one of a controller that runs its firmware in an emulator. The firmware " +
+				"keeps this number itself or makes it up, and the board has no place where tyto could give it one: no " +
+				"network port, and no field of an EEPROM that tyto plays.",
+		},
+	},
 	"machine-remove": {
 		group: groupParts, summary: "Take a part out",
 		text: "Takes a part out of the machine, with all that it carries. It is absent until `machine-reseat` or " +
@@ -350,7 +383,8 @@ var callTexts = map[string]callText{
 	"controller-reset": {
 		group: groupControllers, summary: "Reset a controller",
 		text: "Resets a controller. It answers nothing while it boots, its sessions end unless its platform keeps " +
-			"them, and firmware that waits for its reset becomes active. The computers run on.",
+			"them, and firmware that waits for its reset becomes active. The computers run on. A controller that runs its " +
+			"firmware in an emulator is started again with the addresses that `machine/identity` has under `waiting`.",
 		example: `{"controller":"bmc"}`,
 		refuses: []string{"bad-body", "no-controller", "controller-lost", "bmc-emulated-simulated"},
 	},
@@ -580,9 +614,12 @@ var reasonTexts = map[string]reasonText{
 	"bad-body": {400, "The body is not of this call's form, or a value in it is out of its range."},
 	"bad-request": {400, "The call is refused for a cause that has no word of its own, such as a value that is " +
 		"out of its range."},
-	"invalid":       {400, "The machine does not have what the call names, or it cannot have the value given."},
-	"no-controller": {400, "The node has no such controller."},
-	"no-computer":   {400, "The node has no such computer."},
+	"invalid":          {400, "The machine does not have what the call names, or it cannot have the value given."},
+	"no-controller":    {400, "The node has no such controller."},
+	"contradicted":     {400, "Two texts are given for what is one number."},
+	"baseline-frozen":  {409, "A computer has booted, or the call was made before, and `again` was not given."},
+	"too-many-numbers": {409, "The machine would hold more numbers than a snapshot can."},
+	"no-computer":      {400, "The node has no such computer."},
 	"call-not-taken": {400, "The controller does not take this call. Only the BMC does, and an apply can fail only " +
 		"where it powers a computer."},
 	"no-component":     {400, "No controller that this is for flashes such a component."},
@@ -626,6 +663,8 @@ var reasonTexts = map[string]reasonText{
 	"bmc-emulated-simulated": {409, "The BMC runs its firmware in an emulator, and this call is only for a simulated " +
 		"one."},
 	"hmc-emulated-simulated": {409, "The HMC runs its firmware in an emulator, and this call needs a simulated one."},
+	"emulated-own-number": {409, "The controller runs its firmware in an emulator, and the firmware has the " +
+		"number of its own."},
 	"host-on": {409, "The computer runs in a virtual machine and is on, or its power is changing. Turn " +
 		"it off first."},
 	"snapshot-host-on": {409, "The snapshot has a computer on, or its power changing, that runs in a virtual " +

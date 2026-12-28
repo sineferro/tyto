@@ -27,7 +27,8 @@ type writerLoop struct {
 // published is what the writer has shown of the machine. mu guards the history and with it the publishing of a view, and
 // the consoles' output and which hosts run.
 type published struct {
-	cur      atomic.Pointer[view] // the state as readers see it: as of the end of the writer's last step
+	cur      atomic.Pointer[view]     // the state as readers see it: as of the end of the writer's last step
+	first    atomic.Pointer[baseline] // and the baseline
 	mu       sync.Mutex
 	hist     []Batch
 	events   int    // in hist
@@ -379,7 +380,7 @@ func (m *Core) finish(tx *txn, at, now time.Time) {
 		}
 		m.publish(Batch{Cause: d.cause, At: at, Events: events}, d.left)
 	}
-	m.lostFeeds = tx.lostFeeds
+	m.lostFeeds, m.first = tx.lostFeeds, tx.first
 	m.reschedule(tx.sched)
 	m.console(tx)
 	m.number(tx)
@@ -460,6 +461,7 @@ func (m *Core) publish(b Batch, v *view) {
 // flush shows readers what the writer published and which hosts run, then the hooks what they hold of it, and then gives
 // the backends their orders, so that one which reads the machine sees what its order came of.
 func (m *Core) flush() {
+	m.pub.first.Store(m.first)
 	if len(m.unshown) > 0 {
 		m.show()
 	} else if rest := m.atRest(); rest != m.pub.rest {

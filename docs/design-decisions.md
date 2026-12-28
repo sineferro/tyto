@@ -222,6 +222,27 @@ they are scattered is judged by the capture and never by a snapshot, so a restor
 row are one list by the machine's keys. The capture's texts are then swapped by it, which reaches the places that no row binds, and
 the machine starts with it, which reaches a number that a text cannot tell, as the part number that eight cards share.
 
+**A number that no part has is the machine's once it is changed.** `machine-identity` could have laid a pin on the page of a BMC's
+interface, but a pin changes one answer of Redfish. The machine holds the number instead, so a snapshot, the
+events and a loss of AC treat it as a part's, and IPMI and a guest's network card show it. It holds it by each place that shows
+it, as another bundle may show it at some of them alone. The number of a part has one owner, the part: a place without a row that
+shows it reads it there, and holds no copy that a replacement could leave behind. The numbers are those that `--count` finds, but
+not all their places: `--count` rewrites texts, and so a serial number inside a longer one, which here is none. Which kind of
+number a place has is told by its member first, as a serial number may read as an address. A number is held only from the first
+change on: a machine whose numbers nobody changed has the state that it always had. A replacement and a change share one rule for
+the addresses that follow a stated one.
+
+**What a machine started with is fixed at its first boot.** A number given to new hardware is part of setting it up, and one given
+later is a change that a tool may have to notice. tyto cannot tell them apart by the call, so the first POST does. The machine
+keeps the numbers of its start beside its state, and no key tells them: a client sees what the hardware has. A restored
+snapshot that says nothing of it has booted, as the machines of older snapshots mostly had.
+
+**An emulated controller takes its numbers from its board, and never while it runs.** A real board tells its firmware an address by
+the network card and the boot environment, so tyto does the same and writes no request to the firmware. It asks the machine for the
+addresses at each start, and compares them with those of the last one, so what waits is never kept as a state that could go astray. A
+change does not start the firmware again: a test that gives three numbers wants one start, at a time of its choosing. A number that the
+board has no place for is refused and not held, since the machine would tell one and the firmware another for good.
+
 **Real clients get real time.** A virtual clock suits a scripted driver that triggers each step. A client with its own
 wall-clock timeouts runs against the wall or a scaled clock (`clock-scale`), since advancing virtual time under it would
 test timeouts it never set.

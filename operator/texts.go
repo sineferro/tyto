@@ -28,9 +28,10 @@ const aboutAPI = "The operator API of one node, by which a test or a person read
 	"A node serves only the calls that it has a part for, and only those are in the document that it gives at " +
 	"`/admin/v1/openapi.json`. A node that only replays a capture has no machine, and none of the calls on one.\n\n" +
 	"A call that is refused changes nothing. A 400 and a 409 have the body `{\"reason\": \"<word>\"}`, with a word " +
-	"that is listed at each call. Every other refusal is a status with no body, but for those of `graphql`. Beside those " +
+	"that is listed at each call, and that of `machine-identity` names the number too. Every other refusal is a " +
+	"status with no body, but for those of `graphql`. Beside those " +
 	"of each call, a path that the node does not have is answered with 404, and a method that a path does not take with 405, " +
-	"where `Allow` has the one that it does."
+	"where `Allow` has those that it does."
 
 // The groups of the calls.
 const (
@@ -145,7 +146,7 @@ func describe(o *huma.OpenAPI) {
 		"The node's token. An answer of 401 says that a call does not bear it."
 	used := map[string]bool{}
 	for _, item := range o.Paths {
-		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put} {
+		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch} {
 			if op != nil {
 				used[callTexts[op.OperationID].group] = true
 			}

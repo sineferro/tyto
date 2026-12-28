@@ -82,7 +82,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	s := &sink{to: cfg.Console, left: consoleCap, clk: cfg.Clock}
 	var log bytes.Buffer
 	c, err := open(emulated.Config{QEMU: cfg.QEMU, NoSandbox: cfg.NoSandbox, Directory: dir, Image: cfg.Image,
-		Recipe: &run, MACs: macs, TraceI2C: traced, Clock: cfg.Clock, Log: &log, Console: s,
+		Recipe: &run, MACs: func() map[string][6]byte { return macs }, TraceI2C: traced, Clock: cfg.Clock, Log: &log, Console: s,
 		Tell: func(w emulated.Word) {
 			if w.Kind != emulated.Ready && w.Kind != emulated.Lost && w.Kind != emulated.Unstarted {
 				return

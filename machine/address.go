@@ -103,6 +103,7 @@ type renewal struct {
 	key       []byte
 	keepMaker bool // a MAC address that is drawn keeps its maker's prefix
 	own       []own
+	still     []statekey.Key                  // whose numbers lead no other
 	taken     func(address string) bool       // whether another has the address, by its own digits
 	draws     map[string]identity.CardAddress // the moves drawn, by the maker's prefix
 }

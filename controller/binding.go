@@ -71,6 +71,9 @@ type Binding struct {
 	Report func(id string) (machine.Value, time.Time, bool)
 	// Apart is the value each quantity of a place held apart was captured with.
 	Apart map[statekey.Key]string
+	// Numbers are the places of the resource at a path that show a number no row binds there, each with the key that the
+	// machine holds it by once it was given another. Until then the place is as if nothing bound it. None is no such place.
+	Numbers func(path string) []BoundProperty
 }
 
 // maxScalars bounds the scalars of a body the controller writes into.
@@ -113,6 +116,25 @@ func (s *Sim) rendered(path string, res Resource, view View) Resource {
 	return res
 }
 
+// renumbered are the places of path whose number the machine was given and no row binds, but for those that a client has set
+// since.
+func (s *Sim) renumbered(path string, view View) []BoundProperty {
+	if s.binding.Numbers == nil {
+		return nil
+	}
+	given := slices.DeleteFunc(slices.Clone(s.binding.Numbers(path)), func(b BoundProperty) bool {
+		_, held := view.Machine.Value(b.Key)
+		return !held
+	})
+	if len(given) == 0 {
+		return nil
+	}
+	ks, _ := s.keptAt(path, view)
+	return slices.DeleteFunc(given, func(b BoundProperty) bool {
+		return slices.ContainsFunc(ks, func(k StoredValue) bool { return meets(k.Pointer, []string{b.Pointer}) })
+	})
+}
+
 const idSuffix = "/@odata.id"
 
 // withReadings is body, captured at path, with each place the binding holds there written from view, but those at or
@@ -139,6 +161,12 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 		m, ok := byID[id]
 		if !ok {
 			for _, b := range s.binding.At(id) {
+				if m == nil {
+					m = map[string]BoundProperty{}
+				}
+				m[b.Pointer] = b
+			}
+			for _, b := range s.renumbered(id, view) {
 				if m == nil {
 					m = map[string]BoundProperty{}
 				}
@@ -530,7 +558,7 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 		if lit[0] != '"' {
 			return nil, false
 		}
-		if part, _, _ := b.Key.Identity(); part != "" || strings.HasSuffix(b.Key.Name(), "SerialNumber") {
+		if machine.IsNumber(b.Key) {
 			if was, err := jsontext.AppendUnquote(nil, lit); err == nil {
 				shown = machine.WrittenAs(b.Key, string(was), shown)
 			}

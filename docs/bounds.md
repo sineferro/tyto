@@ -84,7 +84,8 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - State entries and scheduled transitions: 1048576 (`machine.maxEntries`), and no more than the machine's own size
   allows.
 - One key or text: 4 KiB (`machine.maxText`).
-- Quantities: 16384 (`machine.maxQuantities`).
+- Quantities: 16384 (`machine.maxQuantities`). A `machine-identity` after which there would be more is a 409,
+  `too-many-numbers`. The numbers of the start that a snapshot has count as state entries.
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - Network cables pulled out, per computer: 64 (`machine.maxCables`).
@@ -221,8 +222,9 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
 - The links one `machine-links` sets: 256 (`operator.maxLinks`), past which it is a 400, in a body of 16 KiB
   (`operator.maxLinksBytes`, 64 bytes a link). Past it, 413.
-- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the largest body of an act and 4 KiB for the rest). Past it, 413. The body
-  of the entry's act is held to that act's own bound, past which it is a 400.
+- The numbers of a `PATCH` of `machine/identity`: 1 MiB (`operator.maxNumbersBytes`), as the file of `--identity`. Past it, 413.
+- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the body of `machine-links` and 4 KiB for the rest). Past it, 413. The body
+  of the entry's act is held to that act's own bound, past which it is a 400. A longer `machine-identity` is not to be scheduled.
 - Schedule entries: 256 pending (`node.maxPending`), past which an add is a 409, and the 256 finished last (`node.maxKept`). So a
   schedule holds 8 MiB of bodies at most, and a read of `schedule` answers no more than that and what describes each entry.
 - A question in GraphQL: a body of 32 KiB (`operator.maxQuestionBytes`), past which it is a 413. Past the next ones it is a

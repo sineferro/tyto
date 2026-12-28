@@ -26,6 +26,9 @@ var (
 	// errEmulatedSimulated is a call on the simulated controller, which an emulated one has none of.
 	errEmulatedSimulated = operator.Conflict("bmc-emulated-simulated",
 		errors.New("node: the call is the simulated controller's, and the node's BMC is an emulated one"))
+	// errOwnNumber is a number that the firmware of an emulated controller has of its own, and that no place of its board gives.
+	errOwnNumber = operator.Conflict("emulated-own-number",
+		errors.New("node: the firmware of the emulated controller has the number of its own, and its board has no place for one"))
 	// errLost is a reset of an emulated controller that was lost or did not start, which runs nothing until its power comes
 	// again.
 	errLost = operator.Conflict("controller-lost",

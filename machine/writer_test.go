@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -361,7 +362,8 @@ func hooked(t testing.TB, seed uint64) (*machine.Core, func()) {
 // Seeded runs publish what they published before a tick sampled signals by place and views shared structure: the digest
 // of their batches and final snapshots, as that code gave it but for the fraction of a second that a boot progress is now
 // stamped with, and for the signals being read from the start on and as their part gets its power back, pins every sample
-// and every change. The hooked runs nest commits inside steps, decline some, and restore.
+// and every change. That a machine has not booted yet, which that code did not tell, is left out. The hooked runs nest commits
+// inside steps, decline some, and restore.
 func TestSeededRuns(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -380,7 +382,8 @@ func TestSeededRuns(t *testing.T) {
 				for range c.steps {
 					step()
 				}
-				if err := enc.Encode([]any{allBatches(t, m), string(saved(t, m))}); err != nil {
+				blob := strings.Replace(string(saved(t, m)), `,"setup":true`, "", 1)
+				if err := enc.Encode([]any{allBatches(t, m), blob}); err != nil {
 					t.Fatal(err)
 				}
 				m.Stop()

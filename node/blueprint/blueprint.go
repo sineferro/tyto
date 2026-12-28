@@ -51,8 +51,13 @@ type Blueprint struct {
 	// was taken.
 	hostPower string
 	taken     time.Time
-	keysOnce  sync.Once
-	keys      map[answerer.ID][]statekey.Key // by the controller whose bodies show them
+	capture   recorded.Store // as it was captured
+
+	numbersOnce sync.Once
+	numbered    *numbers
+
+	keysOnce sync.Once
+	keys     map[answerer.ID][]statekey.Key // by the controller whose bodies show them
 }
 
 // inputsOf is what a start r, its capture as t serves it, gives to derive a machine from.
@@ -103,7 +108,7 @@ func Of(r *admission.Resolved, t *recorded.Tree, classes map[controller.Place]co
 		return nil, modelRefused(stepPlaces, err)
 	}
 	bp := &Blueprint{pl: pl, bundle: r.Bundle(), derived: d, Computer: computer, systems: d.Systems, classes: classes,
-		chosen: chosenAt(t, places), taken: r.Taken(),
+		chosen: chosenAt(t, places), taken: r.Taken(), capture: t.Store(),
 		writing: d.Binding.Bind(r.Profile().Profile, func(path string) string { return string(t.Owner(path)) })}
 	bp.Host, bp.Hosted = d.Hosts[computer]
 	if key := statekey.Region(computer, statekey.PowerRegion); computer != "" {

@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/internal/framing"
 )
 
 // kinds are the numbers that a new part has others of beside its serial number, and how many hex digits each has.
@@ -25,11 +23,33 @@ var kinds = map[statekey.NumberKind]int{
 	statekey.MACKind:      identity.MACDigits,
 }
 
+// members are the kinds of the numbers that a resource shows, by the ends of the names of the members that show them.
+var members = map[string]statekey.NumberKind{"SerialNumber": statekey.SerialKind, "PartNumber": statekey.PartNumberKind,
+	"UUID": statekey.UUIDKind, "MACAddress": statekey.MACKind, "MACAddresses": statekey.MACKind}
+
+// KindOf is the kind of the number at k, a part's or that of a place, which its member tells, or the list that it is in.
+func KindOf(k statekey.Key) statekey.NumberKind {
+	if part, f, _ := k.Identity(); part != "" {
+		return f
+	}
+	_, pointer, _ := strings.Cut(k.Name(), "#")
+	member := strings.TrimRight(pointer, "/0123456789")
+	for end, f := range members {
+		if strings.HasSuffix(member, end) {
+			return f
+		}
+	}
+	return statekey.NoNumber
+}
+
+// IsNumber says whether k holds a number that tells one piece of hardware from another, or its model.
+func IsNumber(k statekey.Key) bool { return KindOf(k) != statekey.NoNumber }
+
 // WrittenAs is the number that text has, both it and like being at places of k, as like is written: its notation, its case and
 // what is around it. It is like where that has the same number, and text where either has none. Any other text, as a serial
 // number, has the blanks that pad like to its width, and is cut by none.
 func WrittenAs(k statekey.Key, like, text string) string {
-	_, f, _ := k.Identity()
+	f := KindOf(k)
 	if kinds[f] == 0 {
 		return padded(like, unpadded(text))
 	}
@@ -87,10 +107,17 @@ func (p Parts) partOf(k statekey.Key) (string, statekey.NumberKind) {
 	return part, f
 }
 
+// kind is the kind of the number at k, a part's or that of a place, but for a name that a signal has.
+func (p Parts) kind(k statekey.Key) statekey.NumberKind {
+	if _, signal := p.signals[k.Name()]; signal {
+		return statekey.NoNumber
+	}
+	return KindOf(k)
+}
+
 // digitsAt is the digits of the number that text has at k, "" for none.
 func (p Parts) digitsAt(k statekey.Key, text string) string {
-	_, f := p.partOf(k)
-	_, number, _ := identity.In(text, kinds[f])
+	_, number, _ := identity.In(text, kinds[p.kind(k)])
 	return identity.Digits(number)
 }
 
@@ -107,7 +134,7 @@ func (p Parts) Has(part string) bool {
 // Number is the number that text has at k as it tells one from another, and its class: digits, or the text of a serial number.
 // There is none for a part number, which is the model's.
 func (p Parts) Number(k statekey.Key, text string) (identity.Class, string) {
-	switch _, f := p.partOf(k); f {
+	switch p.kind(k) {
 	case statekey.SerialKind:
 		return identity.Serial, unpadded(text)
 	case statekey.UUIDKind:
@@ -130,19 +157,34 @@ var (
 	ErrControl = errors.New("the text has a control character")
 )
 
+// Bare is the number that text has at k, as it is written there and without what is around it.
+func Bare(k statekey.Key, text string) string {
+	if digits := kinds[KindOf(k)]; digits != 0 {
+		if _, number, _ := identity.In(text, digits); number != "" {
+			return number
+		}
+	}
+	return unpadded(text)
+}
+
 // Check says why the machine may not start with text at k, or have it there in a new part: it has no number of a part there,
 // or text is none of k's kind, with or without what is around the one of the start. A serial or part number is any text without
 // control characters.
 func (p Parts) Check(k statekey.Key, text string) error {
 	was, began := p.begun[k]
-	_, f := p.partOf(k)
 	if !began {
 		return ErrNoRow
 	}
+	return Fits(k, was.Text, text)
+}
+
+// Fits says why text may not be the number at k in place of was, a part's number or that of a place.
+func Fits(k statekey.Key, was, text string) error {
+	f := KindOf(k)
 	if kinds[f] == 0 {
 		return printable(text)
 	}
-	word, _, end := identity.In(was.Text, kinds[f])
+	word, _, end := identity.In(was, kinds[f])
 	before, number, after := identity.In(strings.TrimSuffix(strings.TrimPrefix(text, word), end), kinds[f])
 	switch {
 	case number == "" || before+after != "":
@@ -184,7 +226,7 @@ func (m *Core) mayState(component string, k statekey.Key, text string) bool {
 // of the old part for another level goes, as that level has it drawn.
 func (m *Core) renew(tx *txn, a Replace) {
 	vals := maps.Collect(m.head.all())
-	first := unpadded(a.Serial) == unpadded(m.parts.begun[statekey.Serial(a.Component)].Text)
+	first := unpadded(a.Serial) == unpadded(tx.first.parts.begun[statekey.Serial(a.Component)].Text)
 	var own []statekey.Key
 	for k := range vals {
 		part, f := m.parts.partOf(k)
@@ -199,7 +241,7 @@ func (m *Core) renew(tx *txn, a Replace) {
 	for k, text := range a.Identity {
 		vals[k] = Value{Text: WrittenAs(k, m.parts.begun[k].Text, text), Validity: Valid}
 	}
-	m.identify(vals, m.seed)
+	tx.first.parts.identify(vals, m.seed)
 	slices.Sort(own)
 	for _, k := range own {
 		if v, has := vals[k]; has {
@@ -208,25 +250,28 @@ func (m *Core) renew(tx *txn, a Replace) {
 			tx.drop(k)
 		}
 	}
-	tx.put(mark, "")
+	if first {
+		tx.clear(mark)
+	} else {
+		tx.put(mark, "")
+	}
 }
 
-// identify gives vals, of a machine of the seed, each number that this machine started with and that vals lacks. It is that of
-// the start, or for a part that was replaced, by one of another serial number, what renumber gives.
-func (m *Core) identify(vals map[statekey.Key]Value, seed uint64) {
+// identify gives vals, of a machine of the seed whose first parts have the numbers of p, each of these that vals lacks. It is
+// that of the first part, or for one that was replaced, by one of another serial number, what renumber gives.
+func (p Parts) identify(vals map[statekey.Key]Value, seed uint64) {
 	lacked := map[string][]statekey.Key{}
-	for k, v := range m.parts.begun {
+	for k, v := range p.begun {
 		if _, held := vals[k]; !held {
-			part, _ := m.parts.partOf(k)
+			part, _ := p.partOf(k)
 			vals[k], lacked[part] = v, append(lacked[part], k)
 		}
 	}
 	for _, part := range slices.Sorted(maps.Keys(lacked)) {
 		serial := statekey.Serial(part)
 		_, renewed := vals[statekey.Region(part, statekey.Renewed)]
-		if renewed && unpadded(vals[serial].Text) != unpadded(m.parts.begun[serial].Text) {
-			key := framing.Seed([]byte(strconv.FormatUint(seed, 10)), "replace", vals[serial].Text)
-			m.parts.renumber(vals, part, lacked[part], renewal{key: key})
+		if renewed && unpadded(vals[serial].Text) != unpadded(p.begun[serial].Text) {
+			p.replaced(vals, part, lacked[part], seed)
 		}
 	}
 }
@@ -253,8 +298,12 @@ func (p Parts) renumber(vals map[statekey.Key]Value, part string, lacked []state
 	same, moves := map[identity.CardAddress]identity.CardAddress{}, map[string]identity.CardAddress{}
 	for _, o := range slices.Backward(r.own) { // the first last, as it leads
 		now, ok := identity.CardAddressIn(p.digitsAt(o.at, vals[o.at].Text), o.was)
-		if ok && !slices.Contains(lacked, o.at) {
-			same[o.CardAddress], moves[o.Maker] = now, now.From(o.Count)
+		if !ok || slices.Contains(lacked, o.at) {
+			continue
+		}
+		same[o.CardAddress] = now
+		if !slices.Contains(r.still, o.at) {
+			moves[o.Maker] = now.From(o.Count)
 		}
 	}
 	for _, o := range r.own {
@@ -275,24 +324,43 @@ func (p Parts) renumber(vals map[statekey.Key]Value, part string, lacked []state
 	}
 }
 
-// Numbers are the numbers that a node has in place of those that p started with: what is stated, which Check took, written as
-// the start has it, and what follows from that as in a new part. Where drawn, a part whose addresses are not near to each
-// other gets them in a row besides, by the key. Nothing that follows or is drawn is an address that is taken.
+// Numbers are the numbers that a node has in place of those that p started with: what is stated, which Check took, or Fits
+// where it is a place's, written as the start has it, and what follows from that as in a new part. Where drawn, a part whose
+// addresses are not near to each other gets them in a row besides, by the key. Nothing that follows or is drawn is an address
+// that is taken.
 func (p Parts) Numbers(stated map[statekey.Key]string, drawn bool, key []byte,
+	taken func(address string) bool) map[statekey.Key]string {
+	return p.numbers(stated, nil, drawn, key, taken)
+}
+
+// numbers is Numbers with the numbers at the keys of still as they are: no other follows one of these, and none is moved.
+func (p Parts) numbers(stated map[statekey.Key]string, still []statekey.Key, drawn bool, key []byte,
 	taken func(address string) bool) map[statekey.Key]string {
 	vals, out := maps.Clone(p.begun), map[statekey.Key]string{}
 	for k, text := range stated {
 		out[k] = WrittenAs(k, p.begun[k].Text, text)
 		vals[k] = Value{Text: out[k], Validity: Valid}
 	}
-	parts := map[string]struct{}{}
+	type follows struct {
+		lacked []statekey.Key
+		own    map[string]bool
+	}
+	parts := map[string]follows{}
 	for k := range p.begun {
 		part, _ := p.partOf(k)
-		parts[part] = struct{}{}
+		if _, has := parts[part]; has {
+			continue
+		}
+		lacked, own := p.following(part, stated, drawn)
+		lacked = slices.DeleteFunc(lacked, func(k statekey.Key) bool { return slices.Contains(still, k) })
+		parts[part] = follows{lacked, own}
+		for _, k := range lacked {
+			delete(vals, k) // which leaves its address to the other parts
+		}
 	}
 	for _, part := range slices.Sorted(maps.Keys(parts)) {
-		lacked, own := p.following(part, stated, drawn)
-		p.renumber(vals, part, lacked, renewal{key: key, keepMaker: true, taken: func(address string) bool {
+		lacked, own := parts[part].lacked, parts[part].own
+		p.renumber(vals, part, lacked, renewal{key: key, still: still, keepMaker: true, taken: func(address string) bool {
 			// A machine that keeps the capture's numbers may move an address to where another of the part was.
 			return taken(address) && (drawn || !own[address])
 		}})
@@ -328,7 +396,7 @@ func (p Parts) following(part string, stated map[statekey.Key]string, drawn bool
 // node is not drawn. So has another number of the part's own, unless one of the two is the card's and the other its port's.
 func (p Parts) Kept(stated map[statekey.Key]string) (statekey.Key, bool) {
 	addressAt := func(k statekey.Key, text string) string {
-		if _, f := p.partOf(k); f == statekey.UUIDKind {
+		if p.kind(k) == statekey.UUIDKind {
 			return ""
 		}
 		return AddressOf(p.digitsAt(k, text))

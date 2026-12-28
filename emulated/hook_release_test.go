@@ -31,7 +31,7 @@ func TestReleaseRunsWithoutHooks(t *testing.T) {
 		Storage: []platform.RecipeStorage{{As: "flash", Index: indexed(0), Size: 32 << 10, Pieces: []platform.RecipePiece{{}}}},
 		Network: []platform.RecipePort{{Port: "eth0", Serves: true}}, KCS: 1, Ready: platform.RecipeReady{Within: time.Hour}}
 	c, err := Open(Config{QEMU: p.Path, Directory: filepath.Join(p.Root, "bmc"), Image: img, Recipe: rec,
-		MACs: map[string][6]byte{"eth0": macOne}, Clock: clock.NewDriven(time.Unix(0, 0)),
+		MACs: at(macOne), Clock: clock.NewDriven(time.Unix(0, 0)),
 		Tell: func(w Word) { words <- w }})
 	if err != nil {
 		t.Fatalf("Open: %v", err)

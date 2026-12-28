@@ -336,6 +336,29 @@ func TestEmulatedHMCActs(t *testing.T) {
 			adminWant(t, e.n, 409, "POST", "/admin/v1/restore", `{}`, "hmc-emulated-simulated")
 			adminWant(t, e.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "hmc-emulated-simulated")
 		})
+		t.Run("with the HMC alone emulated, the numbers of its firmware stay and are not told", func(t *testing.T) {
+			cfg, p := hmcRig(t, false)
+			e, _ := hmcUp(t, cfg, p, 1)
+			told := adminRead[operator.Numbers](t, e.n, "machine/identity").Resources
+			if len(told) == 0 {
+				t.Error("no number of the simulated BMC is told")
+			}
+			owned := slices.DeleteFunc(e.n.model.made.NumberedPaths(), func(path string) bool {
+				return e.n.treeNow().Owner(path) != hmcID
+			})
+			if len(owned) == 0 {
+				t.Fatal("the capture has no number of the HMC's")
+			}
+			for _, path := range owned {
+				if told[path] != nil {
+					t.Errorf("a number of the emulated HMC is told: %v", told[path])
+				}
+				if code, got := adminSend(t, e.n, "PATCH", identityAt, ofResource(path, "serial", "S")); code != 409 ||
+					got != `{"reason":"emulated-own-number","resource":"`+path+`","name":"serial"}`+"\n" {
+					t.Errorf("PATCH of %s = %d %s", path, code, got)
+				}
+			}
+		})
 		t.Run("the clock is not moved beside either", func(t *testing.T) {
 			cfg, p := hmcRig(t, false)
 			e, _ := hmcUp(t, cfg, p, 1)

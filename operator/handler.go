@@ -211,7 +211,8 @@ func Handler(token func() string, b Backend) http.Handler {
 
 // steps register the API's operations, each group of them once.
 func (bl *builder) steps() []func() {
-	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.snapshots, bl.desync, bl.updates, bl.attestation,
+	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.numbers, bl.snapshots, bl.desync, bl.updates,
+		bl.attestation,
 		bl.surfaces, bl.schedule}
 }
 
@@ -219,7 +220,7 @@ func (bl *builder) steps() []func() {
 func (bl *builder) handler(token func() string) (http.Handler, *api) {
 	a := bl.api()
 	bl.register = nil // the node's handlers hold bl for as long as it runs
-	bl.table[documentPath] = route{method: http.MethodGet}
+	bl.table.put(documentPath, route{method: http.MethodGet})
 	h := bearer(token, statusOnly(gate(bl.table, a.mux)))
 	if _, held := bl.table[apiPrefix+graphqlPath]; held {
 		h = inGraphQL(h)

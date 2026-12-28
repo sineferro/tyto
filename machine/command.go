@@ -111,6 +111,9 @@ func owned(c Command) Command {
 	case Replace:
 		a.Identity = maps.Clone(a.Identity)
 		c.Act = a
+	case Renumber:
+		a.Numbers = maps.Clone(a.Numbers)
+		c.Act = a
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
 		c.Act = a

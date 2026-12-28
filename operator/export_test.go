@@ -69,13 +69,13 @@ func Registrations(token func() string, b Backend, arrange func([]func())) (http
 	h, a := bl.handler(token)
 	var out []Registered
 	for path, item := range a.OpenAPI().Paths {
-		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put} {
+		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch} {
 			if op != nil {
-				out = append(out, Registered{op.OperationID, op.Method, path, bl.table[path].max, op.BodyReadTimeout})
+				out = append(out, Registered{op.OperationID, op.Method, path, bl.table[path][op.Method].max, op.BodyReadTimeout})
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b Registered) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(out, func(a, b Registered) int { return strings.Compare(a.Path+a.Method, b.Path+b.Method) })
 	return h, out
 }
 

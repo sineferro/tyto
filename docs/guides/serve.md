@@ -277,7 +277,8 @@ default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left
 The program makes these tables as it starts, so the guest goes on with the ones it has until it has a new process. The node
 reads the values again at each power-on, and at each reset that a client, the operator or the machine makes: where one is
 another by then, the reset ends the program and starts it, in place of asking it to reset the guest. So an asset tag or serial
-number that a client writes, the serial number of a chassis that `machine-replace` puts in, and what a restored snapshot or a
+number that a client writes, the serial number of a chassis that `machine-replace` puts in, a serial number or UUID that
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware) gives, and what a restored snapshot or a
 move to another bundle brings are there from that boot on. A value that a table cannot carry is left out then too, and stops
 nothing. Where the reset itself makes firmware active, and that moves the node to a bundle that shows another identity, the
 guest of that boot can still have the old one, as the node moves only once the reset is made: it gets the new one at the next
@@ -312,7 +313,8 @@ EthernetInterface of the system that the served tree holds, in the order of the 
 or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
 addresses its own tree serves. Where a row of the platform gives the address to a part, the card has that of the part in the
 machine as QEMU starts: after a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers) the guest that runs keeps the old
-one until QEMU starts anew, at its next power-on at the latest, and the boot entries of the card are then at the new one, in their
+one until QEMU starts anew, at its next power-on at the latest, as it does after a
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware), which reaches an address with no such row too, and the boot entries of the card are then at the new one, in their
 order. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
 given: the rest are listed among the run's divergences, as `host-boot`, with the words "network cards with no room", for as long
 as the guest lives.
@@ -486,7 +488,8 @@ refused with exit 2.
 #### A device that is told which part it is
 
 A device that another program serves has a serial number and addresses of that program's own. The machine has others for the part:
-Redfish and IPMI show those, and `machine-replace` [gives the part new ones](operator.md#a-new-part-has-its-own-numbers). With
+Redfish and IPMI show those, and `machine-replace` [gives the part new ones](operator.md#a-new-part-has-its-own-numbers), or
+`machine-identity` [other ones](operator.md#change-the-numbers-of-the-hardware). With
 `control` the node tells the program, before each connection, which part its device is, so that the guest finds the card that the
 BMC shows:
 
@@ -998,6 +1001,12 @@ reset, whose registers the emulator has cleared by then: a set in the 5 s before
 on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the BMC is a reset
 of the emulated machine, which ends the connections the firmware held.
 
+The firmware has the MAC addresses of its network ports from the machine, each time it is started. Where
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware) gave one another address, the operator's reset, and a reboot
+that the firmware makes itself, end the emulator's process and start it again on the same flash, with the new network card and the
+new address in the boot environment. The node refuses connections until the service answers again. So the addresses that wait are
+taken at whichever start comes first, and a change by itself starts nothing.
+
 ### The host of an emulated BMC
 
 A recipe's `kcs` or `ssif` gives the host's virtual machine an IPMI interface to the firmware, and its `console` joins a
@@ -1123,12 +1132,13 @@ With `--count` above 1 a node that is not in the run is refused.
 
 ### State the numbers of a part
 
-`--identity` names a YAML file of the numbers that parts of the nodes start with, any of their kind, real ones too:
+`--identity` names a YAML file of the numbers that the nodes start with, any of their kind, real ones too:
 
 ```yaml
 nodes:
   1:
     nic1: {serial: Real-nic-7, mac.P1: "02:11:22:00:30:01"}
+    /redfish/v1/Chassis/1: {part-number: Real-chassis-7}
   2:
     accel1: {uuid: 2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b}
 ```
@@ -1142,6 +1152,10 @@ numbers are those of [`machine-replace`](operator.md#a-new-part-has-its-own-numb
 `mac.<port>` and `guid.<port>`. The first card above has the port GUID `0211220300003001`, the node GUID `0211220300003000`
 and the second port's GUID `0211220300003002`, as they are that far apart in the capture.
 
+- **A key that begins with `/` is the path of a Redfish resource**, and has the numbers `mac`, `serial`, `part-number` and `uuid` that
+  the resource shows, as the `resources` of [`machine-identity`](operator.md#change-the-numbers-of-the-hardware) do and by the
+  same rules. It needs no row of the platform, so it reaches the BMC's own address and the serial number of the system. A number
+  that is a part's is stated of the part by it.
 - **The other addresses of a part follow one that is stated**, as in a new part. A stated serial number, part number or UUID leads
   nothing: beside it the addresses are as without the file.
 - **All else is as without the file**: the node's own with `--deployment-id` or `--count`, and the capture's for a single node.
@@ -1156,7 +1170,8 @@ and the second port's GUID `0211220300003002`, as they are that far apart in the
 - **Two parts that have one serial number** in the capture, as a card and its processor, are mostly one number to the machine,
   which has the name of one of them. State it of that one, and both show it. Stated of the other it is refused, and the message
   names the one to state.
-- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, a text that is no number of its
+- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, one that the resource does not show, two
+  texts for one number, a text that is no number of its
   kind, has a control character or is longer than 4096 bytes, the MAC address of a group or a GUID that is made from one, a part
   or a node that is not in the run, and one address for two parts or ports. So it is to a serial or part number that a FRU
   inventory device of the node shows and cannot hold: one of a single character, of over 63, or outside Latin-1. On a node that
@@ -1166,7 +1181,9 @@ and the second port's GUID `0211220300003002`, as they are that far apart in the
   runs a guest: the computer's serial number and UUID and the cards' MAC addresses, which any user of this machine can read
   while it runs. A node of the file does not [move to another bundle](operator.md#move-to-another-bundle), as one of a
   deployment does not.
-- A BMC that `--emulate` runs shows what its own firmware reads, and not these.
+- **A controller that `--emulate` runs has them from its board**, from its first start on: the address of a network port that its
+  emulation file names, and the texts of a FRU device in an EEPROM. What its firmware shows of them is the firmware's own affair. A
+  number of its resources that the board has no place for is refused with exit 2.
 
 Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
 what the machine shows of it, and `--place` gives it:

@@ -62,7 +62,9 @@ type Config struct {
 	// Place are the values the node shows at the places its platform declares, by name; one not given shows as captured.
 	Place   map[string]string
 	view    *recorded.Tree          // the capture under the node's own identity; nil serves it as captured
-	numbers map[statekey.Key]string // those that the node's parts start with in place of the numbers that view shows
+	numbers map[statekey.Key]string // those that the node starts with in place of the capture's
+	// resources are the numbers stated of resources among them.
+	resources []operator.NumberAt
 	// blueprint is the one that the nodes bound together share, derived when first asked for; nil has the node derive its own.
 	blueprint func() (*blueprint.Blueprint, error)
 	// GraphQL has the operator API of a modelled node answer questions about its machine.

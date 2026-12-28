@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,15 +72,15 @@ func fullBackend(called *int) operator.Backend {
 }
 
 // sampleOf is a body the route takes, from the table of every route; a route with no row there fails its test.
-func sampleOf(t *testing.T, path string) (method, body string) {
+func sampleOf(t *testing.T, method, path string) string {
 	t.Helper()
 	for _, r := range routes {
-		if at, _, _ := strings.Cut(r.path, "?"); at == path {
-			return r.method, r.body
+		if at, _, _ := strings.Cut(r.path, "?"); at == path && r.method == method {
+			return r.body
 		}
 	}
-	t.Fatalf("route %s has no sample body in the routes table", path)
-	return "", ""
+	t.Fatalf("route %s %s has no sample body in the routes table", method, path)
+	return ""
 }
 
 // Two nodes of the same routes, whose operations are registered once, each answer for themselves alone.
@@ -90,7 +91,7 @@ func TestNodesApart(t *testing.T) {
 		hs := []http.Handler{operator.Handler(bearing(secret), fullBackend(&first)),
 			operator.Handler(bearing(secret), fullBackend(&second))}
 		for _, r := range registered(t) {
-			method, body := sampleOf(t, r.Path)
+			method, body := r.Method, sampleOf(t, r.Method, r.Path)
 			first, second = 0, 0
 			w := send(hs[0], method, r.Path, body)
 			one := first
@@ -158,7 +159,7 @@ func TestBeforeAuthentication(t *testing.T) {
 		}
 		var shapes []shape
 		for _, r := range registered(t) {
-			method, body := sampleOf(t, r.Path)
+			method, body := r.Method, sampleOf(t, r.Method, r.Path)
 			shapes = append(shapes, shape{"valid " + r.ID, method, r.Path, int64(len(body))},
 				shape{"over the cap " + r.ID, method, r.Path, r.Max + 1}, shape{"wrong method " + r.ID, "TRACE", r.Path, 0})
 			if method == "GET" {
@@ -207,18 +208,23 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 			}
 			refusedAs(t, "OPTIONS *", call(full, "OPTIONS", "*", "Bearer "+secret, nil, 0), 404)
 		})
-		t.Run("another method, HEAD included, is a bare 405 naming the method the route takes", func(t *testing.T) {
+		t.Run("another method, HEAD included, is a bare 405 naming the methods the path takes", func(t *testing.T) {
+			takes := map[string][]string{}
+			for _, r := range registered(t) {
+				takes[r.Path] = append(takes[r.Path], r.Method)
+				slices.Sort(takes[r.Path])
+			}
 			for _, r := range registered(t) {
 				for _, m := range []string{"TRACE", "DELETE", "HEAD", "OPTIONS", "GET", "POST"} {
-					if m == r.Method {
+					if slices.Contains(takes[r.Path], m) {
 						continue
 					}
 					called = 0
 					w := call(full, m, r.Path, "Bearer "+secret, nil, 0)
 					refusedAs(t, m+" "+r.ID, w, 405)
-					if w.Header().Get("Allow") != r.Method || called != 0 {
+					if want := strings.Join(takes[r.Path], ", "); w.Header().Get("Allow") != want || called != 0 {
 						t.Errorf("%s %s: Allow %q with %d calls, want %q and none", m, r.ID, w.Header().Get("Allow"), called,
-							r.Method)
+							want)
 					}
 				}
 			}
@@ -228,7 +234,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 				if r.Max == 0 {
 					continue
 				}
-				method, body := sampleOf(t, r.Path)
+				method, body := r.Method, sampleOf(t, r.Method, r.Path)
 				called = 0
 				reads := &tally{r: strings.NewReader(strings.Repeat(" ", int(min(r.Max+1, 1<<20))))}
 				refusedAs(t, r.ID+" over", call(full, method, r.Path, "Bearer "+secret, reads, r.Max+1), 413)
@@ -260,9 +266,10 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 		b := watched(&calls)
 		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Power = nil, nil, nil, nil, nil, nil
 		b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation, b.Ask = nil, nil, nil, nil, nil, nil
+		b.Numbers, b.Renumber = nil, nil
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
-			method, body := sampleOf(t, r.Path)
+			method, body := r.Method, sampleOf(t, r.Method, r.Path)
 			held := strings.HasPrefix(r.ID, "machine") || strings.HasPrefix(r.ID, "snapshot") || r.ID == "restore" ||
 				r.ID == "graphql" ||
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"

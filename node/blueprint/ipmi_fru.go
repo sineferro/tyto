@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
 )
 
 // DeviceError is a FRU inventory device of the BMC's that is stated to have what the machine or the capture does not: the set by
@@ -84,8 +85,8 @@ func (mo *Model) textSource(source string, own controller.Recorded) (s controlle
 			return s, err
 		}
 		for _, r := range mo.Binding.Rows {
-			if k, _ := r.Source.Key(); r.Path == s.Place.Path && r.Pointer == s.Place.Pointer && mo.numbers[k] != "" {
-				text = mo.numbers[k] // which the capture's text may not follow, as a part number's does not
+			if k, _ := r.Source.Key(); r.Path == s.Place.Path && r.Pointer == s.Place.Pointer && mo.stated[k] != "" {
+				text = mo.stated[k] // which the capture's text may not follow, as a part number's does not
 			}
 		}
 	} else {
@@ -98,9 +99,9 @@ func (mo *Model) textSource(source string, own controller.Recorded) (s controlle
 	if records.Holds(text) {
 		return s, nil
 	}
-	for _, k := range slices.Sorted(maps.Keys(mo.numbers)) {
-		_, kind, _ := k.Identity()
-		if (kind == statekey.SerialKind || kind == statekey.PartNumberKind) && strings.Contains(text, mo.numbers[k]) {
+	for _, k := range slices.Sorted(maps.Keys(mo.stated)) {
+		kind := machine.KindOf(k)
+		if (kind == statekey.SerialKind || kind == statekey.PartNumberKind) && strings.Contains(text, mo.stated[k]) {
 			return s, &NumberError{k, platform.ErrUnfit}
 		}
 	}
@@ -113,11 +114,20 @@ func textAt(own controller.Recorded, at controller.Place) (text string, err erro
 	if !ok || res.Status/100 != 2 {
 		return "", errNoTextAt
 	}
-	span, err := rfbody.Locate(res.Body, at.Pointer)
-	if err != nil || res.Body[span.Start] != '"' || json.Unmarshal(res.Body[span.Start:span.End], &text) != nil {
+	text, ok = textIn(res.Body, at.Pointer)
+	if !ok {
 		return "", errNoTextAt
 	}
 	return text, nil
+}
+
+// textIn is the text at a pointer of a body, not held where that is none.
+func textIn(body []byte, pointer string) (text string, held bool) {
+	span, err := rfbody.Locate(body, pointer)
+	if err != nil || body[span.Start] != '"' || json.Unmarshal(body[span.Start:span.End], &text) != nil {
+		return "", false
+	}
+	return text, true
 }
 
 // locatesOwn says whether l is of a device of the controller's own, which are those of its first unit.

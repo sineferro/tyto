@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -98,15 +100,16 @@ func (w *bareWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // 404 for a path it does not hold, an escaped one included, 405 with Allow for another method (HEAD too), and 413 for
 // a declared length over the route's cap. A body route takes any Content-Type, as it always did, and its body is
 // read as JSON whatever the header says. It hands on the node's handler of the route, in the request's context.
-func gate(table map[string]route, next http.Handler) http.Handler {
+func gate(table routes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rt, ok := table[r.URL.Path]
+		at, ok := table[r.URL.Path]
+		rt, takes := at[r.Method]
 		switch {
 		case !ok || r.URL.RawPath != "":
 			w.WriteHeader(http.StatusNotFound)
 			return
-		case r.Method != rt.method:
-			w.Header().Set("Allow", rt.method)
+		case !takes:
+			w.Header().Set("Allow", strings.Join(slices.Sorted(maps.Keys(at)), ", "))
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		case rt.max > 0 && r.ContentLength > rt.max:

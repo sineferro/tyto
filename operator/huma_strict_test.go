@@ -62,7 +62,7 @@ func TestStrictDecoding(t *testing.T) {
 			if r.Max == 0 || r.ID == "restore" {
 				continue
 			}
-			method, ok := sampleOf(t, r.Path)
+			method, ok := r.Method, sampleOf(t, r.Method, r.Path)
 			t.Run(r.ID, func(t *testing.T) {
 				var called int
 				h := handler(secret, watched(&called))
@@ -87,7 +87,7 @@ func TestEmptyStrings(t *testing.T) {
 		if r.Max == 0 || r.ID == "restore" {
 			continue
 		}
-		method, ok := sampleOf(t, r.Path)
+		method, ok := r.Method, sampleOf(t, r.Method, r.Path)
 		m, _ := members(t, ok)
 		for k, v := range m {
 			if !strings.HasPrefix(v, `"`) || k == "pointer" {

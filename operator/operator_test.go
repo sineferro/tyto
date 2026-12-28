@@ -395,6 +395,9 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`},
 	{"POST", "/admin/v1/machine/reseat", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/replace", `{"component":"gpu1","serial":"S"}`},
+	{"POST", "/admin/v1/machine/baseline", `{"again":true}`},
+	{"GET", "/admin/v1/machine/identity", ""},
+	{"PATCH", "/admin/v1/machine/identity", `{"parts":{"gpu1":{"serial":"S"}}}`},
 	{"POST", "/admin/v1/machine/firmware", `{"component":"gpu1","firmware":"fw","slot":"pending","version":"2"}`},
 	{"POST", "/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`},
 	{"POST", "/admin/v1/machine/install",
@@ -477,6 +480,8 @@ func watched(called *int) operator.Backend {
 			*called++
 			return json.RawMessage(`{}`), operator.Moment{}, nil
 		},
+		Numbers:      func() operator.Numbers { *called++; return operator.Numbers{} },
+		Renumber:     func(operator.Numbers) (operator.Numbers, error) { *called++; return operator.Numbers{}, nil },
 		Structure:    func() operator.MachineStructure { *called++; return operator.MachineStructure{} },
 		Presentation: func() operator.MachinePresentation { *called++; return operator.MachinePresentation{} },
 		Clocks:       func() []operator.ControllerClock { *called++; return nil },
@@ -581,7 +586,7 @@ func TestOperatorBodies(t *testing.T) {
 	t.Parallel()
 	t.Run("a streamed body is read no further than its cap", func(t *testing.T) {
 		for _, r := range routes {
-			if r.body == "" || r.path == "/admin/v1/restore" {
+			if r.body == "" || r.path == "/admin/v1/restore" || r.method == "PATCH" { // whose own caps TestBodyCaps has
 				continue
 			}
 			var called int

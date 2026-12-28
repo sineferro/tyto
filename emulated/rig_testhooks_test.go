@@ -152,7 +152,7 @@ func recipe(within time.Duration) *platform.Recipe {
 }
 
 func (r *rig) config(rec *platform.Recipe) Config {
-	cfg := Config{QEMU: r.prog.Path, Directory: r.dir, Image: r.image, Recipe: rec, MACs: map[string][6]byte{"eth0": macOne},
+	cfg := Config{QEMU: r.prog.Path, Directory: r.dir, Image: r.image, Recipe: rec, MACs: at(macOne),
 		Clock: r.clk, Log: &r.log, Tell: func(w Word) {
 			if w.Kind != Restarted { // every reset of the firmware's tells one, which the test of that word takes itself
 				r.words <- told{w, r.clk.Now()}

@@ -60,5 +60,6 @@ func tagged(cfg Config, bp *blueprint.Blueprint, t *recorded.Tree) *recorded.Tre
 	if chassis == "" {
 		return t
 	}
-	return placement.Written(t, chassis, "/AssetTag", []byte(strconv.Quote(cloudinit.AssetTag)))
+	return placement.Written(t, placement.Value{Path: chassis, Pointer: "/AssetTag",
+		JSON: []byte(strconv.Quote(cloudinit.AssetTag))})
 }

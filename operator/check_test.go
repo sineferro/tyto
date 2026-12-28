@@ -80,11 +80,11 @@ func actsAgree(t *testing.T) {
 		d := servedDocument(t)
 		want := d.writes()
 		got := operator.Acts()
-		if len(got) != 57 || len(want) != 57 {
-			t.Fatalf("%d acts, %d writes in the document; want 57 of each", len(got), len(want))
+		if len(got) != 59 || len(want) != 59 {
+			t.Fatalf("%d acts, %d writes in the document; want 59 of each", len(got), len(want))
 		}
 		wide := []string{"clock-advance", "clock-scale", "protocol-faults-add", "desync-arm", "update-expect", "update-refuse",
-			"update-stall", "machine-console", "schedule-add"}
+			"update-stall", "machine-console", "machine-identity", "schedule-add"}
 		for _, a := range got {
 			w, ok := want[a.Name]
 			if !ok || a.Method != w.method || a.Path != w.path || a.Name != strings.ReplaceAll(strings.TrimPrefix(a.Path,
@@ -116,7 +116,8 @@ func actsAgree(t *testing.T) {
 	})
 	t.Run("what is no act is none: the reads, the restore, the document, a path and a name of another case", func(t *testing.T) {
 		for _, name := range []string{"status", "requests", "ipmi-requests", "clock", "protocol-faults", "snapshot",
-			"snapshot-taken", "restore", "openapi.json", "machine/button", "Machine-Button", "", "no-such-act"} {
+			"snapshot-taken", "machine-identity-read", "restore", "openapi.json", "machine/button",
+			"Machine-Button", "", "no-such-act"} {
 			if err := operator.Check(name, []byte(`{}`)); !errors.Is(err, operator.ErrUnknownAct) {
 				t.Errorf("Check(%q) = %v, want ErrUnknownAct", name, err)
 			}
@@ -141,7 +142,7 @@ func actsAgree(t *testing.T) {
 // of the tables written for its route.
 func bodiesOf(t *testing.T, a operator.Act) []string {
 	t.Helper()
-	_, sample := sampleOf(t, a.Path)
+	sample := sampleOf(t, a.Method, a.Path)
 	out := []string{sample}
 	for _, b := range strictRows(t, sample) {
 		out = append(out, b)

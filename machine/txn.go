@@ -21,6 +21,7 @@ type txn struct {
 	sched []pending
 	// the external feeds lost while another gives AC, sorted; never changed in place
 	lostFeeds []string
+	first     *baseline
 
 	wrote    []ConsoleWrite // what a host writes to its console
 	lost     []string       // the parts that went without power in it, which may have it again
@@ -67,7 +68,7 @@ type slotCell struct {
 
 func (m *Core) begin(at time.Time) *txn {
 	tx := &txn{at: at, base: m.head, scratch: m.spare, sched: slices.Clone(m.sched.due),
-		lostFeeds: m.lostFeeds}
+		lostFeeds: m.lostFeeds, first: m.first}
 	m.spare = scratch{}
 	return tx
 }
