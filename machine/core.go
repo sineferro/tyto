@@ -255,6 +255,10 @@ func newCore(cfg Config) (*Core, error) {
 			return nil, ErrConfig
 		}
 	}
+	_, sampled := m.hw.Signals[settledKey.Name()]
+	if _, held := cfg.State[settledKey]; held || sampled { // the machine alone writes it
+		return nil, ErrConfig
+	}
 	vals := maps.Clone(cfg.State)
 	if vals == nil {
 		vals = map[statekey.Key]Value{}

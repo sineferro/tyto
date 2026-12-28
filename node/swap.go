@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
@@ -32,7 +33,7 @@ func swapped(a machine.Act) string {
 }
 
 // replace puts a new part in the place of one, as a says, with the numbers given for the resources of the controller that it is,
-// by their paths and names. What a controller's part is not given, its serial number among it, is drawn.
+// by their paths and names. What the part is not given, its serial number among it, is drawn.
 func (n *Node) replace(a machine.Replace, resources map[string]map[string]string) error {
 	defer n.operated()()
 	if err := n.newNumbers(&a, resources); err != nil {
@@ -160,7 +161,8 @@ func (n *Node) renew(l *life, id string, a machine.Replace) {
 // newNumbers gives a, the replacement of a controller's part, the numbers that the new controller brings: its serial number,
 // and at the places that show numbers of its own those given in resources, by path and name, or else drawn, as the machine
 // draws a part's. The serial number that the first one has in the baseline brings back the numbers that it has there. A number
-// that the firmware of an emulated controller has of its own is neither given nor held. Any other part has none of these.
+// that the firmware of an emulated controller has of its own is neither given nor held. Any other part brings its
+// serial number alone here, and the machine draws the rest.
 func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]string) error {
 	mo, t := n.model, n.treeNow()
 	var own, firmwares []blueprint.Own
@@ -197,7 +199,12 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 	}
 	if len(mo.m.Bodied(a.Component)) == 0 {
 		if a.Serial == "" {
-			return operator.ErrBody // which only a controller's part may do without
+			serial := statekey.Serial(a.Component)
+			if _, held := mo.m.View().Value(serial); !held {
+				return operator.ErrBody // no serial number tells such a part from another
+			}
+			first, _ := mo.m.BaselineOf(serial)
+			a.Serial = mo.m.NextSerial(a.Component, strings.TrimSpace(first))
 		}
 		return nil
 	}

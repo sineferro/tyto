@@ -82,7 +82,7 @@ func (a Renumber) do(m *Core, tx *txn, _ Source) Result {
 	}
 	quantities := 0
 	for k := range m.head.all() {
-		if k.Class() == statekey.QuantityKey {
+		if k.Class() == statekey.QuantityKey && k != settledKey {
 			quantities++
 		}
 	}

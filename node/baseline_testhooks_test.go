@@ -6,6 +6,8 @@ package node
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ const (
 	levelBox   = "/redfish/v1/Chassis/Self"
 	uuidOld    = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
 	uuidSetUp  = "5e0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
+	settled    = "q:node.baseline" // the key that tells of a baseline
 	uuidLater  = "4d1c7a51-6d3e-4f82-9a17-c45e08d1f36b"
 )
 
@@ -126,32 +129,50 @@ func TestBaselineOfNode(t *testing.T) {
 		}
 		shows(t, "restored", other, map[string]string{levelBox + "#/SerialNumber": "SYN-CRD-0009"})
 	})
-	t.Run("the act ends the setup, once, and changes nothing that is told", func(t *testing.T) {
+	t.Run("the act ends the setup, once, and is told as a change of the state alone", func(t *testing.T) {
 		r := served(t)
 		replace(t, r, "SYN-CRD-0009")
-		before, seq := snapshotOf(t, r.n), adminRead[operator.MachineState](t, r.n, "machine").Seq
+		before := snapshotOf(t, r.n)
+		was, held := machineHolds(t, r.n)
+		seq := was.Seq
 		told := func() []operator.MachineChange {
 			return adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes
 		}
 		adminWant(t, r.n, 204, "POST", baselineAt, `{}`)
-		if got := told(); len(got) != 0 {
-			t.Errorf("a baseline is told as %v", got)
+		got := told()
+		if len(got) != 1 || got[0].Seq <= seq || got[0].Key != settled || *got[0].Value != "1" {
+			t.Fatalf("a baseline is told as %+v", got)
+		}
+		held[settled] = "1"
+		if now, holds := machineHolds(t, r.n); !maps.Equal(holds, held) || now.Seq < got[0].Seq ||
+			now.StructureDigest != was.StructureDigest || now.PresentationDigest != was.PresentationDigest {
+			t.Errorf("the machine has %v at %+v, want %v and the digests of %+v", holds, now, held, was)
 		}
 		if before == snapshotOf(t, r.n) {
 			t.Error("the snapshot is that of before")
 		}
-		code, got := adminSend(t, r.n, "POST", baselineAt, `{}`)
-		if code != 409 || !strings.Contains(got, `"reason":"baseline-frozen"`) {
-			t.Errorf("a second one = %d %s", code, got)
+		code, refusal := adminSend(t, r.n, "POST", baselineAt, `{}`)
+		if code != 409 || !strings.Contains(refusal, `"reason":"baseline-frozen"`) {
+			t.Errorf("a second one = %d %s", code, refusal)
 		}
 		patched(t, r, card("SYN-CRD-0005", uuidLater))
 		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1s","act":"machine-baseline","body":{"again":true}}`)
 		adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1s"}`)
-		if got := told(); len(got) != 2 {
-			t.Errorf("a card given two numbers, and a baseline, are told as %v", got)
+		if got := told(); len(got) != 4 || got[3].Key != settled || *got[3].Value != "2" {
+			t.Errorf("a card given two numbers between two baselines is told as %+v", got)
 		}
 		replace(t, r, "SYN-CRD-0001")
 		replace(t, r, "SYN-CRD-0005")
 		is(t, "the card of the baseline", r, "SYN-CRD-0005", uuidLater)
+		to(t, r, "b2")
+		if _, holds := machineHolds(t, r.n); holds[settled] != "2" {
+			t.Errorf("at another bundle it is told as %q", holds[settled])
+		}
+		to(t, r, "b1")
+		seq = adminRead[operator.MachineState](t, r.n, "machine").Seq
+		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", before)
+		if got := told(); !slices.ContainsFunc(got, func(c operator.MachineChange) bool { return c.Key == settled && c.Gone }) {
+			t.Errorf("a machine that is set up again is told as %+v", got)
+		}
 	})
 }

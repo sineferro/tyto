@@ -42,6 +42,13 @@ func TestKeyCollisions(t *testing.T) {
 			tryNew(t, "firmware kind "+kind, cfg, false)
 		}
 	})
+	t.Run("a quantity by the name of the key that tells of the baseline is refused", func(t *testing.T) {
+		tryNew(t, "a number held", machine.Config{SKU: "rig", Hardware: rigHardware(),
+			State: with(powered(), settledKey, "1")}, false)
+		hw := rigHardware()
+		hw.Signals = map[string]platform.Signal{"node.baseline": {From: "3"}}
+		tryNew(t, "a signal", machine.Config{SKU: "rig", Hardware: hw, State: powered()}, false)
+	})
 	t.Run("a computer and a component with one id are refused", func(t *testing.T) {
 		hw := rigHardware()
 		hw.Components["host"] = platform.Component{Kind: "board"}

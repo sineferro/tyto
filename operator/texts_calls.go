@@ -193,10 +193,12 @@ var callTexts = map[string]callText{
 			"of the old one go with it: a bad seat, a poor health, a hold on its signals. So do its attestation " +
 			"symptoms and the firmware that waited. A new BMC, or another controller, holds nothing of the old one's: no " +
 			"account that a client made, setting, certificate, log entry, session, task or update. The computers run on. " +
-			"It needs no serial number here. One that runs its firmware in an emulator starts from a fresh copy of its image.",
+			"One that runs its firmware in an emulator starts from a fresh copy of its image.",
 		example: `{"component":"gpu1","serial":"S0002"}`,
 		refuses: []string{"bad-body", "invalid", "contradicted", "emulated-own-number"},
 		means: map[string]string{
+			"bad-body": "The body does not have the form of the call, or it has no `serial` for a part that the machine " +
+				"does not have, or states no serial number for.",
 			"invalid": "The machine has no such part, or states no serial number for it, or the part cannot have the " +
 				"serial number, the identity or the numbers of resources given.",
 			"emulated-own-number": "The new controller runs its firmware in an emulator, and the firmware has that number of " +
@@ -206,7 +208,8 @@ var callTexts = map[string]callText{
 	"machine-baseline": {
 		group: groupParts, summary: "Take the present numbers as those of the start",
 		text: "Has the parts that are in, and the numbers that the hardware has now, count as those that the machine started " +
-			"with: the serial number of such a part brings it back after another took its place. It changes no number. " +
+			"with: the serial number of such a part brings it back after another took its place. It changes no number, and " +
+			"`machine-changes` tells of it by the key `q:node.baseline`, whose value goes up by 1. " +
 			"Until the first boot of a computer, or this call, `machine-identity` changes the numbers of the start itself.",
 		example: `{}`, refuses: []string{"bad-body", "baseline-frozen"},
 	},
@@ -390,7 +393,8 @@ var callTexts = map[string]callText{
 	"controller-clocks": {
 		group: groupControllers, summary: "Read the clocks of the controllers",
 		text: "Gives the instant that each simulated controller takes it to be. That differs from the node's clock " +
-			"where the time of a controller was set, or was lost.",
+			"where the time of a controller was set, or was lost. A controller that is out of the machine, simulated or not, " +
+			"has a `reason` in place of it.",
 	},
 	"controller-reset": {
 		group: groupControllers, summary: "Reset a controller",

@@ -198,7 +198,7 @@ type Backend struct {
 	// Ask answers a question in GraphQL about the machine, as graph.Ask does; nil where questions are turned off, which a node
 	// with a machine then says.
 	Ask func(ctx context.Context, text, operation string, variables map[string]any) (json.RawMessage, Moment, error)
-	// Clocks is the time on each controller's own clock, by name, but for one whose firmware keeps it.
+	// Clocks is the time on each controller's own clock, by name, but for one that is in whose firmware keeps it.
 	Clocks func() []ControllerClock
 
 	// RestoreBytes is the most bytes a restore's body may hold. ReadGuard is how long any body may take to arrive.
@@ -263,11 +263,15 @@ type MachineChange struct {
 	Gone bool `json:"gone,omitempty"`
 }
 
-// ControllerClock is the time a controller shows.
+// ControllerClock is the time a controller shows, or why it shows none: ClockAbsent.
 type ControllerClock struct {
 	Controller string    `json:"controller"`
-	Now        time.Time `json:"now"`
+	Now        time.Time `json:"now,omitzero"`
+	Reason     string    `json:"reason,omitempty" enum:"absent"`
 }
+
+// ClockAbsent is the reason of a controller that is out of the machine.
+const ClockAbsent = "absent"
 
 // Captured is one sanitized capture of the roost a node served: its name, and the digest of its content.
 type Captured struct {

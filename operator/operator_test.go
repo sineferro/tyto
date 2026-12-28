@@ -720,7 +720,10 @@ func TestMachineReads(t *testing.T) {
 				Numbers: []operator.MachineNumber{{Name: "serial", Owner: "node", OwnerKind: operator.OwnedByMachine, Value: "2",
 					Baseline: new(""), Keys: []string{}, Places: []operator.NumberPlace{{Path: "/a", Pointer: "/b"}}}}}
 		},
-		Clocks: func() []operator.ControllerClock { return []operator.ControllerClock{{Controller: "bmc", Now: noon}} },
+		Clocks: func() []operator.ControllerClock {
+			return []operator.ControllerClock{{Controller: "bmc", Now: noon},
+				{Controller: "satellite", Reason: operator.ClockAbsent}}
+		},
 	}
 	at, _ := json.Marshal(noon)
 	reads := map[string]string{
@@ -738,7 +741,7 @@ func TestMachineReads(t *testing.T) {
 			`"ipmi":[{"controller":"bmc","sensor":0,"key":"host.power"}],"baseline":{"frozen":false,"replaced":[]},` +
 			`"numbers":[{"name":"serial","owner":"node","ownerKind":"machine","value":"2","baseline":"",` +
 			`"keys":[],"places":[{"path":"/a","pointer":"/b"}]}]}`,
-		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `}]`,
+		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `},{"controller":"satellite","reason":"absent"}]`,
 	}
 	h := operator.Handler(bearing(secret), b)
 	for path, want := range reads {

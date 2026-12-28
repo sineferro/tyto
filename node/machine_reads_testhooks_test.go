@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,30 @@ func TestMachineReads(t *testing.T) {
 		if at := clocks(); at.Sub(r.n.clk.Now()).Round(time.Minute) != time.Hour {
 			t.Errorf("a clock set an hour ahead reads %v, the node's %v", at, r.n.clk.Now())
 		}
+	})
+	t.Run("a controller that is out, by itself or with its board, has no clock and says so", func(t *testing.T) {
+		n := modelServed(t, levelRig(t, "relay")).n
+		is := func(what string, out ...string) {
+			t.Helper()
+			got := adminRead[[]operator.ControllerClock](t, n, "controller/clocks")
+			if len(got) != 2 || got[0].Controller != "bmc" || got[1].Controller != "satellite" {
+				t.Fatalf("%s: the clocks are %+v, want those of the two controllers", what, got)
+			}
+			for _, c := range got {
+				gone := slices.Contains(out, c.Controller)
+				if c.Now.IsZero() != gone || (c.Reason == "absent") != gone || !gone && c.Reason != "" {
+					t.Errorf("%s: the clock of %s is %+v", what, c.Controller, c)
+				}
+			}
+		}
+		is("in")
+		adminWant(t, n, 204, "POST", removeAt, theBMC)
+		is("the BMC out", "bmc")
+		adminWant(t, n, 204, "POST", removeAt, `{"component":"board"}`)
+		is("the board out too", "bmc", "satellite")
+		adminWant(t, n, 204, "POST", reseatAt, theBMC)
+		adminWant(t, n, 204, "POST", reseatAt, `{"component":"board"}`)
+		is("back in")
 	})
 	t.Run("every instant of every read is in UTC, whatever the zone of the host", func(t *testing.T) {
 		zone := time.FixedZone("", 5*3600)

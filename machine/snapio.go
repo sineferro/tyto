@@ -161,7 +161,7 @@ func (m *Core) install(img *Image, rest bool) {
 	for _, k := range keys {
 		was, had := old.Value(k)
 		v, has := img.vals[k]
-		if had == has && was == v {
+		if had == has && was == v && (k != settledKey || img.first.same(m.first)) {
 			continue
 		}
 		seq++
@@ -266,7 +266,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrSnapshot
 	}
 	m.startChoices(w.vals) // a snapshot of before the hardware had one holds no value of it
-	if !m.begins(w.set) {
+	if !m.begins(w.set) || !settles(w.vals, w.setup) {
 		return nil, ErrSnapshot
 	}
 	first := m.baselineOf(!w.setup, w.set, *w.seed)
@@ -481,7 +481,7 @@ func (w *walker) fields(names ...string) (map[string]string, error) {
 func (w *walker) entry(k string) error {
 	// Restore's check refuses any key the machine does not hold, which no text outside the grammar is.
 	key := statekey.Key(k)
-	if key.Class() == statekey.QuantityKey {
+	if key.Class() == statekey.QuantityKey && key != settledKey {
 		if w.qs++; w.qs > maxQuantities {
 			return jsonwalk.ErrBound
 		}

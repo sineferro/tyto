@@ -139,6 +139,47 @@ func TestPartIdentity(t *testing.T) {
 			adminWant(t, r.n, 400, "POST", replace, `{"component":"nic1","serial":"SYN-NIC-0004","identity":`+bad+`}`)
 		}
 	})
+	t.Run("a serial number that is not stated is drawn in the form of the old one, and the others with it", func(t *testing.T) {
+		const serial = "q:nic1.serial"
+		served := func() *replay { return modelServed(t, modelledCfg(t, machines.Named(t, "integrity"), "b1")) }
+		r, twin := served(), served()
+		first, seen := numbersAt(t, r), map[string]bool{}
+		for i := range 3 {
+			was, seq := numbersAt(t, r), adminRead[operator.MachineState](t, r.n, "machine").Seq
+			seen[was[serial]] = true
+			adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1"}`)
+			now := numbersAt(t, r)
+			apart(t, "a card replaced", was, now, cardsOwn...)
+			if seen[now[serial]] || !regexp.MustCompile(`^[A-Z]{3}-[A-Z]{3}-\d{4}$`).MatchString(now[serial]) {
+				t.Errorf("card %d has the serial number %q, after %v", i, now[serial], seen)
+			}
+			told := adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes
+			if !slices.ContainsFunc(told, func(c operator.MachineChange) bool {
+				return c.Key == serial && c.Value != nil && *c.Value == now[serial]
+			}) {
+				t.Errorf("the changes do not tell of %s: %+v", now[serial], told)
+			}
+			adminWant(t, twin.n, 204, "POST", replace, `{"component":"nic1","serial":"`+now[serial]+`"}`)
+			apart(t, "the same one stated", now, numbersAt(t, twin))
+		}
+		adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1","identity":{"mac.P1":"02:00:5E:00:30:01"}}`)
+		if got := numbersAt(t, r); got["q:nic1.mac.P1"] != "02:00:5E:00:30:01" || got["q:nic1.guid"] != "02005e0300003000" {
+			t.Errorf("a card of which an address alone is stated has %v", got)
+		}
+		was := numbersAt(t, r)
+		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add",
+			`{"after":"0s","act":"machine-replace","body":{"component":"nic1"}}`)
+		apart(t, "replaced by the schedule", was, numbersAt(t, r), cardsOwn...)
+		adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1","serial":"`+first[serial]+`"}`)
+		apart(t, "the first card again", first, numbersAt(t, r))
+	})
+	t.Run("a part that has no serial number is not replaced, stated or not", func(t *testing.T) {
+		r := modelServed(t, levelRig(t, "relay"))
+		for body, reason := range map[string]string{`{"component":"board"}`: "bad-body",
+			`{"component":"board","serial":"S"}`: "invalid"} {
+			adminWant(t, r.n, 400, "POST", replace, body, reason)
+		}
+	})
 	t.Run("a restore gives the numbers of its snapshot, and those of the start where it holds none", func(t *testing.T) {
 		r := modelServed(t, modelledCfg(t, machines.Named(t, "integrity"), "b1"))
 		first, snap := numbersAt(t, r), snapshotOf(t, r.n)

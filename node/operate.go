@@ -188,6 +188,8 @@ func (n *Node) call(id string, c operator.Call) error {
 			return operator.Conflict("no-reports", err)
 		}
 		return nil
+	case n.model.m.Out(id):
+		return operator.Conflict("controller-dark")
 	}
 	if r, ok := l.relays[answerer.ID(id)]; ok {
 		if _, down := r.current(); down {

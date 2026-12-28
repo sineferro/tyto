@@ -136,6 +136,9 @@ func TestRenumber(t *testing.T) {
 		defer machine.SetQuantities(quantities + 2)() // a place's number and its mark
 		mustDo(t, m, giving(map[string]string{bmcMAC: "02:00:5E:00:60:01"}), machine.Applied)
 		mustRestore(t, m, saved(t, m))
+		mustDo(t, m, freezes, machine.Applied) // which is told by a quantity that is no number
+		mustRestore(t, m, saved(t, m))
+		mustDo(t, m, giving(map[string]string{bmcMAC: "02:00:5E:00:60:02"}), machine.Applied)
 		seq := m.View().Seq()
 		if r := m.Do(giving(map[string]string{bmcSerial: "BMC-2"})); r.Outcome != machine.Refused ||
 			r.Constraint != machine.TooManyNumbers {

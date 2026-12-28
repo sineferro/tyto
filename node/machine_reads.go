@@ -79,12 +79,16 @@ func valueOf(c machine.Change) operator.MachineValue {
 	return v
 }
 
-// controllerClocks is the time on the clock of each controller the node simulates, by name, for the operator.
+// controllerClocks is the time on the clock of each controller the node simulates, by name, for the operator. One that is out
+// shows none, an emulated one too, whose clock its firmware keeps while it is in.
 func (n *Node) controllerClocks() []operator.ControllerClock {
-	sims := n.lifeNow().controllers()
+	sims, m := n.lifeNow().controllers(), n.modelNow().m
 	var rows []operator.ControllerClock
 	for _, id := range slices.Sorted(maps.Keys(sims)) {
-		if n.emulatedOf(answerer.ID(id)) == nil {
+		switch {
+		case m.Out(id):
+			rows = append(rows, operator.ControllerClock{Controller: id, Reason: operator.ClockAbsent})
+		case n.emulatedOf(answerer.ID(id)) == nil:
 			rows = append(rows, operator.ControllerClock{Controller: id, Now: sims[id].Clock()})
 		}
 	}

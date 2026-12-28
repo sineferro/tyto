@@ -185,7 +185,7 @@ func TestBMCNumbersStated(t *testing.T) {
 			t.Errorf("%s = %d %s, want 400 %s", name, code, got, want)
 		}
 	}
-	for _, b := range []string{`{"component":"card1"}`, `{"component":"none","serial":"S"}`} {
+	for _, b := range []string{`{"component":"none"}`, `{"component":"none","serial":"S"}`} {
 		adminWant(t, r.n, 400, "POST", replaceAt, b)
 	}
 	if got := adminRead[operator.MachineState](t, r.n, "machine").Seq; got != seq {
@@ -410,6 +410,70 @@ func TestRelayedControllerOut(t *testing.T) {
 	adminWant(t, r.n, 204, "POST", replaceAt, ctl)
 	later()
 	want("another one behind it", 200, 200)
+}
+
+// The operator resets no controller that is out, at once or by the schedule, nor one that went down first, and none boots of it.
+func TestResetOfControllerOut(t *testing.T) {
+	const relayCtl, behind = `{"component":"relayctl"}`, "/redfish/v1/Systems/Board_0/Processors/Accel_1"
+	const relayed = `{"controller":"satellite"}`
+	refused := func(t *testing.T, n *Node, who string) {
+		t.Helper()
+		adminWant(t, n, 409, "POST", resetAt, who, "controller-dark")
+		adminWant(t, n, 409, "POST", factoryAt, who, "controller-dark")
+		for _, act := range []string{"controller-reset", "controller-factory-default"} {
+			adminWant(t, n, 200, "POST", "/admin/v1/schedule/add", `{"after":"0s","act":"`+act+`","body":`+who+`}`)
+			rows := n.sched.List().Entries
+			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "controller-dark" {
+				t.Errorf("the scheduled %s is %s for %q", act, last.State, last.Reason)
+			}
+		}
+		testkit.Must(t, n.clk.Advance(time.Hour))
+	}
+	for name, part := range map[string]string{"by itself": theBMC, "with its board": `{"component":"chassis"}`} {
+		t.Run("the BMC, out "+name, func(t *testing.T) {
+			r := partedRun(t, machines.Replace(countedHW, "bmc: {kind: bmc}", "bmc: {kind: bmc, board: chassis}"))
+			r.Fetch(t, "PATCH", countedBMC, `{"ServiceIdentification":"mine"}`)
+			adminWant(t, r.n, 204, "POST", removeAt, part)
+			refused(t, r.n, bmcBody)
+			if status := r.StatusOf("GET", countedOne); status != 0 {
+				t.Errorf("it answers %d", status)
+			}
+			adminWant(t, r.n, 204, "POST", reseatAt, part)
+			boots(t, r.n)
+			if got := nodetest.ShownText(t, r, countedBMC, "/ServiceIdentification"); got != "mine" {
+				t.Errorf("back in, its setting is %q, want the client's", got)
+			}
+			adminWant(t, r.n, 204, "POST", factoryAt, bmcBody)
+			boots(t, r.n)
+			if got := nodetest.ShownText(t, r, countedBMC, "/ServiceIdentification"); got == "mine" {
+				t.Error("back in, a reset to factory leaves the client's setting")
+			}
+		})
+	}
+	for name, down := range map[string]bool{"one behind it": false, "one behind it that is down": true} {
+		t.Run(name, func(t *testing.T) {
+			r := modelServed(t, levelRig(t, "relay"))
+			if down {
+				panicsOnce(t, 1, "satellite")
+				r.StatusOf("GET", behind)
+			}
+			adminWant(t, r.n, 204, "POST", removeAt, relayCtl)
+			refused(t, r.n, relayed)
+			if _, is := r.n.lifeNow().relays["satellite"].current(); is != down {
+				t.Errorf("it is down: %t, want %t", is, down)
+			}
+			if got := r.StatusOf("GET", behind); got != 503 {
+				t.Errorf("the BMC answers %d for it, want 503", got)
+			}
+			adminWant(t, r.n, 204, "POST", resetAt, bmcBody)
+			adminWant(t, r.n, 204, "POST", reseatAt, relayCtl)
+			adminWant(t, r.n, 204, "POST", resetAt, relayed)
+			testkit.Must(t, r.n.clk.Advance(time.Hour))
+			if got := r.StatusOf("GET", behind); got != 200 {
+				t.Errorf("back in and reset, it answers %d, want 200", got)
+			}
+		})
+	}
 }
 
 // One behind the BMC that is down after a panic is another once it is replaced, and answers.

@@ -437,7 +437,22 @@ func TestEmulatedHMCSwapped(t *testing.T) {
 			first := func(mac string) bool { return mac == firstAt }
 			adminWant(t, e.n, 204, "POST", removeAt, part("board"))
 			adminWant(t, e.n, 409, "POST", resetAt, hmcBody, "controller-dark")
+			clocks := func() (reason string, listed bool) {
+				t.Helper()
+				for _, c := range adminRead[[]operator.ControllerClock](t, e.n, "controller/clocks") {
+					if c.Controller == "hmc" {
+						reason, listed = c.Reason, true
+					}
+				}
+				return reason, listed
+			}
+			if reason, _ := clocks(); reason != "absent" {
+				t.Errorf("the clock of an HMC that is out says %q", reason)
+			}
 			adminWant(t, e.n, 204, "POST", reseatAt, part("board"))
+			if reason, listed := clocks(); listed {
+				t.Errorf("the clock of an HMC that is in, which is its firmware's, is listed, for %q", reason)
+			}
 			again(first, true)
 			adminWant(t, e.n, 204, "POST", replaceAt, `{"component":"board","serial":"SN-0002"}`)
 			again(first, true)

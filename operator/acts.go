@@ -44,7 +44,7 @@ type (
 	}
 	replaceBody struct {
 		Component string `json:"component" minLength:"1"`
-		// Serial may be left out for a part that is a controller, whose own is then made up.
+		// Serial may be left out, and is then made up.
 		Serial string `json:"serial,omitempty" minLength:"1"`
 		// Identity is what else is stated of the new part, by the name of the machine's key after the part.
 		Identity map[string]string `json:"identity,omitempty" minProperties:"1" maxProperties:"64"`

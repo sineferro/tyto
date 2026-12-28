@@ -187,6 +187,25 @@ func TestDrawnNumbers(t *testing.T) {
 	}
 }
 
+// Of the few serial numbers that have the form of a short one, none that a part started with is drawn, whichever is in now.
+func TestNextSerialIsNoFirstOne(t *testing.T) {
+	for seed := range uint64(400) {
+		o := numbered(map[string]string{"gpu1.serial": "S07", "nic1.serial": "S31"})
+		o.seed = seed
+		m := build(t, o)
+		for part, was := range map[string]string{"gpu1": "S07", "nic1": "S31"} {
+			mustDo(t, m, cmd(operator, machine.Replace{Component: part, Serial: "T" + was[1:]}), machine.Applied)
+		}
+		for range 20 {
+			next := m.NextSerial("gpu1", "")
+			if len(next) != 3 || next == "S07" || next == "S31" || next == "T31" || next == numberOf(m, "gpu1.serial") {
+				t.Fatalf("of the seed %d, after %s, comes %s", seed, numberOf(m, "gpu1.serial"), next)
+			}
+			mustDo(t, m, swapped(next), machine.Applied)
+		}
+	}
+}
+
 // A serial number is drawn from the one before it, so that each new part of a chain has another, and always the same.
 func TestNextSerial(t *testing.T) {
 	m, twin := build(t, rigOpts{hw: fwHardware(), state: fwState(), seed: 7}), build(t, rigOpts{hw: fwHardware(),

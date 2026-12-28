@@ -23,6 +23,9 @@ var (
 		bmcMAC: "02:00:5E:00:70:01"})
 	freezes = cmd(operator, machine.Baseline{})
 	anew    = cmd(operator, machine.Baseline{Again: true})
+	// settledKey is held once a baseline is settled, and firstBoot is what a first boot, which settles one, tells.
+	settledKey = statekey.Quantity("node.baseline")
+	firstBoot  = set(settledKey, "0")
 )
 
 func swapped(serial string) machine.Command {
@@ -247,6 +250,99 @@ func TestBaseline(t *testing.T) {
 	})
 }
 
+// The machine tells once a baseline is settled, and each time that one is taken, by one key whose value is another each time.
+func TestBaselineTold(t *testing.T) {
+	// tells requires that the changes after seq have the key once, with this value, or as gone where that is empty, and that
+	// the machine holds it so.
+	tells := func(t *testing.T, what string, m *machine.Core, seq uint64, want string) {
+		t.Helper()
+		var got []machine.Change
+		for _, b := range since(t, m, seq) {
+			for _, c := range changes(b) {
+				if c.Key == settledKey {
+					got = append(got, c)
+				}
+			}
+		}
+		now, held := m.View().Value(settledKey)
+		if len(got) != 1 || got[0].Gone != (want == "") || got[0].Value.Text != want ||
+			now != got[0].Value || held == got[0].Gone {
+			t.Errorf("%s: it is told as %+v, and the machine has %+v; want %q once", what, got, now, want)
+		}
+	}
+	silent := func(t *testing.T, what string, m *machine.Core, seq uint64) {
+		t.Helper()
+		for _, b := range since(t, m, seq) {
+			for _, c := range changes(b) {
+				if c.Key == settledKey {
+					t.Errorf("%s: it is told as %+v", what, c)
+				}
+			}
+		}
+	}
+	t.Run("the first boot settles it, and no later one tells anything", func(t *testing.T) {
+		m := build(t, numbered(twoCards))
+		mustDo(t, m, setsUp, machine.Applied)
+		silent(t, "set up", m, 0)
+		mustDo(t, m, hostCycle(operator, machine.HostReset), machine.Applied)
+		tells(t, "booted", m, 0, "0")
+		seq := m.View().Seq()
+		mustDo(t, m, hostCycle(operator, machine.HostReset), machine.Applied)
+		silent(t, "booted again", m, seq)
+	})
+	t.Run("each act is told, one that changes nothing too, and one that is refused is not", func(t *testing.T) {
+		m := build(t, numbered(twoCards))
+		mustDo(t, m, freezes, machine.Applied)
+		tells(t, "taken", m, 0, "1")
+		seq := m.View().Seq()
+		refusedBy(t, m, freezes, machine.BaselineFrozen)
+		silent(t, "refused", m, seq)
+		mustDo(t, m, anew, machine.Applied)
+		tells(t, "taken anew", m, seq, "2")
+	})
+	t.Run("a boot after the act tells nothing, and an act after a boot does", func(t *testing.T) {
+		m := build(t, numbered(twoCards))
+		mustDo(t, m, freezes, machine.Applied)
+		seq := m.View().Seq()
+		mustDo(t, m, hostCycle(operator, machine.HostReset), machine.Applied)
+		silent(t, "booted", m, seq)
+		m = build(t, numbered(twoCards))
+		mustDo(t, m, hostCycle(operator, machine.HostReset), machine.Applied)
+		seq = m.View().Seq()
+		mustDo(t, m, anew, machine.Applied)
+		tells(t, "taken anew", m, seq, "1")
+	})
+	t.Run("a restore tells of the baseline that it brings, and of none that is the same", func(t *testing.T) {
+		m := build(t, numbered(twoCards))
+		open := saved(t, m)
+		mustDo(t, m, freezes, machine.Applied)
+		first := saved(t, m)
+		mustRestore(t, m, first)
+		seq := m.View().Seq()
+		mustRestore(t, m, first)
+		silent(t, "the same", m, seq)
+		mustRestore(t, m, open)
+		tells(t, "one that is set up", m, seq, "")
+		seq = m.View().Seq()
+		mustRestore(t, m, first)
+		tells(t, "one that is settled", m, seq, "1")
+
+		other := build(t, numbered(twoCards))
+		mustDo(t, other, setsUp, machine.Applied)
+		mustDo(t, other, freezes, machine.Applied)
+		seq = m.View().Seq()
+		mustRestore(t, m, saved(t, other))
+		tells(t, "another taken as often", m, seq, "1")
+	})
+	t.Run("a snapshot that does not say how it was settled is of a machine that booted", func(t *testing.T) {
+		m := build(t, numbered(twoCards))
+		mustDo(t, m, freezes, machine.Applied)
+		blob := mutate(t, saved(t, m), func(v map[string]any) { delete(v["state"].(map[string]any), string(settledKey)) })
+		mustRestore(t, m, blob)
+		tells(t, "restored", m, 1, "0")
+	})
+}
+
 func TestBaselineTaken(t *testing.T) {
 	t.Run("before a boot it ends the setup, with the numbers and the parts that are in", func(t *testing.T) {
 		for name, act := range map[string]machine.Command{"plain": freezes, "again": anew} {
@@ -283,7 +379,7 @@ func TestBaselineTaken(t *testing.T) {
 		mustDo(t, m, anew, machine.Applied)
 		for _, c := range since(t, m, seq) {
 			for _, e := range c.Events {
-				if !machine.IsMark(e.Key) {
+				if !machine.IsMark(e.Key) && e.Key != settledKey {
 					t.Errorf("%s changed", e.Key)
 				}
 			}
@@ -297,11 +393,10 @@ func TestBaselineTaken(t *testing.T) {
 		mustDo(t, m, swapped("SN-LATER"), machine.Applied)
 		hasNumbers(t, "the part of the baseline", m, was)
 	})
-	t.Run("one with nothing changed holds nothing", func(t *testing.T) {
+	t.Run("one with nothing changed holds no number", func(t *testing.T) {
 		m := build(t, numbered(twoCards))
 		mustDo(t, m, anew, machine.Applied)
-		nothingPublished(t, m, 0, "a baseline of the start")
-		if blob := string(saved(t, m)); strings.Contains(blob, "baseline") || strings.Contains(blob, "setup") {
+		if blob := string(saved(t, m)); strings.Contains(blob, `"baseline"`) || strings.Contains(blob, "setup") {
 			t.Errorf("the snapshot is %s", blob)
 		}
 	})
@@ -356,16 +451,27 @@ func noBaselines(t testing.TB) (of []byte, bad map[string][]byte) {
 	with := func(key string, v any) []byte {
 		return mutate(t, blob, func(top map[string]any) { top["baseline"].(map[string]any)[key] = v })
 	}
+	counted := func(text string, setup bool) []byte {
+		return mutate(t, blob, func(top map[string]any) {
+			top["state"].(map[string]any)[string(settledKey)] = map[string]any{"text": text, "validity": "valid"}
+			if !setup {
+				delete(top, "setup")
+			}
+		})
+	}
 	renewed := string(statekey.Region("gpu1", statekey.Renewed))
 	return with(renewed, ""), map[string][]byte{
-		"a number that is no text": with(string(statekey.Serial("gpu1")), 1),
-		"a reading":                with("q:gpu1.temp0", "40"),
-		"a state":                  with(string(gpuActive), "1.0"),
-		"a mark with a text":       with(renewed, "x"),
-		"a mark of no part":        with(string(statekey.Region("none", statekey.Renewed)), ""),
-		"a list":                   mutate(t, blob, func(v map[string]any) { v["baseline"] = []any{} }),
-		"a setup that is false":    mutate(t, blob, func(v map[string]any) { v["setup"] = false }),
-		"a setup that is a text":   mutate(t, blob, func(v map[string]any) { v["setup"] = "true" }),
+		"a number that is no text":            with(string(statekey.Serial("gpu1")), 1),
+		"a reading":                           with("q:gpu1.temp0", "40"),
+		"a state":                             with(string(gpuActive), "1.0"),
+		"a mark with a text":                  with(renewed, "x"),
+		"a mark of no part":                   with(string(statekey.Region("none", statekey.Renewed)), ""),
+		"a count that is none":                counted("-1", false),
+		"a count that is no text":             counted("01", false),
+		"a count of a machine that is set up": counted("1", true),
+		"a list":                              mutate(t, blob, func(v map[string]any) { v["baseline"] = []any{} }),
+		"a setup that is false":               mutate(t, blob, func(v map[string]any) { v["setup"] = false }),
+		"a setup that is a text":              mutate(t, blob, func(v map[string]any) { v["setup"] = "true" }),
 		"a number given twice": appendTop(t, mutate(t, blob, func(v map[string]any) { delete(v, "baseline") }),
 			`"baseline":{"q:gpu1.serial":"A","q:gpu1.serial":"B"}`),
 	}

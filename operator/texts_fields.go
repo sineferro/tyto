@@ -119,10 +119,12 @@ var fieldTexts = map[string]map[string]string{
 		"base64": "The bytes typed, in base64, where they are not all UTF-8. `text` is then empty.",
 		"text":   "What was typed, empty for nothing.",
 	},
-	"ConsoleWrite":    {"computer": aComputer, "text": "The text to write, as it is to come out. No new line is added."},
-	"Controller":      {"controller": aController},
-	"ControllerClock": {"controller": aController, "now": "The instant that the controller takes it to be."},
-	"Desync":          {"controllers": "Each controller that can be out of step with the machine."},
+	"ConsoleWrite": {"computer": aComputer, "text": "The text to write, as it is to come out. No new line is added."},
+	"Controller":   {"controller": aController},
+	"ControllerClock": {"controller": aController,
+		"now":    "The instant that the controller takes it to be. Not here when there is a `reason`.",
+		"reason": "Why it shows none: `absent` for a controller that is out of the machine. Not here for one that is in."},
+	"Desync": {"controllers": "Each controller that can be out of step with the machine."},
 	"DesyncArmed": {"applied": anApplied, "count": aCountHeld, "effect": "The kind of request that goes " +
 		"wrong.", "id": anID, "window": aWindowHeld},
 	"DesyncCause": {
@@ -493,8 +495,8 @@ var fieldTexts = map[string]map[string]string{
 		"resources": "The numbers that the new controller brings at resources of its own, such as the MAC address of its " +
 			"interface, by the path of the resource and the name of the number, as `machine-identity-read` gives them. " +
 			"The node makes up those that are not here. Only for a part that is a controller.",
-		"serial": "The serial number of the new part. A part that is a controller gets one that is made up where it " +
-			"is not here. Any other part needs it.",
+		"serial": "The serial number of the new part. The node makes one up where it is not here, in the form of the old " +
+			"part's, and `machine-changes` tells it.",
 	},
 	"ReportRefresh": {"controller": aController, "refresh": "`stopped` to stop the reports, `running` to run them."},
 	"Request": {

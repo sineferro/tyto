@@ -39,7 +39,7 @@ Reads are `GET` and take no body:
 | `machine/identity` | the numbers of the hardware that can be changed, those of its parts and those that a Redfish resource shows and no part has ([below](#change-the-numbers-of-the-hardware); a modelled node only) |
 | `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
 | `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key; and the numbers of its hardware beside [those that it started with](#what-is-not-as-it-was-at-first) (the same) |
-| `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`; the node's is `clock` (a modelled node only) |
+| `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`, or `[{"controller": "bmc", "reason": "absent"}]` for any controller, an emulated one too, that is [out](#replace-the-bmc); the node's is `clock` (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
@@ -78,8 +78,8 @@ a JSON object.
 | `attestation-clear` | `{"part", "symptom"}` | 204 | modelled, a part a controller's `attestation` names |
 | `surface-set` | `{"controller", "surface": "redfish"` or `"ipmi", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting` and `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
 | `controller-session-timeout` | `{"seconds": 600}` | 204 | any node |
-| `controller-reset` | `{"controller": "bmc"}` | 204 | modelled |
-| `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
+| `controller-reset` | `{"controller": "bmc"}` | 204 | modelled, a controller that is in (409 for one [out](#replace-the-bmc)) |
+| `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled, a controller that is in (409 for one [out](#replace-the-bmc)) |
 | `controller-lockdown` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-unlock` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-reports` | `{"controller": "satellite", "refresh": "stopped"}`; `"running"` resumes | 204 | modelled, a controller that holds metric report entries (409 for one that holds none) |
@@ -92,8 +92,8 @@ a JSON object.
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
-| `machine-reseat` | `{"component": ...}`: with what it carries; a [BMC](#replace-the-bmc) boots again | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out. For a [BMC](#replace-the-bmc) or another controller `serial` may be too, and `resources` can have its numbers | 204 | modelled, a controller, or a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
+| `machine-reseat` | `{"component": ...}`: with what it carries; a [BMC](#replace-the-bmc) boots again. The devices of all of a guest's [slots that name it](serve.md#slots-with-one-part) go out together and come in together | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; `serial` and [`identity`](#a-new-part-has-its-own-numbers) may be left out, and are then drawn. For a [BMC](#replace-the-bmc) or another controller `resources` can have its numbers. The devices of all of a guest's [slots that name it](serve.md#slots-with-one-part) go out together, and those of the new one come in together | 204 | modelled, a controller, or a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400 for another, as the new serial number would show nowhere: `invalid`, or `bad-body` where none is given) |
 | `machine-identity` | `{"parts": {"nic1": {"mac.P1": ...}}, "resources": {"/redfish/v1/...": {"mac": ...}}}`, either or both, by `PATCH`: [other numbers](#change-the-numbers-of-the-hardware) for the hardware that is in | 200, the numbers of what was named | modelled, a part or a resource that has such a number (400, `invalid`, for another), and no number of an emulated controller's own that its board has no place for (409) |
 | `machine-baseline` | `{}`, or `{"again": true}`: the numbers that the hardware has now are [those that it started with](#set-the-numbers-up-before-the-first-boot) | 204 | modelled, before the first boot (409 after it without `again`) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
@@ -104,7 +104,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device. A [BMC](#replace-the-bmc) that is out answers nothing | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device, and where [several slots name it](serve.md#slots-with-one-part), of the device in each: they go out together. A [BMC](#replace-the-bmc) that is out answers nothing | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -424,6 +424,10 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   $O/machine/replace
 ```
 
+- **`serial` may be left out.** The new part's is then drawn in the form of the old one's, a letter for a letter and a digit
+  for a digit, and is none that a part has, or had when the machine started. `machine/changes` tells it at the part's key, as
+  `q:nic1.serial`, and the other numbers go by it as by one that is stated. Another part comes with each call: to put one in
+  again, state its serial number.
 - **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
   part that is put in again, by its serial number, has the numbers that it had, and the part of the start those that the node started
   with, or that were [set up](#set-the-numbers-up-before-the-first-boot) before the first boot, whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
@@ -545,17 +549,17 @@ $ curl -s -H "$AUTH" -d '{"component": "bmc", "serial": "SYN-BMC-0002",
 - **The firmware version is the old one's**, as for any part. `machine-firmware` sets another.
 - **Taken out**, by itself or with the board that carries it, it answers neither Redfish nor IPMI, as one without AC. The computers
   run on, and nothing that only it does happens: no client can switch their power, and its log misses what goes on. For a
-  controller behind the BMC, the BMC answers as for one that is down. `surface-set` on one that is out is a 409, `controller-dark`.
+  controller behind the BMC, the BMC answers as for one that is down. `surface-set`, `controller-reset` and
+  `controller-factory-default` on one that is out are a 409, `controller-dark`, and fail so in the schedule.
 - **`machine-reseat` puts the same one back**, with its accounts, settings, log and numbers, as after a loss of AC.
   `machine-replace` puts a new one in the empty place.
 - **An update that it was writing is cut**, in whatever part, with what the [hardware file][roost: roost.md#hardwareyaml]
   says of an interrupted one. What waited in its own firmware is dropped with it.
 - **What tyto keeps of the run stays**: the requests, the schedule, the armed protocol faults and the list of updates.
 - **An emulated controller is taken out and replaced in the same way**, and so is a part that carries one. Its emulator stops as it
-  goes out, and nothing starts it until it is back: `controller-reset` and `controller-factory-default` are a 409,
-  `controller-dark`, which on a simulated one that is out answer 204 and boot nothing. Put back, it starts on its flash as it left
-  it. A new one starts from a fresh copy of its image, and what the old one had stored is deleted: its serial number brings
-  its numbers back and not its content. A number that is [the firmware's own](#change-the-numbers-of-the-hardware) cannot be
+  goes out, and nothing starts it until it is back. Put back, it starts on its flash as it left it. A new one starts from a fresh
+  copy of its image, and what the old one had stored is deleted: its serial number brings its numbers back and not its content. A
+  number that is [the firmware's own](#change-the-numbers-of-the-hardware) cannot be
   stated: that is a 409, `emulated-own-number`. [emulate.md](emulate.md#take-an-emulated-controller-out) has the rest.
 
 Some of this is taken to be so of real hardware, and was not measured on any: that computers run on while a BMC is pulled, that
@@ -665,10 +669,13 @@ give a machine its numbers after `tyto serve` has started and before anyone uses
 - **A `machine-replace` is always a change**, before the first boot too: the part that was swapped out stays the first one, and
   `machine-identity` then changes the numbers of the new part alone.
 - **`machine-baseline`** ends the setup without a boot. The numbers and the parts that are in count from then on as those of the
-  start, a part that is out included. It changes no number, and `machine/changes` tells nothing of it. After it, or after the first
-  boot, another one is a 409, `baseline-frozen`.
+  start, a part that is out included. It changes no number. After it, or after the first boot, another one is a 409,
+  `baseline-frozen`.
 - **`{"again": true}`** takes the present ones at any time, so that no difference to an older start is kept. The first serial number of
   before is then one like any other.
+- **`machine` and `machine/changes` tell of it** by the key `q:node.baseline`, which is not there while the machine is set up. The
+  first boot gives it the value `0`: the numbers of the start stay those that were set up. Each `machine-baseline` adds 1: the
+  numbers of that instant are those of the start from then on, and no part counts as another than the first.
 
 A snapshot holds whether the machine has booted, and the numbers of its start where they are others than those that the process
 started with. A restore takes both from it. One of an older tyto counts as that of a machine that has booted. An older tyto refuses
@@ -806,7 +813,9 @@ $ curl -s -H "$AUTH" $O/machine/presentation | jq -c '.baseline, (.numbers[] | s
   `frozen`, so that a change no longer sets it up, and lists the parts `replaced`, those without a number too.
 - **`waiting`** is a number that an emulated controller has only from its next start, as in `machine/identity`.
 - **`keys`** are those that `machine/changes` tells the number by. The numbers are as of `seq`, so follow the changes from
-  there. They list nothing of a `machine-baseline`: read the presentation again after one.
+  there. A row of `q:node.baseline` among them says that the baseline [was settled or taken
+  anew](#set-the-numbers-up-before-the-first-boot), and what it is then: nobody has to read the presentation again for that.
+  After a `restore` read it again, as the baseline is the snapshot's: the changes have a row of the key where that is another.
 - **No digest tells of a number**, nor of a controller that is another or out: nobody has to read the structure again for one.
 
 The first read of the numbers looks through the whole capture, once for all nodes that serve it: 0.2 s for one of 10,000

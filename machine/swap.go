@@ -111,18 +111,20 @@ func (m *Core) Out(controller string) bool { return m.out(m.pub.cur.Load().Value
 // unserialed is what the serial number of a part that has none is drawn as, in its form.
 const unserialed = "SN0000000001"
 
-// NextSerial is a serial number for the new part in the place of part, drawn from that of the old one, or from was where the
-// machine holds none for it: the same for the same part, and written as that is. No part has it.
-func (m *Core) NextSerial(part, was string) string {
-	state := m.pub.cur.Load()
+// NextSerial is a serial number for the new part in the place of part, drawn from that of the old one, or from first where the
+// machine holds none for it: the same for the same part, and written as that is. No part has it, or has it in the baseline.
+func (m *Core) NextSerial(part, first string) string {
+	state, was := m.pub.cur.Load(), first
 	if v, has := state.Value(statekey.Serial(part)); has {
 		was = unpadded(v.Text)
 	}
 	key := framing.Seed([]byte(strconv.FormatUint(m.seed, 10)), "serial", part, was)
-	taken := map[string]bool{}
-	for k, v := range state.all() {
-		if KindOf(k) == statekey.SerialKind {
-			taken[strings.ToLower(unpadded(v.Text))] = true
+	taken := map[string]bool{strings.ToLower(first): true}
+	for _, numbers := range []iter.Seq2[statekey.Key, Value]{state.all(), maps.All(m.pub.first.Load().parts.begun)} {
+		for k, v := range numbers {
+			if KindOf(k) == statekey.SerialKind {
+				taken[strings.ToLower(unpadded(v.Text))] = true
+			}
 		}
 	}
 	drawn, err := identity.Pseudonyms(key, []identity.Original{{Class: identity.Serial, Value: cmp.Or(was, unserialed)}},

@@ -20,6 +20,27 @@ type baseline struct {
 	parts Parts // the parts with them
 }
 
+// settledKey is held once the machine is no longer set up, for whoever follows its state: how often its numbers were taken as
+// those of the start, "0" where a computer's first boot settled them as they were. It is a quantity as no region has the name.
+var settledKey = statekey.Quantity(statekey.Unit + ".baseline")
+
+// settles gives vals, a snapshot's, the key where setup does not say that the machine is set up yet: a snapshot of before there
+// was one lacks it. It says whether vals can be of such a machine.
+func settles(vals map[statekey.Key]Value, setup bool) bool {
+	v, has := vals[settledKey]
+	if setup {
+		return !has
+	}
+	if !has {
+		v = Value{Text: "0", Validity: Valid}
+		vals[settledKey] = v
+	}
+	return v.Validity == Valid && (v.Text == "0" || countText(v.Text))
+}
+
+// same says whether b and o are one baseline, both of one machine.
+func (b *baseline) same(o *baseline) bool { return b.frozen == o.frozen && maps.Equal(b.set, o.set) }
+
 // baselineOf is the one of a machine of the seed with the numbers of set. A number that set lacks of a part that came in place of
 // the start's is the one that such a part is given.
 func (m *Core) baselineOf(frozen bool, set map[statekey.Key]string, seed uint64) *baseline {
@@ -67,6 +88,7 @@ func (m *Core) rebase(tx *txn, numbers map[statekey.Key]string) {
 func (t *txn) freeze() {
 	if !t.first.frozen {
 		t.first = &baseline{frozen: true, set: t.first.set, parts: t.first.parts}
+		t.put(settledKey, "0")
 	}
 }
 
@@ -106,6 +128,8 @@ func (a Baseline) do(m *Core, tx *txn, _ Source) Result {
 	}
 	m.rebase(tx, now)
 	tx.freeze()
+	times, _ := strconv.ParseUint(tx.text(settledKey), 10, 64)
+	tx.put(settledKey, strconv.FormatUint(times+1, 10))
 	return Result{}
 }
 
