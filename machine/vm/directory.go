@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"syscall"
 
 	"github.com/sineferro/tyto/internal/dirlock"
@@ -136,7 +137,27 @@ func copyNew(from, to string) error {
 		return err
 	}
 	defer src.Close()
-	return replace(to, func(f *os.File) error { _, err := io.Copy(f, src); return err })
+	return replace(to, func(f *os.File) error { return copySparse(f, src) })
+}
+
+// copySparse writes what src has to the empty file f, with holes for its zeros: a flash of 64 MiB may hold a store of one.
+func copySparse(f *os.File, src io.Reader) error {
+	b := make([]byte, 64<<10)
+	for at := int64(0); ; {
+		n, err := io.ReadFull(src, b)
+		if slices.ContainsFunc(b[:n], func(c byte) bool { return c != 0 }) {
+			if _, err := f.WriteAt(b[:n], at); err != nil {
+				return err
+			}
+		}
+		at += int64(n)
+		switch {
+		case err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF):
+			return f.Truncate(at)
+		case err != nil:
+			return err
+		}
+	}
 }
 
 // replace has the file at path hold what fill writes to it, whole or not at all: it is written beside and renamed over.

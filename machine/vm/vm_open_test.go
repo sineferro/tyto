@@ -69,13 +69,14 @@ func TestOpen(t *testing.T) {
 	})
 	t.Run("settings that cannot be", func(t *testing.T) {
 		for name, mod := range map[string]func(*Settings, *Config){
-			"code without variables": func(s *Settings, _ *Config) { s.Vars = "" },
-			"negative memory":        func(s *Settings, _ *Config) { s.Memory = -1 },
-			"negative processors":    func(s *Settings, _ *Config) { s.Processors = -1 },
-			"no directory":           func(_ *Settings, c *Config) { c.Directory = "" },
-			"no clock":               func(_ *Settings, c *Config) { c.Clock = nil },
-			"no Tell":                func(_ *Settings, c *Config) { c.Tell = nil },
-			"a device that is none":  func(_ *Settings, c *Config) { c.Options = []BootOption{{"Boot0001", "floppy"}} },
+			"code without variables":       func(s *Settings, _ *Config) { s.Vars = "" },
+			"an architecture that is none": func(s *Settings, _ *Config) { s.Architecture = "arm" },
+			"negative memory":              func(s *Settings, _ *Config) { s.Memory = -1 },
+			"negative processors":          func(s *Settings, _ *Config) { s.Processors = -1 },
+			"no directory":                 func(_ *Settings, c *Config) { c.Directory = "" },
+			"no clock":                     func(_ *Settings, c *Config) { c.Clock = nil },
+			"no Tell":                      func(_ *Settings, c *Config) { c.Tell = nil },
+			"a device that is none":        func(_ *Settings, c *Config) { c.Options = []BootOption{{"Boot0001", "floppy"}} },
 		} {
 			t.Run(name, func(t *testing.T) {
 				r := newRig(t)
@@ -87,33 +88,38 @@ func TestOpen(t *testing.T) {
 			})
 		}
 	})
-	t.Run("the firmware defaults to the pair beside the program", func(t *testing.T) {
-		r := newRig(t)
-		share := filepath.Join(r.root, "share", "qemu")
-		if err := os.MkdirAll(share, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		os.Rename(r.code, filepath.Join(share, "edk2-x86_64-code.fd"))
-		os.Rename(r.vars, filepath.Join(share, "edk2-i386-vars.fd"))
-		bin := filepath.Join(r.root, "bin")
-		os.Mkdir(bin, 0o700)
-		os.Rename(r.qemu, filepath.Join(bin, "fake"))
-		os.Rename(r.qemu+".json", filepath.Join(bin, "fake.json"))
-		r.qemu = filepath.Join(bin, "fake")
-		s := Settings{QEMU: r.qemu, NoSandbox: qemutest.NoSandbox}
-		v, err := Open(s, r.config())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(v.Close)
-		r.next()
-		f := r.start(v, 1)
-		if want := "file=" + filepath.Join(share, "edk2-x86_64-code.fd"); !slices.ContainsFunc(f.Args, func(a string) bool {
-			return strings.HasSuffix(a, want)
-		}) {
-			t.Errorf("args %q", f.Args)
-		}
-	})
+	for architecture, pair := range map[string][2]string{
+		ArchitectureX86: {"edk2-x86_64-code.fd", "edk2-i386-vars.fd"},
+		ArchitectureArm: {"edk2-aarch64-code.fd", "edk2-aarch64-vars.fd"},
+	} {
+		t.Run("the firmware of "+architecture+" defaults to the pair beside the program", func(t *testing.T) {
+			r := newRig(t)
+			share := filepath.Join(r.root, "share", "qemu")
+			if err := os.MkdirAll(share, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			os.Rename(r.code, filepath.Join(share, pair[0]))
+			os.Rename(r.vars, filepath.Join(share, pair[1]))
+			bin := filepath.Join(r.root, "bin")
+			os.Mkdir(bin, 0o700)
+			os.Rename(r.qemu, filepath.Join(bin, "fake"))
+			os.Rename(r.qemu+".json", filepath.Join(bin, "fake.json"))
+			r.qemu = filepath.Join(bin, "fake")
+			s := Settings{QEMU: r.qemu, Architecture: architecture, NoSandbox: qemutest.NoSandbox}
+			v, err := Open(s, r.config())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(v.Close)
+			r.next()
+			f := r.start(v, 1)
+			if want := "file=" + filepath.Join(share, pair[0]); !slices.ContainsFunc(f.Args, func(a string) bool {
+				return strings.HasSuffix(a, want)
+			}) {
+				t.Errorf("args %q", f.Args)
+			}
+		})
+	}
 	t.Run("the program is found on the path", func(t *testing.T) {
 		r := newRig(t)
 		t.Setenv("PATH", r.root)

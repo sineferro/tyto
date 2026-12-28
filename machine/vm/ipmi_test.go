@@ -20,7 +20,7 @@ import (
 )
 
 func TestIPMIArgs(t *testing.T) {
-	if got := ipmiArgs(nil, "/node"); got != nil {
+	if got := ipmiArgs(nil, "isa-ipmi-kcs", "/node"); got != nil {
 		t.Errorf("a guest with none is given %q", got)
 	}
 	ask := func(context.Context, uint8, uint8, uint8, []byte) (uint8, []byte) { return 0, nil }
@@ -33,7 +33,7 @@ func TestIPMIArgs(t *testing.T) {
 		"SSIF": {&IPMI{Address: 0x10, Ask: ask}, []string{"-chardev", "socket,id=ipmi0,path=/node/ipmi.sock,server=on,wait=off",
 			"-device", "ipmi-bmc-extern,id=bmc0,chardev=ipmi0", "-device", "smbus-ipmi,address=0x10,bmc=bmc0"}},
 	} {
-		if got := ipmiArgs(c.set, "/node"); !slices.Equal(got, c.want) {
+		if got := ipmiArgs(c.set, "isa-ipmi-kcs", "/node"); !slices.Equal(got, c.want) {
 			t.Errorf("%s: got %q", name, got)
 		}
 	}

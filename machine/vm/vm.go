@@ -190,6 +190,8 @@ var (
 	ErrNoPCI = errors.New("vm: program without a device of the PCI layout")
 	// ErrNoKVM is the refusal of settings that state KVM where this user cannot open its device.
 	ErrNoKVM = errors.New("vm: kvm not usable")
+	// ErrForeignKVM is the refusal of settings that state KVM for another architecture than the computer's.
+	ErrForeignKVM = errors.New("vm: kvm is for the computer's own architecture")
 	// ErrSandbox is the refusal of a sandbox on a system whose program has none.
 	ErrSandbox = errors.New("vm: sandbox only on linux")
 	// ErrStart is the failure of the program to start and greet as the settings have it.
@@ -212,15 +214,18 @@ const (
 
 // Settings is what a user chooses of the virtual machine.
 type Settings struct {
-	QEMU       string // the program: a path, or a name looked up on the path
-	Code, Vars string // the firmware's code and its variables' template, both or neither; beside the program by default
-	Memory     int    // MiB; 2048 if zero
-	Processors int    // 2 if zero
-	Disk       int    // MiB of each disk made, 1024 if zero; a disk that is there already is as it is
+	QEMU         string // the program: a path, or a name looked up on the path
+	Code, Vars   string // the firmware's code and its variables' template, both or neither; beside the program by default
+	Architecture string // ArchitectureX86, meant where it is empty, or ArchitectureArm
+	Memory       int    // MiB; 2048 if zero
+	Processors   int    // 2 if zero
+	Disk         int    // MiB of each disk made, 1024 if zero; a disk that is there already is as it is
 	// Accelerator is AcceleratorKVM, without which the program does not run, or AcceleratorTCG; empty, it is the best that the
 	// program can have here.
 	Accelerator string
 	NoSandbox   bool // runs the program outside its seccomp sandbox, which only Linux's program has
+
+	processor string // the one that the program is asked for
 }
 
 // Config is what the node that holds a VM gives it.
@@ -245,7 +250,8 @@ type Config struct {
 	Network *Network
 	// Setup answers what the guest asks at MetadataAddress on the card whose Network has a Setup, of which there may be one.
 	Setup http.Handler
-	// Warn is told, as the VM opens, what the guest has that it should not, in one line of fixed words; nil tells nobody.
+	// Warn is told, as the VM opens, what the guest has that it should not, or lacks, in one line of fixed words; nil tells
+	// nobody.
 	Warn func(words string)
 	// IPMI gives the guest an interface to a controller of its own; nil gives it none.
 	IPMI *IPMI
@@ -253,7 +259,7 @@ type Config struct {
 	// on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
 	State func() (state State, changed <-chan struct{})
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
-	// second does.
+	// second does. An Arm machine's is always on the first, the only one that its firmware uses.
 	SecondPort bool
 	// Redirects are the sockets of the USB ports that another program exports, each joined at its own port of a controller
 	// of their own, the first at port 1.
@@ -351,6 +357,11 @@ func (s Settings) resolve() (Settings, error) {
 		!slices.Contains([]string{"", AcceleratorKVM, AcceleratorTCG}, s.Accelerator) {
 		return s, ErrSettings
 	}
+	s.Architecture = cmp.Or(s.Architecture, ArchitectureX86)
+	arch, ok := architectures[s.Architecture]
+	if !ok {
+		return s, ErrSettings
+	}
 	if s.Disk == 0 {
 		s.Disk = defaultDisk
 	}
@@ -370,18 +381,20 @@ func (s Settings) resolve() (Settings, error) {
 	s.QEMU = q
 	if s.Code == "" {
 		share := filepath.Join(filepath.Dir(q), "..", "share", "qemu")
-		s.Code, s.Vars = filepath.Join(share, "edk2-x86_64-code.fd"), filepath.Join(share, "edk2-i386-vars.fd")
+		s.Code, s.Vars = filepath.Join(share, arch.code), filepath.Join(share, arch.vars)
 	}
 	return s, nil
 }
 
 // Open makes the VM's directory and proves the settings by running the program. The VM keeps the directory locked until
 // Close.
-func Open(s Settings, c Config) (*VM, error) { return open(s, c, runtime.GOOS, kvmDevice) }
+func Open(s Settings, c Config) (*VM, error) {
+	return open(s, c, runtime.GOOS, runtime.GOARCH, kvmDevice)
+}
 
-// open is Open on the system goos names, with KVM's device at kvm, so that what only Linux or some machines have is tested on
-// every one.
-func open(s Settings, c Config, goos, kvm string) (*VM, error) {
+// open is Open on the system and the architecture that goos and goarch name, with KVM's device at kvm, so that what only Linux or
+// some machines have is tested on every one.
+func open(s Settings, c Config, goos, goarch, kvm string) (*VM, error) {
 	s, err := s.resolve()
 	if err != nil {
 		return nil, err
@@ -415,12 +428,24 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	if !s.NoSandbox && goos != "linux" { // it is seccomp's, which no other system's program has
 		return nil, ErrSandbox
 	}
-	if s.Accelerator == AcceleratorKVM && (goos != "linux" || !writable(kvm)) {
-		return nil, ErrNoKVM
+	arch := architectures[s.Architecture]
+	if s.Accelerator == AcceleratorKVM {
+		if goarch != arch.native {
+			return nil, ErrForeignKVM
+		}
+		if goos != "linux" || !writable(kvm) {
+			return nil, ErrNoKVM
+		}
 	}
-	s.Accelerator = cmp.Or(s.Accelerator, accelerators(goos))
+	s.Accelerator = cmp.Or(s.Accelerator, arch.accelerators(goos, goarch))
+	s.processor = arch.processor(s.Accelerator, goarch)
+	c.SecondPort = c.SecondPort && !arch.onePort
 	if err := checkNetwork(c); err != nil {
 		return nil, err
+	}
+	noBus := s.Architecture == ArchitectureArm && c.IPMI != nil && c.IPMI.Address != 0
+	if noBus {
+		c.IPMI = nil
 	}
 	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots, boards: c.Boards,
 		redirects: len(c.Redirects) != 0, state: c.State != nil})
@@ -452,6 +477,12 @@ func open(s Settings, c Config, goos, kvm string) (*VM, error) {
 	}
 	if v.unclosed && c.Warn != nil {
 		c.Warn(unclosedWords)
+	}
+	if noBus && c.Warn != nil {
+		c.Warn(noBusWords)
+	}
+	if c.Warn != nil && arch.noE1000E && c.bootsE1000E() {
+		c.Warn(noBootWords)
 	}
 	v.goroutine(v.teller)
 	return v, nil

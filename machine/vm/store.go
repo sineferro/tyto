@@ -142,9 +142,22 @@ func load(path string) (*efivars.Store, error) {
 	return efivars.Open(img)
 }
 
-// save writes the store whole, beside itself, and has it replace the old one.
-func (s *store) save(img []byte) error {
-	return replace(s.path, func(f *os.File) error { _, err := f.Write(img); return err })
+// save has the volume img replace the one that the store's file begins with, in a file written whole beside it.
+func (s *store) save(img []byte) error { return s.with(img, s.path) }
+
+// with writes the store's file to path with the volume img in the place of its own.
+func (s *store) with(img []byte, path string) error {
+	src, err := os.Open(s.path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	size, err := src.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	rest := io.NewSectionReader(src, int64(len(img)), size-int64(len(img)))
+	return replace(path, func(f *os.File) error { return copySparse(f, io.MultiReader(bytes.NewReader(img), rest)) })
 }
 
 // Unmet is what the last launch of the host could not give its boot, in fixed words: a target with no device, options with
@@ -265,7 +278,7 @@ func (s *store) copyTo(path string) error {
 	if st, err := load(s.path); err == nil {
 		undo(st, s.taken)
 		if img, err := st.Bytes(); err == nil {
-			return replace(path, func(f *os.File) error { _, err := f.Write(img); return err })
+			return s.with(img, path)
 		}
 	}
 	return copyNew(s.path, path)

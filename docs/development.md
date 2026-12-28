@@ -127,21 +127,21 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   commands on its serial console, built from the system's kernel and EFI stub (its package comment names the variables
   that choose others, and what the build calls). `TestBoot` boots it in the QEMU that `TYTO_TEST_QEMU=<path>` names; it
   is skipped, as pending, where that is unset, and fails for any other cause where it is set.
-- **The host journeys** boot that guest in a real QEMU, through a node. `make journeys` needs `TYTO_TEST_QEMU` to name the
-  program, fetches the pinned kernel that the guest is built from with `scripts/guest-kernel.sh` into a cache
-  (`KERNELDIR`), runs the host tests of `node/e2e`, then `make scenarios HOST=vm`. The unit tests of the VM package replay
-  recordings of what crossed the program's monitor and console, committed under its `testdata/`, so they run without QEMU.
-  A journey compares its run with the committed recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>`
-  writes the run's recordings there, to copy over the committed ones where the change is meant. A run on another release of
-  QEMU than the recording's is compared like any other, and one that differs says both releases. A recording names the
-  guest by a digest of its bytes, so the guest's program is built by the toolchain `go.mod` names, which Go fetches where
-  the one installed is another, or another build of the same release: a move of that toolchain makes the recordings
-  again. The digest covers the kernel too, so a journey run by `go test` alone, on a guest of the system's own kernel, differs
-  from its recording by the guest: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without
-  QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
-  `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys
-  ([make targets and CI](#make-targets-and-ci)).
-  [host-vm.md](guides/host-vm.md) is the guide to the host itself.
+- **The host journeys** boot that guest in a real QEMU, through a node. `make journeys` needs `TYTO_TEST_QEMU` to name
+  the program, with `qemu-system-aarch64` beside it for the firmware of an Arm host, fetches the pinned kernel that the
+  guest is built from with `scripts/guest-kernel.sh` into a cache (`KERNELDIR`), runs the host tests of `node/e2e`, then
+  `make scenarios HOST=vm`. The unit tests of the VM package replay recordings of what crossed the program's monitor and
+  console, committed under its `testdata/`, so they run without QEMU. A journey compares its run with the committed
+  recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>` writes the run's recordings there, to copy
+  over the committed ones where the change is meant. A run on another release of QEMU than the recording's is compared
+  like any other, and one that differs says both releases. A recording names the guest by a digest of its bytes, so the
+  guest's program is built by the toolchain `go.mod` names, which Go fetches where the one installed is another, or
+  another build of the same release: a move of that toolchain makes the recordings again. The digest covers the kernel
+  too, so a journey run by `go test` alone, on a guest of the system's own kernel, differs from its recording by the
+  guest: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without QEMU are in
+  `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
+  `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys ([make targets
+  and CI](#make-targets-and-ci)). [host-vm.md](guides/host-vm.md) is the guide to the host itself.
 - **Tests that boot a guest or a firmware are few**, and each is a whole journey on one node. What the emulator said is recorded
   and replayed in unit tests, which is where the negative cases go. A new journey replaces or extends one, or its change
   says why neither will do.

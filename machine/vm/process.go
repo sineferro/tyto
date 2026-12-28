@@ -121,13 +121,12 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.st.unmet = nil
 		_ = v.st.copyTo(none)
 		v.st.mu.Unlock()
-		args = commandLine(v.set.Accelerator, v.set.Code, none, nil, v.set.Memory, v.set.Processors, !v.set.NoSandbox)
+		args = v.set.commandLine(none, nil)
 	default:
 		if host {
 			g = v.provision(start, b)
 		}
-		args = append(commandLine(v.set.Accelerator, v.set.Code, v.vars, v.disks, v.set.Memory, v.set.Processors,
-			!v.set.NoSandbox),
+		args = append(v.set.commandLine(v.vars, v.disks),
 			networkArgs(v.cards, v.cfg.Network, v.cfg.Directory, v.closing)...)
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 		if host {
@@ -151,7 +150,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = append(args, other...)
 	}
 	identity := v.identity()
-	args = append(append(args, identity...), ipmiArgs(v.cfg.IPMI, v.cfg.Directory)...)
+	args = append(append(args, identity...), ipmiArgs(v.cfg.IPMI, architectures[v.set.Architecture].kcs, v.cfg.Directory)...)
 	var offset time.Duration
 	if v.cfg.RTC != nil {
 		var at time.Time

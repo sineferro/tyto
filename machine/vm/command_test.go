@@ -17,6 +17,12 @@ import (
 	"github.com/sineferro/tyto/machine/backend"
 )
 
+// pc is the settings of a PC, as Open has them once resolved.
+func pc(memory, processors int) Settings {
+	return Settings{Architecture: ArchitectureX86, Accelerator: "kvm:tcg", Code: "/c", Memory: memory, Processors: processors,
+		NoSandbox: true, processor: "max"}
+}
+
 func TestCommandLine(t *testing.T) {
 	t.Run("the host: streams on descriptors, firmware pair, stopped and kept after shutdown", func(t *testing.T) {
 		want := []string{
@@ -28,13 +34,15 @@ func TestCommandLine(t *testing.T) {
 			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
 			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
 		}
-		if got := commandLine("kvm:tcg", "/fw/code.fd", "/node/vars.fd", nil, 512, 3, false); !slices.Equal(got, want) {
+		s := pc(512, 3)
+		s.Code = "/fw/code.fd"
+		if got := s.commandLine("/node/vars.fd", nil); !slices.Equal(got, want) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	})
 	t.Run("each disk is a drive of its own controller, at the next address and with its serial", func(t *testing.T) {
 		ds := []drive{{"/node/disk0.raw", "S0"}, {"/node/disk1.raw", "S 1"}}
-		got := commandLine("kvm:tcg", "/c", "/v", ds, 1, 1, false)
+		got := pc(1, 1).commandLine("/v", ds)
 		want := []string{"-drive", "if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=/node/disk0.raw",
 			"-device", "nvme,drive=disk0,serial=S0,addr=0x11.0,multifunction=on",
 			"-drive", "if=none,id=disk1,format=raw,discard=unmap,detect-zeroes=unmap,file=/node/disk1.raw",
@@ -46,7 +54,7 @@ func TestCommandLine(t *testing.T) {
 	t.Run("the disks' addresses are clear of the other devices' and each other's at the most", func(t *testing.T) {
 		used := map[string]bool{}
 		var addrs []string
-		for _, a := range commandLine("kvm:tcg", "/c", "/v", make([]drive, MaxDisks), 1, 1, false) {
+		for _, a := range pc(1, 1).commandLine("/v", make([]drive, MaxDisks)) {
 			if _, at, ok := strings.Cut(a, ",addr="); ok && strings.HasPrefix(a, "nvme") {
 				addr, _, _ := strings.Cut(at, ",")
 				if slot, _, _ := strings.Cut(addr, "."); used[addr] || slices.Contains([]string{"0x1d", "0x1e", "0x1f"}, slot) {
@@ -61,7 +69,9 @@ func TestCommandLine(t *testing.T) {
 		}
 	})
 	t.Run("a comma in a path or a serial is doubled", func(t *testing.T) {
-		got := commandLine("kvm:tcg", "/a,b/code", "/c,d/vars", []drive{{"/e,f/disk", "g,h"}}, 1, 1, false)
+		s := pc(1, 1)
+		s.Code = "/a,b/code"
+		got := s.commandLine("/c,d/vars", []drive{{"/e,f/disk", "g,h"}})
 		for _, want := range []string{"if=pflash,unit=0,format=raw,readonly=on,file=/a,,b/code",
 			"if=pflash,unit=1,format=raw,file=/c,,d/vars",
 			"if=none,id=disk0,format=raw,discard=unmap,detect-zeroes=unmap,file=/e,,f/disk",
@@ -74,18 +84,22 @@ func TestCommandLine(t *testing.T) {
 	t.Run("accelerators: the hardware's where there is one, and software emulation last", func(t *testing.T) {
 		for goos, want := range map[string]string{"linux": "kvm:tcg", "darwin": "hvf:tcg", "freebsd": "tcg", "openbsd": "tcg",
 			"netbsd": "tcg"} {
-			if got := accelerators(goos); got != want {
-				t.Errorf("%s: %s", goos, got)
+			for name, own := range map[string]string{ArchitectureX86: "amd64", ArchitectureArm: "arm64"} {
+				if got := architectures[name].accelerators(goos, own); got != want {
+					t.Errorf("%s on %s: %s", name, goos, got)
+				}
 			}
 		}
 	})
 	t.Run("sandboxed, the program may not spawn, raise privileges, set resources or use the obsolete", func(t *testing.T) {
 		want := []string{"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"}
-		got := commandLine("kvm:tcg", "/c", "/v", nil, 1, 1, true)
+		s := pc(1, 1)
+		s.NoSandbox = false
+		got := s.commandLine("/v", nil)
 		if i := slices.Index(got, "-sandbox"); i < 0 || i+2 > len(got) || !slices.Equal(got[i:i+2], want) {
 			t.Errorf("sandboxed: %q", got)
 		}
-		if got := commandLine("kvm:tcg", "/c", "/v", nil, 1, 1, false); slices.Contains(got, "-sandbox") {
+		if got := pc(1, 1).commandLine("/v", nil); slices.Contains(got, "-sandbox") {
 			t.Errorf("unsandboxed: %q", got)
 		}
 	})
@@ -115,7 +129,8 @@ func TestWholeCommandLine(t *testing.T) {
 
 	base := func(vars string) []string {
 		return []string{"-serial", "null",
-			"-machine", "q35,accel=" + accelerators(runtime.GOOS), "-cpu", "max", "-m", "512", "-smp", "3",
+			"-machine", "q35,accel=" + architectures[ArchitectureX86].accelerators(runtime.GOOS, runtime.GOARCH),
+			"-cpu", "max", "-m", "512", "-smp", "3",
 			"-nodefaults", "-no-user-config", "-display", "none", "-no-shutdown", "-S",
 			"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + r.code,
 			"-drive", "if=pflash,unit=1,format=raw,file=" + r.dir + "/" + vars,
@@ -243,7 +258,7 @@ func TestAccelerator(t *testing.T) {
 			r := newRig(t)
 			s := r.settings()
 			s.Accelerator, s.NoSandbox = c.stated, true
-			v, err := open(s, r.config(), c.goos, c.device)
+			v, err := open(s, r.config(), c.goos, "amd64", c.device)
 			if err == nil {
 				t.Cleanup(v.Close)
 			}
@@ -267,7 +282,7 @@ func TestSandbox(t *testing.T) {
 			r := newRig(t)
 			s := r.settings()
 			s.NoSandbox = off
-			v, err := open(s, r.config(), goos, kvmDevice)
+			v, err := open(s, r.config(), goos, runtime.GOARCH, kvmDevice)
 			if err == nil {
 				v.Close()
 			}
@@ -288,6 +303,133 @@ func TestSandbox(t *testing.T) {
 			if err := opened("linux", off); err != nil {
 				t.Errorf("linux, sandbox off %v: %v", off, err)
 			}
+		}
+	})
+}
+
+// The machine of each architecture on a computer of its own and of the other.
+func TestArchitecture(t *testing.T) {
+	for _, c := range []struct {
+		name, architecture, goarch string
+		machine, processor         string
+	}{
+		{"none stated is a PC", "", "amd64", "q35,accel=kvm:tcg", "max"},
+		{"a PC on an Arm computer is emulated", ArchitectureX86, "arm64", "q35,accel=tcg", "max"},
+		{"an Arm machine on an Arm computer has its processor", ArchitectureArm, "arm64",
+			"virt,gic-version=max,accel=kvm:tcg", "max"},
+		{"an Arm machine on a PC is emulated, with a processor that is quick to emulate", ArchitectureArm, "amd64",
+			"virt,gic-version=max,accel=tcg", "cortex-a76"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			s := r.settings()
+			s.Architecture, s.NoSandbox = c.architecture, true
+			v, err := open(s, r.config(), "linux", c.goarch, kvmDevice)
+			must(t, err)
+			t.Cleanup(v.Close)
+			for name, args := range map[string][]string{"the proof": r.next().Args, "the host": r.start(v, 1).Args} {
+				i := slices.Index(args, "-machine")
+				if want := []string{"-machine", c.machine, "-cpu", c.processor}; !slices.Equal(args[i:i+4], want) {
+					t.Errorf("%s is run with %q, want %q", name, args[i:i+4], want)
+				}
+			}
+		})
+	}
+	for _, c := range []struct{ name, architecture, goarch string }{
+		{"kvm for an Arm machine on a PC", ArchitectureArm, "amd64"},
+		{"kvm for a PC on an Arm computer", ArchitectureX86, "arm64"},
+	} {
+		t.Run(c.name+" is refused, though its device is there", func(t *testing.T) {
+			r := newRig(t)
+			usable := filepath.Join(t.TempDir(), "kvm")
+			must(t, os.WriteFile(usable, nil, 0o600))
+			s := r.settings()
+			s.Architecture, s.Accelerator, s.NoSandbox = c.architecture, AcceleratorKVM, true
+			if _, err := open(s, r.config(), "linux", c.goarch, usable); !errors.Is(err, ErrForeignKVM) {
+				t.Errorf("open: %v", err)
+			}
+		})
+	}
+}
+
+// Emulation that is asked for by name has the processor for it on a computer of the architecture too.
+func TestArmEmulatedOnArm(t *testing.T) {
+	r := newRig(t)
+	s := r.settings()
+	s.Architecture, s.Accelerator, s.NoSandbox = ArchitectureArm, AcceleratorTCG, true
+	v, err := open(s, r.config(), "linux", "arm64", kvmDevice)
+	must(t, err)
+	t.Cleanup(v.Close)
+	if args := r.next().Args; !slices.Contains(args, "cortex-a76") {
+		t.Errorf("run with %q", args)
+	}
+}
+
+// The firmware of an Arm machine has its console on the first serial port, and so has a Linux that is told of none.
+func TestArmConsole(t *testing.T) {
+	r := newRig(t)
+	s, c := r.settings(), r.config()
+	s.Architecture, c.SecondPort = ArchitectureArm, true
+	v, err := Open(s, c)
+	must(t, err)
+	t.Cleanup(v.Close)
+	r.next()
+	args := r.start(v, 1).Args
+	if first := slices.Index(args, "-serial"); args[first+1] != "chardev:con" {
+		t.Errorf("the first port is %q", args[first+1])
+	}
+}
+
+func TestArmNetworkBoot(t *testing.T) {
+	for _, c := range []struct {
+		name, architecture string
+		of                 Network
+		warned             bool
+	}{
+		{"tftp on an e1000e", ArchitectureArm, Network{Model: ModelE1000E, TFTP: "/srv", Bootfile: "a.efi"}, true},
+		{"http on one", ArchitectureArm, Network{Model: ModelE1000E, HTTP: "http://192.0.2.1/a.efi"}, true},
+		{"one that boots nothing", ArchitectureArm, Network{Model: ModelE1000E}, false},
+		{"another card", ArchitectureArm, Network{HTTP: "http://192.0.2.1/a.efi"}, false},
+		{"a PC", ArchitectureX86, Network{Model: ModelE1000E, HTTP: "http://192.0.2.1/a.efi"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			s, cfg := r.settings(), r.config()
+			var warned []string
+			s.Architecture, cfg.Warn = c.architecture, func(words string) { warned = append(warned, words) }
+			cfg.Cards = []Card{{ID: "1", MAC: [6]byte{2, 0, 0, 0, 0, 1}, Network: &c.of}}
+			v, err := Open(s, cfg)
+			must(t, err)
+			t.Cleanup(v.Close)
+			if got := slices.Contains(warned, noBootWords); got != c.warned {
+				t.Errorf("warned %q", warned)
+			}
+		})
+	}
+}
+
+func TestArmIPMI(t *testing.T) {
+	ask := func(context.Context, uint8, uint8, uint8, []byte) (uint8, []byte) { return 0, nil }
+	run := func(t *testing.T, i *IPMI) (args []string, warned []string) {
+		r := newRig(t)
+		s, c := r.settings(), r.config()
+		s.Architecture, c.IPMI, c.Warn = ArchitectureArm, i, func(words string) { warned = append(warned, words) }
+		v, err := Open(s, c)
+		must(t, err)
+		t.Cleanup(v.Close)
+		return r.next().Args, warned
+	}
+	t.Run("a KCS port is on the PCI bus", func(t *testing.T) {
+		args, warned := run(t, &IPMI{Ask: ask})
+		if !slices.Contains(args, "pci-ipmi-kcs,addr=0x1f,bmc=bmc0") || slices.Contains(warned, noBusWords) {
+			t.Errorf("args %q, warned %q", args, warned)
+		}
+	})
+	t.Run("one on an SMBus is left out, and said to be", func(t *testing.T) {
+		args, warned := run(t, &IPMI{Address: 0x10, Ask: ask})
+		if slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "ipmi") }) ||
+			!slices.Contains(warned, noBusWords) {
+			t.Errorf("args %q, warned %q", args, warned)
 		}
 	})
 }

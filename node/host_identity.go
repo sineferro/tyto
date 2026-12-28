@@ -249,22 +249,22 @@ func deviceOf(path string) vm.Device {
 // hostDrives are the serials of the drives of the system at path as the node serves it: those of its storage resources, in the
 // order of the links, that the tree holds and whose slot is not empty. A SimpleStorage is not read: it lists devices inline and
 // has no resource for a drive, so it has no serial of a drive's. At most vm.MaxDisks+1 are returned, one more than the VM holds,
-// so that it may refuse. A storage that links more than maxLinks is ErrStorage: to leave the rest out would be to lose disks
-// unsaid.
-func hostDrives(t *recorded.Tree, system string) ([]string, error) {
-	var serials []string
+// so that it may refuse. bays is whether any drive is listed, though all may be absent. A storage that links more than maxLinks
+// is ErrStorage: to leave the rest out would be to lose disks unsaid.
+func hostDrives(t *recorded.Tree, system string) (serials []string, bays bool, _ error) {
 	seen := map[string]bool{}
 	members, _ := objectAt(t, linkOf(objectAt(t, system)["Storage"]))["Members"].([]any)
 	if len(members) > maxLinks {
-		return nil, ErrStorage
+		return nil, false, ErrStorage
 	}
 	left := maxLinks
 	for _, member := range members {
 		drives, _ := objectAt(t, linkOf(member))["Drives"].([]any)
 		if left -= len(drives); left < 0 {
-			return nil, ErrStorage
+			return nil, false, ErrStorage
 		}
 		for _, d := range drives {
+			bays = true
 			path := linkOf(d)
 			drive := objectAt(t, path)
 			if drive == nil || seen[path] || stateOf(drive) == "Absent" {
@@ -272,11 +272,11 @@ func hostDrives(t *recorded.Tree, system string) ([]string, error) {
 			}
 			seen[path] = true
 			if serials = append(serials, textOf(drive, "SerialNumber")); len(serials) > vm.MaxDisks {
-				return serials, nil
+				return serials, bays, nil
 			}
 		}
 	}
-	return serials, nil
+	return serials, bays, nil
 }
 
 // objectAt is the JSON object the tree holds at path, nil for none.
