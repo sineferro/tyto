@@ -5,6 +5,7 @@ package vm
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -1144,4 +1147,56 @@ func TestSetupOpened(t *testing.T) {
 			t.Errorf("the process was asked %v", got)
 		}
 	})
+}
+
+// A firmware may keep its store at the start of a flash of 64 MiB, whose size is the machine's.
+func TestStoreInLargerFlash(t *testing.T) {
+	const size = 64 << 20
+	tail := []byte("behind the volume")
+	r := newRig(t)
+	img := qemutest.NVRAM(qemutest.Global("Timeout", []byte{5, 0}))
+	f, err := os.OpenFile(r.vars, os.O_WRONLY|os.O_TRUNC, 0)
+	must(t, err)
+	_, err = f.Write(img)
+	must(t, err)
+	_, err = f.WriteAt(tail, size/2)
+	must(t, err)
+	must(t, f.Truncate(size))
+	must(t, f.Close())
+	whole := func(when, name string) []byte {
+		t.Helper()
+		path := filepath.Join(r.dir, name)
+		got, err := os.ReadFile(path)
+		must(t, err)
+		if len(got) != size || !bytes.HasPrefix(got[size/2:], tail) {
+			t.Fatalf("%s: the flash is %d bytes, or has lost what was behind the volume", when, len(got))
+		}
+		fi, err := os.Stat(path)
+		must(t, err)
+		if used := fi.Sys().(*syscall.Stat_t).Blocks * 512; used > size/2 {
+			t.Errorf("%s: the file takes %d bytes of the disk", when, used)
+		}
+		return got
+	}
+	v := r.openWith(r.bootConfig())
+	whole("the directory's copy", varsFile)
+	v.Do(backend.Order{Op: backend.Start, Start: 1, Boot: backend.Boot{Target: "Pxe"}})
+	r.next().Sync()
+	if qemutest.NVStanding(whole("a boot that is asked something", varsFile)[:len(img)], "BootNext") == nil {
+		t.Error("the store was not given what the boot was asked")
+	}
+	v.Do(backend.Order{Op: backend.Kill, Start: 1})
+	v.Do(backend.Order{Op: backend.Start, Start: 2, Boot: backend.Boot{Nothing: true}})
+	r.next().Sync()
+	whole("a boot that finds nothing", noneFile)
+}
+
+func TestCopyOfWhatCannotBeRead(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "copy"))
+	must(t, err)
+	defer f.Close()
+	broken := errors.New("broken")
+	if err := copySparse(f, io.MultiReader(strings.NewReader("some"), iotest.ErrReader(broken))); !errors.Is(err, broken) {
+		t.Errorf("copied, with %v", err)
+	}
 }

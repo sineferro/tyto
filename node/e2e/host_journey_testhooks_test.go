@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/testing/guest"
 )
 
 const (
@@ -431,6 +433,31 @@ func TestHostFailJourney(t *testing.T) {
 		again := serveHostOn(t, cfg, img, "", journeyClock())
 		again.booted()
 		leg(t, "the marks are read back by a new node", func(t *testing.T) { again.readMarks(t, marks) })
+	})
+}
+
+// An Arm computer's host, run by the program beside the other: its firmware is heard on the first serial port, though the
+// platform says the second, and so a boot that finds nothing is known to.
+func TestHostArm(t *testing.T) {
+	qemu := os.Getenv("TYTO_TEST_QEMU")
+	if qemu == "" {
+		t.Skip("PENDING: TYTO_TEST_QEMU names no QEMU; no firmware is run")
+	}
+	t.Run("T-HOST-120", func(t *testing.T) {
+		img := guest.Image{Path: filepath.Join(t.TempDir(), "empty")}
+		testkit.Must(t, os.WriteFile(img.Path, nil, 0o600))
+		cfg := hostRig(t, filepath.Join(filepath.Dir(qemu), "qemu-system-aarch64"), img, sentAtOnce(),
+			machines.Replace(countedFile, `PowerState: "On"`, `PowerState: "Off"`),
+			machines.Replace("platforms/counted/hardware.yaml", "noBoot: "+noBootState+"}", "noBoot: "+noBootState+
+				", consolePort: ttyS1}"))
+		cfg.Host.Architecture = vm.ArchitectureArm
+		// The firmware has no driver for these, and so is not minutes at booting from the network.
+		none := vm.Network{Model: vm.ModelE1000E, Nowhere: true}
+		cfg.Host.Cards = map[string]vm.Network{"1": none, "2": none}
+		h := serveHostOn(t, cfg, img, "", journeyClock())
+		h.reset("On")
+		h.awaitWithin(6*failsafe, "the no-boot state", reads(statekey.BootProgress, noBootState)) // it is emulated, without KVM
+		h.off("ForceOff")
 	})
 }
 

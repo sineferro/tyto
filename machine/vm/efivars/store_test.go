@@ -113,6 +113,14 @@ func TestStore(t *testing.T) {
 				}
 			})
 		}
+		t.Run("a store at the start of a flash larger than its volume is the volume's", func(t *testing.T) {
+			img := qemutest.NVRAM(qemutest.Global("Timeout", []byte{5, 0}))
+			s, err := efivars.Open(append(slices.Clone(img), 1, 2, 3))
+			must(t, err)
+			if out, err := s.Bytes(); err != nil || !bytes.Equal(out, img) {
+				t.Errorf("another volume is written: %v", err)
+			}
+		})
 		t.Run("a store is no store", func(t *testing.T) {
 			good := qemutest.NVRAM(qemutest.Global("Timeout", []byte{0, 0}))
 			edit := func(f func(b []byte)) []byte {
@@ -136,15 +144,15 @@ func TestStore(t *testing.T) {
 				img  []byte
 				want error
 			}{
-				"empty":                   {nil, efivars.ErrMalformed},
-				"cut in its header":       {good[:0x50], efivars.ErrMalformed},
-				"cut in its variables":    {good[:0x20000], efivars.ErrMalformed},
-				"cut in its work area":    {good[:0x41010], efivars.ErrMalformed},
-				"longer than it says":     {append(slices.Clone(good), 0), efivars.ErrMalformed},
-				"longer than any":         {make([]byte, 64<<20), efivars.ErrMalformed},
-				"no volume":               {edit(func(b []byte) { b[0x28] = 'x' }), efivars.ErrMalformed},
-				"a volume of another use": {edit(func(b []byte) { b[0x10]++; qemutest.NVSum(b) }), efivars.ErrMalformed},
-				"a volume's bad checksum": {edit(func(b []byte) { b[0x3c]++ }), efivars.ErrMalformed},
+				"empty":                    {nil, efivars.ErrMalformed},
+				"cut in its header":        {good[:0x50], efivars.ErrMalformed},
+				"cut in its variables":     {good[:0x20000], efivars.ErrMalformed},
+				"cut in its work area":     {good[:0x41010], efivars.ErrMalformed},
+				"shorter than a volume":    {edit(func(b []byte) { le.PutUint64(b[0x20:], 0x30) }), efivars.ErrMalformed},
+				"a volume larger than any": {edit(func(b []byte) { le.PutUint64(b[0x20:], 5<<20) }), efivars.ErrMalformed},
+				"no volume":                {edit(func(b []byte) { b[0x28] = 'x' }), efivars.ErrMalformed},
+				"a volume of another use":  {edit(func(b []byte) { b[0x10]++; qemutest.NVSum(b) }), efivars.ErrMalformed},
+				"a volume's bad checksum":  {edit(func(b []byte) { b[0x3c]++ }), efivars.ErrMalformed},
 				"a header past the end": {edit(func(b []byte) {
 					le.PutUint16(b[0x30:], 0xfff0)
 					qemutest.NVSum(b)

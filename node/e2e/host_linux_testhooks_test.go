@@ -571,8 +571,13 @@ func (h *hosted) valueOf(key statekey.Key) string {
 // await waits, on the machine's own changes, until pred holds of its state.
 func (h *hosted) await(what string, pred func(machine.Instant) bool) {
 	h.t.Helper()
+	h.awaitWithin(failsafe, what, pred)
+}
+
+func (h *hosted) awaitWithin(bound time.Duration, what string, pred func(machine.Instant) bool) {
+	h.t.Helper()
 	m := h.n.Machine()
-	timeout := time.After(failsafe)
+	timeout := time.After(bound)
 	for {
 		seq := m.View().Seq()
 		if pred(m.View()) {

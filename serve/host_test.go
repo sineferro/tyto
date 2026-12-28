@@ -170,6 +170,14 @@ func TestHostSettings(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the architecture is the one that the file states, and none where it states none", func(t *testing.T) {
+		for text, want := range map[string]string{"": "", "architecture: x86-64\n": "x86-64",
+			"architecture: aarch64\n": "aarch64"} {
+			if got, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\n"+text)); err != nil || got.Architecture != want {
+				t.Errorf("%q: settings %+v, %v", text, got, err)
+			}
+		}
+	})
 	t.Run("T-HOST-096", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("slots are for Linux")
@@ -356,6 +364,14 @@ func TestHostSettings(t *testing.T) {
 		t.Run(name+" is refused, with what the models are", func(t *testing.T) {
 			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\ncards: {a: "+card+"}\n"))
 			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "a model is virtio or e1000e, whose speed is 1000") {
+				t.Errorf("the refusal is %v", err)
+			}
+		})
+	}
+	for name, value := range map[string]string{"of another name": "arm64", "that is empty": `""`, "that is nothing": ""} {
+		t.Run("an architecture "+name+" is refused, with what there is", func(t *testing.T) {
+			_, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\narchitecture: "+value+"\n"))
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), "architecture is x86-64, which is meant") {
 				t.Errorf("the refusal is %v", err)
 			}
 		})
@@ -684,6 +700,14 @@ func TestHostRefused(t *testing.T) {
 		err := hostRefused(errors.Join(node.ErrHost, vm.ErrNoKVM), true)
 		if exit.Code(err) != 2 || !strings.Contains(err.Error(), "/dev/kvm") || !strings.Contains(err.Error(), "accelerator") {
 			t.Errorf("the refusal is %v", err)
+		}
+	})
+	t.Run("a mix-up of architectures is named", func(t *testing.T) {
+		for why, want := range map[error]string{vm.ErrForeignKVM: "own architecture", vm.ErrStart: "vars.fd"} {
+			if err := hostRefused(errors.Join(node.ErrHost, why), true); !strings.Contains(err.Error(), want) ||
+				strings.Contains(err.Error(), "/dev/kvm") {
+				t.Errorf("the refusal is %v", err)
+			}
 		}
 	})
 	t.Run("a variable store that cannot be read is refused as that", func(t *testing.T) {

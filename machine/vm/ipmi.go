@@ -23,7 +23,12 @@ const (
 	guestWait = 3500 * time.Millisecond
 )
 
-// IPMI is the guest's interface to a controller of its own: a KCS port on its ISA bus, or, with an Address, an SMBus device.
+// noBusWords are what Config.Warn is told of a controller at the SMBus of a machine that has none.
+const noBusWords = "the guest has no IPMI interface: the platform's is on an SMBus, " +
+	"which a host of its architecture has none of"
+
+// IPMI is the guest's interface to a controller of its own: a KCS port, on the ISA bus of a PC and the PCI bus of an Arm
+// machine, or, with an Address, an SMBus device. An Arm machine has no SMBus: Config.Warn is told, and the guest gets none.
 // The guest's requests are asked of the controller through Ask, one at a time, and what it answers is the guest's answer.
 type IPMI struct {
 	Address int // of the SMBus device, 0x08 to 0x77; 0 is the KCS port
@@ -38,12 +43,12 @@ func (i *IPMI) valid() bool {
 }
 
 // ipmiArgs are the program's arguments for the guest's IPMI interface: a socket it listens at, where the external controller
-// is us, and the interface on it.
-func ipmiArgs(i *IPMI, dir string) []string {
+// is us, and the interface on it, which is the device kcs unless it is on the SMBus.
+func ipmiArgs(i *IPMI, kcs, dir string) []string {
 	if i == nil {
 		return nil
 	}
-	device := "isa-ipmi-kcs,bmc=bmc0"
+	device := kcs + ",bmc=bmc0"
 	if i.Address != 0 {
 		device = fmt.Sprintf("smbus-ipmi,address=0x%02x,bmc=bmc0", i.Address)
 	}

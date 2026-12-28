@@ -83,7 +83,8 @@ type hostBackend interface {
 
 // openHost opens the VM or the program of a node whose settings ask for one, before any listener is bound, and takes it as
 // the node's. A VM reads the computer's identity at each launch, and is given its drives as the capture the node serves shows
-// them now, and not again when the node moves to another level. A program is given the identity once.
+// them now, and not again when the node moves to another level. Where that lists none it has the disk that the platform says
+// the installed system is on. A program is given the identity once.
 func (n *Node) openHost() error {
 	h := n.cfg.Host
 	if h == nil && n.cfg.HostProgram == "" {
@@ -95,9 +96,13 @@ func (n *Node) openHost() error {
 	if h == nil {
 		return n.openProgram()
 	}
-	disks, err := hostDrives(n.tree, n.model.made.System())
+	disks, bays, err := hostDrives(n.tree, n.model.made.System())
 	if err != nil {
 		return errors.Join(ErrHost, err)
+	}
+	if in := n.model.pl.Hardware.Hosts[n.model.computer].Install; !bays && in != nil &&
+		n.model.pl.Hardware.Components[in.Part].Kind == "disk" {
+		disks = []string{in.Part}
 	}
 	cards, err := h.cards(hostCards(n.tree, n.model.made.System(), n.index), n.index)
 	if err != nil {
@@ -277,6 +282,6 @@ func (n *Node) Settled() (bool, <-chan struct{}) {
 	return true, nil
 }
 
-// HostDisks is how many drives the node's VM was given, as the capture it serves showed them; none for a node with no VM.
+// HostDisks is how many drives the node's VM was given, as openHost has them; none for a node with no VM.
 // The scenario runner reads it.
 func (n *Node) HostDisks() int { return n.hostDisks }

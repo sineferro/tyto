@@ -154,6 +154,39 @@ func TestHostIdentity(t *testing.T) {
 				t.Errorf("disks %q", got)
 			}
 		})
+		t.Run("a model that shows no drive has the disk that its installed system is on", func(t *testing.T) {
+			cfg := levelRig(t, "card")
+			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program"}, Directory: t.TempDir()}
+			if got := openedWith(t, cfg).Disks; !slices.Equal(got, []string{"disk"}) {
+				t.Errorf("disks %q", got)
+			}
+		})
+		// The machine "card" with the drives, and its installed system on the part.
+		installed := func(t *testing.T, part string, drives ...machines.Drive) []string {
+			t.Helper()
+			var changes []machines.Change
+			if len(drives) != 0 {
+				changes = machines.Storage("machines/card.yaml", admitted.LevelsSystem, drives)
+			}
+			changes = append(changes, machines.Replace("platforms/card/hardware.yaml",
+				"install: {part: disk", "install: {part: "+part))
+			cfg := levelRig(t, "card", changes...)
+			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program"}, Directory: t.TempDir()}
+			return openedWith(t, cfg).Disks
+		}
+		t.Run("one that shows only empty bays has none, and one that shows a drive has that alone", func(t *testing.T) {
+			if got := installed(t, "disk", machines.Drive{Serial: "GONE", Absent: true}); len(got) != 0 {
+				t.Errorf("disks %q", got)
+			}
+			if got := installed(t, "disk", serials("A-1")...); !slices.Equal(got, []string{"A-1"}) {
+				t.Errorf("disks %q", got)
+			}
+		})
+		t.Run("a system that is installed on another part than a disk brings none", func(t *testing.T) {
+			if got := installed(t, "card"); len(got) != 0 {
+				t.Errorf("disks %q", got)
+			}
+		})
 		t.Run("a model with more drives than the VM holds is given one more than it holds, which it refuses", func(t *testing.T) {
 			var many []string
 			for i := range vm.MaxDisks + 5 {

@@ -75,11 +75,16 @@ func diskName(name string) []byte {
 	return b
 }
 
-// Open reads the store of a volume image. Nothing of img is kept.
+// Open reads the store of the volume that img begins with. Nothing of img is kept, and what is behind the volume, as in a flash
+// larger than it, is no part of the store.
 func Open(img []byte) (*Store, error) {
-	if len(img) > maxImage || len(img) < 0x40 || le.Uint64(img[0x20:]) != uint64(len(img)) ||
-		string(img[0x28:0x2c]) != "_FVH" || !bytes.Equal(img[0x10:0x20], volumeID) {
+	if len(img) < 0x40 || string(img[0x28:0x2c]) != "_FVH" || !bytes.Equal(img[0x10:0x20], volumeID) {
 		return nil, ErrMalformed
+	}
+	if n := le.Uint64(img[0x20:]); n < 0x40 || n > maxImage || n > uint64(len(img)) {
+		return nil, ErrMalformed
+	} else {
+		img = img[:n]
 	}
 	hl := int(le.Uint16(img[0x30:]))
 	if hl < 0x40 || hl%2 != 0 || hl+28 > len(img) {
@@ -194,7 +199,7 @@ func (s *Store) Delete(g GUID, name string) {
 	s.vars = slices.DeleteFunc(s.vars, func(v variable) bool { return v.guid == g && bytes.Equal(v.name, nm) })
 }
 
-// Bytes is the image with its variables laid one after another and the rest of their area erased.
+// Bytes is the volume with its variables laid one after another and the rest of their area erased.
 func (s *Store) Bytes() ([]byte, error) {
 	at := s.first
 	for _, v := range s.vars {

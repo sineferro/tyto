@@ -21,12 +21,51 @@ const (
 	AcceleratorTCG = "tcg" // software emulation
 )
 
+// The architectures that Settings may state.
+const (
+	ArchitectureX86 = "x86-64"
+	ArchitectureArm = "aarch64"
+)
+
+// architecture is what the program's machine is for one: its type, and the firmware's files beside the program.
+type architecture struct {
+	machine, code, vars string
+	kcs                 string // the device of its KCS interface
+	native              string // the architecture as Go names it
+	emulated            string // the processor where it is sure to be emulated in software
+	onePort             bool   // the firmware has its console on the first serial port, whatever the platform says
+	noE1000E            bool   // the firmware does not boot from an e1000e
+}
+
+var architectures = map[string]architecture{
+	ArchitectureX86: {machine: "q35", code: "edk2-x86_64-code.fd", vars: "edk2-i386-vars.fd", kcs: "isa-ipmi-kcs",
+		native: "amd64", emulated: "max"},
+	// Its KCS interface is in the slot that a PC has its chipset in, which no other device of ours takes. All that
+	// max has for Arm costs twice the time of this processor in emulation.
+	// The interrupt controller that it has by default gives all PCI devices 64 message interrupts between them, and the
+	// newest gives enough.
+	ArchitectureArm: {machine: "virt,gic-version=max", code: "edk2-aarch64-code.fd", vars: "edk2-aarch64-vars.fd",
+		kcs: "pci-ipmi-kcs,addr=0x1f", native: "arm64", emulated: "cortex-a76",
+		onePort: true, noE1000E: true},
+}
+
+// processor is the processor of the machine run by accelerator, or a list to try, on a computer of the architecture goarch.
+func (a architecture) processor(accelerator, goarch string) string {
+	if goarch != a.native || accelerator == AcceleratorTCG {
+		return a.emulated
+	}
+	return "max"
+}
+
 // kvmDevice is what a program that runs with KVM opens.
 const kvmDevice = "/dev/kvm"
 
 // accelerators is the list the machine is asked to try where the settings state none, best first, with software emulation
-// always last.
-func accelerators(goos string) string {
+// always last, and alone on a computer of another architecture.
+func (a architecture) accelerators(goos, goarch string) string {
+	if goarch != a.native {
+		return AcceleratorTCG
+	}
 	switch goos {
 	case "linux":
 		return "kvm:tcg"
@@ -38,23 +77,23 @@ func accelerators(goos string) string {
 
 func quote(s string) string { return qemu.Quote(s) }
 
-// commandLine is the arguments of the program: a PC run by accel, one accelerator or a list to try, with its monitor
+// commandLine is the arguments of the program: a machine run by one accelerator or a list to try, with its monitor
 // on descriptor 3 and its serial port on 4, no default devices, no display, stopped until told to go, and still there once its
 // guest has shut down, and sandboxed if asked. Each disk is an NVMe controller of its own, whose file gives back what the
 // guest discards or writes zeros over: a tool that wipes it would fill the file to the size of the disk.
-func commandLine(accel, code, vars string, disks []drive, memory, processors int, sandboxed bool) []string {
+func (s Settings) commandLine(vars string, disks []drive) []string {
 	args := []string{
-		"-machine", "q35,accel=" + accel, "-cpu", "max",
-		"-m", strconv.Itoa(memory), "-smp", strconv.Itoa(processors),
+		"-machine", architectures[s.Architecture].machine + ",accel=" + s.Accelerator, "-cpu", s.processor,
+		"-m", strconv.Itoa(s.Memory), "-smp", strconv.Itoa(s.Processors),
 		"-nodefaults", "-no-user-config", "-display", "none", "-no-shutdown", "-S",
-		"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + quote(code),
+		"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + quote(s.Code),
 		"-drive", "if=pflash,unit=1,format=raw,file=" + quote(vars),
 		"-chardev", "socket,id=qmp,fd=" + strconv.Itoa(qmpFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd=" + strconv.Itoa(consoleFD), "-serial", "chardev:con",
 		"-device", "virtio-rng-pci" + guestPCI.option(rngDevice, 0),
 		"-device", "qemu-xhci,id=usb" + guestPCI.option(mediaUSB, 0),
 	}
-	if sandboxed {
+	if !s.NoSandbox {
 		// Nothing the program is given has to spawn: a tap is opened with no script, and a rule connects to a socket.
 		args = append(args, "-sandbox", qemu.Sandbox)
 	}

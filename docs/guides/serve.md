@@ -168,10 +168,10 @@ is told that it was taken, as a serial port loses what its host has no room for.
 has not read, so none of it is typed at the next boot. The operator's `machine-console-write` is refused with 409, and
 `machine-console` has nothing to give, as the guest reads what is typed itself.
 
-The console is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
+The console of a PC is the guest's first serial port, `ttyS0`, unless the platform's host states `consolePort: ttyS1` (see
 [hardware.yaml][roost: roost.md#hardwareyaml]). The guest has both, and the other leads nowhere. An operating system
 has to have its console on that port (`console=ttyS1` on a Linux kernel's command line), or serial over LAN shows the
-firmware's text alone.
+firmware's text alone. [An Arm computer](host-vm.md#an-arm-computer) has it on `ttyAMA0`.
 
 The POST walks its states by the node's clock up to the last one before boot complete, and waits there: the boot is
 complete when the guest's firmware hands over to a boot entry that is a disk, a network or a medium. A firmware that reports
@@ -204,11 +204,12 @@ The file is YAML, and an unknown key is refused:
 | key | |
 | --- | --- |
 | `qemu` | the program: a path, or a name looked up on the path of programs; required. A script may stand in for it if it ends in `exec` of the program: a tyto that is killed takes its own child with it and no process under that, so a script that runs the program as a command would leave it running |
-| `code` and `vars` | the firmware's code image and its variables' template, both or neither; by default `../share/qemu/edk2-x86_64-code.fd` and `../share/qemu/edk2-i386-vars.fd` beside the program |
+| `architecture` | the host's: `x86-64`, which is meant where it is left out, or `aarch64`, [an Arm computer](host-vm.md#an-arm-computer), whose program is another |
+| `code` and `vars` | the firmware's code image and its variables' template, both or neither; by default `../share/qemu/edk2-x86_64-code.fd` and `../share/qemu/edk2-i386-vars.fd` beside the program, and `edk2-aarch64-code.fd` and `edk2-aarch64-vars.fd` there for `aarch64` |
 | `memory` | MiB of memory, 2048 by default |
 | `processors` | how many, 2 by default |
 | `disk` | MiB of each disk file the node makes, 1024 by default; at most 1048576 |
-| `accelerator` | `kvm` or `tcg`, which is software emulation and slower; left out, the program takes KVM on Linux, or HVF on macOS, where it can, and `tcg` where it cannot. With `kvm` it never falls back: the start is refused where you cannot open `/dev/kvm` for reading and writing |
+| `accelerator` | `kvm` or `tcg`, which is software emulation and slower; left out, the program takes KVM on Linux, or HVF on macOS, where it can, and `tcg` where it cannot. With `kvm` it never falls back: the start is refused where you cannot open `/dev/kvm` for reading and writing, or where `architecture` is not the computer's own |
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
@@ -283,11 +284,12 @@ a request or an order to be given. A pin is a change of the Redfish answer alone
 
 The guest has one NVMe disk for each Drive of that system's Storage resources that the served tree holds, in the order
 of the links, each with the drive's serial number. A drive whose `Status.State` is `Absent` is none, and so is one the
-tree has no resource for. A SimpleStorage resource is not read: it lists devices inline and has no Drive to take a serial
-from. A model with no drives gives the guest no disk. At most 64 are held; a computer with more refuses the start (exit 2),
-and so does one that lists more than 1024 Storage resources, or more than 1024 drives in all of them, empty bays
-included. The disks are read when the node starts: a move to another level, or a firmware update, leaves the guest as it
-was opened.
+tree has no resource for. A SimpleStorage resource is not read: it lists devices inline and has no Drive to take a
+serial from. A model that lists no drives, not even absent ones, gives the guest the disk that `install` in the
+platform's hardware file names, if that part is a `disk`, with the part's name as its serial, and without one no disk.
+At most 64 are held; a computer with more refuses the start (exit 2), and so does one that lists more than 1024 Storage
+resources, or more than 1024 drives in all of them, empty bays included. The disks are read when the node starts: a move
+to another level, or a firmware update, leaves the guest as it was opened.
 
 NVMe serials are at most 20 characters. A longer one is cut to its last 20 characters, and a drive that shows no serial,
 or one that an earlier disk shows, or one that is not printable ASCII, is `disk` and its place in the list (`disk1`
@@ -354,7 +356,7 @@ cards:
 | `tap`, `tftp`, `bootfile`, `http`, `metadata`, `setup` | as in `network` |
 | `outside` | `true` for the program's own network alone, as `network: {}` is |
 | `speed` | the speed in Mb/s that the guest reads of the card, with full duplex. It is what the card says and slows nothing; Redfish shows its own. Left out, the guest reads none |
-| `model` | `virtio`, which is meant where it is left out, or `e1000e`, QEMU's Intel 82574L, whose interface Linux has on the PCI device itself, and whose driver the guest needs. It is at the same PCI address and has the same MAC, and the firmware of QEMU 11.1 boots from it by network and by HTTP as from a virtio card. It shows 1000 Mb/s, and its `speed` can be no other |
+| `model` | `virtio`, which is meant where it is left out, or `e1000e`, QEMU's Intel 82574L, whose interface Linux has on the PCI device itself, and whose driver the guest needs. It is at the same PCI address and has the same MAC, and the firmware of QEMU 11.1 boots from it by network and by HTTP as from a virtio card, but for [an Arm computer's](host-vm.md#an-arm-computer). It shows 1000 Mb/s, and its `speed` can be no other |
 
 An entry that says nowhere to lead, as `{speed: 25000}`, leaves the card leading nowhere, and so does a card with no entry. A
 path may be relative to the file's directory, may have `%n` for the node's number, which more than one node needs in `socket`,
@@ -896,19 +898,21 @@ of the emulated machine, which ends the connections the firmware held.
 
 ### The host of an emulated BMC
 
-A recipe's `kcs` or `ssif` gives the host's virtual machine an IPMI interface to the firmware, and its `console` joins a serial
-port of the firmware to the host's console. The interface of the host follows the firmware: a KCS port for a `kcs` channel, an
-SMBus device for an `ssif`. A request of the host is passed to the firmware one at a time, in the order they come, and its answer
-comes back; one the firmware does not answer in time is answered with a completion code that says so, and the next goes on as
-normal. Over KCS the node plays a Linux host's driver: it waits up to 5 seconds for the firmware to take or give each byte, and a
-wait that runs out, or a channel in a state the step does not expect, is followed by an abort and the request sent again, until
-the third such failure, the aborts' own included. What bounds a request is its caller: a request of the host's guest is answered
-within 3.5 seconds, before the emulator answers the guest with a timeout of its own at 4, so a wait of 5 never runs out for it,
-though a channel astray is still recovered from; the BIOS's ask has its 10 seconds, room for one recovery; the clear has its 15,
-room for two; and no request takes more than 30 seconds. A request cut short leaves the channel to the next one's start, which
-aborts what is left of it. Over SMBus a request that gets no answer is sent again after a pause of some seconds, a few times,
-before the host is told it failed. A firmware that refuses to be read over SMBus, as one on the register set that takes writes
-alone does, is refused by name once, in the log, and each request of the host is then answered with an error.
+A recipe's `kcs` or `ssif` gives the host's virtual machine an IPMI interface to the firmware, and its `console` joins a
+serial port of the firmware to the host's console. The interface of the host follows the firmware: a KCS port for a
+`kcs` channel, an SMBus device for an `ssif`, which an Arm computer's host goes without. A request of the host is passed
+to the firmware one at a time, in the order they come, and its answer comes back; one the firmware does not answer in
+time is answered with a completion code that says so, and the next goes on as normal. Over KCS the node plays a Linux
+host's driver: it waits up to 5 seconds for the firmware to take or give each byte, and a wait that runs out, or a
+channel in a state the step does not expect, is followed by an abort and the request sent again, until the third such
+failure, the aborts' own included. What bounds a request is its caller: a request of the host's guest is answered within
+3.5 seconds, before the emulator answers the guest with a timeout of its own at 4, so a wait of 5 never runs out for it,
+though a channel astray is still recovered from; the BIOS's ask has its 10 seconds, room for one recovery; the clear has
+its 15, room for two; and no request takes more than 30 seconds. A request cut short leaves the channel to the next
+one's start, which aborts what is left of it. Over SMBus a request that gets no answer is sent again after a pause of
+some seconds, a few times, before the host is told it failed. A firmware that refuses to be read over SMBus, as one on
+the register set that takes writes alone does, is refused by name once, in the log, and each request of the host is then
+answered with an error.
 
 When the host's power comes on, the node plays its BIOS. It asks the firmware for the system's boot options, takes the
 answer as the host's boot request (a request that is not valid, or names no device, is none), and clears a request for one

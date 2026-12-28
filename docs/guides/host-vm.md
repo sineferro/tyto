@@ -12,6 +12,7 @@ claim that it answers as a particular real server does.
 - A QEMU build for x86-64 with its firmware beside it, the project's own where you can: `bin/qemu-system-x86_64` and
   `share/qemu/edk2-x86_64-code.fd` with `share/qemu/edk2-i386-vars.fd`. Without `code` and `vars` in the settings file, the node
   looks for the firmware at that place beside the program.
+- For an [Arm computer](#an-arm-computer), `bin/qemu-system-aarch64` with `edk2-aarch64-code.fd` and `edk2-aarch64-vars.fd`.
 - `/dev/kvm`, where there is one: the program asks for KVM and falls back to software emulation, which boots more slowly.
   `accelerator: kvm` in the settings file has the start refused instead, and `accelerator: tcg` has it emulate in any case.
 - A disk image with an OS on it, if you want the guest to boot more than the firmware. See [disks](#identity-and-disks).
@@ -29,7 +30,7 @@ directory: vms
 $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
 ```
 
-`memory`, `processors`, `disk`, `accelerator` and `code` and `vars` have defaults, `network` or `cards` says where the
+`architecture`, `memory`, `processors`, `disk`, `accelerator` and `code` and `vars` have defaults, `network` or `cards` says where the
 network cards lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), and `pci-layout` whether the guest is shown
 the computer's [PCI layout](#the-pci-layout).
 [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
@@ -38,6 +39,34 @@ Only a modelled node whose BMC powers a computer with a host and a POST can run 
 the node listens it runs the program once, as it will run the host, and ends it. A step that fails refuses the start with exit
 2 and names the step: the program, the firmware, the variables, the directory, or a tap. A node that was powered on when it
 started has its guest running when it is announced.
+
+## An Arm computer
+
+The host is a PC unless the settings file says otherwise:
+
+```
+$ cat vm.yaml
+qemu: /opt/qemu/bin/qemu-system-aarch64
+architecture: aarch64
+directory: vms
+```
+
+It is QEMU's machine `virt`, booted by UEFI with ACPI, and takes an arm64 image of an OS as a PC takes one for x86-64. The rest of
+this guide holds for it with these differences:
+
+- KVM is for a guest of the computer's own architecture. On an x86-64 computer an Arm guest is emulated in software, whatever
+  the computer has, and `accelerator: kvm` is refused. It has a Cortex-A76 there, and each of its `processors` may keep one of the
+  computer's busy.
+- Its serial ports are `ttyAMA0` and `ttyAMA1`. The console is `ttyAMA0`, whatever `consolePort` the platform states, as the
+  firmware uses no other. Linux takes it without being told.
+- The firmware has no driver for a card of `model: e1000e`, so nothing boots from the network on one, and the log says so where
+  `tftp`, `bootfile` or `http` is given for it. Linux has a driver for the card.
+- A directory belongs to one architecture: its `vars.fd` is of no use to the other's firmware, and the start is refused.
+- An NMI reaches nothing, as the machine has none.
+- With an [emulated BMC](emulate.md) that has a KCS port, the guest's IPMI interface is a device on the PCI bus. One on an SMBus is
+  left out, and the log says so.
+
+All of this was tried in software emulation on an x86-64 computer, and none of it on an Arm computer.
 
 ## The sandbox
 
@@ -93,9 +122,10 @@ Serial over LAN, and the operator's console, carry what the guest writes to the 
 LAN, firmware included, and what a client types goes to the guest. The machine keeps the last 64 KiB of the output. The
 operator's `machine-console-write` is refused with 409.
 
-An OS image needs `console=` on its kernel command line, naming the serial port the platform gives serial over LAN. That is
-`ttyS0` unless the platform's host states `consolePort: ttyS1`. Without it serial over LAN shows the firmware and most likely goes
-quiet after the boot loader, though the OS runs, since Linux picks its console by that argument.
+An OS image needs `console=` on its kernel command line, naming the serial port the platform gives serial over LAN. That
+is `ttyS0` unless the platform's host states `consolePort: ttyS1`, and [another on an Arm computer](#an-arm-computer).
+Without it serial over LAN shows the firmware and most likely goes quiet after the boot loader, though the OS runs,
+since Linux picks its console by that argument.
 
 The guest has both ports, `ttyS0` and `ttyS1`, and the one that is not the console leads nowhere. Name none beyond them: Linux can
 stop for good as it starts, if its console is a serial port that is not there.
@@ -276,16 +306,16 @@ for anything else goes on at once. See [cables and virtual media](serve.md#cable
 
 ## Identity and disks
 
-The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the machine, so
-a tool that reads the guest's DMI data and one that reads Redfish see the same. Only the asset tag of a guest that is
-[set up by cloud-init](cloud-init.md) is always `OpenStack Compute`. A value that changes while the guest runs, as
-an asset tag that a client writes to the chassis, is there after the computer's next power-on or reset, as a server's
-firmware writes its tables when it boots. That is any reset that a client or the operator asks for. A reboot that the guest
-makes by itself does not show it, unless a boot request or a boot order was waiting for that boot. The guest has one NVMe
-disk for each drive of the system's Storage resources. The disks are files in the node's directory, `disk0.raw`, `disk1.raw`
-and so on, made sparse the first time and never changed after: put an image at `disk0.raw` before the first start, and the
-guest boots it.
-See [identity and disks](serve.md#the-guests-identity-and-disks).
+The guest reads its identity (manufacturer, model, serial number, UUID and SKU, and the first chassis's) from the
+machine, so a tool that reads the guest's DMI data and one that reads Redfish see the same. Only the asset tag of a
+guest that is [set up by cloud-init](cloud-init.md) is always `OpenStack Compute`. A value that changes while the guest
+runs, as an asset tag that a client writes to the chassis, is there after the computer's next power-on or reset, as a
+server's firmware writes its tables when it boots. That is any reset that a client or the operator asks for. A reboot
+that the guest makes by itself does not show it, unless a boot request or a boot order was waiting for that boot. The
+guest has one NVMe disk for each drive of the system's Storage resources, or where they list none, the one that the
+platform's `install` names. The disks are files in the node's directory, `disk0.raw`, `disk1.raw` and so on, made sparse
+the first time and never changed after: put an image at `disk0.raw` before the first start, and the guest boots it. See
+[identity and disks](serve.md#the-guests-identity-and-disks).
 
 An [image installed on the computer](operator.md#install-an-image-on-a-computer) is not written to them. The machine kills the guest
 as the install begins and starts it once it ends, from the disks as they were.
@@ -311,10 +341,10 @@ A tool under test uses the node as it uses any other: Redfish, IPMI and serial o
 more layers:
 
 - The units replay recordings of what crossed the program's monitor and console, and run without QEMU.
-- The journeys run a guest of tyto's own in a real QEMU. `make journeys` needs `TYTO_TEST_QEMU` to name the program, and refuses
-  to start while the host's one-minute load is above its CPU count (`TYTO_TEST_ANY_LOAD=1` runs anyway). It builds the
-  guest from a pinned kernel that `scripts/guest-kernel.sh` fetches into a cache, runs the host tests of `node/e2e`, then the
-  journey scenarios on that host.
+- The journeys run a guest of tyto's own in a real QEMU. `make journeys` needs `TYTO_TEST_QEMU` to name the program,
+  with `qemu-system-aarch64` beside it, and refuses to start while the host's one-minute load is above its CPU count
+  (`TYTO_TEST_ANY_LOAD=1` runs anyway). It builds the guest from a pinned kernel that `scripts/guest-kernel.sh` fetches
+  into a cache, runs the host tests of `node/e2e`, then the journey scenarios on that host.
 - `make scenarios HOST=vm` runs the journey scenarios (`host-provision`, `host-run`) of a roost, `ROOST=<dir>`, on VM
   hosts. A scenario that needs an act the node refuses, or a machine with no host, no drive or a console on the second port,
   is `n/a`; see [scenarios.md](scenarios.md).

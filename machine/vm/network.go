@@ -190,6 +190,20 @@ func networkOf(i int, c Card, first *Network) *Network {
 	return c.Network
 }
 
+// noBootWords are what Config.Warn is told of a network boot that is set up on a card that the firmware has no driver for.
+const noBootWords = "the guest cannot boot from its cards of model e1000e: the firmware of an Arm computer has no " +
+	"driver for them, so tftp, bootfile and http need model virtio there"
+
+// bootsE1000E says whether a card of the model e1000e is given what a guest boots from.
+func (c Config) bootsE1000E() bool {
+	for i, card := range c.Cards[:min(len(c.Cards), MaxCards)] {
+		if n := networkOf(i, card, c.Network); n != nil && n.Model == ModelE1000E && n.TFTP+n.Bootfile+n.HTTP != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // networkArgs are the cards of the guest of the VM in dir: each a device of its own on a network of its own. closing says whether
 // the program can keep a guest from MetadataAddress.
 func networkArgs(cards []Card, first *Network, dir string, closing bool) []string {

@@ -45,7 +45,8 @@ type pciRow struct {
 //
 // Not in it, as they get their place elsewhere:
 //   - from the machine type: the host bridge, the ISA bridge, the SATA controller and the SMBus controller (machineSlots), the
-//     flash of the firmware, and, at the ports of a PC, the serial ports and the KCS interface of IPMI;
+//     flash of the firmware, and, at the ports of a PC, the serial ports and the KCS interface of IPMI, which an Arm
+//     machine has at the slot of the chipset that it lacks (architectures);
 //   - from their own bus: a USB device is at a port of its controller, and IPMI's SMBus device at the address that IPMI gives.
 var guestPCI = func() pciTable {
 	rows := []pciRow{

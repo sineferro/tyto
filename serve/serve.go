@@ -87,7 +87,8 @@ var Flags = []config.Flag{
 	{Name: "machine", Help: "the machine the scenario starts; the only one it applies to, by default; only with --scenario"},
 	{Name: "vm", Help: "YAML file that has the node run the host of the computer its BMC powers as a virtual machine: " +
 		"qemu (the program, required unless --emulate is given: then the host runs as a virtual machine only where it is), " +
-		"code and vars (the firmware's code and variables template, both or neither; " +
+		"architecture (the host's, x86-64 by default, or aarch64), code and vars (the firmware's code and variables template, " +
+		"both or neither; " +
 		"beside the program by default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk " +
 		"made, 1024 by default), accelerator (kvm, without which the start is refused, or tcg, software emulation; if left " +
 		"out, the system's own where it can be had, else tcg), directory (the node's files, required) and network (where " +
