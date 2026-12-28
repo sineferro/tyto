@@ -30,9 +30,10 @@ directory: vms
 $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.yaml
 ```
 
-`architecture`, `memory`, `processors`, `disk`, `accelerator` and `code` and `vars` have defaults, `network` or `cards` says where the
-network cards lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), and `pci-layout` whether the guest is shown
-the computer's [PCI layout](#the-pci-layout).
+`architecture`, `memory`, `processors`, `disk`, `accelerator` and `code` and `vars` have defaults, `network` or `cards` says
+where the network cards lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), `virtio-console` who has [a console
+more](#a-console-for-another-program), `orders` who may [hold the guest or start it from a
+kernel](#orders-from-another-program), and `pci-layout` whether the guest is shown the computer's [PCI layout](#the-pci-layout).
 [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
 
 Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
@@ -93,6 +94,15 @@ What the guest does of its own accord, turn itself off or reset, the machine tak
 that is killed from outside, or crashes, is a power loss to the computer, and the run's `failures` lists it. The program ends
 with the node, whichever way the node ends, on Linux.
 
+### Orders from another program
+
+A device that you serve in a [slot](#devices-in-pcie-slots) may have a say in the computer that it is in, as a management card has.
+`orders: run/orders` in the settings file names the unix socket at which its program has orders for the computer: `hold` ends the
+guest and leaves the computer on, `boot` starts the guest once from a kernel and an initramfs that the program gives, and `reset`
+resets the computer. The next reset of a guest that was started so starts it from its disk again. A computer that is off is not
+turned on by an order, and forgets it. See [orders from another program](serve.md#orders-from-another-program) for what the program
+answers.
+
 ## What the guest boots
 
 tyto prepares no image and installs nothing in the guest. Bring any image; one with cloud-init can install what you need at
@@ -130,6 +140,13 @@ since Linux picks its console by that argument.
 The guest has both ports, `ttyS0` and `ttyS1`, and the one that is not the console leads nowhere. Name none beyond them: Linux can
 stop for good as it starts, if its console is a serial port that is not there.
 
+### A console for another program
+
+A device that you serve in a [slot](#devices-in-pcie-slots) may have a console of the computer it is in, as a management card has.
+`virtio-console: run/console` in the settings file gives the guest a console more, `/dev/hvc0` on Linux, whose other end is a
+program of yours that listens at that unix socket. It may come and go. The serial port stays the console that serial over LAN and
+the operator have. See [a console more](serve.md#a-console-more).
+
 ## The clock
 
 The guest's RTC and the controllers' clock are one. The program starts with its RTC at the node's time, so the guest reads what
@@ -157,6 +174,10 @@ A card in `cards` can also be of another model: `eth0: {outside: true, model: e1
 for a tool that looks for the server's cards on PCI: Linux has its interface on the PCI device itself, and a virtio
 card's below a virtio device, where udev gives it no `PCI_SLOT_NAME`. Keep `virtio` otherwise, as it costs less to
 emulate and can show any `speed`, where an `e1000e` shows 1000 Mb/s.
+
+A card that Redfish shows nothing of, as one between the computer and a device that you serve in a slot, goes into the list
+`unlisted-cards` with its `mac`, `socket` and `peer`: see [cards that Redfish does not
+show](serve.md#cards-that-redfish-does-not-show).
 
 The user network is unrestricted but for [one address](#the-metadata-address): the guest reaches what the machine that runs the node
 reaches ([security](../security.md#boundaries)). The operator's `machine-cable` pulls a

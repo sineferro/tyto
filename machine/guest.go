@@ -88,6 +88,29 @@ func (a GuestReset) do(m *Core, tx *txn, from Source) Result {
 	return Result{}
 }
 
+// ResetWithin is a device in a computer asking for the computer's reset, as a management card on its bus may, while the start
+// that it names runs. The machine takes it as any host reset, with its guards, its time and its order to the backend, and it
+// is the computer's own act. Ask is a number of the device's own, from 1: the order of the reset that serves the asking
+// carries it, or one that says that the reset will not come, as a restore took it away.
+type ResetWithin struct {
+	Guest
+	Ask uint64
+}
+
+func (a ResetWithin) form(m *Core, _ Source) (scope, bool) {
+	return scope{guest: a.Guest, anyReset: true}, m.isComputer(a.Computer)
+}
+
+func (a ResetWithin) do(m *Core, tx *txn, from Source) Result {
+	reset := Reset{Target: a.Computer, Class: HostReset}
+	tx.cause = Command{From: from, Act: reset}
+	r := m.reset(tx, tx.at, reset, false)
+	if r.Outcome == "" && (r.Constraint == "" || r.Constraint == InTransition) {
+		m.computers[a.Computer].att.asked = a.Ask
+	}
+	return r
+}
+
 // GuestOrder is the guest of a computer's start telling the order of boot entries its firmware has, in Entries as a JSON
 // list, and Written how many orders it had been given when it read it, as the orders to its backend count them. The computer
 // takes it from its own Source for any start it has had, unless an order was written since: the order is then the machine's.

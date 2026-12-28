@@ -335,7 +335,7 @@ func TestLayoutPlaces(t *testing.T) {
 		{name: "a card", own: ownDevices{cards: 1}, want: []int{0x10}},
 		{name: "eight disks", own: ownDevices{disks: 8}, want: []int{0x11}},
 		{name: "nine disks", own: ownDevices{disks: 9}, want: []int{0x11, 0x12}},
-		{name: "the state port", own: ownDevices{state: true}, want: []int{0x1b}},
+		{name: "the state port", own: ownDevices{ports: true}, want: []int{0x1b}},
 		{name: "exported USB ports", own: ownDevices{redirects: true}, want: []int{0x1c}},
 		{name: "a further root", roots: 1, want: []int{0x19}},
 		{name: "nine", roots: 9, want: []int{0x19, 0x1a}},

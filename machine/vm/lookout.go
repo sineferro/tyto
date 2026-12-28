@@ -14,6 +14,7 @@ const (
 	handover finding = iota + 1 // the firmware started something that is not its own: a disk, the network, media
 	nothing                     // the firmware has nothing to boot: it found none, or started its shell
 	utility                     // the firmware started a file of its own that is not its shell: its setup or a boot menu
+	refusal                     // the firmware could not start the kernel that it was given
 )
 
 const (
@@ -35,6 +36,11 @@ const (
 // It looks from arm until the first handover, through nothing to boot, which it says once: a person may still pick an entry
 // in the shell or a menu. An entry that then fails to start arms it again, for the one the firmware tries next. It holds no
 // more than one line, and does what it does byte by byte, so that where a chunk ends changes nothing.
+//
+// The firmware of a guest that was given a kernel says nothing of it. It clears the screen, and then starts the kernel: a line
+// that is not the firmware's is a handover. Or it goes on to its boot entries, or the kernel crashes at once, which is a word
+// of the firmware's too: each is a refusal. The first line of either kind is all that such a boot has: a guest may well write
+// a firmware's words later.
 type lookout struct {
 	armed bool
 	mode  mode
@@ -45,6 +51,9 @@ type lookout struct {
 	none  bool   // nothing to boot was said
 	setup bool   // the setup or a menu was started, and nobody has taken that yet
 	began bool   // the firmware started an entry since arm
+
+	kernel bool // the guest was given a kernel
+	wiped  bool // the screen was cleared since arm
 }
 
 type mode uint8
@@ -59,7 +68,7 @@ const (
 
 // arm has the lookout look for a boot from the beginning, forgetting any line it holds: text of before is no part of what comes.
 func (l *lookout) arm() {
-	*l = lookout{armed: true, line: l.line[:0]}
+	*l = lookout{armed: true, line: l.line[:0], kernel: l.kernel}
 }
 
 // feed reads b and calls found for each finding in it, in order.
@@ -90,6 +99,7 @@ func (l *lookout) byte(c byte, found func(finding)) {
 		switch {
 		case c >= 0x40 && c <= 0x7e:
 			l.mode = text
+			l.wiped = l.wiped || c == 'J'
 			return
 		case c >= 0x20 && c <= 0x3f && l.left > 0:
 			return
@@ -133,6 +143,18 @@ func (l *lookout) byte(c byte, found func(finding)) {
 // read takes a whole line.
 func (l *lookout) read(found func(finding)) {
 	_, said, ok := bytes.Cut(l.line, []byte("BdsDxe: "))
+	if l.kernel {
+		if l.armed && l.wiped && len(bytes.TrimSpace(l.line)) != 0 {
+			l.armed = false
+			f := handover
+			if ok || bytes.HasPrefix(l.line, []byte("!!!! X64 Exception")) ||
+				bytes.HasPrefix(l.line, []byte("Synchronous Exception at ")) {
+				f = refusal
+			}
+			found(f)
+		}
+		return
+	}
 	if !ok {
 		return
 	}

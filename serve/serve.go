@@ -94,10 +94,13 @@ var Flags = []config.Flag{
 		"out, the system's own where it can be had, else tcg), directory (the node's files, required) and network (where " +
 		"the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere " +
 		"if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, " +
-		"the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, " +
+		"the speed it shows, and its model, virtio or e1000e), unlisted-cards (cards that Redfish shows nothing of, each with " +
+		"mac, socket and peer), slots (by number, 1 to 8, " +
 		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, " +
 		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number, and part: the part of " +
-		"the machine that the device comes and goes with, or none), state-port (true " +
+		"the machine that the device comes and goes with, or none), virtio-console (the socket at which another program " +
+		"listens for a console of the guest beside the serial ports), orders (the socket at which another program has orders " +
+		"for the computer), state-port (true " +
 		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +
 		"the platform tree has of the computer), and hmc-user and hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +

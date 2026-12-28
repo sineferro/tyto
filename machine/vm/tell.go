@@ -15,7 +15,8 @@ import (
 type told struct {
 	act  machine.Act
 	text []byte
-	p    *proc
+	p    *proc        // nil for a reset that is wanted
+	want *wantedReset // for which act asks the machine
 }
 
 // event takes an event of the monitor of p. A reset or a shutdown is taken after all the text that the console holds now, which
@@ -62,7 +63,10 @@ func (v *VM) handle(p *proc, e qmp.Event) {
 		p.report.event(e.Data)
 		return
 	}
-	var data struct{ Guest bool }
+	var data struct {
+		Guest  bool
+		Reason string
+	}
 	if json.Unmarshal(e.Data, &data) != nil || !data.Guest {
 		return
 	}
@@ -74,11 +78,16 @@ func (v *VM) handle(p *proc, e qmp.Event) {
 	if p.ours || p.off {
 		return
 	}
-	switch e.Name {
-	case "SHUTDOWN":
+	switch reset := p.direct && data.Reason == "guest-reset"; {
+	case e.Name == "SHUTDOWN" && reset:
+		p.off, p.again = true, true
+		v.push(told{act: machine.GuestReset{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets}, p: p})
+		v.active++
+		go func() { v.again(p); v.ended() }()
+	case e.Name == "SHUTDOWN":
 		p.off = true
 		v.push(told{act: machine.GuestOff{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets}, p: p})
-	case "RESET":
+	case e.Name == "RESET":
 		p.typed.clear()
 		v.push(told{act: machine.GuestReset{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets}, p: p})
 	}
@@ -149,8 +158,17 @@ func (v *VM) teller() {
 			continue
 		}
 		v.queue = v.queue[1:]
+		if t.want != nil && v.want != t.want {
+			continue // a newer order took its place, or the computer went off
+		}
 		seen := v.orders
 		r := v.tell(t.act)
+		if t.want != nil {
+			if r.Outcome != machine.Applied || r.Constraint != "" && r.Constraint != machine.InTransition {
+				v.lapse(t.want.ask)
+			}
+			continue
+		}
 		if _, off := t.act.(machine.GuestOff); !off || r.Outcome != machine.Refused || r.Constraint != busy {
 			continue
 		}
@@ -174,7 +192,7 @@ func (v *VM) say1(t told) {
 	} else {
 		v.queue[0].text = t.text[n:]
 	}
-	v.held -= n
+	v.waits -= n
 	v.tell(machine.GuestWrote{Computer: v.cfg.Computer, Start: t.p.start, Text: text})
 }
 

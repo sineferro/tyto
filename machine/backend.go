@@ -48,6 +48,7 @@ type attachment struct {
 	last      uint64 // the number of the last start
 	resets    uint64 // how many resets have been ordered of it, 0 while it does not run
 	running   bool   // whether that start still runs
+	asked     uint64 // the asking of a device within that the next reset serves, 0 for none
 	queue     *orderQueue
 	bare      bool      // the backend has no firmware, so the timers walk the POST to its end
 	restartBy time.Time // when a restart asked of the OS lapses; zero when none
@@ -241,7 +242,7 @@ func (m *Core) align() {
 		case !m.hostPowered(c) && a.running:
 			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Kill, Start: a.last,
 				Resets: a.resets}})
-			a.running, a.resets = false, 0
+			a.running, a.resets, a.asked = false, 0, 0
 			a.forget()
 		case a.running:
 			m.reconcile(c, a)
@@ -471,6 +472,7 @@ func (m *Core) number(tx *txn) {
 			a.running, a.resets = true, 0
 		case backend.Reset:
 			a.resets++
+			o.Asked, a.asked = a.asked, 0
 		case backend.Kill:
 			a.running = false
 		case backend.Press:
@@ -480,7 +482,7 @@ func (m *Core) number(tx *txn) {
 		}
 		o.Start, o.Resets = a.last, a.resets
 		if !a.running {
-			a.resets = 0
+			a.resets, a.asked = 0, 0
 		}
 		switch o.Op {
 		case backend.Start, backend.Reset:

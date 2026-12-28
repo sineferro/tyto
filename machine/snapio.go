@@ -16,6 +16,7 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/jsonwalk"
+	"github.com/sineferro/tyto/machine/backend"
 )
 
 // The deepest nesting a snapshot may have: the object, its state, and one entry.
@@ -173,6 +174,11 @@ func (m *Core) install(img *Image, rest bool) {
 		k := statekey.Region(id, statekey.BootEntries)
 		if !rest && (old.text(k) != "" || m.head.text(k) != "") {
 			c.ordered = true
+		}
+		if a := c.att; a != nil && a.asked != 0 {
+			m.given = append(m.given, hostOrder{computer: id, Order: backend.Order{Op: backend.Lapse, Start: a.last,
+				Resets: a.resets, Asked: a.asked}})
+			a.asked = 0
 		}
 	}
 	m.reschedule(sched)

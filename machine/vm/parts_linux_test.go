@@ -227,7 +227,7 @@ func TestSlotPart(t *testing.T) {
 			r, v, _ := opened(t, 0, fakeConf{Keep: true})
 			v.number = 1
 			v.attach(backend.Attached{Parts: in})
-			v.launch(1, 0, backend.Boot{}, true)
+			v.launch(1, 0, backend.Boot{}, nil, true)
 			f := r.next()
 			r.clk.Advance(defaultLimits.run)
 			v.Do(partOrder(backend.Part, 1, out))

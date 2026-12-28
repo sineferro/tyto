@@ -46,6 +46,10 @@ type limits struct {
 	run         time.Duration // that a guest has run before it is asked to let go of a device
 	control     time.Duration // that the programs of slots have to take the identity of a part
 	again       time.Duration // before a program that was busy is told it again
+
+	kernel, initramfs int64         // the files of a boot that another program ordered
+	ordersPause       time.Duration // between two questions for the last order
+	ordersAnswer      time.Duration // that the program has to answer one, beside the time that it is asked to wait
 }
 
 var defaultLimits = limits{
@@ -60,6 +64,11 @@ var defaultLimits = limits{
 
 	control: 5 * time.Second,
 	again:   500 * time.Millisecond,
+
+	kernel:       maxKernel,
+	initramfs:    maxInitramfs,
+	ordersPause:  time.Second,
+	ordersAnswer: 10 * time.Second,
 }
 
 const (
@@ -68,8 +77,8 @@ const (
 	isoAt     = 32769 // where an ISO 9660 volume holds its signature
 )
 
-// leftover is the name of a file a run that ended before it could remove its images left.
-var leftover = regexp.MustCompile(`^media[0-9]+\.(img|part)$`)
+// leftover is the name of a file that a run left which ended before it could remove its images, or the files of a boot.
+var leftover = regexp.MustCompile(`^(media[0-9]+\.(img|part)|` + kernelFile + "|" + initramfsFile + ")$")
 
 // slot is a virtual media slot that holds an image. Its fields are the VM's lock's, but at, which the device lock holds too.
 type slot struct {
@@ -342,10 +351,10 @@ func (v *VM) inventory() {
 
 // boot launches the process of start, or, where its boot asks for what a fetch has still to bring, has a goroutine of its own
 // wait for that and then launch, and returns at once. A kill, a newer start, a reset and Close end the wait: they take the
-// pending launch out of the VM, as they take its process.
-func (v *VM) boot(start, resets uint64, b backend.Boot) {
-	if !v.st.mediaBoot(b) || v.awaited(b) == nil {
-		v.launch(start, resets, b, false)
+// pending launch out of the VM, as they take its process. One from d asks for nothing that a fetch brings.
+func (v *VM) boot(start, resets uint64, b backend.Boot, d *directBoot) {
+	if d != nil || !v.st.mediaBoot(b) || v.awaited(b) == nil {
+		v.launch(start, resets, b, d, false)
 		return
 	}
 	me := &pending{stop: make(chan struct{})}
@@ -393,7 +402,7 @@ func (v *VM) await(me *pending, start, resets uint64, b backend.Boot) {
 	}
 	v.mu.Unlock()
 	if ok {
-		v.launch(start, resets, b, stopped)
+		v.launch(start, resets, b, nil, stopped)
 	}
 }
 

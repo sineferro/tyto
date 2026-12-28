@@ -4,8 +4,10 @@ package vm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -253,11 +255,50 @@ func TestStatePortArguments(t *testing.T) {
 	}
 	without, with := launched(false), launched(true)
 	for i, args := range with {
-		want := append(slices.Clone(without[i]), "-chardev", "socket,id=state0,fd=5",
-			"-device", "virtio-serial-pci,id=ports,addr=0x1b",
+		want := append(slices.Clone(without[i]), "-device", "virtio-serial-pci,id=ports,addr=0x1b",
+			"-chardev", "socket,id=state0,fd=5",
 			"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id=state,name=tyto.state")
 		if !slices.Equal(args, want) {
 			t.Errorf("process %d:\ngot  %q\nwant %q", i, args, want)
+		}
+	}
+}
+
+// A console more is behind the controller that the port is behind, and is looked for only by a process that runs the host.
+func TestConsoleMore(t *testing.T) {
+	const controller = "virtio-serial-pci,id=ports,addr=0x1b"
+	for name, state := range map[string]func() (State, <-chan struct{}){"alone": nil,
+		"beside the state port": newFacts(nil).state} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			c := r.config()
+			c.State, c.Console = state, "/site/a,b"
+			v, err := Open(r.settings(), c)
+			must(t, err)
+			t.Cleanup(v.Close)
+			for i, path := range []string{"/dev/null", "/site/a,,b"} {
+				f := r.next()
+				if countOf(f.Args, "-device", controller) != 1 ||
+					countOf(f.Args, "-chardev", "socket,id=con1,path="+path+",reconnect-ms=1000") != 1 ||
+					countOf(f.Args, "-device", "virtconsole,bus=ports.0,nr=0,chardev=con1") != 1 ||
+					countOf(f.Args, "-serial", "chardev:con") != 1 {
+					t.Errorf("process %d: %q", i, f.Args)
+				}
+				if i == 0 {
+					v.Do(order(backend.Start, 1))
+				}
+			}
+		})
+	}
+	r := newRig(t)
+	for path, want := range map[string]error{"run/a": ErrSettings, "/" + strings.Repeat("a", 200): ErrSettings,
+		"/r/\xff": ErrSettings, filepath.Join(r.root, "x", "..", "a"): ErrShared} {
+		c := r.config()
+		c.Cards = []Card{{MAC: cardMAC(0), Network: &Network{Socket: filepath.Join(r.root, "a"), Peer: "/r/b"}}}
+		c.Console = path
+		if v, err := Open(r.settings(), c); !errors.Is(err, want) {
+			v.Close()
+			t.Errorf("a console at %q: %v, want %v", path, err, want)
 		}
 	}
 }

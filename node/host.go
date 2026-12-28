@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sineferro/roost/clock"
@@ -33,8 +34,15 @@ type HostVM struct {
 	// Cards is where cards lead by the Id of the EthernetInterface that each stands for, with the node's number as in Network,
 	// which it excludes; a card that it lacks leads nowhere.
 	Cards map[string]vm.Network
+	// Unlisted are cards that no EthernetInterface stands for, with the node's number as in Network.
+	Unlisted []vm.Card
 	// Slots are what is in the guest's PCIe slots, with the node's number as in Network.
 	Slots vm.Slots
+	// Console is the unix socket at which another program listens for a console of the guest, with the node's number as in
+	// Network; "" gives it none.
+	Console string
+	// Orders is the unix socket at which another program has orders for the computer, in the same way.
+	Orders string
 	// StatePort gives the guest a port on which it reads the state of its machine.
 	StatePort bool
 	// PCILayout shows the guest the PCI layout that the platform tree has for the computer at the node's bundle.
@@ -139,10 +147,12 @@ func (n *Node) openHost() error {
 	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: n.guestIdentity, Disks: disks,
-		Cards: cards, Address: n.cardAddress, Network: h.network(n.index), Setup: setup,
+		Cards: cards, Unlisted: h.unlisted(n.index), Address: n.cardAddress, Network: h.network(n.index), Setup: setup,
 		Warn:    func(words string) { n.log("%s", words) },
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index), PartIdentity: n.partIdentity,
-		PCI: functions, Boards: boardsOf(n.model.pl), Gone: gone,
+		Console: strings.ReplaceAll(h.Console, "%n", strconv.Itoa(n.index)),
+		Orders:  strings.ReplaceAll(h.Orders, "%n", strconv.Itoa(n.index)),
+		PCI:     functions, Boards: boardsOf(n.model.pl), Gone: gone,
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
@@ -197,6 +207,16 @@ func (h *HostVM) cards(cards []vm.Card, index int) ([]vm.Card, error) {
 		cards[i].Network = &n
 	}
 	return cards, nil
+}
+
+// unlisted are the cards of node index's VM that no resource stands for.
+func (h *HostVM) unlisted(index int) []vm.Card {
+	out := slices.Clone(h.Unlisted)
+	for i, c := range out {
+		n := c.Network.For(index)
+		out[i].Network = &n
+	}
+	return out
 }
 
 // attachHost has the VM or the program run the host, once the node is bound.

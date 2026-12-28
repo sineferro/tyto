@@ -154,6 +154,13 @@ leaves the node as it was and a test never runs on half a state.
 an operating system sees of its own hardware. QEMU's guest agent would have to be pushed to from outside, vsock needs a kernel
 module on the host, fw_cfg does not change while a guest runs, and a disk would be a drive that the BMC does not list.
 
+**An order from a device in the computer is an act of the machine.** A management card can reset the computer that it is in, and has
+no word in what else the machine does. So where another program orders a reset, or a boot, the machine is asked for the reset: it
+counts it, runs its POST again, and refuses it where it would refuse one. Only what the guest then starts from is the VM's own
+affair. A hold is told to nobody, as a computer with nothing running is on all the same. The program answers and tyto asks, so that
+one which is not there, or begins anew, costs the node nothing. An order for a computer that is off is dropped, not kept: a machine
+with no power hears nothing.
+
 **A cloud's metadata address is closed to a guest unless its user opens it.** Nobody who boots an image under a simulator means to
 hand it the credentials of the machine below, and nobody would notice that it had them. So the safe state is the one that needs no
 setting, and where the QEMU at hand cannot give it, the log says so rather than that a working setup stops. QEMU connects to a

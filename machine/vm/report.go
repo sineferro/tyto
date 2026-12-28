@@ -27,13 +27,26 @@ const (
 const (
 	reportFD = 5       // the descriptor that the child finds its end of the port's stream on
 	reportID = "state" // the port's name in the program's events
+
+	redialEvery = 1000 // milliseconds between two tries of the program at the socket of a console
 )
 
-// reportArgs give the guest a virtio-serial controller with the port, on the descriptor reportFD.
-func reportArgs() []string {
-	return []string{"-chardev", "socket,id=state0,fd=" + strconv.Itoa(reportFD),
-		"-device", "virtio-serial-pci,id=ports" + guestPCI.option(statePort, 0),
-		"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id=" + reportID + ",name=" + StatePort}
+// portArgs give the guest a virtio-serial controller where it has a port of it: the one of the machine's state, on the descriptor
+// reportFD, and a console at the socket of that path.
+func portArgs(state bool, console string) []string {
+	if !state && console == "" {
+		return nil
+	}
+	args := []string{"-device", "virtio-serial-pci,id=ports" + guestPCI.option(statePort, 0)}
+	if state {
+		args = append(args, "-chardev", "socket,id=state0,fd="+strconv.Itoa(reportFD),
+			"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id="+reportID+",name="+StatePort)
+	}
+	if console != "" { // at the number that the program keeps for a console
+		args = append(args, "-chardev", "socket,id=con1,path="+quote(console)+",reconnect-ms="+strconv.Itoa(redialEvery),
+			"-device", "virtconsole,bus=ports.0,nr=0,chardev=con1")
+	}
+	return args
 }
 
 // State is what a guest is told of its machine, each by its key.

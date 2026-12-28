@@ -192,7 +192,7 @@ func TestConsoleToMachine(t *testing.T) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			for {
-				most = max(most, v.held)
+				most = max(most, v.waits)
 				n := len(v.queue)
 				if n > 0 && v.queue[n-1].act == nil && strings.HasSuffix(string(v.queue[n-1].text), "the end") {
 					return

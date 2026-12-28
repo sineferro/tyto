@@ -35,6 +35,18 @@ func resetOrder(op backend.Op, start, n uint64) backend.Order {
 	return backend.Order{Op: op, Start: start, Resets: n}
 }
 
+// within is a device in the host asking for its reset in its first start, for the time numbered ask.
+func within(ask uint64) machine.Command {
+	return cmd(guest, machine.ResetWithin{Computer: "host", Start: 1, Ask: ask})
+}
+
+// askedReset is the n-th reset of the first start, which the asking numbered ask brought.
+func askedReset(n, ask uint64) backend.Order {
+	o := resetOrder(backend.Reset, 1, n)
+	o.Asked = ask
+	return o
+}
+
 // turnedOff and resetItself are what the guest of the host's start did of its own accord.
 func turnedOff(start uint64) machine.Command {
 	return cmd(guest, machine.GuestOff{Computer: "host", Start: start})
@@ -471,6 +483,25 @@ func TestBackendEvents(t *testing.T) {
 		}
 		wantOrders(t, b, anOrder(backend.Start, 1), anOrder(backend.NMI, 1))
 	})
+	t.Run("a device within asks for a reset, which takes its time and is an order of the machine's", func(t *testing.T) {
+		m, clk, b := backed(t, slow)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		n := read(m.View(), hostResets)[hostResets].Text
+		applied(t, m, within(1))
+		wantOrders(t, b, anOrder(backend.Start, 1))
+		want := machine.Result{Outcome: machine.Applied, Constraint: machine.InTransition}
+		if got := m.Do(within(2)); got != want {
+			t.Errorf("a second one meanwhile: %+v, want %+v", got, want)
+		}
+		clk.Advance(slow["host"].Resets[machine.HostReset])
+		wantOrders(t, b, anOrder(backend.Start, 1), askedReset(1, 2))
+		wantValue(t, m, hostBoot, cpuInit, "once the reset is over")
+		if got := read(m.View(), hostResets)[hostResets].Text; got == n || got == "" {
+			t.Errorf("resets %q after it, want one more than %q", got, n)
+		}
+		applied(t, m, within(3)) // the device outlives the reset
+	})
 	t.Run("a guest that is off is off, whatever holds the computer's power on", func(t *testing.T) {
 		guarded, short := rigHardware(), rigHardware()
 		guarded.Statechart["host"].Guards["power-off"] = "mirror(psu1.power) == off"
@@ -514,6 +545,90 @@ func TestBackendEvents(t *testing.T) {
 		clk.Advance(2 * time.Second)
 		applied(t, m, nmi)
 		wantOrders(t, b, anOrder(backend.Start, 1), resetOrder(backend.Reset, 1, 1), resetOrder(backend.NMI, 1, 1))
+	})
+}
+
+// The reset that a device within asked for carries the number of the asking, by which its backend knows it from any other, and
+// one that a restore took away is told to have lapsed.
+func TestResetWithinNumber(t *testing.T) {
+	again := hostCycle(bmc, machine.HostReset)
+	t.Run("a client's reset whose order waits yet is another", func(t *testing.T) {
+		m, _, b := backed(t, nil)
+		release := b.Stall()
+		applied(t, m, hostOn, again, within(7), again)
+		release()
+		wantOrders(t, b, anOrder(backend.Start, 1), resetOrder(backend.Reset, 1, 1), askedReset(2, 7),
+			resetOrder(backend.Reset, 1, 3))
+	})
+	t.Run("a client's reset under way is the one", func(t *testing.T) {
+		m, clk, b := backed(t, slow)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		applied(t, m, again, within(7))
+		clk.Advance(time.Hour)
+		applied(t, m, nmi)
+		wantOrders(t, b, anOrder(backend.Start, 1), askedReset(1, 7), resetOrder(backend.NMI, 1, 1))
+	})
+	t.Run("one that is refused marks no later reset", func(t *testing.T) {
+		hw := rigHardware()
+		hw.Power.Constraints = map[string]platform.Constraint{"psu-min": {For: "host-reset", Require: "count(psu, healthy) >= 1"}}
+		m, _ := driven(t, rigOpts{hw: hw, state: standby(), hosts: none(machine.OSHonours)})
+		b := machinetest.NewBackend()
+		attachTo(t, m, "host", b)
+		applied(t, m, hostOn, cmd(operator, machine.Condition{Component: "psu1", Health: statekey.HealthCritical}))
+		refusedBy(t, m, within(7), "psu-min")
+		applied(t, m, cmd(operator, machine.Condition{Component: "psu1", Health: statekey.HealthOK}), again)
+		wantOrders(t, b, anOrder(backend.Start, 1), resetOrder(backend.Reset, 1, 1))
+	})
+	t.Run("a power cycle that comes before it ends it", func(t *testing.T) {
+		m, clk, b := backed(t, slow)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		applied(t, m, within(7), hostOff)
+		clk.Advance(time.Hour)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		applied(t, m, again)
+		clk.Advance(time.Hour)
+		applied(t, m, nmi)
+		wantOrders(t, b, anOrder(backend.Start, 1), anOrder(backend.Kill, 1), anOrder(backend.Start, 2),
+			resetOrder(backend.Reset, 2, 1), resetOrder(backend.NMI, 2, 1))
+	})
+	t.Run("a restore from before it has it lapse, once, and a later reset is another", func(t *testing.T) {
+		m, clk, b := backed(t, slow)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		before := saved(t, m)
+		applied(t, m, within(7))
+		mustRestore(t, m, before)
+		mustRestore(t, m, before)
+		clk.Advance(time.Hour)
+		applied(t, m, again)
+		clk.Advance(time.Hour)
+		lapse := backend.Order{Op: backend.Lapse, Start: 1, Asked: 7}
+		wantOrders(t, b, anOrder(backend.Start, 1), lapse, resetOrder(backend.Reset, 1, 1))
+	})
+	t.Run("one goes over to a machine whose computer is off with the kill that ends it", func(t *testing.T) {
+		m, clk, b := backed(t, slow)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		applied(t, m, within(7))
+		next, _ := driven(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
+		next.TakeBackends(m)
+		applied(t, next, hostOn, again)
+		wantOrders(t, b, anOrder(backend.Start, 1), anOrder(backend.Kill, 1), anOrder(backend.Start, 2),
+			resetOrder(backend.Reset, 2, 1))
+	})
+	t.Run("one under way goes over with the backend", func(t *testing.T) {
+		m, clk, b := backed(t, slow)
+		applied(t, m, hostOn)
+		clk.Advance(time.Hour)
+		applied(t, m, within(7))
+		next := successor(t, m, rigOpts{state: standby(), hosts: none(machine.OSHonours), clk: clk, delays: slow})
+		next.TakeBackends(m)
+		clk.Advance(time.Hour)
+		applied(t, next, nmi)
+		wantOrders(t, b, anOrder(backend.Start, 1), askedReset(1, 7), resetOrder(backend.NMI, 1, 1))
 	})
 }
 

@@ -213,7 +213,10 @@ The file is YAML, and an unknown key is refused:
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
+| `unlisted-cards` | network cards that Redfish shows nothing of, a list ([below](#cards-that-redfish-does-not-show)) |
 | `slots` | what is in the guest's PCIe slots, a mapping by number ([below](#the-guests-pcie-slots)); left out, there is no slot |
+| `virtio-console` | the path of the unix socket at which another program listens for a console more of the guest ([below](#a-console-more)); left out, there is none |
+| `orders` | the path of the unix socket at which another program has orders for the computer ([below](#orders-from-another-program)); left out, there is none |
 | `state-port` | `true` for a port on which the guest reads the state of its machine ([below](#the-state-of-the-machine-in-the-guest)); left out, there is none |
 | `pci-layout` | `true` to show the guest the PCI layout that the platform tree has for the computer ([below](#the-pci-layout-in-the-guest)); left out, it has its own devices alone |
 
@@ -368,6 +371,23 @@ named.
 The sockets carry frames and no state of the link, which each node is told: that a cable is pulled by `machine-cable`, and that
 the other end has no power by `machine-link` or `machine-links`, so that neither undoes the other. An HTTP
 boot of a card has the address of the card's own entry.
+
+#### Cards that Redfish does not show
+
+`unlisted-cards` gives the guest cards that the machine has no EthernetInterface for, as one that a management card shows to the
+computer that it is in:
+
+```yaml
+unlisted-cards:
+  - {mac: "02:00:5e:00:20:01", socket: run/%n.net, peer: run/%n.net-peer}
+```
+
+Each is virtio and one end of a cable, with `socket` and `peer` as [above](#each-card-of-its-own), and all three keys are
+required. They come at the PCI functions after those of the machine's cards, none of which moves, and with these they are at
+most eight: a file that gives more than there is room for is refused with exit 2, as is one that gives a card the `mac` of
+another card of the guest. With `--count` each node's card has the same `mac`. No act of the operator is of such a card, no boot
+option stands for it, and nothing that a client reads names it. The guest's firmware tries to boot from it as from any card,
+after the others. The `mac` of a card that is put in later, as a part of the machine, is not compared with it.
 
 ### The guest's PCIe slots
 
@@ -676,13 +696,95 @@ their own: 12".
 A bus 00 with a host bridge at `00:00.0`, as a PC has, is the guest's bus 00, and what collides there is left out. It is not moved,
 because on a further root bus only ports can be shown, and its endpoints would all be gone.
 
+### A console more
+
+The guest's console is a serial port, which serial over LAN and the operator have. `virtio-console` gives it one more, for another
+program:
+
+```yaml
+virtio-console: run/%n.console
+```
+
+It is the path of a unix stream socket at which that program listens, with the rules of a card's `socket`: `%n` for the node's
+number, which more than one node needs, and no other device's path. The guest's firmware writes its messages there too and reads
+its keys, on x86-64 at least. Linux has the console as `/dev/hvc0`. A kernel with `console=hvc0` writes its messages there, and
+systemd starts a login on it then; without that enable `serial-getty@hvc0.service` where you want one. What the guest writes
+comes over the socket as it is, and what the program writes is typed at the console. None of it is part of serial over LAN, of
+the console that the operator reads, or of a snapshot.
+
+The program may start after the guest and may come and go: QEMU, 9.2 or later, looks for it each second. What the guest writes
+while nobody is there is lost, and so may be what it writes faster than the program reads. The run of QEMU that proves the
+settings does not connect. The console is behind the controller at PCI `0x1b.0`, as the port of the next section is.
+
+### Orders from another program
+
+A device in a computer may do more than show itself: a management card can take the computer down, and have it start what the card
+gives it. `orders` names a program that has such orders:
+
+```yaml
+orders: run/%n.orders
+```
+
+It is the path of a unix stream socket at which the program listens and answers HTTP, with the rules of a card's `socket`. The node
+asks, and never the program:
+
+| the node asks for | the program answers with |
+|---|---|
+| `GET /v0/computer/orders` | at once, `{"number": 7}`: the number of its last order, which the node does not carry out; with `"held": true` where the computer is to be held as things stand, which it does if the computer is on as the answer comes |
+| `GET /v0/computer/orders?after=7&wait=30s` | its last order, once that has another number than 7: `{"number": 8, "order": "boot", "arguments": "console=ttyS0"}`; or 204 once the wait is over |
+| `GET /v0/computer/boot/kernel?number=8`, and `initramfs` | the file, of the boot with that number; 409 once there is another order |
+
+The node asks for the first from when the computer is first on until it has the answer, and then never again. `number` is a
+whole number from 0, which only tells one order from another: any other than the last is a new order. `arguments` may be left
+out where there are none. `order` is one of these:
+
+- **`hold`** ends the guest's process at once. The computer stays on, as the BMC sees it, and nothing starts the guest until the
+  program's next order, a reset or a power cycle.
+- **`boot`** resets the computer, and its guest starts once from the kernel and the initramfs with `arguments` as its command
+  line, on the same firmware, disks, cards and slots. Linux sees `initrd=initrd` before the arguments. An initramfs that is an
+  empty file is none, and the guest starts without one. The guest's next reset, whoever asks for it, starts it from its disk as
+  ever, in a new process of QEMU.
+- **`reset`** resets the computer, as the BMC would.
+
+The machine carries out the reset of the last two: it is counted, its POST runs again, and where the machine refuses it, as in the
+middle of a power request, the order is over and the log says so. A boot override of the client is not used up by a `boot`, and
+waits for the boot after it. A reset that a client asked for just before does not take the place of the order's: the guest goes
+through both.
+
+Each order takes the place of the one before it, also of a `boot` that still waits for its files or for the machine's reset. The
+restore of a snapshot ends a `reset` or a `boot` that waits for the machine's reset; a `boot` whose files are still on their way
+goes on.
+
+An order for a computer that is off is passed over, and is not kept: the computer's next start is from its disk. That goes for a
+first answer with `"held": true` too, and for a boot whose files are on their way, or whose reset is yet to come, as the power
+goes.
+
+A boot whose files do not come, or come cut short, has the node ask for the last order at once. If that is another it is carried
+out; if it is the same, the files are asked for again after a second, and so on. So a program that has a newer order should cut
+a file that is on its way. A boot with a file that is [too large](../bounds.md#a-hosts-virtual-machine), or with arguments that
+are no command line, is over.
+
+Where QEMU cannot start with the files, as with one of 2 GiB or more on x86-64, or the firmware refuses the kernel, as one that
+is an empty file or none at all, or the kernel crashes before it writes anything, the computer is held: the disk is not started
+in its place. The BMC has it on, with no system started. For that the node asks the firmware for its setup in such a boot, which
+the guest sees as the first bit of the EFI variable `OsIndications`; it is taken back before the next. The firmware does not say
+that it started a kernel, so the BMC has the system as started from the first line that the kernel or its system writes to the
+serial console, and as at the end of its POST for as long as they write none. Give the guest much more `memory` than the
+initramfs is large: one of 1.9 GiB did not start in 4 GiB, and did in 8.
+
+The program need not be there: the node asks again each second, and carries out an order that it has not seen once the program
+is back. It keeps the number that it had, so a program that is started again needs other numbers than before, larger or smaller.
+An answer with a new number and no `order` is a program that has none yet. The log has a line that begins `orders:` for each
+order, and one for what became of it where that is not what it says. Whoever can write to that socket's place decides what the
+guest runs, so keep it in a directory of your own.
+
 ### The state of the machine, in the guest
 
 On a real server the operating system sees the machine that it runs on: a hot card, a link that has lost lanes, a part that is
 gone. With `state-port: true` a program in the guest can read it, over a virtio-serial port that needs no network and no
 controller that answers. The port is named `tyto.state`: Linux has it as `/dev/virtio-ports/tyto.state` where udev runs, and else
 as the device in `/sys/class/virtio-ports` whose `name` is that. Its controller is a device of the guest's own at PCI `0x1b.0`; no
-other device moves for it, and without the setting there is none.
+other device moves for it, and it is there for this setting and [`virtio-console`](#a-console-more) alone.
 
 What comes over it is lines, each one JSON object, in UTF-8:
 

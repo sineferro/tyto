@@ -60,6 +60,9 @@
 // order of the boot options that names media whose image is not in is put in at the first launch that has it, and Unmet says
 // so until then. A kill and Close drop every image, file and word.
 //
+// Config.Unlisted are cards that no resource of the machine stands for. They have the functions after those of the cards, so that
+// none of these moves, and a boot entry that the firmware makes for one is as one of the user's own.
+//
 // The guest's network cards are Config.Cards, at most MaxCards, each a device of its own model at its own function of one slot
 // with its own address, on a network that leads nowhere; Open refuses a card with an address that is not unicast or that another
 // has.
@@ -127,6 +130,33 @@
 // the roost states of it. A guest that does not read holds nothing up: what changes meanwhile is told as one change when it does.
 // What the guest writes to the port is read and dropped.
 //
+// Where Config.Orders is set another program may order things of the computer while that is on, as a management card in it
+// does. The VM asks the program at the socket for its last order, over HTTP, as the computer is first on for the number alone
+// and whether the computer is to be held, and then each time for one with another number: the program holds that answer until
+// it has one. An order that comes while the computer is off is passed over, a hold of the first answer too, and so is one
+// whose files are on their way as it goes off: the next start is from the disk. Each order takes the place of the one before,
+// where that waits for its files or for the machine's reset still.
+//
+//   - A hold ends the process of the host. The machine is told nothing, and has the computer on. No guest runs until a reset or a
+//     start that the machine orders, or the program's next order.
+//   - A reset has the machine reset the computer, as Config.Tell takes machine.ResetWithin, and begins with the machine's
+//     order of the same number. Another reset that is on its way is not taken for it, and none comes for it once a restore of
+//     the machine's state has ended it, of which the machine's lapse tells.
+//   - A boot fetches a kernel and an initramfs into the directory, within bounds, and is then a reset whose process has the
+//     firmware start these, with the arguments of the order, in place of what the machine would boot. The firmware says
+//     nothing of a kernel that it starts, so the handover is told at the first line that the console has of the kernel, and
+//     never where it has none. A boot request and an order that is owed stay for the boot after. That process ends at its
+//     guest's next reset, whoever asks for it, and the next one starts as any does. Where the process does not come up with
+//     the files, or its firmware refuses the kernel or sees it crash before it said anything, the computer is held. A firmware
+//     that refuses one goes on to its boot entries with no pause, so that boot asks it for its setup, which it opens in place
+//     of the disk, and which has the process ended.
+//
+// A program that is not there, goes away or answers what is no answer is asked again after a pause, and holds nothing up.
+//
+// Where Config.Console is set the guest has a console more, a virtio one, which is another program's: none of its text is the
+// machine's, and the host's console is a serial port as ever. The process that runs the host connects to that program's socket,
+// looks for one that is not there each second, and never waits for it.
+//
 // Where Config.RTC is set the process starts with its RTC at the time that gives, the clock of the host, or, where a
 // reset launches it again within a start, at what the guest of that start last set. A change of the RTC that the guest
 // makes is told as the offset the machine holds for it then: what the process started with and what it was moved by
@@ -176,7 +206,11 @@ var (
 	ErrInUse = errors.New("vm: directory in use")
 	// ErrDisks is the refusal of more disks than the VM has room for.
 	ErrDisks = errors.New("vm: more disks than the machine holds")
-	// ErrShared is the refusal of two devices, cards or functions of slots, on one tap or with one socket.
+	// ErrCards is the refusal of more cards than the VM has room for, where some are unlisted.
+	ErrCards = errors.New("vm: more network cards than the machine holds")
+	// ErrAddress is the refusal of an unlisted card at the address of another card, or at one that is no card's.
+	ErrAddress = errors.New("vm: an unlisted network card at an address that it cannot have")
+	// ErrShared is the refusal of two devices, cards, functions of slots or a console, on one tap or with one socket.
 	ErrShared = errors.New("vm: one tap or socket for two devices")
 	// ErrNoSlots is the refusal of slots by a program that has no vfio-user device.
 	ErrNoSlots = errors.New("vm: program without vfio-user")
@@ -242,6 +276,9 @@ type Config struct {
 	// Cards are the guest's network cards in order, each with an address of its own. The first MaxCards are given, and Unmet says
 	// of the rest. A guest with none has no network.
 	Cards []Card
+	// Unlisted are cards that the machine shows nothing of, after those of Cards, each at the end of a cable: no cable act, boot
+	// option or word of Unmet is of one. The guest has all of them or Open refuses them.
+	Unlisted []Card
 	// Address reads the address that a card, by its ID, has as a process that runs the host starts, and whether there is one to
 	// read; the card keeps the one it had where there is none. It must not wait for the machine. Nil reads none.
 	Address func(card string) (mac [6]byte, ok bool)
@@ -258,6 +295,11 @@ type Config struct {
 	// State reads what the guest is told of its machine, and gives a channel that closes once that may be another; it is called
 	// on a goroutine of the VM's own, while the guest has the port open. Nil gives the guest no port.
 	State func() (state State, changed <-chan struct{})
+	// Orders is the unix socket at which another program has orders for the computer; "" is none.
+	Orders string
+	// Console is the unix socket at which another program listens for a console of the guest beside the serial ports, a virtio
+	// one; "" gives it none. The program may come and go: what the guest writes while it is away is lost.
+	Console string
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// second does. An Arm machine's is always on the first, the only one that its firmware uses.
 	SecondPort bool
@@ -342,7 +384,13 @@ type VM struct {
 	orders  int    // orders carried out
 	owed    *told  // the off Tell refused for a transition
 	queue   []told
-	held    int // the bytes of console text that wait in the queue
+	waits   int // the bytes of console text that wait in the queue
+
+	powered context.Context // while the computer is on, and ended as it goes off or starts anew; nil while it is off
+	unpower context.CancelFunc
+	held    bool         // the computer is on and its host was ended by an order of another program
+	want    *wantedReset // that the machine is asked for
+	asks    uint64       // how many times it was asked for one
 
 	// rtc is how far ahead of the node's time the guest of the start rtcOf last set its RTC, which the machine may not have
 	// heard yet when a reset launches a process of that start again.
@@ -447,8 +495,8 @@ func open(s Settings, c Config, goos, goarch, kvm string) (*VM, error) {
 	if noBus {
 		c.IPMI = nil
 	}
-	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards), disks: len(c.Disks), slots: c.Slots, boards: c.Boards,
-		redirects: len(c.Redirects) != 0, state: c.State != nil})
+	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards) + len(c.Unlisted), disks: len(c.Disks), slots: c.Slots,
+		boards: c.Boards, redirects: len(c.Redirects) != 0, ports: c.State != nil || c.Console != ""})
 	if c.PCI != nil && len(layout.devices) == 0 {
 		return nil, ErrNoLayout
 	}
@@ -485,12 +533,15 @@ func open(s Settings, c Config, goos, goarch, kvm string) (*VM, error) {
 		c.Warn(noBootWords)
 	}
 	v.goroutine(v.teller)
+	if c.Orders != "" {
+		v.goroutine(v.followOrders)
+	}
 	return v, nil
 }
 
 // prove runs the program once as the settings have it, and asks it for the devices that not every program has.
 func (v *VM) prove() error {
-	p, err := v.spawn(proofStart, 0, backend.Boot{})
+	p, err := v.spawn(proofStart, 0, backend.Boot{}, nil)
 	if err != nil {
 		return err
 	}
@@ -553,11 +604,16 @@ func (v *VM) goroutine(f func()) {
 	v.mu.Unlock()
 	go func() {
 		f()
-		v.mu.Lock()
-		v.active--
-		v.cond.Broadcast()
-		v.mu.Unlock()
+		v.ended()
 	}()
+}
+
+// ended is the end of a goroutine that Close waits for.
+func (v *VM) ended() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.active--
+	v.cond.Broadcast()
 }
 
 // wait returns once no goroutine of the VM runs but the teller in Tell.
@@ -580,6 +636,7 @@ func (v *VM) isClosed() bool {
 func (v *VM) Close() {
 	v.mu.Lock()
 	v.closed = true
+	v.unwant()
 	p := v.next()
 	v.cond.Broadcast()
 	v.mu.Unlock()

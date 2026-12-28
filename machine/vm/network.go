@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/internal/unixsocket"
@@ -252,12 +254,25 @@ func (n Network) backend(id string) string {
 
 // checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used, whose tap cannot
 // be opened or whose socket cannot be made, or that has the tap or the socket of another card. It refuses slots that cannot be
-// used, or that have the socket of another slot or of a card.
+// used, or that have the socket of another slot or of a card, and a console or orders that have.
 func checkNetwork(c Config) error {
 	seen := map[[6]byte]bool{}
 	for _, card := range c.Cards {
 		if !ValidMAC(card.MAC) || seen[card.MAC] {
 			return ErrSettings
+		}
+		seen[card.MAC] = true
+	}
+	given := c.Cards[:min(len(c.Cards), MaxCards)]
+	if len(c.Unlisted) != 0 && len(given)+len(c.Unlisted) > MaxCards {
+		return ErrCards
+	}
+	for _, card := range c.Unlisted {
+		if card.Network == nil || card.Network.Socket == "" {
+			return ErrSettings
+		}
+		if !ValidMAC(card.MAC) || seen[card.MAC] {
+			return ErrAddress
 		}
 		seen[card.MAC] = true
 	}
@@ -268,7 +283,7 @@ func checkNetwork(c Config) error {
 	}
 	setups := 0
 	held := map[string]bool{}
-	for i, card := range c.Cards[:min(len(c.Cards), MaxCards)] {
+	for i, card := range slices.Concat(given, c.Unlisted) {
 		n := networkOf(i, card, c.Network)
 		if n == nil {
 			continue
@@ -302,7 +317,17 @@ func checkNetwork(c Config) error {
 	if err := c.Slots.Check(); err != nil {
 		return err
 	}
-	for _, path := range append(c.Slots.Sockets(), c.Slots.Controls()...) {
+	paths := append(c.Slots.Sockets(), c.Slots.Controls()...)
+	for _, path := range []string{c.Console, c.Orders} {
+		if path == "" {
+			continue
+		}
+		if !socketPath(path) || !utf8.ValidString(path) {
+			return ErrSettings
+		}
+		paths = append(paths, filepath.Clean(path))
+	}
+	for _, path := range paths {
 		if held[path] {
 			return ErrShared
 		}

@@ -31,6 +31,7 @@ type proc struct {
 	*qemu.Process
 	start uint64
 
+	boot     backend.Boot
 	identity []string // the arguments that it was given for the identity of the machine
 
 	offset  time.Duration // how far ahead of the node's time its RTC was started
@@ -48,6 +49,9 @@ type proc struct {
 	taken   bool    // the firmware has been seen to start an entry
 	ungiven bool    // its boot could not be given its request, as the variables were unusable
 	noOrder bool    // nor the order written last
+	direct  bool    // its guest starts from the kernel of an order, and it ends at the guest's reset
+	went    bool    // its guest was let go
+	again   bool    // that guest reset itself, and is to be started from its disk
 	setup   bool    // its boot was asked to open the firmware's setup, which has not been told
 	look    lookout // reads its console for the firmware's word on its boot
 
@@ -77,9 +81,9 @@ func newProc(path string, args []string, stderr io.Writer, start uint64, more ..
 	return p
 }
 
-// launch runs a process for start, let go once it has greeted unless it is to stay stopped.
-func (v *VM) launch(start, resets uint64, b backend.Boot, stopped bool) {
-	p, err := v.spawn(start, resets, b)
+// launch runs a process for start, let go once it has greeted unless it is to stay stopped, from d where that is given.
+func (v *VM) launch(start, resets uint64, b backend.Boot, d *directBoot, stopped bool) {
+	p, err := v.spawn(start, resets, b, d)
 	if err != nil {
 		return
 	}
@@ -95,6 +99,10 @@ func (v *VM) launch(start, resets uint64, b backend.Boot, stopped bool) {
 	}
 	if err := p.client.Execute("cont"); err != nil {
 		p.client.Close()
+	} else {
+		v.mu.Lock()
+		p.went = true
+		v.mu.Unlock()
 	}
 	v.runs(p, true)
 }
@@ -104,8 +112,15 @@ var errShut = errors.New("vm: closed")
 // spawn runs the program with the full command line and returns it once its monitor has greeted. A process that is to run
 // the host, rather than prove the settings, is the VM's current one from the moment it is made, so that Close reaches it,
 // and is lost, and no longer current, if it fails to start.
-func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
+func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, error) {
 	host := start != proofStart
+	if b.Nothing {
+		d = nil
+	}
+	asked := b
+	if d != nil {
+		b.Target, b.Next = "", ""
+	}
 	var args []string
 	var g given
 	var unmade error    // what the program is not run for
@@ -124,10 +139,14 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		args = v.set.commandLine(none, nil)
 	default:
 		if host {
-			g = v.provision(start, b)
+			ask := b
+			if d != nil {
+				ask.Target = setupTarget // where the firmware goes in place of the disk if it refuses the kernel
+			}
+			g = v.provision(start, ask)
 		}
 		args = append(v.set.commandLine(v.vars, v.disks),
-			networkArgs(v.cards, v.cfg.Network, v.cfg.Directory, v.closing)...)
+			networkArgs(slices.Concat(v.cards, v.cfg.Unlisted), v.cfg.Network, v.cfg.Directory, v.closing)...)
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 		if host {
 			fits, with = v.fit()
@@ -162,9 +181,12 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		v.mu.Unlock()
 		args = append(args, rtcArgs(at, offset)...)
 	}
-	if v.cfg.State != nil {
-		args = append(args, reportArgs()...)
+	args = append(args, d.args()...)
+	console := v.cfg.Console
+	if console != "" && !host {
+		console = os.DevNull // where nobody listens: who is at the other end sees no guest that comes and goes
 	}
+	args = append(args, portArgs(v.cfg.State != nil, console)...)
 	if !host {
 		args = append(args, v.layout.args(nil)...)
 	} else if !b.Nothing { // last, as the program puts a device that names no bus on the root that it was given last
@@ -188,9 +210,12 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot) (*proc, error) {
 		p.Err = unmade
 	}
 	p.offset, p.identity = offset, identity
+	p.boot, p.direct = b, d != nil
 	p.resets, p.ordered = resets, resets
-	p.nothing, p.asked, p.setup, p.ungiven, p.noOrder = b.Nothing, g.asked, g.setup, g.ungiven, g.noOrder
+	p.nothing, p.asked, p.setup, p.noOrder = b.Nothing, g.asked, g.setup, g.noOrder
+	p.ungiven = g.ungiven && !p.direct || asked.Target != b.Target
 	if host {
+		p.look.kernel = p.direct
 		p.look.arm()
 		p.typed = newTyping(p.Theirs, v.tapTyped)
 	}
@@ -352,11 +377,24 @@ func (v *VM) watch(p *proc) {
 	v.lose(p, cause)
 }
 
-// lose tells that p is lost, for the cause, where that is known.
+// lose tells that p is lost, for the cause, where that is known. One that ended before its guest was let go, for no cause but the
+// kernel that it was given, leaves the computer held: a machine whose boot loader is given what is no kernel stays on.
 func (v *VM) lose(p *proc, cause string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if p.ours || p.off {
+		return
+	}
+	if p.direct && !p.went && (cause == "" || cause == endedEarly) {
+		if p.out {
+			return
+		}
+		p.off, v.held = true, true
+		v.active++
+		go func() {
+			v.logOrder("the host is held, as its program ended with the files that it was given")
+			v.ended()
+		}()
 		return
 	}
 	p.off, p.resets = true, p.ordered // a reset under way ends with the process

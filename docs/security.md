@@ -54,6 +54,10 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
   is among them. Beside them it is told why a value cannot be read, and the PCI addresses of parts from the platform tree.
   What the guest writes to the port is dropped.
+- **The programs that a guest is given to.** The program at the socket that `orders` names can end the guest and start it from a
+  kernel of its own, and so runs what it likes in the guest, with its disks. The one at `virtio-console` has a console of the
+  guest, where most systems give a login. What runs in the guest for them can do what any guest can, and no more. Keep both
+  sockets in a directory that only you can write.
 - **The guest's network.** A guest whose card leads outside (`network` with none of its keys or with `tftp`, `bootfile` or
   `http`, and a card in `cards` with one of these or `outside`) reaches all that the machine running tyto reaches but for
   `169.254.169.254`, where a cloud's metadata service may give out that machine's credentials. That address is closed to the guest,

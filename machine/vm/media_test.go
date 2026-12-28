@@ -682,7 +682,8 @@ func TestMediaDevices(t *testing.T) {
 		t.Run("the files that a run that died left are removed at Open, and nothing else", func(t *testing.T) {
 			r := newRig(t)
 			must(t, os.MkdirAll(r.dir, 0o700))
-			for _, name := range []string{"media1.part", "media2.img", "media.txt", "media9.img.keep", "disk0.raw"} {
+			for _, name := range []string{"media1.part", "media2.img", "order-kernel", "order-initramfs", "order-kernel.keep",
+				"media.txt", "media9.img.keep", "disk0.raw"} {
 				must(t, os.WriteFile(filepath.Join(r.dir, name), []byte("x"), 0o600))
 			}
 			r.mediaVM()
@@ -692,7 +693,7 @@ func TestMediaDevices(t *testing.T) {
 			for _, e := range ents {
 				got = append(got, e.Name())
 			}
-			for _, gone := range []string{"media1.part", "media2.img"} {
+			for _, gone := range []string{"media1.part", "media2.img", "order-kernel", "order-initramfs"} {
 				if slices.Contains(got, gone) {
 					t.Errorf("%s was left", gone)
 				}

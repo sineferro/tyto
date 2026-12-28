@@ -17,7 +17,7 @@ const (
 	mediaUSB                     // the USB controller that the images are plugged into
 	rngDevice                    // the source of random numbers
 	slotPort                     // the root ports of the slots, each with a slot of the bus to itself
-	statePort                    // the controller of the port that the guest reads its machine's state on
+	statePort                    // the controller of the port that the guest reads its machine's state on, and of a console more
 	layoutRoot                   // the root buses of the PCI layout, each a device on this one
 	pciDevices                   // how many kinds there are
 )

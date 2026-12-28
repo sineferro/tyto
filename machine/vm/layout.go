@@ -72,7 +72,7 @@ type ownDevices struct {
 	cards, disks     int
 	slots            Slots
 	boards           map[string]string // the part that carries each
-	redirects, state bool
+	redirects, ports bool
 	roots            int // of the layout, beside bus 00
 }
 
@@ -89,7 +89,7 @@ func (o ownDevices) has(p pciPlace) bool {
 	case redirectUSB:
 		return o.redirects
 	case statePort:
-		return o.state
+		return o.ports
 	case layoutRoot:
 		return p.index < o.roots
 	}
