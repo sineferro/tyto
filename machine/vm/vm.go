@@ -111,6 +111,10 @@
 // ends, so that the device is back at the next launch. The guest is not shown the width that the part's link has, as QEMU copies
 // that from the device; a part whose link is down is one that does not work.
 //
+// Slots that name one part have the devices of one card, which go and come together: none is put in until the guest has let go of
+// all, and each has its program. One of them at most has a control socket, and stands for the part: where its program does not
+// take the numbers, the host starts, or goes on, without any of them.
+//
 // The program of a slot that has a control socket is told the serial number, the part number and the addresses of the part, by an
 // HTTP call, before each connection: ahead of the process that runs the host, and ahead of each device that is put in. What it is
 // told is read then, so that it is never that of a part which is gone. A program that does not take it, or does not answer, gets
@@ -133,12 +137,14 @@
 // Where Config.Orders is set another program may order things of the computer while that is on, as a management card in it
 // does. The VM asks the program at the socket for its last order, over HTTP, as the computer is first on for the number alone
 // and whether the computer is to be held, and then each time for one with another number: the program holds that answer until
-// it has one. An order that comes while the computer is off is passed over, a hold of the first answer too, and so is one
-// whose files are on their way as it goes off: the next start is from the disk. Each order takes the place of the one before,
-// where that waits for its files or for the machine's reset still.
+// it has one. A boot or a reset that comes while the computer is off is passed over, and so is a boot whose files are on their
+// way as it goes off: the next start is from the disk. Each order takes the place of the one before, where that waits for its
+// files or for the machine's reset still.
 //
-//   - A hold ends the process of the host. The machine is told nothing, and has the computer on. No guest runs until a reset or a
-//     start that the machine orders, or the program's next order.
+//   - A hold ends the process of the host. The machine is told nothing, and has the computer on. No guest runs until the program
+//     orders a boot or a reset: a reset or a start that the machine orders for anybody else is carried out without one, and a
+//     hold that comes while the computer is off is of its next start. A program that is away holds on. One that has begun anew,
+//     which answers with another number and no order, and holds nothing has the machine reset the computer.
 //   - A reset has the machine reset the computer, as Config.Tell takes machine.ResetWithin, and begins with the machine's
 //     order of the same number. Another reset that is on its way is not taken for it, and none comes for it once a restore of
 //     the machine's state has ended it, of which the machine's lapse tells.
@@ -147,15 +153,16 @@
 //     nothing of a kernel that it starts, so the handover is told at the first line that the console has of the kernel, and
 //     never where it has none. A boot request and an order that is owed stay for the boot after. That process ends at its
 //     guest's next reset, whoever asks for it, and the next one starts as any does. Where the process does not come up with
-//     the files, or its firmware refuses the kernel or sees it crash before it said anything, the computer is held. A firmware
-//     that refuses one goes on to its boot entries with no pause, so that boot asks it for its setup, which it opens in place
-//     of the disk, and which has the process ended.
+//     the files, or its firmware refuses the kernel or sees it crash before it said anything, the computer stands without a guest
+//     until any reset, as the program holds it no more. A firmware that refuses one goes on to its boot entries with no pause,
+//     so that boot asks it for its setup, which it opens in place of the disk, and which has the process ended.
 //
 // A program that is not there, goes away or answers what is no answer is asked again after a pause, and holds nothing up.
 //
 // Where Config.Console is set the guest has a console more, a virtio one, which is another program's: none of its text is the
 // machine's, and the host's console is a serial port as ever. The process that runs the host connects to that program's socket,
-// looks for one that is not there each second, and never waits for it.
+// looks for one that is not there each second, and never waits for it. So are Config.Ports, which are no consoles: each is a
+// virtio serial port that a program in the guest finds by its name.
 //
 // Where Config.RTC is set the process starts with its RTC at the time that gives, the clock of the host, or, where a
 // reset launches it again within a start, at what the guest of that start last set. A change of the RTC that the guest
@@ -210,7 +217,7 @@ var (
 	ErrCards = errors.New("vm: more network cards than the machine holds")
 	// ErrAddress is the refusal of an unlisted card at the address of another card, or at one that is no card's.
 	ErrAddress = errors.New("vm: an unlisted network card at an address that it cannot have")
-	// ErrShared is the refusal of two devices, cards, functions of slots or a console, on one tap or with one socket.
+	// ErrShared is the refusal of two devices, cards, functions of slots, a console or a port, on one tap or with one socket.
 	ErrShared = errors.New("vm: one tap or socket for two devices")
 	// ErrNoSlots is the refusal of slots by a program that has no vfio-user device.
 	ErrNoSlots = errors.New("vm: program without vfio-user")
@@ -301,6 +308,8 @@ type Config struct {
 	// Console is the unix socket at which another program listens for a console of the guest beside the serial ports, a virtio
 	// one; "" gives it none. The program may come and go: what the guest writes while it is away is lost.
 	Console string
+	// Ports are virtio serial ports of the guest, each of which has another program at its other end in the same way.
+	Ports []Port
 	// SecondPort puts the console on the second of the guest's two serial ports, the first leading nowhere; without it the
 	// second does. An Arm machine's is always on the first, the only one that its firmware uses.
 	SecondPort bool
@@ -389,7 +398,8 @@ type VM struct {
 
 	powered context.Context // while the computer is on, and ended as it goes off or starts anew; nil while it is off
 	unpower context.CancelFunc
-	held    bool         // the computer is on and its host was ended by an order of another program
+	held    bool         // the computer is on and has no host, for an order of another program
+	holds   bool         // that program has the computer held, whoever resets it and through its power, until it says otherwise
 	want    *wantedReset // that the machine is asked for
 	asks    uint64       // how many times it was asked for one
 
@@ -497,7 +507,7 @@ func open(s Settings, c Config, goos, goarch, kvm string) (*VM, error) {
 		c.IPMI = nil
 	}
 	layout := layoutOf(c.PCI, ownDevices{cards: len(c.Cards) + len(c.Unlisted), disks: len(c.Disks), slots: c.Slots,
-		boards: c.Boards, redirects: len(c.Redirects) != 0, ports: c.State != nil || c.Console != ""})
+		boards: c.Boards, redirects: len(c.Redirects) != 0, ports: c.State != nil || c.Console != "" || len(c.Ports) != 0})
 	if c.PCI != nil && len(layout.devices) == 0 {
 		return nil, ErrNoLayout
 	}

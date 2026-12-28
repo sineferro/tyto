@@ -63,8 +63,8 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   What the guest writes to the port is dropped.
 - **The programs that a guest is given to.** The program at the socket that `orders` names can end the guest and start it from a
   kernel of its own, and so runs what it likes in the guest, with its disks. The one at `virtio-console` has a console of the
-  guest, where most systems give a login. What runs in the guest for them can do what any guest can, and no more. Keep both
-  sockets in a directory that only you can write.
+  guest, where most systems give a login, and those in `virtio-ports` have what a program in the guest gives them there. What
+  runs in the guest for them can do what any guest can, and no more. Keep the sockets in a directory that only you can write.
 - **The guest's network.** A guest whose card leads outside (`network` with none of its keys or with `tftp`, `bootfile` or
   `http`, and a card in `cards` with one of these or `outside`) reaches all that the machine running tyto reaches but for
   `169.254.169.254`, where a cloud's metadata service may give out that machine's credentials. That address is closed to the guest,

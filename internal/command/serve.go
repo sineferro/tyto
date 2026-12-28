@@ -61,45 +61,46 @@ path, or a name looked up on the path of programs; required), architecture (the 
 aarch64), code and vars (the firmware's code and its variables' template, both or neither, beside the program by
 default), memory (MiB, 2048 by default), processors (2 by default), disk (MiB of each disk file made, 1024 by
 default), accelerator (kvm, which must then be usable, or tcg, software emulation; by default the system's own where
-it can be had, else tcg), directory (required), network or cards, unlisted-cards, slots, virtio-console, orders,
-state-port and pci-layout. An unknown key is refused. A relative path in it is the file's own directory's. Node i
-uses directory/node-i, locked while it runs, and the program is run once to prove the settings before the node
+it can be had, else tcg), directory (required), network or cards, unlisted-cards, slots, virtio-console, virtio-ports,
+orders, state-port and pci-layout. An unknown key is refused. A relative path in it is the file's own directory's.
+Node i uses directory/node-i, locked while it runs, and the program is run once to prove the settings before the node
 listens; a program, firmware or directory that cannot be used ends the start with exit 2, naming which. A client's
 virtual media insert makes the node fetch the address it gave (bounds in the serve guide). The guest's identity
 (manufacturer, model, serial numbers, UUID) is the capture's as the node serves it. The guest has one disk for each
 drive of the computer's storage that Redfish shows, at most 64 (where it lists none, one for the disk that install in
 the platform's hardware file names): the node makes them in its directory as disk0.raw, disk1.raw and so on, sparse,
-the first time, and keeps one that is there as it is. The guest has one network card for each EthernetInterface of
-the computer's system that Redfish shows with a unicast address of its own, at most 8, each with that address (one
-card with a default address, made apart for each node, where there is none). A card leads nowhere unless the mapping
+the first time, and keeps one that is there as it is. The guest has one network card for each EthernetInterface of the
+computer's system that Redfish shows with a unicast address of its own, at most 8, each with that address (one card
+with a default address, made apart for each node, where there is none). A card leads nowhere unless the mapping
 network says where the first does: tap (the name of a tap that you made without a script; %n stands for the node's
 number) or else the user network, unrestricted, with tftp (a directory to serve), bootfile (the name in it that a
 network boot fetches) and http (an http or https address that an HTTP boot fetches from); network: {} is the user
 network alone. There the guest finds nothing at a cloud's metadata address, 169.254.169.254, unless metadata is open
 or names a service of yours (unix: and a socket's path, or a host and port), or setup a directory of seeds for
-cloud-init. The mapping cards takes its place and says it of each card, by the Id of its EthernetInterface: tap,
-tftp, bootfile, http, metadata and setup as above, outside: true for the user network alone, socket and peer for a
-cable (the unix datagram socket of this end and that of the other), speed, in Mb/s, that the guest reads of the card,
-and model, virtio by default or e1000e, an Intel card on PCI itself, of 1000 Mb/s alone; a card that it leaves out
-leads nowhere. The list unlisted-cards gives the guest cards that Redfish shows nothing of, each a mapping with mac,
-socket and peer. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8: vfio-user, the unix
-socket on which another program serves a PCI device, and functions, for one with virtual functions: their count and
-vfio-user, the socket of each, %f in it its number, at most 128 functions over all slots; and part, for a device that
-follows a part of the machine, by its name in the platform's hardware.yaml, one that no other slot names. The node
+cloud-init. The mapping cards takes its place and says it of each card, by the Id of its EthernetInterface: tap, tftp,
+bootfile, http, metadata and setup as above, outside: true for the user network alone, socket and peer for a cable
+(the unix datagram socket of this end and that of the other), speed, in Mb/s, that the guest reads of the card, and
+model, virtio by default or e1000e, an Intel card on PCI itself, of 1000 Mb/s alone; a card that it leaves out leads
+nowhere. The list unlisted-cards gives the guest cards that Redfish shows nothing of, each a mapping with mac, socket
+and peer. The mapping slots says what is in the guest's PCIe slots, by number, 1 to 8: vfio-user, the unix socket on
+which another program serves a PCI device, and functions, for one with virtual functions: their count and vfio-user,
+the socket of each, %f in it its number, at most 128 functions over all slots; and part, for a device that follows a
+part of the machine, by its name in the platform's hardware.yaml; slots with one part go and come together. The node
 connects at each start of the virtual machine, and the host does not start where nobody listens. A device with a part
-is there only while the part works: at a start without it nobody need listen, and the node connects anew when it
-comes back, or at the next start for a device with virtual functions. Beside part, control is the unix socket on
-which that program is told the serial number, the part number and the addresses of the part before each connection;
-where it does not take them the slot stays empty, and the host starts without it. Slots are for Linux alone.
-virtio-console is the unix socket at which another program listens for a console of the guest beside the serial
-ports. orders is the unix socket at which another program has orders for the computer: to hold it with no system, to
-start it once from a kernel that the program gives, or to reset it. With state-port: true the guest has a
-virtio-serial port, tyto.state, on which it reads the state of its machine as lines of JSON. With pci-layout: true it
-is shown the PCI layout that the platform tree has for the computer at the bundle: buses, ports and switches, and for
-an endpoint a stand-in that is there and does not work; status's divergences count what cannot be shown. The snapshot
-and restore of the operator API answer 409 while the computer is on or changing its power. A host that vanishes
-unbidden turns the computer off and is listed in status's failures. The flag needs a modelled node whose computer has
-a host.
+is there only while the part works: at a start without it nobody need listen, and the node connects anew when it comes
+back, or at the next start for a device with virtual functions. Beside part, control is the unix socket on which that
+program is told the serial number, the part number and the addresses of the part before each connection, given in one
+slot of the part; where it does not take them the slot stays empty, and the host starts without it. Slots are for
+Linux alone. virtio-console is the unix socket at which another program listens for a console of the guest beside the
+serial ports. virtio-ports is a list of ports of the guest, each a mapping with name, as which the guest finds it, and
+socket, the unix socket at which another program listens. orders is the unix socket at which another program has
+orders for the computer: to hold it with no system, to start it once from a kernel that the program gives, or to reset
+it; no other's reset ends its hold. With state-port: true the guest has a virtio-serial port, tyto.state, on which it
+reads the state of its machine as lines of JSON. With pci-layout: true it is shown the PCI layout that the platform
+tree has for the computer at the bundle: buses, ports and switches, and for an endpoint a stand-in that is there and
+does not work; status's divergences count what cannot be shown. The snapshot and restore of the operator API answer
+409 while the computer is on or changing its power. A host that vanishes unbidden turns the computer off and is listed
+in status's failures. The flag needs a modelled node whose computer has a host.
 
 --host-program names a program that a modelled node runs as the software of that host instead, in place of an operating
 system and its services. The machine walks the POST, and the program is started at boot complete with no

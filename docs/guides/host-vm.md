@@ -32,9 +32,10 @@ $ tyto serve --roost testing/roost --platform boot --accounts accounts --vm vm.y
 
 `architecture`, `memory`, `processors`, `disk`, `accelerator` and `code` and `vars` have defaults, `network` or `cards` says
 where the network cards lead, `slots` what is in the [PCIe slots](#devices-in-pcie-slots), `virtio-console` who has [a console
-more](#a-console-for-another-program), `orders` who may [hold the guest or start it from a
-kernel](#orders-from-another-program), and `pci-layout` whether the guest is shown the computer's [PCI layout](#the-pci-layout).
-[serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path in the file is relative to the file.
+more](#a-console-for-another-program), `virtio-ports` who has [a port](serve.md#ports-for-other-programs), `orders` who may
+[hold the guest or start it from a kernel](#orders-from-another-program), and `pci-layout` whether the guest is shown the
+computer's [PCI layout](#the-pci-layout). [serve.md](serve.md#run-the-host-in-a-virtual-machine) has the table of keys. A path
+in the file is relative to the file.
 
 Only a modelled node whose BMC powers a computer with a host and a POST can run one: `--vm` with `--replay` is refused. Before
 the node listens it runs the program once, as it will run the host, and ends it. A step that fails refuses the start with exit
@@ -96,12 +97,13 @@ with the node, whichever way the node ends, on Linux.
 
 ### Orders from another program
 
-A device that you serve in a [slot](#devices-in-pcie-slots) may have a say in the computer that it is in, as a management card has.
-`orders: run/orders` in the settings file names the unix socket at which its program has orders for the computer: `hold` ends the
-guest and leaves the computer on, `boot` starts the guest once from a kernel and an initramfs that the program gives, and `reset`
-resets the computer. The next reset of a guest that was started so starts it from its disk again. A computer that is off is not
-turned on by an order, and forgets it. See [orders from another program](serve.md#orders-from-another-program) for what the program
-answers.
+A device that you serve in a [slot](#devices-in-pcie-slots) may have a say in the computer that it is in, as a management card
+has. `orders: run/orders` in the settings file names the unix socket at which its program has orders for the computer: `hold`
+ends the guest and leaves the computer on, `boot` starts the guest once from a kernel and an initramfs that the program gives,
+and `reset` resets the computer. The next reset of a guest that was started so starts it from its disk again. A computer that is
+off is not turned on by an order. A hold is that program's: no reset or power cycle by anybody else ends it, and the guide says
+[how to end it by hand](serve.md#a-hold-is-the-programs) if the program is gone. See [orders from another
+program](serve.md#orders-from-another-program) for what the program answers.
 
 ## What the guest boots
 
@@ -146,6 +148,9 @@ A device that you serve in a [slot](#devices-in-pcie-slots) may have a console o
 `virtio-console: run/console` in the settings file gives the guest a console more, `/dev/hvc0` on Linux, whose other end is a
 program of yours that listens at that unix socket. It may come and go. The serial port stays the console that serial over LAN and
 the operator have. See [a console more](serve.md#a-console-more).
+
+For a line between a program in the guest and one of yours, as an agent has, give it a port by name with
+[`virtio-ports`](serve.md#ports-for-other-programs).
 
 ## The clock
 
@@ -231,7 +236,8 @@ slots:
   1: {part: card1, vfio-user: run/card, control: run/card.control}
 ```
 
-The program has to take [the call](serve.md#a-device-that-is-told-which-part-it-is), else the slot stays empty.
+The program has to take [the call](serve.md#a-device-that-is-told-which-part-it-is), else the slot stays empty. A card with
+several devices has a slot for each, all with its `part`, and they [go and come together](serve.md#slots-with-one-part).
 
 A device with SR-IOV has a socket for each of its functions. Say how many virtual ones there are, and where each is served, `%f`
 being its number from 1:

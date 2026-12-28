@@ -317,15 +317,24 @@ func TestOrderHold(t *testing.T) {
 		r.awaits(t, 6)
 		r.wantHeld()
 		r.wantTold(r.v)
-		r.reset()
+		r.gives(orderReset, "")
 		g := r.next()
-		r.gives("", "")
 		r.awaits(t, 7)
-		if !g.Alive() {
-			t.Error("the host was ended again")
+		if kernelOf(g) != nil || !g.Alive() {
+			t.Errorf("the host has %q and lives: %v", kernelOf(g), g.Alive())
 		}
 	})
-	t.Run("the process ends untold, and a reset by the machine starts the host from its disk", func(t *testing.T) {
+	t.Run("an order in the first answer is over, and none is carried out", func(t *testing.T) {
+		r := newOrderedRig(t)
+		r.change(func() { r.raw = `{"number":6,"order":"reset"}` })
+		f := r.start(r.v, 1)
+		r.awaits(t, 6)
+		r.wantTold(r.v)
+		if !f.Alive() {
+			t.Error("the host was ended")
+		}
+	})
+	t.Run("the process ends untold, and the program's reset starts the host from its disk", func(t *testing.T) {
 		r := newOrderedRig(t)
 		f := r.start(r.v, 1)
 		r.gives(orderHold, "")
@@ -333,16 +342,17 @@ func TestOrderHold(t *testing.T) {
 		r.awaits(t, 7)
 		r.wantHeld()
 		r.wantTold(r.v)
-		r.reset()
+		r.gives(orderReset, "")
+		<-r.served
 		g := r.next()
 		if got := g.Sync(); kernelOf(g) != nil || !slices.Equal(got, []string{"qmp_capabilities", "cont"}) {
 			t.Errorf("the process was asked %v and has %q", got, kernelOf(g))
 		}
-		r.wantTold(r.v)
+		r.wantTold(r.v, wanted(1))
 		g.GuestShutdown()
 		r.wantTold(r.v, machine.GuestOff{Computer: "host", Start: 1, Resets: 1})
 		r.gives(orderReset, "")
-		r.awaits(t, 8)
+		r.awaits(t, 9)
 		r.wantTold(r.v)
 	})
 	t.Run("one that comes as a booted guest resets itself is carried out, and leaves no guest", func(t *testing.T) {
@@ -402,15 +412,152 @@ func TestOrderHold(t *testing.T) {
 			t.Error("a process was started")
 		}
 	})
-	t.Run("a power cycle by the machine starts the host", func(t *testing.T) {
+	const still = "orders: the host is held still, which was started or reset by another than the program\n"
+	t.Run("it outlasts the machine's resets and a power cycle, until the program's boot", func(t *testing.T) {
 		r := newOrderedRig(t)
 		f := r.start(r.v, 1)
 		r.gives(orderHold, "")
 		<-f.Gone
 		r.awaits(t, 7)
+		for n := 1; n <= 2; n++ {
+			r.reset()
+			r.wantHeld()
+			if got := strings.Count(r.log.String(), still); got != n {
+				t.Errorf("after %d resets the log holds %q", n, r.log.String())
+			}
+		}
 		r.v.Do(order(backend.Kill, 1))
-		if g := r.start(r.v, 2); kernelOf(g) != nil {
+		if r.v.isHeld() {
+			t.Error("a computer that is off is held")
+		}
+		r.v.Do(order(backend.Start, 2))
+		r.wantHeld()
+		if len(r.procs) != 0 {
+			t.Error("a process was started")
+		}
+		r.wantTold(r.v)
+		r.verdict = func(a machine.Act) machine.Result {
+			if w, ok := a.(machine.ResetWithin); ok {
+				go r.v.Do(backend.Order{Op: backend.Reset, Start: 2, Resets: 1, Asked: w.Ask})
+			}
+			return machine.Result{Outcome: machine.Applied}
+		}
+		r.gives(orderBoot, "a")
+		if g := r.next(); kernelOf(g) == nil {
+			t.Error("the boot has no kernel")
+		}
+		r.awaits(t, 8)
+	})
+	t.Run("a reset of the machine's that comes ahead of it leaves no guest either", func(t *testing.T) {
+		r := newOrderedRig(t)
+		f := r.start(r.v, 1)
+		r.awaits(t, 6)
+		n := uint64(7)
+		on := r.v.overtake(programOrder{Number: &n, Order: orderHold}) // the process is yet to be ended
+		r.reset()
+		<-f.Gone
+		r.wantHeld()
+		r.v.holdDown(on)
+		r.wantHeld()
+		if len(r.procs) != 0 {
+			t.Error("a process was started")
+		}
+	})
+	t.Run("an order that is not known, or that comes to nothing, ends it as the program has it", func(t *testing.T) {
+		for _, c := range []struct {
+			order, arguments string
+			held             bool
+		}{{"explode", "", true}, {orderBoot, "a\nb", false}} {
+			r := newOrderedRig(t)
+			f := r.start(r.v, 1)
+			r.gives(orderHold, "")
+			<-f.Gone
+			r.gives(c.order, c.arguments)
+			r.awaits(t, 8)
+			r.wantHeld() // there is no guest until somebody resets the computer
+			r.reset()
+			if held := len(r.procs) == 0; held != c.held {
+				t.Errorf("after %q a client's reset leaves the computer held: %v", c.order, held)
+			}
+		}
+	})
+}
+
+// A program that begins anew has another number and no order. It knows of no hold, and nobody else would end one.
+func TestProgramBeginsAnew(t *testing.T) {
+	const reset = "orders: the host is reset, as the program that it is held for has begun anew\n"
+	held := func(t *testing.T) *orderedRig {
+		t.Helper()
+		r := newOrderedRig(t)
+		f := r.start(r.v, 1)
+		r.gives(orderHold, "")
+		<-f.Gone
+		r.awaits(t, 7)
+		return r
+	}
+	anew := func(r *orderedRig) { r.change(func() { r.number, r.order = 3, "" }) }
+	t.Run("the computer that is held for it is reset, once", func(t *testing.T) {
+		r := held(t)
+		anew(r)
+		if g := r.next(); kernelOf(g) != nil {
 			t.Errorf("the process has %q", kernelOf(g))
+		}
+		r.awaits(t, 3)
+		r.wantTold(r.v, wanted(1))
+		if got := strings.Count(r.log.String(), reset); got != 1 {
+			t.Errorf("the log holds %q", r.log.String())
+		}
+	})
+	t.Run("one that has a guest is not", func(t *testing.T) {
+		r := newOrderedRig(t)
+		f := r.start(r.v, 1)
+		r.awaits(t, 6)
+		anew(r)
+		r.awaits(t, 3)
+		r.wantTold(r.v)
+		if !f.Alive() {
+			t.Error("the host was ended")
+		}
+	})
+	t.Run("one that is off is not, and is held no more at its next start", func(t *testing.T) {
+		r := held(t)
+		r.v.Do(order(backend.Kill, 1))
+		anew(r)
+		r.awaits(t, 3)
+		r.wantTold(r.v)
+		r.start(r.v, 2)
+	})
+	t.Run("one whose boot came to nothing is, as it has no guest either", func(t *testing.T) {
+		r := held(t)
+		r.gives(orderBoot, "a\nb")
+		r.awaits(t, 8)
+		anew(r)
+		r.next()
+		r.awaits(t, 3)
+		r.wantTold(r.v, wanted(1))
+	})
+	t.Run("a hold of its own takes the place of the one before", func(t *testing.T) {
+		r := held(t)
+		r.change(func() { r.number, r.order = 3, orderHold })
+		r.awaits(t, 3)
+		r.wantHeld()
+		r.wantTold(r.v)
+	})
+	t.Run("a program that was away and is the same as before changes nothing", func(t *testing.T) {
+		r := held(t)
+		r.server.Close()
+		r.logs("orders: no program answers\n")
+		r.reset()
+		r.wantHeld()
+		for len(r.asked) != 0 {
+			<-r.asked
+		}
+		r.listen(t)
+		r.awaits(t, 7)
+		r.wantHeld()
+		r.wantTold(r.v)
+		if len(r.procs) != 0 {
+			t.Error("a process was started")
 		}
 	})
 }
@@ -519,7 +666,7 @@ func TestOrderWhileOneIsWanted(t *testing.T) {
 			t.Error("the boot was ended")
 		}
 	})
-	t.Run("a hold ends it, and stands as the machine's reset for it comes, but not at a client's", func(t *testing.T) {
+	t.Run("a hold ends it, and stands as the machine's reset for it comes, and at a client's", func(t *testing.T) {
 		r, f := pending(t)
 		r.gives(orderHold, "")
 		<-f.Gone
@@ -531,9 +678,7 @@ func TestOrderWhileOneIsWanted(t *testing.T) {
 			t.Error("a process was started")
 		}
 		r.reset()
-		if g := r.next(); kernelOf(g) != nil {
-			t.Errorf("the process has %q", kernelOf(g))
-		}
+		r.wantHeld()
 	})
 	t.Run("another boot takes its place, and starts at its own reset", func(t *testing.T) {
 		r, f := pending(t)
@@ -1035,7 +1180,7 @@ func TestOrderFiles(t *testing.T) {
 }
 
 func TestOrdersOfAnOffComputer(t *testing.T) {
-	for _, what := range []string{orderHold, orderReset, orderBoot} {
+	for _, what := range []string{orderReset, orderBoot} {
 		t.Run(what+" is passed over, and the next start is from the disk", func(t *testing.T) {
 			r := newOrderedRig(t)
 			r.start(r.v, 1)
@@ -1047,6 +1192,30 @@ func TestOrdersOfAnOffComputer(t *testing.T) {
 				t.Errorf("the process has %q", kernelOf(f))
 			}
 			r.wantTold(r.v)
+		})
+	}
+	t.Run("a hold is of the next start", func(t *testing.T) {
+		r := newOrderedRig(t)
+		r.start(r.v, 1)
+		r.awaits(t, 6)
+		r.v.Do(order(backend.Kill, 1))
+		r.gives(orderHold, "")
+		r.awaits(t, 7)
+		r.logs("orders: order 7: the host is held from its next start, as the computer is off\n")
+		r.v.Do(order(backend.Start, 2))
+		r.wantHeld()
+	})
+	for _, what := range []string{orderReset, orderBoot} {
+		t.Run(what+" ends a hold all the same", func(t *testing.T) {
+			r := newOrderedRig(t)
+			f := r.start(r.v, 1)
+			r.gives(orderHold, "")
+			<-f.Gone
+			r.awaits(t, 7)
+			r.v.Do(order(backend.Kill, 1))
+			r.gives(what, "a")
+			r.awaits(t, 8)
+			r.start(r.v, 2)
 		})
 	}
 	t.Run("nobody is asked before the first start, whose order is the last that is not carried out", func(t *testing.T) {
@@ -1065,7 +1234,7 @@ func TestOrdersOfAnOffComputer(t *testing.T) {
 		r := newOrderedRig(t)
 		r.start(r.v, 1)
 		r.awaits(t, 6)
-		on := r.v.overtake()
+		on := r.v.overtake(programOrder{})
 		r.v.Do(order(backend.Kill, 1))
 		f := r.start(r.v, 2)
 		r.v.holdDown(on)
@@ -1075,7 +1244,7 @@ func TestOrdersOfAnOffComputer(t *testing.T) {
 		}
 		r.wantTold(r.v)
 	})
-	t.Run("a hold that stands at first is dropped too, and the next start is from the disk", func(t *testing.T) {
+	t.Run("a hold that stands at first is of the next start too", func(t *testing.T) {
 		r := newOrderedRig(t)
 		r.change(func() { r.held, r.raw = true, "nonsense" })
 		r.start(r.v, 1)
@@ -1083,12 +1252,9 @@ func TestOrdersOfAnOffComputer(t *testing.T) {
 		r.v.Do(order(backend.Kill, 1))
 		r.change(func() { r.raw = "" })
 		r.awaits(t, 6)
-		f := r.start(r.v, 2)
-		r.gives("", "")
-		r.awaits(t, 7)
-		if !f.Alive() {
-			t.Error("the host was ended")
-		}
+		r.logs("orders: the host is held from its next start, as the computer is off\n")
+		r.v.Do(order(backend.Start, 2))
+		r.wantHeld()
 	})
 	t.Run("a computer whose launch waits for an image is on", func(t *testing.T) {
 		r := newOrderedRig(t)

@@ -103,10 +103,11 @@ var Flags = []config.Flag{
 		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, " +
 		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number, and part: the part of " +
 		"the machine that the device comes and goes with, or none), virtio-console (the socket at which another program " +
-		"listens for a console of the guest beside the serial ports), orders (the socket at which another program has orders " +
-		"for the computer), state-port (true " +
-		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +
-		"the platform tree has of the computer), and hmc-user and hmc-password " +
+		"listens for a console of the guest beside the serial ports), virtio-ports (serial ports of the guest, each " +
+		"with name and the socket at which another program listens), orders (the socket at which another program has " +
+		"orders for the computer), state-port (true for a port on which the guest reads the state of its machine), " +
+		"pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and " +
+		"hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
 		"relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its " +
 		"firmware serves without one); only with a modelled node whose " +

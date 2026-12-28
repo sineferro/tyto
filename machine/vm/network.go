@@ -254,7 +254,7 @@ func (n Network) backend(id string) string {
 
 // checkNetwork refuses cards whose addresses cannot be, or that repeat one, and a network that cannot be used, whose tap cannot
 // be opened or whose socket cannot be made, or that has the tap or the socket of another card. It refuses slots that cannot be
-// used, or that have the socket of another slot or of a card, and a console or orders that have.
+// used, or that have the socket of another slot or of a card, and a console, ports or orders that have.
 func checkNetwork(c Config) error {
 	seen := map[[6]byte]bool{}
 	for _, card := range c.Cards {
@@ -318,10 +318,19 @@ func checkNetwork(c Config) error {
 		return err
 	}
 	paths := append(c.Slots.Sockets(), c.Slots.Controls()...)
+	if err := CheckPorts(c.Ports); err != nil {
+		return err
+	}
+	more := []string{}
 	for _, path := range []string{c.Console, c.Orders} {
-		if path == "" {
-			continue
+		if path != "" {
+			more = append(more, path)
 		}
+	}
+	for _, p := range c.Ports {
+		more = append(more, p.Socket)
+	}
+	for _, path := range more {
 		if !socketPath(path) || !utf8.ValidString(path) {
 			return ErrSettings
 		}

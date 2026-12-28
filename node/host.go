@@ -41,6 +41,8 @@ type HostVM struct {
 	// Console is the unix socket at which another program listens for a console of the guest, with the node's number as in
 	// Network; "" gives it none.
 	Console string
+	// Ports are virtio serial ports of the guest, with the node's number as in Network.
+	Ports []vm.Port
 	// Orders is the unix socket at which another program has orders for the computer, in the same way.
 	Orders string
 	// StatePort gives the guest a port on which it reads the state of its machine.
@@ -151,6 +153,7 @@ func (n *Node) openHost() error {
 		Warn:    func(words string) { n.log("%s", words) },
 		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index), PartIdentity: n.partIdentity,
 		Console: strings.ReplaceAll(h.Console, "%n", strconv.Itoa(n.index)),
+		Ports:   h.ports(n.index),
 		Orders:  strings.ReplaceAll(h.Orders, "%n", strconv.Itoa(n.index)),
 		PCI:     functions, Boards: boardsOf(n.model.pl), Gone: gone,
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
@@ -215,6 +218,15 @@ func (h *HostVM) unlisted(index int) []vm.Card {
 	for i, c := range out {
 		n := c.Network.For(index)
 		out[i].Network = &n
+	}
+	return out
+}
+
+// ports are the virtio serial ports of node index's VM.
+func (h *HostVM) ports(index int) []vm.Port {
+	out := slices.Clone(h.Ports)
+	for i := range out {
+		out[i].Socket = strings.ReplaceAll(out[i].Socket, "%n", strconv.Itoa(index))
 	}
 	return out
 }

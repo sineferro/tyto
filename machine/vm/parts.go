@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/internal/qemu/qmp"
-	"github.com/sineferro/tyto/internal/unixsocket"
 )
 
 // fitting is the device of a slot that has a part, in one process. All but its slot is the VM's lock's.
@@ -58,7 +57,7 @@ func (p *proc) wake() {
 func (v *VM) Parts() []string {
 	var out []string
 	for _, n := range slices.Sorted(maps.Keys(v.cfg.Slots)) {
-		if part := v.cfg.Slots[n].Part; part != "" {
+		if part := v.cfg.Slots[n].Part; part != "" && !slices.Contains(out, part) {
 			out = append(out, part)
 		}
 	}
@@ -85,6 +84,55 @@ func (v *VM) fit() ([]*fitting, Slots) {
 	return fits, with
 }
 
+// byPart are the fittings of each part, in the order of their slots.
+func byPart(fits []*fitting) [][]*fitting {
+	var out [][]*fitting
+	for _, k := range fits {
+		i := slices.IndexFunc(out, func(of []*fitting) bool { return of[0].Part == k.Part })
+		if i < 0 {
+			i, out = len(out), append(out, nil)
+		}
+		out[i] = append(out[i], k)
+	}
+	return out
+}
+
+// bereft gives slots of a part that have no device the words for it: each its own, and one without any that it waits for that
+// of k.
+func bereft(of []*fitting, k *fitting, words map[*fitting]string) {
+	for _, other := range of {
+		word, own := words[other]
+		if !own {
+			word = fmt.Sprintf("slot %d without its device, as it comes with that of slot %d", other.slot, k.slot)
+		}
+		other.word = word
+	}
+}
+
+// controlled is which of a part's slots has a control socket, -1 where none has.
+func controlled(of []*fitting) int {
+	return slices.IndexFunc(of, func(k *fitting) bool { return k.Control != "" })
+}
+
+// virtual says whether a device among those of a part has virtual functions, with which none can go in while the host runs.
+func virtual(of []*fitting) bool {
+	return slices.ContainsFunc(of, func(k *fitting) bool { return k.Functions.Count > 0 })
+}
+
+// unserved are the words for those of a part's slots at whose sockets no program listens, and the first of them.
+func unserved(of []*fitting) (first *fitting, words map[*fitting]string) {
+	words = map[*fitting]string{}
+	for _, k := range of {
+		if absent := k.absent(); len(absent) != 0 {
+			words[k] = slotWithout(k.slot, k.Functions.Count, absent)
+			if first == nil {
+				first = k
+			}
+		}
+	}
+	return first, words
+}
+
 // fitted are the slots of p that have their device and are to keep it, the VM's lock held.
 func (v *VM) fitted(p *proc) Slots {
 	with := maps.Clone(v.cfg.Slots)
@@ -99,13 +147,12 @@ func (v *VM) fitted(p *proc) Slots {
 // tend has the slots of p follow their parts. An order wakes it and waits for nothing that it does: it holds no lock while the
 // program puts a device in, which waits for the one that serves it.
 func (v *VM) tend(p *proc) {
+	parts := byPart(p.fittings)
 	for {
 		v.pull(p, false)
 		var due time.Time
-		for _, k := range p.fittings {
-			if at := v.place(p, k); due.IsZero() || !at.IsZero() && at.Before(due) {
-				due = at
-			}
+		for _, of := range parts {
+			due = sooner(due, v.place(p, of))
 		}
 		var wait <-chan time.Time
 		stop := func() bool { return false }
@@ -122,6 +169,14 @@ func (v *VM) tend(p *proc) {
 		}
 		stop()
 	}
+}
+
+// sooner is the earlier of two times, of which a zero one is none.
+func sooner(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // pull asks the guest for each device whose part has gone, as for an orderly removal: the device works until the guest has let go
@@ -188,50 +243,95 @@ func (v *VM) logRefusal(k *fitting, command string, no *qmp.Refusal) {
 	fmt.Fprintf(v.cfg.Log, "slot %d: the program of the host refused %s: %q\n", k.slot, command, no.Desc)
 }
 
-// place gives the slot its device where its part works and the guest has let go of the one before, and says when to look again,
-// zero where nothing is waited for but a change.
-func (v *VM) place(p *proc, k *fitting) time.Time {
+// place gives the slots of a part their devices where the part works and the guest has let go of all that were there before, and
+// says when to look again, zero where nothing is waited for but a change. The devices are of one card, so none goes in before
+// each of them has a program, and before the one that has a control socket for them all has been told which part they are.
+func (v *VM) place(p *proc, of []*fitting) time.Time {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	gone, works := v.parts[k.Part]
-	switch {
-	case k.asked:
-		k.word = ""
-		if k.late {
-			k.word = fmt.Sprintf("slot %d with its old device still, as the guest has not let go of it", k.slot)
+	part := of[0].Part
+	gone, works := v.parts[part]
+	same := func() bool { now, still := v.parts[part]; return still && now == gone }
+	var due time.Time
+	var first, late *fitting
+	held := false      // by the guest
+	var out []*fitting // those that are to have a device
+	for _, k := range of {
+		switch {
+		case k.asked:
+			k.word, held = "", true
+			if k.late {
+				late = k
+				k.word = fmt.Sprintf("slot %d with its old device still, as the guest has not let go of it", k.slot)
+			}
+			due = sooner(due, k.due)
+		case v.stale(k):
+			k.word, held = "", true
+			due = sooner(due, p.askable)
+		case !works || k.there:
+			k.word = ""
+		case !k.tried || k.gone != gone: // else nothing has come since that the guest let go of, or the program did not take
+			out = append(out, k)
 		}
-		return k.due
-	case v.stale(k):
-		k.word = ""
-		return p.askable
-	case !works || k.there:
-		k.word = ""
-	case k.tried && k.gone == gone: // nothing has come since that the guest let go of, or the program did not take
-	case k.Functions.Count > 0:
-		if k.next.IsZero() || k.gone != gone { // else it has the word of the start, which left it out
-			k.word = fmt.Sprintf("slot %d without its device until the host's next start, as it has virtual functions", k.slot)
+	}
+	if held {
+		for _, k := range out {
+			k.word = ""
 		}
-	case v.cfg.Clock.Now().Before(k.next):
-		return k.next
-	case !unixsocket.Served(k.Socket):
-		k.word = slotWithout(k.slot, 0, []int{0})
-		return v.cfg.Clock.Now().Add(v.lim.eject)
-	default:
-		if k.Control != "" {
-			v.mu.Unlock()
-			word, busy := v.introduceTo(p, k)
-			v.mu.Lock()
-			if now, works := v.parts[k.Part]; !works || now != gone { // the order that says so has the slots looked at again
+		if late != nil {
+			bereft(out, late, nil)
+		}
+	}
+	if held || len(out) == 0 {
+		return due
+	}
+	now := v.cfg.Clock.Now()
+	if virtual(out) {
+		words := map[*fitting]string{}
+		for _, k := range out {
+			if !k.next.IsZero() && k.gone == gone { // they have the words of the start, which left them out
 				return time.Time{}
 			}
-			if word != "" {
-				wait := v.lim.eject
-				if busy {
-					wait = v.lim.again
-				}
-				k.tried, k.gone, k.word, k.next = false, gone, word, v.cfg.Clock.Now().Add(wait)
-				return k.next
+			if k.Functions.Count > 0 {
+				first = k
+				words[k] = fmt.Sprintf("slot %d without its device until the host's next start, "+
+					"as it has virtual functions", k.slot)
 			}
+		}
+		bereft(out, first, words)
+		return time.Time{}
+	}
+	if now.Before(out[0].next) {
+		return out[0].next
+	}
+	if first, words := unserved(out); first != nil {
+		bereft(out, first, words)
+		return now.Add(v.lim.eject)
+	}
+	if i := controlled(out); i >= 0 {
+		control := out[i]
+		v.mu.Unlock()
+		word, busy := v.introduceTo(p, control)
+		v.mu.Lock()
+		if !same() { // the order that says so has the slots looked at again
+			return time.Time{}
+		}
+		if word != "" {
+			wait := v.lim.eject
+			if busy {
+				wait = v.lim.again
+			}
+			next := v.cfg.Clock.Now().Add(wait)
+			bereft(out, control, map[*fitting]string{control: word})
+			for _, k := range out {
+				k.tried, k.gone, k.next = false, gone, next
+			}
+			return next
+		}
+	}
+	for _, k := range out {
+		if !same() {
+			return time.Time{}
 		}
 		k.there, k.tried, k.gone, k.word = true, true, gone, ""
 		v.mu.Unlock()

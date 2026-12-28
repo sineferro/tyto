@@ -193,7 +193,7 @@ func TestLayoutBesideSlots(t *testing.T) {
 	fs := invented(t, "40:01.0 root 060400", "41:00.0 40:01.0 020000 card1", "41:00.1 40:01.0 020000 card1",
 		"40:02.0 root 060400", "42:00.0 40:02.0 060400 card2", "43:00.0 42:00.0 060400", "44:00.0 43:00.0 020000",
 		"40:03.0 root 060400", "45:00.0 40:03.0 020000 card3", "40:04.0 root 060400", "46:00.0 40:04.0 030200 chip1")
-	got := layoutOf(fs, ownDevices{slots: Slots{1: {Part: "card1"}, 2: {Part: "card2"}, 3: {}},
+	got := layoutOf(fs, ownDevices{slots: Slots{1: {Part: "card1"}, 2: {Part: "card2"}, 3: {}, 4: {Part: "card1"}},
 		boards: map[string]string{"chip1": "module1", "module1": "card1", "card1": "chassis", "card3": "chassis"}})
 	var shown []string
 	for _, d := range got.devices {

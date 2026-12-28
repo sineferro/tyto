@@ -50,6 +50,8 @@ type hostFile struct {
 	Slots map[string]*slotFile `yaml:"slots"`
 	// VirtioConsole is the socket at which another program listens for a console of the guest.
 	VirtioConsole *string `yaml:"virtio-console"`
+	// VirtioPorts are ports of the guest, at whose sockets other programs listen.
+	VirtioPorts []*portFile `yaml:"virtio-ports"`
 	// Orders is the socket at which another program has orders for the computer.
 	Orders *string `yaml:"orders"`
 	// StatePort gives the guest the port on which it reads the state of its machine.
@@ -74,6 +76,12 @@ type unlistedFile struct {
 	MAC    string `yaml:"mac"`
 	Socket string `yaml:"socket"`
 	Peer   string `yaml:"peer"`
+}
+
+// portFile is one port in the list virtio-ports of the settings file.
+type portFile struct {
+	Name   string `yaml:"name"`
+	Socket string `yaml:"socket"`
 }
 
 // network is where the card leads: nowhere, unless something in the mapping says where.
@@ -155,7 +163,7 @@ const metadataRules = "metadata is open, or the service that the guest finds at 
 	"path of a socket, no longer than a unix socket's may be, or a host and port; left out, the guest finds nothing there. " +
 	"setup is a directory, and it is there"
 
-var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 256, Width: 32, Depth: 5, KeyWork: 1 << 10}
+var hostLimits = yamlfile.Limits{Bytes: 16 << 10, Files: 1, Total: 16 << 10, Nodes: 512, Width: 32, Depth: 5, KeyWork: 1 << 10}
 
 // ofFile has the refusal err of the settings file at path say which file it is of.
 func ofFile(path string, err *error) {
@@ -245,11 +253,11 @@ func emulatorSettings(path string) (h *node.HostVM, e *node.EmulatedBMC, err err
 	e = &node.EmulatedBMC{QEMU: program(f.Emulator, at), Directory: at(f.Directory), User: f.HMCUser, Password: f.HMCPassword}
 	if f.QEMU == "" {
 		for _, k := range []string{"code", "vars", "memory", "processors", "disk", "architecture", "accelerator", "network",
-			"cards", "unlisted-cards", "slots", "virtio-console", "orders", "state-port", "pci-layout"} {
+			"cards", "unlisted-cards", "slots", "virtio-console", "virtio-ports", "orders", "state-port", "pci-layout"} {
 			if keyed(doc, k) {
 				return nil, nil, exit.Usagef("code, vars, memory, processors, disk, architecture, accelerator, network, cards, " +
-					"unlisted-cards, slots, virtio-console, orders, state-port and pci-layout are the host's, which runs only " +
-					"where qemu is given")
+					"unlisted-cards, slots, virtio-console, virtio-ports, orders, state-port and pci-layout are the host's, " +
+					"which runs only where qemu is given")
 			}
 		}
 		return nil, e, nil
@@ -299,6 +307,21 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 	if f.VirtioConsole != nil {
 		if h.Console = at(*f.VirtioConsole); !socketFits(h.Console) {
 			return bad(consoleRules)
+		}
+	}
+	if keyed(doc, "virtio-ports") {
+		for _, p := range f.VirtioPorts {
+			if p == nil || p.Socket == "" || !socketFits(at(p.Socket)) {
+				return bad(portRules)
+			}
+			h.Ports = append(h.Ports, vm.Port{Name: p.Name, Socket: at(p.Socket)})
+		}
+		err := vm.CheckPorts(h.Ports)
+		if name, ok := errors.AsType[*vm.PortError](err); ok {
+			return nil, exit.Usagef("virtio-ports cannot have a port named %q: %s", name.Name, portNames)
+		}
+		if len(h.Ports) == 0 || err != nil {
+			return bad(portRules)
 		}
 	}
 	if f.Orders != nil {
@@ -390,7 +413,7 @@ func hostOf(f hostFile, at func(string) string, doc *yaml.Node) (*node.HostVM, e
 		}
 		err := h.Slots.Check()
 		if part, ok := errors.AsType[*vm.PartError](err); ok {
-			return nil, exit.Usagef("slots %d and %d both name %q, and a part is the device of one slot alone", part.Slot,
+			return nil, exit.Usagef("slots %d and %d both have control for %q, and one of them speaks for the part", part.Slot,
 				part.Another, part.Part)
 		}
 		if len(h.Slots) == 0 || err != nil {
@@ -407,9 +430,9 @@ const slotRules = "slots gives slots of the guest by number, 1 to 8, each a mapp
 	"than a unix socket's may be, at which another program serves the slot's device, and functions where the device has " +
 	"virtual functions: a mapping with count and vfio-user, the path at which each is served, with %f for its number, which no " +
 	"other path has; and part where the device is that of a part of the machine: the part's name in the platform's " +
-	"hardware.yaml, a part that no other slot names; and control, only with part: the path at which the same program is told " +
-	"the numbers of that part, without %f. The devices of all slots have at most 128 functions together, the " +
-	"physical ones counted. Slots are for Linux"
+	"hardware.yaml, which several slots may name; and control, only with part and in one slot of it: the path at which the " +
+	"same program is told the numbers of that part, without %f. The devices of all slots have at most 128 functions together, " +
+	"the physical ones counted. Slots are for Linux"
 
 const unlistedRules = "unlisted-cards is a list of cards that no EthernetInterface stands for, each a mapping with mac, a " +
 	"unicast address, and socket and peer, the two paths of a cable as a card in cards has them"
@@ -419,6 +442,12 @@ const ordersRules = "orders is the path, no longer than a unix socket's may be, 
 
 const consoleRules = "virtio-console is the path, no longer than a unix socket's may be, at which another program listens for " +
 	"a console of the guest"
+
+const portNames = "a name is of 1 to 64 letters, digits and ._:+=@-, begins with a letter or a digit, and is no other port's, " +
+	"nor " + vm.StatePort
+
+var portRules = fmt.Sprintf("virtio-ports is a list of at most %d ports of the guest, each a mapping with name and socket, the "+
+	"path, no longer than a unix socket's may be, at which another program listens: %s", vm.MaxPorts, portNames)
 
 // socketFits says whether path is one that a unix socket may have for a node whose number has two digits.
 func socketFits(path string) bool {
@@ -446,6 +475,11 @@ func shares(h *node.HostVM) bool {
 			return true
 		}
 	}
+	for _, p := range h.Ports {
+		if one(p.Socket) {
+			return true
+		}
+	}
 	return one(h.Console) || one(h.Orders) || h.Network != nil && one(h.Network.Tap)
 }
 
@@ -464,7 +498,11 @@ func meets(h *node.HostVM, first, count int) bool {
 		for _, c := range h.Unlisted {
 			paths = append(paths, filepath.Clean(c.Network.For(number).Socket))
 		}
-		for _, path := range []string{h.Console, h.Orders} {
+		more := []string{h.Console, h.Orders}
+		for _, p := range h.Ports {
+			more = append(more, p.Socket)
+		}
+		for _, path := range more {
 			if path != "" {
 				paths = append(paths, filepath.Clean(strings.ReplaceAll(path, "%n", strconv.Itoa(number))))
 			}
@@ -558,7 +596,7 @@ func hostRefused(err error, sandboxed bool) error {
 	}
 	return exit.Usagef("--vm: %s", reason(err, "the virtual machine did not open", []step{
 		{vm.ErrShared, "two cards, or a card and a slot, or two functions of slots, have one tap or one socket, a " +
-			"slot's control socket and the console's counted"},
+			"slot's control socket and those of the console, the ports and the orders counted"},
 		{vm.ErrNoSlots, "the program in qemu has no vfio-user-pci, the device that slots needs"},
 		{vm.ErrNoFunctions, "the vfio-user-pci of the program in qemu cannot be a virtual function (sriov-pf), which functions " +
 			"in slots needs"},

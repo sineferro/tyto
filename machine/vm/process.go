@@ -183,11 +183,16 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		args = append(args, rtcArgs(at, offset)...)
 	}
 	args = append(args, d.args()...)
-	console := v.cfg.Console
-	if console != "" && !host {
-		console = os.DevNull // where nobody listens: who is at the other end sees no guest that comes and goes
+	console, ports := v.cfg.Console, slices.Clone(v.cfg.Ports)
+	if !host { // where nobody listens: who is at the other end sees no guest that comes and goes
+		if console != "" {
+			console = os.DevNull
+		}
+		for i := range ports {
+			ports[i].Socket = os.DevNull
+		}
 	}
-	args = append(args, portArgs(v.cfg.State != nil, console)...)
+	args = append(args, portArgs(v.cfg.State != nil, console, ports)...)
 	if !host {
 		args = append(args, v.layout.args(nil)...)
 	} else if !b.Nothing { // last, as the program puts a device that names no bus on the root that it was given last

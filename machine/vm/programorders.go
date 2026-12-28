@@ -41,7 +41,10 @@ const (
 	orderReset = "reset"
 )
 
-const wentOff = "over, as the computer went off"
+const (
+	wentOff  = "over, as the computer went off"
+	heldThen = "the host is held from its next start, as the computer is off"
+)
 
 // programOrder is the last order of the program that Config.Orders names, as it answers. One that has had none says no order.
 type programOrder struct {
@@ -104,6 +107,20 @@ type wantedReset struct {
 	say  func(string) // logs what becomes of it
 }
 
+// holds says whether the computer is held once the program has said o, which it was as was says. The program's last word of it
+// stands, whether or not its boot comes to anything, and an order that is not known is none.
+func (o programOrder) holds(was bool) bool {
+	switch o.Order {
+	case "":
+		return o.Held
+	case orderHold:
+		return true
+	case orderBoot, orderReset:
+		return false
+	}
+	return was
+}
+
 // unwant ends what is wanted, the lock held.
 func (v *VM) unwant() {
 	if v.want != nil {
@@ -145,7 +162,8 @@ func (v *VM) hostUp() bool {
 }
 
 // followOrders carries out what the program at Config.Orders orders, until the VM closes. It first asks once the computer is
-// on, and the number that it is given then is of an order that is over: only a hold that stands is carried out. From then on
+// on, and the number that it is given then is of an order that is over: only a hold that stands is carried out. An answer with
+// another number and no order is that of a program that has begun anew, and is taken as its first. From then on
 // the number is kept while the program is away, and any other number is a new order's, which takes the place of a reset or a
 // boot that the machine has yet to carry out. Between two questions there is a pause, but after one that the program held for
 // all of the wait, and after files that did not come, as they do not once there is a newer order: then the pause is before
@@ -172,17 +190,14 @@ func (v *VM) followOrders() {
 				continue
 			}
 		case last == nil:
-			last = o.Number
-			if on := v.overtake(); o.Held && on != nil {
-				v.logOrder("the host is held, as the program has it so")
-				v.holdDown(on)
-			}
+			last, o.Order = o.Number, ""
+			v.carryOut(v.overtake(o), o, false)
 		case *o.Number != *last:
 			again := tried.on != nil && tried.number == *o.Number
 			if again {
 				v.rest(v.lim.ordersPause)
 			}
-			on := v.overtake()
+			on := v.overtake(o)
 			if v.base.Err() != nil {
 				return
 			}
@@ -208,9 +223,10 @@ func (v *VM) awaitPower() {
 	}
 }
 
-// overtake ends what an older order wants, and is the time that the computer is on, nil where it is off. It waits for the turn of
-// the orders, as one that replaces the process has none in the VM meanwhile, and may be giving it an older order's files.
-func (v *VM) overtake() context.Context {
+// overtake ends what an older order wants, takes whether o holds the computer, and is the time that the computer is on, nil
+// where it is off. It waits for the turn of the orders, as one that replaces the process has none in the VM meanwhile, and may
+// be giving it an older order's files.
+func (v *VM) overtake(o programOrder) context.Context {
 	if !v.ordered() {
 		return nil
 	}
@@ -218,6 +234,7 @@ func (v *VM) overtake() context.Context {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.unwant()
+	v.holds = o.holds(v.holds)
 	if !v.hostUp() {
 		return nil
 	}
@@ -279,13 +296,28 @@ func (v *VM) dialOrders(ctx context.Context, _, _ string) (net.Conn, error) {
 }
 
 // carryOut does what o orders while the computer is on, which on ends with; nil is a computer that is off, and does nothing, as
-// one with no power would. It says whether the order is over, as far as it is this side's: one whose files did not come is not,
-// which the log says the first time.
+// one with no power would, but for a hold, which overtake has taken for its next start. A program that has begun anew and holds
+// nothing has a computer that stands without a host for its orders reset, as nobody else knows of it. It says whether the order
+// is over, as far as it is this side's: one whose files did not come is not, which the log says the first time.
 func (v *VM) carryOut(on context.Context, o programOrder, again bool) bool {
-	if o.Order == "" { // a program that has begun anew
+	if o.Order == "" {
+		switch {
+		case o.Held && on == nil:
+			v.logOrder(heldThen)
+		case o.Held:
+			v.logOrder("the host is held, as the program has it so")
+			v.holdDown(on)
+		case on != nil && v.isHeld():
+			v.logOrder("the host is reset, as the program that it is held for has begun anew")
+			v.wantReset(on, nil, v.logOrder)
+		}
 		return true
 	}
 	say := func(what string) { v.logOrder(fmt.Sprintf("order %d: %s", *o.Number, what)) }
+	if on == nil && o.Order == orderHold {
+		say(heldThen)
+		return true
+	}
 	if on == nil {
 		say("passed over, as the computer is off, or went off since")
 		return true
@@ -361,8 +393,15 @@ func (v *VM) ordered() bool {
 	}
 }
 
-// holdDown ends the process of the host and leaves the computer on without one, of which the machine is told nothing: a reset or
-// a start brings the host back.
+// isHeld says whether the computer is on and has no host, for an order of the program's.
+func (v *VM) isHeld() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.held
+}
+
+// holdDown ends the process of the host and leaves the computer on without one, of which the machine is told nothing. The
+// program's boot or reset brings the host back, and no other reset or start does.
 func (v *VM) holdDown(on context.Context) {
 	if v.ordered() {
 		v.oust(func() bool { return on.Err() == nil && v.hostUp() }, true)

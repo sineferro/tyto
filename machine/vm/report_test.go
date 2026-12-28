@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -300,5 +301,76 @@ func TestConsoleMore(t *testing.T) {
 			v.Close()
 			t.Errorf("a console at %q: %v, want %v", path, err, want)
 		}
+	}
+}
+
+// Ports are behind the same controller, after what else is there, and are looked for only by a process that runs the host.
+func TestPorts(t *testing.T) {
+	const controller = "virtio-serial-pci,id=ports,addr=0x1b"
+	for name, more := range map[string]func(*Config){"alone": func(*Config) {},
+		"beside a console and the state port": func(c *Config) { c.Console, c.State = "/site/c", newFacts(nil).state }} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			c := r.config()
+			c.Ports = []Port{{"org.a.0", "/site/a,b"}, {"b", "/site/b"}}
+			more(&c)
+			v, err := Open(r.settings(), c)
+			must(t, err)
+			t.Cleanup(v.Close)
+			for i, paths := range [][]string{{"/dev/null", "/dev/null"}, {"/site/a,,b", "/site/b"}} {
+				f := r.next()
+				if countOf(f.Args, "-device", controller) != 1 ||
+					countOf(f.Args, "-chardev", "socket,id=port0,path="+paths[0]+",reconnect-ms=1000") != 1 ||
+					countOf(f.Args, "-device", "virtserialport,bus=ports.0,nr=2,chardev=port0,name=org.a.0") != 1 ||
+					countOf(f.Args, "-chardev", "socket,id=port1,path="+paths[1]+",reconnect-ms=1000") != 1 ||
+					countOf(f.Args, "-device", "virtserialport,bus=ports.0,nr=3,chardev=port1,name=b") != 1 {
+					t.Errorf("process %d: %q", i, f.Args)
+				}
+				if i == 0 {
+					v.Do(order(backend.Start, 1))
+				}
+			}
+		})
+	}
+	r := newRig(t)
+	c := r.config()
+	c.Ports, c.PCI = []Port{{"a", "/site/a"}}, invented(t, "00:1a.0 root 088000", "00:1b.0 root 088000")
+	v, err := Open(r.settings(), c)
+	must(t, err)
+	t.Cleanup(v.Close)
+	if v.layout.left[placeTaken] != 1 {
+		t.Errorf("the layout has %+v, one of them at the controller's place", v.layout.devices)
+	}
+	for path, want := range map[string]error{"run/a": ErrSettings, "": ErrSettings, "/r/console": ErrShared,
+		"/r/x/../b": ErrShared} {
+		c := r.config()
+		c.Console, c.Ports = "/r/console", []Port{{"a", path}, {"b", "/r/b"}}
+		if v, err := Open(r.settings(), c); !errors.Is(err, want) {
+			v.Close()
+			t.Errorf("a port at %q: %v, want %v", path, err, want)
+		}
+	}
+}
+
+func TestCheckPorts(t *testing.T) {
+	longest := strings.Repeat("a", 64)
+	for name, ok := range map[string]bool{"a": true, "org.qemu.guest_agent.0": true, "0-:+=@_": true, longest: true,
+		longest + "a": false, "": false, ".": false, "..": false, "-a": false, "a/b": false, "a b": false, "a,b": false,
+		"a\n": false, "\xff": false, "b": false, StatePort: false} {
+		err := CheckPorts([]Port{{Name: "b"}, {Name: name}})
+		bad, named := errors.AsType[*PortError](err)
+		if ok != (err == nil) || !ok && (!named || bad.Name != name || !errors.Is(err, ErrSettings)) {
+			t.Errorf("a port named %q: %v", name, err)
+		}
+	}
+	var many []Port
+	for i := range MaxPorts {
+		many = append(many, Port{Name: "p" + strconv.Itoa(i)})
+	}
+	if err := CheckPorts(many); err != nil {
+		t.Errorf("as many ports as there may be: %v", err)
+	}
+	if err := CheckPorts(append(many, Port{Name: "p"})); !errors.Is(err, ErrSettings) {
+		t.Errorf("one port more: %v", err)
 	}
 }

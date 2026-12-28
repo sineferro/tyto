@@ -82,14 +82,21 @@ func (v *VM) begin(start uint64, b backend.Boot, att backend.Attached) {
 	v.number = start
 	v.power(true)
 	v.unwant()
-	old := v.next()
+	old, held := v.next(), v.holds
+	v.held = held
 	v.mu.Unlock()
 	if old != nil {
 		v.end(old)
 	}
 	v.attach(att)
+	if held {
+		v.logOrder(stillHeld)
+		return
+	}
 	v.boot(start, 0, b, nil)
 }
+
+const stillHeld = "the host is held still, which was started or reset by another than the program"
 
 func (v *VM) stop(start uint64) {
 	v.mu.Lock()
@@ -113,7 +120,7 @@ func (v *VM) stop(start uint64) {
 // reset is taken to have happened: a program that tells of none must not have its guest's words refused for good. A guest whose
 // boot is given what the process it has was not given is run by a new process: the program takes its variables, its devices,
 // their addresses and the identity of the machine only as it starts. The reset that a wanted one is starts from what that says,
-// and no other does.
+// and no other does. A computer that the program holds has no guest after it.
 func (v *VM) reset(o backend.Order) {
 	start, resets, b := o.Start, o.Resets, o.Boot
 	if v.current(start) {
@@ -132,6 +139,15 @@ func (v *VM) reset(o backend.Order) {
 	switch w := v.want; {
 	case w != nil && w.ask == o.Asked:
 		d, v.want = w.boot, nil
+	case v.holds:
+		p := v.next()
+		v.held = true
+		v.mu.Unlock()
+		if p != nil {
+			v.end(p)
+		}
+		v.logOrder(stillHeld)
+		return
 	case o.Asked != 0 && v.held: // it was asked for before the order that holds the computer, which stands
 		v.mu.Unlock()
 		return

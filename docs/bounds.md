@@ -161,6 +161,8 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   and of the virtual functions with no program the first 3 are named (`vm.maxNamed`).
 - A PCI layout that a guest is shown: 32 root buses beside bus 00 (`vm.maxRoots`), and the 256 buses of one domain, of which each
   root, port and slot takes one. Roots that do not have their own number are given one past the buses of all eight slots.
+- Virtio serial ports of a guest for other programs: 29 (`vm.MaxPorts`), which is all that one controller has beside a console
+  and the state port. A name: 64 bytes. The program looks each second for one that is not at its socket (`vm.redialEvery`).
 - The port on which a guest reads its machine's state: one line waits for a guest that does not read, and what changes
   meanwhile is one line after it. What the guest writes to it is read a buffer at a time and dropped.
 - The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB
