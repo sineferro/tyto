@@ -18,6 +18,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/operator"
 )
 
 // rig is what a test holds of a node before its start is resolved.
@@ -30,6 +31,7 @@ type rig struct {
 	Emulate     *EmulatedBMC
 	EmulateHMC  *EmulatedBMC
 	GraphQL     bool
+	Readers     []string // the tokens that may only read
 }
 
 // config is the node's own settings.
@@ -38,6 +40,9 @@ func (c rig) config() Config {
 		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
 		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites, GraphQL: c.GraphQL}
+	if len(c.Readers) > 0 {
+		cfg.Tokens = func() operator.Tokens { return operator.Tokens{Admin: c.AdminToken, Readers: c.Readers} }
+	}
 	if c.view != nil {
 		cfg.view = recorded.New(c.view)
 	}

@@ -193,7 +193,7 @@ func TestLayoutBesideSlots(t *testing.T) {
 	fs := invented(t, "40:01.0 root 060400", "41:00.0 40:01.0 020000 card1", "41:00.1 40:01.0 020000 card1",
 		"40:02.0 root 060400", "42:00.0 40:02.0 060400 card2", "43:00.0 42:00.0 060400", "44:00.0 43:00.0 020000",
 		"40:03.0 root 060400", "45:00.0 40:03.0 020000 card3", "40:04.0 root 060400", "46:00.0 40:04.0 030200 chip1")
-	got := layoutOf(fs, ownDevices{slots: Slots{1: {Part: "card1"}, 2: {Part: "card2"}, 3: {}},
+	got := layoutOf(fs, ownDevices{slots: Slots{1: {Part: "card1"}, 2: {Part: "card2"}, 3: {}, 4: {Part: "card1"}},
 		boards: map[string]string{"chip1": "module1", "module1": "card1", "card1": "chassis", "card3": "chassis"}})
 	var shown []string
 	for _, d := range got.devices {
@@ -335,7 +335,7 @@ func TestLayoutPlaces(t *testing.T) {
 		{name: "a card", own: ownDevices{cards: 1}, want: []int{0x10}},
 		{name: "eight disks", own: ownDevices{disks: 8}, want: []int{0x11}},
 		{name: "nine disks", own: ownDevices{disks: 9}, want: []int{0x11, 0x12}},
-		{name: "the state port", own: ownDevices{state: true}, want: []int{0x1b}},
+		{name: "the state port", own: ownDevices{ports: true}, want: []int{0x1b}},
 		{name: "exported USB ports", own: ownDevices{redirects: true}, want: []int{0x1c}},
 		{name: "a further root", roots: 1, want: []int{0x19}},
 		{name: "nine", roots: 9, want: []int{0x19, 0x1a}},

@@ -44,9 +44,15 @@ type (
 	}
 	replaceBody struct {
 		Component string `json:"component" minLength:"1"`
-		Serial    string `json:"serial" minLength:"1"`
+		// Serial may be left out, and is then made up.
+		Serial string `json:"serial,omitempty" minLength:"1"`
 		// Identity is what else is stated of the new part, by the name of the machine's key after the part.
 		Identity map[string]string `json:"identity,omitempty" minProperties:"1" maxProperties:"64"`
+		// Resources are numbers of a controller that its resources show and no row gives the part, as in Numbers.
+		Resources map[string]map[string]string `json:"resources,omitempty" minProperties:"1" maxProperties:"64"`
+	}
+	baselineBody struct {
+		Again bool `json:"again,omitempty"`
 	}
 	firmwareBody struct {
 		Component string `json:"component" minLength:"1"`
@@ -265,6 +271,29 @@ func actOf[B any](bl *builder, name string, max int64, of func(B) machine.Act) {
 	})
 }
 
+// replace is the act of a new part, which the node may have to make numbers up for first.
+func (bl *builder) replace() {
+	if bl.b.Replace == nil {
+		return
+	}
+	add(bl, post("machine/replace"), maxActBytes, func(_ context.Context, in *named[replaceBody]) (*ack, error) {
+		b := in.Body
+		for _, numbers := range b.Resources {
+			if len(numbers) == 0 {
+				return nil, ErrBody
+			}
+		}
+		r := machine.Replace{Component: b.Component, Serial: b.Serial}
+		for name, text := range b.Identity {
+			if r.Identity == nil {
+				r.Identity = map[statekey.Key]string{}
+			}
+			r.Identity[statekey.Quantity(b.Component+"."+name)] = text
+		}
+		return nil, bl.b.Replace(r, b.Resources)
+	})
+}
+
 func (bl *builder) acts() {
 	act(bl, "button", func(b computerBody) machine.Act { return machine.Power{Computer: b.Computer, Op: machine.Button} })
 	act(bl, "button-hold", func(b computerBody) machine.Act {
@@ -278,16 +307,8 @@ func (bl *builder) acts() {
 	act(bl, "ac-restore", func(b feedBody) machine.Act { return machine.Feed{Feed: b.Feed, On: true} })
 	act(bl, "ac-cycle", func(b computerBody) machine.Act { return machine.Reset{Target: b.Computer, Class: machine.ACCycle} })
 	act(bl, "reseat", func(b componentBody) machine.Act { return machine.Reseat{Component: b.Component} })
-	act(bl, "replace", func(b replaceBody) machine.Act {
-		r := machine.Replace{Component: b.Component, Serial: b.Serial}
-		for name, text := range b.Identity {
-			if r.Identity == nil {
-				r.Identity = map[statekey.Key]string{}
-			}
-			r.Identity[statekey.Quantity(b.Component+"."+name)] = text
-		}
-		return r
-	})
+	bl.replace()
+	act(bl, "baseline", func(b baselineBody) machine.Act { return machine.Baseline{Again: b.Again} })
 	act(bl, "firmware", func(b firmwareBody) machine.Act {
 		return machine.WriteSlot{Component: b.Component, Firmware: b.Firmware, Slot: b.Slot, Version: b.Version}
 	})

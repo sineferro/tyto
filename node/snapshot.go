@@ -236,6 +236,10 @@ func (mo *model) install(index int, l *life, b []byte, limits map[string]bounds,
 	}); err != nil {
 		return nil, err
 	}
+	if act, due := mo.made.Restored(); due {
+		// Every place of the number tells its kind, and the machine held it, so that it takes this.
+		mo.m.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: act})
+	}
 	crashPoint(index, "installed")
 	for _, s := range st.states {
 		mo.raise(s.Top())

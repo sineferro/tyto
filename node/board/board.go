@@ -31,12 +31,20 @@ type Machine struct {
 	Computer string       // the computer the BMC powers, "" for none
 	Host     machine.Host // that computer, as the machine runs it
 	Hosted   bool         // that computer has a host, which asks its BMC what to boot
+	// PostCodes is the code that the host's POST gives at each of its states, nil for none.
+	PostCodes map[string]string
 }
 
 // acOff says whether the machine has lost AC, which takes the power of its controllers.
 func (mo Machine) acOff() bool {
 	v, _ := mo.View().Value(statekey.UnitPower)
 	return v.Text == statekey.ACOff
+}
+
+// powered says whether the controller has power: the machine has AC, and the controller is in it.
+func (e *Controller) powered() bool {
+	mo := e.node.Machine()
+	return !mo.acOff() && !mo.Out(string(e.id))
 }
 
 // Node is what a controller takes of the node it is in. Each func may be called from any goroutine. None but Acting takes the
@@ -80,20 +88,24 @@ type Controller struct {
 	fed      sync.WaitGroup
 	recipe   *platform.Recipe
 	moved    chan struct{} // gets a value as the machine is replaced, for the console that follows it
-	unread   bool          // the last power on could not read a part's flash, which was logged; the operator's lock holds it
+	unread   bool          // a part's flash could not be read at the last start, which was logged; the operator's lock holds it
 	bios     *inflight     // the BIOS's asks
+	wires    *wires        // how far the eSPI bus was set to the machine
 	// ask is the in-band request of the controller, which a test replaces.
 	ask func(context.Context, emulated.Request) (emulated.Reply, error)
 }
 
-// Begin starts the controller where the machine has AC, and the parts that it finds on its buses. It requires the operator's
+// Begin starts the controller where it has power, and the parts that it finds on its buses. It requires the operator's
 // lock held.
 func (e *Controller) Begin() {
 	if e.stopFeed == nil {
 		var ctx context.Context
 		ctx, e.stopFeed = context.WithCancel(context.Background())
-		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 {
+		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 || e.recipe.PostCodes {
 			e.fed.Go(func() { e.feed(ctx) })
+		}
+		if e.c.OnESPI() {
+			e.fed.Go(func() { e.followComputer(ctx, e.c.SetComputer) })
 		}
 		if e.recipe.Console != "" {
 			e.fed.Go(func() { e.followConsole(ctx) })
@@ -103,32 +115,59 @@ func (e *Controller) Begin() {
 			_ = mo.AttachBIOS(mo.Computer, e)
 		}
 	}
-	if !e.node.Machine().acOff() {
+	if e.powered() {
 		e.run = e.c.Start()
 	}
 }
 
 // Around carries out act, a machine act that may take, give back or cycle AC (cuts says that it takes it, cycles that it is a
-// cycle of it), and then follows AC as the act left it: the controller is started where AC came back or an applied cycle took
-// and returned it, stopped first where it ran, and stopped where AC went. It requires the operator's lock held.
+// cycle of it), and then has the controller follow its power as the act left it. It requires the operator's lock held.
 func (e *Controller) Around(cuts, cycles bool, act func() machine.Result) machine.Result {
-	if cuts || cycles {
+	off := e.node.Machine().acOff()
+	return e.across(cuts || cycles, cycles, act, func(r machine.Result) {
+		if !off && (e.node.Machine().acOff() || cycles && r.Outcome == machine.Applied) {
+			e.unpower()
+		}
+	}, e.c.Start)
+}
+
+// Exchange is Around for an act that takes the controller out of the machine or puts it in, by itself or with what carries it,
+// while the computers and the parts run on. In, it has lost its power, and another one, where another says that the act puts
+// that in, is as one that has never run.
+func (e *Controller) Exchange(in, another bool, act func() machine.Result) machine.Result {
+	return e.across(true, in, act, func(r machine.Result) {
+		if another && r.Outcome == machine.Applied {
+			e.late = 0
+			e.c.Renew()
+		}
+	}, e.c.Seat)
+}
+
+// across carries out act, with nothing asked of the firmware meanwhile where quiet is set, and then follows the controller's
+// power as the act left it: the controller is started, by start, where its power came back or an applied cycle took and returned
+// it, stopped first where it ran, and stopped where its power went. between comes after the stop and before the start. An act
+// that panics is followed as an applied one, since the machine may have taken it.
+func (e *Controller) across(quiet, cycles bool, act func() machine.Result, between func(machine.Result),
+	start func() uint64) (r machine.Result) {
+	if quiet {
 		// A write relayed to a firmware that answers nothing holds the BMC's turn, which the act waits for.
 		defer e.asks.hold()()
 	}
-	off := e.node.Machine().acOff()
-	r := act()
-	on, cycled := !e.node.Machine().acOff(), cycles && r.Outcome == machine.Applied
-	if !off && (!on || cycled) {
-		e.c.Stop()
-		e.run = 0 // a word of the stopped run that was on its way is of no run the node has
-		e.cut()
-		e.unpower()
-	}
-	if on && (off || cycled) {
-		e.run = e.c.Start()
-	}
-	return r
+	was := e.powered()
+	r.Outcome = machine.Applied
+	defer func() {
+		on, cycled := e.powered(), cycles && r.Outcome == machine.Applied
+		if was && (!on || cycled) {
+			e.c.Stop()
+			e.run = 0 // a word of the stopped run that was on its way is of no run the node has
+			e.cut()
+		}
+		between(r)
+		if on && (!was || cycled) {
+			e.run = start()
+		}
+	}()
+	return act()
 }
 
 // answers has the node's sockets suit the firmware: they refuse where it does not answer.
@@ -193,10 +232,16 @@ func (e *Controller) Reset(factory bool) bool {
 		e.cut()
 		return true
 	}
-	e.c.Reset()
-	e.drop()
+	if e.c.Reset() {
+		e.cut()
+	} else {
+		e.drop()
+	}
 	return true
 }
+
+// Waiting is the network ports whose address the firmware gets at its next start.
+func (e *Controller) Waiting() []string { return e.c.Waiting() }
 
 // USBSockets are the sockets of the USB ports the controller exports to the host.
 func (e *Controller) USBSockets() []string { return e.c.USBSockets() }
@@ -222,12 +267,16 @@ func (e *Controller) Close() {
 func Open(id answerer.ID, node Node, cfg emulated.Config, user, password string) (*Controller, error) {
 	b := &Controller{node: node, id: id, clk: cfg.Clock, sf: surf.New(node.Clock, platform.Surface{}, nil, nil),
 		fw: forwards{conns: forward.NewTable(maxRelayed)}, asks: newAsker(), bios: newInflight(), recipe: cfg.Recipe,
-		given: make([]image, len(cfg.Recipe.I2C)), moved: make(chan struct{}, 1), user: user, password: password}
+		given: make([]image, len(cfg.Recipe.I2C)), moved: make(chan struct{}, 1), wires: newWires(),
+		user: user, password: password}
 	_ = b.sf.Set(surf.Crashed, 0) // until the firmware answers
 	cfg.Time, cfg.Tell, cfg.Version = b.date, b.word, b.activeVersion
 	if id == answerer.BMC {
 		// Only the BMC's firmware sets the controller's clock that the node shows; another's setting stays its own.
 		cfg.TimeSet, cfg.Typed = b.dateSet, b.typed
+	}
+	if cfg.Recipe.ESPI != nil {
+		cfg.Chipset = b.chipset()
 	}
 	c, err := emulated.Open(cfg)
 	if err != nil {
@@ -285,6 +334,10 @@ func (e *Controller) heard(w emulated.Word) {
 			e.realise()
 		}
 		restartTaken()
+	case emulated.StartedOver:
+		if w.Run == e.run {
+			e.cut() // what the process held is gone with it, also where the firmware reset itself
+		}
 	case emulated.PowerOut, emulated.PowerOutHeld, emulated.PowerRaised, emulated.PowerDropped, emulated.ResetOut,
 		emulated.NMIOut:
 		lineTaken(w, e.line(w))
@@ -300,7 +353,7 @@ func (e *Controller) heard(w emulated.Word) {
 		}
 	case emulated.Ready:
 		// A run that was ended may have answered before its end and been told after it: its answer is not the firmware's now.
-		if w.Run == e.run && !e.node.Machine().acOff() {
+		if w.Run == e.run && e.powered() {
 			e.answers(true)
 		}
 		switch e.late {

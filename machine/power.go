@@ -59,9 +59,11 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 		for id := range m.hw.Computers {
 			m.told(tx, id, backend.Kill)
 		}
+		m.mains(tx, backend.Dark)
 	default:
 		tx.lostFeeds = slices.DeleteFunc(m.feeds(), func(f string) bool { return f == a.Feed })
 		tx.put(statekey.UnitPower, statekey.Standby)
+		m.mains(tx, backend.Lit)
 		m.undergo(tx, "", "ac-restore", string(ACCycle))
 		m.realise(tx, m.pl.parts, string(ACCycle)) // a computer that comes on with AC is to find it made
 		m.fanOut(tx, "", "ac-restore")
@@ -429,6 +431,9 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	m.resetting(tx, a)
 	switch d := m.delays[a.Target].Resets[a.Class]; {
 	case !on:
+		if a.Class == ACCycle {
+			m.mains(tx, backend.Lit)
+		}
 		m.follow(tx)
 		m.realiseChoices(tx, m.pl.parts, ev)
 	case d > 0:
@@ -457,6 +462,7 @@ func (m *Core) resetting(tx *txn, a Reset) {
 	m.fanOut(tx, a.Target, ev)
 	reached := m.reach(a.Target, ev)
 	if a.Class == ACCycle {
+		m.mains(tx, backend.Dark)
 		m.interrupt(tx, reached)
 	}
 	m.realiseImages(tx, reached, ev)
@@ -499,6 +505,9 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		if ev == "power-on" { // off and on again is a DC cycle to the parts, one that a reset realises as it begins
 			m.realiseImages(tx, m.reach(computer, ev), string(DCCycle))
 			as = cmp.Or(tx.as, string(DCCycle))
+		}
+		if ev == string(ACCycle) {
+			m.mains(tx, backend.Lit)
 		}
 		m.undergo(tx, computer, "power-on")
 		tx.put(key, statekey.PowerOn)

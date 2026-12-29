@@ -26,7 +26,7 @@ import (
 // vmFile writes text as a settings file in a directory of its own and gives its path.
 func vmFile(t *testing.T, text string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "conf")
+	dir := filepath.Join(testkit.SocketDir(t), "conf") // short, for it holds the names of sockets
 	testkit.Must(t, os.Mkdir(dir, 0o700))
 	path := filepath.Join(dir, "vm.yaml")
 	testkit.Must(t, os.WriteFile(path, []byte(text), 0o600))
@@ -214,9 +214,14 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
 		}
 		_, err = hostSettings(vmFile(t,
-			"qemu: q\ndirectory: d\nslots: {1: {part: c, vfio-user: /r/a}, 2: {part: c, vfio-user: /r/b}}\n"))
-		if exit.Code(err) != 2 || !strings.Contains(err.Error(), `slots 1 and 2 both name "c"`) {
+			"qemu: q\ndirectory: d\nslots: {1: {part: c, vfio-user: /r/a, control: /r/d}, 2: {part: c, vfio-user: /r/b}}\n"))
+		if err != nil {
 			t.Errorf("one part for two slots: %v", err)
+		}
+		_, err = hostSettings(vmFile(t, "qemu: q\ndirectory: d\nslots: {1: {part: c, vfio-user: /r/a, control: /r/d}, "+
+			"2: {part: c, vfio-user: /r/b, control: /r/e}}\n"))
+		if exit.Code(err) != 2 || !strings.Contains(err.Error(), `slots 1 and 2 both have control for "c"`) {
+			t.Errorf("two control sockets of one part: %v", err)
 		}
 	})
 	t.Run("a control socket", func(t *testing.T) {
@@ -230,7 +235,45 @@ func TestHostSettings(t *testing.T) {
 			t.Errorf("settings %+v, %v; want the slots %v", got, err, want)
 		}
 	})
-	t.Run("a file has room for eight cards with all that one on sockets has, and eight slots with theirs", func(t *testing.T) {
+	t.Run("cards that nothing stands for are read in their order", func(t *testing.T) {
+		path := vmFile(t, "qemu: q\ndirectory: d\nunlisted-cards:\n"+
+			"  - {mac: \"02:00:5E:00:10:01\", socket: run/%n, peer: /r/b}\n"+
+			"  - {mac: \"02:00:5e:00:10:02\", socket: /r/c, peer: /r/d}\n")
+		got, err := hostSettings(path)
+		want := []vm.Card{{MAC: [6]byte{2, 0, 0x5e, 0, 0x10, 1},
+			Network: &vm.Network{Socket: filepath.Join(filepath.Dir(path), "run/%n"), Peer: "/r/b"}},
+			{MAC: [6]byte{2, 0, 0x5e, 0, 0x10, 2}, Network: &vm.Network{Socket: "/r/c", Peer: "/r/d"}}}
+		if err != nil || !reflect.DeepEqual(got.Unlisted, want) {
+			t.Errorf("settings %+v, %v; want the cards %+v", got, err, want)
+		}
+	})
+	t.Run("a console more is at a path as a card's socket is", func(t *testing.T) {
+		path := vmFile(t, "qemu: q\ndirectory: d\nvirtio-console: run/%n.console\norders: run/%n\n")
+		got, err := hostSettings(path)
+		if want := filepath.Join(filepath.Dir(path), "run/%n.console"); err != nil || got.Console != want ||
+			got.Orders != filepath.Join(filepath.Dir(path), "run/%n") {
+			t.Errorf("settings %+v, %v; want the console %s", got, err, want)
+		}
+	})
+	t.Run("ports are read in their order, each at a path as a card's socket is", func(t *testing.T) {
+		path := vmFile(t, "qemu: q\ndirectory: d\nvirtio-ports:\n"+
+			"  - {name: org.b.0, socket: run/%n.b}\n  - {name: a, socket: /r/a}\n")
+		got, err := hostSettings(path)
+		want := []vm.Port{{Name: "org.b.0", Socket: filepath.Join(filepath.Dir(path), "run/%n.b")}, {Name: "a", Socket: "/r/a"}}
+		if err != nil || !slices.Equal(got.Ports, want) {
+			t.Errorf("settings %+v, %v; want the ports %+v", got, err, want)
+		}
+	})
+	t.Run("a port of a name that it cannot have is refused, named", func(t *testing.T) {
+		for _, name := range []string{"a b", "b", vm.StatePort} {
+			_, err := hostSettings(vmFile(t, fmt.Sprintf("qemu: q\ndirectory: d\nvirtio-ports: "+
+				"[{name: b, socket: /r/b}, {name: %q, socket: /r/a}]\n", name)))
+			if exit.Code(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(name)) {
+				t.Errorf("%q: %v", name, err)
+			}
+		}
+	})
+	t.Run("a file has room for eight cards with all that one on sockets has, eight such slots and all ports", func(t *testing.T) {
 		text := "qemu: q\ndirectory: d\ncode: c\nvars: v\nmemory: 512\nprocessors: 2\ndisk: 64\ncards:\n"
 		for i := range vm.MaxCards {
 			text += fmt.Sprintf("  \"%d\":\n    socket: /site/a%d\n    peer: /site/b%d\n    speed: 400000\n"+
@@ -246,7 +289,12 @@ func TestHostSettings(t *testing.T) {
 				"    functions:\n      count: 15\n      vfio-user: /site/c%d.%%f\n",
 				i+1, i, i, i, i)
 		}
-		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots {
+		text += "virtio-ports:\n"
+		for i := range vm.MaxPorts {
+			text += fmt.Sprintf("  - name: port%d\n    socket: /site/p%d\n", i, i)
+		}
+		if got, err := hostSettings(vmFile(t, text)); err != nil || len(got.Cards) != vm.MaxCards || len(got.Slots) != slots ||
+			len(got.Ports) != vm.MaxPorts {
 			t.Errorf("settings %+v, %v", got, err)
 		}
 	})
@@ -308,9 +356,38 @@ func TestHostSettings(t *testing.T) {
 		"a state port that is empty":  "qemu: q\ndirectory: d\nstate-port:\n",
 		"a PCI layout that is a word": "qemu: q\ndirectory: d\npci-layout: here\n",
 		"a PCI layout that is empty":  "qemu: q\ndirectory: d\npci-layout:\n",
+		"a console that is empty":     "qemu: q\ndirectory: d\nvirtio-console:\n",
+		"ports that are empty":        "qemu: q\ndirectory: d\nvirtio-ports:\n",
+		"ports that are none":         "qemu: q\ndirectory: d\nvirtio-ports: []\n",
+		"a port that is nothing":      "qemu: q\ndirectory: d\nvirtio-ports: [~]\n",
+		"a port of no socket":         "qemu: q\ndirectory: d\nvirtio-ports: [{name: a}]\n",
+		"a port of no name":           "qemu: q\ndirectory: d\nvirtio-ports: [{socket: /r/a}]\n",
+		"a port past a path": "qemu: q\ndirectory: d\nvirtio-ports: [{name: a, socket: /" +
+			strings.Repeat("a", 200) + "}]\n",
+		"orders that are empty": "qemu: q\ndirectory: d\norders:\n",
+		"orders past a path":    "qemu: q\ndirectory: d\norders: /" + strings.Repeat("a", 200) + "\n",
+		"a console of no name":  "qemu: q\ndirectory: d\nvirtio-console: \"\"\n",
+		"a console past a path": "qemu: q\ndirectory: d\nvirtio-console: /" + strings.Repeat("a", 200) + "\n",
 	} {
 		t.Run(name+" is refused", func(t *testing.T) {
 			if got, err := hostSettings(vmFile(t, text)); err == nil {
+				t.Errorf("settings %+v, want a usage error", got)
+			}
+		})
+	}
+	for name, cards := range map[string]string{"unlisted cards that are nothing": "", "unlisted cards that are none": "[]",
+		"unlisted cards that are a mapping":   "{a: {mac: \"02:00:5e:00:10:01\", socket: /r/a, peer: /r/b}}",
+		"an unlisted card that is nothing":    "[~]",
+		"an unlisted card of no address":      "[{socket: /r/a, peer: /r/b}]",
+		"an unlisted card at no card's":       "[{mac: \"03:00:5e:00:10:01\", socket: /r/a, peer: /r/b}]",
+		"an unlisted card at a long address":  "[{mac: \"02:00:5e:00:10:01:02:03\", socket: /r/a, peer: /r/b}]",
+		"an unlisted card without a peer":     "[{mac: \"02:00:5e:00:10:01\", socket: /r/a}]",
+		"an unlisted card without a socket":   "[{mac: \"02:00:5e:00:10:01\", peer: /r/a}]",
+		"an unlisted card that leads nowhere": "[{mac: \"02:00:5e:00:10:01\"}]",
+		"an unlisted card with an Id":         "[{id: a, mac: \"02:00:5e:00:10:01\", socket: /r/a, peer: /r/b}]",
+	} {
+		t.Run(name+" is refused", func(t *testing.T) {
+			if got, err := hostSettings(vmFile(t, "qemu: q\ndirectory: d\nunlisted-cards: "+cards+"\n")); err == nil {
 				t.Errorf("settings %+v, want a usage error", got)
 			}
 		})
@@ -572,7 +649,8 @@ func TestHostRefused(t *testing.T) {
 	t.Run("a socket and a card that cannot be had are named, and two cards on one are told", func(t *testing.T) {
 		for want, err := range map[string]error{`"/site/a"`: &vm.SocketError{Path: "/site/a"},
 			`"eth.9"`:              &node.CardError{Port: "eth.9"},
-			`slot 2 names "card9"`: &node.PartError{Slot: 2, Part: "card9"}, "two cards": vm.ErrShared} {
+			`slot 2 names "card9"`: &node.PartError{Slot: 2, Part: "card9"}, "two cards": vm.ErrShared,
+			"no room for those in unlisted-cards": vm.ErrCards, "the mac of another card": vm.ErrAddress} {
 			got := hostRefused(errors.Join(node.ErrHost, err), true)
 			if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
 				t.Errorf("the refusal is %v, want %s in it", got, want)
@@ -636,6 +714,38 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the slots of one part have a socket each, for each node", func(t *testing.T) {
+		for path, want := range map[string]bool{"/r/%n.b": false, "/r/%n": true} { // the second slot's of node 11
+			h := &node.HostVM{Slots: vm.Slots{1: {Socket: "/r/%n1", Part: "c", Control: "/r/%n.c"}, 2: {Socket: path, Part: "c"}}}
+			if meets(h, 1, 10) || meets(h, 1, 11) != want {
+				t.Errorf("%s: meets = %v for 10 nodes, and %v for 11", path, meets(h, 1, 10), meets(h, 1, 11))
+			}
+		}
+	})
+	t.Run("a console's socket is found among those that come to one name", func(t *testing.T) {
+		h := &node.HostVM{Console: "/r/%n1", Cards: map[string]vm.Network{"a": {Socket: "/r/%n", Peer: "/r/p"}}}
+		if meets(h, 1, 10) || !meets(h, 1, 11) {
+			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
+		}
+	})
+	t.Run("an unlisted card's socket is found among them too", func(t *testing.T) {
+		h := &node.HostVM{Console: "/r/%n1", Unlisted: []vm.Card{{Network: &vm.Network{Socket: "/r/%n", Peer: "/r/p"}}}}
+		if meets(h, 1, 10) || !meets(h, 1, 11) {
+			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
+		}
+	})
+	t.Run("the socket of the orders is found among them too", func(t *testing.T) {
+		h := &node.HostVM{Console: "/r/%n1", Orders: "/r/%n"}
+		if meets(h, 1, 10) || !meets(h, 1, 11) {
+			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
+		}
+	})
+	t.Run("a port's socket is found among them too", func(t *testing.T) {
+		h := &node.HostVM{Console: "/r/%n1", Ports: []vm.Port{{Name: "a", Socket: "/r/%n"}}}
+		if meets(h, 1, 10) || !meets(h, 1, 11) {
+			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
+		}
+	})
 	t.Run("a control socket is found among those that come to one name, and is no function", func(t *testing.T) {
 		h := &node.HostVM{Slots: vm.Slots{1: {Socket: "/r/%n1", Part: "c", Control: "/r/%n"}}}
 		if meets(h, 1, 10) || !meets(h, 1, 11) { // the control socket of node 11
@@ -683,7 +793,9 @@ func TestHostRefused(t *testing.T) {
 	t.Run("several nodes do not share a socket", func(t *testing.T) {
 		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
 			for _, h := range []*node.HostVM{{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}},
-				{Slots: vm.Slots{1: {Socket: socket}}}, {Slots: vm.Slots{1: {Socket: "/r/%n", Part: "c", Control: socket}}}} {
+				{Slots: vm.Slots{1: {Socket: socket}}}, {Slots: vm.Slots{1: {Socket: "/r/%n", Part: "c", Control: socket}}},
+				{Console: socket}, {Orders: socket}, {Ports: []vm.Port{{Name: "a", Socket: socket}}},
+				{Unlisted: []vm.Card{{Network: &vm.Network{Socket: socket, Peer: "/r/b"}}}}} {
 				if got := shares(h); got != want {
 					t.Errorf("%s of %+v is shared = %v, want %v", socket, h, got, want)
 				}

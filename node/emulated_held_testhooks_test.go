@@ -199,7 +199,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				t.Errorf("the active BIOS = %+v, want %+v kept", got, was)
 			}
 			log := e.n.cfg.Log.(*guardedBuffer).String()
-			if n := strings.Count(log, "could not be read at the host's power on"); n != 1 {
+			if n := strings.Count(log, "could not be read at the host's start"); n != 1 {
 				t.Errorf("logged %d times", n)
 			}
 			if _, presses := found(e); len(presses) != 2 {
@@ -219,7 +219,7 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				pressed(t, e, f, words)
 			}
 			log := e.n.cfg.Log.(*guardedBuffer).String()
-			if n := strings.Count(log, "could not be read at the host's power on"); n != 2 {
+			if n := strings.Count(log, "could not be read at the host's start"); n != 2 {
 				t.Errorf("logged %d times, want once for each time it went", n)
 			}
 		})
@@ -528,16 +528,22 @@ func TestEmulatedHeldFlash(t *testing.T) {
 				f.AwaitN("qom-set", strings.Count(linesFile, "pin:")) // the lines are at rest again
 				unordered(t, e, f, words)
 			})
-			t.Run("released after a factory default, a computer that runs is left on", func(t *testing.T) {
-				e, _, _ := heldRig(t, levelled)
-				words := logLines(t)
-				running(t, e, words)
-				n := e.clk.Armed(20 * time.Millisecond)
-				adminWant(t, e.n, 204, "POST", "/admin/v1/controller/factory-default", bmcBody)
-				f := e.run(t)
-				e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
-				unordered(t, e, f, words)
-			})
+			for what, call := range map[string][2]string{
+				"a factory default": {"/admin/v1/controller/factory-default", bmcBody},
+				"a reseat":          {reseatAt, theBMC},
+				"a replacement":     {replaceAt, theBMC},
+			} {
+				t.Run("released after "+what+", a computer that runs is left on", func(t *testing.T) {
+					e, _, _ := heldRig(t, levelled)
+					words := logLines(t)
+					running(t, e, words)
+					n := e.clk.Armed(20 * time.Millisecond)
+					adminWant(t, e.n, 204, "POST", call[0], call[1])
+					f := e.run(t)
+					e.clk.AwaitArms(t, 20*time.Millisecond, n+1)
+					unordered(t, e, f, words)
+				})
+			}
 			t.Run("a press line orders nothing of a computer that runs", func(t *testing.T) {
 				e, f, _ := heldRig(t, nil)
 				words, took := logLines(t), countTaken(e)

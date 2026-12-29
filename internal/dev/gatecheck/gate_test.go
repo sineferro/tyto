@@ -158,7 +158,7 @@ func TestParseGates(t *testing.T) {
 	})
 	t.Run("the repository's model gates files parse", func(t *testing.T) {
 		// 070, 071, 082..085, 200, 213, 261..265, 286..288, 292, 295, 300..302, 324, 371, 387, 388, 392, 404, 413, 435, 436,
-		// 456, 460..462 and 466 are case lines.
+		// 456, 460..462, 466..469, 474 and 475 are case lines.
 		model := repoGates(t, "model.txt")
 		if a := model["ACCT"]; !slices.Equal(a, []string{"T-ACCT-001", "T-ACCT-002"}) {
 			t.Errorf("ACCT = %v, want T-ACCT-001 and T-ACCT-002", a)
@@ -175,7 +175,7 @@ func TestParseGates(t *testing.T) {
 			"T-LOAD-006"}) {
 			t.Errorf("LOAD = %v, want T-LOAD-001..006", l)
 		}
-		if m := model["MODEL"]; len(model) != 7 || len(m) != 259 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
+		if m := model["MODEL"]; len(model) != 7 || len(m) != 261 || m[0] != "T-MODEL-001" || !slices.Contains(m, "T-MODEL-265") ||
 			slices.Contains(m, "T-MODEL-012") || !slices.Contains(m, "T-MODEL-093") || slices.Contains(m, "T-MODEL-094") ||
 			!slices.Contains(m, "T-MODEL-316") || !slices.Contains(m, "T-MODEL-376") ||
 			!slices.Contains(m, "T-MODEL-339") || !slices.Contains(m, "T-MODEL-340") ||
@@ -190,9 +190,9 @@ func TestParseGates(t *testing.T) {
 			!slices.Contains(m, "T-MODEL-447") || !slices.Contains(m, "T-MODEL-455") || !slices.Contains(m, "T-MODEL-456") ||
 			!slices.Contains(m, "T-MODEL-457") || !slices.Contains(m, "T-MODEL-460") ||
 			!slices.Contains(m, "T-MODEL-461") || !slices.Contains(m, "T-MODEL-462") ||
-			!slices.Contains(m, "T-MODEL-465") || !slices.Contains(m, "T-MODEL-473") {
-			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 259 cases from T-MODEL-001 to "+
-				"T-MODEL-473 without T-MODEL-012", model)
+			!slices.Contains(m, "T-MODEL-465") || !slices.Contains(m, "T-MODEL-475") {
+			t.Errorf("suites %v, want ACCT, ATTEST, SETTING, UPDATE, ACTION, LOAD, and MODEL with 261 cases from T-MODEL-001 to "+
+				"T-MODEL-475 without T-MODEL-012", model)
 		}
 		if s := model["SETTING"]; !slices.Equal(s, []string{"T-SETTING-001", "T-SETTING-002", "T-SETTING-003", "T-SETTING-004"}) {
 			t.Errorf("SETTING = %v, want T-SETTING-001 to T-SETTING-004", s)
@@ -201,7 +201,7 @@ func TestParseGates(t *testing.T) {
 			t.Errorf("ATTEST = %v, want T-ATTEST-001 to T-ATTEST-003", a)
 		}
 		cases := repoSuites(t, "model.txt")["MODEL"].Cases
-		if len(cases) != 38 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
+		if len(cases) != 40 || !slices.Equal(cases["T-MODEL-262"], []string{"relay-not-ready", "relay-reset-type"}) ||
 			!slices.Equal(cases["T-MODEL-295"], []string{"client-ac-loss"}) ||
 			!slices.Equal(cases["T-MODEL-300"], []string{"tool-golden"}) || cases["T-MODEL-303"] != nil ||
 			!slices.Equal(cases["T-MODEL-387"], []string{"desync-boot-order"}) ||
@@ -220,8 +220,10 @@ func TestParseGates(t *testing.T) {
 			!slices.Equal(cases["T-MODEL-466"], []string{"card-mode"}) ||
 			!slices.Equal(cases["T-MODEL-467"], []string{"os-install"}) ||
 			!slices.Equal(cases["T-MODEL-468"], []string{"card-boot"}) ||
-			!slices.Equal(cases["T-MODEL-469"], []string{"secure-boot"}) {
-			t.Errorf("MODEL case lines %v, want 38 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
+			!slices.Equal(cases["T-MODEL-469"], []string{"secure-boot"}) ||
+			!slices.Equal(cases["T-MODEL-474"], []string{"other-numbers"}) ||
+			!slices.Equal(cases["T-MODEL-475"], []string{"other-controller"}) {
+			t.Errorf("MODEL case lines %v, want 40 with T-MODEL-262 carried by relay-not-ready and relay-reset-type", cases)
 		}
 	})
 	t.Run("the repository's telemetry gates file parses", func(t *testing.T) {
@@ -285,7 +287,7 @@ func TestParseGates(t *testing.T) {
 			"T-HOST-090", "T-HOST-091", "T-HOST-092", "T-HOST-093", "T-HOST-094", "T-HOST-095", "T-HOST-096",
 			"T-HOST-097", "T-HOST-101", "T-HOST-103", "T-HOST-104", "T-HOST-105", "T-HOST-107", "T-HOST-108",
 			"T-HOST-109", "T-HOST-110", "T-HOST-111", "T-HOST-112", "T-HOST-113", "T-HOST-114",
-			"T-HOST-115", "T-HOST-116", "T-HOST-118", "T-HOST-119", "T-HOST-070", "T-HOST-071"}
+			"T-HOST-115", "T-HOST-116", "T-HOST-118", "T-HOST-119", "T-HOST-121", "T-HOST-070", "T-HOST-071"}
 		dirs := []string{"./internal/dev/layers", "./machine", "./machine/vm", "./machine/vm/efivars", "./node", "./serve",
 			"./testing/roostrun"}
 		journeys := []string{"host-provision", "host-run", "client-power", "client-reset-force-on",
@@ -322,9 +324,10 @@ func TestParseGates(t *testing.T) {
 		want := ids("T-EMUC", 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 33, 34, 35, 44, 45, 46, 51,
 			54, 56, 57, 61, 62, 63, 65, 66, 67, 68, 70, 71, 90, 91, 92, 93, 94, 104, 105, 107, 108, 117, 118, 119,
 			120, 121, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 150, 151, 152, 153, 154, 155, 156,
-			157, 158, 159, 163, 164, 165, 166, 169, 180, 181, 182, 183, 184, 185, 186, 187, 16)
-		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/ffs", "./emulated/i2c", "./emulated/mctp",
-			"./emulated/probe", "./internal/command", "./machine", "./node"}
+			157, 158, 159, 163, 164, 165, 166, 169, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
+			192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 16)
+		dirs := []string{"./emulated", "./emulated/endpoint", "./emulated/espi", "./emulated/ffs", "./emulated/i2c",
+			"./emulated/mctp", "./emulated/probe", "./internal/command", "./machine", "./node"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
 		if e := unit["EMUC"]; len(unit) != 1 || !slices.Equal(e.IDs, want) || !slices.Equal(e.Dirs, dirs) ||
 			!reflect.DeepEqual(e.Cases, cases) {
@@ -335,8 +338,9 @@ func TestParseGates(t *testing.T) {
 			ids, dirs []string
 		}{
 			"SDK-EMULATED": {ids("T-EMUC", 10, 13, 53, 60, 95), []string{"./emulated", "./emulated/probe"}},
-			"SDK-POWER":    {ids("T-EMUC", 21, 22, 24, 50, 52), []string{"./node"}},
+			"SDK-POWER":    {ids("T-EMUC", 21, 22, 24, 50, 52, 191), []string{"./node"}},
 			"SDK-FLASH":    {ids("T-EMUC", 30, 31, 32, 40, 41, 42, 43), []string{"./node"}},
+			"SDK-ESPI":     {ids("T-EMUC", 205, 206), []string{"./node"}},
 			"CATALINA":     {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
 			"ROMULUS":      {ids("T-EMUC", 101, 102, 103), []string{"./node"}},
 			"GB200NVL":     {ids("T-EMUC", 130), []string{"./node"}},
@@ -346,7 +350,7 @@ func TestParseGates(t *testing.T) {
 				t.Errorf("suite %s is %+v, want %v in %v, with no case lines", name, got, s.ids, s.dirs)
 			}
 		}
-		if len(live) != 7 {
+		if len(live) != 8 {
 			t.Errorf("%d suites of live cases, want one for each journey or part of one that has a case", len(live))
 		}
 	})

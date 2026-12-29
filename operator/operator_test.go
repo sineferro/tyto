@@ -29,8 +29,10 @@ import (
 
 const secret = "s3cret-admin-token"
 
-// bearing gives token at each request, as a node whose token never changes does.
-func bearing(token string) func() string { return func() string { return token } }
+// bearing gives token at each request as the admin's, as a node whose token never changes does.
+func bearing(token string) func() operator.Tokens {
+	return func() operator.Tokens { return operator.Tokens{Admin: token} }
+}
 
 func ask(h http.Handler, method, path, auth string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, nil)
@@ -395,6 +397,9 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/machine/ac-cycle", `{"computer":"host"}`},
 	{"POST", "/admin/v1/machine/reseat", `{"component":"gpu1"}`},
 	{"POST", "/admin/v1/machine/replace", `{"component":"gpu1","serial":"S"}`},
+	{"POST", "/admin/v1/machine/baseline", `{"again":true}`},
+	{"GET", "/admin/v1/machine/identity", ""},
+	{"PATCH", "/admin/v1/machine/identity", `{"parts":{"gpu1":{"serial":"S"}}}`},
 	{"POST", "/admin/v1/machine/firmware", `{"component":"gpu1","firmware":"fw","slot":"pending","version":"2"}`},
 	{"POST", "/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`},
 	{"POST", "/admin/v1/machine/install",
@@ -458,6 +463,7 @@ func watched(called *int) operator.Backend {
 		Pin:            func(pins.Pin) error { *called++; return nil },
 		Unpin:          func(pins.Target) error { *called++; return nil },
 		Act:            func(machine.Act) machine.Result { *called++; return machine.Result{Outcome: machine.Applied} },
+		Replace:        func(machine.Replace, map[string]map[string]string) error { *called++; return nil },
 		Console:        func(string) ([]byte, error) { *called++; return nil, nil },
 		Controller:     func(string, operator.Call) error { *called++; return nil },
 		Log:            func(string, string, string) error { *called++; return nil },
@@ -477,6 +483,8 @@ func watched(called *int) operator.Backend {
 			*called++
 			return json.RawMessage(`{}`), operator.Moment{}, nil
 		},
+		Numbers:      func() operator.Numbers { *called++; return operator.Numbers{} },
+		Renumber:     func(operator.Numbers) (operator.Numbers, error) { *called++; return operator.Numbers{}, nil },
 		Structure:    func() operator.MachineStructure { *called++; return operator.MachineStructure{} },
 		Presentation: func() operator.MachinePresentation { *called++; return operator.MachinePresentation{} },
 		Clocks:       func() []operator.ControllerClock { *called++; return nil },
@@ -581,7 +589,7 @@ func TestOperatorBodies(t *testing.T) {
 	t.Parallel()
 	t.Run("a streamed body is read no further than its cap", func(t *testing.T) {
 		for _, r := range routes {
-			if r.body == "" || r.path == "/admin/v1/restore" {
+			if r.body == "" || r.path == "/admin/v1/restore" || r.method == "PATCH" { // whose own caps TestBodyCaps has
 				continue
 			}
 			var called int
@@ -708,9 +716,14 @@ func TestMachineReads(t *testing.T) {
 		},
 		Presentation: func() operator.MachinePresentation {
 			return operator.MachinePresentation{Life: 2, StructureDigest: "ab", PresentationDigest: "cd",
-				IPMI: []operator.IPMISensor{{Controller: "bmc", Sensor: 0, Key: "host.power"}}}
+				Seq: 7, IPMI: []operator.IPMISensor{{Controller: "bmc", Sensor: 0, Key: "host.power"}},
+				Numbers: []operator.MachineNumber{{Name: "serial", Owner: "node", OwnerKind: operator.OwnedByMachine, Value: "2",
+					Baseline: new(""), Keys: []string{}, Places: []operator.NumberPlace{{Path: "/a", Pointer: "/b"}}}}}
 		},
-		Clocks: func() []operator.ControllerClock { return []operator.ControllerClock{{Controller: "bmc", Now: noon}} },
+		Clocks: func() []operator.ControllerClock {
+			return []operator.ControllerClock{{Controller: "bmc", Now: noon},
+				{Controller: "satellite", Reason: operator.ClockAbsent}}
+		},
 	}
 	at, _ := json.Marshal(noon)
 	reads := map[string]string{
@@ -724,9 +737,11 @@ func TestMachineReads(t *testing.T) {
 		"machine/structure": `{"now":` + string(at) + `,"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd",` +
 			`"state":[],"seed":"0a1b","structure":{"computers":[],"controllers":[],"components":[],` +
 			`"links":[{"component":"card","width":4}],"power":[],"signals":[]}}`,
-		"machine/presentation": `{"life":2,"structureDigest":"ab","presentationDigest":"cd","pci":[],"redfish":[],` +
-			`"ipmi":[{"controller":"bmc","sensor":0,"key":"host.power"}]}`,
-		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `}]`,
+		"machine/presentation": `{"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd","pci":[],"redfish":[],` +
+			`"ipmi":[{"controller":"bmc","sensor":0,"key":"host.power"}],"baseline":{"frozen":false,"replaced":[]},` +
+			`"numbers":[{"name":"serial","owner":"node","ownerKind":"machine","value":"2","baseline":"",` +
+			`"keys":[],"places":[{"path":"/a","pointer":"/b"}]}]}`,
+		"controller/clocks": `[{"controller":"bmc","now":` + string(at) + `},{"controller":"satellite","reason":"absent"}]`,
 	}
 	h := operator.Handler(bearing(secret), b)
 	for path, want := range reads {

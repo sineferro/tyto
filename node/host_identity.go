@@ -100,21 +100,34 @@ func (n *Node) cardAddress(card string) (mac [6]byte, ok bool) {
 		if idOf(nic, at) != card {
 			continue
 		}
-		bound := false
-		for _, r := range mo.made.Binding.Rows {
-			member := strings.TrimPrefix(r.Pointer, "/")
-			if r.Path != t.Kept(at) || !slices.Contains(addressMembers, member) {
-				continue
-			}
-			k, _ := r.Source.Key()
-			if v, held := mo.m.View().Value(k); held {
-				nic[member], bound = v.Text, true
-			}
-		}
+		bound := n.layHeld(at, nic)
 		mac, ok = addressOf(nic)
 		return mac, ok && bound
 	}
 	return mac, false
+}
+
+// layHeld writes the addresses that the machine holds of the interface at path into nic, its body, and says whether it holds one.
+func (n *Node) layHeld(path string, nic map[string]any) (any bool) {
+	mo := n.modelNow()
+	path = n.treeNow().Kept(path)
+	for _, b := range mo.made.Unbound(path) {
+		member := strings.TrimPrefix(b.Pointer, "/")
+		if v, held := mo.m.View().Value(b.Key); held && slices.Contains(addressMembers, member) {
+			nic[member], any = v.Text, true
+		}
+	}
+	for _, r := range mo.made.Binding.Rows {
+		member := strings.TrimPrefix(r.Pointer, "/")
+		if r.Path != path || !slices.Contains(addressMembers, member) {
+			continue
+		}
+		k, _ := r.Source.Key()
+		if v, held := mo.m.View().Value(k); held {
+			nic[member], any = v.Text, true
+		}
+	}
+	return any
 }
 
 // partIdentity is what the part is known by now, as the machine holds the numbers of it by that name, and not those of a part

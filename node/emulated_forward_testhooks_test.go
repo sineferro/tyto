@@ -322,6 +322,37 @@ func TestEmulatedForward(t *testing.T) {
 			t.Errorf("echo after the reset %q", got)
 		}
 	})
+	for name, resets := range map[string]func(*testing.T, *emuNode, *qemutest.Proc){
+		"the operator's reset": func(t *testing.T, e *emuNode, _ *qemutest.Proc) {
+			adminWant(t, e.n, 204, "POST", resetAt, bmcBody)
+		},
+		"the firmware's own reset": func(_ *testing.T, _ *emuNode, f *qemutest.Proc) { f.FirmwareReset() },
+	} {
+		t.Run(name+", which starts another process for a new address, ends what was open until that one answers",
+			func(t *testing.T) {
+				cfg, p := emuRig(t, true, emuManager()...)
+				at := unitsAt(t, "sockets-made")
+				e, f := emuUp(t, cfg, p)
+				nodetest.Within(t, at["sockets-made"])
+				playFirmware(t, e)
+				e.answers()
+				c := e.dial(t)
+				if got := echoed(t, c, "hello"); got != "hello" {
+					t.Fatalf("the firmware answered %q", got)
+				}
+				adminWant(t, e.n, 200, "PATCH", identityAt, ofResource(emuNIC, "mac", nextAt))
+				resets(t, e, f)
+				e.run(t)
+				_ = c.SetReadDeadline(time.Now().Add(failsafe))
+				_, err := c.Read(make([]byte, 1))
+				nodetest.WantReset(t, err, "a connection to the process that was ended")
+				nodetest.WantRefused(t, e.n.RedfishAddr().String(), "the new process has not answered")
+				e.answers()
+				if got := echoed(t, e.dial(t), "again"); got != "again" {
+					t.Errorf("the new process answered %q", got)
+				}
+			})
+	}
 	t.Run("a connection past the cap is reset, and a place freed is taken again", func(t *testing.T) {
 		e, _ := forwarding(t)
 		e.answers()

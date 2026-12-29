@@ -33,7 +33,7 @@ func all() Machine {
 		Moment: operator.Moment{Life: 2, Seq: 7, Now: time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)},
 		Structure: operator.Structure{
 			Computers: []operator.StructureComputer{{Computer: "dpu"}, {Computer: "host"}},
-			Controllers: []operator.StructureController{{Controller: "bmc", Computer: "host"},
+			Controllers: []operator.StructureController{{Controller: "bmc", Computer: "host", Component: "chip1"},
 				{Controller: "satellite", Computer: "host", From: "bmc"}},
 			Components: []operator.StructureComponent{
 				{Component: "card1", Kind: "card", Class: "wide", Board: "riser", Parent: "host",
@@ -53,7 +53,8 @@ func all() Machine {
 		State: []operator.MachineValue{{Key: "card1.link-width", Value: text("16")}, {Key: "f:chip1.absent", Value: text("")},
 			{Key: "host.power", Value: text("on")}, {Key: "i:card1.load0", Value: text("7")},
 			{Key: "node.power", Value: text("main")},
-			{Key: "q:/a/place", Value: text("1")}, {Key: "q:card1.load0", Value: text("7")},
+			{Key: "q:/a/place", Value: text("1")}, {Key: "q:/redfish/v1/Managers/1#/MACAddress", Value: text("02:01")},
+			{Key: "q:card1.serial", Value: text("S2")}, {Key: "q:card1.load0", Value: text("7")},
 			{Key: "q:card1.temp0", Validity: "unpowered"}, {Key: "q:host.draw0", Value: text("900")}},
 		Owner: func(key string) string {
 			for _, name := range []string{"card1", "chip1", "host", "node"} {
@@ -64,6 +65,25 @@ func all() Machine {
 			return ""
 		},
 		Digests: func() (string, string) { return "ab", "cd" },
+		Baseline: func() operator.MachineBaseline {
+			return operator.MachineBaseline{Frozen: true, Replaced: []string{"card1"}}
+		},
+		Numbers: func() []operator.MachineNumber {
+			return []operator.MachineNumber{
+				{Name: "mac", Owner: "bmc", OwnerKind: "controller", Value: "02:01", Baseline: text("02:00"), Waiting: true,
+					Keys: []string{"q:/redfish/v1/Managers/1#/MACAddress", "q:/redfish/v1/Managers/1#/PermanentMACAddress"},
+					Places: []operator.NumberPlace{{Path: "/redfish/v1/Managers/1", Pointer: "/MACAddress", Name: "mac"},
+						{Path: "/redfish/v1/Managers/1", Pointer: "/PermanentMACAddress"}}},
+				{Name: "serial", Owner: "card1", OwnerKind: "part", Value: "S2", Baseline: text("S1"), Replaced: true,
+					Keys:   []string{"q:card1.serial"},
+					Places: []operator.NumberPlace{{Path: "/redfish/v1/Chassis/1", Pointer: "/SerialNumber", Name: "serial"}}},
+				{Name: "part-number", Owner: "card1", OwnerKind: "part", Value: "P", Replaced: true,
+					Keys: []string{"q:card1.part-number"}},
+				{Name: "uuid", Owner: "host", OwnerKind: "computer", Value: "u", Baseline: text("u"),
+					Keys: []string{"q:/redfish/v1/Systems/1#/UUID"}},
+				{Name: "serial", Owner: "node", OwnerKind: "machine", Value: "N/A", Baseline: text(""),
+					Keys: []string{"q:/redfish/v1/Chassis/2#/SerialNumber"}}}
+		},
 		Presentation: func() operator.MachinePresentation {
 			return operator.MachinePresentation{
 				PCI: []operator.PCILayout{
@@ -114,16 +134,21 @@ func scalar(name string) bool { _, is := typeOf(name).(*ast.ScalarTypeDefinition
 var called = map[string]string{"Computer": "computer", "Component": "component", "Controller": "controller",
 	"Choice": "choice component {component}", "Link": "component {component}", "Source": "source", "Signal": "signal",
 	"PCIFunction": "address computer {computer}", "StateValue": "key", "RedfishPlace": "path pointer key",
-	"IPMISensor": "sensor lun key", "Machine": "structureDigest"}
+	"IPMISensor": "sensor lun key", "Machine": "structureDigest", "HardwareNumber": "name value keys",
+	"NumberPlace": "path pointer number {keys}"}
 
 var there = map[string]string{"Computer": "computers", "Component": "components", "Controller": "controllers",
 	"Choice": "components {choices", "Link": "links", "Source": "power", "Signal": "signals", "PCIFunction": "functions",
-	"StateValue": "state", "RedfishPlace": "redfish", "IPMISensor": "ipmi"}
+	"StateValue": "state", "RedfishPlace": "redfish", "IPMISensor": "ipmi", "HardwareNumber": "numbers",
+	"NumberPlace": "numbers {places"}
 
 // back has for each field that leads to another part the one that leads back.
 var back = [][2]string{
 	{"Computer.controllers", "Controller.computer"}, {"Computer.children", "Component.parent"},
 	{"Computer.signals", "Signal.owner"}, {"Computer.functions", "PCIFunction.computer"},
+	{"Computer.numbers", "HardwareNumber.owner"}, {"Component.numbers", "HardwareNumber.owner"},
+	{"Controller.numbers", "HardwareNumber.owner"}, {"Controller.component", "Component.controllers"},
+	{"HardwareNumber.state", "StateValue.number"}, {"HardwareNumber.places", "NumberPlace.number"},
 	{"Computer.redfish", "RedfishPlace.owner"}, {"Computer.ipmi", "IPMISensor.owner"}, {"Computer.state", "StateValue.owner"},
 	{"Controller.relays", "Controller.from"}, {"Controller.redfish", "RedfishPlace.controller"},
 	{"Controller.ipmi", "IPMISensor.controller"},
@@ -268,7 +293,33 @@ func TestTheFieldsAreThoseOfTheRows(t *testing.T) {
 		`ipmi {sensor lun name key}`: `{"ipmi": [{"sensor": 0, "lun": 0, "name": null, "key": "host.power"},
 			{"sensor": 1, "lun": 2, "name": "Card Temp", "key": "q:card1.temp0"},
 			{"sensor": 3, "lun": 0, "name": null, "key": "node.power"}]}`,
+		`numbers {name value baseline replaced waiting keys places {path pointer name}}`: `{"numbers": [
+			{"name": "mac", "value": "02:01", "baseline": "02:00", "replaced": false, "waiting": true, "keys": [
+				"q:/redfish/v1/Managers/1#/MACAddress", "q:/redfish/v1/Managers/1#/PermanentMACAddress"], "places": [
+				{"path": "/redfish/v1/Managers/1", "pointer": "/MACAddress", "name": "mac"},
+				{"path": "/redfish/v1/Managers/1", "pointer": "/PermanentMACAddress", "name": null}]},
+			{"name": "serial", "value": "S2", "baseline": "S1", "replaced": true, "waiting": false, "keys": ["q:card1.serial"],
+				"places": [{"path": "/redfish/v1/Chassis/1", "pointer": "/SerialNumber", "name": "serial"}]},
+			{"name": "part-number", "value": "P", "baseline": null, "replaced": true, "waiting": false,
+				"keys": ["q:card1.part-number"], "places": []},
+			{"name": "uuid", "value": "u", "baseline": "u", "replaced": false, "waiting": false,
+				"keys": ["q:/redfish/v1/Systems/1#/UUID"], "places": []},
+			{"name": "serial", "value": "N/A", "baseline": "", "replaced": false, "waiting": false,
+				"keys": ["q:/redfish/v1/Chassis/2#/SerialNumber"], "places": []}]}`,
+		`baselineFrozen components {replaced controllers {controller}}`: `{"baselineFrozen": true, "components": [
+			{"replaced": true, "controllers": []}, {"replaced": false, "controllers": [{"controller": "bmc"}]},
+			{"replaced": false, "controllers": []}, {"replaced": false, "controllers": []}]}`,
+		`controllers {component {component}}`: `{"controllers": [{"component": {"component": "chip1"}}, {"component": null}]}`,
 		// What is asked for by a kind, a path or keys.
+		`numbers(changed: true) {value} same: numbers(changed: false) {value}`: `{"numbers": [{"value": "02:01"}, {"value": "S2"},
+			{"value": "N/A"}], "same": [{"value": "P"}, {"value": "u"}]}`,
+		`number(key: "q:/redfish/v1/Managers/1#/PermanentMACAddress") {value state {key}}
+			none: number(key: "host.power") {name}`: `{
+			"number": {"value": "02:01", "state": [{"key": "q:/redfish/v1/Managers/1#/MACAddress"}]}, "none": null}`,
+		`numbers {owner {__typename ... on Controller {controller} ... on Computer {computer}}}`: `{"numbers": [
+			{"owner": {"__typename": "Controller", "controller": "bmc"}}, {"owner": {"__typename": "Component"}},
+			{"owner": {"__typename": "Component"}}, {"owner": {"__typename": "Computer", "computer": "host"}},
+			{"owner": {"__typename": "Machine"}}]}`,
 		`signals(kind: "temperature") {signal state {value validity} redfish {pointer}}`: `{"signals": [{"signal": "card1.temp0",
 			"state": [{"value": null, "validity": "unpowered"}], "redfish": [{"pointer": "/Reading"}]}]}`,
 		`components(kind: "psu") {component} none: components(kind: "x") {component}`: `{"components": [{"component": "psu1"}],
@@ -523,7 +574,7 @@ func TestVisitsAreCounted(t *testing.T) {
 		{"what a path leaves out", `{machine {redfish(path: "x") {key}}}`, 1 + 5},
 		{"keys and what they leave out", `{machine {redfish(keys: ["a", "b"]) {key}}}`, 1 + 2 + 5},
 		{"keys of sensors", `{machine {ipmi(keys: ["a", "b"]) {key}}}`, 1 + 2 + 3},
-		{"every key", `{machine {state {key}}}`, 1 + 9},
+		{"every key", `{machine {state {key}}}`, 1 + 11},
 		{"keys that are not there", `{machine {state(keys: ["a", "b", "host.power"]) {key}}}`, 1 + 3},
 		{"keys of a part", card(`state(keys: ["a", "b"]) {key}`), 2 + 2},
 		{"a list of texts", card(`firmware`), 2 + 2},
@@ -535,18 +586,21 @@ func TestVisitsAreCounted(t *testing.T) {
 			2 + 1 + 1 + 2 + 1 + 1 + 1},
 		{"functions", `{machine {functions {parent {id} behind {id} computer {computer} component {kind}}}}`,
 			1 + 3 + 1 + 1 + 3 + 1},
+		{"the numbers that changed", `{machine {numbers(changed: true) {name}}}`, 1 + 5},
+		{"what a number leads to", `{machine {number(key: "q:card1.serial") {keys places {number {name}} owner {__typename}}}}`,
+			2 + 1 + 1 + 1 + 1},
 		{"where a key is shown", `{machine {state(keys: ["host.power"]) {redfish {key} ipmi {key}}}}`, 1 + 1 + 1 + 1},
 		{"what is shown", `{machine {ipmi {controller {controller} state {key} signal {kind}}}}`, 1 + 3 + 3 + 3 + 1},
-		{"as many names as are free", `{machine {state {` + numbered(15, "a%d:key ") + `}}}`, 10},
-		{"one more", `{machine {state {` + numbered(16, "a%d:key ") + `}}}`, 20},
+		{"as many names as are free", `{machine {state {` + numbered(15, "a%d:key ") + `}}}`, 12},
+		{"one more", `{machine {state {` + numbered(16, "a%d:key ") + `}}}`, 24},
 		{"colons in keys", `{machine {state(keys: [` + strings.Repeat(`"q:a\":" `, 40) + `]) {key}}}`, 41},
-		{"names after a comment", "{machine {state { #\"\n" + numbered(16, "a%d:key ") + `}}}`, 20},
-		{"colons in a comment", "{machine {state { # " + strings.Repeat("a:b ", 40) + "\nkey}}}", 10},
+		{"names after a comment", "{machine {state { #\"\n" + numbered(16, "a%d:key ") + `}}}`, 24},
+		{"colons in a comment", "{machine {state { # " + strings.Repeat("a:b ", 40) + "\nkey}}}", 12},
 		{"names beside a block of text", `{machine {n: component(name: """ " """) {kind} state {` + numbered(15, "a%d:key ") +
-			`} component(name: """ " """) {kind}}}`, 20},
-		{"a name as long as is free", `{machine {state {` + strings.Repeat("a", 20+63) + `:key}}}`, 10},
-		{"a longer one", `{machine {state {` + strings.Repeat("a", 20+64) + `:key}}}`, 20},
-		{"one in other letters", `{machine {state {` + strings.Repeat("\u00e9", (20+64)/2) + `:key}}}`, 20},
+			`} component(name: """ " """) {kind}}}`, 24},
+		{"a name as long as is free", `{machine {state {` + strings.Repeat("a", 20+63) + `:key}}}`, 12},
+		{"a longer one", `{machine {state {` + strings.Repeat("a", 20+64) + `:key}}}`, 24},
+		{"one in other letters", `{machine {state {` + strings.Repeat("\u00e9", (20+64)/2) + `:key}}}`, 24},
 	} {
 		if got := visits(c.question, nil); got != c.want {
 			t.Errorf("%s counts %d visits, want %d", c.name, got, c.want)
@@ -560,7 +614,7 @@ func TestVisitsAreCounted(t *testing.T) {
 
 // The presentation and the digests are made for a question that asks for them, once, and nothing is kept of any question.
 func TestOnlyWhatIsAskedForIsMade(t *testing.T) {
-	made, digested := 0, 0
+	made, digested, numbered := 0, 0, 0
 	var parts weak.Pointer[operator.StructureComponent]
 	var places weak.Pointer[operator.RedfishPlace]
 	of := func() Machine {
@@ -573,23 +627,26 @@ func TestOnlyWhatIsAskedForIsMade(t *testing.T) {
 			return p
 		}
 		m.Digests = func() (string, string) { digested++; return "ab", "cd" }
+		has := m.Numbers
+		m.Numbers = func() []operator.MachineNumber { numbered++; return has() }
 		parts = weak.Make(&m.Structure.Components[0])
 		return m
 	}
 	for _, c := range []struct {
-		question             string
-		presented, digesting int
+		question                        string
+		presented, digesting, numbering int
 	}{
 		{`{machine {components {` + everything("Component", 1) + ` board {kind} fedBy {source}}
-			state {key owner {__typename}}}}`, 0, 0},
-		{`{machine {structureDigest}}`, 0, 1},
-		{`{machine {functions {id} redfish {key} ipmi {key} state {redfish {key}}}}`, 1, 0},
+			state {key owner {__typename}}}}`, 0, 0, 0},
+		{`{machine {structureDigest}}`, 0, 1, 0},
+		{`{machine {functions {id} redfish {key} ipmi {key} state {redfish {key}}}}`, 1, 0, 0},
+		{`{machine {numbers {value owner {__typename}} state {number {value}}}}`, 0, 0, 1},
 	} {
-		made, digested = 0, 0
+		made, digested, numbered = 0, 0, 0
 		ask(t, of(), c.question)
-		if made != c.presented || digested != c.digesting {
-			t.Errorf("%s makes %d presentations and %d digests, want %d and %d", c.question, made, digested, c.presented,
-				c.digesting)
+		if made != c.presented || digested != c.digesting || numbered != c.numbering {
+			t.Errorf("%s makes %d presentations, %d digests and %d lists of numbers, want %d, %d and %d", c.question, made,
+				digested, numbered, c.presented, c.digesting, c.numbering)
 		}
 		runtime.GC()
 		if parts.Value() != nil || places.Value() != nil {

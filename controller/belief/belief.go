@@ -507,6 +507,16 @@ func (b *Machine) ClearAll() {
 	b.showHistory()
 }
 
+// Renew has the controller hold nothing apart from the machine and nothing armed, as one that was just put in: what the one
+// before it deferred never lands.
+func (b *Machine) Renew() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held = empty()
+	b.cleared++
+	b.dirty, b.shown = false, b.asShown()
+}
+
 // Report is what the controller holds apart from the machine, and where it differs.
 type Report struct {
 	Controller string     `json:"controller"`

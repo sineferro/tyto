@@ -115,7 +115,9 @@ var callTexts = map[string]callText{
 		text: "Gives the PCI functions that the operating systems find with every part in and working, and where the " +
 			"controllers show each state key, over Redfish and IPMI. Firmware that takes effect can change this, and " +
 			"`presentationDigest` with it. A controller that runs from its own firmware image is left out, as only " +
-			"that firmware knows what it shows.",
+			"that firmware knows what it shows. Beside it are the serial numbers, addresses and other numbers of this " +
+			"machine's hardware, each with its owner, its places and the number that it started with. No change of these " +
+			"gives another digest.",
 	},
 	"graphql": {
 		group: groupMachine, summary: "Ask about the machine in GraphQL",
@@ -189,15 +191,61 @@ var callTexts = map[string]callText{
 		group: groupParts, summary: "Put a new part in place of one",
 		text: "Puts another part of the same kind in the place of one, with a serial number of its own. The faults " +
 			"of the old one go with it: a bad seat, a poor health, a hold on its signals. So do its attestation " +
-			"symptoms and the firmware that waited.",
-		example: `{"component":"gpu1","serial":"S0002"}`, refuses: []string{"bad-body", "invalid"},
-		means: map[string]string{"invalid": "The machine has no such part, or states no serial number for it, or the " +
-			"part cannot have the serial number or the identity given."},
+			"symptoms and the firmware that waited. A new BMC, or another controller, holds nothing of the old one's: no " +
+			"account that a client made, setting, certificate, log entry, session, task or update. The computers run on. " +
+			"One that runs its firmware in an emulator starts from a fresh copy of its image.",
+		example: `{"component":"gpu1","serial":"S0002"}`,
+		refuses: []string{"bad-body", "invalid", "contradicted", "too-many-numbers", "emulated-own-number"},
+		means: map[string]string{
+			"bad-body": "The body does not have the form of the call, or it has no `serial` for a part that the machine " +
+				"does not have, or states no serial number for.",
+			"invalid": "The machine has no such part, or states no serial number for it, or the part cannot have the " +
+				"serial number, the identity or the numbers of resources given.",
+			"emulated-own-number": "The new controller runs its firmware in an emulator, and the firmware has that number of " +
+				"its own. The answer names it.",
+		},
+	},
+	"machine-baseline": {
+		group: groupParts, summary: "Take the present numbers as those of the start",
+		text: "Has the parts that are in, and the numbers that the hardware has now, count as those that the machine started " +
+			"with: the serial number of such a part brings it back after another took its place. It changes no number, and " +
+			"`machine-changes` tells of it by the key `q:node.baseline`, whose value goes up by 1. " +
+			"Until the first boot of a computer, or this call, `machine-identity` changes the numbers of the start itself.",
+		example: `{}`, refuses: []string{"bad-body", "baseline-frozen"},
+	},
+	"machine-identity-read": {
+		group: groupParts, summary: "Read the numbers of the hardware",
+		text: "Gives every number that `machine-identity` can change, as it is now: the serial and part numbers, UUIDs, " +
+			"MAC addresses and GUIDs of the parts, and the numbers that resources show and no part has, such as the MAC " +
+			"address of a BMC's own interface. What it gives can be sent back as it is, which changes nothing.",
+	},
+	"machine-identity": {
+		group: groupParts, summary: "Change the numbers of the hardware",
+		text: "Gives the hardware that is in the machine other numbers. It is the same hardware: nothing is taken out or " +
+			"loses its power, and its faults, holds and firmware stay. What is not named stays, but that the other " +
+			"addresses of a part whose address changes move with it, as far apart as they are, unless they are named " +
+			"too. A number that a resource shows and that is a part's changes the part's. One that is no part's changes " +
+			"wherever the capture has the same one. All of them are taken or none, and the answer has the numbers of the " +
+			"parts and the resources named. A computer that runs has them from its next " +
+			"power-on or reset, but for a reboot by its own OS. A controller that runs its firmware in an emulator has " +
+			"the addresses under `waiting` from its next start: this call does not start it again.",
+		example: `{"parts":{"nic1":{"mac.P1":"02:00:5E:00:30:01"}},"resources":{` +
+			`"/redfish/v1/Managers/1/EthernetInterfaces/1":{"mac":"02:00:5E:00:40:01"}}}`,
+		refuses: []string{"bad-body", "invalid", "contradicted", "too-many-numbers", "emulated-own-number"},
+		means: map[string]string{
+			"invalid": "The part or the resource named has no such number, or the text given is none of that kind. The body " +
+				"has which, and never the text.",
+			"emulated-own-number": "The number is one of a controller's own, and that runs its firmware in an emulator. The " +
+				"firmware keeps this number itself or makes it up, and the board has no place where tyto could give it one: no " +
+				"network port, and no field of an EEPROM that tyto plays. The numbers of the system, the chassis, the parts " +
+				"and the computer's interfaces are the machine's, and can be changed.",
+		},
 	},
 	"machine-remove": {
 		group: groupParts, summary: "Take a part out",
 		text: "Takes a part out of the machine, with all that it carries. It is absent until `machine-reseat` or " +
-			"`machine-replace`. A flash of it is cut off.",
+			"`machine-replace`. A flash of it is cut off. A BMC that is out answers nothing, and the computers run on. " +
+			"The emulator of one that runs its firmware in one is stopped until it is back.",
 		example: `{"component":"gpu1"}`, refuses: []string{"bad-body", "invalid"},
 	},
 	"machine-misseat": {
@@ -345,21 +393,23 @@ var callTexts = map[string]callText{
 	"controller-clocks": {
 		group: groupControllers, summary: "Read the clocks of the controllers",
 		text: "Gives the instant that each simulated controller takes it to be. That differs from the node's clock " +
-			"where the time of a controller was set, or was lost.",
+			"where the time of a controller was set, or was lost. A controller that is out of the machine, simulated or not, " +
+			"has a `reason` in place of it.",
 	},
 	"controller-reset": {
 		group: groupControllers, summary: "Reset a controller",
 		text: "Resets a controller. It answers nothing while it boots, its sessions end unless its platform keeps " +
-			"them, and firmware that waits for its reset becomes active. The computers run on.",
+			"them, and firmware that waits for its reset becomes active. The computers run on. A controller that runs its " +
+			"firmware in an emulator is started again with the addresses that `machine/identity` has under `waiting`.",
 		example: `{"controller":"bmc"}`,
-		refuses: []string{"bad-body", "no-controller", "controller-lost", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-controller", "controller-lost", "absent", "bmc-emulated-simulated"},
 	},
 	"controller-factory-default": {
 		group: groupControllers, summary: "Reset a controller to factory",
 		text: "Resets a controller and clears what was stored in it. The settings that clients made go, the " +
 			"accounts are those that it started with, and there is no lockdown.",
 		example: `{"controller":"bmc"}`,
-		refuses: []string{"bad-body", "no-controller", "controller-lost", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-controller", "controller-lost", "absent", "bmc-emulated-simulated"},
 	},
 	"controller-lockdown": {
 		group: groupControllers, summary: "Lock the BMC against writes",
@@ -393,7 +443,7 @@ var callTexts = map[string]callText{
 		text: "Has a controller write an entry to one of its logs, such as its event log, with nothing in the " +
 			"machine that caused it. The controller set names the entries that a log can have.",
 		example: `{"controller":"bmc","log":"sel","entry":"note"}`,
-		refuses: []string{"bad-body", "no-controller", "no-log", "no-log-entry", "not-logged",
+		refuses: []string{"bad-body", "no-controller", "no-log", "no-log-entry", "not-logged", "absent",
 			"bmc-emulated-simulated", "hmc-emulated-simulated"},
 	},
 	"controller-apply-fails": {
@@ -443,7 +493,7 @@ var callTexts = map[string]callText{
 		text: "Puts the Redfish or the IPMI service of a controller in a state, such as stuck, until another is set " +
 			"or the time given is over. The machine and the rest of the controller go on.",
 		example: `{"controller":"bmc","surface":"redfish","state":"stuck","for":"1m"}`,
-		refuses: []string{"bad-body", "no-controller", "no-surface", "surface-absent", "controller-dark",
+		refuses: []string{"bad-body", "no-controller", "no-surface", "surface-absent", "absent", "controller-dark",
 			"bmc-emulated-simulated"},
 	},
 
@@ -580,9 +630,12 @@ var reasonTexts = map[string]reasonText{
 	"bad-body": {400, "The body is not of this call's form, or a value in it is out of its range."},
 	"bad-request": {400, "The call is refused for a cause that has no word of its own, such as a value that is " +
 		"out of its range."},
-	"invalid":       {400, "The machine does not have what the call names, or it cannot have the value given."},
-	"no-controller": {400, "The node has no such controller."},
-	"no-computer":   {400, "The node has no such computer."},
+	"invalid":          {400, "The machine does not have what the call names, or it cannot have the value given."},
+	"no-controller":    {400, "The node has no such controller."},
+	"contradicted":     {400, "Two texts are given for what is one number."},
+	"baseline-frozen":  {409, "A computer has booted, or the call was made before, and `again` was not given."},
+	"too-many-numbers": {409, "The machine would hold more numbers than a snapshot can."},
+	"no-computer":      {400, "The node has no such computer."},
 	"call-not-taken": {400, "The controller does not take this call. Only the BMC does, and an apply can fail only " +
 		"where it powers a computer."},
 	"no-component":     {400, "No controller that this is for flashes such a component."},
@@ -605,6 +658,7 @@ var reasonTexts = map[string]reasonText{
 	"too-much": {400, "The question visits more than 30000 parts, keys and places, each counted as often as it comes by it, " +
 		"has more than 1000 fields or more than 16 operations and fragments, asks for more than some 2 MiB, or has so many " +
 		"variables, spreads and lists that it would take long to check."},
+	readOnly:   {403, "The token may only read, and this call is the admin's alone. Its body was not read."},
 	graphqlOff: {404, "The node was started with `--graphql=false`."},
 	"no-act":   {400, "There is no such act on this node, or it is one that no schedule entry can make."},
 	"too-late": {400, "The act would be due more than 720 hours ahead, or after the last instant that the " +
@@ -618,7 +672,7 @@ var reasonTexts = map[string]reasonText{
 	"dark":               {409, "A flash left a part that the image is for dead, and it has to be replaced first."},
 	"guest-console":      {409, "The software of a virtual machine, or a program, writes this console itself."},
 	"not-running":        {409, "The computer is not running, so nothing writes to its console."},
-	"absent":             {409, "The part is out of the machine."},
+	"absent":             {409, "The part, or the controller that the call is on, is out of the machine."},
 	"host-vm-clock":      {409, "The computer runs in a virtual machine, whose clock the node cannot move."},
 	"bmc-emulator-clock": {409, "The BMC runs its firmware in an emulator, whose clock the node cannot move."},
 	"bmc-emulated-request": {409, "The BMC runs its firmware in an emulator, whose requests and answers the node " +
@@ -626,6 +680,8 @@ var reasonTexts = map[string]reasonText{
 	"bmc-emulated-simulated": {409, "The BMC runs its firmware in an emulator, and this call is only for a simulated " +
 		"one."},
 	"hmc-emulated-simulated": {409, "The HMC runs its firmware in an emulator, and this call needs a simulated one."},
+	"emulated-own-number": {409, "The controller runs its firmware in an emulator, and the firmware has the " +
+		"number of its own."},
 	"host-on": {409, "The computer runs in a virtual machine and is on, or its power is changing. Turn " +
 		"it off first."},
 	"snapshot-host-on": {409, "The snapshot has a computer on, or its power changing, that runs in a virtual " +
@@ -647,7 +703,7 @@ var reasonTexts = map[string]reasonText{
 	"no-phases":         {409, "No controller that this is for runs its updates in phases."},
 	"surface-absent":    {409, "The controller has no such surface at the bundle that the node is at."},
 	"controller-lost": {409, "The controller runs its firmware in an emulator that was lost or did not start. " +
-		"An AC cycle starts it again."},
+		"An AC cycle, a reseat or a replacement of its part starts it again."},
 	"controller-dark": {409, "The part that holds the controller's own firmware is dead."},
 	"schedule-full":   {409, "256 acts wait already, which is the most that can."},
 	"not-pending":     {409, "The act does not wait any more: it is being made, or it is over."},

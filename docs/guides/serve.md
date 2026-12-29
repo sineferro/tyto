@@ -22,6 +22,8 @@ Build tyto first, from the repository root, with `go build`. The commands below 
   or `::1`; not a name) or `unix:<path>`, `serve` draws a token from the system's random source and prints it once on
   standard output, as `token <value>` after the addresses; it is in no log, status or file that `serve` writes, but
   whoever reads that output, or a file it is redirected to, has it. On any other address `serve` exits 2 without it.
+- **Tokens that may only read**, if you want any. `TYTO_ADMIN_READ_TOKEN` gives one, or the file that `--admin-read-token-file`
+  names gives up to 64, but not both: see [operator.md](operator.md#a-token-that-may-only-read).
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
   roost `--roost` names.
 
@@ -213,7 +215,11 @@ The file is YAML, and an unknown key is refused:
 | `directory` | where the node keeps its files; required |
 | `network` | where the first network card leads, a mapping ([below](#the-guests-network)); left out, nowhere |
 | `cards` | where each network card leads and its speed, a mapping in place of `network` ([below](#each-card-of-its-own)) |
+| `unlisted-cards` | network cards that Redfish shows nothing of, a list ([below](#cards-that-redfish-does-not-show)) |
 | `slots` | what is in the guest's PCIe slots, a mapping by number ([below](#the-guests-pcie-slots)); left out, there is no slot |
+| `virtio-console` | the path of the unix socket at which another program listens for a console more of the guest ([below](#a-console-more)); left out, there is none |
+| `virtio-ports` | virtio serial ports of the guest, a list, each with another program at its other end ([below](#ports-for-other-programs)); left out, there is none |
+| `orders` | the path of the unix socket at which another program has orders for the computer ([below](#orders-from-another-program)); left out, there is none |
 | `state-port` | `true` for a port on which the guest reads the state of its machine ([below](#the-state-of-the-machine-in-the-guest)); left out, there is none |
 | `pci-layout` | `true` to show the guest the PCI layout that the platform tree has for the computer ([below](#the-pci-layout-in-the-guest)); left out, it has its own devices alone |
 
@@ -274,7 +280,8 @@ default and never made up, and a UUID that is not in the 8-4-4-4-12 form is left
 The program makes these tables as it starts, so the guest goes on with the ones it has until it has a new process. The node
 reads the values again at each power-on, and at each reset that a client, the operator or the machine makes: where one is
 another by then, the reset ends the program and starts it, in place of asking it to reset the guest. So an asset tag or serial
-number that a client writes, the serial number of a chassis that `machine-replace` puts in, and what a restored snapshot or a
+number that a client writes, the serial number of a chassis that `machine-replace` puts in, a serial number or UUID that
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware) gives, and what a restored snapshot or a
 move to another bundle brings are there from that boot on. A value that a table cannot carry is left out then too, and stops
 nothing. Where the reset itself makes firmware active, and that moves the node to a bundle that shows another identity, the
 guest of that boot can still have the old one, as the node moves only once the reset is made: it gets the new one at the next
@@ -308,9 +315,12 @@ EthernetInterface of the system that the served tree holds, in the order of the 
 `0x10.7`. A card's address is the interface's `MACAddress`, or else its `PermanentMACAddress`; an interface that is `Absent`,
 or has no unicast address of its own, or repeats one that an earlier has, is no card, and each replica of `--count` has the
 addresses its own tree serves. Where a row of the platform gives the address to a part, the card has that of the part in the
-machine as QEMU starts: after a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers) the guest that runs keeps the old
-one until QEMU starts anew, at its next power-on at the latest, and the boot entries of the card are then at the new one, in their
-order. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
+machine as QEMU starts. After a [`machine-replace`](operator.md#a-new-part-has-its-own-numbers), or a
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware), which reaches an address with no such row too, the guest that
+runs keeps the old one. It has the new one from its next power-on or reset that a client, the operator or the machine makes, as
+with its [identity](#the-guests-identity-and-disks): such a reset ends QEMU and starts it again. The boot entries of the card are
+then at the new address, in their order. A reboot by the guest's own OS keeps the old one, unless the boot has a request or an
+order to be given. A machine that shows no card has one, with the address `52:54:00:12:34:55` plus the node's number. At most eight cards are
 given: the rest are listed among the run's divergences, as `host-boot`, with the words "network cards with no room", for as long
 as the guest lives.
 
@@ -369,6 +379,23 @@ The sockets carry frames and no state of the link, which each node is told: that
 the other end has no power by `machine-link` or `machine-links`, so that neither undoes the other. An HTTP
 boot of a card has the address of the card's own entry.
 
+#### Cards that Redfish does not show
+
+`unlisted-cards` gives the guest cards that the machine has no EthernetInterface for, as one that a management card shows to the
+computer that it is in:
+
+```yaml
+unlisted-cards:
+  - {mac: "02:00:5e:00:20:01", socket: run/%n.net, peer: run/%n.net-peer}
+```
+
+Each is virtio and one end of a cable, with `socket` and `peer` as [above](#each-card-of-its-own), and all three keys are
+required. They come at the PCI functions after those of the machine's cards, none of which moves, and with these they are at
+most eight: a file that gives more than there is room for is refused with exit 2, as is one that gives a card the `mac` of
+another card of the guest. With `--count` each node's card has the same `mac`. No act of the operator is of such a card, no boot
+option stands for it, and nothing that a client reads names it. The guest's firmware tries to boot from it as from any card,
+after the others. The `mac` of a card that is put in later, as a part of the machine, is not compared with it.
+
 ### The guest's PCIe slots
 
 `slots` puts a PCI device that another program serves by vfio-user into a slot of the guest, whose own driver then finds it:
@@ -403,12 +430,19 @@ be [told which part it is](#a-device-that-is-told-which-part-it-is).
   it. The slot is named among the run's divergences, as `host-boot`, with the words "slot 1 with no program at its socket", until
   the next start, and the log names the path as the cause of the loss. The node looks without connecting.
 - **The program ends while the guest runs.** The guest runs on with a device whose reads and writes fail, as if it had gone dead
-  in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on. A
-  reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above, with the slot named the same way.
+  in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on, and
+  no divergence says so. To have the device back at once, `machine-reseat` the [part](#a-slot-with-a-part) of the slot; a guest
+  that does not let go of the dead device then has the new one from its next reset on. Without a part power the computer off and
+  on, as a reset keeps the connection. A card that serves two computers is gone from both, so do it for each: reseat the card in
+  the one, and power the other off and on. A reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above,
+  with the slot named the same way. A program that ends in the middle of a request can end QEMU too. The project's QEMU runs on
+  through both from release `11.2.0-sineferro-4` on.
 - **The program is stopped, but not dead.** Its socket is still there, so no slot is named. At a power-on QEMU gives up on a
-  program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
-  runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
-  seconds that the node gives QEMU to answer, and the host is lost: the computer turns off.
+  program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that runs,
+  each access of the guest to the device waits 5 seconds in QEMU, in 11.1 and in 11.2. A reset then does not come to an end in the
+  10 seconds that the node gives QEMU to answer, and the host is lost: the computer turns off. If the program goes on and answers
+  late, the device goes on too with the project's QEMU from release `11.2.0-sineferro-4` on, and a network card's driver makes its
+  interface anew. With an older one the device is dead as above.
 
 #### A slot with a part
 
@@ -421,8 +455,8 @@ slots:
 ```
 
 The device is then in the guest for as long as the part works: it and all that carries it are in, it has power, no interrupted
-flash left it dark, and its link is up where it has one. A part that the machine does not have, or that two slots name, is
-refused with exit 2.
+flash left it dark, and its link is up where it has one. A part that the machine does not have is refused with exit 2. Several
+slots may name one part, whose card then has [a device in each](#slots-with-one-part).
 
 - **It goes once the guest lets go of it.** Any act or fault that takes the part out, its power or its link has the guest asked for
   the device by ACPI, as for an orderly removal. The device works until the guest's operating system has let go of it, which takes
@@ -463,10 +497,33 @@ refused with exit 2.
   below them, are not shown, as the slot has the device. The ports of the layout above them stay, with nothing behind them. The
   `divergences` count what is left out.
 
+#### Slots with one part
+
+A card may show a computer more than one device: a network port, and another function by which its management is reached. Give
+each a slot of its own, and all of them the `part`:
+
+```yaml
+slots:
+  1: {part: card1, vfio-user: run/card, control: run/card.control}
+  2: {part: card1, vfio-user: run/card.management}
+```
+
+- **They go out together.** The guest is asked for each of them, and has each until it has let go of that one.
+- **They come in together**, in the order of the slots, once the guest has let go of all of them and a program listens at the
+  socket of each. Until then all are out, and each slot has its word among the divergences: the one that is waited for its own,
+  as above, and any other "slot 2 without its device, as it comes with that of slot 1".
+- **One of them at most has `control`**, and speaks for all: the program is told once, before the first connection. Two are
+  refused with exit 2. With `control` a program that is missing at any of the sockets keeps no host from starting, but the host
+  has none of the devices then. Without it the host does not start.
+- **One with virtual functions** keeps the others out with it, until QEMU next starts for the host.
+- **A device that QEMU refuses** keeps none of the others out, and its slot says so. A program that ends while the guest runs
+  leaves each device that it served as in any slot.
+
 #### A device that is told which part it is
 
 A device that another program serves has a serial number and addresses of that program's own. The machine has others for the part:
-Redfish and IPMI show those, and `machine-replace` [gives the part new ones](operator.md#a-new-part-has-its-own-numbers). With
+Redfish and IPMI show those, and `machine-replace` [gives the part new ones](operator.md#a-new-part-has-its-own-numbers), or
+`machine-identity` [other ones](operator.md#change-the-numbers-of-the-hardware). With
 `control` the node tells the program, before each connection, which part its device is, so that the guest finds the card that the
 BMC shows:
 
@@ -477,7 +534,8 @@ slots:
 
 `control` is the path of a second unix socket of the same program, with the rules of `vfio-user`: `%n` in it, at most 107 bytes,
 and no other device's. It needs `part`, as the numbers are a part's, and takes no `%f`: a device with virtual functions has one
-control socket for all of them. Another mapping is refused with exit 2. Without the key nobody is told anything.
+control socket for all of them, and so has a part with several slots. Another mapping is refused with exit 2. Without the key
+nobody is told anything.
 
 **The call**, for whoever writes such a program (cuckoo is one): HTTP/1.1 over that socket, in a connection of
 its own.
@@ -490,10 +548,11 @@ Content-Type: application/json
  "guid":"02:00:5e:03:00:00:30:01","nodeGuid":"02:00:5e:03:00:00:30:00"}
 ```
 
-`mac` and `guid` are those of the part's first port, by the ports' names in the roost, in lower case with colons: a card's
-others follow from them. The GUID is that of the port whose MAC address is told, where that port has one. `nodeGuid` is the
-card's own GUID, which an InfiniBand driver shows as `node_guid`. Any member may be left out, and what is left out stays as the
-program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
+`mac` and `guid` are those of the part's first port, by the ports' names in the roost, in lower case with colons: a card's others
+follow from them. The GUID is that of the port whose MAC address is told, and is told only where the machine has one for that
+port: else the device keeps its own, beside the new MAC address. `nodeGuid` is the card's own GUID, which an InfiniBand driver
+shows as `node_guid`. Any member may be left out, and what is left out stays as the program has it: `{}` changes nothing, and is
+sent for a part without numbers. The status alone decides:
 
 | status | what it says | what the node does |
 |---|---|---|
@@ -508,6 +567,10 @@ program has it: `{}` changes nothing, and is sent for a part without numbers. Th
   before it. The call is made before every connection, so nothing has to be kept over a new start of the program.
 - **It is the identity and nothing else.** What the device keeps in its flash, its firmware, its settings and the faults that you
   gave it stay: the node says who the card is, and does not make it a new one.
+- **A card with a computer of its own**, which runs whether the host does or not, may be one whose program answers 409 to new
+  numbers for as long as that computer is on. Numbers that `machine-identity` or `machine-replace` gave then do not reach it: the
+  node asks again until the 5 seconds of a start are up, and the host starts without the card. It is asked every half second from
+  then on, and the card comes once its computer is off or the old numbers are given back.
 - **What is told** is what the machine has of the part that the slot names, at that moment: `q:card1.serial`, `.part-number`,
   `.guid`, and `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by
   `board`, or that carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent
@@ -515,8 +578,11 @@ program has it: `{}` changes nothing, and is sent for a part without numbers. Th
   made up: the device goes on with the one that it was told last, of the part before too, or with its own if it was told none.
 - **When.** At each start of QEMU for the host, before it, and before a part that is back is put in. The run that proves the
   settings tells nobody. Another [bundle](operator.md#move-to-another-bundle) may show a number that the one before had no row
-  for: the program is told it at the next connection. A restore needs the computer off, so the next power-on tells what was
-  restored.
+  for: the program is told it at the next connection. So a number that `machine-identity` changes reaches the device as the host
+  next starts, and not before: until then the guest has the old one, and the BMC shows the new. If the card has a computer of its
+  own, that start has the card let go by it and restarts it once. So change numbers while you set the machine up, before the first
+  start. The part that `machine-replace` puts in is told at once, as the guest lets go of the old one. A restore needs the
+  computer off, so the next power-on tells what was restored.
 - **A program that is not there, or does not answer**, keeps no host from starting, unlike one without `control`: the slot is
   empty then, and the device comes later as that of a part that is back. All control sockets together have 5 seconds as the host
   starts, and what is asked of the computer meanwhile waits. A device with virtual functions cannot come later: it is out until
@@ -676,13 +742,175 @@ their own: 12".
 A bus 00 with a host bridge at `00:00.0`, as a PC has, is the guest's bus 00, and what collides there is left out. It is not moved,
 because on a further root bus only ports can be shown, and its endpoints would all be gone.
 
+### A console more
+
+The guest's console is a serial port, which serial over LAN and the operator have. `virtio-console` gives it one more, for another
+program:
+
+```yaml
+virtio-console: run/%n.console
+```
+
+It is the path of a unix stream socket at which that program listens, with the rules of a card's `socket`: `%n` for the node's
+number, which more than one node needs, and no other device's path. The guest's firmware and a boot loader that uses its
+console, as GRUB does, write there too and read their keys there, on x86-64 and on aarch64. Linux has the console as
+`/dev/hvc0`. A kernel with `console=hvc0` writes its messages there, and systemd starts a login on it then; without that enable
+`serial-getty@hvc0.service` where you want one. What the guest writes comes over the socket as it is, and what the program
+writes is typed at the console. None of it is part of serial over LAN, of the console that the operator reads, or of a snapshot.
+
+The program may start after the guest and may come and go: QEMU, 9.2 or later, looks for it each second. What the guest writes
+while nobody is there is lost, and so may be what it writes faster than the program reads. The run of QEMU that proves the
+settings does not connect. The console is behind the controller at PCI `0x1b.0`, as the ports of the next section are.
+
+### Ports for other programs
+
+A program in the guest and one outside can have a line of their own, without a network: a virtio serial port, as guest agents
+use. `virtio-ports` is a list of them:
+
+```yaml
+virtio-ports:
+  - {name: org.example.agent.0, socket: run/%n.agent}
+```
+
+Linux has each as `/dev/virtio-ports/` and its `name` where udev runs, and else as the device in `/sys/class/virtio-ports` whose
+`name` is that. A name is of 1 to 64 letters, digits and `._:+=@-`, and begins with a letter or a digit. No two ports have one,
+and `tyto.state` is that of [the state port](#the-state-of-the-machine-in-the-guest). `socket` is the path of a unix stream
+socket at which the other program listens, with the rules of `virtio-console`'s. There are at most 29, and any other list is
+refused with exit 2.
+
+As with `virtio-console`, the program may start after the guest and may come and go, QEMU looks for it each second, the run that
+proves the settings does not connect, and what goes over the line is no part of a snapshot.
+
+While nobody listens, a program of a Linux guest that writes to its port waits, as at a pipe that is full: what it had begun to
+write arrives once the other program is there. One that opened the port with `O_NONBLOCK` gets `EAGAIN` in place of the wait,
+and one that reads gets the end of the file, so an agent that reads tries again. A reset from outside may start QEMU anew, and
+the program outside then sees its connection end and another come. (Linux 6.12, with the ports of QEMU 11.2.)
+
+### Orders from another program
+
+A device in a computer may do more than show itself: a management card can take the computer down, and have it start what the card
+gives it. `orders` names a program that has such orders:
+
+```yaml
+orders: run/%n.orders
+```
+
+It is the path of a unix stream socket at which the program listens and answers HTTP, with the rules of a card's `socket`. The node
+asks, and never the program:
+
+| the node asks for | the program answers with |
+|---|---|
+| `GET /v0/computer/orders` | at once, `{"number": 7}`: the number of its last order, which the node does not carry out; with `"held": true` where the computer is to be held as things stand, which it does carry out |
+| `GET /v0/computer/orders?after=7&wait=30s` | its last order, once that has another number than 7: `{"number": 8, "order": "boot", "arguments": "console=ttyS0"}`; or 204 once the wait is over |
+| `GET /v0/computer/boot/kernel?number=8`, and `initramfs` | the file, of the boot with that number; 409 once there is another order |
+| `POST /v0/card/power-cycle`, without a body, as the machine [loses its AC](#a-hold-is-the-programs) | 204, once whatever it held is let go of |
+
+The node asks for the first from when the computer is first on until it has the answer, and then only as the AC went or came back.
+`number` is a whole number from 0, which only tells one order from another: any other than the last is a new order. `arguments`
+may be left out where there are none. `order` is one of these:
+
+- **`hold`** ends the guest's process at once. The computer stays on, as the BMC sees it and goes on answering, and no guest
+  runs until the program orders a `boot` or a `reset`. [The hold is the program's](#a-hold-is-the-programs).
+- **`boot`** resets the computer, and its guest starts once from the kernel and the initramfs with `arguments` as its command
+  line, on the same firmware, disks, cards and slots. Linux sees `initrd=initrd` before the arguments. An initramfs that is an
+  empty file is none, and the guest starts without one. The guest's next reset, whoever asks for it, starts it from its disk as
+  ever, in a new process of QEMU.
+- **`reset`** resets the computer, as the BMC would.
+
+The machine carries out the reset of the last two: it is counted, its POST runs again, and where the machine refuses it, as in the
+middle of a power request, the order is over and the log says so. A boot override of the client is not used up by a `boot`, and
+waits for the boot after it. A reset that a client asked for just before does not take the place of the order's: the guest goes
+through both.
+
+Each order takes the place of the one before it, also of a `boot` that still waits for its files or for the machine's reset. The
+restore of a snapshot ends a `reset` or a `boot` that waits for the machine's reset; a `boot` whose files are still on their way
+goes on.
+
+A `boot` or a `reset` for a computer that is off is passed over, and is not kept: the computer's next start is from its disk.
+That goes for a boot whose files are on their way, or whose reset is yet to come, as the power goes. A `hold` is of the next
+start then.
+
+A boot whose files do not come, or come cut short, has the node ask for the last order at once. If that is another it is carried
+out; if it is the same, the files are asked for again after a second, and so on. So a program that has a newer order should cut
+a file that is on its way. A boot with a file that is [too large](../bounds.md#a-hosts-virtual-machine), or with arguments that
+are no command line, is over.
+
+Arguments are no command line where they are longer than 4 KiB or have a control character in them, as a newline at the end.
+Nobody tells the program of a boot that is over so: the node only asks, and says nothing back. What there is to see is a line in
+the node's log, `orders: order 8: a boot with arguments that no kernel takes`, that the files were never asked for, and a
+computer that was not reset. A guest that runs then runs on. A computer that was held stands without one until its next reset
+or power cycle, as the order has ended the hold. Give a new number to the order that puts it right.
+
+Where QEMU cannot start with the files, as with one of 2 GiB or more on x86-64, or the firmware refuses the kernel, as one that
+is an empty file or none at all, or the kernel crashes before it writes anything, the computer stands without a guest: the disk
+is not started in its place. The BMC has it on, with no system started. The program ordered a boot and holds nothing, so any
+reset or power cycle starts the guest from its disk then, as after a boot with a file that is too large where the computer was
+held. For that the node asks the firmware for its setup in such a boot, which the guest sees as the first bit of the EFI
+variable `OsIndications`; it is taken back before the next. The firmware does not say that it started a kernel, so the BMC has
+the system as started from the first line that the kernel or its system writes to the serial console, and as at the end of its
+POST for as long as they write none. Give the guest much more `memory` than the initramfs is large: one of 1.9 GiB did not start
+in 4 GiB, and did in 8.
+
+The program need not be there: the node asks again each second, and carries out an order that it has not seen once the program
+is back. It keeps the number that it had, so a program that is started again needs other numbers than before, larger or smaller.
+An answer with a new number and no `order` is that of a program that has begun anew and has none yet. The log has a line that
+begins `orders:` for each order, and one for what became of it where that is not what it says. Whoever can write to that
+socket's place decides what the guest runs, so keep it in a directory of your own.
+
+#### A hold is the program's
+
+A held computer is held for the program, as a management card keeps the computer that it is in down while it loads it. Whoever
+else acts on it changes nothing of that:
+
+- **A reset** by a client, the operator or the machine is carried out as far as the BMC sees it, and no guest starts. The log
+  says that the host is held still.
+- **Power off and on**, and a DC cycle, leave it held, once it is on again.
+- **A loss of the AC ends it**, as the device has its power from the machine: `machine-ac-loss` of the last feed, or an AC cycle.
+  The computer starts from its disk when it is next on, and not before. Every order from before the loss is over. The node tells
+  the program by `POST /v0/card/power-cycle`, also where the computer was off already. The whole card loses its power with that,
+  for another computer that has it too. As the AC is back it asks for the last order, and makes the call once more if the program
+  holds the computer again, for what it was asked for while there was no AC.
+- **A program that does not answer that call** within 5 seconds, or is not there, keeps no hold here. If it says that it holds the
+  computer once it answers again, it gets the call then. One that is stopped may carry out the first call as it goes on, when the
+  computer may be on already.
+- **A program that does not know the call**, and answers anything but 204, has its orders stand, a hold too. The log says so.
+- **The program's `boot` or `reset`** ends the hold as the order comes, also where the computer is off, or the boot comes to
+  nothing.
+- **A program that goes away** holds on. When it is back with the number that it had, nothing has changed.
+- **A program that has begun anew**, which answers with another number and no `order`, knows of no hold. The node has the
+  machine reset the computer if that stands without a guest for the program's orders, and it starts from its disk.
+
+If the program is gone for good, end the hold by hand. Be such a program for a moment, at the path that `orders` has for the
+node, with a number that was never used:
+
+```sh
+python3 - run/1.orders <<'EOF'
+import os, socket, sys, time
+if os.path.exists(sys.argv[1]):
+    os.remove(sys.argv[1])
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+s.listen()
+c, _ = s.accept()
+c.recv(4096)
+body = b'{"number": %d}' % time.time_ns()
+c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+c.close()
+os.remove(sys.argv[1])
+EOF
+```
+
+The node asks each second, so this ends at once, and the guest starts from its disk. Ending the node and starting it again does
+the same, but for the state of the machine, which begins anew: a node knows of no hold until a program tells it.
+
 ### The state of the machine, in the guest
 
 On a real server the operating system sees the machine that it runs on: a hot card, a link that has lost lanes, a part that is
 gone. With `state-port: true` a program in the guest can read it, over a virtio-serial port that needs no network and no
 controller that answers. The port is named `tyto.state`: Linux has it as `/dev/virtio-ports/tyto.state` where udev runs, and else
 as the device in `/sys/class/virtio-ports` whose `name` is that. Its controller is a device of the guest's own at PCI `0x1b.0`; no
-other device moves for it, and without the setting there is none.
+other device moves for it, and it is there for this setting, [`virtio-console`](#a-console-more) and
+[`virtio-ports`](#ports-for-other-programs) alone.
 
 What comes over it is lines, each one JSON object, in UTF-8:
 
@@ -809,7 +1037,8 @@ console's last text (64 KiB at most) is written to `console.log` in the controll
 directory, and the log says where. Each start removes the file of the start before.
 
 A controller that is lost stays so until an AC cycle, or AC lost and restored, starts it again: its process ended, its monitor
-broke, it could not be started, or its storage could not be built again. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
+broke, it could not be started, or its storage could not be built again. Taking it out and putting it back starts it too, and so
+does replacing it. Until then a reset of it changes nothing, whoever asks. The operator's `controller-reset` and
 `controller-factory-default`, made by a scenario or the schedule too, are refused with 409 and the reason `controller-lost`. A
 lost BMC refuses each Redfish connection and answers no IPMI datagram. What a client asks of a lost HMC through a simulated BMC
 gets the BMC's own not-ready answer.
@@ -896,6 +1125,16 @@ reset, whose registers the emulator has cleared by then: a set in the 5 s before
 on the machine, AC, buttons, the host, are the node's own and work as before, and the operator's reset of the BMC is a reset
 of the emulated machine, which ends the connections the firmware held.
 
+`machine-remove` of an emulated controller, or of a part that carries it, stops its emulator until `machine-reseat` or
+`machine-replace`, whatever else is done meanwhile, and the computer runs on. Put back, it starts on its flash as it left it; a
+new one starts from a fresh copy of the image ([emulate.md](emulate.md#take-an-emulated-controller-out)).
+
+The firmware has the MAC addresses of its network ports from the machine, each time it is started. Where
+[`machine-identity`](operator.md#change-the-numbers-of-the-hardware) gave one another address, the operator's reset, and a reboot
+that the firmware makes itself, end the emulator's process and start it again on the same flash, with the new network card and the
+new address in the boot environment. The node refuses connections until the service answers again. So the addresses that wait are
+taken at whichever start comes first, and a change by itself starts nothing.
+
 ### The host of an emulated BMC
 
 A recipe's `kcs` or `ssif` gives the host's virtual machine an IPMI interface to the firmware, and its `console` joins a
@@ -926,6 +1165,9 @@ start is held so, be it by power coming on, by a reset of the host or by one tha
 its controller's boot request at every POST; a reset that comes during a wait is part of that wait. A start that installs an
 image is not, nor one that the hardware keeps from running. Only a node that emulates its BMC does this: a start under a
 simulated controller is never held.
+
+With `post-codes` in the recipe the firmware is given the machine's POST codes on the host's port 0x80, in order, and no start of
+the host or request of its interface waits for that ([emulate.md](emulate.md#the-hosts-post-codes)).
 
 What the host writes to its serial console is typed at the firmware's port, and what the firmware writes to the port reaches the
 host as typed text, from the moment the node serves. Each direction holds a bounded amount, and the text that comes past it
@@ -1021,12 +1263,13 @@ With `--count` above 1 a node that is not in the run is refused.
 
 ### State the numbers of a part
 
-`--identity` names a YAML file of the numbers that parts of the nodes start with, any of their kind, real ones too:
+`--identity` names a YAML file of the numbers that the nodes start with, any of their kind, real ones too:
 
 ```yaml
 nodes:
   1:
     nic1: {serial: Real-nic-7, mac.P1: "02:11:22:00:30:01"}
+    /redfish/v1/Chassis/1: {part-number: Real-chassis-7}
   2:
     accel1: {uuid: 2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b}
 ```
@@ -1040,6 +1283,10 @@ numbers are those of [`machine-replace`](operator.md#a-new-part-has-its-own-numb
 `mac.<port>` and `guid.<port>`. The first card above has the port GUID `0211220300003001`, the node GUID `0211220300003000`
 and the second port's GUID `0211220300003002`, as they are that far apart in the capture.
 
+- **A key that begins with `/` is the path of a Redfish resource**, and has the numbers `mac`, `serial`, `part-number` and `uuid` that
+  the resource shows, as the `resources` of [`machine-identity`](operator.md#change-the-numbers-of-the-hardware) do and by the
+  same rules. It needs no row of the platform, so it reaches the BMC's own address and the serial number of the system. A number
+  that is a part's is stated of the part by it.
 - **The other addresses of a part follow one that is stated**, as in a new part. A stated serial number, part number or UUID leads
   nothing: beside it the addresses are as without the file.
 - **All else is as without the file**: the node's own with `--deployment-id` or `--count`, and the capture's for a single node.
@@ -1054,7 +1301,8 @@ and the second port's GUID `0211220300003002`, as they are that far apart in the
 - **Two parts that have one serial number** in the capture, as a card and its processor, are mostly one number to the machine,
   which has the name of one of them. State it of that one, and both show it. Stated of the other it is refused, and the message
   names the one to state.
-- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, a text that is no number of its
+- **Exit 2** is the answer to a number that no row gives the part, as it would show nowhere, one that the resource does not show, two
+  texts for one number, a text that is no number of its
   kind, has a control character or is longer than 4096 bytes, the MAC address of a group or a GUID that is made from one, a part
   or a node that is not in the run, and one address for two parts or ports. So it is to a serial or part number that a FRU
   inventory device of the node shows and cannot hold: one of a single character, of over 63, or outside Latin-1. On a node that
@@ -1064,7 +1312,10 @@ and the second port's GUID `0211220300003002`, as they are that far apart in the
   runs a guest: the computer's serial number and UUID and the cards' MAC addresses, which any user of this machine can read
   while it runs. A node of the file does not [move to another bundle](operator.md#move-to-another-bundle), as one of a
   deployment does not.
-- A BMC that `--emulate` runs shows what its own firmware reads, and not these.
+- **A controller that `--emulate` runs has them from its board**, from its first start on: the address of a network port that its
+  emulation file names, and the texts of a FRU device in an EEPROM. What its firmware shows of them is the firmware's own affair. A
+  number of the controller's own that the board has no place for is refused with exit 2. Those of the system, the chassis, the
+  parts and the computer's interfaces are the machine's and taken.
 
 Where a machine stands is not its identity. A platform tree that has a [`placement.yaml`][roost: roost.md#placementyaml] names
 what the machine shows of it, and `--place` gives it:
@@ -1209,13 +1460,15 @@ client in. A key file or a token file that is open to its group or others is ref
 
 ### Files that change while the node runs
 
-The certificate and its key are read again at each connection, and a token file at each request, so that they may be replaced
+The certificate and its key are read again at each connection, and each token file at each request, so that they may be replaced
 in place, as Kubernetes replaces a mounted secret, without a restart, which would cut the power of the simulated machine. Once
-a new token is good the old one is refused. A connection that is open keeps the certificate it was made with.
+a new token is good the old one is refused. In the file of `--admin-read-token-file` each token ends as its own line
+goes, and an empty file ends them all. Put a new file in its place in one step (`mv`): of one that is being written, a request
+may find only the first lines. A connection that is open keeps the certificate it was made with.
 
-A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match
-and a token that is too short change nothing: the last good one stays in use, and standard error says so once each time it
-goes bad. At the start the same is a usage error.
+A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match and
+a token that is too short, or one among those that may only read that is the admin's or there twice, change nothing: the last
+good one stays in use, and standard error says so once each time it goes bad. At the start the same is a usage error.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout

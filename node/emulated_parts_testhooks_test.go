@@ -31,6 +31,14 @@ import (
 // changes made, where any are given.
 func partsRig(t *testing.T, size string, changes ...machines.Change) (*emuNode, *emulated.Controller) {
 	t.Helper()
+	cfg, p := partsConfig(t, size, changes...)
+	e, _ := emuUp(t, cfg, p)
+	return e, e.n.bmc.(*emulatedBMC).Emulator()
+}
+
+// partsConfig is what partsRig serves.
+func partsConfig(t *testing.T, size string, changes ...machines.Change) (rig, *qemutest.Program) {
+	t.Helper()
 	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
@@ -44,8 +52,7 @@ func partsRig(t *testing.T, size string, changes ...machines.Change) (*emuNode, 
 	cfg := levelRig(t, "counted", append(changes, machines.Write(countedEmulation, file))...)
 	cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
 	cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
-	e, _ := emuUp(t, cfg, p)
-	return e, e.n.bmc.(*emulatedBMC).Emulator()
+	return cfg, p
 }
 
 // warmth is a batch of the machine that leaves the FRU device as it was: the card's temperature, at c.

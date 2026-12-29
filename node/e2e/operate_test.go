@@ -68,8 +68,8 @@ func TestOperatorActs(t *testing.T) {
 		t.Run("a node serves each act at the method and path its table gives", func(t *testing.T) {
 			s := servedMachine(t, m, bundleStep{Bundle: "b1"}, epoch)
 			for _, a := range operator.Acts() {
-				if code, _ := adminSend(t, s.r.n, a.Method, a.Path, `{}`); code != 400 {
-					t.Errorf("%s %s with an empty body = %d; want 400, not a route it lacks", a.Method, a.Path, code)
+				if code, _ := adminSend(t, s.r.n, a.Method, a.Path, `[]`); code != 400 {
+					t.Errorf("%s %s with a body of no act = %d; want 400, not a route it lacks", a.Method, a.Path, code)
 				}
 			}
 		})

@@ -182,9 +182,20 @@ func (p *Placement) Under(t *recorded.Tree) *recorded.Tree {
 	return under(t, by)
 }
 
-// Written is t with the JSON value at pointer of the resource at path, which is left as it is where it holds nothing there.
-func Written(t *recorded.Tree, path, pointer string, value []byte) *recorded.Tree {
-	return under(t, map[string][]written{trimmed(t.Kept(path)): {{pointer, value}}})
+// Value is a JSON value for a place.
+type Value struct {
+	Path, Pointer string
+	JSON          []byte
+}
+
+// Written is t with the values given, but for one of a place that holds nothing.
+func Written(t *recorded.Tree, values ...Value) *recorded.Tree {
+	by := map[string][]written{}
+	for _, v := range values {
+		path := trimmed(t.Kept(v.Path))
+		by[path] = append(by[path], written{v.Pointer, v.JSON})
+	}
+	return under(t, by)
 }
 
 func under(t *recorded.Tree, by map[string][]written) *recorded.Tree {

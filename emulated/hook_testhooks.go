@@ -22,7 +22,7 @@ type seams struct {
 	onHeld        func()       // the lines' goroutine has taken the power line's hold reaching its limit
 	onTurn        func()       // a request of the host waits for its turn at the interface
 	onReset       func()       // a reset has been taken off the monitor and handed on
-	onRebuilt     func()       // a reset to factory is over: the storage built, and the emulator started where it ran
+	onRebuilt     func()       // a reset to factory is over, or the storage of a controller that was renewed is gone
 	onConfirm     func()       // a read of the clock differs, and the wait for the read that confirms it is armed
 	onTimeSet     func()       // a set by the firmware has been handed to TimeSet
 	onPollWait    func()       // the readiness poll has armed the wait for its next try

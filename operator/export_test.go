@@ -17,10 +17,11 @@ type Registered struct {
 	ID, Method, Path string
 	Max              int64         // the cap the gate holds the body to
 	Timeout          time.Duration // what Huma will give the body to arrive, as it holds the operation
+	Readers          bool          // a token that may only read is enough
 }
 
 // Undescribed is n APIs over b, whose routes no document made so far describes, and what makes the document of each.
-func Undescribed(token func() string, b Backend, n int) (hs []http.Handler, documentOf []func() []byte) {
+func Undescribed(token func() Tokens, b Backend, n int) (hs []http.Handler, documentOf []func() []byte) {
 	apis.Clear()
 	for range n {
 		bl := newBuilder(b)
@@ -58,7 +59,7 @@ func Vocabulary() any {
 
 // Registrations builds the API over b with its registration steps in the order arrange leaves them, and lists its
 // operations by path.
-func Registrations(token func() string, b Backend, arrange func([]func())) (http.Handler, []Registered) {
+func Registrations(token func() Tokens, b Backend, arrange func([]func())) (http.Handler, []Registered) {
 	bl := newBuilder(b)
 	steps := bl.steps()
 	arrange(steps)
@@ -69,13 +70,14 @@ func Registrations(token func() string, b Backend, arrange func([]func())) (http
 	h, a := bl.handler(token)
 	var out []Registered
 	for path, item := range a.OpenAPI().Paths {
-		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put} {
+		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch} {
 			if op != nil {
-				out = append(out, Registered{op.OperationID, op.Method, path, bl.table[path].max, op.BodyReadTimeout})
+				out = append(out, Registered{op.OperationID, op.Method, path, bl.table[path][op.Method].max,
+					op.BodyReadTimeout, bl.table[path][op.Method].forReaders})
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b Registered) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(out, func(a, b Registered) int { return strings.Compare(a.Path+a.Method, b.Path+b.Method) })
 	return h, out
 }
 

@@ -48,19 +48,29 @@ type (
 	}
 )
 
+// get is a read that is the admin's alone.
 func get(path string) huma.Operation { return huma.Operation{Method: http.MethodGet, Path: path} }
+
+// openRead is a read that a token which may only read is enough for. refusals are those that its part of the node may give.
+func openRead(path string, refusals ...int) huma.Operation {
+	op := get(path)
+	op.Metadata = map[string]any{forReaders: true, "refusals": refusals}
+	return op
+}
 
 func (bl *builder) reads() {
 	b := bl.b
 	if b.Validity != nil {
-		add(bl, get("status"), 0, func(context.Context, *struct{}) (*reply[statusBody], error) {
-			return &reply[statusBody]{statusBody{Validity: Present(b.Validity()), Seed: b.Seed, RoostDigest: b.RoostDigest,
-				RoostRevision: b.RoostRevision, Captures: capturesOf(b.Captures), Desync: desyncOf(b.Desync),
+		add(bl, openRead("status"), 0, func(ctx context.Context, _ *struct{}) (*reply[statusBody], error) {
+			v := Present(b.Validity())
+			v.Pins = pinsFor(ctx, v.Pins)
+			return &reply[statusBody]{statusBody{Validity: v, Seed: bl.seedFor(ctx), RoostDigest: b.RoostDigest,
+				RoostRevision: b.RoostRevision, Captures: capturesOf(b.Captures), Desync: desyncFor(ctx, desyncOf(b.Desync)),
 				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
 		})
 	}
 	if b.Power != nil {
-		add(bl, get("machine/power"), 0, func(context.Context, *struct{}) (*reply[[]ComputerPower], error) {
+		add(bl, openRead("machine/power"), 0, func(context.Context, *struct{}) (*reply[[]ComputerPower], error) {
 			return &reply[[]ComputerPower]{some(b.Power())}, nil
 		})
 	}
@@ -73,7 +83,7 @@ func (bl *builder) reads() {
 		return
 	}
 	now := func() *reply[clockBody] { return &reply[clockBody]{clockBody{b.Clock.Now(), b.Clock.Scale()}} }
-	add(bl, get("clock"), 0, func(context.Context, *struct{}) (*reply[clockBody], error) { return now(), nil })
+	add(bl, openRead("clock"), 0, func(context.Context, *struct{}) (*reply[clockBody], error) { return now(), nil })
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance", Metadata: map[string]any{unschedulable: true}},
 		maxActBytes,
 		func(_ context.Context, in *named[advanceBody]) (*reply[clockBody], error) {
@@ -103,40 +113,39 @@ func (bl *builder) reads() {
 func (bl *builder) machineReads() {
 	b := bl.b
 	if b.Machine != nil {
-		add(bl, get("machine"), 0, func(context.Context, *struct{}) (*reply[MachineState], error) {
+		add(bl, openRead("machine"), 0, func(ctx context.Context, _ *struct{}) (*reply[MachineState], error) {
 			s := b.Machine()
-			s.State = some(s.State)
+			s.State = some(ValuesFor(ctx, s.State))
 			return &reply[MachineState]{s}, nil
 		})
 	}
 	if b.Changes != nil {
-		op := get("machine/changes")
-		op.Metadata = map[string]any{"refusals": []int{http.StatusBadRequest}}
-		add(bl, op, 0, func(_ context.Context, in *struct {
+		add(bl, openRead("machine/changes", http.StatusBadRequest), 0, func(ctx context.Context, in *struct {
 			After uint64 `query:"after"`
 		}) (*reply[MachineChanges], error) {
 			c := b.Changes(in.After)
-			c.Changes = some(c.Changes)
-			c.Seed = b.Seed
+			c.Changes = some(changesFor(ctx, c.Changes))
+			c.Seed = bl.seedFor(ctx)
 			return &reply[MachineChanges]{c}, nil
 		})
 	}
 	if b.Structure != nil {
-		add(bl, get("machine/structure"), 0, func(context.Context, *struct{}) (*reply[MachineStructure], error) {
+		add(bl, openRead("machine/structure"), 0, func(ctx context.Context, _ *struct{}) (*reply[MachineStructure], error) {
 			s := b.Structure()
-			s.State, s.Structure, s.Seed = some(s.State), s.Structure.present(), b.Seed
+			s.State, s.Structure, s.Seed = some(ValuesFor(ctx, s.State)), s.Structure.present(), bl.seedFor(ctx)
 			return &reply[MachineStructure]{s}, nil
 		})
 	}
 	if b.Presentation != nil {
-		add(bl, get("machine/presentation"), 0, func(context.Context, *struct{}) (*reply[MachinePresentation], error) {
+		add(bl, openRead("machine/presentation"), 0, func(context.Context, *struct{}) (*reply[MachinePresentation], error) {
 			p := b.Presentation()
 			p.PCI, p.Redfish, p.IPMI = some(p.PCI), some(p.Redfish), some(p.IPMI)
+			p.Baseline.Replaced, p.Numbers = some(p.Baseline.Replaced), some(p.Numbers)
 			return &reply[MachinePresentation]{p}, nil
 		})
 	}
 	if b.Clocks != nil {
-		add(bl, get("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
+		add(bl, openRead("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
 			return &reply[[]ControllerClock]{some(b.Clocks())}, nil
 		})
 	}
@@ -147,9 +156,7 @@ func lists[T any](bl *builder, path string, read func() ([]T, error)) {
 	if read == nil {
 		return
 	}
-	op := get(path)
-	op.Metadata = map[string]any{"refusals": []int{http.StatusConflict}}
-	add(bl, op, 0, func(context.Context, *struct{}) (*reply[[]T], error) {
+	add(bl, openRead(path, http.StatusConflict), 0, func(context.Context, *struct{}) (*reply[[]T], error) {
 		rows, err := read()
 		if err != nil {
 			return nil, err
@@ -177,7 +184,7 @@ func (bl *builder) faults() {
 	if f == nil {
 		return
 	}
-	add(bl, get("protocol/faults"), 0, func(context.Context, *struct{}) (*reply[[]Fault], error) {
+	add(bl, openRead("protocol/faults"), 0, func(context.Context, *struct{}) (*reply[[]Fault], error) {
 		return &reply[[]Fault]{listed(f.List())}, nil
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "protocol/faults/add"}, maxActBytes,
@@ -195,14 +202,14 @@ func (bl *builder) faults() {
 	clears(bl, post("protocol/faults/clear"), cannotFail(f.ClearAll), f.Clear)
 }
 
-// Handler serves /admin/v1 to requests bearing the token that token gives as each comes. A route whose part of the node b
-// lacks is not found.
-func Handler(token func() string, b Backend) http.Handler {
+// Handler serves /admin/v1 to requests bearing one of the tokens that tokens gives as each comes, as far as that one may go. A
+// route whose part of the node b lacks is not found.
+func Handler(tokens func() Tokens, b Backend) http.Handler {
 	bl := newBuilder(b)
 	for _, r := range bl.steps() {
 		r()
 	}
-	h, _ := bl.handler(token)
+	h, _ := bl.handler(tokens)
 	if b.Schedule != nil {
 		vocab() // so that no entry waits for it, at an instant that may be near
 	}
@@ -211,16 +218,17 @@ func Handler(token func() string, b Backend) http.Handler {
 
 // steps register the API's operations, each group of them once.
 func (bl *builder) steps() []func() {
-	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.snapshots, bl.desync, bl.updates, bl.attestation,
+	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.numbers, bl.snapshots, bl.desync, bl.updates,
+		bl.attestation,
 		bl.surfaces, bl.schedule}
 }
 
 // handler serves what the steps registered, and the document that describes it, through the api it gives.
-func (bl *builder) handler(token func() string) (http.Handler, *api) {
+func (bl *builder) handler(tokens func() Tokens) (http.Handler, *api) {
 	a := bl.api()
 	bl.register = nil // the node's handlers hold bl for as long as it runs
-	bl.table[documentPath] = route{method: http.MethodGet}
-	h := bearer(token, statusOnly(gate(bl.table, a.mux)))
+	bl.table.put(documentPath, route{method: http.MethodGet, forReaders: true})
+	h := bearer(tokens, statusOnly(gate(bl.table, a.mux)))
 	if _, held := bl.table[apiPrefix+graphqlPath]; held {
 		h = inGraphQL(h)
 	}

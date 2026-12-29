@@ -3,6 +3,8 @@
 package controller
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,6 +128,40 @@ func TestDefectUnbound(t *testing.T) {
 		}
 		if got := s.rendered("/x", res, Live(m.View())); string(got.Body) != want {
 			t.Errorf("%s, the answer to a query, is written as %s; want %s", body, got.Body, want)
+		}
+	}
+}
+
+// A number that the machine was given is at the places that no row binds once it holds one, and under what a client set there,
+// until that is forgotten.
+func TestNumbersOverCapture(t *testing.T) {
+	const body = `{"MACAddress":"M-1","Name":"x"}`
+	const key = statekey.Key("q:/x#/MACAddress")
+	unheld := machinetest.New(clock.NewDriven(time.Unix(0, 0)), nil)
+	held := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+		key: {Text: "M-2", Validity: machine.Valid}})
+	at := Place{"/x", "/MACAddress"}
+	client := []StoredValue{{at, json.RawMessage(`"M-3"`)}, {Place{"/x", "/Name"}, json.RawMessage(`"y"`)}}
+	for _, c := range []struct {
+		name   string
+		m      machine.Machine
+		set    []StoredValue
+		forget []Place
+		want   string
+	}{
+		{"none given", unheld, nil, nil, body},
+		{"given", held, nil, nil, `{"MACAddress":"M-2","Name":"x"}`},
+		{"set by a client since", held, client, nil, `{"MACAddress":"M-3","Name":"y"}`},
+		{"given again", held, client, []Place{at}, `{"MACAddress":"M-2","Name":"y"}`},
+	} {
+		s := &Sim{m: c.m, store: slices.Clone(c.set), binding: &Binding{At: func(string) []BoundProperty { return nil },
+			Numbers: func(string) []BoundProperty { return []BoundProperty{{Pointer: "/MACAddress", Key: key, Kind: Text}} }}}
+		s.Forget(c.forget)
+		view := Live(c.m.View())
+		ks, _ := s.keptAt("/x", view)
+		got, _ := s.stored("/x", []byte(body), ks, nil, view)
+		if got := string(s.withReadings("/x", got, view, nil)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}
 }

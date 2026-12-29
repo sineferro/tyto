@@ -4,6 +4,7 @@ package vm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -62,38 +63,54 @@ func (v *VM) answering(p *proc) (context.Context, func()) {
 }
 
 // introduceAll has the program of each slot of fits that has a control socket told which part its device is, before a process
-// that connects to them starts. A slot whose program does not take that, or that has none to connect to, is taken out of with
-// and keeps the word for it: the host starts without the device, which comes as that of a part that is back does.
+// that connects to them starts. The slots of a part whose program does not take that, or of which one has none to connect to, are
+// taken out of with and keep the word for it: the host starts without the devices, which come as those of a part that is back do.
 func (v *VM) introduceAll(fits []*fitting, with Slots) {
 	ctx, done := v.answering(nil)
 	defer done()
 	v.naming.Lock()
 	defer v.naming.Unlock()
 	var all sync.WaitGroup
-	for _, k := range fits {
-		if k.there && k.Control != "" {
-			all.Go(func() { v.introduceSoon(ctx, k) })
+	parts := byPart(fits)
+	for _, of := range parts {
+		if i := controlled(of); i >= 0 && of[i].there {
+			all.Go(func() {
+				if first, words := unserved(of); first != nil {
+					for k, word := range words {
+						k.word = word
+					}
+					return
+				}
+				v.introduceSoon(ctx, of[i])
+			})
 		}
 	}
 	all.Wait()
-	for _, k := range fits {
-		if k.word == "" {
+	for _, of := range parts {
+		words := map[*fitting]string{}
+		var first *fitting
+		for _, k := range of {
+			if k.word == "" {
+				continue
+			}
+			if words[k] = k.word; virtual(of) {
+				words[k] += ", until the host's next start"
+			}
+			first = cmp.Or(first, k)
+		}
+		if first == nil {
 			continue
 		}
-		k.there, k.tried, k.next = false, false, v.cfg.Clock.Now().Add(v.lim.eject)
-		delete(with, k.slot)
-		if k.Functions.Count > 0 {
-			k.word += ", until the host's next start"
+		bereft(of, first, words)
+		for _, k := range of {
+			k.there, k.tried, k.next = false, false, v.cfg.Clock.Now().Add(v.lim.eject)
+			delete(with, k.slot)
 		}
 	}
 }
 
 // introduceSoon is introduce until the program is not busy: a process that ended just now may be connected still, for it.
 func (v *VM) introduceSoon(ctx context.Context, k *fitting) {
-	if absent := k.absent(); len(absent) != 0 {
-		k.word = slotWithout(k.slot, k.Functions.Count, absent)
-		return
-	}
 	for busy := true; busy; {
 		var word string
 		word, busy = v.introduce(ctx, k)
@@ -167,11 +184,16 @@ func (v *VM) logSlot(k *fitting, what string) {
 	fmt.Fprintf(v.cfg.Log, "slot %d: %s\n", k.slot, what)
 }
 
-// tellIdentity makes the call at the unix socket at path, and gives the status that it is answered with, 0 for no answer, and the
-// start of what the answer says.
+// tellIdentity tells the program at the unix socket at path that its device is the part id, and answers as post does.
 func tellIdentity(ctx context.Context, path string, id PartIdentity) (status int, said []byte) {
 	body, _ := json.Marshal(id)
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://device"+identityPath, bytes.NewReader(body))
+	return post(ctx, path, identityPath, body)
+}
+
+// post makes a call at the unix socket at path, and gives the status that it is answered with, 0 for no answer, and the start of
+// what the answer says.
+func post(ctx context.Context, path, call string, body []byte) (status int, said []byte) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://device"+call, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil
 	}

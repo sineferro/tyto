@@ -66,7 +66,7 @@ statechart:
 `
 
 const wantStructure = `{"computers":[{"computer":"host"}],
-"controllers":[{"controller":"bmc","computer":"host"}],
+"controllers":[{"controller":"bmc","component":"bmc","computer":"host"}],
 "components":[{"component":"bmc","kind":"bmc","firmware":["image"]},
 {"component":"card1","kind":"card","class":"wide","board":"riser","parent":"host","firmware":["boot","fw"],
 "choices":[{"choice":"link","values":["on","off"]},{"choice":"mode","values":["Smart","Plain"]}]},
@@ -171,7 +171,8 @@ func TestMachineStructure(t *testing.T) {
 		m := machines.Named(t, "relay")
 		n := servedMachine(t, m, bundleStep{Bundle: m.Bundles(t)[0]}, epoch).r.n
 		sameJSON(t, "the controllers", machineMade(t, n).Structure.Controllers,
-			`[{"controller":"bmc","computer":"host"},{"controller":"satellite","computer":"host","from":"bmc"}]`)
+			`[{"controller":"bmc","component":"bmc","computer":"host"},`+
+				`{"controller":"satellite","component":"relayctl","computer":"host","from":"bmc"}]`)
 	})
 	t.Run("what befalls the machine is in its state and leaves both digests alone, and following it gives the state",
 		func(t *testing.T) {

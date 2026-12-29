@@ -4,6 +4,7 @@ package probe
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"io"
 	"os"
@@ -52,27 +53,29 @@ type Controller struct {
 	addr   uint64 // the node's unit address, which picks the main controller among those of the SoC
 	soc    bool
 	banked bool // its registers are laid out in banks of 32 lines, as watched reads them
+	lpc    uint32
 }
 
-// imageLines is the controllers of lines the image's device trees name, and whether there were more; none where the image
-// cannot be read, which the run then says.
-func imageLines(path string) ([]Controller, bool) {
+// imageLines is the controllers of lines the image's device trees name, and whether there were more, and where the SoC they are
+// of has its LPC block; none where the image cannot be read, which the run then says.
+func imageLines(path string) ([]Controller, bool, uint32) {
 	f, err := os.Open(path) //nolint:gosec // the image the caller gave
 	if err != nil {
-		return nil, false
+		return nil, false, 0
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, false
+		return nil, false, 0
 	}
 	return controllers(f, st.Size())
 }
 
 // controllers are those the device trees in the image name lines of, the trees found by their header anywhere in it. A tree
 // that is held twice, as in an image with two copies of its kernel, gives its controllers once, and only a tree that gives
-// one not yet found counts to maxTrees; more says one past them was found.
-func controllers(r io.ReaderAt, size int64) (out []Controller, more bool) {
+// one not yet found counts to maxTrees; more says one past them was found. The LPC block is that of the SoC whose GPIO
+// controller a tree has, whether or not it names a line, and 0 where none is known.
+func controllers(r io.ReaderAt, size int64) (out []Controller, more bool, lpc uint32) {
 	trees, past := 0, false
 	lowest, soc := uint64(0), false
 	var buf [scanChunk + 3]byte
@@ -83,6 +86,9 @@ func controllers(r io.ReaderAt, size int64) (out []Controller, more bool) {
 				continue
 			}
 			found, ok := tree(r, at+int64(i))
+			for _, c := range found {
+				lpc = cmp.Or(lpc, c.lpc)
+			}
 			if !ok || !slices.ContainsFunc(found, func(c Controller) bool { return fresh(out, c) }) {
 				continue
 			}
@@ -108,7 +114,7 @@ func controllers(r io.ReaderAt, size int64) (out []Controller, more bool) {
 	if soc {
 		markMain(out, lowest)
 	}
-	return out, more
+	return out, more, lpc
 }
 
 // fresh is whether c names lines and is not among out.
@@ -252,7 +258,7 @@ func controllerOf(n fdtNode, path string) (Controller, bool) {
 		ok, _ := filepath.Match(k.pattern, n.compatible)
 		return ok
 	}); k >= 0 {
-		c.Kind, c.soc, c.banked = compatibles[k].kind, compatibles[k].soc, compatibles[k].banked
+		c.Kind, c.soc, c.banked, c.lpc = compatibles[k].kind, compatibles[k].soc, compatibles[k].banked, compatibles[k].lpc
 	}
 	if c.soc {
 		_, unit, _ := strings.Cut(n.name, "@")

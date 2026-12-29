@@ -212,7 +212,10 @@ func TestDocumentReasons(t *testing.T) {
 		d := readDocuments(t)["full"]
 		answers := map[string][]string{}
 		for _, c := range d.calls() {
-			for _, r := range c.Responses {
+			for status, r := range c.Responses {
+				if status == "403" {
+					continue // for the token, whatever the call
+				}
 				for _, m := range listedReason.FindAllStringSubmatch(r.Description, -1) {
 					answers[c.OperationID] = append(answers[c.OperationID], m[1])
 				}

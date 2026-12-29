@@ -62,7 +62,7 @@ func buildVocabulary() {
 	v := &vocabulary{handler: h, bodies: map[string][]variant{}}
 	reg := api.OpenAPI().Components.Schemas
 	for path, item := range api.OpenAPI().Paths {
-		for _, op := range []*huma.Operation{item.Post, item.Put} {
+		for _, op := range []*huma.Operation{item.Post, item.Put, item.Patch} {
 			if op == nil {
 				continue
 			}
@@ -133,6 +133,8 @@ func accepting() Backend {
 		Pin:            func(pins.Pin) error { return nil },
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
+		Replace:        func(machine.Replace, map[string]map[string]string) error { return nil },
+		Renumber:       func(Numbers) (Numbers, error) { return Numbers{}, nil },
 		Console:        func(string) ([]byte, error) { return nil, nil },
 		Controller:     func(string, Call) error { return nil },
 		Log:            func(string, string, string) error { return nil },

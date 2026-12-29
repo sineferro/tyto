@@ -25,7 +25,7 @@ func TestCloseRemovesSockets(t *testing.T) {
 	rec.USB = &platform.RecipeUSB{Hub: "/machine/soc/vhub", Driver: "usb-export", Ports: 2}
 	rec.Console = "ttyS0"
 	cfg := r.config(rec)
-	cfg.MACs, cfg.Forwards = macs, []int{10080}
+	cfg.MACs, cfg.Forwards = func() map[string][6]byte { return macs }, []int{10080}
 	c := r.openWith(cfg)
 	var paths []string
 	for _, a := range c.args {

@@ -502,6 +502,18 @@ func (r *Runner) watch(f *flight) <-chan struct{} {
 	if r.flying[f.run] != f {
 		return nil
 	}
+	more := r.catchUp(f)
+	if r.step(f) {
+		return nil
+	}
+	if more == nil {
+		r.finish(f, RunAbandoned, f.phase, nil)
+	}
+	return more
+}
+
+// catchUp is watch, but for what f has come to by it; r.mu is held.
+func (r *Runner) catchUp(f *flight) <-chan struct{} {
 	batches, more, whole := r.c.Machine.Events(f.seq)
 	if whole {
 		for _, b := range batches {
@@ -510,13 +522,20 @@ func (r *Runner) watch(f *flight) <-chan struct{} {
 	} else {
 		f.follow(r.c.Machine.View())
 	}
-	if r.step(f) {
-		return nil
-	}
-	if more == nil {
-		r.finish(f, RunAbandoned, f.phase, nil)
-	}
 	return more
+}
+
+// CatchUp ends each update that the machine has ended by now, for what is about to discard the others: the watcher of one
+// may not have come to it yet.
+func (r *Runner) CatchUp() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range slices.Collect(maps.Values(r.flying)) {
+		if f.seen != nil { // its images have reached the machine
+			r.catchUp(f)
+			r.step(f)
+		}
+	}
 }
 
 // step moves f on as far as its images have come, and says whether the update has ended or is no longer this

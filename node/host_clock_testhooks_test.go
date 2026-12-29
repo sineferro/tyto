@@ -196,21 +196,29 @@ func TestHostClockStale(t *testing.T) {
 	wantDate(t, "stale, the answer", r.Fetch(t, "GET", theManager), r.n.clk.Now().Add(2*decade))
 }
 
-// A relayed controller's clock is that of the same RTC.
-func TestHostClockRelayed(t *testing.T) {
-	const notes = "/redfish/v1/Managers/Far_0/LogServices/Notes"
-	r, h := hostRig(t, "pair",
+// farNotes is a log of the pair machine's far controller, where farLogged gives it one.
+const farNotes = "/redfish/v1/Managers/Far_0/LogServices/Notes"
+
+func farLogged() []machines.Change {
+	return []machines.Change{
 		machines.Replace("machines/pair.yaml", "    body: {Name: Far_0, ManagerType: BMC, FirmwareVersion: FAR-L1}\n",
-			"    body: {Name: Far_0, ManagerType: BMC, FirmwareVersion: FAR-L1, LogServices: {Members: [{\"@odata.id\": "+notes+
-				"}]}}\n  - path: "+notes+"\n    when: [\"!dark-far\"]\n    style: far\n    allow: GET\n    build: LogService\n"+
-				"    version: v1_9_0\n    body: {Name: Log, "+capturedDate+", Entries: {\"@odata.id\": "+notes+"/Entries}}\n"+
-				"  - path: "+notes+"/Entries\n    when: [\"!dark-far\"]\n    style: far\n    allow: GET\n"+
+			"    body: {Name: Far_0, ManagerType: BMC, FirmwareVersion: FAR-L1, LogServices: {Members: [{\"@odata.id\": "+
+				farNotes+"}]}}\n  - path: "+farNotes+"\n    when: [\"!dark-far\"]\n    style: far\n    allow: GET\n"+
+				"    build: LogService\n    version: v1_9_0\n    body: {Name: Log, "+capturedDate+
+				", Entries: {\"@odata.id\": "+farNotes+"/Entries}}\n"+
+				"  - path: "+farNotes+"/Entries\n    when: [\"!dark-far\"]\n    style: far\n    allow: GET\n"+
 				"    collection: {type: LogEntryCollection, name: Entries, members: []}\n"),
 		machines.Replace("platforms/pair/controllers/far/L1.yaml", "stated:\n", "capabilities:\n"+
-			"  event-log: {logs: {notes: {service: "+notes+", capacity: 9, full: wrap, "+
-			"entries: {note: {entryType: Oem, severity: OK, message: Note}}}}}\nstated:\n"))
+			"  event-log: {logs: {notes: {service: "+farNotes+", capacity: 9, full: wrap, "+
+			"entries: {note: {entryType: Oem, severity: OK, message: Note}}}}}\nstated:\n"),
+	}
+}
+
+// A relayed controller's clock is that of the same RTC.
+func TestHostClockRelayed(t *testing.T) {
+	r, h := hostRig(t, "pair", farLogged()...)
 	h.tell(aheadBy(1, decade))
-	wantShown(t, "the guest set its RTC", r, notes, "/DateTime",
+	wantShown(t, "the guest set its RTC", r, farNotes, "/DateTime",
 		r.n.clk.Now().Add(decade).In(time.FixedZone("", 7200)).Format(offsetForm))
 }
 

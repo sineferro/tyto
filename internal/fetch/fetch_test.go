@@ -203,7 +203,6 @@ func TestGet(t *testing.T) {
 		}{
 			{"a status that is not 200", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", 404) }},
 			{"a status that is 206", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(206); io.WriteString(w, "x") }},
-			{"an empty body", func(http.ResponseWriter, *http.Request) {}},
 			{"a body that breaks off", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Length", "100")
 				io.WriteString(w, "short")
@@ -214,6 +213,15 @@ func TestGet(t *testing.T) {
 			srv := serving(t, c.h)
 			if _, err := basic().Get(t.Context(), parse(t, srv.URL), io.Discard); !errors.Is(err, ErrAnswer) {
 				t.Errorf("%s: Get = %v, want ErrAnswer", c.what, err)
+			}
+		}
+	})
+	t.Run("a whole body of no byte is an answer that says so, and one that breaks off before is not", func(t *testing.T) {
+		for length, want := range map[string]bool{"0": true, "9": false} {
+			srv := serving(t, func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Length", length) })
+			_, err := basic().Get(t.Context(), parse(t, srv.URL), io.Discard)
+			if !errors.Is(err, ErrAnswer) || errors.Is(err, ErrEmpty) != want {
+				t.Errorf("of %s bytes: Get = %v", length, err)
 			}
 		}
 	})

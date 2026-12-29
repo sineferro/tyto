@@ -12,6 +12,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"iter"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,12 +23,17 @@ import (
 
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/sanitize/classed"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/framing"
 	"github.com/sineferro/tyto/machine"
 )
+
+// maxTexts bounds the scalars of a body whose places are looked for, as a controller that writes into one does.
+const maxTexts = 1 << 20
 
 // redraws bounds the keys one replica tries before its identity is refused as colliding with another's.
 const redraws = 8
@@ -139,6 +145,80 @@ func identities(s recorded.Store) found {
 		}
 	}
 	return f
+}
+
+// Place is where a capture shows a number that identifies hardware: the digits of a MAC address or a UUID, in whatever notation
+// and whatever is around it, or a serial number that is all of the text.
+type Place struct {
+	Path, Pointer string
+	Class         identity.Class
+	Number        string
+}
+
+// Places are the places of the numbers that identities finds, in the bodies of the resources that s holds, but for a link, an Id
+// or a tag, which a replica does not rewrite, or a number that JSON writes as one. A text that may be numbers of several classes,
+// as a serial number that has the digits of a MAC address, is one of each.
+func Places(s recorded.Store) []Place {
+	known := map[[2]string]bool{}
+	for _, v := range identities(s).values {
+		switch v.Class {
+		case identity.Serial:
+			known[[2]string{string(v.Class), v.Value}] = true
+		case identity.UUID, identity.MAC:
+			if digits := identity.Digits(v.Value); digits != "" {
+				known[[2]string{string(v.Class), digits}] = true
+			}
+		}
+	}
+	var out []Place
+	for r := range s.Lent() {
+		if r.Defect != "" || r.Status/100 != http.StatusOK/100 {
+			continue
+		}
+		ts, _ := texts(r.Body)
+		written := make(map[int]bool, len(ts))
+		for _, t := range ts {
+			written[t.start] = !t.number && !strings.Contains(t.member, "@odata.")
+		}
+		_ = rfbody.VisitStrict(r.Body, maxTexts, func(pointer []byte, kind byte, at redfish.Span) error {
+			if kind != '"' || !written[at.Start+1] {
+				return nil
+			}
+			text, _ := decoded(r.Body[at.Start+1:at.End-1], true)
+			for _, n := range numbersIn(text) {
+				if known[[2]string{string(n.Class), n.Number}] {
+					n.Path, n.Pointer = r.Path, string(pointer)
+					out = append(out, n)
+				}
+			}
+			return nil
+		})
+	}
+	return out
+}
+
+// numbersIn are the numbers that text may show, without their place.
+func numbersIn(text string) []Place {
+	out := []Place{{Class: identity.Serial, Number: strings.Trim(text, " ")}}
+	hex := 0 // a search for a number is dear, and most texts of a capture have too few digits for one
+	for i := range len(text) {
+		if strings.IndexByte("0123456789abcdefABCDEF", text[i]) >= 0 {
+			hex++
+		}
+	}
+	if hex < identity.MACDigits {
+		return out
+	}
+	if _, mac, _ := identity.In(text, identity.MACDigits); mac != "" {
+		out = append(out, Place{Class: identity.MAC, Number: identity.Digits(mac)})
+	}
+	if hex < identity.UUIDDigits {
+		return out
+	}
+	if _, uuid, _ := identity.In(text, identity.UUIDDigits); uuid != "" {
+		out = append(out, Place{Class: identity.UUID, Number: identity.Digits(uuid)})
+	}
+	return out
 }
 
 // integer says whether v is a whole number as JSON writes one, with no sign.

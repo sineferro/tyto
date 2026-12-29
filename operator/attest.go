@@ -38,7 +38,7 @@ func (bl *builder) attestation() {
 		return nil, a.Clear(in.Body.Part, in.Body.Symptom)
 	})
 	if root := a.Root(); root != nil {
-		add(bl, get("attestation/root"), 0, func(context.Context, *struct{}) (*reply[rootBody], error) {
+		add(bl, openRead("attestation/root"), 0, func(context.Context, *struct{}) (*reply[rootBody], error) {
 			return &reply[rootBody]{rootBody{string(root)}}, nil
 		})
 	}

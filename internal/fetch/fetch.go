@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -34,6 +35,8 @@ var (
 	ErrAddress = errors.New("fetch: address refused or not answered")
 	// ErrAnswer is an answer that is no image: a status, a framing, a redirect chain or a body that is wrong or cut short.
 	ErrAnswer = errors.New("fetch: bad answer")
+	// ErrEmpty is the ErrAnswer of an answer that is whole and holds no byte.
+	ErrEmpty = fmt.Errorf("%w: empty", ErrAnswer)
 	// ErrStalled is a fetch that was idle for too long, or went on for too long.
 	ErrStalled = errors.New("fetch: stalled")
 	// ErrTooLarge is an image of more than Max bytes.
@@ -235,7 +238,7 @@ func (f *Fetch) get(ctx context.Context, wt *watch, u *url.URL, w io.Writer) (in
 	case ctx.Err() != nil: // net/http may end a body that the cancellation cut off as if it were whole
 		return 0, context.Cause(ctx)
 	case n == 0:
-		return 0, ErrAnswer
+		return 0, ErrEmpty
 	}
 	return n, nil
 }

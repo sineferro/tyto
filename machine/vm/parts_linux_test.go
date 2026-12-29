@@ -34,6 +34,33 @@ func tended(t *testing.T, v *VM) {
 	})
 }
 
+// No device is asked back while the program is being given it, as it would say that it has none, and a host whose program does
+// not come to an end with it can be killed.
+func TestSlotPartGoingIn(t *testing.T) {
+	r := newRig(t)
+	r.listens("card")
+	c := r.config()
+	c.Slots = Slots{1: {Socket: filepath.Join(r.root, "card"), Part: "c"}}
+	v := r.openWith(c)
+	r.configure(fakeConf{Hang: "device_add"})
+	v.Do(partOrder(backend.Start, 1, `{}`))
+	f := r.next()
+	f.Sync()
+	p, _ := v.live()
+	if !p.pulling.TryLock() {
+		t.Fatal("nothing goes in and none can be asked for")
+	}
+	p.pulling.Unlock()
+	v.Do(partOrder(backend.Part, 1, `{"c":20}`))
+	f.Await("device_add")
+	if p.pulling.TryLock() {
+		t.Error("the device could be asked back before the program has it")
+		p.pulling.Unlock()
+	}
+	within(t, "a kill of it", func() { v.Do(backend.Order{Op: backend.Kill, Start: 1}) })
+	<-f.Gone
+}
+
 // The device of a slot that names a part goes and comes with the part.
 func TestSlotPart(t *testing.T) {
 	const (
@@ -227,7 +254,7 @@ func TestSlotPart(t *testing.T) {
 			r, v, _ := opened(t, 0, fakeConf{Keep: true})
 			v.number = 1
 			v.attach(backend.Attached{Parts: in})
-			v.launch(1, 0, backend.Boot{}, true)
+			v.launch(1, 0, backend.Boot{}, nil, true)
 			f := r.next()
 			r.clk.Advance(defaultLimits.run)
 			v.Do(partOrder(backend.Part, 1, out))

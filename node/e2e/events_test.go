@@ -871,6 +871,55 @@ func TestEventService(t *testing.T) {
 			}
 			listed(made)
 		})
+		t.Run("a BMC put in place of the captured one has none of the captured subscriptions, also as the baseline's",
+			func(t *testing.T) {
+				const captured = subscriptions + "/7"
+				served := func() *replay {
+					return logged(t, machines.Replace("machines/uplevels.yaml",
+						"    collection: {type: EventDestinationCollection, name: Event Subscriptions}\n",
+						"    collection: {type: EventDestinationCollection, name: Event Subscriptions, "+
+							"members: ["+captured+"]}\n"+
+							"  - path: "+captured+"\n    style: bmc\n    allow: GET, DELETE\n    build: EventDestination\n"+
+							"    version: v1_14_0\n"+
+							"    body: {Name: Captured, Destination: http://192.0.2.1/events, Protocol: Redfish}\n"))
+				}
+				r := served()
+				does := func(r *replay, call, body string) {
+					t.Helper()
+					adminWant(t, r.n, 204, "POST", "/admin/v1/"+call, body)
+					r.clk.Advance(time.Hour)
+				}
+				is := func(what string, r *replay, status int) {
+					t.Helper()
+					if got := r.Fetch(t, "GET", captured); got.Status != status {
+						t.Errorf("%s: GET of the captured subscription = %d, want %d", what, got.Status, status)
+					}
+				}
+				first := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
+				does(r, "machine/baseline", `{}`)
+				does(r, "controller/reset", `{"controller":"bmc"}`)
+				is("the captured one, as the baseline's", r, 200)
+				does(r, "machine/replace", `{"component":"bmc","serial":"SYN-BMC-0002"}`)
+				is("another", r, 404)
+				does(r, "machine/baseline", `{"again":true}`)
+				does(r, "controller/reset", `{"controller":"bmc"}`)
+				is("another, reset as the baseline's", r, 404)
+				snap := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")
+				again := served()
+				for what, x := range map[string]*replay{"in this run": r, "in another": again} {
+					does(x, "restore", first)
+					is("the captured one, restored "+what, x, 200)
+					does(x, "restore", snap)
+					is("another, restored "+what, x, 404)
+					does(x, "machine/reseat", `{"component":"bmc"}`)
+					is("another, reseated after it "+what, x, 404)
+					does(x, "level", `{"bundle":"b2"}`)
+					is("another, at another level "+what, x, 404)
+				}
+				does(r, "machine/replace", `{"component":"bmc","serial":"SYN-BMC-0003"}`)
+				does(r, "machine/replace", `{"component":"bmc","serial":"SYN-BMC-0002"}`)
+				is("the baseline's, back again", r, 404)
+			})
 		t.Run("a restore ends the subscriptions and the streams", func(t *testing.T) {
 			r := logged(t)
 			snap := adminWant(t, r.n, 200, "GET", "/admin/v1/snapshot", "")

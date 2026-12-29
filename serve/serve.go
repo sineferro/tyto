@@ -38,8 +38,8 @@ import (
 var Program = config.Program{Name: "tyto", Env: "TYTO_", Other: "ROOST_", Roost: "tyto roost"}
 
 // Flags are tyto serve's settings, each read from its flag or the --config file, the roost from TYTO_ROOST too, and
-// --config, read from the command line alone. The operator API's token comes from the environment or from a file alone, or
-// is drawn where the operator listener is private.
+// --config, read from the command line alone. The operator API's tokens come from the environment or from a file alone, and
+// the admin's is drawn where neither gives it and the operator listener is private.
 var Flags = []config.Flag{
 	{Name: "replay", Help: "the capture directory to serve, or to model with --platform; with --platform alone, the tree's " +
 		"own capture is served"},
@@ -56,20 +56,24 @@ var Flags = []config.Flag{
 	{Name: "admin-key", Help: "file of the key of --admin-cert, in PEM, read again with it"},
 	{Name: "admin-token-file", Help: "file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each " +
 		"request, so that it may be replaced while the node runs"},
+	{Name: "admin-read-token", Env: "TYTO_ADMIN_READ_TOKEN", Secret: true},
+	{Name: "admin-read-token-file", Help: "file of up to 64 tokens of the operator API that may only read, one per line, in " +
+		"place of TYTO_ADMIN_READ_TOKEN, read again at each request, so that one may be added or ended while the node runs"},
 	{Name: "accounts", Help: "file of the accounts that may log in, one user:password:role per line; over " +
 		"the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose " +
 		"firmware has its own"},
 	{Name: "insecure-files", Default: "false", Type: "bool", Bare: "true", Help: "take the files of --accounts, " +
-		"--admin-token-file, --admin-key and, where it holds hmc-password, --vm even where their group or others can read or " +
-		"write them"},
+		"--admin-token-file, --admin-read-token-file, --admin-key and, where it holds hmc-password, --vm even where their " +
+		"group or others can read or write them"},
 	{Name: "count", Default: "1", Type: "count", Help: "the number of nodes to serve, from 1 to 64"},
 	{Name: "deployment-id", Help: "the deployment the nodes' identities are drawn for; with --count above 1, " +
 		"or set, each node serves its own"},
 	{Name: "node-number", Default: "1", Type: "number", Help: "the number in the deployment of the first node served, whose " +
 		"identity it takes, so that nodes started one by one differ; with --count, up to 64; needs --deployment-id"},
-	{Name: "identity", Help: "YAML file of numbers that parts of the nodes start with, real ones too: under nodes, by the " +
-		"node's number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes " +
-		"them; what is left out follows from an address given or is as without the file; only with a modelled node"},
+	{Name: "identity", Help: "YAML file of numbers that the nodes start with, real ones too: under nodes, by the node's " +
+		"number and the part, serial, part-number, uuid, guid, mac.<port> and guid.<port>, as machine-replace takes them, or " +
+		"by the path of a Redfish resource, mac, serial, part-number and uuid, as machine-identity takes them; what is left " +
+		"out follows from an address given or is as without the file; only with a modelled node"},
 	{Name: "place", Type: "name=value", Help: "the value every node shows at a place that the platform's placement names, as " +
 		"slot=12 or slot=12,index=11; one not given shows as captured"},
 	{Name: "test-ca", Default: "false", Type: "bool", Bare: "true", Help: "attest with a test CA whose root is drawn " +
@@ -94,12 +98,16 @@ var Flags = []config.Flag{
 		"out, the system's own where it can be had, else tcg), directory (the node's files, required) and network (where " +
 		"the first network card leads: tap, or the unrestricted user network with tftp, bootfile and http; nowhere " +
 		"if left out) or in its place cards (where each card leads, by its Id: these, a pair of unix sockets, or nowhere, " +
-		"the speed it shows, and its model, virtio or e1000e), slots (by number, 1 to 8, " +
+		"the speed it shows, and its model, virtio or e1000e), unlisted-cards (cards that Redfish shows nothing of, each with " +
+		"mac, socket and peer), slots (by number, 1 to 8, " +
 		"vfio-user: the socket on which another program serves the PCI device in that slot of the guest, " +
 		"functions: the count of its virtual functions and the vfio-user of each, %f in it its number, and part: the part of " +
-		"the machine that the device comes and goes with, or none), state-port (true " +
-		"for a port on which the guest reads the state of its machine), pci-layout (true to show the guest the PCI layout that " +
-		"the platform tree has of the computer), and hmc-user and hmc-password " +
+		"the machine that the device comes and goes with, or none), virtio-console (the socket at which another program " +
+		"listens for a console of the guest beside the serial ports), virtio-ports (serial ports of the guest, each " +
+		"with name and the socket at which another program listens), orders (the socket at which another program has " +
+		"orders for the computer), state-port (true for a port on which the guest reads the state of its machine), " +
+		"pci-layout (true to show the guest the PCI layout that the platform tree has of the computer), and hmc-user and " +
+		"hmc-password " +
 		"(the account the bmc logs in to an hmc --emulate runs with, by Basic authentication on each request it " +
 		"relays, never with the client's own login; without them the hmc is asked with no login, and answers only what its " +
 		"firmware serves without one); only with a modelled node whose " +
@@ -487,7 +495,7 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if _, perr := strconv.ParseBool(eff["insecure-files"].Val); perr != nil {
 		return bad("--insecure-files is true or false")
 	}
-	if many.drawn, err = adminToken(env, &cfg, eff); err != nil {
+	if many.drawn, err = adminTokens(env, &cfg, eff); err != nil {
 		return cfg, many, err
 	}
 	if cfg.GraphQL, err = strconv.ParseBool(eff["graphql"].Val); err != nil {
@@ -531,7 +539,7 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	many.Deployment, many.Deployed, many.inventory = d.Val, d.From != "", eff["inventory"].Val
 	if f := eff["identity"]; f.From != "" {
 		if eff["replay"].Val != "" && eff["platform"].Val == "" {
-			return bad("--identity names parts of a modelled node: name --platform or --scenario")
+			return bad("--identity names numbers of a modelled node: name --platform or --scenario")
 		}
 		if many.Stated, err = identityFile(f.Val); err != nil {
 			return cfg, many, err

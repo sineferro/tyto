@@ -60,6 +60,7 @@ func (tx *txn) quiet(computer string, kept ...string) {
 // post starts a computer's POST at at: the settings staged for it apply, unless a fault leaves them unconsumed, and
 // its boot progress takes the first state.
 func (m *Core) post(tx *txn, at time.Time, computer string) {
+	tx.freeze()
 	if len(m.hosts[computer].Post) == 0 {
 		m.handover(tx, computer)
 		return

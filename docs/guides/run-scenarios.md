@@ -129,9 +129,9 @@ make check                                # lint, spdx, test, race and scenarios
 [host-vm.md](host-vm.md#test-against-it) says what they run.
 `EMULATE=bmc` and `make emulation` need `TYTO_TEST_QEMU_ARM` to name the project's QEMU build for Arm and
 `TYTO_TEST_BMC_IMAGE` a public firmware image. `make emulation JOURNEY=sdk` runs only what boots that image, and
-`sdk-emulated`, `sdk-power`, `sdk-flash` and `sdk-scenarios` are its parts. Each other `JOURNEY` needs its own image instead, and
-`make emulation` without `JOURNEY` all five; `make help` names their variables. [emulate.md](emulate.md) says what that
-QEMU is.
+`sdk-emulated`, `sdk-power`, `sdk-flash`, `sdk-espi` and `sdk-scenarios` are its parts. Each other `JOURNEY` needs its own
+image instead, and `make emulation` without `JOURNEY` all five; `make help` names their variables. [emulate.md](emulate.md)
+says what that QEMU is.
 `make check` needs `python3` and, the first time, the network, for the clients its scenarios run. `make help` lists every
 target. Judge each by its exit code.
 

@@ -141,7 +141,8 @@ func TestIPMIBootStale(t *testing.T) {
 	}
 }
 
-// A controller whose image is lost, pulled as it was written, ends no countdown until it boots again.
+// A BMC that is pulled loses the flags that IPMI set, as with the AC. An override of a Redfish client stays with it, though its
+// image was lost, and goes with it once another takes its place.
 func TestIPMIBootDark(t *testing.T) {
 	t.Parallel()
 	r := booting(t, "{}", expiring, machines.Replace(bootHardware, "power:\n", "components:\n"+
@@ -160,6 +161,12 @@ func TestIPMIBootDark(t *testing.T) {
 			t.Errorf("%s: the override is %q, want %q", what, v.Text, want)
 		}
 	}
+	enabled("set over IPMI", statekey.Once)
+	operated(t, r.n, "remove", `{"component":"bmc"}`)
+	enabled("pulled", statekey.Disabled)
+	operated(t, r.n, "reseat", `{"component":"bmc"}`)
+	advancedBy(t, r.n, "2m")
+	overrides(t, r, "Once", "Pxe", "UEFI")
 	bmcBricked(t, r)
 	advancedBy(t, r.n, "2m")
 	enabled("dark", statekey.Once)

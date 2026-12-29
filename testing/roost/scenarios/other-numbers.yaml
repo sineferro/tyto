@@ -1,0 +1,33 @@
+# The BMC's own address and a card's serial number are changed while the machine runs, by the operator and by the schedule, and
+# the pages show them at once. A path that is not served leaves both as they were. The numbers that it has then
+# are taken as those that it started with, a second time only with "again".
+apiVersion: roost/v1
+kind: Scenario
+needs: [stored-settings]
+machines:
+  counted: {start: {bundle: b1}}
+  pair: {start: {bundle: b1}}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Chassis/1/PCIeDevices/Card1},
+      expect: {outcome: ok, at: {/SerialNumber: SYN-CRD-0001}}}}
+schedule:
+  - {after: 60m, act: machine-identity, body: {parts: {card1: {serial: SYN-CRD-0003}}}}
+steps:
+  - operator: {act: machine-identity, body: {parts: {card1: {serial: SYN-CRD-0002}},
+      resources: {/redfish/v1/Managers/1/EthernetInterfaces/1: {mac: "02:00:5E:00:40:01"}}}}
+  - operator: {act: machine-identity, body: {parts: {card1: {serial: SYN-CRD-0009}},
+      resources: {/redfish/v1/Managers/9: {serial: SYN-BMC-0009}}}, expect: {status: 400}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: /redfish/v1/Managers/1/EthernetInterfaces/1, expect: {at: {/MACAddress: "02:00:5E:00:40:01"}}}
+        - {method: GET, path: /redfish/v1/Chassis/1/PCIeDevices/Card1, expect: {at: {/SerialNumber: SYN-CRD-0002}}}
+  - operator: {act: clock-advance, body: {by: 60m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: /redfish/v1/Chassis/1/PCIeDevices/Card1, expect: {at: {/SerialNumber: SYN-CRD-0003}}}
+  - operator: {act: machine-baseline, body: {}}
+  - operator: {act: machine-baseline, body: {}, expect: {status: 409}}
+  - operator: {act: machine-replace, body: {component: card1, serial: SYN-CRD-0009}}
+  - operator: {act: machine-baseline, body: {again: true}}

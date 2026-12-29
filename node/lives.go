@@ -29,6 +29,7 @@ type life struct {
 	relays  map[answerer.ID]*relay          // a modelled node's way to each relayed controller it serves
 	surface *surf.Surface                   // the life of the Redfish service the BMC serves, nil where its set states none
 	ipmi    *ipmiLife                       // the IPMI over LAN it serves, nil for none
+	codes   map[string]string               // the code that the host's POST gives at each of its states, nil for none
 	loads   func(path string) *surf.Surface // the load ladder of the relayed controller that owns a path, nil for none
 	// pending are the controllers whose load drew a recovery, at most once each, which the life's recoveries restart;
 	// recovering is signalled as one is added.
@@ -413,28 +414,32 @@ func (n *Node) guarded(h http.Handler) http.Handler {
 // while held stays down, its reports halted, until the operator resets it.
 func (l *life) hold(bmc bool) func(by string) {
 	var releases []func(string)
-	for id, sim := range l.controllers() {
-		if !bmc && id == string(answerer.BMC) {
-			continue
+	for id := range l.controllers() {
+		if bmc || id != string(answerer.BMC) {
+			releases = append(releases, l.holdOne(id))
 		}
-		r, relayed := l.relays[answerer.ID(id)]
-		if relayed {
-			if _, down := r.current(); down {
-				continue
-			}
-		}
-		release := sim.Hold()
-		releases = append(releases, func(by string) {
-			release(by)
-			if relayed {
-				r.rehalt()
-			}
-		})
 	}
 	return func(by string) {
 		for _, release := range releases {
 			release(by)
 		}
+	}
+}
+
+// holdOne is hold of the one controller id.
+func (l *life) holdOne(id string) func(by string) {
+	r, relayed := l.relays[answerer.ID(id)]
+	if !relayed {
+		return l.ctl.Hold()
+	}
+	sim, down := r.current()
+	if down {
+		return func(string) {}
+	}
+	release := sim.Hold()
+	return func(by string) {
+		release(by)
+		r.rehalt()
 	}
 }
 

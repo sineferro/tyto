@@ -83,6 +83,8 @@ pair-operator: needs a pair of controllers
 pair-readiness: needs a pair of controllers
 pair-reset: needs a pair of controllers
 pin-targets: pins values on the simulated controller
+other-controller: takes the simulated controller out, and advances the clock
+other-numbers: changes the address of the simulated controller, and advances the clock
 port-link: levels the simulated controller and advances the clock
 provision-accounts: judges accounts against the family's rules and advances the clock
 query-head: judges a head against the capture

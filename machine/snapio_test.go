@@ -198,11 +198,12 @@ func TestFormat(t *testing.T) {
 		for name, f := range map[string]func(map[string]any){
 			"format 1":                     func(v map[string]any) { v["format"] = 1 },
 			"no format":                    func(v map[string]any) { delete(v, "format") },
-			"format as text":               func(v map[string]any) { v["format"] = "2" },
+			"format as text":               func(v map[string]any) { v["format"] = "3" },
 			"format 1 with new fields":     func(v map[string]any) { v["format"] = 1; v[canary] = map[string]any{"x": 1} },
 			"format 1 of another platform": func(v map[string]any) { v["format"] = 1; v["sku"] = canary },
-			"format 2.0":                   func(v map[string]any) { v["format"] = json.Number("2.0") },
-			"format 2e0":                   func(v map[string]any) { v["format"] = json.Number("2e0") },
+			"format 3.0":                   func(v map[string]any) { v["format"] = json.Number("3.0") },
+			"format 3e0":                   func(v map[string]any) { v["format"] = json.Number("3e0") },
+			"format 4":                     func(v map[string]any) { v["format"] = 4 },
 			"format 0":                     func(v map[string]any) { v["format"] = 0 },
 			"format -1":                    func(v map[string]any) { v["format"] = -1 },
 			"format null":                  func(v map[string]any) { v["format"] = nil },
@@ -214,10 +215,10 @@ func TestFormat(t *testing.T) {
 		}
 		t.Run("a repeated format", func(t *testing.T) {
 			canon := mutate(t, blob, nil)
-			if !bytes.HasPrefix(canon, []byte(`{"format":2,`)) {
+			if !bytes.HasPrefix(canon, []byte(`{"format":3,`)) {
 				t.Fatalf("canonical snapshot %s", canon)
 			}
-			twice := append([]byte(`{"format":2,"format":2,`), canon[len(`{"format":2,`):]...)
+			twice := append([]byte(`{"format":3,"format":3,`), canon[len(`{"format":3,`):]...)
 			refused(t, m, m.Restore(bytes.NewReader(twice)), before, seq, machine.ErrFormat, machine.ErrSnapshot)
 		})
 		t.Run("format 1 over the size limit", func(t *testing.T) {
@@ -231,13 +232,31 @@ func TestFormat(t *testing.T) {
 				t.Errorf("after the transition's due time: %+v, want the power-off to end", b)
 			}
 		})
-		t.Run("format 2 restores", func(t *testing.T) {
-			mustRestore(t, m, blob)
-			if v := read(m.View(), gpuStaged, hostPower); v[gpuStaged] != valid("2.0") ||
-				v[hostPower] != valid(statekey.PoweringOff) {
-				t.Errorf("restored %+v, want the snapshot's state", v)
-			}
-		})
+		for _, format := range []int{3, 2} {
+			t.Run(fmt.Sprintf("format %d restores", format), func(t *testing.T) {
+				mustDo(t, m, stageImage("gpu1", "9.9"), machine.Applied)
+				mustRestore(t, m, mutate(t, blob, func(v map[string]any) {
+					delete(v, "setup") // which the one before has not
+					v["format"] = format
+				}))
+				if v := read(m.View(), gpuStaged, hostPower); v[gpuStaged] != valid("2.0") ||
+					v[hostPower] != valid(statekey.PoweringOff) || !m.Frozen() {
+					t.Errorf("restored %+v, want the snapshot's state in a machine that has booted", v)
+				}
+				if again := saved(t, m); !bytes.Contains(again, []byte(`"format":3,`)) {
+					t.Errorf("saved again it is %s", again)
+				}
+			})
+		}
+		for name, value := range map[string]any{"setup": true, "baseline": map[string]any{}} {
+			t.Run("format 2 has no "+name, func(t *testing.T) {
+				before, seq := saved(t, m), m.View().Seq()
+				refused(t, m, m.Restore(bytes.NewReader(mutate(t, blob, func(v map[string]any) {
+					delete(v, "setup")
+					v["format"], v[name] = 2, value
+				}))), before, seq, machine.ErrSnapshot)
+			})
+		}
 	})
 }
 
@@ -383,7 +402,7 @@ func TestSnapshotLimits(t *testing.T) {
 		defer machine.SetLimits(limit, big, big)()
 		m, _, _ := restoreRig(t)
 		before, seq := saved(t, m), m.View().Seq()
-		r := &endless{head: []byte(`{"format":2,"sku":"rig","state":{"q:a":{"text":"`)}
+		r := &endless{head: []byte(`{"format":3,"sku":"rig","state":{"q:a":{"text":"`)}
 		refused(t, m, m.Restore(r), before, seq, machine.ErrTooLarge)
 		if r.n > 2*limit {
 			t.Errorf("read %d bytes past a limit of %d", r.n, limit)
@@ -423,7 +442,7 @@ func TestSnapshotLimits(t *testing.T) {
 	})
 	t.Run("another version's snapshot is of another version before it is too large", func(t *testing.T) {
 		other := mutate(t, blob, func(v map[string]any) {
-			v["format"] = 3
+			v["format"] = 4
 			stateOf(v)["q:big"] = map[string]any{"text": strings.Repeat("9", 64), "validity": "valid"}
 		})
 		defer machine.SetLimits(big, big, 63)()

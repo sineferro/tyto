@@ -109,7 +109,10 @@ func owned(c Command) Command {
 		a.Choices = slices.Clone(a.Choices)
 		c.Act = a
 	case Replace:
-		a.Identity = maps.Clone(a.Identity)
+		a.Identity, a.Places = maps.Clone(a.Identity), maps.Clone(a.Places)
+		c.Act = a
+	case Renumber:
+		a.Numbers, a.Of = maps.Clone(a.Numbers), maps.Clone(a.Of)
 		c.Act = a
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
@@ -273,6 +276,8 @@ func (m *Core) wired(controller string, s scope) Result {
 	case m.head.text(statekey.UnitPower) == statekey.ACOff:
 		// A controller with no AC is dark: nothing it was asked before the loss may land after it.
 		return refused(statekey.ACOff)
+	case m.out(m.head.Value, controller):
+		return refused(statekey.FaultAbsent)
 	case s.own != "" && s.own == controller || s.computer != "" && s.computer == w.Power:
 		return Result{}
 	case s.flash == nil || slices.ContainsFunc(s.flash, func(part string) bool { return !flashes(w, part) }):

@@ -41,6 +41,7 @@ func (c *Composition) writes(own controller.Recorded) (controller.Option, error)
 		return nil, modelRefused(stepShown, errShownTwice)
 	}
 	c.sourced = append(c.sourced, set.Sourced()...)
+	c.PostCodes = set.PostCodes()
 	return controller.WithWrites(set.Writes(w)), nil
 }
 

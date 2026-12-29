@@ -5,12 +5,14 @@ package node
 import (
 	"context"
 	"errors"
+	"hash/fnv"
 	"io"
 	"net"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
@@ -19,7 +21,6 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/board"
@@ -73,8 +74,11 @@ const hmcID answerer.ID = "hmc"
 // here is what of it needs the node's life, sockets or operator API.
 type emulatedBMC struct {
 	*board.Controller
-	n  *Node
-	id answerer.ID
+	n      *Node
+	id     answerer.ID
+	recipe *platform.Recipe
+	// other tells the addresses made up for this one's ports from those of the first one, 0 for that one.
+	other atomic.Uint32
 }
 
 // Around is the board's; and the BMC's simulated relayed controllers lose their power with it, its own simulated one serving
@@ -88,6 +92,9 @@ func (e *emulatedBMC) Around(cuts, cycles bool, act func() machine.Result) machi
 }
 
 func (e *emulatedBMC) reset(factory bool) error {
+	if e.n.model.m.Out(string(e.id)) {
+		return errOut
+	}
 	if !e.Reset(factory) {
 		return errLost
 	}
@@ -168,6 +175,9 @@ func (n *Node) openEmulated(clk clock.Clock) error {
 		}
 		recipes[id] = r
 	}
+	if err := n.ownStated(recipes); err != nil {
+		return err
+	}
 	for _, id := range []answerer.ID{answerer.BMC, hmcID} {
 		if recipes[id] == nil {
 			continue
@@ -240,32 +250,31 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	clk clock.Clock) (*emulatedBMC, error) {
 	cfg := emulated.Config{QEMU: e.QEMU, NoSandbox: e.NoSandbox, Image: e.Image, Recipe: recipe, Forwards: ports, Clock: clk,
 		Directory: filepath.Join(e.Directory, "node-"+strconv.Itoa(n.index), string(id)),
-		Links:     n.linkPeers(recipe, clk), Log: n.cfg.Log, Console: e.record}
-	if id == answerer.BMC {
-		cfg.MACs = bmcMACs(n.tree, n.index, recipe.Network)
-		if n.cfg.IPMIAddr != "" {
-			cfg.PacketAddr = "127.0.0.1:0"
-		}
-	} else {
-		cfg.MACs = map[string][6]byte{}
-		for i, p := range recipe.Network {
-			cfg.MACs[p.Port] = localMAC(0xb1, n.index, i)
-		}
+		Links:     n.linkPeers(recipe, clk), Log: n.cfg.Log, Console: e.record,
+		MACs: func() map[string][6]byte { return n.portAddresses(id, recipe.Network) }}
+	if id == answerer.BMC && n.cfg.IPMIAddr != "" {
+		cfg.PacketAddr = "127.0.0.1:0"
 	}
 	c, err := board.Open(id, n.board(id), cfg, e.User, e.Password)
 	if err != nil {
 		return nil, errors.Join(ErrEmulated, err)
 	}
-	return &emulatedBMC{c, n, id}, nil
+	return &emulatedBMC{Controller: c, n: n, id: id, recipe: recipe}, nil
 }
 
 // board is the node as the emulated controller id on it knows it.
 func (n *Node) board(id answerer.ID) board.Node {
 	return board.Node{Clock: n.clk, Sim: n.current, Suit: n.suit, Log: n.log,
 		Machine: func() board.Machine {
-			mo := n.modelNow() // an emulated controller is a modelled node's, so there is one
-			return board.Machine{Core: mo.m, Platform: mo.pl, Bundle: mo.bundle, Computer: mo.computer, Host: mo.host,
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			mo := n.model // an emulated controller is a modelled node's, so there is one
+			out := board.Machine{Core: mo.m, Platform: mo.pl, Bundle: mo.bundle, Computer: mo.computer, Host: mo.host,
 				Hosted: mo.hosted}
+			if n.life != nil { // none while the emulator is opened
+				out.PostCodes = n.life.codes
+			}
+			return out
 		},
 		Faults: func() *fault.Table { return n.faults },
 		Acting: func(act func()) {
@@ -278,43 +287,18 @@ func (n *Node) board(id answerer.ID) board.Node {
 		}}
 }
 
-// localMAC is a locally administered address made of the node's number and the port's place, of a kind of controller.
-func localMAC(kind byte, index, port int) [6]byte {
-	return [6]byte{0x02, 0, 0, kind, byte(index), byte(port)} //nolint:gosec // at most 64 nodes and few ports
+// localMAC is a locally administered address made of the node's number and the port's place, of a kind of controller and, where
+// other is not 0, of one that is in the first one's place.
+func localMAC(kind byte, other uint32, index, port int) [6]byte {
+	//nolint:gosec // at most 64 nodes and few ports
+	return [6]byte{0x02, byte(other >> 8), byte(other), kind, byte(index), byte(port)}
 }
 
-// bmcMACs are the addresses of the recipe's ports: those of the interfaces of the first manager of the capture as the node
-// serves it, by their Id, with the MACAddress or else the PermanentMACAddress; or, where the capture has none for a port,
-// a locally administered one made of the node's number and the port's place, so that no two nodes share one.
-func bmcMACs(t *recorded.Tree, index int, ports []platform.RecipePort) map[string][6]byte {
-	have := map[string][6]byte{}
-	manager := objectAt(t, linkOf(firstMember(objectAt(t, "/redfish/v1/Managers"))))
-	members, _ := objectAt(t, linkOf(manager["EthernetInterfaces"]))["Members"].([]any)
-	for _, m := range members[:min(len(members), maxLinks)] {
-		at := linkOf(m)
-		nic := objectAt(t, at)
-		if mac, ok := addressOf(nic); ok {
-			have[idOf(nic, at)] = mac
-		}
-	}
-	out := make(map[string][6]byte, len(ports))
-	for i, p := range ports {
-		mac, ok := have[p.Port]
-		if !ok {
-			mac = localMAC(0xb0, index, i)
-		}
-		out[p.Port] = mac
-	}
-	return out
-}
-
-// firstMember is the first member of the collection c.
-func firstMember(c map[string]any) any {
-	members, _ := c["Members"].([]any)
-	if len(members) == 0 {
-		return nil
-	}
-	return members[0]
+// otherOf is what a new controller with the serial number has its made-up addresses made of, never 0.
+func otherOf(serial string) uint32 {
+	h := fnv.New32a()
+	_, _ = io.WriteString(h, serial)
+	return h.Sum32()%0xffff + 1
 }
 
 // idOf is the Id of the resource o, else the last element of its path at.

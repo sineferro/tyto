@@ -152,20 +152,23 @@ func recipe(within time.Duration) *platform.Recipe {
 }
 
 func (r *rig) config(rec *platform.Recipe) Config {
-	cfg := Config{QEMU: r.prog.Path, Directory: r.dir, Image: r.image, Recipe: rec, MACs: map[string][6]byte{"eth0": macOne},
+	cfg := Config{QEMU: r.prog.Path, Directory: r.dir, Image: r.image, Recipe: rec, MACs: at(macOne),
 		Clock: r.clk, Log: &r.log, Tell: func(w Word) {
-			if w.Kind != Restarted { // every reset of the firmware's tells one, which the test of that word takes itself
+			if !ofReset(w) { // every reset of the firmware's tells one, which the tests of those words take themselves
 				r.words <- told{w, r.clk.Now()}
 			}
 		}}
 	cfg.onQueued = func(w Word) {
-		if w.Kind != Restarted {
+		if !ofReset(w) {
 			r.note(func() { r.queued = append(r.queued, w) })
 		}
 	}
 	cfg.onConsole = func(b []byte) { r.note(func() { r.console = b }) }
 	return cfg
 }
+
+// ofReset says whether w tells of a reset and of nothing that came of it.
+func ofReset(w Word) bool { return w.Kind == Restarted || w.Kind == StartedOver }
 
 // note records what f does, and wakes what waits on the rig.
 func (r *rig) note(f func()) {

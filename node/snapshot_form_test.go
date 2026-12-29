@@ -174,7 +174,7 @@ func TestReadSnapshotFieldUnits(t *testing.T) {
 func TestSnapshotWrittenAsRead(t *testing.T) {
 	t.Parallel()
 	lim := map[string]bounds{"bmc": {store: 2, reports: 2, logs: 2}}
-	const in = `{"format":1,"machine":{"format":2,"state":{"q<&>":{"text":"a<b>&c"}}},"controllers":{"bmc":{` +
+	const in = `{"format":1,"machine":{"format":3,"state":{"q<&>":{"text":"a<b>&c"}}},"controllers":{"bmc":{` +
 		`"store":[{"path":"/p<x>","pointer":"/a&b","value":{"k":[1.50,"<>&",null]}}],` +
 		`"reports":[{"id":"r&1","text":"<36>","validity":"valid","at":"2026-03-04T05:06:07.123456789Z"}],` +
 		`"lockdown":true,"accounts":[{"id":"1","userName":"u<>&","roleId":"Administrator","configured":true,` +

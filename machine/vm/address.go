@@ -11,10 +11,12 @@ import (
 
 // addressed is the VM's cards, each at the address that it has now.
 func (v *VM) addressed() []Card {
-	if v.cfg.Address == nil {
-		return v.cards
-	}
+	v.mu.Lock()
 	out := slices.Clone(v.cards)
+	v.mu.Unlock()
+	if v.cfg.Address == nil {
+		return out
+	}
 	for i, c := range out {
 		if mac, ok := v.cfg.Address(c.ID); ok && ValidMAC(mac) {
 			out[i].MAC = mac

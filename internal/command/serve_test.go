@@ -17,13 +17,14 @@ import (
 )
 
 func TestServe(t *testing.T) {
-	t.Run("serve prints its help with every flag but the token, which is the environment's alone, exit 0", func(t *testing.T) {
+	t.Run("serve prints its help with every flag but the tokens, which are the environment's alone, exit 0", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := Main([]string{"serve", "-h"}, &stdout, &stderr)
 		help := stdout.String()
 		if code != 0 || stderr.Len() != 0 || !strings.Contains(help, "\n  tyto serve [flags]\n") ||
 			!strings.Contains(help, "--replay string ") || !strings.Contains(help, `--count count `) ||
-			!strings.Contains(help, "TYTO_ADMIN_TOKEN") || strings.Contains(help, "--admin-token ") {
+			!strings.Contains(help, "TYTO_ADMIN_TOKEN") || strings.Contains(help, "--admin-token ") ||
+			!strings.Contains(help, "TYTO_ADMIN_READ_TOKEN") || strings.Contains(help, "--admin-read-token ") {
 			t.Errorf("serve -h: exit %d, stdout %q, stderr %q; want 0 and the help", code, help, stderr.String())
 		}
 	})

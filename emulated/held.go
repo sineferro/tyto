@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
 )
 
@@ -28,13 +27,12 @@ type HeldImage struct {
 // nothing guards it against the firmware writing: a flash written in part is what the part would read.
 func (c *Controller) ReadHeld(of func(component string) bool) []HeldImage {
 	var out []HeldImage
-	names := storageNames(c.cfg.Recipe)
-	for i, s := range c.cfg.Recipe.Storage {
+	for i, s := range files(c.cfg.Recipe) {
 		if h := s.Holds; h != nil && of(h.Component) {
 			got := HeldImage{Component: h.Component, Firmware: h.Firmware}
-			path := filepath.Join(c.cfg.Directory, names[i])
+			path := filepath.Join(c.cfg.Directory, s.name)
 			sum, sumErr := digest(path, int64(s.Size)) // before the read, so that a write during it is seen the next time
-			version, err := readHeld(path, s)
+			version, err := readHeld(path, int64(s.Size))
 			switch {
 			case sumErr != nil:
 				got.Err = sumErr
@@ -61,12 +59,11 @@ const sumSuffix = ".sum"
 // noteHeld takes the kept digest of each held flash, or where there is none the flash as it is.
 func (c *Controller) noteHeld() {
 	c.read = map[int][sha256.Size]byte{}
-	for i, n := range storageNames(c.cfg.Recipe) {
-		s := c.cfg.Recipe.Storage[i]
+	for i, s := range files(c.cfg.Recipe) {
 		if s.Holds == nil {
 			continue
 		}
-		path := filepath.Join(c.cfg.Directory, n)
+		path := filepath.Join(c.cfg.Directory, s.name)
 		if sum, ok := kept(path + sumSuffix); ok {
 			c.read[i] = sum
 		} else if sum, err := digest(path, int64(s.Size)); err == nil {
@@ -137,11 +134,11 @@ func openHeld(path string) (*os.File, int64, error) {
 	return f, st.Size(), nil
 }
 
-func readHeld(path string, s platform.RecipeStorage) (string, error) {
+func readHeld(path string, most int64) (string, error) {
 	f, size, err := openHeld(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	return ffs.Read(f, min(size, int64(s.Size)))
+	return ffs.Read(f, min(size, most))
 }

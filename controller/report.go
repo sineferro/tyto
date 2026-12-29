@@ -39,6 +39,8 @@ type Reports struct {
 	m     machine.Machine
 	clk   clock.Clock
 	clock *wallClock // what the refreshes are stamped by; nil for the reference
+	// absent is the key of the part that the controller is, held while that is out; "" for none.
+	absent statekey.Key
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -98,14 +100,19 @@ func NewReports(m machine.Machine, clk clock.Clock, entries []Entry) (*Reports, 
 	return r, nil
 }
 
-// goBy has the refreshes from now on stamped by c.
-func (r *Reports) goBy(c *wallClock) {
+// goBy has the refreshes from now on stamped by c, and none made while the machine holds absent.
+func (r *Reports) goBy(c *wallClock, absent statekey.Key) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.clock = c
+	if absent != "" {
+		r.sync()
+		r.absent, r.follows[absent] = absent, true
+		r.resync(r.m.View())
+	}
 }
 
 // catchUp takes every refresh due by now.
@@ -186,13 +193,13 @@ func (r *Reports) follow() {
 	r.seen = r.clk.Now()
 }
 
-// dark says whether the machine had no AC as of seq: the controller was unpowered and takes no refresh.
+// dark says whether the machine had no AC as of seq, or not the controller: it was unpowered and takes no refresh.
 func (r *Reports) dark() bool {
-	v, ok := r.sources[statekey.UnitPower]
-	return ok && v.Text == statekey.ACOff
+	_, out := r.sources[r.absent]
+	return out || r.sources[statekey.UnitPower].Text == statekey.ACOff
 }
 
-// lit makes AC coming back at at, where the machine was dark before, a start: no refresh due while it was gone is ever
+// lit makes power coming back at at, where the controller was dark before, a start: no refresh due while it was gone is ever
 // taken.
 func (r *Reports) lit(was bool, at time.Time) {
 	if was && !r.dark() && at.After(r.from) {

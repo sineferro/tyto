@@ -43,23 +43,34 @@ func (e *Controller) HostIPMI() *vm.IPMI {
 
 // guestAsk is the host's request to its controller.
 func (e *Controller) guestAsk(ctx context.Context, netFn, lun, cmd uint8, data []byte) (uint8, []byte) {
-	r, err := e.ask(ctx, emulated.Request{NetFn: netFn, LUN: lun, Cmd: cmd, Data: data})
+	r, err := e.request(ctx, emulated.Request{NetFn: netFn, LUN: lun, Cmd: cmd, Data: data})
 	if err != nil {
 		return r.Code, nil
 	}
 	return r.Code, r.Data
 }
 
-// Ask is the BIOS of the host that starts: it asks the firmware what to boot and has the machine take the answer, and then, a
-// request that was for one boot alone, has the firmware forget it. It is called for each start the machine holds. The ask ends
-// within machine.BIOSWait, and the clear after it within clearWait. An answer that fails or comes after its hold ended is logged,
-// and that ask takes no request; so is a clear that fails.
+// request gives the firmware a request of the host's, once the host is where it can make one.
+func (e *Controller) request(ctx context.Context, rq emulated.Request) (emulated.Reply, error) {
+	e.inBoot(ctx)
+	return e.ask(ctx, rq)
+}
+
+// Ask is the BIOS of the host that starts: it is read from its flash, asks the firmware what to boot and has the machine
+// take the answer, and then, a request that was for one boot alone, has the firmware forget it. It is called for each start the
+// machine holds. The ask ends within machine.BIOSWait, and the clear after it within clearWait. An answer that fails or comes
+// after its hold ended is logged, and that ask takes no request; so is a clear that fails.
 func (e *Controller) Ask(computer string, ask uint64) {
 	ctx, ok := e.bios.enter()
 	if !ok {
 		return
 	}
 	defer e.bios.wg.Done()
+	e.node.Acting(func() {
+		if e.powered() { // the machine takes no word of a controller that is out, and what was not told is found the next time
+			e.takeImages(e.node.Machine())
+		}
+	})
 	flags, err := e.asked(ctx, computer, ask)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -124,7 +135,7 @@ var (
 // bootFlags is the boot flags that the firmware holds, where it answers.
 func (e *Controller) bootFlags(ctx context.Context) (ipmitable.BootFlags, error) {
 	get := emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdGetBootOptions, Data: []byte{ipmi.BootFlagsOption, 0, 0}}
-	r, err := e.ask(ctx, get)
+	r, err := e.request(ctx, get)
 	switch {
 	case err != nil:
 		return ipmitable.BootFlags{}, err
@@ -156,12 +167,12 @@ func (e *Controller) clear(parent context.Context, f ipmitable.BootFlags) {
 	b := f.Bytes()
 	set := emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdSetBootOptions,
 		Data: append([]byte{ipmi.BootFlagsOption}, b[:]...)}
-	if r, err := e.ask(ctx, set); err != nil || r.Code != 0 {
+	if r, err := e.request(ctx, set); err != nil || r.Code != 0 {
 		e.node.Log("the BMC did not clear the host's request for one boot: it may give it again at the next start")
 	}
-	if r, err := e.ask(ctx, emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdGetBootOptions,
+	if r, err := e.request(ctx, emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdGetBootOptions,
 		Data: []byte{ipmi.BootAcknowledge, 0, 0}}); err == nil && r.Code == 0 {
-		_, _ = e.ask(ctx, emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdSetBootOptions,
+		_, _ = e.request(ctx, emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdSetBootOptions,
 			Data: []byte{ipmi.BootAcknowledge, ackMask, ackValue}})
 	}
 }

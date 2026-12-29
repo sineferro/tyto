@@ -103,8 +103,8 @@ func (bl *builder) entry(b scheduleBody) (add func(Schedule) (int, time.Time, er
 	}
 	v := vocab()
 	a, ok := v.find(b.Act)
-	r, held := bl.table[a.Path]
-	if !ok || !held || r.method != a.Method || r.alone {
+	r, held := bl.table[a.Path][a.Method]
+	if !ok || !held || r.alone {
 		return nil, Invalid("no-act")
 	}
 	if served(v.handler, a, b.Body) != nil {
@@ -154,7 +154,7 @@ func Do(h http.Handler, act string, body []byte) (status int, reason string, err
 
 // do sends body at a's method and path to h as the program itself, and gives the status h wrote, none included, and the reason.
 func do(h http.Handler, a Act, body []byte) (int, string, error) {
-	ctx := context.WithValue(context.Background(), ownKey{}, true)
+	ctx := withEverything(context.Background())
 	r, err := http.NewRequestWithContext(ctx, a.Method, a.Path, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", ErrBody

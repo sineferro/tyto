@@ -118,7 +118,7 @@ func TestLinesAtRest(t *testing.T) {
 			c.Set(map[string]bool{"power-good": true})
 			f, _ := r.started(c)
 			r.armed()
-			for name, reset := range map[string]func(){"firmware's": f.FirmwareReset, "tyto's": c.Reset} {
+			for name, reset := range map[string]func(){"firmware's": f.FirmwareReset, "tyto's": func() { c.Reset() }} {
 				f.SetPin("gpioG0", false) // the firmware holds its power line
 				f.Sync()
 				reset()

@@ -1,0 +1,30 @@
+# The BMC is taken out while its computer runs, and answers nothing. Put back, it is the same one and knows the account that was
+# made on it. Another in its place has only the accounts that it starts with.
+apiVersion: roost/v1
+kind: Scenario
+needs: [relay]
+roles: [system]
+with: {user: made-r, password: pw-made-4567, role: ReadOnly}
+steps:
+  - session:
+      login: admin
+      requests:
+        - {method: POST, path: "{root}/AccountService/Accounts", body: {UserName: "{user}", Password: "{password}",
+           RoleId: "{role}", Enabled: true}, expect: {status: 201}}
+  - operator: {act: machine-remove, body: {component: bmc}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {client: {tool: probe, auth: basic, args: [--timeout, 5s, get, "{system}"], expect: {exit: nonzero}}}
+  - operator: {act: machine-reseat, body: {component: bmc}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: {user: "{user}", password: "{password}"}
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}
+  - operator: {act: machine-replace, body: {component: bmc}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - session:
+      login: admin
+      requests:
+        - {method: GET, path: "{system}", expect: {at: {/PowerState: "On"}}}
+        - {method: POST, path: "{root}/SessionService/Sessions", body: {UserName: "{user}", Password: "{password}"},
+           expect: {status: 401}}

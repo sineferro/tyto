@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -361,7 +362,8 @@ func hooked(t testing.TB, seed uint64) (*machine.Core, func()) {
 // Seeded runs publish what they published before a tick sampled signals by place and views shared structure: the digest
 // of their batches and final snapshots, as that code gave it but for the fraction of a second that a boot progress is now
 // stamped with, and for the signals being read from the start on and as their part gets its power back, pins every sample
-// and every change. The hooked runs nest commits inside steps, decline some, and restore.
+// and every change. That a machine has not booted yet, which that code did not tell, is left out, and that its first boot settles
+// its baseline, which it did not tell either, is in. The hooked runs nest commits inside steps, decline some, and restore.
 func TestSeededRuns(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -369,8 +371,8 @@ func TestSeededRuns(t *testing.T) {
 		seeds, steps int
 		want         string
 	}{
-		{"plain", stepper, 20, 100, "c91ebed7498d5d2b5eff8d6af13fb66cc68a0b57f642fa2ae63b30f95ee014dc"},
-		{"hooked", hooked, 30, 150, "4eca63c71b66c8f13af4f3031f5932bfcd68eedb67239586a7b22eb0951d53fc"},
+		{"plain", stepper, 20, 100, "527d6bd7ef8cc9a5d747740e03c4c14e0e9718c470eeb2d75add70374811cceb"},
+		{"hooked", hooked, 30, 150, "9be8a3980697a26fe7390f7c1eaf02f4c5bded6c7aef45f308a6b22f5e780e34"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := sha256.New()
@@ -380,7 +382,8 @@ func TestSeededRuns(t *testing.T) {
 				for range c.steps {
 					step()
 				}
-				if err := enc.Encode([]any{allBatches(t, m), string(saved(t, m))}); err != nil {
+				blob := strings.Replace(string(saved(t, m)), `,"setup":true`, "", 1)
+				if err := enc.Encode([]any{allBatches(t, m), blob}); err != nil {
 					t.Fatal(err)
 				}
 				m.Stop()

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -27,13 +28,70 @@ const (
 const (
 	reportFD = 5       // the descriptor that the child finds its end of the port's stream on
 	reportID = "state" // the port's name in the program's events
+
+	redialEvery = 1000 // milliseconds between two tries of the program at the socket of a console or a port
+
+	firstPort = 2 // the number of the first of Config.Ports, after a console's and that of the machine's state
 )
 
-// reportArgs give the guest a virtio-serial controller with the port, on the descriptor reportFD.
-func reportArgs() []string {
-	return []string{"-chardev", "socket,id=state0,fd=" + strconv.Itoa(reportFD),
-		"-device", "virtio-serial-pci,id=ports" + guestPCI.option(statePort, 0),
-		"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id=" + reportID + ",name=" + StatePort}
+// MaxPorts is the most ports that Config.Ports may have, which are all that the controller has beside two of ours.
+const MaxPorts = 31 - firstPort
+
+// Port is a virtio serial port of the guest, which Linux has as /dev/virtio-ports/ and its name.
+type Port struct {
+	Name   string
+	Socket string // the unix socket at which another program listens
+}
+
+// portName is what a port's name may be: what udev leaves as it is in the name of a device, and is no path of its own.
+var portName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:+=@-]{0,63}$`)
+
+// PortError is the ErrSettings of ports of which one has a name that it cannot have, or that another has.
+type PortError struct{ Name string }
+
+func (e *PortError) Error() string {
+	return "vm: no name for a port of its own: " + strconv.Quote(e.Name)
+}
+func (*PortError) Unwrap() error { return ErrSettings }
+
+// CheckPorts says whether a guest can have the ports, with ErrSettings if not, and a PortError for a name.
+func CheckPorts(ports []Port) error {
+	if len(ports) > MaxPorts {
+		return ErrSettings
+	}
+	taken := map[string]bool{StatePort: true}
+	for _, p := range ports {
+		if taken[p.Name] || !portName.MatchString(p.Name) {
+			return &PortError{p.Name}
+		}
+		taken[p.Name] = true
+	}
+	return nil
+}
+
+// portArgs give the guest a virtio-serial controller where it has a port of it: the one of the machine's state, on the descriptor
+// reportFD, a console at the socket of that path, and more ports.
+func portArgs(state bool, console string, ports []Port) []string {
+	if !state && console == "" && len(ports) == 0 {
+		return nil
+	}
+	socket := func(id, path string) string {
+		return "socket,id=" + id + ",path=" + quote(path) + ",reconnect-ms=" + strconv.Itoa(redialEvery)
+	}
+	args := []string{"-device", "virtio-serial-pci,id=ports" + guestPCI.option(statePort, 0)}
+	if state {
+		args = append(args, "-chardev", "socket,id=state0,fd="+strconv.Itoa(reportFD),
+			"-device", "virtserialport,bus=ports.0,nr=1,chardev=state0,id="+reportID+",name="+StatePort)
+	}
+	if console != "" { // at the number that the program keeps for a console
+		args = append(args, "-chardev", socket("con1", console), "-device", "virtconsole,bus=ports.0,nr=0,chardev=con1")
+	}
+	for i, p := range ports {
+		id := "port" + strconv.Itoa(i)
+		args = append(args, "-chardev", socket(id, p.Socket), "-device",
+			"virtserialport,bus=ports.0,nr="+strconv.Itoa(firstPort+i)+",chardev="+id+",name="+quote(p.Name))
+	}
+	return args
 }
 
 // State is what a guest is told of its machine, each by its key.

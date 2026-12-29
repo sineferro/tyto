@@ -46,7 +46,7 @@ func TestLaunchAfterClose(t *testing.T) {
 	v.mu.Lock()
 	v.closed = true
 	v.mu.Unlock()
-	v.launch(1, 0, backend.Boot{}, false)
+	v.launch(1, 0, backend.Boot{}, nil, false)
 	if len(r.procs) != 0 {
 		t.Error("a process was started")
 	}

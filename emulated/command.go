@@ -32,6 +32,29 @@ func storageNames(r *platform.Recipe) []string {
 	return names
 }
 
+// chipsetName is the file name of the flash of the host's chipset, which is no drive of the emulator's.
+const chipsetName = "chipset.img"
+
+// flashFile is a file of the directory that the node builds: its name, and what it is.
+type flashFile struct {
+	name string
+	platform.RecipeStorage
+}
+
+// files is every storage entry of r by its file, and last the flash of the host's chipset, where it has one.
+func files(r *platform.Recipe) []flashFile {
+	var out []flashFile
+	for i, n := range storageNames(r) {
+		out = append(out, flashFile{n, r.Storage[i]})
+	}
+	if r.ESPI != nil && r.ESPI.Flash != nil {
+		f := r.ESPI.Flash
+		out = append(out, flashFile{chipsetName,
+			platform.RecipeStorage{As: platform.StorageFlash, Size: f.Size, Holds: &f.Holds}})
+	}
+	return out
+}
+
 // kv is the options as ",k=v" in the order of their names.
 func kv(opts map[string]platform.Value) string {
 	var b strings.Builder
@@ -140,11 +163,15 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 		}
 		args = append(args, "-gdb", "unix:"+qemu.Quote(path)+",server=on,wait=off")
 	}
+	bus, err := espiArgs(r, dir)
+	if err != nil {
+		return nil, err
+	}
 	usb, err := usbArgs(r, dir)
 	if err != nil {
 		return nil, err
 	}
-	args = append(append(append(args, played...), usb...),
+	args = append(append(append(append(args, played...), bus...), usb...),
 		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
 		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con")
 	return uartArgs(r, dir, args)

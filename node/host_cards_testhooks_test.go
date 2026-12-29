@@ -241,3 +241,22 @@ func TestHostSlotParts(t *testing.T) {
 		}
 	}
 }
+
+// What another program has of the guest goes to the VM with the node's number in its paths.
+func TestHostOfAnotherProgram(t *testing.T) {
+	cfg := cardedRig(t, nic{"a", `, MACAddress: "02:00:5e:00:10:01"`})
+	cfg.Host.Console, cfg.Host.Orders = "/r/%n.console", "/r/%n.orders"
+	cfg.Host.Unlisted = []vm.Card{{MAC: mac(9), Network: &vm.Network{Socket: "/r/%n.net", Peer: "/r/%n.far"}}}
+	cfg.Host.Ports = []vm.Port{{Name: "a", Socket: "/r/%n.a"}}
+	got := openedWith(t, cfg)
+	if got.Console != "/r/1.console" || got.Orders != "/r/1.orders" {
+		t.Errorf("the console is at %q and the orders at %q", got.Console, got.Orders)
+	}
+	if len(got.Ports) != 1 || got.Ports[0] != (vm.Port{Name: "a", Socket: "/r/1.a"}) {
+		t.Errorf("the ports are %+v", got.Ports)
+	}
+	if len(got.Cards) != 1 || len(got.Unlisted) != 1 || got.Unlisted[0].MAC != mac(9) ||
+		*got.Unlisted[0].Network != (vm.Network{Socket: "/r/1.net", Peer: "/r/1.far"}) {
+		t.Errorf("the cards are %+v, and the unlisted ones %+v", got.Cards, got.Unlisted)
+	}
+}

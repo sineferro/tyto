@@ -141,6 +141,40 @@ func TestLookoutFindings(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a guest that was given a kernel", func(t *testing.T) {
+		banner := "UEFI firmware (version 1 built at 12:00:00 on Jan  1 2026)\r\n"
+		for _, c := range []struct {
+			name string
+			text string
+			want []finding
+		}{
+			{"a kernel that starts", banner + wipe + "EFI stub: Booting Linux Kernel...\r\n", []finding{handover}},
+			{"what the firmware says before is no kernel's", banner + wipe, nil},
+			{"nor is an empty line", wipe + " \r\n\r\n", nil},
+			{"a firmware that goes to its menu", banner + wipe + loading("0000", "Menu", menu) + starting("0000", "Menu", menu),
+				[]finding{refusal}},
+			{"a firmware that goes to a disk", wipe + loading("0001", "Disk", nvme) + starting("0001", "Disk", nvme),
+				[]finding{refusal}},
+			{"a firmware that has nothing to boot", wipe + none, []finding{refusal}},
+			{"a kernel that crashes at once on x86-64", wipe +
+				"!!!! X64 Exception Type - 06(#UD - Invalid Opcode)  CPU Apic ID - 00000000 !!!!\r\nRIP  - 0\r\n",
+				[]finding{refusal}},
+			{"a kernel that crashes at once on Arm", banner + wipe + "\r\n\r\nSynchronous Exception at 0x0000000041D0FA70\r\n",
+				[]finding{refusal}},
+			{"a guest that writes a firmware's words later", wipe + "a kernel\r\n" + loading("0001", "Disk", nvme) +
+				starting("0001", "Disk", nvme) + none, []finding{handover}},
+		} {
+			for _, sizes := range chunkings {
+				t.Run(c.name, func(t *testing.T) {
+					l := &lookout{kernel: true}
+					l.arm()
+					if got := found(l, chunked(c.text, sizes)); !slices.Equal(got, c.want) {
+						t.Errorf("in pieces of %v: found %v, want %v", sizes, got, c.want)
+					}
+				})
+			}
+		}
+	})
 	t.Run("a lookout that was not armed finds nothing", func(t *testing.T) {
 		if got := found(&lookout{}, []string{starting("0001", "Disk", nvme) + none}); got != nil {
 			t.Errorf("found %v", got)

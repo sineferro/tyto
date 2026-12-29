@@ -49,13 +49,33 @@ const (
 	reset
 	again   // the run that asked is started over
 	factory // the storage is built again
+	renew   // the storage is another controller's from now
+	seat    // a start beside a computer that ran on
 )
+
+// waits is an order that the loop has not taken, and the number of the starts ordered up to it.
+type waits struct {
+	order
+	number uint64
+}
+
+// moot are the orders that come to nothing where one of the kind follows before the loop has taken them.
+var moot = map[order][]order{
+	start:   {start, seat},
+	seat:    {start, seat},
+	stop:    {start, seat, reset, again},
+	reset:   {reset},
+	again:   {again},
+	factory: {reset, again, factory},
+	renew:   {start, seat, stop, reset, again, factory, renew},
+}
 
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
 type run struct {
 	proc     *qemu.Process
 	refused  *refusal
 	ring     *ring
+	posts    *posts
 	client   *qmp.Client
 	reset    chan struct{} // sent to at each reset, for the run's keeper
 	rebooted chan struct{} // sent to at each reset too, for the run's poll
@@ -72,14 +92,19 @@ type run struct {
 	over     bool   // it is a start over, after which a firmware that wipes its environment again boots as it is
 }
 
-// order queues o, and gives the number of starts ordered so far.
+// order queues o, and gives the number of starts ordered so far. What o makes moot is dropped, so that never more than one of a
+// kind waits, however long the loop is held.
 func (c *Controller) order(o order) uint64 {
 	c.mu.Lock()
 	if !c.closed {
-		c.orders = append(c.orders, o)
-		c.gone = c.gone && o != start && o != stop
-		if o == start || o == factory {
+		c.orders = slices.DeleteFunc(c.orders, func(w waits) bool { return slices.Contains(moot[o], w.order) })
+		c.gone = c.gone && o != start && o != seat && o != stop
+		if o == start || o == factory || o == seat {
 			c.starts++
+		}
+		// Nothing that waits behind a stop starts a run, once the starts are gone.
+		if o != stop || !slices.ContainsFunc(c.orders, func(w waits) bool { return w.order == stop }) {
+			c.orders = append(c.orders, waits{o, c.starts})
 		}
 	}
 	starts := c.starts
@@ -137,15 +162,15 @@ func (c *Controller) loop() {
 				return
 			default:
 			}
-			switch o {
-			case start:
-				c.launched++
-				c.launch(c.launched, 0, false, true)
+			switch o.order {
+			case start, seat:
+				c.launch(o.number, 0, false, o.order == start)
+			case renew:
+				c.renew()
 			case again:
 				c.restart()
 			case factory:
-				c.launched++
-				c.rebuild(c.launched)
+				c.rebuild(o.number)
 			case stop:
 				c.end()
 			case reset:
@@ -155,13 +180,18 @@ func (c *Controller) loop() {
 	}
 }
 
-// reset asks the running process to reset. A failed ask is dropped: it means the monitor has broken, and the run's own
-// monitor goroutine tells that loss.
+// reset asks the running process to reset, or starts it over where a port has another address, which the emulator takes only as
+// it starts. A failed ask is dropped: it means the monitor has broken, and the run's own monitor goroutine tells that loss.
 func (c *Controller) reset() {
 	c.mu.Lock()
-	r := c.cur
+	r, said := c.cur, c.ends
+	c.ends = nil
 	c.mu.Unlock()
 	if r == nil || r.client == nil {
+		return
+	}
+	if r == said || len(c.Waiting()) > 0 {
+		c.relaunch(r, r.over)
 		return
 	}
 	_ = r.client.Execute("system_reset")
@@ -238,7 +268,7 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 	proc := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
 	proc.Cmd.Dir = c.cfg.Directory
 	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number,
-		reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
+		posts: &posts{wake: make(chan struct{}, 1)}, reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
@@ -393,7 +423,8 @@ func (c *Controller) fail(kind Kind, number uint64) {
 
 // launch starts a run, if none is, and lets it go. It first waits for the run before to have ended, with its goroutines, so
 // that no two processes share the storage and every word of that run is queued before this one launches. powered says that
-// this is a start of the controller's power, not a start over or one of storage built again.
+// this is a start of the controller's power that its computer had lost too, not a start over, one of storage built again or
+// one beside a computer that ran on.
 func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	c.mu.Lock()
 	running, last := c.cur != nil, c.last
@@ -404,7 +435,18 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	if last != nil {
 		last.gs.Wait()
 	}
-	switch err := reconcile(c.cfg.Directory, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); {
+	if c.renewed && !c.rebuilt(number) {
+		return
+	}
+	macs := c.cfg.MACs()
+	c.mu.Lock()
+	c.macs = macs
+	c.mu.Unlock()
+	err := c.command()
+	if err == nil {
+		err = reconcile(c.cfg.Directory, c.cfg.Recipe, macs, c.defaultsAt)
+	}
+	switch {
 	case errors.Is(err, errUnreadable):
 		c.logLine("the boot environment of the boot flash holds something unreadable, which was left as it was")
 	case err != nil:
@@ -438,6 +480,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	})
 	c.keepParts(r)
 	c.keepUART(r)
+	c.keepESPI(r)
 	w := c.newWire(r, powered)
 	if w != nil && w.rest() != nil {
 		c.lose(r)
@@ -454,9 +497,10 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	if w != nil {
 		c.goroutine(r, func() { c.watch(r, w) })
 	}
-	if c.keepsDate() || c.cfg.Recipe.Environment != nil {
-		c.goroutine(r, func() { c.tend(k) })
+	if c.cfg.Recipe.PostCodes {
+		c.goroutine(r, func() { c.writePosts(r) })
 	}
+	c.goroutine(r, func() { c.tend(k) })
 	bound := c.cfg.Clock.NewTimer(c.cfg.Recipe.Ready.Within)
 	tick := c.cfg.Clock.NewTimer(pollEvery)
 	c.goroutine(r, func() { c.poll(r, bound, tick) })
@@ -475,6 +519,7 @@ func (c *Controller) event(r *run, e qmp.Event) {
 	}
 	c.nudgeLines()
 	c.cutLinks(r)
+	r.posts.drop()
 	var d struct{ Guest bool }
 	if json.Unmarshal(e.Data, &d) == nil && d.Guest {
 		c.mu.Lock()

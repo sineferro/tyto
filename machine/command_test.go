@@ -356,6 +356,9 @@ func orderRows() []orderRow {
 			malformed("of a part with no serial", func(a *machine.Replace) { a.Component = "psu1" }),
 			malformed("with no serial", func(a *machine.Replace) { a.Serial = "" }),
 			malformed("with a serial too long", func(a *machine.Replace) { a.Serial = long })}),
+		byOperator("other numbers", machine.Renumber{Numbers: map[statekey.Key]string{gpuSerial: "S2"}}, nil, []flaw{
+			malformed("of none", func(a *machine.Renumber) { a.Numbers = nil }),
+			malformed("too long", func(a *machine.Renumber) { a.Numbers = map[statekey.Key]string{gpuSerial: long} })}),
 		byOperator("a held signal", machine.SetSignal{Quantity: "gpu1.temp", Text: "50"}, nil, []flaw{
 			malformed("of no signal", func(a *machine.SetSignal) { a.Quantity = "none" }),
 			malformed("at no number", func(a *machine.SetSignal) { a.Text = "none" })}),
@@ -423,6 +426,10 @@ func guestRows() []orderRow {
 				bent("of a computer with no backend", isUnreachable, func(a *machine.GuestReset) { a.Computer = "arm" })},
 			bent("of a start to come", stale, func(a *machine.GuestReset) { a.Start = 2 }),
 			bent("of another reset", stale, func(a *machine.GuestReset) { a.Resets = 1 }), dead, busy),
+		row("a reset from within", machine.ResetWithin{Computer: "host", Start: 1},
+			[]flaw{malformed("of no computer", func(a *machine.ResetWithin) { a.Computer = "none" }),
+				bent("of a computer with no backend", isUnreachable, func(a *machine.ResetWithin) { a.Computer = "arm" })},
+			bent("of a start to come", stale, func(a *machine.ResetWithin) { a.Start = 2 }), dead, busy),
 		row("a guest's handover", machine.GuestBoot{Computer: "host", Start: 1, Found: true},
 			[]flaw{malformed("of no computer", func(a *machine.GuestBoot) { a.Computer = "none" }),
 				bent("of a computer with no backend", isUnreachable, func(a *machine.GuestBoot) { a.Computer = "arm" })},

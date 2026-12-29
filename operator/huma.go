@@ -46,26 +46,29 @@ const (
 	// name over 30.
 	maxLinks      = 256
 	maxLinksBytes = maxLinks * 64
-	// maxEntryBytes is the most a schedule entry holds: the largest body of an act, and what any act may take for the rest. The
+	// maxEntryBytes is the most a schedule entry holds: the body of any act but of a change of more numbers than fit in
+	// maxLinksBytes, and what any act may take for the rest. The
 	// entry's act still takes no more than the same act from outside does.
 	maxEntryBytes = maxLinksBytes + maxActBytes
 )
 
-// refusal is an answer that is a status, and for a 400 or a 409 the one reason it gives: the only error body of the API.
+// refusal is an answer that is a status, and for one that gives a reason the one reason it gives, with the number that it
+// is about where it is about one: the only error body of the API.
 type refusal struct {
 	status int
 	word   string
+	at     NumberAt
 }
 
 var words = map[int]string{400: "bad-request", 401: "unauthorized", 404: "not-found", 405: "method-not-allowed",
 	409: "conflict", 413: "too-large", 415: "unsupported-media-type", 500: "internal"}
 
-// refuse is the refusal of status: a 400 or a 409 says word, and any other nothing.
+// refuse is the refusal of status: one that gives a reason says word, and any other nothing.
 func refuse(status int, word string) refusal {
-	if status != http.StatusBadRequest && status != http.StatusConflict {
+	if !givesReason(status) {
 		word = ""
 	}
-	return refusal{status, word}
+	return refusal{status: status, word: word}
 }
 
 func (e refusal) Error() string           { return words[e.status] }
@@ -74,9 +77,16 @@ func (refusal) ContentType(string) string { return "application/json" }
 
 // answer is the refusal an error from a Backend part is answered with.
 func answer(err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
+	}
+	r := reasoning(err)
+	r.at = located(err)
+	return r
+}
+
+func reasoning(err error) refusal {
+	switch {
 	case errors.Is(err, errOff):
 		return refuse(http.StatusNotFound, "")
 	case errors.Is(err, ErrConflict):
@@ -128,7 +138,7 @@ func marshal(w io.Writer, v any) error {
 		if v.word == "" {
 			return nil
 		}
-		_, err := io.WriteString(w, `{"reason":"`+v.word+"\"}\n")
+		_, err := io.WriteString(w, `{"reason":"`+v.word+`"`+v.at.members()+"}\n")
 		return err
 	}
 	if err := jsonv2.MarshalWrite(w, v, json.DefaultOptionsV1()); err != nil {
@@ -161,14 +171,27 @@ var format = huma.Format{Marshal: marshal, Unmarshal: unmarshal}
 // builder holds the registration list of one node's API: what the gate, the mux and the document are all made from.
 type builder struct {
 	b        Backend
-	table    map[string]route // by path
+	table    routes
 	register []func(huma.API) // registers each operation, in the order added; it holds nothing of the node
+}
+
+// routes are the operations by path and method.
+type routes map[string]map[string]route
+
+// put adds r at path.
+func (rs routes) put(path string, r route) {
+	if rs[path] == nil {
+		rs[path] = map[string]route{}
+	}
+	rs[path][r.method] = r
 }
 
 // route is one registered operation.
 type route struct {
 	method string
 	max    int64 // the most body bytes it reads; 0 when it reads none
+	// forReaders is a call that a token which may only read is enough for. One that does not say so is the admin's alone.
+	forReaders bool
 	// alone is an act a schedule entry may not name, as one would fire inside what fires it.
 	alone bool
 	turn  *sync.Mutex // held for each request, where the node takes one at a time; else nil
@@ -179,7 +202,7 @@ type route struct {
 // handleKey is the key of a route's handler in the context of a request.
 type handleKey struct{}
 
-func newBuilder(b Backend) *builder { return &builder{b: b, table: map[string]route{}} }
+func newBuilder(b Backend) *builder { return &builder{b: b, table: routes{}} }
 
 // api is the operations of the nodes that hold the same routes, registered once, as describing their bodies to Huma costs
 // far more than a node's own part of them.
@@ -197,8 +220,10 @@ var apis sync.Map
 // api is the api of what the steps registered.
 func (bl *builder) api() *api {
 	key := make([]string, 0, len(bl.table))
-	for path, r := range bl.table {
-		key = append(key, fmt.Sprintf("%s %s %d", r.method, path, r.max))
+	for path, by := range bl.table {
+		for _, r := range by {
+			key = append(key, fmt.Sprintf("%s %s %d", r.method, path, r.max))
+		}
 	}
 	slices.Sort(key)
 	key = append(key, bl.b.ReadGuard.String())
@@ -248,15 +273,19 @@ func (a *api) document() []byte {
 	return a.doc
 }
 
-// documented gives an operation the answer of each refusal it can make, in place of Huma's error model: a 400 and a
-// 409 give a reason, and the others no body, but for those of a question. It gives the cap its body
-// is read to too, which Huma does not write, and what the API says of it.
+// documented gives an operation the answer of each refusal it can make, in place of Huma's error model: some give a reason,
+// and the others no body, but for those of a question. It says whether a token that may only read is enough. It gives the
+// cap its body is read to too, which Huma does not write, and what the API says of it.
 func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	delete(op.Responses, "default")
 	codes, _ := op.Metadata["refusals"].([]int)
+	open := op.Metadata[forReaders] == true
+	if !open {
+		codes = append(codes, http.StatusForbidden)
+	}
 	for _, c := range append([]int{http.StatusUnauthorized}, codes...) {
 		r := &huma.Response{}
-		if c == http.StatusBadRequest || c == http.StatusConflict {
+		if givesReason(c) {
 			r.Content = map[string]*huma.MediaType{"application/json": {
 				Schema: oapi.Components.Schemas.Schema(reflect.TypeFor[reasonBody](), true, "")}}
 		}
@@ -265,27 +294,29 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	if op.Metadata[question] == true {
 		answeredInGraphQL(oapi, op)
 	}
+	op.Extensions = map[string]any{"x-read-only-token": open}
 	if op.RequestBody != nil {
-		if op.Extensions == nil {
-			op.Extensions = map[string]any{}
-		}
 		op.Extensions["x-max-body-bytes"] = op.MaxBodyBytes
 	}
 	describeCall(op)
 }
 
-// The metadata that marks an operation as one a schedule entry may not name, as one a node takes one request of at a time, and as
-// the one that takes a question, whose refusals have the form of GraphQL.
+// The metadata that marks an operation as one a schedule entry may not name, as one a node takes one request of at a time,
+// as the one that takes a question, whose refusals have the form of GraphQL, and as one that a token which may only read is
+// enough for: it changes nothing, and its answer holds no secret or leaves it out for such a token.
 const (
 	unschedulable = "unschedulable"
 	inTurn        = "in-turn"
 	question      = "question"
+	forReaders    = "for-readers"
 )
 
 // add registers one operation behind the mapper, so no plain error reaches Huma, and notes h as this node's. An
 // operation that takes a body reads it to max bytes, within the backend's read guard.
 func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Context, *I) (*O, error)) {
-	op.OperationID = strings.ReplaceAll(op.Path, "/", "-")
+	if op.OperationID == "" { // one of two at a path has its own
+		op.OperationID = strings.ReplaceAll(op.Path, "/", "-")
+	}
 	op.Path = apiPrefix + op.Path
 	op.Security = []map[string][]string{{"bearer": {}}}
 	extra, _ := op.Metadata["refusals"].([]int) // a refusal of a Backend part no rule below gives it
@@ -297,7 +328,8 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 			panic("operator: a held part takes a body and Backend.ReadGuard is not positive")
 		}
 	}
-	r := route{method: op.Method, max: max, alone: op.Metadata[unschedulable] == true, handle: h}
+	r := route{method: op.Method, max: max, forReaders: op.Metadata[forReaders] == true,
+		alone: op.Metadata[unschedulable] == true, handle: h}
 	if op.Metadata[inTurn] == true {
 		r.turn = new(sync.Mutex)
 	}
@@ -308,8 +340,8 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 	case op.Method != http.MethodGet:
 		refusals = append(refusals, http.StatusConflict)
 	}
-	op.Metadata = map[string]any{"refusals": refusals, question: asks}
-	bl.table[op.Path] = r
+	op.Metadata = map[string]any{"refusals": refusals, question: asks, forReaders: r.forReaders}
+	bl.table.put(op.Path, r)
 	bl.register = append(bl.register, func(api huma.API) {
 		huma.Register(api, op, func(ctx context.Context, in *I) (*O, error) {
 			handle := ctx.Value(handleKey{}).(func(context.Context, *I) (*O, error))

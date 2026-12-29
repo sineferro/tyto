@@ -35,13 +35,16 @@ var linePin = regexp.MustCompile(`^gpio([A-Z]|A[A-C])[0-7]$`)
 // the rules of its file already.
 func Playable(at string, r *platform.Recipe) error {
 	for i, s := range r.Storage {
-		sat := fmt.Sprintf("%s/storage/%d", at, i)
-		switch {
-		case s.Holds == nil:
-		case s.Holds.Format != formatFFS:
-			return &RecipeError{sat + "/holds/format", "a format that tyto does not write"}
-		case !ffs.Fits(int64(s.Size)):
-			return &RecipeError{sat + "/size", "a size that no image of the format fits"}
+		if s.Holds == nil {
+			continue
+		}
+		if key, why := unheld(*s.Holds, s.Size); key != "" {
+			return &RecipeError{fmt.Sprintf("%s/storage/%d/%s", at, i, key), why}
+		}
+	}
+	if r.ESPI != nil && r.ESPI.Flash != nil {
+		if key, why := unheld(r.ESPI.Flash.Holds, r.ESPI.Flash.Size); key != "" {
+			return &RecipeError{at + "/espi/flash/" + key, why}
 		}
 	}
 	for _, k := range r.LineKeys() {
@@ -65,6 +68,17 @@ func Playable(at string, r *platform.Recipe) error {
 		return &RecipeError{at + "/clock/at", "an address without room for the layout's registers after it"}
 	}
 	return nil
+}
+
+// unheld is the first key of a part's flash that tyto cannot write an image for, and why, none where it can.
+func unheld(h platform.RecipeHolds, size platform.Size) (key, why string) {
+	switch {
+	case h.Format != formatFFS:
+		return "holds/format", "a format that tyto does not write"
+	case !ffs.Fits(int64(size)):
+		return "size", "a size that no image of the format fits"
+	}
+	return "", ""
 }
 
 // unplayed is the first key of the part x that tyto cannot play, and why, none where it can.

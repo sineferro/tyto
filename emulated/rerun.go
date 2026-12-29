@@ -23,31 +23,37 @@ func (c *Controller) wiped() bool {
 		return false
 	}
 	defer f.Close()
-	b, err := pending(f, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt)
+	b, err := pending(f, c.cfg.Recipe, c.given(), c.defaultsAt)
 	return err == nil && b != nil
 }
 
 // startOver asks for r's process to be ended and started again on the same storage: the emulator holds the flash in memory,
-// and would not see the environment written to its file.
-func (c *Controller) startOver(r *run) {
+// and would not see the environment written to its file, and gives a port its address only as it starts. wiped says that the
+// environment had lost the file's variables.
+func (c *Controller) startOver(r *run, wiped bool) {
 	c.mu.Lock()
-	c.over = r
+	c.over, c.overWiped = r, wiped
 	c.mu.Unlock()
 	c.order(again)
 }
 
-// restart carries out startOver, unless the run has since ended or is to, which is judged again once the emulator has
-// stopped, as one step with taking the run off the controller. The emulator is stopped first, so that it completes what it
-// was writing to the flash. The new run is of the same start, and keeps its count of the firmware's restarts.
+// restart carries out startOver, unless the run has since ended or is to.
 func (c *Controller) restart() {
 	c.mu.Lock()
 	r := c.over
+	over := c.overWiped
 	c.over = nil
 	stale := r == nil || r != c.cur || r.ours
 	c.mu.Unlock()
-	if stale {
-		return
+	if !stale {
+		c.relaunch(r, r.over || over)
 	}
+}
+
+// relaunch ends r and starts the emulator again on the same storage, unless the run has ended or is to, which is judged once the
+// emulator has stopped, as one step with taking the run off the controller. The emulator is stopped first, so that it completes
+// what it was writing to the flash. The new run is of the same start, and keeps its count of the firmware's restarts.
+func (c *Controller) relaunch(r *run, over bool) {
 	_ = r.client.Execute("stop")
 	c.mu.Lock()
 	took := r == c.cur && !r.ours
@@ -58,7 +64,8 @@ func (c *Controller) restart() {
 	c.mu.Unlock()
 	if took {
 		c.finish(r)
-		c.launch(r.number, restarts, true, false)
+		c.tell(Word{Kind: StartedOver, Run: r.number}) // ahead of all that the new one has to tell
+		c.launch(r.number, restarts, over, false)
 	}
 }
 
@@ -79,14 +86,58 @@ func (c *Controller) rebuild(number uint64) {
 	if last != nil {
 		last.gs.Wait()
 	}
+	if c.rebuilt(number) && running {
+		c.launch(number, 0, false, false)
+	}
+}
+
+// rebuilt builds the storage anew for the start of the number, and says whether it could, which it tells where not.
+func (c *Controller) rebuilt(number uint64) bool {
 	if err := c.fresh(); err != nil {
 		c.logLine("the storage of the emulator could not be built again from the image")
 		c.fail(Unbuilt, number)
+		return false
+	}
+	c.renewed = false
+	return true
+}
+
+// Renew makes the controller another one of its kind, which has never run: it kills the emulator and removes the storage, and
+// the next start builds it from the image, or launches nothing where it cannot. It returns at once.
+func (c *Controller) Renew() {
+	c.interrupt()
+	c.order(renew)
+}
+
+// renew carries out Renew. The old files go now, so that no other run of the program finds them; one that would not go is
+// replaced by the build.
+func (c *Controller) renew() {
+	defer c.hookRebuilt()
+	c.mu.Lock()
+	last := c.last
+	c.mu.Unlock()
+	c.end()
+	if last != nil {
+		last.gs.Wait()
+	}
+	c.renewed = true
+	dir, err := os.MkdirTemp(c.cfg.Directory, "replaced*"+partSuffix)
+	if err != nil {
 		return
 	}
-	if running {
-		c.launch(number, 0, false, false)
+	defer os.RemoveAll(dir)
+	_ = swap(dir, c.cfg.Directory, c.ownStorage(), nil)
+}
+
+// ownStorage is the names of the storage files that are the controller's: a part's flash is the part's own.
+func (c *Controller) ownStorage() []string {
+	var names []string
+	for i, n := range storageNames(c.cfg.Recipe) {
+		if c.cfg.Recipe.Storage[i].Holds == nil {
+			names = append(names, n)
+		}
 	}
+	return names
 }
 
 // fresh builds the storage as at the first start, with the boot environment written, beside the old, and puts it in its
@@ -100,20 +151,14 @@ func (c *Controller) fresh() error {
 		return ErrDirectory
 	}
 	defer os.RemoveAll(dir)
-	// A part's flash is the part's own: it is not built again.
 	if err := build(dir, c.cfg.Image, c.cfg.Recipe, nil); err != nil {
 		return err
 	}
-	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs, c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
+	if err := reconcile(dir, c.cfg.Recipe, c.cfg.MACs(), c.defaultsAt); err != nil && !errors.Is(err, errUnreadable) {
 		return err
 	}
-	var names []string
-	for i, n := range storageNames(c.cfg.Recipe) {
-		if c.cfg.Recipe.Storage[i].Holds == nil {
-			names = append(names, n)
-		}
-	}
-	if err := swap(dir, c.cfg.Directory, names); err != nil {
+	names := c.ownStorage()
+	if err := swap(dir, c.cfg.Directory, names, names); err != nil {
 		return ErrDirectory
 	}
 	return nil
@@ -122,29 +167,29 @@ func (c *Controller) fresh() error {
 // asideDir is where swap keeps the old files, in the directory it takes the new ones from, until every new one is in place.
 const asideDir = "aside"
 
-// swapSteps is the renames that put the files of names in from in their places in to, in order: each old file aside, each new
+// swapSteps is the renames that put the files of fresh in from in their places in to, in order: each file of old aside, each new
 // one in its place, and last the aside directory renamed, until when a swap that was killed is taken back.
-func swapSteps(from, to string, names []string) [][2]string {
+func swapSteps(from, to string, old, fresh []string) [][2]string {
 	aside := filepath.Join(from, asideDir)
 	var steps [][2]string
-	for _, n := range names {
+	for _, n := range old {
 		steps = append(steps, [2]string{filepath.Join(to, n), filepath.Join(aside, n)})
 	}
-	for _, n := range names {
+	for _, n := range fresh {
 		steps = append(steps, [2]string{filepath.Join(from, n), filepath.Join(to, n)})
 	}
 	return append(steps, [2]string{aside, filepath.Join(from, "replaced")})
 }
 
-// swap puts the files of names in from, a directory of to's that sweep takes, in their places in to. On a failure every step
-// is taken back, and after a kill the next sweep puts the old files back, so that the storage is never part new and part old;
-// only a failure of a rename back, in the same directory as the one that worked, leaves it mixed.
-func swap(from, to string, names []string) error {
+// swap puts the files of fresh in from, a directory of to's that sweep takes, in to, in the place of those of old. On a failure
+// every step is taken back, and after a kill the next sweep puts the old files back, so that the storage is never part new and
+// part old; only a failure of a rename back, in the same directory as the one that worked, leaves it mixed.
+func swap(from, to string, old, fresh []string) error {
 	if err := os.Mkdir(filepath.Join(from, asideDir), 0o700); err != nil {
 		return err
 	}
 	var made [][2]string
-	for _, s := range swapSteps(from, to, names) {
+	for _, s := range swapSteps(from, to, old, fresh) {
 		err := os.Rename(s[0], s[1])
 		switch {
 		case err == nil:

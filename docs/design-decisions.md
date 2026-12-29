@@ -154,6 +154,14 @@ leaves the node as it was and a test never runs on half a state.
 an operating system sees of its own hardware. QEMU's guest agent would have to be pushed to from outside, vsock needs a kernel
 module on the host, fw_cfg does not change while a guest runs, and a disk would be a drive that the BMC does not list.
 
+**An order from a device in the computer is an act of the machine.** A management card can reset the computer that it is in, and
+has no word in what else the machine does. So where another program orders a reset, or a boot, the machine is asked for the reset:
+it counts it, runs its POST again, and refuses it where it would refuse one. Only what the guest then starts from is the VM's own
+affair. A hold is told to nobody, as a computer with nothing running is on all the same. The program answers and tyto asks, so
+that one which is not there, or begins anew, costs the node nothing. One thing tyto tells: that the machine lost its AC, as the
+device has its power from there and nobody else would know. An order for a computer that is off is dropped, not kept: a machine
+with no power hears nothing.
+
 **A cloud's metadata address is closed to a guest unless its user opens it.** Nobody who boots an image under a simulator means to
 hand it the credentials of the machine below, and nobody would notice that it had them. So the safe state is the one that needs no
 setting, and where the QEMU at hand cannot give it, the log says so rather than that a working setup stops. QEMU connects to a
@@ -215,6 +223,38 @@ they are scattered is judged by the capture and never by a snapshot, so a restor
 row are one list by the machine's keys. The capture's texts are then swapped by it, which reaches the places that no row binds, and
 the machine starts with it, which reaches a number that a text cannot tell, as the part number that eight cards share.
 
+**A number that no part has is the machine's once it is changed.** `machine-identity` could have laid a pin on the page of a BMC's
+interface, but a pin changes one answer of Redfish. The machine holds the number instead, so a snapshot, the
+events and a loss of AC treat it as a part's, and IPMI and a guest's network card show it. It holds it by each place that shows
+it, as another bundle may show it at some of them alone. The number of a part has one owner, the part: a place without a row that
+shows it reads it there, and holds no copy that a replacement could leave behind. The numbers are those that `--count` finds, but
+not all their places: `--count` rewrites texts, and so a serial number inside a longer one, which here is none. Which kind of
+number a place has is told by its member first, as a serial number may read as an address. A number is held only from the first
+change on: a machine whose numbers nobody changed has the state that it always had. A replacement and a change share one rule for
+the addresses that follow a stated one.
+
+**What a machine started with is fixed at its first boot.** A number given to new hardware is part of setting it up, and one given
+later is a change that a tool may have to notice. tyto cannot tell them apart by the call, so the first POST does. The machine
+keeps the numbers of its start beside its state, and no key tells them: a client sees what the hardware has. A restored
+snapshot that says nothing of it has booted, as the machines of older snapshots mostly had.
+
+**An emulated controller takes its numbers from its board, and never while it runs.** A real board tells its firmware an address by
+the network card and the boot environment, so tyto does the same and writes no request to the firmware. It asks the machine for the
+addresses at each start, and compares them with those of the last one, so what waits is never kept as a state that could go astray. A
+change does not start the firmware again: a test that gives three numbers wants one start, at a time of its choosing. A number that the
+board has no place for is refused and not held, since the machine would tell one and the firmware another for good.
+
+**A new BMC is the old one emptied.** `machine-replace` of a controller could have ended the node's life and begun another, which
+starts with nothing by itself. But the act is one of a schedule too, which the clock carries out with the node's lock held, and the
+computers and the other controllers have to go on. So the controller stays and each of its stores is set to what it was
+made with, while no request is in it. The danger is a store that is forgotten: a test holds the list of the controller's fields, with
+what a new one has of each, and fails for a field that is not in it.
+
+**A controller may have numbers that no row binds.** Any other part is told from the one before by its serial number, so without a
+row for it a replacement would show nowhere, and is refused. A new controller shows in what it lacks. Its serial number is then held
+by the machine alone, and its MAC addresses are found by where they are, at the resources of its manager. The rest of what those show
+is the board's.
+
 **Real clients get real time.** A virtual clock suits a scripted driver that triggers each step. A client with its own
 wall-clock timeouts runs against the wall or a scaled clock (`clock-scale`), since advancing virtual time under it would
 test timeouts it never set.
@@ -254,6 +294,12 @@ output), and the run's status reports when it is exposed. It speaks plain HTTP u
 its certificate, key and token are read again as they are used, since a restart to change one would cut the power of the
 simulated machine. See [the operator API](guides/operator.md).
 
+**A token may do everything, or only read.** There are these two and no users or roles: whoever needs more puts a proxy before
+the API. A call is open to a reader's token only where the table of calls says so, so that a new one is the admin's until
+someone has looked at what its answer can hold. A read that has secrets by its nature, as a snapshot, is the admin's alone. In
+one that is of use without them they are left out for a reader: the seed, from which the tokens of sessions are drawn, and
+values that a client can have written as passwords.
+
 **Operator state is reported, not hidden.** Status lists the pins in force, and the request list marks each answer a
 pin or a fault changed. Pins are never saved in a snapshot, so a restored state is the machine's, not the last test's
 overrides.
@@ -264,6 +310,10 @@ second list of keys to keep. The schema has one type, `Machine`, at its root, so
 of its own. The node makes the structure for each question, and the presentation for one that asks for it, and holds neither,
 as with the plain calls. A question is measured as it is walked and refused whole past a limit, since half an answer reads as
 a machine with fewer parts.
+
+**The numbers of the hardware are beside the presentation, and in no digest.** A digest says that one reading serves for every
+machine of the kind, and a serial number is one machine's. So what is hashed holds no number, no baseline and nothing of what is
+out, and a node that is asked for a digest does not look for the numbers of its capture.
 
 **Its contract is generated.** The OpenAPI document is generated from the routes the server runs, and pinned by a
 golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400 and a 409 say why in one

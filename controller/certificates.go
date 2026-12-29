@@ -256,12 +256,7 @@ func (s *Sim) holdsAny(c *CertificateCollection, any string) *profile.Refusal {
 	if c.Choice == "" {
 		return nil
 	}
-	view := s.m.View()
-	next, staged := view.Value(statekey.Slot(c.Component, c.Choice, statekey.Pending))
-	if !staged {
-		next, _ = view.Value(statekey.Slot(c.Component, c.Choice, statekey.Active))
-	}
-	if next.Text == any {
+	if s.holdsNext(c) == any {
 		return nil
 	}
 	r := s.actOn(machine.Choose{Component: c.Component, Choice: c.Choice, Slot: statekey.Pending, Value: any})
@@ -270,6 +265,16 @@ func (s *Sim) holdsAny(c *CertificateCollection, any string) *profile.Refusal {
 	}
 	bad := s.refusedBy(r)
 	return &bad
+}
+
+// holdsNext is the choice of c as the next boot has it.
+func (s *Sim) holdsNext(c *CertificateCollection) string {
+	view := s.m.View()
+	next, staged := view.Value(statekey.Slot(c.Component, c.Choice, statekey.Pending))
+	if !staged {
+		next, _ = view.Value(statekey.Slot(c.Component, c.Choice, statekey.Active))
+	}
+	return next.Text
 }
 
 // certificatesAt is resourceOf for a collection of certificates and its members.

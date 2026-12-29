@@ -40,6 +40,26 @@ func Own(hw *platform.Hardware, controller string) []string {
 	return out
 }
 
+// Part is the component that controller id is, "" where the hardware has none: the one of its id, else the only one whose kind is
+// its id, else the only one that holds its own image.
+func Part(hw *platform.Hardware, id string) string {
+	if _, named := hw.Components[id]; named {
+		return id
+	}
+	var kind []string
+	for name, c := range hw.Components {
+		if c.Kind == id {
+			kind = append(kind, name)
+		}
+	}
+	for _, parts := range [][]string{kind, Own(hw, id)} {
+		if len(parts) == 1 {
+			return parts[0]
+		}
+	}
+	return ""
+}
+
 // strength orders the resets of a computer, weakest first; zero is none.
 var strength = map[string]int{HostReset: 1, DCCycle: 2, ACCycle: 3}
 

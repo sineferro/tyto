@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,17 +48,20 @@ func answerTo(t *testing.T, n *Node, question string) (a graphqlAnswer) {
 }
 
 // ofOwner asks for whatever a part belongs to, by its name.
-const ofOwner = `owner {... on Computer {computer} ... on Component {component} ... on Machine {is: __typename}}`
+const ofOwner = `owner {... on Computer {computer} ... on Component {component} ... on Controller {controller}
+	... on Machine {is: __typename}}`
 
 const everyPart = `{machine {structureDigest presentationDigest
-	computers {computer} controllers {controller computer {computer} from {controller}}
+	computers {computer} controllers {controller component {component} computer {computer} from {controller}}
 	components {component kind class board {component} parent {... on Computer {computer} ... on Component {component}} firmware
 		choices {choice values}}
 	links {component {component} width} power {source external feeds {component}} signals {signal ` + ofOwner + ` kind input}
 	state {key value validity}
 	pci: computers {computer functions {address component {component} root parent {address} bus class id behind {address}}}
 	redfish {controller {controller} path pointer key ` + ofOwner + `}
-	ipmi {controller {controller} sensor lun name key ` + ofOwner + `}}}`
+	ipmi {controller {controller} sensor lun name key ` + ofOwner + `}
+	baselineFrozen swapped: components {component replaced}
+	numbers {name value baseline replaced waiting keys places {path pointer name} ` + ofOwner + `}}}`
 
 // lean is v as JSON has it without what is null, false, 0 or empty, with the name alone for an object of one member. So a part
 // that an answer leads to is the name that the plain calls give for it.
@@ -100,6 +104,18 @@ func lean(t *testing.T, v any) any {
 	return of(is)
 }
 
+// unkind is numbers without the kinds of their owners, which an answer tells by the type.
+func unkind(t *testing.T, numbers []operator.MachineNumber) (out []map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(numbers)
+	testkit.Must(t, err)
+	testkit.Must(t, json.Unmarshal(b, &out))
+	for _, x := range out {
+		delete(x, "ownerKind")
+	}
+	return out
+}
+
 // wantAsPlain requires a question for everything to tell what the plain calls do.
 func wantAsPlain(t *testing.T, n *Node, after string) {
 	t.Helper()
@@ -110,10 +126,19 @@ func wantAsPlain(t *testing.T, n *Node, after string) {
 	for name, want := range map[string]any{"structureDigest": s.StructureDigest, "presentationDigest": s.PresentationDigest,
 		"computers": s.Structure.Computers, "controllers": s.Structure.Controllers, "components": s.Structure.Components,
 		"links": s.Structure.Links, "power": s.Structure.Power, "signals": s.Structure.Signals, "state": s.State,
-		"redfish": p.Redfish, "ipmi": p.IPMI} {
+		"redfish": p.Redfish, "ipmi": p.IPMI, "numbers": unkind(t, p.Numbers), "baselineFrozen": p.Baseline.Frozen} {
 		if is, want := lean(t, got.Data.Machine[name]), lean(t, want); !reflect.DeepEqual(is, want) {
 			t.Errorf("%s: %s is\n%v\nand of the plain calls\n%v", after, name, is, want)
 		}
+	}
+	var swapped []string
+	for _, c := range got.Data.Machine["swapped"].([]any) {
+		if c := c.(map[string]any); c["replaced"] == true {
+			swapped = append(swapped, c["component"].(string))
+		}
+	}
+	if !slices.Equal(swapped, p.Baseline.Replaced) {
+		t.Errorf("%s: the parts %v came in place of others, and by the plain calls %v", after, swapped, p.Baseline.Replaced)
 	}
 	if len(p.PCI) > 0 {
 		if is, want := lean(t, got.Data.Machine["pci"]), lean(t, p.PCI); !reflect.DeepEqual(is, want) {
@@ -132,6 +157,8 @@ func TestQuestions(t *testing.T) {
 			{"machine/input", `{"signal":"card1.load0","value":"7"}`},
 			{"machine/link", `{"component":"switch1","width":0}`},
 			{"machine/remove", `{"component":"riser"}`},
+			{"machine/replace", `{"component":"bmc"}`},
+			{"machine/baseline", `{}`},
 			{"machine/ac-loss", feedA},
 			{"level", `{"bundle":"b2"}`},
 		} {
@@ -246,5 +273,46 @@ func questionsOfOneInstant(t *testing.T) {
 	reads.Wait()
 	if len(at) < 2 {
 		t.Errorf("the answers saw %d instants, want several", len(at))
+	}
+}
+
+// The state has the serial number of a replaced BMC by a key of its own, whether or not a resource shows it. The numbers have it
+// by that key where a row binds it, and else by the place that shows it, if one does.
+func TestQuestionsNumberOfReplacedBMC(t *testing.T) {
+	t.Parallel()
+	const own, at = "q:bmc.serial", "q:" + countedBMC + "#/SerialNumber"
+	serial := func(text string) machines.Change {
+		return machines.Replace(countedFile, strings.ToUpper(unitUUID)+", SerialNumber: N/A",
+			strings.ToUpper(unitUUID)+", SerialNumber: "+text)
+	}
+	row := machines.Replace(countedSet, "stated:\n", "stated:\n  - {at: \""+countedBMC+"#/SerialNumber\", source: \""+own+"\"}\n")
+	for name, c := range map[string]struct {
+		changes     []machines.Change
+		byOwn, byAt any
+	}{
+		"a row binds it":                {[]machines.Change{serial("SYN-BMC-0001"), row}, "SYN-BMC-0002", nil},
+		"a place shows it":              {[]machines.Change{serial("SYN-BMC-0001")}, nil, "SYN-BMC-0002"},
+		"its place holds a placeholder": {nil, nil, "N/A"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := levelRig(t, "counted", parted(c.changes...)...)
+			cfg.GraphQL = true
+			r := modelServed(t, cfg)
+			adminWant(t, r.n, 204, "POST", replaceAt, `{"component":"bmc","serial":"SYN-BMC-0002"}`)
+			value := func(v any) any {
+				if v == nil {
+					return nil
+				}
+				return map[string]any{"value": v}
+			}
+			got := answerTo(t, r.n, `{machine {state(keys: ["`+own+`"]) {value number {value}}
+				own: number(key: "`+own+`") {value} at: number(key: "`+at+`") {value}}}`).Data.Machine
+			want := map[string]any{"state": []any{map[string]any{"value": "SYN-BMC-0002", "number": value(c.byOwn)}},
+				"own": value(c.byOwn), "at": value(c.byAt)}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("the answer is %v, want %v", got, want)
+			}
+		})
 	}
 }

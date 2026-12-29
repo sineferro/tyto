@@ -57,10 +57,11 @@ func (s Slots) Have(part string, boards map[string]string) bool {
 // virtual functions, where it has any. "%n" in a path is the node's number once a node has it.
 //
 // A slot that names a part of the machine has its device while that part works, and a new one, by a new connection to the socket,
-// each time that it comes back; the machine tells of that by its orders. One that names none has it always.
+// each time that it comes back; the machine tells of that by its orders. One that names none has it always. Slots that name one
+// part have the functions of one card between them: these go out together, and none comes back before all can.
 //
 // Control is the socket at which the same program takes the identity of that part, which it is told before each connection; ""
-// tells it nothing.
+// tells it nothing. One slot of a part has it for all of them.
 type Slot struct {
 	Socket    string
 	Functions Functions
@@ -75,14 +76,14 @@ type Functions struct {
 	Socket string
 }
 
-// PartError is the ErrSettings of a part that two slots name.
+// PartError is the ErrSettings of a part that two slots name, each with a control socket.
 type PartError struct {
 	Part          string
 	Slot, Another int
 }
 
 func (e *PartError) Error() string {
-	return fmt.Sprintf("vm: slots %d and %d name one part: %q", e.Slot, e.Another, e.Part)
+	return fmt.Sprintf("vm: slots %d and %d both have a control socket of one part: %q", e.Slot, e.Another, e.Part)
 }
 func (*PartError) Unwrap() error { return ErrSettings }
 
@@ -92,9 +93,9 @@ const slotDevice = "vfio-user-pci"
 // slotMemory is the name of the guest's memory where it has a device in a slot.
 const slotMemory = "slotmem"
 
-// Check says whether s can be used, with ErrSettings if not, a PartError for one part in two slots. Nobody need listen yet.
-// Paths are checked as they will be with a node's number of two digits, which is as many as a deployment has. A part is the
-// machine's to know.
+// Check says whether s can be used, with ErrSettings if not, a PartError for one part with two control sockets. Nobody need
+// listen yet. Paths are checked as they will be with a node's number of two digits, which is as many as a deployment has. A part
+// is the machine's to know.
 func (s Slots) Check() error {
 	const numbered = 64
 	functions := 0
@@ -102,10 +103,12 @@ func (s Slots) Check() error {
 	whole := s.For(numbered)
 	for _, n := range slices.Sorted(maps.Keys(s)) {
 		slot := whole[n]
-		if first, twice := parts[slot.Part]; twice && slot.Part != "" {
-			return &PartError{slot.Part, first, n}
+		if slot.Control != "" && slot.Part != "" {
+			if first, twice := parts[slot.Part]; twice {
+				return &PartError{slot.Part, first, n}
+			}
+			parts[slot.Part] = n
 		}
-		parts[slot.Part] = n
 		f := slot.Functions
 		ok := runtime.GOOS == "linux" && n >= 1 && n <= MaxSlots && !strings.Contains(slot.Socket, functionNumber) &&
 			(f == Functions{} || f.Count >= 1 && f.Count < MaxFunctions) &&

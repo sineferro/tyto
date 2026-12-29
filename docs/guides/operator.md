@@ -6,19 +6,22 @@ can ask, shows three worked calls, and says how the API refuses. Start a node fi
 
 The complete description, with every body's members and every status, is the OpenAPI document
 [operator-api.json](../reference/operator-api.json). A modelled node serves the same document at
-`/admin/v1/openapi.json`, to a call that bears the token.
+`/admin/v1/openapi.json`, to a call that bears a token.
 
 ## The calls
 
 The API lives under `/admin/v1/` on the operator listener, which answers on `127.0.0.1:9443` unless `--admin-addr` says
 otherwise, over plain HTTP unless the node was given [a certificate](serve.md#serve-the-operator-api-over-tls) for it.
-Every call bears the node's token, which [a file may change](serve.md#files-that-change-while-the-node-runs) while it runs:
+Every call bears a token, the admin's here, which [a file may change](serve.md#files-that-change-while-the-node-runs) while
+it runs:
 
 ```
 export TYTO_ADMIN_TOKEN=...        # the value the node was started with, or the one it printed as "token <value>"
 O=http://127.0.0.1:9443/admin/v1
 AUTH="Authorization: Bearer $TYTO_ADMIN_TOKEN"
 ```
+
+A call with [a token that may only read](#a-token-that-may-only-read) can make the reads alone.
 
 Reads are `GET` and take no body:
 
@@ -33,9 +36,10 @@ Reads are `GET` and take no body:
 | `machine/power` | each computer of the machine, by name, and its power as `machine` shows its `<computer>.power`: `[{"computer": "host", "power": "powering-on"}]`, one of `on`, `off`, `powering-on` and `powering-off` (a modelled node only) |
 | `machine` | the state of the machine, by key: `{"now", "life", "seq", "structureDigest", "presentationDigest", "state": [{"key": "host.power", "value": "on"}, ...]}` ([below](#follow-the-machine); a modelled node only) |
 | `machine/changes?after=7` | what changed in it after an event, at most 4096 changes (the same) |
+| `machine/identity` | the numbers of the hardware that can be changed, those of its parts and those that a Redfish resource shows and no part has ([below](#change-the-numbers-of-the-hardware); a modelled node only) |
 | `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
-| `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key (the same) |
-| `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`; the node's is `clock` (a modelled node only) |
+| `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key; and the numbers of its hardware beside [those that it started with](#what-is-not-as-it-was-at-first) (the same) |
+| `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`, or `[{"controller": "bmc", "reason": "absent"}]` for any controller, an emulated one too, that is [out](#replace-the-bmc); the node's is `clock` (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
 | `attestation/root` | `{"root": "<PEM>"}`, the test CA's root certificate (a node served with `--test-ca` only) |
@@ -48,7 +52,8 @@ On a node whose BMC runs from its firmware image, the three request logs are ref
 node reads none of the firmware's requests. `snapshot` is refused with it too, and `machine/power`, which reads the
 machine and not the controller, is how to see whether a computer has power.
 
-Writes are `POST` with a JSON body, but `controller/session-timeout`, which is `PUT`. Each is an **act**, named by its
+Writes are `POST` with a JSON body, but `controller/session-timeout`, which is `PUT`, and `machine/identity`, which is
+`PATCH`. Each is an **act**, named by its
 operation id: the path below `/admin/v1/` with `/` written as `-`. A scenario names an act by that id; see
 [scenarios.md](scenarios.md). The success status is 204 with no body, except where the table says 200 and the answer is
 a JSON object.
@@ -73,8 +78,8 @@ a JSON object.
 | `attestation-clear` | `{"part", "symptom"}` | 204 | modelled, a part a controller's `attestation` names |
 | `surface-set` | `{"controller", "surface": "redfish"` or `"ipmi", "state"}` with `state` one of `up`, `stuck`, `crashed`, `restarting` and `stale`, and optionally `"for"` (over zero, at most a day, not with `up` or `restarting`) | 204 | modelled, an exposing controller that has `surface-life` or `load` |
 | `controller-session-timeout` | `{"seconds": 600}` | 204 | any node |
-| `controller-reset` | `{"controller": "bmc"}` | 204 | modelled |
-| `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled |
+| `controller-reset` | `{"controller": "bmc"}` | 204 | modelled, a controller that is in (409 for one [out](#replace-the-bmc)) |
+| `controller-factory-default` | `{"controller": "bmc"}` | 204 | modelled, a controller that is in (409 for one [out](#replace-the-bmc)) |
 | `controller-lockdown` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-unlock` | `{"controller": "bmc"}` | 204 | modelled |
 | `controller-reports` | `{"controller": "satellite", "refresh": "stopped"}`; `"running"` resumes | 204 | modelled, a controller that holds metric report entries (409 for one that holds none) |
@@ -87,8 +92,10 @@ a JSON object.
 | `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
-| `machine-reseat` | `{"component": ...}`: with what it carries | 204 | modelled |
-| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; [`identity`](#a-new-part-has-its-own-numbers) may be left out | 204 | modelled, a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400, `invalid`, for another, as the new serial number would show nowhere) |
+| `machine-reseat` | `{"component": ...}`: with what it carries; a [BMC](#replace-the-bmc) boots again. The devices of all of a guest's [slots that name it](serve.md#slots-with-one-part) go out together and come in together | 204 | modelled |
+| `machine-replace` | `{"component": ..., "serial": ..., "identity": {"mac.P1": ...}}`: a new part, seated well, with no fault of the old one's nor an image that waited in it; `serial` and [`identity`](#a-new-part-has-its-own-numbers) may be left out, and are then drawn. For a [BMC](#replace-the-bmc) or another controller `resources` can have its numbers. The devices of all of a guest's [slots that name it](serve.md#slots-with-one-part) go out together, and those of the new one come in together | 204 | modelled, a controller, or a part of any kind whose serial number a row of the roost binds, one of a controller's `stated` rows with the source `q:<component>.serial` (400 for another, as the new serial number would show nowhere: `invalid`, or `bad-body` where none is given) |
+| `machine-identity` | `{"parts": {"nic1": {"mac.P1": ...}}, "resources": {"/redfish/v1/...": {"mac": ...}}}`, either or both, by `PATCH`: [other numbers](#change-the-numbers-of-the-hardware) for the hardware that is in | 200, the numbers of what was named | modelled, a part or a resource that has such a number (400, `invalid`, for another), and no number of an emulated controller's own that its board has no place for (409) |
+| `machine-baseline` | `{}`, or `{"again": true}`: the numbers that the hardware has now are [those that it started with](#set-the-numbers-up-before-the-first-boot) | 204 | modelled, before the first boot (409 after it without `again`) |
 | `machine-firmware` | `{"component", "firmware", "slot", "version"}`: writes the slot, of a part that is out too; a `pending` image takes the place of one being flashed | 204 | modelled |
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
 | `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where a rule of its hardware keeps it from the reset or the start (`conflict`), with no AC (`ac-off`), and for a part that is `absent`, `dark` or being flashed (`applying`) |
@@ -97,7 +104,7 @@ a JSON object.
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
-| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device | 204 | modelled |
+| `machine-remove` | `{"component": ...}`: takes it, and what it carries, off the bus until a reseat, and cuts a flash of it; one that is a switch takes from the host [what is behind it](#a-switch-takes-what-is-behind-it); its pending image stays in it. A guest whose [slot names the part](serve.md#a-slot-with-a-part) is asked to let go of the device, and where [several slots name it](serve.md#slots-with-one-part), of the device in each: they go out together. A [BMC](#replace-the-bmc) that is out answers nothing | 204 | modelled |
 | `machine-misseat` | `{"component": ...}`: it and what it carries train their links at most at their width seated badly | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"component": ..., "width": 4}`: the lanes its link is set to train at, 0 for down | 204 | modelled, a part that is in (409 for one out) |
 | `machine-link` | `{"computer": "host", "port": "eth0", "up": false}`: the link of a network port as its other end has it, down where that has no power, say, and `true` for up. The port is up only where its link is and its cable is in: neither act undoes the other. It holds as a pulled cable does, a snapshot holds it, and a computer has at most 64 down | 204 | modelled, a port as for `machine-cable`, and shown as there |
@@ -149,6 +156,38 @@ escape: `"\r\n"`, `"\u001b[0m"`.
 the API answers 404. The names in a body, such as `host`, `feed-a` and `bmc`, are the ones the platform tree gives; the
 values above are those of the test roost's `boot` platform. A string member is never empty and a member the act does not
 list is refused. Each kind of fault takes its own members, listed in [operator-api.json](../reference/operator-api.json).
+
+### A token that may only read
+
+A node can have more tokens, for people and programs that look and change nothing. `TYTO_ADMIN_READ_TOKEN` gives one, or the
+file that `--admin-read-token-file` names gives up to 64, one per line; empty lines and lines that begin with `#` are passed
+over:
+
+```
+# the dashboard
+example-token-of-the-dashboard
+# the class of this week
+example-token-of-the-class
+```
+
+Each has at least 16 bytes, and none may be the admin's or there twice. Take a line out while the node runs, and that token
+ends while the others go on. Without either setting there are none, and nothing else changes.
+
+The file is read again as calls come. One that is gone by then, or that the node cannot take, as with a line that is too short,
+ends no token: those of the last good file go on, and the node says so once on standard error. An empty file is a good one, and
+ends them all. To be sure that a token has ended, make a call with it: the answer is a 401.
+
+Such a token is enough for every read above but `snapshot`, `snapshot/taken` and `schedule`, for the questions in
+[GraphQL](#ask-in-graphql), and for the document at `openapi.json`, which says of each call whether it is, as
+`x-read-only-token`. Any other call is answered with 403 and `{"reason":"read-only"}`, before its body is read, and changes
+nothing. What may be a secret is left out of the answers:
+
+- **The `seed`**, not in `status` and empty in `machine/changes` and `machine/structure`, since the tokens of sessions over
+  Redfish are drawn from it. A reader can tell that a node was started anew only by a `life` or a `seq` that is lower than before.
+- **The value of a setting** (`<computer>.staged.<name>` and `<computer>.setting.<name>`), which can be a password, **and the
+  address of an attached image** (`<computer>.media.<slot>`), which can have one in it. The key is there, with the `validity`
+  `withheld`, in GraphQL too. In the `desync` block of `status` its `truth` and `belief` are null.
+- **The value of a pin** in `status`, which is null: with `--replay-writes=pin` a client can have written it.
 
 ## Worked examples
 
@@ -389,9 +428,13 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
   $O/machine/replace
 ```
 
+- **`serial` may be left out.** The new part's is then drawn in the form of the old one's, a letter for a letter and a digit
+  for a digit, and is none that a part has, or had when the machine started. `machine/changes` tells it at the part's key, as
+  `q:nic1.serial`, and the other numbers go by it as by one that is stated. Another part comes with each call: to put one in
+  again, state its serial number.
 - **One that is not stated is drawn**, from the node's seed, the new serial number and the number that the node started with. So a
   part that is put in again, by its serial number, has the numbers that it had, and the part of the start those that the node started
-  with, whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
+  with, or that were [set up](#set-the-numbers-up-before-the-first-boot) before the first boot, whatever is stated beside. One that was stated is to be stated again. A drawn MAC address is a locally administered one, and
   no address that another part has is drawn.
 - **Addresses keep their distances.** All of a part's MAC addresses that have one maker's prefix, the first three bytes, move by
   one distance: where P1 ended in `20:01` and P2 in `20:02`, P2 is still the one after P1. A GUID with `0300` or `fffe` in its
@@ -415,17 +458,236 @@ $ curl -s -H "$AUTH" -d '{"component": "nic1", "serial": "SYN-NIC-0002", "identi
 - **A text that is no such number**, as `N/A` or zeros, stays as it is unless a number is stated.
 - **400** is the answer to a name that no row of the bundle gives the part, to `serial` in `identity`, to a blank part number, and to
   a text that is not one number of the name's kind, in any notation, a MAC address that is a group's, or a GUID that is made from
-  one. So it is to a serial or part number with a control character or of over 4096 bytes. An address that another
+  one. So it is to a serial or part number with a control character or of over 4096 bytes. The answer names the part and the
+  number, as that to a [change of a number](#change-the-numbers-of-the-hardware) does. An address that another
   part has is accepted, unlike at the start: two cards with one address are a fault that you may want.
 - **What follows a MAC address**: every place bound to it, the state port of a guest, IPMI's LAN configuration where it is the
-  controller's, and the card of a virtual machine from the next start of its program, which a reboot of the guest is not.
-  What keeps the address that it had: a place that no row binds, as the device path of a boot option, a network port of an
-  emulated BMC, and the file of `--inventory`, which is written at the start.
+  controller's, the card of a virtual machine from its next power-on or reset, which a reboot by the guest's own OS is not, and a
+  network port of an emulated BMC from its next start.
+  What keeps the address that it had: a place that no row binds, as the device path of a boot option, unless a number of the
+  part was [changed](#change-the-numbers-of-the-hardware) before, and the file of `--inventory`, which is written at the start.
 - **[Another bundle](#move-to-another-bundle)** may have rows for other numbers. The numbers that the machine holds go
   with it, those of a part that was never replaced too, though the captures of the two may differ. A place with a row shows the
-  number held, and one without shows the capture. Where a row gives a number that the machine does not hold yet, it is that of
+  number held, and one without shows the capture, but for a number that was
+  [changed](#change-the-numbers-of-the-hardware). Where a row gives a number that the machine does not hold yet, it is that of
   the bundle's capture, or a draw where the part was replaced. The serial number that the new bundle's capture has brings back
   the numbers of that capture, the part number too.
+
+### Replace the BMC
+
+A controller that the hardware file lists as a component, a BMC or one behind it, can be taken out, put back and replaced like
+any part, while the computers run. A new one knows nothing of what was done to the old one. This ran against
+`tyto serve --roost testing/roost --platform relay --bundle b1 --seed 5eed`, whose Redfish service is at `$B` and which has the
+account `admin` with the password `admin-pw-1`. Another seed draws other numbers:
+
+```
+$ curl -sk -u admin:admin-pw-1 --data '{"UserName": "lab", "Password": "lab-pw-0123", "RoleId": "Operator"}' \
+  $B/AccountService/Accounts | jq -c '[.UserName, .RoleId]'
+["lab","Operator"]
+$ curl -sk -u lab:lab-pw-0123 $B/Managers/1 | jq .SerialNumber
+"SYN-BMC-0001"
+$ curl -sk -u admin:admin-pw-1 -X PATCH --data '{"Password": "changed-pw-1"}' $B/AccountService/Accounts/1
+$ curl -s -H "$AUTH" -d '{"component": "bmc"}' $O/machine/replace -w '%{http_code}\n'
+204
+```
+
+Once the new BMC has booted, the account that was made is not there, the changed password is refused and the one of the start
+holds, and the serial number is another:
+
+```
+$ for login in lab:lab-pw-0123 admin:changed-pw-1 admin:admin-pw-1; do
+    curl -sk -u $login $B/Managers/1 -o /dev/null -w "$login %{http_code}\n"
+  done
+lab:lab-pw-0123 401
+admin:changed-pw-1 401
+admin:admin-pw-1 200
+$ curl -sk -u admin:admin-pw-1 $B/Managers/1 | jq .SerialNumber
+"RBD-QBR-7064"
+```
+
+A hardware file that has no such component needs a line for it, `bmc: {kind: bmc}` under `components`, and no row for its serial
+number. With that line in a copy of the test roost, this ran against
+`tyto serve --roost /tmp/roost --platform counted --bundle b1 --seed 5eed`.
+A client has set the `ServiceIdentification` of the manager, and the log has an entry of its own:
+
+```
+$ curl -s -H "$AUTH" -d '{"controller": "bmc", "log": "events", "entry": "note"}' $O/controller/log
+$ curl -sk -u admin:admin-pw-1 -X PATCH --data '{"ServiceIdentification": "rack 9"}' $B/Managers/1
+$ seen() {
+    curl -sk -u admin:admin-pw-1 $B/Managers/1 | jq -r .ServiceIdentification
+    curl -sk -u admin:admin-pw-1 $B/Managers/1/LogServices/Events/Entries | jq '.Members | length'
+    curl -sk -u admin:admin-pw-1 $B/Managers/1/EthernetInterfaces/1 | jq -r .MACAddress
+    curl -sk -u admin:admin-pw-1 $B/Chassis/1 | jq -r .SerialNumber
+  }
+$ seen
+rack 9
+3
+02:00:5E:00:00:08
+SYN-CHS-0001
+$ curl -s -H "$AUTH" -d '{"component": "bmc"}' $O/machine/replace
+$ seen        # once it has booted
+rack 7 unit 3
+0
+02:5A:5A:D7:8A:5E
+SYN-CHS-0001
+$ curl -s -H "$AUTH" -d '{"component": "bmc", "serial": "SYN-BMC-0002",
+  "resources": {"/redfish/v1/Managers/1/EthernetInterfaces/1": {"mac": "02:00:5E:00:40:01"}}}' $O/machine/replace
+```
+
+- **It boots as after a return of the AC**, and answers nothing until then. Its accounts and passwords are those that the node
+  starts with, on Redfish and IPMI alike, and its settings are those captured. It has no session, task, subscription, log entry,
+  attached media, load, pin, [desync](#desync-a-controller-that-reports-state-out-of-step) or waiting update of the old one. The
+  certificates that clients gave the old one are gone too, which a reset to factory keeps.
+- **The computers run on**, and what they were told stays with them: BIOS settings that wait for the next boot do too, unless the
+  hardware file says that the BMC holds them. The next boot's target that a client set is gone with the BMC.
+- **The serial numbers and UUIDs of the system and the chassis stay**, and the FRU data that IPMI shows of them. They are on the
+  mainboard or in a FRU of its own, and not on the BMC. So a UUID that the manager shows and the system has too stays.
+- **Its own numbers are new**: the serial number, and the MAC addresses and the UUID at the resources of its manager that no part
+  and no system shares. What is not stated is drawn as for [any new part](#a-new-part-has-its-own-numbers), from the serial number:
+  a drawn MAC address is a locally administered one that the machine has nowhere else. The serial number that the first one had
+  brings all of its numbers back, but nothing else of it. Which one is the first, and with what numbers, goes by the
+  [first boot](#set-the-numbers-up-before-the-first-boot) as for any part: numbers that were set up are the first one's.
+  A place that holds a placeholder, such as `N/A`, keeps it unless a number is stated. One that was given a number since goes
+  with the rest: the next BMC has another one there.
+- **`resources` states them** in the form of [`machine-identity`](#change-the-numbers-of-the-hardware), by the path of the resource
+  and the name of the number, since no row names them. One that is not the controller's own is a 400, as is `resources` for
+  a part that is no controller. A number that a row does give the part goes in `identity`. A `serial` beside another serial
+  number for the same BMC in `resources` is a 400, `contradicted`. A MAC address that another port has is accepted.
+- **The firmware version is the old one's**, as for any part. `machine-firmware` sets another.
+- **Taken out**, by itself or with the board that carries it, it answers neither Redfish nor IPMI, as one without AC. The computers
+  run on, and nothing that only it does happens: no client can switch their power, and its log misses what goes on. For a
+  controller behind the BMC, the BMC answers as for one that is down. `surface-set`, `controller-log`,
+  `controller-reset` and `controller-factory-default` on one that is out are a 409, `absent`, and fail so in the schedule.
+- **`machine-reseat` puts the same one back**, with its accounts, settings, log and numbers, as after a loss of AC.
+  `machine-replace` puts a new one in the empty place.
+- **An update that it was writing is cut**, in whatever part, with what the [hardware file][roost: roost.md#hardwareyaml]
+  says of an interrupted one. What waited in its own firmware is dropped with it.
+- **What tyto keeps of the run stays**: the requests, the schedule, the armed protocol faults and the list of updates.
+- **An emulated controller is taken out and replaced in the same way**, and so is a part that carries one. Its emulator stops as it
+  goes out, and nothing starts it until it is back. Put back, it starts on its flash as it left it. A new one starts from a fresh
+  copy of its image, and what the old one had stored is deleted: its serial number brings its numbers back and not its content. A
+  number that is [the firmware's own](#change-the-numbers-of-the-hardware) cannot be
+  stated: that is a 409, `emulated-own-number`. [emulate.md](emulate.md#take-an-emulated-controller-out) has the rest.
+
+Some of this is taken to be so of real hardware, and was not measured on any: that computers run on while a BMC is pulled, that
+this cuts what it was writing into other parts, that the target of the next boot and the attached media go with it, and that BIOS
+settings which wait do not. The firmware version of a new BMC is the old one's by tyto's rule for parts. The settings, accounts
+and certificates of the capture count as what a new BMC starts with, and the log entries and subscriptions of the capture as the
+old one's. A new BMC has none of these after a restore or a move to another bundle either, nor once it counts as the first one by
+`machine-baseline`.
+
+### Change the numbers of the hardware
+
+`PATCH machine/identity` gives the hardware that is in the machine other serial and part numbers, UUIDs, MAC addresses and GUIDs,
+where `machine-replace` puts another part in. Nothing is taken out or loses its power: faults, holds, readings, firmware and
+updates under way stay. `GET machine/identity` lists what can be changed. This ran against
+`tyto serve --roost testing/roost --platform counted --bundle b1`:
+
+```
+$ curl -s -H "$AUTH" $O/machine/identity | jq .
+{
+  "parts": {
+    "card1": {
+      "serial": "SYN-CRD-0001"
+    },
+    "chassis": {
+      "serial": "SYN-CHS-0001"
+    }
+  },
+  "resources": {
+    "/redfish/v1/Chassis/1": {
+      "part-number": "CHS-100"
+    },
+    "/redfish/v1/Chassis/1/PCIeDevices/Card1": {
+      "part-number": "CRD-300"
+    },
+    "/redfish/v1/Managers/1/EthernetInterfaces/1": {
+      "mac": "02:00:5E:00:00:08"
+    }
+  }
+}
+$ curl -s -H "$AUTH" -X PATCH -d '{"resources": {"/redfish/v1/Managers/1/EthernetInterfaces/1": {"mac": "02:00:5E:00:40:01"}}}' \
+  $O/machine/identity -w '%{http_code}\n'
+{"resources":{"/redfish/v1/Managers/1/EthernetInterfaces/1":{"mac":"02:00:5E:00:40:01"}}}
+200
+```
+
+From then on the BMC's interface has that address, over Redfish and in IPMI's LAN configuration.
+
+- **`parts`** has the numbers by the names of [`machine-replace`](#a-new-part-has-its-own-numbers) and `--identity`: `serial`,
+  `part-number`, `uuid`, `guid`, `mac.<port>` and `guid.<port>`.
+- **`resources`** has them by the path of a Redfish resource that the node serves: `mac`, `serial`, `part-number` and `uuid`,
+  for its `MACAddress` (or that of its `Ethernet`), `SerialNumber`, `PartNumber` and `UUID`. It needs no row of the platform,
+  so it reaches the BMC's own address and the interfaces on the board. Where a row does give the place to a part, the call
+  changes that part's number. `GET` lists such a number under the part alone.
+- **All of it is taken or none, and what is not named stays.** What `GET` gives can be edited and sent back: a number that is
+  what it was changes nothing. An address of a part given as it is stays, by the part or by a path, and leads no other.
+- **The addresses of a part follow one that changes**, by the rule of a new part, but from the numbers that it has now.
+  Unlike there, a stated serial number draws no others. An address given by the path of a resource that no part has leads no
+  other.
+- **One number changes wherever the capture has it as one**: `PermanentMACAddress` where it is the same address, or a UUID
+  that the service root, the system and the manager share. A place whose name tells what its number is, as `UUID` or
+  `SerialNumber`, has one of that kind only, whatever text another number has. A MAC address or a UUID changes inside a longer
+  text too, but a serial number only where it is all of the text, in the same case: `--count` also rewrites one inside a text.
+  A part number, which others of the model have too, changes only at the place named. So does a placeholder: `N/A` or zeros,
+  and for a serial number any text of fewer than four characters, with no digit, or of one character repeated. Two parts whose
+  serial numbers the capture has alike have one, which the path of either gives.
+- **A place that no row binds shows a part's number as the part has it** from the first change of one of that part's numbers on,
+  also after a `machine-replace`. Before that it keeps the captured one, whichever part is in, but for a
+  [controller](#replace-the-bmc), whose number it shows from the first replacement on.
+- **At once**: Redfish, the FRU inventory and LAN configuration of IPMI, GraphQL, `machine`, `machine/changes` and the state
+  port of a guest. **At the next start**: what a computer that runs was started with. A guest has a new serial number or UUID
+  of its system from the next power-on or reset that a client, the operator or the machine makes, and so has its
+  network card a new MAC address. A reboot by the guest's own OS brings neither, unless the boot has a request or an order to be
+  given.
+  The device of a slot with `control` is told the numbers of its part before its next connection. An interface that had no
+  usable address when the node started has no card, and gets none by this.
+- **The numbers stay** through a loss of AC, a reset of a controller, a reset to factory and a move to another bundle, and a
+  snapshot holds them. After the first boot, a `machine-replace` gives the new part the numbers that it would have had without
+  the call, but for the part number, which stays. The serial number that the part started with brings back all that it started
+  with. Before the first boot the call changes [what the part started with](#set-the-numbers-up-before-the-first-boot).
+- **What a client wrote** to such a place, as to the `MACAddress` of a BMC's interface where the platform lets it, shows over
+  the number until such a call changes the number, given itself or following another. A pin shows over both.
+- **400** has the part or the resource, and the name, but never the text: `{"reason": "invalid", "part": "nic1", "name":
+  "mac.P1"}`. It is the answer to a part, a path or a name that is not there, and to a text that `machine-replace` refuses.
+  `contradicted` is two new texts for one number. An address that another part has is accepted.
+- **409, `too-many-numbers`**, is the answer to a change after which the machine would hold more than a snapshot can. It is of
+  the whole call and names no number.
+- **What is the machine's can be changed beside an emulated controller too**: the serial numbers and UUIDs of the system and the
+  chassis, the MAC addresses of the computer's interfaces and the numbers of parts, by the path of a resource as well. A guest has
+  them at its next start, and a FRU device in an EEPROM at once.
+- **An emulated controller itself has the numbers that its board has a place for**: the MAC address of a network port, and the texts
+  of a FRU device in an EEPROM ([emulate.md](emulate.md#what-the-machine-owns-and-what-the-firmware-does)). The machine has a new one at
+  once. The firmware has an address from the controller's next start, as `controller-reset` is one, and no call starts it by
+  itself. Until then `GET` and the answer to a `PATCH` name it under `waiting`, by the controller and the path:
+  `{"waiting": {"bmc": {"/redfish/v1/Managers/1/EthernetInterfaces/1": ["mac"]}}}`. Any other number that is the
+  controller's, as a new one would [bring it](#replace-the-bmc), is the firmware's own: `GET` leaves it out, and a `PATCH` of it is a
+  409, `emulated-own-number`.
+
+### Set the numbers up before the first boot
+
+The machine remembers the numbers that its hardware started with: from those a new part's are drawn, and the serial number among
+them brings the first part back. Until a computer boots for the first time, `machine-identity` changes these too, so a program can
+give a machine its numbers after `tyto serve` has started and before anyone uses it.
+
+- **The first boot** is the first power-on, reset or power cycle, of any computer of the machine, that begins a POST. It comes from
+  the operator, a client of a BMC or a guest that resets itself. A computer that is on when the node starts has not booted yet. A
+  loss of AC, a computer that goes off, a reset of a controller and one to factory are no boot.
+- **After it** a call changes only what the hardware has now, as a fault or a repair does.
+- **A `machine-replace` is always a change**, before the first boot too: the part that was swapped out stays the first one, and
+  `machine-identity` then changes the numbers of the new part alone.
+- **`machine-baseline`** ends the setup without a boot. The numbers and the parts that are in count from then on as those of the
+  start, a part that is out included. It changes no number. After it, or after the first boot, another one is a 409,
+  `baseline-frozen`.
+- **`{"again": true}`** takes the present ones at any time, so that no difference to an older start is kept. The first serial number of
+  before is then one like any other.
+- **`machine` and `machine/changes` tell of it** by the key `q:node.baseline`, which is not there while the machine is set up. The
+  first boot gives it the value `0`: the numbers of the start stay those that were set up. Each `machine-baseline` adds 1: the
+  numbers of that instant are those of the start from then on, and no part counts as another than the first.
+
+A snapshot holds whether the machine has booted, and the numbers of its start where they are others than those that the process
+started with. A restore takes both from it. One of an older tyto counts as that of a machine that has booted. An older tyto refuses
+one that this tyto took.
 
 ### A switch takes what is behind it
 
@@ -474,7 +736,7 @@ To follow it, read `machine` once, or `machine/structure`, then ask for the chan
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"fc5979398a319ce0a91ef6f02aaeb460a5a67406717c0318b3bb183b77a8d4f9","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"d7761489950b98e5e7db3c74d98315cce68ea1e96fb94fea355fb39fb935b4e6","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
@@ -493,9 +755,9 @@ what is staged at `card.mode.pending`, and how many of its resets have gone by a
 ### Read the structure of the machine
 
 `machine/structure` answers what the machine is made of, for a tool that has no files of the roost: its computers and
-controllers, each part with its kind, the `board` that carries it, the `parent` whose events reach it, its firmware and its
-choices with their values, the links with their lanes, the sources of power and what each feeds, and the signals, with the
-`kind` of each that has one, as `temperature`, and those that are an `input`. It does not say which feed is lost, nor does
+controllers, each of these with the `component` that it is, each part with its kind, the `board` that carries it, the `parent`
+whose events reach it, its firmware and its choices with their values, the links with their lanes, the sources of power and what
+each feeds, and the signals, with the `kind` of each that has one, as `temperature`, and those that are an `input`. It does not say which feed is lost, nor does
 the state, where a part without power may have lost it for another reason: whoever switches the feeds has to remember which
 are out. Beside it is what `machine` answers, `state` and all, at the same instant, so a tool reads this once and follows the
 changes from its `seq`. Here at `tyto serve --roost testing/roost --platform riser`, a link that loses lanes:
@@ -525,6 +787,8 @@ Three things are kept apart:
   and another `presentationDigest` where the bundle shows the machine in another way. Read `machine/presentation` again when
   that digest is not the one you had. An image that is only staged changes nothing.
 
+The numbers of the hardware are this machine's own, and [neither digest](#what-is-not-as-it-was-at-first) tells of them.
+
 A node makes both for each answer and holds neither. A program that follows many nodes holds one structure for all with its digest.
 
 `machine/presentation` lists the PCI functions with every part in and working, each with its `parent` bridge and what is `behind`
@@ -534,6 +798,63 @@ has `f:<part>.absent` and `f:<part>.dark`, and a staged value the active one too
 that the platform names only by its place, as `q:/redfish/v1/Chassis#/Status/State`. A path with no row shows nothing of the
 machine by the platform's rows. The boot request, the virtual media, a computer's settings and its network links are shown too and
 have no row here, nor has anything of a controller that runs from its firmware image, as only the firmware knows what it shows.
+
+### What is not as it was at first
+
+`machine/presentation` has every number that [`machine/identity`](#change-the-numbers-of-the-hardware) can change, from the start
+on and each once, however many resources show it. This ran against
+`tyto serve --roost testing/roost --platform relay --bundle b1 --seed 5eed`:
+
+```
+$ curl -s -H "$AUTH" $O/machine/presentation | jq -c '.baseline, (.numbers[] | select(.owner == "bmc" and .name == "serial"))'
+{"frozen":false,"replaced":[]}
+{"name":"serial","owner":"bmc","ownerKind":"controller","value":"SYN-BMC-0001","baseline":"SYN-BMC-0001","keys":["q:/redfish/v1/Managers/1#/SerialNumber"],"places":[{"path":"/redfish/v1/Managers/1","pointer":"/SerialNumber","name":"serial"}]}
+```
+
+- **`owner`** is the part that has the number, else the controller that [brings it](#replace-the-bmc), else the computer whose
+  system shows it, else `node`, the machine. `ownerKind` says which, as a controller and the part that it is may have one
+  name. A number that no row of the platform gives a part is not told as the part's, though its resource may be that of the
+  part.
+- **`value`** is the number that the machine has. What a client wrote over it at a place shows there alone.
+- **`baseline`** is the number that the hardware [started with](#set-the-numbers-up-before-the-first-boot), and `replaced`
+  says that the part or the controller came in place of the first one. The `baseline` of the machine says whether it is
+  `frozen`, so that a change no longer sets it up, and lists the parts `replaced`, those without a number too.
+- **`waiting`** is a number that an emulated controller has only from its next start, as in `machine/identity`.
+- **`keys`** are those that `machine/changes` tells the number by. The numbers are as of `seq`, so follow the changes from
+  there. A row of `q:node.baseline` among them says that the baseline [was settled or taken
+  anew](#set-the-numbers-up-before-the-first-boot), and what it is then: nobody has to read the presentation again for that.
+  After a `restore` read it again, as the baseline is the snapshot's: the changes have a row of the key where that is another.
+- **No digest tells of a number**, nor of a controller that is another or out: nobody has to read the structure again for one.
+
+The first read of the numbers looks through the whole capture, once for all nodes that serve it: 0.2 s for one of 10,000
+resources. What it finds is kept. Neither `machine`, with its digests, nor `machine/structure` looks.
+
+In [GraphQL](#ask-in-graphql) `numbers(changed: true)` is what is not as it was at first. Here the numbers are settled, the BMC is
+replaced, and an accelerator is given another serial number:
+
+```
+$ curl -s -H "$AUTH" -d '{}' $O/machine/baseline
+$ curl -s -H "$AUTH" -d '{"component": "bmc"}' $O/machine/replace
+$ curl -s -H "$AUTH" -X PATCH -d '{"parts": {"accel1": {"serial": "RELAY-ACC-0002"}}}' $O/machine/identity
+{"parts":{"accel1":{"serial":"RELAY-ACC-0002"}}}
+$ ask '{machine {baselineFrozen numbers(changed: true) {name value baseline replaced
+      owner {... on Component {component} ... on Controller {controller} ... on Computer {computer}}}}}' |
+    jq -c '.data.machine | .baselineFrozen, .numbers[]'
+true
+{"name":"serial","value":"RBD-QBR-7064","baseline":"SYN-BMC-0001","replaced":true,"owner":{"controller":"bmc"}}
+{"name":"uuid","value":"5a5a5a5a-2951-4f79-ab8f-52c650ebdc06","baseline":"00000000-0000-4000-8000-0000000000b1","replaced":true,"owner":{"controller":"bmc"}}
+{"name":"serial","value":"RELAY-ACC-0002","baseline":"RELAY-ACC-0001","replaced":false,"owner":{"component":"accel1"}}
+$ ask '{machine {controller(name: "bmc") {component {component replaced state(keys: ["f:bmc.absent"]) {key}}}}}' | jq -c .data.machine
+{"controller":{"component":{"component":"bmc","replaced":true,"state":[]}}}
+```
+
+A BMC that is out has `f:bmc.absent` there. Once `machine-baseline` takes the present numbers as the first, nothing differs:
+
+```
+$ curl -s -H "$AUTH" -d '{"again": true}' $O/machine/baseline
+$ ask '{machine {numbers(changed: true) {name}}}' | jq -c .data
+{"machine":{"numbers":[]}}
+```
 
 ### Ask in GraphQL
 
@@ -566,8 +887,8 @@ $ ask '{machine {component(name: "riser") {carries {component link {width} state
 - **One answer is of one instant**, the one in `extensions`. Follow the changes from its `seq`, as from that of `machine`.
 - **The limits**: 16 operations and fragments in all, fields within fields at most 16 deep, and 30000 parts, keys and places,
   each counted as often as the question comes by it. Fields under many other names make each count for more. `components`,
-  `signals`, `redfish` and `ipmi` count all that they look through, whatever `kind`, `path` or `keys` leave. A question past a
-  limit is refused whole, never answered in part.
+  `signals`, `redfish`, `ipmi` and `numbers` count all that they look through, whatever `kind`, `path`, `keys` or `changed`
+  leave. A question past a limit is refused whole, never answered in part.
 - **A refusal** has `errors` with a message for people beside the `reason`, whatever its status:
   `{"reason":"too-deep","errors":[{"message":"..."}]}`. The type is `application/json`, or `application/graphql-response+json`
   for a client that accepts it and does not prefer the first.
@@ -771,9 +1092,9 @@ port without sharing it, is refused it. Elsewhere, and wherever the port cannot 
 connection and resets it, and the node's log says so. A request that waits counts among the connections the service
 is open to, so a stuck service can fill its cap. A request met while stuck or crashed uses none of a protocol fault's
 count. A reset of the controller, an AC cycle or loss, a restore, a move to another level, the node's own restart after
-a panic, and a `replace` that brings back the part holding the controller's own image after a flash left it dark each
-end the state, and `surface-set` on a controller whose own image is dark is a 409, and a held connection is reset where
-the service restarted meanwhile. A shutdown, a reset or a move to another level never waits on a held request. `status`
+a panic, and a `machine-replace`, `machine-remove` or `machine-reseat` of the part that the controller is each
+end the state, and `surface-set` on a controller whose own image is dark or that is out is a 409, and a held connection
+is reset where the service restarted meanwhile. A shutdown, a reset or a move to another level never waits on a held request. `status`
 lists each surface with its state, when it began, when it ends of itself and what began it.
 
 The service holds its sessions in memory and saves them as it exits cleanly. So a crash, however it came, ends every
@@ -1144,17 +1465,18 @@ answered a query of those collections as if it had none, the family's rules now 
 
 ## Errors
 
-A 400 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
+A 400, a 403 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
 is never made of what you sent. Every other refusal is a bare status, with no body and no content type, but for those of
 [`graphql`](#ask-in-graphql), which all have a body of their own form. The API judges a
 call in this order, and each step reads nothing the one before refused:
 
-- **401**: The call does not bear the token. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
+- **401**: The call bears no token of the node's. The answer carries `WWW-Authenticate: Bearer`. Nothing else is checked first.
 - **404**: The path is not one of the API's, or the node does not hold the route (a machine act or `level` on a replay).
   `graphql` answers it with a reason where it is turned off.
 - **405**: The method is not one the path takes; the answer carries `Allow`.
-- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, 20 KiB for `schedule-add`
-  and 32 KiB for `graphql`.
+- **403**: The token may only read, and the call is the admin's alone.
+- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, 1 MiB for `machine/identity`,
+  20 KiB for `schedule-add` and 32 KiB for `graphql`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
@@ -1164,9 +1486,13 @@ The reasons a client can meet:
 
 | Reason | Status | Meaning |
 |---|---|---|
+| `read-only` | 403 | The token [may only read](#a-token-that-may-only-read), and the call is the admin's alone |
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
 | `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
+| `contradicted` | 400 | The numbers of a `machine-identity`, or the `serial` and the `resources` of a `machine-replace`, give one number two texts |
+| `baseline-frozen` | 409 | A `machine-baseline` without `again` came after the first boot of a computer, or after another one |
+| `too-many-numbers` | 409 | The machine would hold more numbers, after a `machine-identity` or a `machine-replace`, than a snapshot can |
 | `no-controller` | 400 | The node has no such controller |
 | `no-computer` | 400 | The node has no such computer |
 | `call-not-taken` | 400 | The node has the controller, but it does not take that call: a lockdown of a relayed controller, or a failed apply of one that powers no host |
@@ -1194,7 +1520,7 @@ The reasons a client can meet:
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |
-| `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
+| `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in; or the controller is, so there is none to reset or to log |
 | `ac-off` | 409 | The machine has no AC |
 | `transition` | 409 | The power of the computer is changing, or it is in a reset |
 | `install` | 409 | An image is being installed on the computer |
@@ -1203,8 +1529,9 @@ The reasons a client can meet:
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
-| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, and the node's BMC is an emulated one |
+| `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, or is of a snapshot, and the node's BMC is an emulated one |
 | `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
+| `emulated-own-number` | 409 | The number is the controller's own, whose firmware runs in an emulator and keeps it itself or makes it up, and the board has no place where tyto could give it |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |
 | `bundle-not-followed` | 409 | The platform's firmware steps do not take the node to that bundle from here |
@@ -1222,7 +1549,7 @@ The reasons a client can meet:
 | `arms-full` | 409 | The node holds all the refusals or stalls it can |
 | `no-phases` | 409 | No controller of the node, or not the one named, runs its updates in phases |
 | `surface-absent` | 409 | The controller has no such surface at the node's level |
-| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost, or did not start: a reset, or a reset to factory, would start nothing, and an AC cycle starts it again |
+| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost, or did not start: a reset, or a reset to factory, would start nothing. An AC cycle starts it again, and so does a `machine-reseat` or a `machine-replace` of its part |
 | `controller-dark` | 409 | The part that holds the controller's own image is dark |
 | `schedule-full` | 409 | 256 schedule entries are pending |
 | `not-pending` | 409 | The schedule entry has fired, failed or been cancelled, or is firing |

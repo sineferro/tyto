@@ -42,3 +42,34 @@ func watched(c *emulated.Controller, named []Controller) (out []string, unknown 
 	}
 	return out, ""
 }
+
+// The registers of the LPC block that say which of the host's I/O ports the firmware snoops: the enables, a bit for each of two
+// channels, and their ports, 16 bits each. The bytes snooped are in the register after, which is not read: that takes them.
+const (
+	snoopEnables = 0x80
+	snoopPorts   = 0x90
+)
+
+var snoopOn = [...]uint32{1 << 0, 1 << 2}
+
+// postPort is the port a host writes its POST codes to.
+const postPort = 0x80
+
+// hostPorts is the I/O ports of the host that the firmware snoops, by channel, 0 for a channel that is off, or why they are not
+// known.
+func hostPorts(c *emulated.Controller, lpc uint32) (out [len(snoopOn)]uint16, unknown string) {
+	if lpc == 0 {
+		return out, "the image's device tree does not say where their registers are"
+	}
+	on, _, err := c.Word(lpc + snoopEnables)
+	ports, _, perr := c.Word(lpc + snoopPorts)
+	if err != nil || perr != nil {
+		return out, "the monitor did not read their registers"
+	}
+	for i, bit := range snoopOn {
+		if on&bit != 0 {
+			out[i] = uint16(ports >> (16 * i)) //nolint:gosec // the channel's half
+		}
+	}
+	return out, ""
+}

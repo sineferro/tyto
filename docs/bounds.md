@@ -84,7 +84,8 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - State entries and scheduled transitions: 1048576 (`machine.maxEntries`), and no more than the machine's own size
   allows.
 - One key or text: 4 KiB (`machine.maxText`).
-- Quantities: 16384 (`machine.maxQuantities`).
+- Quantities: 16384 (`machine.maxQuantities`). A `machine-identity` or a `machine-replace` after which there would be
+  more is a 409, `too-many-numbers`. The numbers of the start that a snapshot has count as state entries.
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - Network cables pulled out, per computer: 64 (`machine.maxCables`).
@@ -105,6 +106,8 @@ A restore is whole or changes nothing.
 
 ## Consoles
 
+- The host's POST codes that wait for an emulated BMC's firmware: 256 (`emulated.maxPosts`), and each for 5 seconds
+  (`emulated.postWait`). Past either a code is dropped, the oldest first, and counted in the log once a boot.
 - What a computer's host wrote to its serial console: the last 64 KiB (`machine.maxOutput`). The oldest bytes go first, and
   a reader is told how many it missed.
 - What was typed to a host and not yet read: 4 KiB (`machine.maxTyped`). What would go past it is refused whole until the host
@@ -115,11 +118,34 @@ A restore is whole or changes nothing.
   console does not hold up. What the bound took before it was sent, and what no retry got through, is counted as
   `solCharactersLost`. It takes no goroutine and no timer of its own.
 
+## The orders to an emulated controller
+
+What an operator asks of an emulated controller while its emulator starts or stops waits for that, one order of a kind: a start,
+a stop, a reset, a reset to factory, a new controller. A later one takes the place of those that it makes moot, so ten resets
+that wait are one. Each call has its answer at once, and what is left does what the last ones asked.
+
+## The eSPI bus of an emulated BMC
+
+- A message of the emulator's: 4 KiB and 11 bytes (`espi.maxPayload`), and each kind has its own least and most. One past them,
+  or out of its place, ends the connection, which is made again after 100 ms.
+- Answers that wait for the firmware to take the one before: 8 (`espi.maxAnswers`). A request past them gets none.
+- The firmware's acknowledgement of a warning, or the emulator's word that it met a wire: a second each (`espi.stepBound`). The
+  wires go on without it.
+- A reset lasts 10 ms at least (`espi.resetHold`).
+- A request of the host's over KCS or SSIF waits for the wires of its boot: 3 seconds in all (`board.bootWait`), of which 2 for
+  the emulator to meet them (`espi.settleBound`). So does a POST code: a second for the machine's part (`board.codeWait`) and the
+  same 2. Where the 2 ran out, nothing waits for them again until a wire changes or the emulator is connected to anew.
+- These waits go by the node's clock, while the emulator runs in real time. With an emulated BMC the operator can neither scale nor
+  advance that clock, so it runs at the real rate too.
+- The firmware's requests for the chipset's flash: one at a time, of at most 4 KiB read or written, or a block of 256 KiB erased.
+  The flash is at most 4 GiB, and counts in what one build writes.
+- The emulator's word on whether it has the device: 10 seconds and 1 MiB (`emulated.espiListed`, `emulated.maxList`).
+
 ## Probing an image
 
 `tyto fw probe` holds what the emulator and the firmware make to these bounds:
 
-- The emulator's list of its trace events: 1 MiB (`emulated.maxEvents`), within 30 seconds (`probe.traceWait`). Without the
+- The emulator's list of its trace events: 1 MiB (`emulated.maxList`), within 30 seconds (`probe.traceWait`). Without the
   event for unanswered I2C starts in it, the report says that there is no list of addresses.
 - The trace of those starts: 16 MiB (`probe.traceBytes`) and 262144 lines (`probe.traceLines`) are read, and the report says
   when there was more. 64 distinct addresses are kept (`probe.maxItems`). The emulator writes the trace in the run's own
@@ -148,6 +174,13 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
 - The call at a slot's control socket: 5 seconds of the node's clock for an answer, and for all slots together as the host starts;
   half a second before a device that is in use is told again (`vm.defaultLimits`); a head of 8 KiB (`vm.maxSaidHead`), and 1 KiB of
   the body (`vm.maxSaid`).
+- Another program's orders for the computer: an answer of 16 KiB (`vm.maxAnswer`) and a head of 8 KiB, which has 10 seconds of the
+  node's clock (`vm.defaultLimits`) beside the 30 that the program may hold it for (`vm.ordersWait`), and a second between two
+  questions (`vm.defaultLimits`). As the AC goes the program has 5 seconds for what it is told. As it comes back it has 5 for what
+  it is asked, and 5 more to be told if it holds the computer (`vm.defaultLimits`). The next start waits for that. The arguments
+  of a boot: 4 KiB (`vm.maxArguments`). Its kernel: 3 GiB (`vm.maxKernel`), and its initramfs: 3 GiB and 1 MiB
+  (`vm.maxInitramfs`), each streamed to a file of the VM's directory, with the bounds in time of [an
+  image](#a-hosts-virtual-media).
 - Functions of the devices in PCIe slots: 128 (`vm.MaxFunctions`), the physical ones and those of plain slots counted, over all
   slots of all nodes of a run. Past it serve exits 2 where any is virtual, and warns on the log where none is. It bounds the open
   files that QEMU has on the way to their programs, two at a time for each function whose program reads them, which Linux counts
@@ -155,6 +188,8 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   and of the virtual functions with no program the first 3 are named (`vm.maxNamed`).
 - A PCI layout that a guest is shown: 32 root buses beside bus 00 (`vm.maxRoots`), and the 256 buses of one domain, of which each
   root, port and slot takes one. Roots that do not have their own number are given one past the buses of all eight slots.
+- Virtio serial ports of a guest for other programs: 29 (`vm.MaxPorts`), which is all that one controller has beside a console
+  and the state port. A name: 64 bytes. The program looks each second for one that is not at its socket (`vm.redialEvery`).
 - The port on which a guest reads its machine's state: one line waits for a guest that does not read, and what changes
   meanwhile is one line after it. What the guest writes to it is read a buffer at a time and dropped.
 - The firmware's variables: a store of 4 MiB (`efivars.maxImage`), 2048 variables (`efivars.maxVars`), names of 1 KiB
@@ -211,21 +246,24 @@ A scenario is trusted roost data: these bounds keep a broken service or a mistak
 
 The operator is trusted: these bounds keep a mistake from exhausting the node.
 
-- Each file that `--admin-token-file`, `--admin-cert` or `--admin-key` names: 64 KiB (`serve.maxAdminFile`). Past it, exit 2
-  at the start; while the node runs, the last good token or certificate stays in use.
+- Each file that `--admin-token-file`, `--admin-read-token-file`, `--admin-cert` or `--admin-key` names: 64 KiB
+  (`serve.maxAdminFile`). Past it, exit 2 at the start; while the node runs, the last good token or certificate stays in use.
+- The tokens that may only read: 64 (`serve.maxReadTokens`), as each request is compared with all of them. Past it, the same.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
 - The links one `machine-links` sets: 256 (`operator.maxLinks`), past which it is a 400, in a body of 16 KiB
   (`operator.maxLinksBytes`, 64 bytes a link). Past it, 413.
-- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the largest body of an act and 4 KiB for the rest). Past it, 413. The body
-  of the entry's act is held to that act's own bound, past which it is a 400.
+- The numbers of a `PATCH` of `machine/identity`: 1 MiB (`operator.maxNumbersBytes`), as the file of `--identity`. Past it, 413.
+- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the body of `machine-links` and 4 KiB for the rest). Past it, 413. The body
+  of the entry's act is held to that act's own bound, past which it is a 400. A longer `machine-identity` is not to be scheduled.
 - Schedule entries: 256 pending (`node.maxPending`), past which an add is a 409, and the 256 finished last (`node.maxKept`). So a
   schedule holds 8 MiB of bodies at most, and a read of `schedule` answers no more than that and what describes each entry.
 - A question in GraphQL: a body of 32 KiB (`operator.maxQuestionBytes`), past which it is a 413. Past the next ones it is a
   400: 16 operations and fragments in all, fields within fields 16 deep, 1000 fields with the fragments written out, 30000
   visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`maxDefinitions`, `maxDepth`, `maxFields`,
   `maxVisits` and `maxAnswer` of `operator/graph`). A visit counts for one more with each 16 colons of the question outside its
-  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys and 5000 places the dearest questions
-  known that are answered took a tenth of a second and some 20 MB each, and nothing stays once they are answered.
+  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys, 5000 places and 2000
+  numbers the dearest questions known that are answered took a tenth of a second and some 20 MB each, and nothing stays once
+  they are answered.
   The GraphQL library checks a question against the schema before most of these limits count, and goes on when the client leaves.
   So `dear` of `operator/graph` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
   spreads of fragments and lists, those of types too, come to over 1000, counted once for each operation and fragment, and one where they

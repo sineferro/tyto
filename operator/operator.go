@@ -158,13 +158,16 @@ type Backend struct {
 	Pin            func(pins.Pin) error             // pins a value until it is cleared
 	Unpin          func(pins.Target) error          // clears a pin
 	Act            func(machine.Act) machine.Result // a physical act on the node's machine, by the operator
-	Console        func(string) ([]byte, error)     // takes what was typed to a computer's console
-	Controller     func(id string, c Call) error    // a call on the controller id names
-	Desync         Desyncs                          // what the controllers hold out of step with the machine
-	Updates        *Updates                         // the firmware updates the controllers took, and the images expected
-	Surfaces       Surfaces                         // the life of each surface of the controllers
-	Attestation    Attestation                      // the symptoms armed on the parts the controllers attest
-	Snapshot       func() ([]byte, error)           // the node's snapshot
+	// Replace puts a new part in the place of one, a physical act too. Resources are the numbers given for what the controller
+	// that it is shows, by the paths and names of Numbers. A part that is a controller may come without a serial number.
+	Replace     func(a machine.Replace, resources map[string]map[string]string) error
+	Console     func(string) ([]byte, error)  // takes what was typed to a computer's console
+	Controller  func(id string, c Call) error // a call on the controller id names
+	Desync      Desyncs                       // what the controllers hold out of step with the machine
+	Updates     *Updates                      // the firmware updates the controllers took, and the images expected
+	Surfaces    Surfaces                      // the life of each surface of the controllers
+	Attestation Attestation                   // the symptoms armed on the parts the controllers attest
+	Snapshot    func() ([]byte, error)        // the node's snapshot
 	// Log appends the entry its model names entry to the log named log of the controller id names, with no cause.
 	Log func(id, log, entry string) error
 	// ApplyFails arms the next apply of the settings the controller id names stages to fail, showing the message its
@@ -182,6 +185,10 @@ type Backend struct {
 
 	// Power is each computer of the node's machine, by name, and whether it has power.
 	Power func() []ComputerPower
+	// Numbers are the numbers of the machine's hardware as they are now, all that may be changed, and Renumber gives it others:
+	// all that it is given or none. It gives those of the parts and the resources named as they are then.
+	Numbers  func() Numbers
+	Renumber func(Numbers) (Numbers, error)
 	// Machine is the state of the node's machine, and Changes what changed in it after an event, at most MaxChanges of them.
 	Machine func() MachineState
 	Changes func(after uint64) MachineChanges
@@ -191,7 +198,7 @@ type Backend struct {
 	// Ask answers a question in GraphQL about the machine, as graph.Ask does; nil where questions are turned off, which a node
 	// with a machine then says.
 	Ask func(ctx context.Context, text, operation string, variables map[string]any) (json.RawMessage, Moment, error)
-	// Clocks is the time on each controller's own clock, by name, but for one whose firmware keeps it.
+	// Clocks is the time on each controller's own clock, by name, but for one that is in whose firmware keeps it.
 	Clocks func() []ControllerClock
 
 	// RestoreBytes is the most bytes a restore's body may hold. ReadGuard is how long any body may take to arrive.
@@ -256,11 +263,15 @@ type MachineChange struct {
 	Gone bool `json:"gone,omitempty"`
 }
 
-// ControllerClock is the time a controller shows.
+// ControllerClock is the time a controller shows, or why it shows none: ClockAbsent.
 type ControllerClock struct {
 	Controller string    `json:"controller"`
-	Now        time.Time `json:"now"`
+	Now        time.Time `json:"now,omitzero"`
+	Reason     string    `json:"reason,omitempty" enum:"absent"`
 }
+
+// ClockAbsent is the reason of a controller that is out of the machine.
+const ClockAbsent = "absent"
 
 // Captured is one sanitized capture of the roost a node served: its name, and the digest of its content.
 type Captured struct {

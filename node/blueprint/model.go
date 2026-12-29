@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sineferro/roost/clock"
@@ -35,7 +37,7 @@ type Settings struct {
 	Ledger    *update.Ledger
 	Attesting capability.Attesting    // with no Start until the node has had a model
 	NextID    func() int              // the ids of the armed and deferred entries of every controller
-	Numbers   map[statekey.Key]string // the numbers that the node's parts start with in place of those of its bodies
+	Numbers   map[statekey.Key]string // the numbers that the node starts with in place of those of its bodies
 }
 
 // Model is the machine of one node, which is the hardware and outlives every crash of a controller, and the binding its
@@ -52,7 +54,13 @@ type Model struct {
 	ledger *update.Ledger
 	start  map[statekey.Key]string // the machine's state as the level starts it, which no later level's is
 
-	numbers map[statekey.Key]string // the settings'
+	tree   *recorded.Tree          // the capture as the node serves it
+	stated map[statekey.Key]string // the settings' numbers
+
+	ownOnce sync.Once
+	own     map[answerer.ID][]Own // once ownOnce is done
+
+	renumbered atomic.Bool // whether the machine may hold a number of a place that it did not start with
 }
 
 // Model builds the machine and binding of a node of the start r, its capture as t serves it, so that a replica's own identity
@@ -63,13 +71,24 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 	if err != nil {
 		return nil, modelRefused(stepDerive, err)
 	}
+	placed := false
 	if len(s.Numbers) > 0 {
 		d.Values = maps.Clone(d.Values) // which nodes may share
 		for k, text := range s.Numbers {
-			d.Values[k] = machine.Value{Text: text, Validity: machine.Valid}
+			if part, _, _ := k.Identity(); part != "" {
+				d.Values[k] = machine.Value{Text: machine.WrittenAs(k, d.Values[k].Text, text), Validity: machine.Valid}
+				continue
+			}
+			// It is held as one that was given later, or a node that takes a snapshot of this one would show its capture's.
+			placed = true
+			for _, at := range bp.KeysOf(k) {
+				d.Values[at] = machine.Value{Text: machine.WrittenAs(at, d.Values[at].Text, text), Validity: machine.Valid}
+				d.Values[machine.Renumbered(at)] = machine.Value{Validity: machine.Valid}
+			}
 		}
 	}
-	mo := &Model{Blueprint: bp, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, numbers: s.Numbers}
+	mo := &Model{Blueprint: bp, tree: t, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, stated: s.Numbers}
+	mo.renumbered.Store(placed)
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
 		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: 1 << 12, Supplied: supplied(pl),
 		PCI: trees(pl)}
@@ -215,6 +234,7 @@ func (mo *Model) reports(t *recorded.Tree, relayed []answerer.ID, clk clock.Cloc
 func (mo *Model) binding(t *recorded.Tree, reps map[answerer.ID]*controller.Reports) controller.Binding {
 	b := mo.writing
 	b.At = func(path string) []controller.BoundProperty { return mo.writing.At(t.Kept(path)) }
+	b.Numbers = func(path string) []controller.BoundProperty { return mo.Unbound(t.Kept(path)) }
 	b.Report = func(id string) (machine.Value, time.Time, bool) {
 		path, _, _ := strings.Cut(id, "#")
 		return reps[t.Owner(path)].Read(id)

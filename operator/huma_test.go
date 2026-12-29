@@ -14,7 +14,7 @@ import (
 
 func TestErrorConstructor(t *testing.T) {
 	t.Parallel()
-	Handler(func() string { return "t" }, Backend{}) // with no setup of the test's own
+	Handler(func() Tokens { return Tokens{Admin: "t"} }, Backend{}) // with no setup of the test's own
 	for status, want := range map[int]int{500: 400, 408: 400, 422: 400, 400: 400, 413: 413, 404: 404} {
 		e := huma.NewError(status, "a message with a client's bytes")
 		var out bytes.Buffer
@@ -33,8 +33,8 @@ func TestErrorConstructor(t *testing.T) {
 	for _, c := range []struct {
 		err  error
 		want refusal
-	}{{nil, refusal{}}, {ErrBody, refusal{400, "bad-body"}}, {ErrConflict, refusal{409, "conflict"}},
-		{ErrUnavailable, refusal{500, ""}}} {
+	}{{nil, refusal{}}, {ErrBody, refuse(400, "bad-body")}, {ErrConflict, refuse(409, "conflict")},
+		{ErrUnavailable, refuse(500, "")}} {
 		got := answer(c.err)
 		if c.err == nil && got != nil || c.err != nil && got != error(c.want) {
 			t.Errorf("answer(%v) = %v, want %v", c.err, got, c.want)

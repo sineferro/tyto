@@ -66,9 +66,15 @@ func TestSlotsCheck(t *testing.T) {
 	}
 }
 
-// A part that two slots name is told with the first two of them.
+// Slots may have one part, of which one has a control socket: a second is told with the first.
 func TestSlotsOfOnePart(t *testing.T) {
-	err := Slots{5: {Socket: "/r/a", Part: "c"}, 3: {Socket: "/r/b", Part: "c"}, 8: {Socket: "/r/c", Part: "c"}}.Check()
+	s := Slots{5: {Socket: "/r/a", Part: "c"}, 3: {Socket: "/r/b", Part: "c", Control: "/r/d"}, 8: {Socket: "/r/c", Part: "c"},
+		1: {Socket: "/r/e", Part: "e", Control: "/r/f"}}
+	if err := s.Check(); (err == nil) != (runtime.GOOS == "linux") {
+		t.Errorf("one control socket: Check = %v", err)
+	}
+	s[5] = Slot{Socket: "/r/a", Part: "c", Control: "/r/g"}
+	err := s.Check()
 	part, ok := errors.AsType[*PartError](err)
 	if runtime.GOOS == "linux" && (!ok || *part != PartError{"c", 3, 5} || !errors.Is(err, ErrSettings)) {
 		t.Errorf("Check = %v", err)

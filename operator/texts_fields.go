@@ -43,8 +43,10 @@ const (
 	aPresentationDigest = "The digest of how the machine is shown. Read `machine-presentation` again when it changes."
 	anOwner             = "The computer or the part that the key is of, or `node`. Not here when that is not known."
 	aStateKey           = "The state key: a part or computer, and what of it."
-	aValidity           = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`. Not here when it " +
-		"can."
+	aValidity           = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`, or `withheld` for a " +
+		"token that may only read, of a setting or an image's address, which may be or have a password. Not here when it can."
+	noDiffer      = "Null for none, and for a token that may only read where the key is of a setting or an image."
+	noSeed        = "Empty for a token that may only read."
 	anUpdateCtl   = "The controller that it is for. Any when left out."
 	anUpdatePart  = "The part that it is for, by its name in the hardware file. Any when left out."
 	anIPMICode    = "The completion code of the answer. Not here when there was none."
@@ -99,7 +101,8 @@ var fieldTexts = map[string]map[string]string{
 		"symptom": "`mismatch` measures other than expected, with a good signature. `missing-certificate` leaves the " +
 			"certificate out. `recovery` measures as if the part ran its recovery image.",
 	},
-	"Cable": {"computer": aComputer, "out": "True to pull the cable, false to plug it in.", "port": aPort},
+	"Baseline": {"again": "True to take the numbers anew after the machine's first boot, or after an earlier call."},
+	"Cable":    {"computer": aComputer, "out": "True to pull the cable, false to plug it in.", "port": aPort},
 	"Captured": {"digest": "The digest of what the capture holds.", "name": "The name of the capture in the " +
 		"roost."},
 	"Choose": {"choice": "The name of the choice in the hardware " +
@@ -116,10 +119,12 @@ var fieldTexts = map[string]map[string]string{
 		"base64": "The bytes typed, in base64, where they are not all UTF-8. `text` is then empty.",
 		"text":   "What was typed, empty for nothing.",
 	},
-	"ConsoleWrite":    {"computer": aComputer, "text": "The text to write, as it is to come out. No new line is added."},
-	"Controller":      {"controller": aController},
-	"ControllerClock": {"controller": aController, "now": "The instant that the controller takes it to be."},
-	"Desync":          {"controllers": "Each controller that can be out of step with the machine."},
+	"ConsoleWrite": {"computer": aComputer, "text": "The text to write, as it is to come out. No new line is added."},
+	"Controller":   {"controller": aController},
+	"ControllerClock": {"controller": aController,
+		"now":    "The instant that the controller takes it to be. Not here when there is a `reason`.",
+		"reason": "Why it shows none: `absent` for a controller that is out of the machine. Not here for one that is in."},
+	"Desync": {"controllers": "Each controller that can be out of step with the machine."},
 	"DesyncArmed": {"applied": anApplied, "count": aCountHeld, "effect": "The kind of request that goes " +
 		"wrong.", "id": anID, "window": aWindowHeld},
 	"DesyncCause": {
@@ -145,11 +150,11 @@ var fieldTexts = map[string]map[string]string{
 		"until": "The event that it waits for: `host-reset`, `dc-cycle`, `ac-cycle`, `controller-reset` or `power-on`.",
 	},
 	"DesyncDiffer": {
-		"belief":  "The value that the controller has. Null for none.",
+		"belief":  "The value that the controller has. " + noDiffer,
 		"cause":   "What put the two out of step.",
 		"key":     aStateKey,
 		"surface": "The surface that shows the value of the controller, such as `redfish`.",
-		"truth":   "The value that the machine has. Null for none.",
+		"truth":   "The value that the machine has. " + noDiffer,
 	},
 	"DesyncRefusal": {
 		"at": "When the machine refused it.", "effect": "The kind of request.", "id": "The number that it had among " +
@@ -237,7 +242,7 @@ var fieldTexts = map[string]map[string]string{
 		"value":    "The value from then on. Not here when it cannot be read, or the key is gone.",
 	},
 	"MachineStructure": {
-		"seed":               "The node's seed, as `status` has it.",
+		"seed":               "The node's seed, as `status` has it. " + noSeed,
 		"structure":          "What the machine is made of.",
 		"life":               aLife,
 		"now":                aNow,
@@ -259,6 +264,7 @@ var fieldTexts = map[string]map[string]string{
 	},
 	"StructureController": {
 		"controller": aController,
+		"component":  "The part that it is. Not here when the hardware file has none for it.",
 		"computer":   "The computer whose power it is wired to. Not here when it is wired to none.",
 		"from":       "The controller by which clients reach it. Not here when they reach it directly.",
 	},
@@ -295,11 +301,39 @@ var fieldTexts = map[string]map[string]string{
 	},
 	"MachinePresentation": {
 		"life":               aLife,
+		"seq":                "The number of the last change that `numbers` and `baseline` have.",
 		"structureDigest":    aStructureDigest,
 		"presentationDigest": aPresentationDigest,
-		"pci":                "The PCI functions of each computer that has a layout.",
-		"redfish":            "Where Redfish shows state keys, with a row for each property and key.",
-		"ipmi":               "The IPMI sensors that read state keys, with a row for each sensor and key.",
+		"baseline":           "What the hardware counts as having started with. No digest tells it.",
+		"numbers": "Every number of the hardware that `machine-identity` can change, each once. They are this machine's " +
+			"own, and no digest tells them.",
+		"pci":     "The PCI functions of each computer that has a layout.",
+		"redfish": "Where Redfish shows state keys, with a row for each property and key.",
+		"ipmi":    "The IPMI sensors that read state keys, with a row for each sensor and key.",
+	},
+	"MachineBaseline": {
+		"frozen": "Whether a computer has booted, or `machine-baseline` was called, so that a number that changes is " +
+			"another than the baseline's.",
+		"replaced": "The parts that came in place of the first ones.",
+	},
+	"MachineNumber": {
+		"name": "What the number is: `serial`, `part-number`, `uuid`, `guid` or `mac`, those of a part's ports with the port.",
+		"owner": "What has the number: the part, else the controller that brings it, else the computer whose system shows it, " +
+			"else `node`.",
+		"ownerKind": "What the owner is.",
+		"value":     "The number that the machine has now, whatever a client wrote over it at one of its places.",
+		"baseline":  "The number that the hardware counts as having started with. Not here when that is not known.",
+		"replaced":  "True when the part or the controller came in place of the first one.",
+		"waiting": "True when a controller that runs its firmware in an emulator has the number from its next start. The " +
+			"machine has it already.",
+		"keys": "The state keys that have the number. The machine has those of a number of no part once it was changed.",
+		"places": "The properties of Redfish that show the number. One without a row of the platform shows what was captured " +
+			"until the number changes.",
+	},
+	"NumberPlace": {
+		"path":    aResource,
+		"pointer": aPointer,
+		"name":    "The name of the number in `machine-identity` at this resource. Not here when it has none there.",
 	},
 	"PCILayout": {
 		"computer":  aComputer,
@@ -330,6 +364,14 @@ var fieldTexts = map[string]map[string]string{
 		"key":        aStateKey,
 		"owner":      anOwner,
 	},
+	"Numbers": {
+		"parts": "The numbers of parts by the part, each by its name: `serial`, `part-number`, `uuid`, `guid`, and " +
+			"`mac.` and `guid.` with the name of a port.",
+		"resources": "The numbers that Redfish resources show, by the path of the resource, each by its name: `mac`, " +
+			"`serial`, `part-number` and `uuid`.",
+		"waiting": "The names of the numbers that a controller which runs its firmware in an emulator gets at its next start, " +
+			"by the controller and the path of the resource. Not here when none waits. In a request it states nothing.",
+	},
 	"MachineState": {
 		"life":               aLife,
 		"now":                aNow,
@@ -343,7 +385,7 @@ var fieldTexts = map[string]map[string]string{
 		"changes": "The changes, oldest first.",
 		"life":    aLife,
 		"now":     aNow,
-		"seed":    "The seed of the node. Another than before says that this is another run.",
+		"seed":    "The seed of the node. Another than before says that this is another run. " + noSeed,
 		"seq":     aSeq,
 		"whole":   "False when some of the changes asked for are not kept, or never were. Read `machine` again then.",
 	},
@@ -419,7 +461,8 @@ var fieldTexts = map[string]map[string]string{
 	"Moment":   {"life": aLife, "now": aNow, "seq": aSeq},
 	"Pin": {
 		"at": "When it was set.", "controller": aController, "metricId": aMetric, "metricProperty": aMetricValue,
-		"path": aResource, "pointer": aPointer, "value": "The value that it shows.",
+		"path": aResource, "pointer": aPointer, "value": "The value that it shows. " +
+			"`null` for a token that may only read, as a client can have written it.",
 	},
 	"PinTargetByMetric":  {"controller": aController, "metricId": aMetric, "metricProperty": aMetricValue, "path": aResource},
 	"PinTargetByPointer": {"controller": aController, "path": aResource, "pointer": aPointer},
@@ -435,7 +478,12 @@ var fieldTexts = map[string]map[string]string{
 		"query":         "The question, in the language of GraphQL.",
 		"variables":     "The values of the variables of the question, by name.",
 	},
-	"Reason": {"reason": "The reason, as one of the words that the call lists."},
+	"Reason": {
+		"reason":   "The reason, as one of the words that the call lists.",
+		"part":     "The part whose number the refusal is about. Only `machine-identity` gives it, and the two below.",
+		"resource": "The resource whose number it is about.",
+		"name":     "The name of that number.",
+	},
 	"RefuseUpdate": {
 		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
 		"form": "The name of the refusal to give, one that a controller set has.", "window": aWindow,
@@ -444,7 +492,11 @@ var fieldTexts = map[string]map[string]string{
 		"component": aComponent,
 		"identity": "What else tells the new part from others, such as a MAC address, by its name in the machine. The " +
 			"node makes up what is not here, but for `part-number`, which stays.",
-		"serial": "The serial number of the new part.",
+		"resources": "The numbers that the new controller brings at resources of its own, such as the MAC address of its " +
+			"interface, by the path of the resource and the name of the number, as `machine-identity-read` gives them. " +
+			"The node makes up those that are not here. Only for a part that is a controller.",
+		"serial": "The serial number of the new part. The node makes one up where it is not here, in the form of the old " +
+			"part's, and `machine-changes` tells it.",
 	},
 	"ReportRefresh": {"controller": aController, "refresh": "`stopped` to stop the reports, `running` to run them."},
 	"Request": {
@@ -528,9 +580,10 @@ var fieldTexts = map[string]map[string]string{
 		"roostDigest":   "The digest of the roost that the node was started from. Not here when there was none.",
 		"roostRevision": "The revision of the roost, as the node was told it. Not here when it was not.",
 		"runValidity":   "What the answers of the node are worth.",
-		"seed":          "What the node draws all its chances from, in hex. The same seed gives the same draws.",
-		"surfaces":      "The state of each surface that can fail by itself.",
-		"updates":       "Counts of the firmware updates. Not here when all are 0.",
+		"seed": "What the node draws all its chances from, in hex. The same seed gives the same draws. Not " +
+			"here for a token that may only read, as the tokens of sessions over Redfish are drawn from it too.",
+		"surfaces": "The state of each surface that can fail by itself.",
+		"updates":  "Counts of the firmware updates. Not here when all are 0.",
 	},
 	"SurfaceStatus": {
 		"by": "What put it in the state: `act` for `surface-set`, `trigger` for a rule of the controller set, " +

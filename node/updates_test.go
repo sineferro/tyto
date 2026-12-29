@@ -79,7 +79,8 @@ func TestRefuseArming(t *testing.T) {
 	t.Run("a controller named that does not do it is told from a node none of whose controllers does", func(t *testing.T) {
 		n := threeControllers()
 		n.model.pl.Sets["one"].Capabilities.FirmwareUpdate.Phases = &platform.PhaseSet{}
-		h := operator.Handler(func() string { return "tok" }, operator.Backend{Updates: n.updates(), ReadGuard: time.Minute})
+		h := operator.Handler(func() operator.Tokens { return operator.Tokens{Admin: "tok"} },
+			operator.Backend{Updates: n.updates(), ReadGuard: time.Minute})
 		for _, c := range []struct{ act, body, want string }{
 			{"update-refuse", `{"form":"a","controller":"none"}`, "no-capability"},
 			{"update-stall", `{"phase":"verify","controller":"none"}`, "no-phases"},

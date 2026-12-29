@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/emulated/ubootenv"
 	"github.com/sineferro/tyto/internal/dirlock"
 )
@@ -66,6 +68,7 @@ const (
 	Unbuilt                      // the storage could not be built again from the image
 	Silent                       // the service answered, the firmware reset, and it did not answer again within the bound
 	Restarted                    // the firmware reset the board of its own, which no Reset asked for
+	StartedOver                  // the process was ended for another of the same start, at a reset, whoever asked for that
 )
 
 // Word is what a controller tells: its kind, the run it is of, by the number Start gave, and the restarts the firmware made
@@ -78,15 +81,17 @@ type Word struct {
 
 // Config is what a controller is opened with.
 type Config struct {
-	QEMU       string             // the emulator program
-	NoSandbox  bool               // runs it outside its seccomp sandbox, which only Linux's program has
-	Directory  string             // the controller's own, made if missing and locked from Open to Close
-	Image      string             // the firmware image
-	Recipe     *platform.Recipe   // how it is run
-	MACs       map[string][6]byte // by port of the recipe's network
-	PacketAddr string             // host:port the serving port's UDP service (623) is forwarded from; empty for none
-	TraceI2C   bool               // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
-	Forwards   []int              // further TCP services of the serving port, each forwarded from a socket; 443 not among them
+	QEMU      string           // the emulator program
+	NoSandbox bool             // runs it outside its seccomp sandbox, which only Linux's program has
+	Directory string           // the controller's own, made if missing and locked from Open to Close
+	Image     string           // the firmware image
+	Recipe    *platform.Recipe // how it is run
+	// MACs is the address of each port of the recipe's network, as it is now. Each start has those of its time, and a reset by
+	// the operator or the firmware is one where they changed. It is called from goroutines that Close waits for.
+	MACs       func() map[string][6]byte
+	PacketAddr string // host:port the serving port's UDP service (623) is forwarded from; empty for none
+	TraceI2C   bool   // has the emulator write its unanswered I2C starts to TraceFile; it must list the event
+	Forwards   []int  // further TCP services of the serving port, each forwarded from a socket; 443 not among them
 	Clock      clock.Clock
 	// Version is the version that a flash which holds a part's firmware is built to hold: the one active in that firmware
 	// of the part. It is asked only while such a flash is built.
@@ -108,6 +113,8 @@ type Config struct {
 	// emulator's, which carries every connection of the firmware to the link's peer, and must read it to its end: the
 	// emulator stops while nothing does. Its context ends with the run of the emulator, or a reset of the firmware.
 	Links []func(context.Context, net.Conn)
+	// Chipset is what the host's chipset answers over the recipe's eSPI bus, where it has one.
+	Chipset Chipset
 	seams
 }
 
@@ -116,6 +123,8 @@ type Controller struct {
 	cfg   Config
 	args  []string
 	parts []Part
+	chips *espi.Host // the chipset's end of the eSPI bus, nil for none
+	rom   *os.File   // the chipset's flash, nil for none
 	// reconfigured holds that a CPLD configured itself again, until the node looks.
 	reconfigured chan struct{}
 	lock         *os.File
@@ -140,10 +149,11 @@ type Controller struct {
 	shown  map[string]*press // the presses on the buttons' lines
 	nudge  chan struct{}     // the lines have something to apply
 
-	mu      sync.Mutex // everything below
-	cur     *run       // the process that runs or is being launched
-	last    *run       // the run launched last, which may have ended
-	orders  []order
+	mu      sync.Mutex         // everything below
+	macs    map[string][6]byte // what the start made last had, which nothing changes; before any, those at Open
+	cur     *run               // the process that runs or is being launched
+	last    *run               // the run launched last, which may have ended
+	orders  []waits
 	starts  uint64       // the starts ordered
 	packets *net.UDPAddr // nil for no UDP forward
 	words   []Word
@@ -155,12 +165,15 @@ type Controller struct {
 	quit    chan struct{}              // closed by Close
 
 	over       *run   // the run that is to be started over
+	ends       *run   // the run that a Reset said it ends, though its address be given back by the time that is carried out
+	overWiped  bool   // because its environment had lost the file's variables
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
 
 	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
-	launched   uint64         // the starts the loop has taken, which number the runs; the loop's alone
+	portless   bool           // the log says that the emulator has no port for POST codes; the runs' writer's of them alone
+	renewed    bool           // the storage is still to be built for the controller that Renew put in; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
 	tellerDone chan struct{}
 	once       sync.Once
@@ -192,7 +205,11 @@ func Open(cfg Config) (*Controller, error) {
 	if cfg.Tell == nil {
 		cfg.Tell = func(Word) {}
 	}
-	if _, err := environment(cfg.Recipe, cfg.MACs); err != nil {
+	if cfg.MACs == nil {
+		return nil, ErrSettings
+	}
+	macs := cfg.MACs()
+	if _, err := environment(cfg.Recipe, macs); err != nil {
 		return nil, err
 	}
 	var c *Controller
@@ -206,7 +223,7 @@ func Open(cfg Config) (*Controller, error) {
 	for _, port := range cfg.Forwards {
 		forwards[port] = &net.UnixAddr{Name: forwardSocket(cfg.Directory, port), Net: "unix"}
 	}
-	if _, err := commandLine(cfg.Recipe, parts, cfg.Directory, cfg.MACs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
+	if _, err := commandLine(cfg.Recipe, parts, cfg.Directory, macs, addr.Name, "127.0.0.1:1", !cfg.NoSandbox, cfg.Links,
 		cfg.Forwards); err != nil {
 		return nil, err
 	}
@@ -230,17 +247,21 @@ func Open(cfg Config) (*Controller, error) {
 		return nil, ErrDirectory
 	}
 	_, port, _ := net.SplitHostPort(cfg.PacketAddr)
-	c = &Controller{cfg: cfg, parts: parts, reconfigured: reconfigured, lock: lock,
+	c = &Controller{cfg: cfg, parts: parts, reconfigured: reconfigured, lock: lock, macs: macs,
 		addr: addr, forwards: forwards, packets: packets, repick: port == "0",
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
 		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
 		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}, streams: map[int]context.CancelFunc{}}
+	if cfg.Recipe.ESPI != nil {
+		c.findESPI()
+	}
 	c.http = client(func(ctx context.Context) (net.Conn, error) { return c.Dial(ctx, 443) })
 	c.quitCtx, c.quitStop = context.WithCancel(context.Background())
 	if err := c.prepare(); err != nil {
 		c.quitStop()
 		c.closeLinks()
 		c.wg.Wait()
+		c.closeROM()
 		c.removeSockets()
 		lock.Close()
 		return nil, err
@@ -261,7 +282,7 @@ func (c *Controller) prepare() error {
 	}
 	c.defaultsAt = at
 	if r := c.cfg.Recipe.Environment; r != nil {
-		want, err := environment(c.cfg.Recipe, c.cfg.MACs)
+		want, err := environment(c.cfg.Recipe, c.macs)
 		if err != nil {
 			return err
 		}
@@ -277,6 +298,9 @@ func (c *Controller) prepare() error {
 		return err
 	}
 	c.noteHeld()
+	if err := c.joinESPI(); err != nil {
+		return err
+	}
 	if c.sum, err = imageSum(c.cfg.Image); err != nil {
 		return err
 	}
@@ -311,7 +335,7 @@ func (c *Controller) command() error {
 	if a := c.PacketAddr(); a != nil {
 		packets = a.String()
 	}
-	args, err := commandLine(c.cfg.Recipe, c.parts, c.cfg.Directory, c.cfg.MACs, c.addr.Name, packets, !c.cfg.NoSandbox,
+	args, err := commandLine(c.cfg.Recipe, c.parts, c.cfg.Directory, c.given(), c.addr.Name, packets, !c.cfg.NoSandbox,
 		c.cfg.Links, c.cfg.Forwards)
 	if err != nil {
 		return err
@@ -355,14 +379,41 @@ func resolve(addr string) (*net.UDPAddr, error) {
 // is true, or the word was told, launches.
 func (c *Controller) Start() uint64 { return c.order(start) }
 
+// Seat is Start for a controller that comes into a machine whose computer may have run on without it: the level at which the
+// firmware first has its power line orders nothing, as after a reset.
+func (c *Controller) Seat() uint64 { return c.order(seat) }
+
 // Stop kills the emulator, keeping the storage. It returns at once.
 func (c *Controller) Stop() {
 	c.interrupt()
 	c.order(stop)
 }
 
-// Reset is the operator's reset of the running emulator. It returns at once.
-func (c *Controller) Reset() { c.order(reset) }
+// Reset is the operator's reset of the running emulator, which ends it and starts it again on the same storage where a port has
+// another address by now, which it says. It returns at once. Where a port comes to have one only after it, StartedOver tells.
+func (c *Controller) Reset() (over bool) {
+	over = len(c.Waiting()) > 0
+	if over {
+		c.mu.Lock()
+		c.ends = c.cur
+		c.mu.Unlock()
+	}
+	c.order(reset)
+	return over
+}
+
+// given is the addresses that the start made last had.
+func (c *Controller) given() map[string][6]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.macs
+}
+
+// Waiting is the ports, in order, whose address is another than the start made last had: the next start gives it to the firmware.
+func (c *Controller) Waiting() []string {
+	now, had := c.cfg.MACs(), c.given()
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(now)), func(port string) bool { return now[port] == had[port] })
+}
 
 // Lost says whether the emulator was lost, or failed to start, and has not been started since: a Reset or a Factory would
 // then start nothing.
@@ -415,7 +466,8 @@ func (c *Controller) Dial(ctx context.Context, port int) (net.Conn, error) {
 // and went with its listener.
 func (c *Controller) removeSockets() {
 	dir := c.cfg.Directory
-	paths := append(c.USBSockets(), c.addr.Name, portPath(dir), filepath.Join(dir, uartSocket), filepath.Join(dir, ssifSocket))
+	paths := append(c.USBSockets(), c.addr.Name, portPath(dir), filepath.Join(dir, espiSocket), filepath.Join(dir, uartSocket),
+		filepath.Join(dir, ssifSocket))
 	for _, a := range c.forwards {
 		paths = append(paths, a.Name)
 	}
@@ -448,6 +500,7 @@ func (c *Controller) Close() {
 	c.hookAwaitTeller()
 	<-c.tellerDone
 	c.once.Do(func() {
+		c.closeROM()
 		c.removeSockets()
 		c.lock.Close()
 	})

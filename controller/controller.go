@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
@@ -66,6 +67,9 @@ type Sim struct {
 	boot       time.Duration
 	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own        []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
+	part       string          // the part that it is, "" where the hardware has none
+	first      func() bool     // that part is the one captured; nil where there is none
+	out        statekey.Key    // which the machine holds while that is out; "" for none
 	rebooted   func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
 	guard      func(f func())  // runs each of its goroutines
 	clk        clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
@@ -76,6 +80,8 @@ type Sim struct {
 	book       *logbook // the logs it grows and the events it sends; nil for none
 	// presented is served as a handshake takes it, read with no lock held, so that a handshake waits on no write.
 	presented atomic.Pointer[tls.Certificate]
+
+	made made // what another of its kind starts with
 }
 
 // New returns a controller answering from src, in the error forms errs, whose sessions and boot run on clk, the
@@ -99,11 +105,15 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	src = Opaque(src)
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, relays: set.relays, reads: set.reads,
 		binding: set.binding, tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes,
-		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, rebooted: set.rebooted,
-		guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
+		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, part: set.part,
+		first:    set.first,
+		rebooted: set.rebooted, guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle, asOwn: set.asOwn}
+	if s.part != "" {
+		s.out = statekey.Faulted(s.part, statekey.FaultAbsent)
+	}
 	s.ipmi.log.clk = s.clk
-	s.reports.goBy(s.clock)
+	s.reports.goBy(s.clock, s.out)
 	if set.binding != nil {
 		s.apart = newApart(m, set.binding.Apart)
 	}
@@ -143,6 +153,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	}
 	s.newRunning(set.managers)
 	s.clock.now.Store(&reading{ref: s.ntpOn(nil, m.View())})
+	s.made = s.start()
 	return s, nil
 }
 
@@ -210,7 +221,7 @@ func (s *Sim) booting(r *Request) Answer {
 	s.wmu.Lock()
 	held := s.holding || s.cycling
 	s.wmu.Unlock()
-	if snap := s.m.View(); s.writeRules == nil || !writes[r.Method] || held || unpowered(snap) || s.bricked(snap) {
+	if snap := s.m.View(); s.writeRules == nil || !writes[r.Method] || held || unpowered(snap, s.out) || s.bricked(snap) {
 		return Answer{Unanswered: true}
 	}
 	return s.reply(s.writeRules.Forms.NotReady.V, s.clk.Now(), "")

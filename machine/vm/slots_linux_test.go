@@ -465,6 +465,24 @@ func TestSlotGone(t *testing.T) {
 	}
 }
 
+// A slot whose program has gone is why a boot from another program's files does not start, and not the files.
+func TestSlotGoneAtOrderedBoot(t *testing.T) {
+	var l net.Listener
+	r := newOrderedRig(t, func(c *Config) {
+		var err error
+		l, err = net.Listen("unix", filepath.Join(filepath.Dir(c.Directory), "gone"))
+		must(t, err)
+		c.Slots = Slots{5: {Socket: l.Addr().String()}}
+	})
+	r.start(r.v, 1)
+	r.awaits(t, 6)
+	l.Close()
+	r.gives(orderBoot, "a")
+	<-r.served
+	r.wantTold(r.v, wanted(1), machine.GuestOff{Computer: "host", Start: 1, Resets: 1, Lost: true,
+		Cause: fmt.Sprintf("slot 5: no program listens at %q", l.Addr())})
+}
+
 func TestSlotsRefused(t *testing.T) {
 	r := newRig(t)
 	a := filepath.Join(r.root, "a")

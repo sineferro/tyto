@@ -523,8 +523,8 @@ func (s *Sim) lapse(snap machine.Instant) {
 
 // disarm takes away the override of each system that the controller writes one of, as its factory default does, whoever set
 // it. It leaves what a boot that takes one does: no target, but where the system keeps it, and the mode as it was. It holds the
-// writer turn.
-func (s *Sim) disarm() {
+// writer turn, and do has the machine carry out what it asks.
+func (s *Sim) disarm(do func(machine.Act)) {
 	if s.writeRules == nil || s.writeRules.Behaviour == nil {
 		return
 	}
@@ -538,7 +538,7 @@ func (s *Sim) disarm() {
 					held, _ := snap.Value(statekey.Region(computer, statekey.BootTarget))
 					target = held.Text
 				}
-				s.actOn(machine.Boot{Computer: computer, Target: target, Mode: mode.Text, Disabled: true, Lapses: true})
+				do(machine.Boot{Computer: computer, Target: target, Mode: mode.Text, Disabled: true, Lapses: true})
 			}
 		}
 	}

@@ -236,7 +236,11 @@ func TestBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, _ := os.ReadFile(log)
-		if want := filepath.Join(dir, "src") + "\n"; string(got) != want {
+		resolved, err := filepath.EvalSymlinks(dir) // as the shell has it, whose temporary directory may be a link
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(resolved, "src") + "\n"; string(got) != want {
 			t.Errorf("go ran in %q, want %q", got, want)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "src")); !os.IsNotExist(err) {

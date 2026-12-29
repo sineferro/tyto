@@ -388,6 +388,60 @@ func countOf(args []string, flag, prefix string) int {
 	return n
 }
 
+// A card that the machine shows nothing of is after its cards, which stay where they are, and stands for no boot option.
+func TestUnlistedCards(t *testing.T) {
+	r := newRig(t)
+	own := func(i byte, socket string) Card {
+		return Card{MAC: cardMAC(i), Network: &Network{Socket: filepath.Join(r.root, socket), Peer: "/r/far-" + socket}}
+	}
+	c := r.config()
+	c.Cards, c.Unlisted = cards(2), []Card{own(8, "x"), own(9, "y")}
+	c.Options = []BootOption{{netOption, DeviceNetwork}, {diskOption, DeviceNetwork}, {secondOption, DeviceNetwork}}
+	v := r.openWith(c)
+	v.Do(backend.Order{Op: backend.Start, Start: 1, Boot: backend.Boot{Target: "UefiBootNext", Next: secondOption}})
+	f := r.next()
+	want := networkArgs(c.Cards, nil, "", true)
+	for i, socket := range []string{"x", "y"} {
+		n := string(rune('2' + i))
+		want = append(want, "-netdev", "dgram,id=net"+n+",local.type=unix,local.path="+r.root+"/"+socket+
+			",remote.type=unix,remote.path=/r/far-"+socket, "-device", "virtio-net-pci,netdev=net"+n+",id=nic"+n+
+			",mac="+net.HardwareAddr(c.Unlisted[i].MAC[:]).String()+",addr=0x10."+n+",multifunction=on")
+	}
+	at := slices.Index(f.Args, "-netdev")
+	if got := f.Args[at:][:len(want)]; !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if got := v.Unmet(); !slices.Equal(got, []string{NoTarget}) {
+		t.Errorf("the third network option stands for a card that is not shown: %q", got)
+	}
+	v.Close()
+
+	for name, bad := range map[string]struct {
+		cards    int
+		unlisted []Card
+		want     error
+	}{
+		"at the address of a card":           {2, []Card{own(1, "x")}, ErrAddress},
+		"at the address of an unlisted card": {1, []Card{own(5, "x"), own(5, "y")}, ErrAddress},
+		"at no address":                      {1, []Card{{Network: own(1, "x").Network}}, ErrAddress},
+		"at one socket":                      {1, []Card{own(5, "x"), own(6, "x")}, ErrShared},
+		"that lead nowhere":                  {1, []Card{{MAC: cardMAC(5)}}, ErrSettings},
+		"that lead outside":                  {1, []Card{{MAC: cardMAC(5), Network: &Network{}}}, ErrSettings},
+		"with no room":                       {MaxCards, []Card{own(8, "x")}, ErrCards},
+		"with room for one":                  {MaxCards - 1, []Card{own(8, "x")}, nil},
+	} {
+		c := r.config()
+		c.Cards, c.Unlisted = cards(bad.cards), bad.unlisted
+		v, err := Open(r.settings(), c)
+		if !errors.Is(err, bad.want) {
+			t.Errorf("cards %s: %v, want %v", name, err, bad.want)
+		}
+		if err == nil {
+			v.Close()
+		}
+	}
+}
+
 // a card's entries: the k-th network option and the k-th HTTP option stand for the k-th card.
 func TestCardBoot(t *testing.T) {
 	const netB, httpA, httpB, lone = "Boot0020", "Boot0021", "Boot0022", "Boot0023"

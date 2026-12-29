@@ -66,6 +66,8 @@ func FuzzOperatorBody(f *testing.F) {
 	for _, c := range scaleCases {
 		seed("/admin/v1/clock/scale", c.body)
 	}
+	seed("/admin/v1/machine/replace", `{"component":"bmc"}`,
+		`{"component":"bmc","resources":{"/redfish/v1/Managers/1/EthernetInterfaces/1":{"mac":"02:00:5E:00:40:01"}}}`)
 	for _, c := range timeoutCases {
 		seed("/admin/v1/controller/session-timeout", c.body)
 	}
@@ -105,6 +107,7 @@ func FuzzOperatorBody(f *testing.F) {
 	seed("/admin/v1/machine/links", `{"links":[{"computer":"host","port":"eth0","up":true},{"component":"gpu1","width":1}]}`,
 		`{"links":[{"component":"gpu1","width":4},{"component":"gpu2","width":0}]}`,
 		`{"links":[]}`, `{"links":[{}]}`, `{"links":[null]}`, `{"links":{"component":"gpu1","width":4}}`)
+	seed("/admin/v1/machine/baseline", `{}`, `{"again":true}`, `{"again":null}`)
 	seed("/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`,
 		`{"computer":"host","port":"eth0","out":false}`, `{"computer":"host","port":"eth0"}`,
 		`{"computer":"host","port":"","out":true}`, `{"computer":"host","port":"eth0","out":1}`)
@@ -187,9 +190,9 @@ func sameJSON(a, b []byte) bool {
 func FuzzGatePath(f *testing.F) {
 	var called int
 	h := handler(secret, watched(&called))
-	exact := map[string]string{}
+	exact := map[string]bool{}
 	for _, r := range routes {
-		exact[r.path] = r.method
+		exact[r.method+" "+r.path] = true
 		f.Add(r.path, r.method)
 		f.Add(r.path+"/", r.method)
 		f.Add(r.path, "HEAD")
@@ -207,7 +210,7 @@ func FuzzGatePath(f *testing.F) {
 		called = 0
 		w := serve(h, req)
 		openapi := req.URL.Path == "/admin/v1/openapi.json"
-		served := exact[req.URL.Path] == req.Method && req.URL.RawPath == ""
+		served := exact[req.Method+" "+req.URL.Path] && req.URL.RawPath == ""
 		if called != 0 && !served {
 			t.Fatalf("%s %q reached the node", method, target)
 		}

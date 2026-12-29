@@ -51,6 +51,19 @@
 // times that it has gone since the backend was attached, so that one which went and came back in one act, as a reseat has it, or
 // while an order waited, is seen to have gone.
 //
+// # The machine's AC
+//
+// A Mains backend is told as the machine loses its AC and as it has it again, whether or not its computer's host ran: a dark
+// comes after the kill of a host that did, and a lit ahead of the start of one that comes on then. An AC cycle gives both. Of
+// those that wait only the last dark, and the lit after it, matter: a newer dark takes the place of both, and no kill or reset
+// does.
+//
+// # A reset that was asked for from within
+//
+// A backend may ask for its computer's reset, for a device that it has in it. The reset order that serves the asking carries
+// its number, by which the backend knows it from a client's that was ordered before. One that was under way as the machine's
+// state was put back never comes, which a lapse says. A kill ends any.
+//
 // # A backend with no firmware
 //
 // A Software backend runs what a host's firmware hands over to, and no firmware. The machine then walks the POST to its end by
@@ -94,6 +107,12 @@ type Parts interface {
 	Parts() []string
 }
 
+// Mains is a Backend that may have a use for the machine's AC, and says whether it does. It says the same each time.
+type Mains interface {
+	Backend
+	FollowsAC() bool
+}
+
 // Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered
 // Resets resets. Data is the text of a typing.
 type Order struct {
@@ -101,7 +120,8 @@ type Order struct {
 	Start  uint64
 	Resets uint64
 	Data   string
-	Boot   Boot // of a start and a reset only
+	Boot   Boot   // of a start and a reset only
+	Asked  uint64 // the asking from within that a reset serves, or that lapses; 0 for none
 
 	// Attached is what is attached to the computer, of a start, a reset, and a media, a cable and a part order.
 	Attached Attached
@@ -159,4 +179,9 @@ const (
 	Media Op = "media" // what is attached changed, in its media
 	Cable Op = "cable" // what is attached changed, in the ports that are up
 	Part  Op = "part"  // what is attached changed, in the parts that work
+
+	Lapse Op = "lapse" // the reset that was asked for from within will not come
+
+	Dark Op = "dark" // the machine lost its AC, of a Mains backend alone
+	Lit  Op = "lit"  // it has it again
 )

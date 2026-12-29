@@ -6,38 +6,53 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 )
 
-// ownKey marks, in its context, a request that the program makes of itself. No request off a connection can hold it.
-type ownKey struct{}
-
-// bearer refuses every request that does not bear the token of that moment with one bare 401, before anything else is
-// decided or read. The program's own bear none: the token may change between the making of one and its judging.
-func bearer(token func() string, next http.Handler) http.Handler {
+// bearer refuses every request that bears no token of that moment with one bare 401, before anything else is decided or
+// read, and marks one that bears the admin's. The program's own bear none: the tokens may change between the making of one
+// and its judging.
+func bearer(tokens func() Tokens, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Context().Value(ownKey{}) == nil && !bears(r, token()) {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			w.WriteHeader(http.StatusUnauthorized)
-			return
+		if !mayDoEverything(r.Context()) {
+			admin, reader := borne(r, tokens())
+			switch {
+			case admin:
+				r = r.WithContext(withEverything(r.Context()))
+			case !reader:
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// bears compares digests, so the comparison takes the same time whatever the lengths.
-func bears(r *http.Request, token string) bool {
+// borne says which of the tokens r bears. It compares digests, and with every token whichever fits, so that the time it takes
+// tells neither how near a guess came nor which token it came near to.
+func borne(r *http.Request, tokens Tokens) (admin, reader bool) {
 	scheme, got, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
-		return false
+	if !ok || !strings.EqualFold(scheme, "Bearer") || got == "" {
+		return false, false
 	}
-	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
+	sum := sha256.Sum256([]byte(got))
+	same := func(token string) int {
+		want := sha256.Sum256([]byte(token))
+		return subtle.ConstantTimeCompare(sum[:], want[:])
+	}
+	readers := 0
+	for _, token := range tokens.Readers {
+		readers |= same(token)
+	}
+	return same(tokens.Admin) == 1, readers == 1
 }
 
 // statusOnly makes every answer of 400 or more a bare status, whoever wrote it: no Content-Type, no Content-Length and no
-// body, so no refusal says anything of the request. The one exception is the reason a 400 or a 409 gives, which is
+// body, so no refusal says anything of the request. The one exception is the reason that some give (see givesReason), which is
 // let through only as JSON of exactly that form.
 func statusOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,8 +76,7 @@ func (w *bareWriter) WriteHeader(code int) {
 	default:
 		w.refused, w.held = code, true
 		w.Header().Del("Content-Length")
-		if code != http.StatusBadRequest && code != http.StatusConflict ||
-			w.Header().Get("Content-Type") != "application/json" {
+		if !givesReason(code) || w.Header().Get("Content-Type") != "application/json" {
 			w.answer(nil)
 		}
 	}
@@ -94,20 +108,27 @@ func (w *bareWriter) answer(b []byte) {
 
 func (w *bareWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// gate answers what the registration list says no operation serves, before the mux and before a body byte is read:
-// 404 for a path it does not hold, an escaped one included, 405 with Allow for another method (HEAD too), and 413 for
-// a declared length over the route's cap. A body route takes any Content-Type, as it always did, and its body is
-// read as JSON whatever the header says. It hands on the node's handler of the route, in the request's context.
-func gate(table map[string]route, next http.Handler) http.Handler {
+// gate answers what the registration list says no operation serves, before the mux and before a body byte is read: 404 for
+// a path it does not hold, an escaped one included, 405 with Allow for another method (HEAD too), 403 for a call that a
+// token which may only read is not enough for, and 413 for a declared length over the route's cap. A body route takes any
+// Content-Type, as it always did, and its body is read as JSON whatever the header says. It hands on the node's handler of
+// the route, in the request's context.
+func gate(table routes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rt, ok := table[r.URL.Path]
+		at, ok := table[r.URL.Path]
+		rt, takes := at[r.Method]
 		switch {
 		case !ok || r.URL.RawPath != "":
 			w.WriteHeader(http.StatusNotFound)
 			return
-		case r.Method != rt.method:
-			w.Header().Set("Allow", rt.method)
+		case !takes:
+			w.Header().Set("Allow", strings.Join(slices.Sorted(maps.Keys(at)), ", "))
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		case !rt.forReaders && !mayDoEverything(r.Context()):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = marshal(w, refusal{status: http.StatusForbidden, word: readOnly})
 			return
 		case rt.max > 0 && r.ContentLength > rt.max:
 			w.WriteHeader(http.StatusRequestEntityTooLarge)

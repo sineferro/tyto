@@ -20,6 +20,7 @@ type plan struct {
 	known   map[statekey.Key]struct{}            // every region and slot key
 	slots   map[statekey.Key]string              // every slot key, to the class that realises its firmware
 	flashes map[string][]string                  // by controller, the parts with firmware or choices its wiring flashes, sorted
+	bodies  map[string]string                    // by controller, the part that it is, where the hardware has it as one
 	owner   map[statekey.Key]string              // the part each power region belongs to
 	regions []statekey.Key                       // every region key, sorted, then the node's
 	start   map[statekey.Key]Value               // each region's default
@@ -52,8 +53,8 @@ func (m *Core) build(rules *platform.Rules) bool {
 		owner: map[statekey.Key]string{statekey.UnitPower: statekey.Unit}, start: map[statekey.Key]Value{},
 		boots: map[statekey.Key]struct{}{},
 		slots: map[statekey.Key]string{}, flashes: map[string][]string{}, holding: map[statekey.Key]string{},
-		offsets: map[statekey.Key]string{},
-		links:   map[string]link{}, carries: map[string][]string{}}
+		offsets: map[statekey.Key]string{}, bodies: map[string]string{},
+		links: map[string]link{}, carries: map[string][]string{}}
 	for id, ch := range hw.Statechart {
 		pl.kids[ch.Parent] = append(pl.kids[ch.Parent], id)
 		for _, r := range ch.Regions {
@@ -105,6 +106,9 @@ func (m *Core) build(rules *platform.Rules) bool {
 		}
 	}
 	for ctl, w := range hw.Wiring {
+		if part := fw.Part(hw, ctl); part != "" {
+			pl.bodies[ctl] = part
+		}
 		for _, id := range slices.Sorted(maps.Keys(hw.Components)) {
 			if c := hw.Components[id]; len(c.Firmware)+len(c.Choices) > 0 && flashes(w, id) {
 				pl.flashes[ctl] = append(pl.flashes[ctl], id)

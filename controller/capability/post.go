@@ -3,8 +3,9 @@
 package capability
 
 import (
+	"cmp"
 	"encoding/json"
-	"slices"
+	"maps"
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
@@ -20,9 +21,7 @@ type post struct {
 	computer      string
 	off           string
 	init          []string
-	states        []string // the host's POST states, in order
-	complete      string   // the host's boot complete state
-	booted        string   // the code captured, the host booted
+	codes         map[string]string // of each of the host's POST states and of boot complete, whose code is the one captured
 }
 
 func buildPost(s *Set, b *building, caps platform.Capabilities) error {
@@ -43,8 +42,12 @@ func buildPost(s *Set, b *building, caps platform.Capabilities) error {
 		booted == "" {
 		return ErrConfig
 	}
-	s.post = &post{path: at, pointer: c.Pointer, computer: b.ctx.Computer, off: c.Off, init: c.Init,
-		states: b.ctx.Post, complete: b.ctx.Complete, booted: booted}
+	codes := map[string]string{}
+	for i, state := range b.ctx.Post {
+		codes[state] = c.Init[i%len(c.Init)]
+	}
+	codes[b.ctx.Complete] = booted
+	s.post = &post{path: at, pointer: c.Pointer, computer: b.ctx.Computer, off: c.Off, init: c.Init, codes: codes}
 	s.parts = append(s.parts, s.post)
 	return nil
 }
@@ -52,17 +55,18 @@ func buildPost(s *Set, b *building, caps platform.Capabilities) error {
 // code is the code shown for the host as snap holds it: off until it is on, an initialisation code at each POST
 // state in turn, and the captured booted code from boot complete on.
 func (p *post) code(snap machine.Instant) string {
-	state := item(snap, p.computer, statekey.BootProgress)
-	switch {
-	case item(snap, p.computer, statekey.PowerRegion) != statekey.PowerOn:
+	if item(snap, p.computer, statekey.PowerRegion) != statekey.PowerOn {
 		return p.off
-	case state == p.complete:
-		return p.booted
 	}
-	if i := slices.Index(p.states, state); i >= 0 {
-		return p.init[i%len(p.init)]
+	return cmp.Or(p.codes[item(snap, p.computer, statekey.BootProgress)], p.init[0])
+}
+
+// PostCodes is the code of each of the host's POST states and of boot complete; none where the set names no post codes.
+func (s *Set) PostCodes() map[string]string {
+	if s.post == nil {
+		return nil
 	}
-	return p.init[0]
+	return maps.Clone(s.post.codes)
 }
 
 func (p *post) claims() []controller.Place {

@@ -278,6 +278,7 @@ func TestConsoleRunningTold(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, clk := driven(t, rigOpts{state: c.state, delays: slow})
+			mustDo(t, m, freezes, machine.Applied) // or its first boot would publish that
 			on, changed := m.Running("host")
 			step := func(what string, want bool) {
 				t.Helper()

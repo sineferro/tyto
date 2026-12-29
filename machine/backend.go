@@ -48,7 +48,9 @@ type attachment struct {
 	last      uint64 // the number of the last start
 	resets    uint64 // how many resets have been ordered of it, 0 while it does not run
 	running   bool   // whether that start still runs
+	asked     uint64 // the asking of a device within that the next reset serves, 0 for none
 	queue     *orderQueue
+	mains     bool      // the backend is told of the machine's AC
 	bare      bool      // the backend has no firmware, so the timers walk the POST to its end
 	restartBy time.Time // when a restart asked of the OS lapses; zero when none
 	leaving   bool      // the guest turned itself off in time to restart, and its power-off has not ended
@@ -120,6 +122,15 @@ func (m *Core) told(tx *txn, computer string, op backend.Op) {
 	}
 }
 
+// mains has the backends that follow the machine's AC told that it went or came back.
+func (m *Core) mains(tx *txn, op backend.Op) {
+	for id, c := range m.computers {
+		if c.att != nil && c.att.mains {
+			tx.give(id, op)
+		}
+	}
+}
+
 func (tx *txn) give(computer string, op backend.Op) {
 	tx.orders = append(tx.orders, hostOrder{computer: computer, Order: backend.Order{Op: op}, at: tx.at,
 		ends: op == backend.Kill && tx.ending == computer})
@@ -145,6 +156,9 @@ func (m *Core) Attach(computer string, b Backend) error {
 		}
 		_, bare := b.(backend.Software)
 		a := &attachment{queue: &orderQueue{b: b}, bare: bare}
+		if p, ok := b.(backend.Mains); ok {
+			a.mains = p.FollowsAC()
+		}
 		if p, ok := b.(backend.Parts); ok && len(p.Parts()) > 0 {
 			a.parts = map[string]*presence{}
 			for _, part := range p.Parts() {
@@ -241,7 +255,7 @@ func (m *Core) align() {
 		case !m.hostPowered(c) && a.running:
 			m.given = append(m.given, hostOrder{computer: c, Order: backend.Order{Op: backend.Kill, Start: a.last,
 				Resets: a.resets}})
-			a.running, a.resets = false, 0
+			a.running, a.resets, a.asked = false, 0, 0
 			a.forget()
 		case a.running:
 			m.reconcile(c, a)
@@ -298,9 +312,12 @@ func (m *Core) attend(c string, a *attachment, lost []string) bool {
 // attachedOf is what is attached to a computer, as the machine holds it now.
 func (m *Core) attachedOf(computer string, a *attachment) backend.Attached {
 	images, ports := map[string]string{}, []string{}
+	served := !slices.ContainsFunc(slices.Collect(maps.Keys(m.pl.bodies)), func(ctl string) bool {
+		return m.hw.Wiring[ctl].Power == computer && m.out(m.head.Value, ctl)
+	})
 	for k, v := range m.head.all() {
 		p := k.Parts()
-		if p.Owner != computer {
+		if p.Owner != computer || p.Class == statekey.MediaKey && !served {
 			continue
 		}
 		switch p.Class {
@@ -462,7 +479,7 @@ func (m *Core) number(tx *txn) {
 			}
 			a.forget()
 		}
-		if (o.Op == backend.Start) == a.running {
+		if o.Op != backend.Dark && o.Op != backend.Lit && (o.Op == backend.Start) == a.running {
 			continue
 		}
 		switch o.Op {
@@ -471,6 +488,7 @@ func (m *Core) number(tx *txn) {
 			a.running, a.resets = true, 0
 		case backend.Reset:
 			a.resets++
+			o.Asked, a.asked = a.asked, 0
 		case backend.Kill:
 			a.running = false
 		case backend.Press:
@@ -480,7 +498,7 @@ func (m *Core) number(tx *txn) {
 		}
 		o.Start, o.Resets = a.last, a.resets
 		if !a.running {
-			a.resets = 0
+			a.resets, a.asked = 0, 0
 		}
 		switch o.Op {
 		case backend.Start, backend.Reset:
@@ -523,7 +541,12 @@ func (q *orderQueue) give(o backend.Order) {
 	case backend.Kill, backend.Reset:
 		full := len(q.waiting) >= maxOrders
 		q.waiting = slices.DeleteFunc(q.waiting, func(w backend.Order) bool {
-			return w.Op == backend.Type || full && (o.Op == backend.Kill || w.Op != backend.Start && w.Op != backend.Kill)
+			ac := w.Op == backend.Dark || w.Op == backend.Lit
+			return w.Op == backend.Type || full && !ac && (o.Op == backend.Kill || w.Op != backend.Start && w.Op != backend.Kill)
+		})
+	case backend.Dark:
+		q.waiting = slices.DeleteFunc(q.waiting, func(w backend.Order) bool {
+			return w.Op == backend.Dark || w.Op == backend.Lit
 		})
 	case backend.Pause, backend.Resume:
 		if len(q.waiting) >= maxOrders {

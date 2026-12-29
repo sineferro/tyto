@@ -225,7 +225,7 @@ func TestParentEvents(t *testing.T) {
 		seq = m.View().Seq()
 		mustDo(t, m, armOn, machine.Applied)
 		wantBatches(t, since(t, m, seq), batch(armOn, epoch.Add(time.Second),
-			set(nodePower, statekey.Main), set(armPower, statekey.PowerOn)))
+			set(nodePower, statekey.Main), set(armPower, statekey.PowerOn), firstBoot))
 	})
 	t.Run("an event goes down a deep chain in order in one batch, and stops below a part that ignores it", func(t *testing.T) {
 		const stop = 7
@@ -325,6 +325,7 @@ func TestResets(t *testing.T) {
 	for _, p := range followers {
 		outage, back = append(outage, set(pw(p), statekey.PowerOff)), append(back, set(pw(p), statekey.PowerOn))
 	}
+	back = append(back, firstBoot)
 	delays := map[string]machine.Delays{"host": {Resets: map[machine.ResetClass]time.Duration{
 		machine.HostReset: time.Second, machine.DCCycle: 2 * time.Second, machine.ACCycle: 3 * time.Second}}}
 	for _, c := range []struct {
@@ -335,7 +336,8 @@ func TestResets(t *testing.T) {
 		start, end []machine.Change
 	}{
 		{"a host reset sends boot progress back and keeps power", bmc, machine.HostReset, time.Second,
-			[]machine.Change{set(hostBoot, statekey.BootNone), set(hostSince, stampAt(epoch)), set(hostResets, "1")}, nil},
+			[]machine.Change{set(hostBoot, statekey.BootNone), set(hostSince, stampAt(epoch)), set(hostResets, "1")},
+			[]machine.Change{firstBoot}},
 		{"a DC cycle drops the host's power, and the parts that follow it, until it ends", bmc, machine.DCCycle,
 			2 * time.Second, outage, back},
 		{"an AC cycle drops the host's power, and the parts that follow it, until it ends", operator, machine.ACCycle,
@@ -353,11 +355,7 @@ func TestResets(t *testing.T) {
 				t.Fatalf("the reset ended early: %+v", b)
 			}
 			clk.Advance(time.Nanosecond)
-			var want []machine.Batch
-			if c.end != nil {
-				want = append(want, batch(resetEnds(c.class), epoch.Add(c.took), c.end...))
-			}
-			wantBatches(t, since(t, m, seq), want...)
+			wantBatches(t, since(t, m, seq), batch(resetEnds(c.class), epoch.Add(c.took), c.end...))
 			if v := read(m.View(), hostPower, hostBoot); v[hostPower] != valid(statekey.PowerOn) ||
 				v[hostBoot] != valid(statekey.BootNone) {
 				t.Errorf("after the reset %+v, want the host on at the start of its boot", v)
@@ -456,7 +454,7 @@ func TestMootResets(t *testing.T) {
 		m := build(t, rigOpts{})
 		mustDo(t, m, reset(bmc, machine.DCCycle), machine.Applied)
 		wantBatches(t, allBatches(t, m), batch(reset(bmc, machine.DCCycle), epoch, set(hostBoot, statekey.BootNone),
-			set(hostSince, stampAt(epoch)), set(hostResets, "2")))
+			set(hostSince, stampAt(epoch)), set(hostResets, "2"), firstBoot))
 	})
 }
 

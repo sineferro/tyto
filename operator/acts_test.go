@@ -18,6 +18,7 @@ import (
 // acting is a backend that records the acts and calls the operator asked for, answering outcome to each act.
 type acting struct {
 	acts     []machine.Act
+	numbers  []map[string]map[string]string // of the resources of each replacement
 	calls    []string
 	restored [][]byte
 	levelled []string
@@ -29,6 +30,10 @@ func (a *acting) backend() operator.Backend {
 		Act: func(x machine.Act) machine.Result {
 			a.acts = append(a.acts, x)
 			return machine.Result{Outcome: a.outcome}
+		},
+		Replace: func(x machine.Replace, resources map[string]map[string]string) error {
+			a.acts, a.numbers = append(a.acts, x), append(a.numbers, resources)
+			return operator.Carried(machine.Result{Outcome: a.outcome})
 		},
 		Controller: func(id string, c operator.Call) error {
 			if id != "bmc" && id != "satellite" {
@@ -91,6 +96,8 @@ func TestMachineActs(t *testing.T) {
 		{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":{"uuid":"U-1","mac.P1":"M-1"}}`,
 			machine.Replace{Component: "gpu3", Serial: "SN-1", Identity: map[statekey.Key]string{
 				statekey.Quantity("gpu3.uuid"): "U-1", statekey.Quantity("gpu3.mac.P1"): "M-1"}}},
+		{"/admin/v1/machine/baseline", `{}`, machine.Baseline{}},
+		{"/admin/v1/machine/baseline", `{"again":true}`, machine.Baseline{Again: true}},
 		{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending","version":"2.0"}`,
 			machine.WriteSlot{Component: "gpu3", Firmware: "fw", Slot: statekey.Pending, Version: "2.0"}},
 		{"/admin/v1/machine/choose", `{"component":"card1","choice":"mode","slot":"pending","value":"Plain"}`,
@@ -147,6 +154,18 @@ func TestMachineActs(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a new controller comes with the numbers of its resources, and without a serial number", func(t *testing.T) {
+		a := &acting{outcome: machine.Applied}
+		const nic = "/redfish/v1/Managers/1/EthernetInterfaces/1"
+		body := `{"component":"bmc","resources":{"` + nic + `":{"mac":"M-1"}}}`
+		if w := send(handler(secret, a.backend()), "POST", "/admin/v1/machine/replace", body); w.Code != 204 {
+			t.Fatalf("POST = %d %s, want 204", w.Code, w.Body)
+		}
+		want := []map[string]map[string]string{{nic: {"mac": "M-1"}}}
+		if !reflect.DeepEqual(a.acts, []machine.Act{machine.Replace{Component: "bmc"}}) || !reflect.DeepEqual(a.numbers, want) {
+			t.Errorf("replaced %+v with %v, want the bmc with %v", a.acts, a.numbers, want)
+		}
+	})
 	t.Run("an act the machine finds invalid is 400, and one it does not carry out 409", func(t *testing.T) {
 		for _, o := range []struct {
 			outcome machine.Outcome
@@ -172,7 +191,11 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/button-hold", `{}`},
 			{"/admin/v1/machine/reset-button", `{}`},
 			{"/admin/v1/machine/nmi-button", `{"computer":""}`},
-			{"/admin/v1/machine/replace", `{"component":"gpu3"}`},
+			{"/admin/v1/machine/replace", `{"serial":"SN-1"}`},
+			{"/admin/v1/machine/replace", `{"component":"bmc","serial":""}`},
+			{"/admin/v1/machine/replace", `{"component":"bmc","resources":{}}`},
+			{"/admin/v1/machine/replace", `{"component":"bmc","resources":{"/redfish/v1/Managers/1":{}}}`},
+			{"/admin/v1/machine/replace", `{"component":"bmc","resources":{"/redfish/v1/Managers/1":{"mac":7}}}`},
 			{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":{"uuid":7}}`},
 			{"/admin/v1/machine/replace", `{"component":"gpu3","serial":"SN-1","identity":"U-1"}`},
 			{"/admin/v1/machine/firmware", `{"component":"gpu3","firmware":"fw","slot":"pending"}`},
@@ -195,6 +218,7 @@ func TestMachineActs(t *testing.T) {
 			{"/admin/v1/machine/links", `{"links":[]}`},
 			{"/admin/v1/machine/links", `{"links":[{"component":"gpu3","width":8},{"component":"gpu4"}]}`},
 			{"/admin/v1/machine/links", `{"component":"gpu3","width":8}`},
+			{"/admin/v1/machine/baseline", `{"again":"yes"}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0"}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"","out":true}`},
 			{"/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":"yes"}`},

@@ -417,7 +417,7 @@ func copySources(root *os.Root, files []source, dir string) error {
 
 // heldBack are the environment variables that a build is given none of, nor any that begins with testVars: those that name
 // or carry the credentials and keys of tyto and of roost.
-var heldBack = []string{"TYTO_ROOST", "TYTO_KEY", "TYTO_USER", "TYTO_PASSWORD", "TYTO_ADMIN_TOKEN",
+var heldBack = []string{"TYTO_ROOST", "TYTO_KEY", "TYTO_USER", "TYTO_PASSWORD", "TYTO_ADMIN_TOKEN", "TYTO_ADMIN_READ_TOKEN",
 	"ROOST_ROOST", "ROOST_KEY", "ROOST_USER", "ROOST_PASSWORD"}
 
 const testVars = "TYTO_TEST_"

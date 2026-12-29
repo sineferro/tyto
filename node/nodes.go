@@ -28,8 +28,9 @@ type Replicas struct {
 	First      int // the number of the first in the deployment, from 1; 0 is 1
 	Deployment string
 	Deployed   bool // the deployment was named, if only as empty
-	// Stated are the numbers that parts of the nodes start with, by the node's number, the part and the number's name, which is
-	// that of the machine's key after the part's, as serial or mac.P1. It needs a modelled node.
+	// Stated are the numbers that the nodes start with, by the node's number, the part and the number's name, which is that of
+	// the machine's key after the part's, as serial or mac.P1; or in place of the part the path of a resource, and the
+	// number's name among blueprint.NumberNames. It needs a modelled node.
 	Stated map[int]map[string]map[string]string
 }
 
@@ -49,13 +50,13 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 	first := max(reps.First, 1)
 	var captured *recorded.Tree // which the nodes serve under their own identities; nil for one that serves it as it is
 	var views []replica.View
+	var bp *blueprint.Blueprint // of nodes that a number is stated of, or that have an identity of their own
 	if drawn := reps.Count > 1 || reps.Deployed; drawn || len(reps.Stated) > 0 {
 		captured = recorded.New(r.Store())
 		cfg.blueprint = sync.OnceValues(func() (*blueprint.Blueprint, error) {
 			return blueprint.Of(r, captured, writeClasses())
 		})
 		of := replica.Nodes{Deployment: reps.Deployment, Drawn: drawn, First: first, Count: reps.Count}
-		var bp *blueprint.Blueprint
 		var err error
 		if r.Platform() != nil {
 			if bp, err = cfg.blueprint(); err != nil {
@@ -63,7 +64,7 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 			}
 			of.Parts = bp.Parts()
 		}
-		if of.Stated, err = statedNumbers(of, reps.Stated, bp); err != nil {
+		if of.Stated, err = statedNumbers(of, reps.Stated, bp, captured); err != nil {
 			return nil, err
 		}
 		if views, err = replica.Draw(r.Store(), of); err != nil {
@@ -93,6 +94,9 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 		}
 		if captured != nil {
 			c.view, c.numbers = captured.Under(views[i].Store), views[i].Numbers
+			if c.resources = resourcesOf(reps.Stated[c.Index]); len(c.resources) > 0 {
+				c.view = bp.With(c.view, c.numbers)
+			}
 		}
 		cfgs[i] = c
 	}

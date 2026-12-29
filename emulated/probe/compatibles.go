@@ -8,9 +8,9 @@ package probe
 // that reads a tree. A SoC of another family is a row here.
 var compatibles = []compatible{
 	{pattern: "aspeed,*-sgpiom", kind: KindSerial},
-	{pattern: "aspeed,ast2400-gpio", kind: KindGPIO, soc: true, banked: true},
-	{pattern: "aspeed,ast2500-gpio", kind: KindGPIO, soc: true, banked: true},
-	{pattern: "aspeed,ast2600-gpio", kind: KindGPIO, soc: true, banked: true},
+	{pattern: "aspeed,ast2400-gpio", kind: KindGPIO, soc: true, banked: true, lpc: 0x1e789000},
+	{pattern: "aspeed,ast2500-gpio", kind: KindGPIO, soc: true, banked: true, lpc: 0x1e789000},
+	{pattern: "aspeed,ast2600-gpio", kind: KindGPIO, soc: true, banked: true, lpc: 0x1e789000},
 	{pattern: "aspeed,*-gpio", kind: KindGPIO, soc: true},
 	{pattern: "*,pca95*", kind: KindExpander},
 	{pattern: "*,pca96*", kind: KindExpander},
@@ -20,6 +20,7 @@ var compatibles = []compatible{
 type compatible struct {
 	pattern string
 	kind    string
-	soc     bool // the SoC's own, whose unit address picks the main one among them
-	banked  bool // its registers are laid out in banks of 32 lines, as watched reads them
+	soc     bool   // the SoC's own, whose unit address picks the main one among them
+	banked  bool   // its registers are laid out in banks of 32 lines, as watched reads them
+	lpc     uint32 // where the SoC has the registers of its LPC block, as hostPorts reads them; 0 where it is not known
 }

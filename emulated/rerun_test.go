@@ -30,7 +30,7 @@ func TestSwap(t *testing.T) {
 		from, to := t.TempDir(), t.TempDir()
 		plant(t, from, map[string]string{"a": "new a", "b": "new b"})
 		plant(t, to, map[string]string{"a": "old a"})
-		if err := swap(from, to, []string{"a", "b"}); err != nil {
+		if err := swap(from, to, []string{"a", "b"}, []string{"a", "b"}); err != nil {
 			t.Fatal(err)
 		}
 		if got := read(to, "a", "b"); got["a"] != "new a" || got["b"] != "new b" {
@@ -42,7 +42,7 @@ func TestSwap(t *testing.T) {
 		// c has no old file, and b no new one to be put in place.
 		plant(t, from, map[string]string{"a": "new a", "c": "new c"})
 		plant(t, to, map[string]string{"a": "old a", "b": "old b"})
-		if err := swap(from, to, []string{"a", "c", "b"}); err == nil {
+		if err := swap(from, to, []string{"a", "c", "b"}, []string{"a", "c", "b"}); err == nil {
 			t.Fatal("the swap of a file that is not there was not refused")
 		}
 		if got := read(to, "a", "b", "c"); got["a"] != "old a" || got["b"] != "old b" || got["c"] != "" {

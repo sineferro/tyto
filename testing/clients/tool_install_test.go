@@ -298,8 +298,9 @@ func TestToolBuildEnvironment(t *testing.T) {
 	doc := strings.Replace(built, counter, `'env > "$1"; echo b >> "$1"', sh, "{install}/builds"`, 1)
 	dir, cache := makeRoost(t, "probe", doc, map[string]string{"tool.sh": script}), filepath.Join(t.TempDir(), "cache")
 	for _, kv := range [][2]string{{"TYTO_ROOST", "a"}, {"TYTO_KEY", "b"}, {"TYTO_USER", "c"}, {"TYTO_PASSWORD", "d"},
-		{"TYTO_ADMIN_TOKEN", "e"}, {"TYTO_TEST_ANYTHING", "f"}, {"ROOST_ROOST", "a"}, {"ROOST_KEY", "b"}, {"ROOST_USER", "c"},
-		{"ROOST_PASSWORD", "d"}, {"GOWORK", "/no/go.work"}, {"TYTO_OTHER", "kept"}, {"SITE_PROXY", "kept"}} {
+		{"TYTO_ADMIN_TOKEN", "e"}, {"TYTO_ADMIN_READ_TOKEN", "g"}, {"TYTO_TEST_ANYTHING", "f"}, {"ROOST_ROOST", "a"},
+		{"ROOST_KEY", "b"}, {"ROOST_USER", "c"}, {"ROOST_PASSWORD", "d"}, {"GOWORK", "/no/go.work"},
+		{"TYTO_OTHER", "kept"}, {"SITE_PROXY", "kept"}} {
 		t.Setenv(kv[0], kv[1])
 	}
 	if _, err := installFrom(dir, "probe", cache); err != nil {
@@ -312,7 +313,8 @@ func TestToolBuildEnvironment(t *testing.T) {
 	}
 	lines := strings.Split(string(b), "\n")
 	for _, gone := range []string{"TYTO_ROOST=", "TYTO_KEY=", "TYTO_USER=", "TYTO_PASSWORD=", "TYTO_ADMIN_TOKEN=",
-		"TYTO_TEST_ANYTHING=", "ROOST_ROOST=", "ROOST_KEY=", "ROOST_USER=", "ROOST_PASSWORD=", "GOWORK=/no/go.work"} {
+		"TYTO_ADMIN_READ_TOKEN=", "TYTO_TEST_ANYTHING=", "ROOST_ROOST=", "ROOST_KEY=", "ROOST_USER=", "ROOST_PASSWORD=",
+		"GOWORK=/no/go.work"} {
 		if contains(lines, gone) {
 			t.Errorf("the build saw %s", gone)
 		}

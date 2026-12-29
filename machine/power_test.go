@@ -465,7 +465,7 @@ func TestPowerRequests(t *testing.T) {
 		mustDo(t, m, hostOn, machine.Applied)
 		wantBatches(t, allBatches(t, m), batch(hostOn, epoch, set(nodePower, statekey.Main), set(hostPower, statekey.PowerOn),
 			set(pw("gpu1"), statekey.PowerOn), set(pw("nic1"), statekey.PowerOn), set(pw("nicport"), statekey.PowerOn),
-			set(pw("pex1"), statekey.PowerOn), set(pw("pexport"), statekey.PowerOn)))
+			set(pw("pex1"), statekey.PowerOn), set(pw("pexport"), statekey.PowerOn), firstBoot))
 	})
 	t.Run("a power request that cannot change the power state is applied with nothing published", func(t *testing.T) {
 		for _, c := range []struct {

@@ -167,8 +167,9 @@ func (v *VM) read(p *proc) {
 }
 
 // output takes text from the console of p: it is the console's output for the machine, and the lookout reads it for the
-// firmware's word on its boot. It is told to the machine in the order it came, with the guest's other words, and is bounded.
-// A handover has the order that the guest has read back, once the word of the handover is queued.
+// firmware's word on its boot. It is told to the machine in the order it came, with the guest's other words, and is bounded. A
+// handover has the order that the guest has read back, once the word of the handover is queued. A kernel that the firmware
+// could not start leaves the computer held, of which the machine is told nothing.
 func (v *VM) output(p *proc, b []byte) {
 	v.tapConsole(p, b)
 	if p.start == proofStart {
@@ -182,6 +183,11 @@ func (v *VM) output(p *proc, b []byte) {
 	v.say(p, b)
 	handed := false
 	p.look.feed(b, func(f finding) {
+		if f == refusal {
+			v.active++
+			go func() { v.refused(p); v.ended() }()
+			return
+		}
 		v.opened(p)
 		v.push(told{act: machine.GuestBoot{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets,
 			Found: f == handover, Ungiven: p.ungiven, OrderUngiven: p.noOrder}, p: p})
@@ -216,12 +222,12 @@ func (v *VM) say(p *proc, b []byte) {
 	} else {
 		v.queue = append(v.queue, told{text: append([]byte(nil), b...), p: p})
 	}
-	v.held += len(b)
-	for i := 0; v.held > maxText && i < len(v.queue); i++ {
+	v.waits += len(b)
+	for i := 0; v.waits > maxText && i < len(v.queue); i++ {
 		if t := &v.queue[i]; t.act == nil {
-			drop := min(len(t.text), v.held-maxText)
+			drop := min(len(t.text), v.waits-maxText)
 			t.text = t.text[drop:]
-			v.held -= drop
+			v.waits -= drop
 		}
 	}
 	v.queue = slices.DeleteFunc(v.queue, func(t told) bool { return t.act == nil && len(t.text) == 0 })

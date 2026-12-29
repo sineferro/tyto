@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"bytes"
 	"slices"
 
 	"github.com/sineferro/tyto/machine/backend"
@@ -22,7 +23,15 @@ func (v *VM) Do(o backend.Order) {
 	case backend.Kill:
 		v.stop(o.Start)
 	case backend.Reset:
-		v.reset(o.Start, o.Resets, o.Boot, o.Attached)
+		v.reset(o)
+	case backend.Dark:
+		v.darken()
+	case backend.Lit:
+		v.lighten()
+	case backend.Lapse:
+		v.mu.Lock()
+		v.lapse(o.Asked)
+		v.mu.Unlock()
 	case backend.Media, backend.Cable, backend.Part:
 		if v.current(o.Start) {
 			v.attach(o.Attached)
@@ -60,7 +69,7 @@ func (v *VM) next() *proc {
 	if p != nil {
 		p.out = true
 	}
-	v.cur, v.owed = nil, nil
+	v.cur, v.owed, v.held = nil, nil, false
 	if v.pend != nil {
 		close(v.pend.stop)
 		v.pend = nil
@@ -75,14 +84,23 @@ func (v *VM) begin(start uint64, b backend.Boot, att backend.Attached) {
 		return
 	}
 	v.number = start
-	old := v.next()
+	v.power(true)
+	v.unwant()
+	old, held := v.next(), v.holds
+	v.held = held
 	v.mu.Unlock()
 	if old != nil {
 		v.end(old)
 	}
 	v.attach(att)
-	v.boot(start, 0, b)
+	if held {
+		v.logOrder(stillHeld)
+		return
+	}
+	v.boot(start, 0, b, nil)
 }
+
+const stillHeld = "the host is held still, which was started or reset by another than the program"
 
 func (v *VM) stop(start uint64) {
 	v.mu.Lock()
@@ -91,6 +109,8 @@ func (v *VM) stop(start uint64) {
 		return
 	}
 	v.number = start
+	v.power(false)
+	v.unwant()
 	old := v.next()
 	v.mu.Unlock()
 	if old != nil {
@@ -99,26 +119,45 @@ func (v *VM) stop(start uint64) {
 	v.dropAll()
 }
 
-// reset resets the guest of start, which then has been through resets of them. It returns once the program tells that it has,
-// so that no other order comes between the two, or once the wait for that is up, after which the reset is taken to have
-// happened: a program that tells of none must not have its guest's words refused for good. A guest whose boot is given what
-// the process it has was not given is run by a new process: the program takes its variables, its devices and the identity of the
-// machine only as it starts.
-func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
+// reset resets the guest of the order's start, which then has been through as many resets as that says. It returns once the
+// program tells that it has, so that no other order comes between the two, or once the wait for that is up, after which the
+// reset is taken to have happened: a program that tells of none must not have its guest's words refused for good. A guest whose
+// boot is given what the process it has was not given is run by a new process: the program takes its variables, its devices,
+// their addresses and the identity of the machine only as it starts. The reset that a wanted one is starts from what that says,
+// and no other does. A computer that the program holds has no guest after it.
+func (v *VM) reset(o backend.Order) {
+	start, resets, b := o.Start, o.Resets, o.Boot
 	if v.current(start) {
-		v.attach(att)
+		v.attach(o.Attached)
 		if p, _ := v.live(); p != nil {
 			v.pull(p, true) // what is asked for before the reset goes with it
 		}
 	}
-	written, identity := v.st.given(), v.identity()
+	written, identity, cards := v.st.given(), v.identity(), addresses(v.addressed())
 	v.mu.Lock()
 	if start != v.number {
 		v.mu.Unlock()
 		return
 	}
+	var d *directBoot
+	switch w := v.want; {
+	case w != nil && w.ask == o.Asked:
+		d, v.want = w.boot, nil
+	case v.holds:
+		p := v.next()
+		v.held = true
+		v.mu.Unlock()
+		if p != nil {
+			v.end(p)
+		}
+		v.logOrder(stillHeld)
+		return
+	case o.Asked != 0 && v.held: // it was asked for before the order that holds the computer, which stands
+		v.mu.Unlock()
+		return
+	}
 	p := v.cur
-	if p != nil && !p.off && !p.replaced(b, written, identity) {
+	if p != nil && !p.off && d == nil && !p.replaced(b, written, identity, cards) {
 		stopped, turned := p.stopped, make(chan struct{})
 		p.stopped, p.ordered, p.turning, p.ungiven = false, resets, turned, false
 		v.mu.Unlock()
@@ -153,16 +192,17 @@ func (v *VM) reset(start, resets uint64, b backend.Boot, att backend.Attached) {
 	if p != nil {
 		v.end(p)
 	}
-	v.boot(start, resets, b)
+	v.boot(start, resets, b, d)
+	d.drop()
 }
 
 // replaced says whether the boot b needs a new process of the guest p runs in, the VM's lock held: a request is to be put in the
 // store, or an order that it has not got, or what the process lacks or has too much of; or what an earlier request put in the
-// store stands there still, as the firmware has not been seen to take it; or the identity of the machine is another than the
-// process was given.
-func (p *proc) replaced(b backend.Boot, written uint64, identity []string) bool {
-	return b.Target != "" || b.Written != written || b.Nothing != p.nothing || p.asked && !p.taken ||
-		!slices.Equal(identity, p.identity)
+// store stands there still, as the firmware has not been seen to take it; or the identity of the machine or the address of a
+// card is another than the process was given; or it was started from a kernel, which it would load again.
+func (p *proc) replaced(b backend.Boot, written uint64, identity []string, cards []byte) bool {
+	return p.direct || b.Target != "" || b.Written != written || b.Nothing != p.nothing || p.asked && !p.taken ||
+		!slices.Equal(identity, p.identity) || !p.nothing && !bytes.Equal(cards, p.cards)
 }
 
 // turn has p be in the boot that its reset began, the lock held: the lookout looks afresh, and the guest's words are of that

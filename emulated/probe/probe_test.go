@@ -1306,3 +1306,65 @@ func TestWatchedInputs(t *testing.T) {
 		})
 	})
 }
+
+func TestHostPorts(t *testing.T) {
+	t.Run("T-EMUC-190", func(t *testing.T) {
+		snoops := func(b *bench, on, ports uint32) {
+			b.proc.Monitor("0000000000000000: 0x00000000\r\n")
+			b.proc.MonitorFor("xp /1wx 0x1e789080", fmt.Sprintf("000000001e789080: %#08x\r\n", on))
+			b.proc.MonitorFor("xp /1wx 0x1e789090", fmt.Sprintf("000000001e789090: %#08x\r\n", ports))
+		}
+		for _, c := range []struct {
+			name      string
+			on, ports uint32
+			want      string
+			key       bool
+		}{
+			{"the POST port on the first channel", 0x3, 0x80, ":\n  0x80\n", true},
+			{"both channels", 0xf, 0x00820080, ":\n  0x80\n  0x82\n", true},
+			{"the POST port on the second channel alone", 0xc, 0x00800000, ":\n  0x80\n", false},
+			{"another port", 0x3, 0x3f8, ":\n  0x3f8\n", false},
+			{"a port that is not enabled", 0x2, 0x80, ": none\n", false},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				b := newBench(t)
+				b.boardImage()
+				b.start()
+				snoops(b, c.on, c.ports)
+				r := b.finish()
+				if !strings.Contains(text(r), snooped+c.want) || strings.Contains(string(r.File()), "post-codes: true") != c.key {
+					t.Errorf("want %q, and the key %t:\n%s\n%s", c.want, c.key, text(r), r.File())
+				}
+			})
+		}
+		t.Run("a controller of the SoC that names no line says it as well", func(t *testing.T) {
+			b := newBench(t)
+			image := emutest.Image()
+			copy(image[len(image)/2:], build(dtNode{kids: []dtNode{{name: "gpio@1e780000", compatible: "aspeed,ast2600-gpio"}}}))
+			if err := os.WriteFile(b.cfg.Image, image, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b.start()
+			snoops(b, 3, 0x80)
+			if r := b.finish(); !strings.Contains(text(r), snooped+":\n  0x80\n") {
+				t.Errorf("the report:\n%s", text(r))
+			}
+		})
+		t.Run("a monitor that does not read them leaves them not known", func(t *testing.T) {
+			b := newBench(t)
+			b.boardImage()
+			b.start()
+			b.proc.Monitor("Cannot access memory\r\n")
+			if r := b.finish(); !strings.Contains(text(r), snooped+": not known: the monitor did not read their registers\n") {
+				t.Errorf("the report:\n%s", text(r))
+			}
+		})
+		t.Run("an image that does not name its SoC has them not asked", func(t *testing.T) {
+			b := newBench(t)
+			b.start()
+			if out := text(b.finish()); !strings.Contains(out, snooped+": not known: the image's device tree does not say") {
+				t.Errorf("the report:\n%s", out)
+			}
+		})
+	})
+}

@@ -622,3 +622,33 @@ func TestDesyncSkippedCycle(t *testing.T) {
 		t.Errorf("refused %+v, want the cycle that landed at a guard", rep.Refused)
 	}
 }
+
+// A controller that was just put in believes the machine, and nothing that the one before it was to do comes.
+func TestDesyncRenewed(t *testing.T) {
+	deferred := asked(rule("boot-order", platform.DesyncDeferred))
+	deferred.Until = "ac-cycle"
+	w := worldOf(t, "s", deferred)
+	was := w.order()
+	w.arm("boot-order", 1)
+	w.write("b", "a")
+	w.arm("boot-order", 1)
+	if r := w.b.Report(); len(r.Deferred) != 1 || len(r.Armed) == 0 || len(r.Differs) == 0 {
+		t.Fatalf("report %+v, want a write deferred, one armed, and what the controller believes", r)
+	}
+	w.b.Renew()
+	if r := w.b.Report(); len(r.Deferred)+len(r.Armed)+len(r.Differs) != 0 {
+		t.Errorf("report %+v after it was renewed, want nothing held", r)
+	}
+	if v, _ := w.b.View().Value(hostOrder); v.Text != was {
+		t.Errorf("it believes the order %s, want the machine's %s", v.Text, was)
+	}
+	w.operate(machine.Reset{Target: "host", Class: machine.ACCycle})
+	if got := w.order(); got != was {
+		t.Errorf("order %s after an AC cycle, want %s: the write was another's", got, was)
+	}
+	w.arm("boot-order", 1)
+	w.write("b", "a")
+	if got := w.order(); got != was {
+		t.Errorf("order %s, want the write deferred by the new one", got)
+	}
+}

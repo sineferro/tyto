@@ -124,7 +124,7 @@ func TestDeviceTreeLines(t *testing.T) {
 			{"a tree with a token it has not", slices.Concat(dt[:fdtHeader], []byte{0, 0, 0, 7}, dt[fdtHeader+4:]), nil},
 		} {
 			t.Run(c.name, func(t *testing.T) {
-				got, more := controllers(bytes.NewReader(c.image), int64(len(c.image)))
+				got, more, _ := controllers(bytes.NewReader(c.image), int64(len(c.image)))
 				if !equal(strip(got), c.want) || more {
 					t.Errorf("controllers %+v, more %t, want %+v", got, more, c.want)
 				}
@@ -158,7 +158,7 @@ func TestDeviceTreeLines(t *testing.T) {
 				{"eight that name nothing, then one that does", slices.Concat(slices.Concat(empty...), expander(9)), 1, false},
 				{"nine", slices.Concat(slices.Concat(eight...), expander(9)), maxTrees, true},
 			} {
-				got, more := controllers(bytes.NewReader(c.image), int64(len(c.image)))
+				got, more, _ := controllers(bytes.NewReader(c.image), int64(len(c.image)))
 				if len(got) != c.n || more != c.wantMore {
 					t.Errorf("%s: %d controllers, more %t", c.name, len(got), more)
 				}
@@ -169,7 +169,7 @@ func TestDeviceTreeLines(t *testing.T) {
 				{name: "gpio@1e780000", compatible: "aspeed,ast2600-gpio"},
 				{name: "gpio@1e780800", compatible: "aspeed,ast2600-gpio", lines: []string{"SECOND_0"}},
 			}})
-			got, _ := controllers(bytes.NewReader(dt), int64(len(dt)))
+			got, _, _ := controllers(bytes.NewReader(dt), int64(len(dt)))
 			if len(got) != 1 || got[0].Kind != KindGPIO || got[0].Names[0].Pin != "" {
 				t.Errorf("controllers %+v", got)
 			}
@@ -184,7 +184,7 @@ func TestDeviceTreeLines(t *testing.T) {
 				kids = append(kids, dtNode{name: fmt.Sprintf("gpio@%x", i), compatible: "nxp,pca9555", lines: many})
 			}
 			dt := build(dtNode{kids: kids})
-			got, more := controllers(bytes.NewReader(dt), int64(len(dt)))
+			got, more, _ := controllers(bytes.NewReader(dt), int64(len(dt)))
 			if len(got) != maxControls || !more || len(got[0].Names) != maxNames || !got[0].More {
 				t.Errorf("%d controllers, more %t", len(got), more)
 			}
@@ -198,7 +198,7 @@ func FuzzDeviceTree(f *testing.F) {
 	f.Add(build(dtNode{kids: []dtNode{{name: "gpio@0", compatible: "aspeed,ast2600-gpio"},
 		{name: "gpio@800", compatible: "aspeed,ast2600-gpio", lines: []string{"A"}}}}))
 	f.Fuzz(func(t *testing.T, image []byte) {
-		got, _ := controllers(bytes.NewReader(image), int64(len(image)))
+		got, _, _ := controllers(bytes.NewReader(image), int64(len(image)))
 		if len(got) > maxControls {
 			t.Fatal("past the cap")
 		}

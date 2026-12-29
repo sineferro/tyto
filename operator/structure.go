@@ -26,10 +26,11 @@ type StructureComputer struct {
 	Computer string `json:"computer"`
 }
 
-// StructureController is a controller, the computer whose power it is wired to, and for one that clients reach through another
-// controller, that one.
+// StructureController is a controller, the part that it is where the machine has it as one, the computer whose power it is wired
+// to, and for one that clients reach through another controller, that one.
 type StructureController struct {
 	Controller string `json:"controller"`
+	Component  string `json:"component,omitempty"`
 	Computer   string `json:"computer,omitempty"`
 	From       string `json:"from,omitempty"`
 }
@@ -76,14 +77,59 @@ type StructureSignal struct {
 }
 
 // MachinePresentation is how the machine is shown at the node's bundle: what the operating system of each computer finds with
-// every part in and working, and where the controllers show the keys of the machine. PresentationDigest is of all of it.
+// every part in and working, and where the controllers show the keys of the machine, of which PresentationDigest is. Beside it
+// are the numbers of this machine's hardware and its baseline, at the event Seq, of which no digest tells.
 type MachinePresentation struct {
-	Life               int            `json:"life"`
-	StructureDigest    string         `json:"structureDigest"`
-	PresentationDigest string         `json:"presentationDigest"`
-	PCI                []PCILayout    `json:"pci"` // of the computers that have a layout
-	Redfish            []RedfishPlace `json:"redfish"`
-	IPMI               []IPMISensor   `json:"ipmi"`
+	Life               int             `json:"life"`
+	Seq                uint64          `json:"seq"`
+	StructureDigest    string          `json:"structureDigest"`
+	PresentationDigest string          `json:"presentationDigest"`
+	PCI                []PCILayout     `json:"pci"` // of the computers that have a layout
+	Redfish            []RedfishPlace  `json:"redfish"`
+	IPMI               []IPMISensor    `json:"ipmi"`
+	Baseline           MachineBaseline `json:"baseline"`
+	Numbers            []MachineNumber `json:"numbers"`
+}
+
+// MachineBaseline is what the hardware counts as having started with: whether that is settled, and the parts that are in now and
+// came in place of the first ones, in order.
+type MachineBaseline struct {
+	Frozen   bool     `json:"frozen"`
+	Replaced []string `json:"replaced"`
+}
+
+// What has a number of the hardware.
+const (
+	OwnedByPart       = "part"
+	OwnedByController = "controller"
+	OwnedByComputer   = "computer"
+	OwnedByMachine    = "machine"
+)
+
+// MachineNumber is a number of the hardware that Numbers has too, once however many resources show it. Keys are those that the
+// state has it by, for one of no part only once it was changed. Baseline is the number that the hardware counts as having
+// started with, nil where that is not known, and Replaced says that what has the number came in place of the first. One that is
+// Waiting is the machine's already, and an emulated controller's from its next start.
+type MachineNumber struct {
+	Name      string        `json:"name"`
+	Owner     string        `json:"owner"`
+	OwnerKind string        `json:"ownerKind" enum:"part,controller,computer,machine"`
+	Value     string        `json:"value"`
+	Baseline  *string       `json:"baseline,omitempty"`
+	Replaced  bool          `json:"replaced,omitempty"`
+	Waiting   bool          `json:"waiting,omitempty"`
+	Keys      []string      `json:"keys"`
+	Places    []NumberPlace `json:"places"`
+}
+
+// Changed says whether the number is another than that of the baseline.
+func (n MachineNumber) Changed() bool { return n.Baseline != nil && *n.Baseline != n.Value }
+
+// NumberPlace is a property that shows a number, and the name by which Numbers has it there, "" where it has none.
+type NumberPlace struct {
+	Path    string `json:"path"`
+	Pointer string `json:"pointer"`
+	Name    string `json:"name,omitempty"`
 }
 
 // PCILayout is the PCI functions of a computer, by address.

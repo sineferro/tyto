@@ -731,6 +731,28 @@ func TestReplicaOwnNumbersAndHeaders(t *testing.T) {
 	}
 }
 
+// The places of a number are where it is in another notation or among other text too, but not where no replica rewrites it, where
+// JSON writes it as a number, or where it is a part of a longer word. A text that may be two numbers is both.
+func TestPlaces(t *testing.T) {
+	const uuid = "6f1c9d2e-3a4b-4c5d-8e7f-0a1b2c3d4e5f"
+	s := stored(t, answers{"/redfish/v1": captured200(`{"@odata.id":"/redfish/v1","@odata.etag":"SN-004217","Id":"SN-004217",` +
+		`"UUID":"` + uuid + `","SerialNumber":"SN-004217","A":["SN-004217"," SN-004217 ","xSN-004217"],"B":"SN-0042170",` +
+		`"MACAddress":"02:5A:3C:AA:BB:CC","C":"025a3caabbcc","D":"if-02-5a-3c-aa-bb-cc","E":"02:5A:3C:AA:BB:CD",` +
+		`"F":"urn:uuid:` + strings.ToUpper(uuid) + `","G":{"SerialNumber":"N/A"},"H":{"SerialNumber":400718},` +
+		`"I":{"SerialNumber":"025A3CAABBCC"}}`)})
+	var got []string
+	for _, p := range Places(s) {
+		got = append(got, p.Pointer+"="+p.Number)
+	}
+	bare := strings.ReplaceAll(uuid, "-", "")
+	want := []string{"/UUID=" + bare, "/SerialNumber=SN-004217", "/A/0=SN-004217", "/A/1=SN-004217", "/MACAddress=025a3caabbcc",
+		"/C=025a3caabbcc", "/D=025a3caabbcc", "/E=025a3caabbcd", "/F=" + bare,
+		"/I/SerialNumber=025A3CAABBCC", "/I/SerialNumber=025a3caabbcc"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the places are %q, want %q", got, want)
+	}
+}
+
 func TestDraw(t *testing.T) {
 	views, err := Draw(everywhere{}, Nodes{Deployment: "deployment-d", Drawn: true, First: 1, Count: 3})
 	if err != nil || len(views) != 3 {
