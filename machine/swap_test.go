@@ -96,6 +96,27 @@ func TestControllerPart(t *testing.T) {
 		}
 		differs(t, "restored", m, nil, want)
 	})
+	t.Run("another one brings no more numbers than a snapshot can hold", func(t *testing.T) {
+		m := rig(t)
+		_, held := m.State()
+		quantities := 0
+		for _, c := range held {
+			if c.Key.Class() == statekey.QuantityKey {
+				quantities++
+			}
+		}
+		defer machine.SetQuantities(quantities + 4)() // its serial number, a place's, and the mark of each
+		mustDo(t, m, swapBMC, machine.Applied)
+		mustRestore(t, m, saved(t, m))
+		seq := m.View().Seq()
+		r := m.Do(cmd(operator, machine.Replace{Component: "bmc0", Serial: "BMC-3",
+			Places: map[statekey.Key]string{statekey.Quantity(bmcSerial): "BMC-3"}}))
+		if r.Outcome != machine.Refused || r.Constraint != machine.TooManyNumbers {
+			t.Errorf("one that brings another number is %+v", r)
+		}
+		nothingPublished(t, m, seq, "one that is refused")
+		mustDo(t, m, cmd(operator, machine.Replace{Component: "bmc0", Serial: "BMC-3"}), machine.Applied)
+	})
 	for name, act := range map[string]machine.Replace{
 		"no serial number": {Component: "bmc0"},
 		"a place that shows no number": {Component: "bmc0", Serial: "S",
@@ -184,6 +205,40 @@ func TestDrawnNumbers(t *testing.T) {
 	stated := m.Drawn("bmc0", "A-1", first, map[statekey.Key]string{one: "02:00:5e:00:40:01"}, none)
 	if stated[one] != "02:00:5E:00:40:01" || stated[two] != "02-00-5e-00-40-03" || stated[id] != got[id] {
 		t.Errorf("one address stated gives %v, want the other to follow it and the UUID as drawn", stated)
+	}
+}
+
+// What a new part is given is drawn while a restore puts another machine in place, whose seed may be another.
+func TestDrawnBesideRestore(t *testing.T) {
+	o := rigOpts{hw: fwHardware(), state: fwState(), seed: 7}
+	m := build(t, o)
+	o.seed = 8
+	other := build(t, o)
+	serials := map[string]bool{m.NextSerial("bmc0", ""): true, other.NextSerial("bmc0", ""): true}
+	if len(serials) != 2 {
+		t.Fatalf("the seeds draw one serial number: %v", serials)
+	}
+	images := [2]string{string(saved(t, m)), string(saved(t, other))}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			if err := m.Restore(strings.NewReader(images[(i+1)%2])); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	place := map[statekey.Key]string{statekey.Quantity(bmcMAC): "02:00:5E:00:60:01"}
+	for going := true; going; {
+		select {
+		case <-done:
+			going = false
+		default:
+		}
+		if next := m.NextSerial("bmc0", ""); !serials[next] {
+			t.Fatalf("drew %q, which neither machine does", next)
+		}
+		m.Drawn("bmc0", "A-1", place, nil, func(string) bool { return false })
 	}
 }
 

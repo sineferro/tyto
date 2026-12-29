@@ -65,7 +65,7 @@ func TestOrdersInAStorm(t *testing.T) {
 		return r, c
 	}
 	t.Run("resets are one", func(t *testing.T) {
-		r, c := storm(t, (*Controller).Reset)
+		r, c := storm(t, func(c *Controller) { c.Reset() })
 		f := r.prog.Next()
 		f.Await("system_reset")
 		c.Stop()

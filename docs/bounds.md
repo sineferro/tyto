@@ -84,8 +84,8 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - State entries and scheduled transitions: 1048576 (`machine.maxEntries`), and no more than the machine's own size
   allows.
 - One key or text: 4 KiB (`machine.maxText`).
-- Quantities: 16384 (`machine.maxQuantities`). A `machine-identity` after which there would be more is a 409,
-  `too-many-numbers`. The numbers of the start that a snapshot has count as state entries.
+- Quantities: 16384 (`machine.maxQuantities`). A `machine-identity` or a `machine-replace` after which there would be
+  more is a 409, `too-many-numbers`. The numbers of the start that a snapshot has count as state entries.
 - Settings per computer: 4096, 1 MiB of names and values (`machine.maxSettings`, `machine.maxSettingBytes`).
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - Network cables pulled out, per computer: 64 (`machine.maxCables`).

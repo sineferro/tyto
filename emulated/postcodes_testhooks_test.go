@@ -218,6 +218,19 @@ func TestPostCodes(t *testing.T) {
 			}
 			r.noWord()
 		})
+		t.Run("a port that refuses a code is written no more, and the log says so", func(t *testing.T) {
+			r := newRig(t)
+			c, f := r.snooped()
+			c.Post(Posted{Begins: true, Codes: []byte{1}})
+			r.wrote(f, 1)
+			f.RefuseCodes()
+			c.Post(Posted{Codes: []byte{2, 3}, Rests: true})
+			r.log.await(t, "the emulator refused a POST code of the host: the firmware is given no more "+
+				"until the emulator starts again\n")
+			c.Close()
+			r.wroteNoMore(f)
+			r.noWord()
+		})
 		t.Run("a recipe that does not name them has nothing written", func(t *testing.T) {
 			r := newRig(t)
 			r.prog.Configure(r.prog.Path, qemutest.Conf{Snoops: true})

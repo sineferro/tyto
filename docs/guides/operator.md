@@ -556,8 +556,8 @@ $ curl -s -H "$AUTH" -d '{"component": "bmc", "serial": "SYN-BMC-0002",
 - **The firmware version is the old one's**, as for any part. `machine-firmware` sets another.
 - **Taken out**, by itself or with the board that carries it, it answers neither Redfish nor IPMI, as one without AC. The computers
   run on, and nothing that only it does happens: no client can switch their power, and its log misses what goes on. For a
-  controller behind the BMC, the BMC answers as for one that is down. `surface-set`, `controller-reset` and
-  `controller-factory-default` on one that is out are a 409, `controller-dark`, and fail so in the schedule.
+  controller behind the BMC, the BMC answers as for one that is down. `surface-set`, `controller-log`,
+  `controller-reset` and `controller-factory-default` on one that is out are a 409, `absent`, and fail so in the schedule.
 - **`machine-reseat` puts the same one back**, with its accounts, settings, log and numbers, as after a loss of AC.
   `machine-replace` puts a new one in the empty place.
 - **An update that it was writing is cut**, in whatever part, with what the [hardware file][roost: roost.md#hardwareyaml]
@@ -573,7 +573,8 @@ Some of this is taken to be so of real hardware, and was not measured on any: th
 this cuts what it was writing into other parts, that the target of the next boot and the attached media go with it, and that BIOS
 settings which wait do not. The firmware version of a new BMC is the old one's by tyto's rule for parts. The settings, accounts
 and certificates of the capture count as what a new BMC starts with, and the log entries and subscriptions of the capture as the
-old one's.
+old one's. A new BMC has none of these after a restore or a move to another bundle either, nor once it counts as the first one by
+`machine-baseline`.
 
 ### Change the numbers of the hardware
 
@@ -1491,7 +1492,7 @@ The reasons a client can meet:
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
 | `contradicted` | 400 | The numbers of a `machine-identity`, or the `serial` and the `resources` of a `machine-replace`, give one number two texts |
 | `baseline-frozen` | 409 | A `machine-baseline` without `again` came after the first boot of a computer, or after another one |
-| `too-many-numbers` | 409 | The machine would hold more numbers, after a `machine-identity`, than a snapshot can |
+| `too-many-numbers` | 409 | The machine would hold more numbers, after a `machine-identity` or a `machine-replace`, than a snapshot can |
 | `no-controller` | 400 | The node has no such controller |
 | `no-computer` | 400 | The node has no such computer |
 | `call-not-taken` | 400 | The node has the controller, but it does not take that call: a lockdown of a relayed controller, or a failed apply of one that powers no host |
@@ -1519,7 +1520,7 @@ The reasons a client can meet:
 | `conflict` | 409 | The node's state refuses, for a cause with no word of its own |
 | `guest-console` | 409 | The host runs in a virtual machine or a program is its software, which alone writes its console |
 | `not-running` | 409 | The host is off, starting or in a reset, so nothing writes to its console |
-| `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in |
+| `absent` | 409 | The part is out, so it has no link to set and no seat to sit badly in; or the controller is, so there is none to reset or to log |
 | `ac-off` | 409 | The machine has no AC |
 | `transition` | 409 | The power of the computer is changing, or it is in a reset |
 | `install` | 409 | An image is being installed on the computer |
@@ -1548,8 +1549,8 @@ The reasons a client can meet:
 | `arms-full` | 409 | The node holds all the refusals or stalls it can |
 | `no-phases` | 409 | No controller of the node, or not the one named, runs its updates in phases |
 | `surface-absent` | 409 | The controller has no such surface at the node's level |
-| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost, or did not start: a reset, or a reset to factory, would start nothing, and an AC cycle starts it again |
-| `controller-dark` | 409 | The part that holds the controller's own image is dark, or the controller is out of the machine |
+| `controller-lost` | 409 | The controller runs from its firmware image in an emulator that was lost, or did not start: a reset, or a reset to factory, would start nothing. An AC cycle starts it again, and so does a `machine-reseat` or a `machine-replace` of its part |
+| `controller-dark` | 409 | The part that holds the controller's own image is dark |
 | `schedule-full` | 409 | 256 schedule entries are pending |
 | `not-pending` | 409 | The schedule entry has fired, failed or been cancelled, or is firing |
 

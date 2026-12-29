@@ -32,8 +32,8 @@ var fieldsOf = []struct {
 }{
 	{Sim{}, "table updates carried ipmi clock reports apart locked downUntil store served book presented",
 		"src captured errs m route relays reads binding tagSeed lives checks sessions uploads crashed priv accts roles pins " +
-			"pinWrites shows running ntpAt writer writeRules wmu holding cycling cycle acCycle asOwn boot id own part out " +
-			"rebooted guard clk unmod unlisted made"},
+			"first pinWrites shows running ntpAt writer writeRules wmu holding cycling cycle acCycle asOwn boot id own part " +
+			"out rebooted guard clk unmod unlisted made"},
 	{IPMI{}, "users channel serial sensors lan chassis boot params", "log devices oem revision"},
 	{table{}, "accounts nextID live byKey", "seed captured kept unknown rules ipmi levels unauthorized now mu override made " +
 		"lost log logBytes dropped arrivals"},
@@ -74,8 +74,7 @@ func usable(t *testing.T) (*Sim, *machinetest.Machine, *clock.Driven) {
 	valid := func(text string) machine.Value { return machine.Value{Text: text, Validity: machine.Valid} }
 	clk := clock.NewDriven(time.Unix(2000, 0))
 	m := machinetest.New(clk, map[statekey.Key]machine.Value{statekey.Quantity("heat"): valid("9"), "apart": valid("a"),
-		statekey.Region("host", statekey.BootProgressSince): valid("1970-01-01T00:10:00Z"),
-		statekey.Region("bmc", statekey.Renewed):            valid("1970-01-01T00:20:00Z")})
+		statekey.Region("host", statekey.BootProgressSince): valid("1970-01-01T00:10:00Z")})
 	src := logCapture([][2]string{entryAt("1", 10)})
 	src[usedPath] = Resource{Status: 200, Header: []wire.Header{{Name: "Allow", Value: "GET, PATCH"}},
 		Body: []byte(`{"Note":""}`)}
@@ -86,7 +85,8 @@ func usable(t *testing.T) (*Sim, *machinetest.Machine, *clock.Driven) {
 	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{"noted": {EntryType: "Oem",
 		Severity: "OK"}}}
 	accounts := []Account{{UserName: "u", Password: "first-pw-1", RoleID: "Administrator"}}
-	s, err := New(src, testErrs, m, clk, WithReports(reports), WithPart("bmc"), WithBootTime("bmc", 0),
+	s, err := New(src, testErrs, m, clk, WithReports(reports), WithPart("bmc", func() bool { return false }),
+		WithBootTime("bmc", 0),
 		WithBinding(Binding{At: func(string) []BoundProperty { return nil }, Apart: map[statekey.Key]string{"apart": "a"}}),
 		WithSessions(Sessions{Seed: []byte("used"), Profile: logRules, Accounts: accounts}),
 		WithIPMI(IPMISettings{SplitUsers: true, SEL: SEL{Log: "log", ClockAt: Place{"/m", "/DateTime"}}, Suites: []uint8{17},

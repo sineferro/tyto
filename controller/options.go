@@ -27,6 +27,7 @@ type settings struct {
 	id        string
 	own       []string
 	part      string
+	first     func() bool
 	rebooted  func(by string)
 	acCycle   func(computer string)
 	asOwn     func(do func())
@@ -52,9 +53,10 @@ func WithImage(parts ...string) Option {
 	return func(s *settings) { s.own = slices.Clone(parts) }
 }
 
-// WithPart names the part that the controller is: while it is out of the machine, the controller has no power.
-func WithPart(part string) Option {
-	return func(s *settings) { s.part = part }
+// WithPart names the part that the controller is: while it is out of the machine, the controller has no power. captured says
+// whether the part that is in is the one that was captured, and not another that took its place.
+func WithPart(part string, captured func() bool) Option {
+	return func(s *settings) { s.part, s.first = part, captured }
 }
 
 // The acts a reboot is by, as WithRebooted names them: a manager reset by a client, a reset or factory default by the

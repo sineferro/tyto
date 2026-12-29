@@ -24,7 +24,8 @@ Beside this guide you will want:
   [Unpack it](#unpack-the-image) before you give it to tyto.
 - QEMU for Arm, `bin/qemu-system-arm` of the project's
   [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-5`, or any of 11.1.4 and
-  later, whose patch queue adds what emulating a BMC needs that upstream QEMU lacks. `.github/workflows/emulation.yml`
+  later, whose patch queue adds what emulating a BMC needs that upstream QEMU lacks. The [POST codes](#the-hosts-post-codes)
+  and the [eSPI bus](#the-host-on-the-espi-bus) need `11.2.0-sineferro-4` or later. `.github/workflows/emulation.yml`
   shows the release CI pins and the libraries it needs. Stock QEMU is not enough for most boards.
 - A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.
 - On Linux, a QEMU built with seccomp, or `--no-sandbox` ([the sandbox](#the-sandbox)).
@@ -350,8 +351,9 @@ stops can be told by its last code. With `post-codes: true` in the recipe the fi
   what the guest's firmware writes to port 0x80. The code of the boot's end, and those of the states that the POST had not come
   to by then, come when the guest's firmware hands over to its OS.
 
-The emulator must have the port: the properties `snoop0` and `snoop1` of its LPC device, which stock QEMU does not have. Without
-them the node runs as if the recipe did not name the codes, and the log says so once:
+The emulator must have the port: the properties `snoop0` and `snoop1` of its LPC device, which the project's QEMU
+has from release `11.2.0-sineferro-4` on, and stock QEMU does not have. Without them the node runs as if the recipe did not name
+the codes, and the log says so once:
 
 ```
 the emulator has no port for the host's POST codes, which the recipe names: the firmware is given none
@@ -394,7 +396,8 @@ wires show the computer that makes them, so that a firmware sees a boot's `PLTRS
 emulator that takes the connection and then says nothing holds the first of them, and not the ones after it. One that speaks
 another version of the device's protocol has nothing on its bus, and the node logs that once.
 
-The bus needs an AST2600 and an emulator with the device `espi-extern`. With one that lacks the device, the node logs `the
+The bus needs an AST2600 and an emulator with the device `espi-extern`, which the project's QEMU has from release
+`11.2.0-sineferro-4` on. With one that lacks the device, the node logs `the
 emulator has no espi-extern device: nothing is on the firmware's eSPI bus` as it starts, and runs the firmware without it. The
 chipset's flash is then neither built nor read, and the BIOS stays at the version the machine has. With a
 machine type that has no eSPI controller, the emulator refuses to start.
@@ -412,7 +415,7 @@ none, so add it to the copy to try this there; without it the calls answer 400.
 
 - **Out**, its emulator is killed, as at a loss of AC: what the firmware had not yet written to its flash is lost, and what it was
   writing into a part is cut. Nothing starts it while it is out: no return or cycle of AC and no reset, which is refused with
-  `controller-dark`. The node refuses connections meanwhile.
+  `absent`. The node refuses connections meanwhile.
 - **Back in by `machine-reseat`**, it starts on its flash, eMMC and boot environment as it left them, so its accounts and settings
   are there.
 - **Another one by `machine-replace`** starts from a fresh copy of its image, with the boot environment of a first start and its own

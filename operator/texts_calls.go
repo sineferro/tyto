@@ -195,7 +195,7 @@ var callTexts = map[string]callText{
 			"account that a client made, setting, certificate, log entry, session, task or update. The computers run on. " +
 			"One that runs its firmware in an emulator starts from a fresh copy of its image.",
 		example: `{"component":"gpu1","serial":"S0002"}`,
-		refuses: []string{"bad-body", "invalid", "contradicted", "emulated-own-number"},
+		refuses: []string{"bad-body", "invalid", "contradicted", "too-many-numbers", "emulated-own-number"},
 		means: map[string]string{
 			"bad-body": "The body does not have the form of the call, or it has no `serial` for a part that the machine " +
 				"does not have, or states no serial number for.",
@@ -402,14 +402,14 @@ var callTexts = map[string]callText{
 			"them, and firmware that waits for its reset becomes active. The computers run on. A controller that runs its " +
 			"firmware in an emulator is started again with the addresses that `machine/identity` has under `waiting`.",
 		example: `{"controller":"bmc"}`,
-		refuses: []string{"bad-body", "no-controller", "controller-lost", "controller-dark", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-controller", "controller-lost", "absent", "bmc-emulated-simulated"},
 	},
 	"controller-factory-default": {
 		group: groupControllers, summary: "Reset a controller to factory",
 		text: "Resets a controller and clears what was stored in it. The settings that clients made go, the " +
 			"accounts are those that it started with, and there is no lockdown.",
 		example: `{"controller":"bmc"}`,
-		refuses: []string{"bad-body", "no-controller", "controller-lost", "controller-dark", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-controller", "controller-lost", "absent", "bmc-emulated-simulated"},
 	},
 	"controller-lockdown": {
 		group: groupControllers, summary: "Lock the BMC against writes",
@@ -443,7 +443,7 @@ var callTexts = map[string]callText{
 		text: "Has a controller write an entry to one of its logs, such as its event log, with nothing in the " +
 			"machine that caused it. The controller set names the entries that a log can have.",
 		example: `{"controller":"bmc","log":"sel","entry":"note"}`,
-		refuses: []string{"bad-body", "no-controller", "no-log", "no-log-entry", "not-logged",
+		refuses: []string{"bad-body", "no-controller", "no-log", "no-log-entry", "not-logged", "absent",
 			"bmc-emulated-simulated", "hmc-emulated-simulated"},
 	},
 	"controller-apply-fails": {
@@ -493,7 +493,7 @@ var callTexts = map[string]callText{
 		text: "Puts the Redfish or the IPMI service of a controller in a state, such as stuck, until another is set " +
 			"or the time given is over. The machine and the rest of the controller go on.",
 		example: `{"controller":"bmc","surface":"redfish","state":"stuck","for":"1m"}`,
-		refuses: []string{"bad-body", "no-controller", "no-surface", "surface-absent", "controller-dark",
+		refuses: []string{"bad-body", "no-controller", "no-surface", "surface-absent", "absent", "controller-dark",
 			"bmc-emulated-simulated"},
 	},
 
@@ -672,7 +672,7 @@ var reasonTexts = map[string]reasonText{
 	"dark":               {409, "A flash left a part that the image is for dead, and it has to be replaced first."},
 	"guest-console":      {409, "The software of a virtual machine, or a program, writes this console itself."},
 	"not-running":        {409, "The computer is not running, so nothing writes to its console."},
-	"absent":             {409, "The part is out of the machine."},
+	"absent":             {409, "The part, or the controller that the call is on, is out of the machine."},
 	"host-vm-clock":      {409, "The computer runs in a virtual machine, whose clock the node cannot move."},
 	"bmc-emulator-clock": {409, "The BMC runs its firmware in an emulator, whose clock the node cannot move."},
 	"bmc-emulated-request": {409, "The BMC runs its firmware in an emulator, whose requests and answers the node " +
@@ -703,9 +703,8 @@ var reasonTexts = map[string]reasonText{
 	"no-phases":         {409, "No controller that this is for runs its updates in phases."},
 	"surface-absent":    {409, "The controller has no such surface at the bundle that the node is at."},
 	"controller-lost": {409, "The controller runs its firmware in an emulator that was lost or did not start. " +
-		"An AC cycle starts it again."},
-	"controller-dark": {409, "The part that holds the controller's own firmware is dead, or the controller is out of " +
-		"the machine."},
-	"schedule-full": {409, "256 acts wait already, which is the most that can."},
-	"not-pending":   {409, "The act does not wait any more: it is being made, or it is over."},
+		"An AC cycle, a reseat or a replacement of its part starts it again."},
+	"controller-dark": {409, "The part that holds the controller's own firmware is dead."},
+	"schedule-full":   {409, "256 acts wait already, which is the most that can."},
+	"not-pending":     {409, "The act does not wait any more: it is being made, or it is over."},
 }

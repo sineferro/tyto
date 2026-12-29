@@ -31,10 +31,15 @@ type Chipset struct {
 	Now         func() time.Time
 }
 
-// findESPI has an emulator without the device run the firmware as it is, with nothing on its bus.
+// findESPI has an emulator without the device run the firmware as it is, with nothing on its bus. One that does not say so
+// in time is taken to have it: if it has not, its start fails and says so, where a bus left out would be so for good.
 func (c *Controller) findESPI() {
-	if !strings.Contains(lists(c.cfg.Clock, c.cfg.QEMU, []string{"-device", espiDevice + ",help"}, !c.cfg.NoSandbox, espiListed),
-		espiDevice+" options:") {
+	list, told := lists(c.cfg.Clock, c.cfg.QEMU, []string{"-device", espiDevice + ",help"}, !c.cfg.NoSandbox, espiListed)
+	if !told {
+		c.logLine("the emulator did not say whether it has the " + espiDevice + " device: it is taken to have it")
+		return
+	}
+	if !strings.Contains(list, espiDevice+" options:") {
 		c.logLine("the emulator has no " + espiDevice + " device: nothing is on the firmware's eSPI bus")
 		without := *c.cfg.Recipe
 		without.ESPI = nil

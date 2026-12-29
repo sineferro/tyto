@@ -64,6 +64,7 @@ func (c *Controller) relaunch(r *run, over bool) {
 	c.mu.Unlock()
 	if took {
 		c.finish(r)
+		c.tell(Word{Kind: StartedOver, Run: r.number}) // ahead of all that the new one has to tell
 		c.launch(r.number, restarts, over, false)
 	}
 }

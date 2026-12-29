@@ -105,7 +105,7 @@ func (e *Controller) Begin() {
 			e.fed.Go(func() { e.feed(ctx) })
 		}
 		if e.c.OnESPI() {
-			e.fed.Go(func() { e.followComputer(ctx) })
+			e.fed.Go(func() { e.followComputer(ctx, e.c.SetComputer) })
 		}
 		if e.recipe.Console != "" {
 			e.fed.Go(func() { e.followConsole(ctx) })
@@ -232,9 +232,7 @@ func (e *Controller) Reset(factory bool) bool {
 		e.cut()
 		return true
 	}
-	starts := len(e.c.Waiting()) > 0 // the reset ends the process then and starts another
-	e.c.Reset()
-	if starts {
+	if e.c.Reset() {
 		e.cut()
 	} else {
 		e.drop()
@@ -336,6 +334,10 @@ func (e *Controller) heard(w emulated.Word) {
 			e.realise()
 		}
 		restartTaken()
+	case emulated.StartedOver:
+		if w.Run == e.run {
+			e.cut() // what the process held is gone with it, also where the firmware reset itself
+		}
 	case emulated.PowerOut, emulated.PowerOutHeld, emulated.PowerRaised, emulated.PowerDropped, emulated.ResetOut,
 		emulated.NMIOut:
 		lineTaken(w, e.line(w))

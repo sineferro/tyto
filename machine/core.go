@@ -296,7 +296,7 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m.parts = PartsOf(m.hw, vals)
 	m.head = m.sig.lay.view(0, vals)
-	m.start, m.first = m.head, &baseline{parts: m.parts}
+	m.start, m.first = m.head, &baseline{parts: m.parts, seed: cfg.Seed}
 	m.pub.cur.Store(m.head)
 	m.pub.first.Store(m.first)
 	m.pub.rest = m.atRest()

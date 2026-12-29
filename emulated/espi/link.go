@@ -39,24 +39,37 @@ func (l *link) hello() hello { return hello{version: version, id: l.id, knows: l
 // renew makes this end another one, which nobody knows.
 func (l *link) renew(id uint64) { *l = link{id: id} }
 
-// meet takes the other end's hello. Where each knows the other the counts go on, and again holds the messages that are to be
-// sent again; otherwise both count anew, and fresh says so. Counts that cannot be of one conversation are an error.
-func (l *link) meet(h hello) (again []frame, fresh bool, err error) {
+// meet takes the other end's hello. Where each knows the other the counts go on; otherwise both count anew, and fresh says so.
+// Counts that cannot be of one conversation are an error.
+func (l *link) meet(h hello) (fresh bool, err error) {
 	if h.id != l.peer || h.knows != l.id {
 		*l = link{id: l.id, peer: h.id}
-		return nil, true, nil
+		return true, nil
 	}
 	for c := range channel(channels) {
 		switch {
 		case h.taken[c] == l.sent[c]:
 			l.waiting[c] = nil
-		case l.waiting[c] != nil && h.taken[c] == l.sent[c]-1:
-			again = append(again, frame{c.kind(), l.waiting[c]})
-		default:
-			return nil, false, errWrong
+		case l.waiting[c] == nil || h.taken[c] != l.sent[c]-1:
+			return false, errWrong
 		}
 	}
-	return again, false, nil
+	return false, nil
+}
+
+// untaken is the messages that the other end had not taken as it was met, which are to be sent again; or none where drop is set,
+// and their numbers are then those of the next ones.
+func (l *link) untaken(drop bool) (again []frame) {
+	for c := range channel(channels) {
+		switch {
+		case l.waiting[c] == nil:
+		case drop:
+			l.sent[c], l.waiting[c] = l.sent[c]-1, nil
+		default:
+			again = append(again, frame{c.kind(), l.waiting[c]})
+		}
+	}
+	return again
 }
 
 // free says whether a message can be sent on c: the last one was taken.

@@ -156,7 +156,11 @@ func (c *Controller) writePosts(r *run) {
 			case postCode:
 				c.SettleComputer(r.ctx) // no host writes a code before its chipset lets it out of its reset
 				taken, err := c.writePost(r, p)
-				if err != nil {
+				if errors.Is(err, qmp.ErrRefused) {
+					c.logLine("the emulator refused a POST code of the host: the firmware is given no more until " +
+						"the emulator starts again")
+				}
+				if err != nil { // else the monitor broke, by which the emulator ends or is lost
 					return
 				}
 				if !taken {

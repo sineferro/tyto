@@ -80,6 +80,9 @@ func (a Replace) do(m *Core, tx *txn, _ Source) Result {
 			}
 		}
 	}
+	if tx.crowded() {
+		return refused(TooManyNumbers)
+	}
 	return Result{}
 }
 

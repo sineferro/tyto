@@ -114,13 +114,13 @@ const unserialed = "SN0000000001"
 // NextSerial is a serial number for the new part in the place of part, drawn from that of the old one, or from first where the
 // machine holds none for it: the same for the same part, and written as that is. No part has it, or has it in the baseline.
 func (m *Core) NextSerial(part, first string) string {
-	state, was := m.pub.cur.Load(), first
-	if v, has := state.Value(statekey.Serial(part)); has {
+	now, was := m.Compared(), first
+	if v, has := now.Value(statekey.Serial(part)); has {
 		was = unpadded(v.Text)
 	}
-	key := framing.Seed([]byte(strconv.FormatUint(m.seed, 10)), "serial", part, was)
+	key := framing.Seed([]byte(strconv.FormatUint(now.first.seed, 10)), "serial", part, was)
 	taken := map[string]bool{strings.ToLower(first): true}
-	for _, numbers := range []iter.Seq2[statekey.Key, Value]{state.all(), maps.All(m.pub.first.Load().parts.begun)} {
+	for _, numbers := range []iter.Seq2[statekey.Key, Value]{now.view.all(), maps.All(now.first.parts.begun)} {
 		for k, v := range numbers {
 			if KindOf(k) == statekey.SerialKind {
 				taken[strings.ToLower(unpadded(v.Text))] = true
@@ -141,9 +141,10 @@ func (m *Core) NextSerial(part, first string) string {
 // that a part of the machine has or has in the baseline. The same serial number gives the same numbers.
 func (m *Core) Drawn(part, serial string, first, stated map[statekey.Key]string,
 	taken func(address string) bool) map[statekey.Key]string {
-	key := framing.Seed([]byte(strconv.FormatUint(m.seed, 10)), "replace", part, serial)
+	now := m.Compared()
+	key := framing.Seed([]byte(strconv.FormatUint(now.first.seed, 10)), "replace", part, serial)
 	had := map[string]bool{}
-	for _, state := range []iter.Seq2[statekey.Key, Value]{m.pub.cur.Load().all(), maps.All(m.pub.first.Load().parts.begun)} {
+	for _, state := range []iter.Seq2[statekey.Key, Value]{now.view.all(), maps.All(now.first.parts.begun)} {
 		for k, v := range state {
 			if _, own := first[k]; !own && IsNumber(k) {
 				had[AddressOf(identity.Digits(Bare(k, v.Text)))] = true

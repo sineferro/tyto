@@ -79,7 +79,7 @@ func TestEmulatedOutStaysOut(t *testing.T) {
 	dark := func(t *testing.T, n *Node) {
 		t.Helper()
 		for _, at := range []string{resetAt, factoryAt} {
-			adminWant(t, n, 409, "POST", at, bmcBody, "controller-dark")
+			adminWant(t, n, 409, "POST", at, bmcBody, "absent")
 		}
 	}
 	for name, act := range map[string]func(*testing.T, *emuNode){
@@ -88,7 +88,7 @@ func TestEmulatedOutStaysOut(t *testing.T) {
 		"a scheduled reset": func(t *testing.T, e *emuNode) {
 			adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"0s","act":"controller-reset","body":`+bmcBody+`}`)
 			rows := e.n.sched.List().Entries
-			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "controller-dark" {
+			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "absent" {
 				t.Errorf("the scheduled reset is %s for %q", last.State, last.Reason)
 			}
 		},
@@ -297,6 +297,15 @@ func TestEmulatedReplaced(t *testing.T) {
 			if got := cardsOf(back)[1]; got != madeUp {
 				t.Errorf("the port that the capture lacks has %s, want the first one's %s", got, madeUp)
 			}
+			adminWant(t, e.n, 204, "POST", replaceAt, `{"component":"bmc","serial":"B-2"}`)
+			its := cardsOf(e.run(t))[1]
+			adminWant(t, e.n, 204, "POST", baselineAt, `{"again":true}`)
+			adminWant(t, e.n, 204, "POST", replaceAt, `{"component":"bmc","serial":"B-3"}`)
+			e.run(t)
+			adminWant(t, e.n, 204, "POST", replaceAt, `{"component":"bmc","serial":"B-2"}`)
+			if got := cardsOf(e.run(t))[1]; got != its || got == madeUp {
+				t.Errorf("one that was taken as the baseline's comes back with %s, want its own %s", got, its)
+			}
 		})
 	t.Run("a port that the capture lacks has another address made up for each", func(t *testing.T) {
 		cfg, p := emuRig(t, true)
@@ -436,7 +445,7 @@ func TestEmulatedHMCSwapped(t *testing.T) {
 			}
 			first := func(mac string) bool { return mac == firstAt }
 			adminWant(t, e.n, 204, "POST", removeAt, part("board"))
-			adminWant(t, e.n, 409, "POST", resetAt, hmcBody, "controller-dark")
+			adminWant(t, e.n, 409, "POST", resetAt, hmcBody, "absent")
 			clocks := func() (reason string, listed bool) {
 				t.Helper()
 				for _, c := range adminRead[[]operator.ControllerClock](t, e.n, "controller/clocks") {

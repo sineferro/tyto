@@ -164,6 +164,25 @@ func TestESPI(t *testing.T) {
 			}
 			c.SettleComputer(t.Context())
 		})
+		t.Run("an emulator that does not say whether it has the device is given the bus", func(t *testing.T) {
+			r := newRig(t)
+			r.prog.Configure(r.prog.Path, qemutest.Conf{MuteType: "espi-extern"})
+			late := make(chan struct{})
+			go func() {
+				defer close(late)
+				r.clk.AwaitArms(t, espiListed, 1)
+				r.clk.Advance(espiListed)
+			}()
+			c := r.open(wired())
+			<-late
+			if f := r.running(c); !onBus(f.Args) || !c.OnESPI() {
+				t.Errorf("args %q", f.Args)
+			}
+			if log := r.log.String(); strings.Count(log, "did not say whether it has the espi-extern device") != 1 ||
+				strings.Contains(log, "has no espi-extern device") {
+				t.Errorf("the log says %q", log)
+			}
+		})
 		t.Run("a host in its reset has written no POST code", func(t *testing.T) {
 			r := newRig(t)
 			r.prog.Configure(r.prog.Path, qemutest.Conf{Snoops: true})

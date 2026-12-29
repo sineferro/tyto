@@ -144,8 +144,8 @@ func (v *VM) fitted(p *proc) Slots {
 	return with
 }
 
-// tend has the slots of p follow their parts. An order wakes it and waits for nothing that it does: it holds no lock while the
-// program puts a device in, which waits for the one that serves it.
+// tend has the slots of p follow their parts. An order wakes it and waits for nothing that it does, but for a reset, which
+// waits as the program puts a device in: the program does one command at a time, and answers that one within the monitor's bound.
 func (v *VM) tend(p *proc) {
 	parts := byPart(p.fittings)
 	for {
@@ -329,6 +329,12 @@ func (v *VM) place(p *proc, of []*fitting) time.Time {
 			return next
 		}
 	}
+	// A slot counts as having its device from before the program is given it, and nothing may ask for that back meanwhile: the
+	// program would know of none, and take the device after it.
+	v.mu.Unlock()
+	p.pulling.Lock()
+	defer p.pulling.Unlock()
+	v.mu.Lock()
 	for _, k := range out {
 		if !same() {
 			return time.Time{}

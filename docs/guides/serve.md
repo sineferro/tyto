@@ -431,7 +431,9 @@ be [told which part it is](#a-device-that-is-told-which-part-it-is).
   the next start, and the log names the path as the cause of the loss. The node looks without connecting.
 - **The program ends while the guest runs.** The guest runs on with a device whose reads and writes fail, as if it had gone dead
   in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on. A
-  reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above, with the slot named the same way.
+  reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above, with the slot named the same way. A
+  program that ends in the middle of a request can end QEMU too. The project's QEMU runs on through both from release
+  `11.2.0-sineferro-4` on.
 - **The program is stopped, but not dead.** Its socket is still there, so no slot is named. At a power-on QEMU gives up on a
   program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
   runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
@@ -559,6 +561,10 @@ program has it: `{}` changes nothing, and is sent for a part without numbers. Th
   before it. The call is made before every connection, so nothing has to be kept over a new start of the program.
 - **It is the identity and nothing else.** What the device keeps in its flash, its firmware, its settings and the faults that you
   gave it stay: the node says who the card is, and does not make it a new one.
+- **A card with a computer of its own**, which runs whether the host does or not, may be one whose program answers 409 to new
+  numbers for as long as that computer is on. Numbers that `machine-identity` or `machine-replace` gave then do not reach it: the
+  node asks again until the 5 seconds of a start are up, and the host starts without the card. It is asked every half second from
+  then on, and the card comes once its computer is off or the old numbers are given back.
 - **What is told** is what the machine has of the part that the slot names, at that moment: `q:card1.serial`, `.part-number`,
   `.guid`, and `.mac.` and `.guid.` with a port, as the platform's rows bind them. The numbers of a part that it carries by
   `board`, or that carries it, are not taken: name the part that has them. Blanks at the ends are left out. A number is not sent
@@ -818,6 +824,12 @@ A boot whose files do not come, or come cut short, has the node ask for the last
 out; if it is the same, the files are asked for again after a second, and so on. So a program that has a newer order should cut
 a file that is on its way. A boot with a file that is [too large](../bounds.md#a-hosts-virtual-machine), or with arguments that
 are no command line, is over.
+
+Arguments are no command line where they are longer than 4 KiB or have a control character in them, as a newline at the end.
+Nobody tells the program of a boot that is over so: the node only asks, and says nothing back. What there is to see is a line in
+the node's log, `orders: order 8: a boot with arguments that no kernel takes`, that the files were never asked for, and a
+computer that was not reset. A guest that runs then runs on. A computer that was held stands without one until its next reset
+or power cycle, as the order has ended the hold. Give a new number to the order that puts it right.
 
 Where QEMU cannot start with the files, as with one of 2 GiB or more on x86-64, or the firmware refuses the kernel, as one that
 is an empty file or none at all, or the kernel crashes before it writes anything, the computer stands without a guest: the disk

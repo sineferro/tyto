@@ -25,7 +25,7 @@ type Renumber struct {
 	Of      map[statekey.Key]string
 }
 
-// TooManyNumbers is the constraint that refuses a Renumber after which the machine would hold more than it may.
+// TooManyNumbers is the constraint that refuses a Renumber or a Replace after which the machine would hold more than it may.
 const TooManyNumbers = "too-many-numbers"
 
 func (a Renumber) form(m *Core, _ Source) (scope, bool) {
@@ -80,21 +80,33 @@ func (a Renumber) do(m *Core, tx *txn, _ Source) Result {
 	if len(setUp) > 0 {
 		m.rebase(tx, setUp)
 	}
-	quantities := 0
-	for k := range m.head.all() {
-		if k.Class() == statekey.QuantityKey && k != settledKey {
-			quantities++
-		}
-	}
-	for _, k := range tx.order {
-		if _, had := m.head.Value(k); !had {
-			quantities++
-		}
-	}
-	if quantities > maxQuantities { // which no snapshot could hold
+	if tx.crowded() {
 		return refused(TooManyNumbers)
 	}
 	return Result{}
+}
+
+// crowded says whether the machine would hold more numbers after t than a snapshot can.
+func (t *txn) crowded() bool {
+	quantities := 0
+	count := func(k statekey.Key, by int) {
+		if k.Class() == statekey.QuantityKey && k != settledKey {
+			quantities += by
+		}
+	}
+	for k := range t.base.all() {
+		count(k, 1)
+	}
+	for _, k := range t.order {
+		_, had := t.base.Value(k)
+		switch _, has := t.get(k); {
+		case has && !had:
+			count(k, 1)
+		case had && !has:
+			count(k, -1)
+		}
+	}
+	return quantities > maxQuantities
 }
 
 // reserial has the serial number that the machine holds of a controller no row gives one be the one that its place at k now has.

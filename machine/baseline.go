@@ -17,7 +17,8 @@ type baseline struct {
 	// set are the numbers that it has in place of those of the start, or that the start has none for. A part whose Renewed is
 	// among them came in place of the one of the start.
 	set   map[statekey.Key]string
-	parts Parts // the parts with them
+	parts Parts  // the parts with them
+	seed  uint64 // what a new part's numbers are drawn by
 }
 
 // settledKey is held once the machine is no longer set up, for whoever follows its state: how often its numbers were taken as
@@ -44,7 +45,7 @@ func (b *baseline) same(o *baseline) bool { return b.frozen == o.frozen && maps.
 // baselineOf is the one of a machine of the seed with the numbers of set. A number that set lacks of a part that came in place of
 // the start's is the one that such a part is given.
 func (m *Core) baselineOf(frozen bool, set map[statekey.Key]string, seed uint64) *baseline {
-	b := &baseline{frozen: frozen, set: set, parts: m.parts}
+	b := &baseline{frozen: frozen, set: set, parts: m.parts, seed: seed}
 	if len(set) == 0 {
 		return b
 	}
@@ -87,7 +88,9 @@ func (m *Core) rebase(tx *txn, numbers map[statekey.Key]string) {
 // freeze ends the time in which the machine is set up: a computer begins its POST.
 func (t *txn) freeze() {
 	if !t.first.frozen {
-		t.first = &baseline{frozen: true, set: t.first.set, parts: t.first.parts}
+		first := *t.first
+		first.frozen = true
+		t.first = &first
 		t.put(settledKey, "0")
 	}
 }
@@ -178,7 +181,14 @@ func (c Compared) FirstPart(part string) bool {
 	return !renewed
 }
 
-// BaselineOf is as that of Compared, now. So are Frozen and FirstPart.
+// StartPart says whether the part that is in is the one that the machine started with, which a baseline makes of no other.
+func (c Compared) StartPart(part string) bool {
+	_, came := c.first.set[statekey.Region(part, statekey.Renewed)]
+	return !came && c.FirstPart(part)
+}
+
+// BaselineOf is as that of Compared, now. So are Frozen, FirstPart and StartPart.
 func (m *Core) BaselineOf(k statekey.Key) (string, bool) { return m.Compared().BaselineOf(k) }
 func (m *Core) Frozen() bool                             { return m.Compared().Frozen() }
 func (m *Core) FirstPart(part string) bool               { return m.Compared().FirstPart(part) }
+func (m *Core) StartPart(part string) bool               { return m.Compared().StartPart(part) }

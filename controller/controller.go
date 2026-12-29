@@ -68,6 +68,7 @@ type Sim struct {
 	id         string          // the controller's platform id on the machine; "" for one that does not boot on it
 	own        []string        // the parts that hold the controller's own image, which it answers nothing while one is dark
 	part       string          // the part that it is, "" where the hardware has none
+	first      func() bool     // that part is the one captured; nil where there is none
 	out        statekey.Key    // which the machine holds while that is out; "" for none
 	rebooted   func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
 	guard      func(f func())  // runs each of its goroutines
@@ -105,6 +106,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 	s := &Sim{src: src, captured: captured, errs: errs, m: m, route: set.route, relays: set.relays, reads: set.reads,
 		binding: set.binding, tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes,
 		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, part: set.part,
+		first:    set.first,
 		rebooted: set.rebooted, guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle, asOwn: set.asOwn}
 	if s.part != "" {

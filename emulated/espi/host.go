@@ -116,6 +116,8 @@ type Host struct {
 	// the last one. The emulator has one at a time.
 	request    *access
 	completion []byte
+	// counted says that state is of the emulator that the link knows, on this connection or an earlier one.
+	counted bool
 
 	// Below is of the connection there is.
 	connected  bool
@@ -346,29 +348,34 @@ func (h *Host) meet(b []byte) error {
 	if err != nil {
 		return err
 	}
-	again, fresh, err := h.link.meet(them)
+	fresh, err := h.link.meet(them)
 	if err != nil {
 		h.link.renew(h.cfg.identity())
 		return err
 	}
 	if fresh {
 		h.forget() // the firmware that asked is gone with its emulator
+		h.counted = false
 	}
 	h.met = true
-	for _, f := range again {
-		h.say(f)
-	}
 	return nil
 }
 
-// restate takes the emulator's state. A firmware that restarted has forgotten what it asked and acknowledged. A controller that
+// restate takes the emulator's state. A firmware that restarted, though no one was connected then, has forgotten what it asked
+// and acknowledged: what the last connection left untaken is sent again only to the firmware that it was for. A controller that
 // is in its reset, which this end had let go, has lost all that it was told, and is told it again once it is out.
 func (h *Host) restate(s state) {
-	if h.stated && s.controllers != h.state.controllers {
+	another := h.counted && s.controllers != h.state.controllers
+	if another {
 		h.forget()
 		h.acked = false
 	}
-	h.state, h.stated = s, true
+	if !h.stated {
+		for _, f := range h.link.untaken(another) {
+			h.say(f)
+		}
+	}
+	h.state, h.stated, h.counted = s, true, true
 	if h.configured && !s.released {
 		h.configured, h.phase, h.acked = false, still, false
 		h.say(frame{typeReset, []byte{1}})

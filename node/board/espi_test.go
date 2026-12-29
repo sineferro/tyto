@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -23,11 +24,18 @@ const failsafe = 30 * time.Second
 // computerOf is a machine of one computer, which is on, until the test ends.
 func computerOf(t *testing.T) Machine {
 	t.Helper()
+	return remembering(t, 1<<10)
+}
+
+// remembering is computerOf whose machine keeps so many batches.
+func remembering(t *testing.T, batches int) Machine {
+	t.Helper()
 	const p = "propagate"
-	m, err := machine.New(machine.Config{SKU: "neutral", Clock: clock.NewDriven(time.Unix(0, 0)), History: 1 << 10,
+	m, err := machine.New(machine.Config{SKU: "neutral", Clock: clock.NewDriven(time.Unix(0, 0)), History: batches,
 		Hardware: &platform.Hardware{SKU: "neutral", Computers: map[string]platform.Computer{"host": {}},
-			Power:  platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
-			Wiring: map[string]platform.Wiring{"bmc": {Power: "host"}},
+			Components: map[string]platform.Component{"card": {Kind: "card"}},
+			Power:      platform.Power{Sources: map[string]platform.PowerSource{"feed": {External: true}}},
+			Wiring:     map[string]platform.Wiring{"bmc": {Power: "host"}},
 			Statechart: map[string]platform.Chart{"host": {Regions: []string{statekey.PowerRegion},
 				ParentEvents: map[string]string{
 					"ac-loss": p, "ac-restore": p, "host-reset": p, "dc-cycle": p, "ac-cycle": p}}}},
@@ -64,7 +72,7 @@ func TestWiresReached(t *testing.T) {
 	now.Store(&first)
 	e := &Controller{c: &emulated.Controller{}, wires: newWires(), node: Node{Machine: func() Machine { return *now.Load() }}}
 	ctx, cancel := context.WithCancel(t.Context())
-	e.fed.Go(func() { e.followComputer(ctx) })
+	e.fed.Go(func() { e.followComputer(ctx, func(espi.Computer) {}) })
 	t.Cleanup(func() { cancel(); e.fed.Wait() })
 	// reached is closed as the wait is over, and waits as it has begun.
 	reached := func(mo Machine, seq uint64) (over, waits <-chan struct{}) {
@@ -120,6 +128,41 @@ func TestWiresReached(t *testing.T) {
 	ends("the same, asked for later", over(first, first.View().Seq()+1))
 	resets(t, second)
 	ends("reset after it", over(second, second.View().Seq()))
+}
+
+// What the machine did in batches that it has no more shows as one reset, where there was one, and else as nothing.
+func TestWiresAfterLostBatches(t *testing.T) {
+	reset := machine.Reset{Target: "host", Class: machine.HostReset}
+	for name, c := range map[string]struct {
+		acts   []machine.Act
+		resets uint64
+	}{
+		"resets": {[]machine.Act{reset, reset, reset}, 1},
+		"other events": {[]machine.Act{machine.Condition{Component: "card", Health: statekey.HealthWarning},
+			machine.Condition{Component: "card", Health: statekey.HealthOK}}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mo := remembering(t, 1)
+			e := &Controller{wires: newWires(), node: Node{Machine: func() Machine { return mo }}}
+			ctx, cancel := context.WithCancel(t.Context())
+			var shown []espi.Computer
+			e.followComputer(ctx, func(now espi.Computer) {
+				if shown = append(shown, now); len(shown) > 1 {
+					cancel()
+					return
+				}
+				for _, act := range c.acts { // all of them before the machine is asked what it did
+					r := mo.Do(machine.Command{From: machine.Source{Kind: machine.Operator}, Act: act})
+					if r.Outcome != machine.Applied {
+						t.Errorf("%+v: %+v", act, r)
+					}
+				}
+			})
+			if want := (espi.Computer{Power: espi.On, Resets: c.resets}); len(shown) != 2 || shown[1] != want {
+				t.Errorf("the wires were set to %+v, want %+v at last", shown, want)
+			}
+		})
+	}
 }
 
 // A code whose machine the wires are never set to is held for a second, and no longer.

@@ -414,5 +414,8 @@ func (f *Proc) Codes() <-chan SnoopWrite { return f.codes }
 // TakeCodes has the firmware take each byte of the snoop channels at once, those that wait included, or none from now on.
 func (f *Proc) TakeCodes(take bool) { f.have(map[string]any{"takeCodes": take}) }
 
+// RefuseCodes has the monitor refuse each write of a snoop channel from now on.
+func (f *Proc) RefuseCodes() { f.have(map[string]any{"refuseCodes": true}) }
+
 // Unread has the snoop channel hold a byte that the firmware has not taken.
 func (f *Proc) Unread(channel string) { f.have(map[string]any{"unread": channel}) }

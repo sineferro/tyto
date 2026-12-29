@@ -251,7 +251,9 @@ func (s surfaces) Set(id, surface, state string, end time.Duration) error {
 	switch {
 	case id != string(answerer.BMC) || sf == nil:
 		return operator.Conflict("surface-absent")
-	case mo.dark(answerer.BMC) || mo.m.Out(id):
+	case mo.m.Out(id):
+		return errOut
+	case mo.dark(answerer.BMC):
 		return operator.Conflict("controller-dark")
 	}
 	if err := sf.Set(surf.State(state), end); err != nil {

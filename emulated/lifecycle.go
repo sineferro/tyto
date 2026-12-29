@@ -184,12 +184,13 @@ func (c *Controller) loop() {
 // it starts. A failed ask is dropped: it means the monitor has broken, and the run's own monitor goroutine tells that loss.
 func (c *Controller) reset() {
 	c.mu.Lock()
-	r := c.cur
+	r, said := c.cur, c.ends
+	c.ends = nil
 	c.mu.Unlock()
 	if r == nil || r.client == nil {
 		return
 	}
-	if len(c.Waiting()) > 0 {
+	if r == said || len(c.Waiting()) > 0 {
 		c.relaunch(r, r.over)
 		return
 	}

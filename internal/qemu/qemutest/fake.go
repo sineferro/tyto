@@ -52,6 +52,7 @@ type Conf struct {
 	Class      string // the class of that error, GenericError if empty
 	RefusePin  string // the pin of the GPIO device that qom-get and qom-set of it answer with an error; "*" for every pin
 	NoType     string // the device type that it has not, where it has every other that it is asked for
+	MuteType   string // the device type that it does not answer about, and does not end
 	Snoops     bool   // its LPC device has the snoop channels of the host's POST codes
 	Events     string // the trace events it lists when asked for them, in place of running, one to a line
 }
@@ -144,7 +145,11 @@ func fakeMain() {
 		listEvents(conf)
 	}
 	if n := len(os.Args); n > 2 && os.Args[n-2] == "-device" && strings.HasSuffix(os.Args[n-1], ",help") {
-		if kind := strings.TrimSuffix(os.Args[n-1], ",help"); kind != conf.NoType {
+		kind := strings.TrimSuffix(os.Args[n-1], ",help")
+		if kind == conf.MuteType {
+			time.Sleep(time.Hour) // a select without a case would end it, as a deadlock
+		}
+		if kind != conf.NoType {
 			fmt.Println(kind + " options:")
 		}
 		os.Exit(0)
@@ -224,6 +229,7 @@ type fakeProc struct {
 	pins     map[string]bool   // the level of each pin, false where none was set
 	lpc      map[string]uint32 // the KCS registers, 0 where none was set
 	untaken  bool              // the firmware takes no byte of the snoop channels
+	codeless bool              // the snoop channels refuse what the host writes
 	glitch   bool              // the next read of a pin is preceded by a reset of the firmware's own
 	resetAt  string            // the pin or KCS register whose next set is followed, before its answer, by the firmware's reset
 	holdAt   string            // the pin whose next set is answered only once the test releases it
@@ -310,6 +316,7 @@ func (f *fakeProc) control(r *bufio.Reader) {
 			Ask            string
 			TakeCodes      *bool
 			Unread         string
+			RefuseCodes    bool
 			LPC            *struct {
 				Channel string
 				Take    bool
@@ -376,6 +383,8 @@ func (f *fakeProc) control(r *bufio.Reader) {
 					delete(f.lpc, "snoop1")
 				}
 			})
+		case m.RefuseCodes:
+			f.set(func() { f.codeless = true })
 		case m.Unread != "":
 			f.set(func() { f.lpc[m.Unread] = 1 })
 		case m.LPC != nil:
@@ -659,10 +668,15 @@ func (f *fakeProc) snoop(command string, id int, args json.RawMessage) {
 	}
 	f.gm.Lock()
 	unread := f.lpc[a.Property]
+	refuses := command == "qom-set" && f.codeless
 	if command == "qom-set" && f.untaken {
 		f.lpc[a.Property] = 1
 	}
 	f.gm.Unlock()
+	if refuses {
+		f.refuse(id)
+		return
+	}
 	if command == "qom-set" {
 		f.say(map[string]any{"snoop": a.Property, "val": a.Value, "unread": unread != 0})
 		f.done(id)

@@ -20,7 +20,6 @@ import (
 	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/wire"
 )
 
@@ -96,7 +95,7 @@ type stream struct {
 
 func newSender(s *Sim, e *Events) *sender {
 	snd := &sender{svc: e, clk: s.clk, guard: s.guard, nextSub: 1, nextID: 1, renewed: func() bool {
-		return s.part != "" && holds(s.m.View(), statekey.Region(s.part, statekey.Renewed))
+		return s.part != "" && !s.first()
 	}}
 	if res, ok := s.src.Captured(e.Subscriptions); ok && res.Status/100 == 2 && wholeObject(res.Body) {
 		snd.shell, snd.listed = withoutMember(res.Body, linkName), memberItems(res.Body)

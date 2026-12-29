@@ -456,12 +456,14 @@ func TestResetOfControllerOut(t *testing.T) {
 	const relayed = `{"controller":"satellite"}`
 	refused := func(t *testing.T, n *Node, who string) {
 		t.Helper()
-		adminWant(t, n, 409, "POST", resetAt, who, "controller-dark")
-		adminWant(t, n, 409, "POST", factoryAt, who, "controller-dark")
+		adminWant(t, n, 409, "POST", resetAt, who, "absent")
+		adminWant(t, n, 409, "POST", factoryAt, who, "absent")
+		adminWant(t, n, 409, "POST", "/admin/v1/controller/log",
+			strings.TrimSuffix(who, "}")+`,"log":"events","entry":"note"}`, "absent")
 		for _, act := range []string{"controller-reset", "controller-factory-default"} {
 			adminWant(t, n, 200, "POST", "/admin/v1/schedule/add", `{"after":"0s","act":"`+act+`","body":`+who+`}`)
 			rows := n.sched.List().Entries
-			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "controller-dark" {
+			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "absent" {
 				t.Errorf("the scheduled %s is %s for %q", act, last.State, last.Reason)
 			}
 		}

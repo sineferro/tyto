@@ -96,7 +96,7 @@ func TestControllerReplacedUnderLoad(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/remove", `{"component":"`+c.part+`"}`)
 			if id == "bmc" {
 				adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set",
-					`{"controller":"bmc","surface":"redfish","state":"crashed"}`, "controller-dark")
+					`{"controller":"bmc","surface":"redfish","state":"crashed"}`, "absent")
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace", `{"component":"`+c.part+`"}`)
 			r.clk.Advance(time.Minute)

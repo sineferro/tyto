@@ -72,6 +72,9 @@ func TestSurfaceDarkImage(t *testing.T) {
 			if got := surfaceState(t, r.n); got != "crashed" {
 				t.Fatalf("the surface is %s after a refused act, want crashed", got)
 			}
+			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/remove", `{"component":"bmc"}`)
+			adminWant(t, r.n, 409, "POST", "/admin/v1/surface/set", `{"controller":"bmc","surface":"redfish","state":"up"}`,
+				"absent")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace", `{"component":"bmc","serial":"SN-0002"}`)
 			if got := surfaceState(t, r.n); got != "up" {
 				t.Errorf("the surface is %s once the dark part is replaced, want up with the controller's fresh boot", got)

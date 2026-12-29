@@ -68,6 +68,7 @@ const (
 	Unbuilt                      // the storage could not be built again from the image
 	Silent                       // the service answered, the firmware reset, and it did not answer again within the bound
 	Restarted                    // the firmware reset the board of its own, which no Reset asked for
+	StartedOver                  // the process was ended for another of the same start, at a reset, whoever asked for that
 )
 
 // Word is what a controller tells: its kind, the run it is of, by the number Start gave, and the restarts the firmware made
@@ -164,6 +165,7 @@ type Controller struct {
 	quit    chan struct{}              // closed by Close
 
 	over       *run   // the run that is to be started over
+	ends       *run   // the run that a Reset said it ends, though its address be given back by the time that is carried out
 	overWiped  bool   // because its environment had lost the file's variables
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
@@ -388,8 +390,17 @@ func (c *Controller) Stop() {
 }
 
 // Reset is the operator's reset of the running emulator, which ends it and starts it again on the same storage where a port has
-// another address by now. It returns at once.
-func (c *Controller) Reset() { c.order(reset) }
+// another address by now, which it says. It returns at once. Where a port comes to have one only after it, StartedOver tells.
+func (c *Controller) Reset() (over bool) {
+	over = len(c.Waiting()) > 0
+	if over {
+		c.mu.Lock()
+		c.ends = c.cur
+		c.mu.Unlock()
+	}
+	c.order(reset)
+	return over
+}
 
 // given is the addresses that the start made last had.
 func (c *Controller) given() map[string][6]byte {

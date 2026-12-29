@@ -64,7 +64,7 @@ type proc struct {
 	fittings []*fitting    // the devices of the slots with a part
 	stir     chan struct{} // has the goroutine that tends them look
 	askable  time.Time     // when its guest will have run for long enough to be asked for one; zero until it is let go
-	pulling  sync.Mutex    // held as the guest is asked for some of them, so that a reset comes after that; before the VM's lock
+	pulling  sync.Mutex    // held as some go in or are asked back, which a reset comes after; before the VM's lock
 
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
 

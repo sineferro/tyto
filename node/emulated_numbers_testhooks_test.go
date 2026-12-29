@@ -203,6 +203,10 @@ func TestEmulatedNumberInEEPROM(t *testing.T) {
 	partsSettle(t, "the EEPROM with a part's number", func() bool {
 		return strings.Contains(string(readOf(eeprom, []byte{0, 0}, 512)), "SYN-CHS-0077")
 	})
+	adminWant(t, e.n, 204, "POST", replaceAt, `{"component":"chassis","serial":"SYN-CHS-0078"}`)
+	partsSettle(t, "the EEPROM with the number of the part that took its place", func() bool {
+		return strings.Contains(string(readOf(eeprom, []byte{0, 0}, 512)), "SYN-CHS-0078")
+	})
 }
 
 // What is on the mainboard or a part of the machine is its own whoever tells it: it is taken, told, and the computer's at its

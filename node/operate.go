@@ -113,6 +113,12 @@ func (n *Node) actHeld(a machine.Act) machine.Result {
 	cycle, ok := a.(machine.Reset)
 	cycles := ok && cycle.Class == machine.ACCycle
 	if part := swapped(a); part != "" {
+		if rp, replaces := a.(machine.Replace); replaces {
+			if n.newNumbers(&rp, nil) != nil {
+				return machine.Result{Outcome: machine.Invalid}
+			}
+			a = rp
+		}
 		return n.exchange(a, part)
 	}
 	if _, feeds := a.(machine.Feed); !feeds && !cycles {
@@ -189,7 +195,7 @@ func (n *Node) call(id string, c operator.Call) error {
 		}
 		return nil
 	case n.model.m.Out(id):
-		return operator.Conflict("controller-dark")
+		return errOut
 	}
 	if r, ok := l.relays[answerer.ID(id)]; ok {
 		if _, down := r.current(); down {
@@ -240,6 +246,8 @@ func (n *Node) appendLog(id, log, entry string) error {
 		return errController
 	case n.emulatedOf(answerer.ID(id)) != nil:
 		return errHMCEmulated
+	case n.model.m.Out(id):
+		return errOut
 	}
 	err := sim.AppendLog(log, entry)
 	switch {

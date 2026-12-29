@@ -174,11 +174,12 @@ func (c *Composition) shared(id answerer.ID, q profile.Queries) []controller.Opt
 	if c.mo == nil {
 		return opts
 	}
+	part := fw.Part(&c.mo.pl.Hardware, string(id))
 	return append(opts, controller.WithReports(c.Reports[id]), controller.WithManagers(c.managers...),
 		controller.WithBootTime(string(id), generate.BootTime(&c.mo.pl.Hardware, string(id))),
 		// It answers nothing while a part that holds its own image is dark.
 		controller.WithImage(fw.Own(&c.mo.pl.Hardware, string(id))...), controller.WithClockOf(c.mo.Computer),
-		controller.WithPart(fw.Part(&c.mo.pl.Hardware, string(id))))
+		controller.WithPart(part, func() bool { return c.mo.Machine.StartPart(part) }))
 }
 
 // learn is the profile the life answers by, with what its capture teaches of it, and the machine and binding it answers

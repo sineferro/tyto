@@ -57,6 +57,12 @@ func upState(controllers uint32) frame {
 // connect begins a connection by the end id, which knows the host as knows and has taken so many of its OOB messages.
 func (f *far) connect(t testing.TB, id, knows uint64, took uint32) (hello, []frame, error) {
 	t.Helper()
+	return f.connectAt(t, id, knows, took, 1)
+}
+
+// connectAt is connect where the controller was reset so many times.
+func (f *far) connectAt(t testing.TB, id, knows uint64, took, controllers uint32) (hello, []frame, error) {
+	t.Helper()
 	f.h.begin()
 	mine, err := parseHello(of(f.step(t), typeHello)[0])
 	if err != nil {
@@ -64,7 +70,7 @@ func (f *far) connect(t testing.TB, id, knows uint64, took uint32) (hello, []fra
 	}
 	err = f.h.take(hello{version: version, id: id, knows: knows, taken: [channels]uint32{took}}.frame())
 	if err == nil {
-		err = f.h.take(upState(1))
+		err = f.h.take(upState(controllers))
 	}
 	return mine, f.step(t), err
 }
@@ -217,6 +223,46 @@ func TestLink(t *testing.T) {
 			}
 			if o := of(f.step(t), typeOOB); len(o) != 0 {
 				t.Errorf("sent % x", o)
+			}
+		})
+		// awayAsked is a host that three requests came to, one answered and none of it taken, as the connection ended.
+		awayAsked := func(t *testing.T) (*far, uint64) {
+			t.Helper()
+			f := newFar(40)
+			me, _, err := f.connect(t, 7, 0, 0)
+			for i := range uint32(3) {
+				err = errors.Join(err, f.h.take(oobAsk(i+1, askTemperature)))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.step(t)
+			f.h.end()
+			return f, me.id
+		}
+		t.Run("a firmware that restarted with no one connected gets no answer to what it asked before", func(t *testing.T) {
+			f, me := awayAsked(t)
+			_, out, err := f.connectAt(t, 7, me, 0, 2)
+			if o := of(out, typeOOB); err != nil || len(o) != 0 {
+				t.Fatalf("sent % x, %v", o, err)
+			}
+			if err := f.h.take(oobAsk(4, askTemperature)); err != nil {
+				t.Fatal(err)
+			}
+			if o := of(f.step(t), typeOOB); len(o) != 1 || binary.LittleEndian.Uint32(o[0]) != 1 {
+				t.Errorf("the answer to its own is % x, want one with the number that was never taken", o)
+			}
+		})
+		t.Run("one that ran on gets every answer after the next hello", func(t *testing.T) {
+			f, me := awayAsked(t)
+			_, out, err := f.connectAt(t, 7, me, 0, 1)
+			sent := len(of(out, typeOOB))
+			for i := range uint32(3) {
+				err = errors.Join(err, f.h.take(taken(oobChannel, i+1)))
+				sent += len(of(f.step(t), typeOOB))
+			}
+			if err != nil || sent != 3 {
+				t.Errorf("%d answers sent (%v), want 3", sent, err)
 			}
 		})
 	})

@@ -40,6 +40,82 @@ func cardOf(f *qemutest.Proc) string {
 	return ""
 }
 
+// A Reset that said that it ends the process does, though the address is given back before that is carried out.
+func TestResetDoesAsItSaid(t *testing.T) {
+	r, once := newRig(t), &atomic.Bool{}
+	cfg := r.config(recipe(time.Minute))
+	cfg.MACs = func() map[string][6]byte {
+		mac := macOne
+		if once.Swap(false) {
+			mac[5] = 1
+		}
+		return map[string][6]byte{"eth0": mac}
+	}
+	c := r.openWith(cfg)
+	f := r.running(c)
+	if c.Reset() {
+		t.Error("a reset with no address waiting says that it ends the process")
+	}
+	f.Await("system_reset")
+	once.Store(true)
+	if !c.Reset() {
+		t.Error("one with an address waiting does not")
+	}
+	f.Await("stop")
+	r.prog.Next().Await("cont")
+}
+
+// A process that is ended for another is told of before what that one tells, and one that goes on through a reset is not.
+func TestStartedOverWord(t *testing.T) {
+	for name, resets := range map[string]func(*Controller, *qemutest.Proc){
+		"the operator's reset":     func(c *Controller, _ *qemutest.Proc) { c.Reset() },
+		"the firmware's own reset": func(_ *Controller, f *qemutest.Proc) { f.FirmwareReset() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, next := newRig(t), &atomic.Bool{}
+			words, resetSeen := make(chan Word, 8), make(chan struct{}, 8)
+			cfg := r.config(recipe(time.Minute))
+			cfg.MACs = func() map[string][6]byte {
+				mac := macOne
+				if next.Load() {
+					mac[5] = 1
+				}
+				return map[string][6]byte{"eth0": mac}
+			}
+			cfg.onReset = func() { resetSeen <- struct{}{} }
+			cfg.Tell = func(w Word) {
+				if w.Kind != Restarted {
+					words <- w
+				}
+			}
+			c := r.openWith(cfg)
+			f := r.running(c)
+			resets(c, f)
+			<-resetSeen
+			polls := r.clk.Armed(pollEvery)
+			next.Store(true)
+			resets(c, f)
+			again := r.prog.Next()
+			again.Await("cont")
+			r.svc.status.Store(200)
+			for _, want := range []Kind{StartedOver, Ready} {
+				if want == Ready {
+					r.clk.AwaitArms(t, pollEvery, polls+1)
+					r.clk.Advance(pollEvery)
+				}
+				select {
+				case got := <-words:
+					if got.Kind != want || got.Run != 1 {
+						t.Errorf("told %+v, want the word %d of run 1", got, want)
+					}
+				case <-time.After(failsafe):
+					t.Fatalf("the word %d was never told", want)
+				}
+			}
+		})
+	}
+}
+
 // A port's new address reaches the firmware at its next start, by its network card and its boot environment, in which the
 // firmware's own variables stay, and one of the file's that it set itself does not.
 func TestNewAddressAtNextStart(t *testing.T) {

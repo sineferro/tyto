@@ -93,7 +93,7 @@ func (e *emulatedBMC) Around(cuts, cycles bool, act func() machine.Result) machi
 
 func (e *emulatedBMC) reset(factory bool) error {
 	if e.n.model.m.Out(string(e.id)) {
-		return operator.Conflict("controller-dark")
+		return errOut
 	}
 	if !e.Reset(factory) {
 		return errLost
