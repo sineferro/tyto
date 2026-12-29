@@ -37,6 +37,7 @@ func TestMain(m *testing.M) {
 			os.Exit(9)
 		}
 		_, _ = io.Copy(os.Stdout, r.out)
+		runtime.KeepAlive(r) // else the collector closes the guard, which ends the program
 		os.Exit(8)
 	}
 	// Under the race detector each reaper would wait a second at its exit.
