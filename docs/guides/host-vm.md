@@ -101,8 +101,9 @@ A device that you serve in a [slot](#devices-in-pcie-slots) may have a say in th
 has. `orders: run/orders` in the settings file names the unix socket at which its program has orders for the computer: `hold`
 ends the guest and leaves the computer on, `boot` starts the guest once from a kernel and an initramfs that the program gives,
 and `reset` resets the computer. The next reset of a guest that was started so starts it from its disk again. A computer that is
-off is not turned on by an order. A hold is that program's: no reset or power cycle by anybody else ends it, and the guide says
-[how to end it by hand](serve.md#a-hold-is-the-programs) if the program is gone. See [orders from another
+off is not turned on by an order. A hold is that program's: no reset or power cycle by anybody else ends it, but a loss of the AC
+does, of which the node tells the program. The guide says [how to end it by hand](serve.md#a-hold-is-the-programs) if the program
+is gone. See [orders from another
 program](serve.md#orders-from-another-program) for what the program answers.
 
 ## What the guest boots

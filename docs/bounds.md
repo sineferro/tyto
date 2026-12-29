@@ -176,9 +176,11 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
   the body (`vm.maxSaid`).
 - Another program's orders for the computer: an answer of 16 KiB (`vm.maxAnswer`) and a head of 8 KiB, which has 10 seconds of the
   node's clock (`vm.defaultLimits`) beside the 30 that the program may hold it for (`vm.ordersWait`), and a second between two
-  questions (`vm.defaultLimits`). The arguments of a boot: 4 KiB (`vm.maxArguments`). Its kernel: 3 GiB (`vm.maxKernel`), and
-  its initramfs: 3 GiB and 1 MiB (`vm.maxInitramfs`), each streamed to a file of the VM's directory, with the bounds in time of
-  [an image](#a-hosts-virtual-media).
+  questions (`vm.defaultLimits`). As the AC goes the program has 5 seconds for what it is told. As it comes back it has 5 for what
+  it is asked, and 5 more to be told if it holds the computer (`vm.defaultLimits`). The next start waits for that. The arguments
+  of a boot: 4 KiB (`vm.maxArguments`). Its kernel: 3 GiB (`vm.maxKernel`), and its initramfs: 3 GiB and 1 MiB
+  (`vm.maxInitramfs`), each streamed to a file of the VM's directory, with the bounds in time of [an
+  image](#a-hosts-virtual-media).
 - Functions of the devices in PCIe slots: 128 (`vm.MaxFunctions`), the physical ones and those of plain slots counted, over all
   slots of all nodes of a run. Past it serve exits 2 where any is virtual, and warns on the log where none is. It bounds the open
   files that QEMU has on the way to their programs, two at a time for each function whose program reads them, which Linux counts

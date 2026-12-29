@@ -430,14 +430,19 @@ be [told which part it is](#a-device-that-is-told-which-part-it-is).
   it. The slot is named among the run's divergences, as `host-boot`, with the words "slot 1 with no program at its socket", until
   the next start, and the log names the path as the cause of the loss. The node looks without connecting.
 - **The program ends while the guest runs.** The guest runs on with a device whose reads and writes fail, as if it had gone dead
-  in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on. A
-  reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above, with the slot named the same way. A
-  program that ends in the middle of a request can end QEMU too. The project's QEMU runs on through both from release
-  `11.2.0-sineferro-4` on.
+  in its slot. It stays so until QEMU starts again: a program that has come back is not connected to before the next power-on, and
+  no divergence says so. To have the device back at once, `machine-reseat` the [part](#a-slot-with-a-part) of the slot; a guest
+  that does not let go of the dead device then has the new one from its next reset on. Without a part power the computer off and
+  on, as a reset keeps the connection. A card that serves two computers is gone from both, so do it for each: reseat the card in
+  the one, and power the other off and on. A reset of such a guest may end QEMU (11.1 does), which is a loss of the host as above,
+  with the slot named the same way. A program that ends in the middle of a request can end QEMU too. The project's QEMU runs on
+  through both from release `11.2.0-sineferro-4` on.
 - **The program is stopped, but not dead.** Its socket is still there, so no slot is named. At a power-on QEMU gives up on a
-  program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that
-  runs, each access of the guest to the device waits 5 seconds in QEMU (11.1). A reset then does not come to an end in the 10
-  seconds that the node gives QEMU to answer, and the host is lost: the computer turns off.
+  program that takes the connection and does not answer after 5 seconds of its own, and the host is lost. Under a guest that runs,
+  each access of the guest to the device waits 5 seconds in QEMU, in 11.1 and in 11.2. A reset then does not come to an end in the
+  10 seconds that the node gives QEMU to answer, and the host is lost: the computer turns off. If the program goes on and answers
+  late, the device goes on too with the project's QEMU from release `11.2.0-sineferro-4` on, and a network card's driver makes its
+  interface anew. With an older one the device is dead as above.
 
 #### A slot with a part
 
@@ -543,10 +548,11 @@ Content-Type: application/json
  "guid":"02:00:5e:03:00:00:30:01","nodeGuid":"02:00:5e:03:00:00:30:00"}
 ```
 
-`mac` and `guid` are those of the part's first port, by the ports' names in the roost, in lower case with colons: a card's
-others follow from them. The GUID is that of the port whose MAC address is told, where that port has one. `nodeGuid` is the
-card's own GUID, which an InfiniBand driver shows as `node_guid`. Any member may be left out, and what is left out stays as the
-program has it: `{}` changes nothing, and is sent for a part without numbers. The status alone decides:
+`mac` and `guid` are those of the part's first port, by the ports' names in the roost, in lower case with colons: a card's others
+follow from them. The GUID is that of the port whose MAC address is told, and is told only where the machine has one for that
+port: else the device keeps its own, beside the new MAC address. `nodeGuid` is the card's own GUID, which an InfiniBand driver
+shows as `node_guid`. Any member may be left out, and what is left out stays as the program has it: `{}` changes nothing, and is
+sent for a part without numbers. The status alone decides:
 
 | status | what it says | what the node does |
 |---|---|---|
@@ -572,8 +578,11 @@ program has it: `{}` changes nothing, and is sent for a part without numbers. Th
   made up: the device goes on with the one that it was told last, of the part before too, or with its own if it was told none.
 - **When.** At each start of QEMU for the host, before it, and before a part that is back is put in. The run that proves the
   settings tells nobody. Another [bundle](operator.md#move-to-another-bundle) may show a number that the one before had no row
-  for: the program is told it at the next connection. A restore needs the computer off, so the next power-on tells what was
-  restored.
+  for: the program is told it at the next connection. So a number that `machine-identity` changes reaches the device as the host
+  next starts, and not before: until then the guest has the old one, and the BMC shows the new. If the card has a computer of its
+  own, that start has the card let go by it and restarts it once. So change numbers while you set the machine up, before the first
+  start. The part that `machine-replace` puts in is told at once, as the guest lets go of the old one. A restore needs the
+  computer off, so the next power-on tells what was restored.
 - **A program that is not there, or does not answer**, keeps no host from starting, unlike one without `control`: the slot is
   empty then, and the device comes later as that of a part that is back. All control sockets together have 5 seconds as the host
   starts, and what is asked of the computer meanwhile waits. A device with virtual functions cannot come later: it is out until
@@ -794,10 +803,11 @@ asks, and never the program:
 | `GET /v0/computer/orders` | at once, `{"number": 7}`: the number of its last order, which the node does not carry out; with `"held": true` where the computer is to be held as things stand, which it does carry out |
 | `GET /v0/computer/orders?after=7&wait=30s` | its last order, once that has another number than 7: `{"number": 8, "order": "boot", "arguments": "console=ttyS0"}`; or 204 once the wait is over |
 | `GET /v0/computer/boot/kernel?number=8`, and `initramfs` | the file, of the boot with that number; 409 once there is another order |
+| `POST /v0/card/power-cycle`, without a body, as the machine [loses its AC](#a-hold-is-the-programs) | 204, once whatever it held is let go of |
 
-The node asks for the first from when the computer is first on until it has the answer, and then never again. `number` is a
-whole number from 0, which only tells one order from another: any other than the last is a new order. `arguments` may be left
-out where there are none. `order` is one of these:
+The node asks for the first from when the computer is first on until it has the answer, and then only as the AC went or came back.
+`number` is a whole number from 0, which only tells one order from another: any other than the last is a new order. `arguments`
+may be left out where there are none. `order` is one of these:
 
 - **`hold`** ends the guest's process at once. The computer stays on, as the BMC sees it and goes on answering, and no guest
   runs until the program orders a `boot` or a `reset`. [The hold is the program's](#a-hold-is-the-programs).
@@ -854,7 +864,16 @@ else acts on it changes nothing of that:
 
 - **A reset** by a client, the operator or the machine is carried out as far as the BMC sees it, and no guest starts. The log
   says that the host is held still.
-- **Power off and on**, a power cycle and a loss of the AC leave it held, once it is on again.
+- **Power off and on**, and a DC cycle, leave it held, once it is on again.
+- **A loss of the AC ends it**, as the device has its power from the machine: `machine-ac-loss` of the last feed, or an AC cycle.
+  The computer starts from its disk when it is next on, and not before. Every order from before the loss is over. The node tells
+  the program by `POST /v0/card/power-cycle`, also where the computer was off already. The whole card loses its power with that,
+  for another computer that has it too. As the AC is back it asks for the last order, and makes the call once more if the program
+  holds the computer again, for what it was asked for while there was no AC.
+- **A program that does not answer that call** within 5 seconds, or is not there, keeps no hold here. If it says that it holds the
+  computer once it answers again, it gets the call then. One that is stopped may carry out the first call as it goes on, when the
+  computer may be on already.
+- **A program that does not know the call**, and answers anything but 204, has its orders stand, a hold too. The log says so.
 - **The program's `boot` or `reset`** ends the hold as the order comes, also where the computer is off, or the boot comes to
   nothing.
 - **A program that goes away** holds on. When it is back with the number that it had, nothing has changed.

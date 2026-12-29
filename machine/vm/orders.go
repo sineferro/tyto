@@ -24,6 +24,10 @@ func (v *VM) Do(o backend.Order) {
 		v.stop(o.Start)
 	case backend.Reset:
 		v.reset(o)
+	case backend.Dark:
+		v.darken()
+	case backend.Lit:
+		v.lighten()
 	case backend.Lapse:
 		v.mu.Lock()
 		v.lapse(o.Asked)

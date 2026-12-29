@@ -35,14 +35,25 @@ type orderer struct {
 	raw       string                                       // what it answers with to every question, where that is set
 	giveUp    chan struct{}                                // has it answer a question that waits with no order; nil never does
 	asked     chan string                                  // each question as it comes
+	outage    func(w http.ResponseWriter, r *http.Request) // that answers as the AC is lost; nil ends a hold by a reset
+	outages   chan struct{}                                // told as one comes
+	frozen    chan struct{}                                // that no question is answered before, where it is set
 	server    *http.Server
 	path      string
 }
 
 func (o *orderer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
-	files := o.files
+	files, outage, frozen := o.files, o.outage, o.frozen
 	o.mu.Unlock()
+	if r.Method == http.MethodPost && r.URL.Path == "/v0/card/power-cycle" {
+		if outage == nil {
+			outage = o.losesPower
+		}
+		o.outages <- struct{}{}
+		outage(w, r)
+		return
+	}
 	if name, ok := strings.CutPrefix(r.URL.Path, "/v0/computer/boot/"); ok {
 		if files != nil {
 			files(w, r)
@@ -55,6 +66,13 @@ func (o *orderer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case o.asked <- r.URL.String():
 	case <-r.Context().Done():
 		return
+	}
+	if frozen != nil {
+		select {
+		case <-frozen:
+		case <-r.Context().Done():
+			return
+		}
 	}
 	for {
 		o.mu.Lock()
@@ -99,6 +117,15 @@ func (o *orderer) change(f func()) {
 // gives has the program order something, by the next number.
 func (o *orderer) gives(order, arguments string) {
 	o.change(func() { o.number, o.order, o.arguments = o.number+1, order, arguments })
+}
+
+func (o *orderer) losesPower(w http.ResponseWriter, _ *http.Request) {
+	o.change(func() {
+		if o.held {
+			o.number, o.order, o.held = o.number+1, orderReset, false
+		}
+	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (o *orderer) answersFiles(f func(w http.ResponseWriter, r *http.Request)) {
@@ -194,7 +221,7 @@ func (r *orderedRig) putsOff() {
 func newOrderedRig(t *testing.T, more ...func(*Config)) *orderedRig {
 	t.Helper()
 	r := &orderedRig{rig: newRig(t), orderer: &orderer{changed: make(chan struct{}), number: 6, order: orderHold,
-		asked: make(chan string, 1024)}, served: make(chan struct{}, 64)}
+		asked: make(chan string, 1024), outages: make(chan struct{}, 64)}, served: make(chan struct{}, 64)}
 	r.path = filepath.Join(r.root, "orders")
 	r.listen(t)
 	r.serves(nil)
@@ -453,7 +480,7 @@ func TestOrderHold(t *testing.T) {
 		f := r.start(r.v, 1)
 		r.awaits(t, 6)
 		n := uint64(7)
-		on := r.v.overtake(programOrder{Number: &n, Order: orderHold}) // the process is yet to be ended
+		on, _ := r.v.overtake(r.v.era, programOrder{Number: &n, Order: orderHold}) // the process is yet to be ended
 		r.reset()
 		<-f.Gone
 		r.wantHeld()
@@ -1234,7 +1261,7 @@ func TestOrdersOfAnOffComputer(t *testing.T) {
 		r := newOrderedRig(t)
 		r.start(r.v, 1)
 		r.awaits(t, 6)
-		on := r.v.overtake(programOrder{})
+		on, _ := r.v.overtake(r.v.era, programOrder{})
 		r.v.Do(order(backend.Kill, 1))
 		f := r.start(r.v, 2)
 		r.v.holdDown(on)

@@ -167,8 +167,9 @@ func (v *VM) hostUp() bool {
 // the number is kept while the program is away, and any other number is a new order's, which takes the place of a reset or a
 // boot that the machine has yet to carry out. Between two questions there is a pause, but after one that the program held for
 // all of the wait, and after files that did not come, as they do not once there is a newer order: then the pause is before
-// they are asked for again.
+// they are asked for again. Each era begins anew.
 func (v *VM) followOrders() {
+	var era context.Context
 	var last *uint64
 	tried := struct {
 		number uint64
@@ -177,8 +178,16 @@ func (v *VM) followOrders() {
 	var complaint error
 	v.awaitPower()
 	for v.base.Err() == nil {
+		v.mu.Lock()
+		if v.era != era {
+			era, last, tried.on = v.era, nil, nil
+		}
+		v.mu.Unlock()
 		asked := v.cfg.Clock.Now()
-		o, err := v.askOrder(last)
+		o, err := v.askOrder(era, last)
+		if era.Err() != nil {
+			continue
+		}
 		if err != nil && err != complaint && v.base.Err() == nil { //nolint:errorlint // it is one of two of our own
 			v.logOrder(err.Error())
 		}
@@ -189,17 +198,20 @@ func (v *VM) followOrders() {
 			if v.cfg.Clock.Now().Sub(asked) >= ordersWait {
 				continue
 			}
+		case last == nil && o.Held && v.tellLate(era):
 		case last == nil:
 			last, o.Order = o.Number, ""
-			v.carryOut(v.overtake(o), o, false)
+			if on, ok := v.overtake(era, o); ok {
+				v.carryOut(on, o, false)
+			}
 		case *o.Number != *last:
 			again := tried.on != nil && tried.number == *o.Number
 			if again {
 				v.rest(v.lim.ordersPause)
 			}
-			on := v.overtake(o)
-			if v.base.Err() != nil {
-				return
+			on, ok := v.overtake(era, o)
+			if !ok {
+				continue
 			}
 			if again && on != tried.on {
 				on = nil // the computer went off since
@@ -223,22 +235,25 @@ func (v *VM) awaitPower() {
 	}
 }
 
-// overtake ends what an older order wants, takes whether o holds the computer, and is the time that the computer is on, nil
-// where it is off. It waits for the turn of the orders, as one that replaces the process has none in the VM meanwhile, and may
-// be giving it an older order's files.
-func (v *VM) overtake(o programOrder) context.Context {
+// overtake ends what an older order wants, takes whether o holds the computer, and gives the time that the computer is on, nil
+// where it is off. Of an order of an era that is over it does nothing, and is not ok. It waits for the turn of the orders, as one
+// that replaces the process has none in the VM meanwhile, and may be giving it an older order's files.
+func (v *VM) overtake(era context.Context, o programOrder) (on context.Context, ok bool) {
 	if !v.ordered() {
-		return nil
+		return nil, false
 	}
 	defer func() { <-v.ord }()
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if era.Err() != nil {
+		return nil, false
+	}
 	v.unwant()
 	v.holds = o.holds(v.holds)
 	if !v.hostUp() {
-		return nil
+		return nil, true
 	}
-	return v.powered
+	return v.powered, true
 }
 
 func (v *VM) rest(d time.Duration) {
@@ -258,13 +273,13 @@ func (v *VM) logOrder(what string) {
 
 // askOrder asks the program for its last order: at once, or where last is given once that has another number, and then the order
 // has none where the program had no other in time.
-func (v *VM) askOrder(last *uint64) (programOrder, error) {
+func (v *VM) askOrder(within context.Context, last *uint64) (programOrder, error) {
 	allowed, query := v.lim.ordersAnswer, ""
 	if last != nil {
 		allowed += ordersWait
 		query = "?after=" + strconv.FormatUint(*last, 10) + "&wait=" + strconv.Itoa(int(ordersWait/time.Second)) + "s"
 	}
-	ctx, cancel := context.WithCancel(v.base)
+	ctx, cancel := context.WithCancel(within)
 	defer cancel()
 	defer v.cfg.Clock.AfterFunc(allowed, cancel).Stop()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://computer"+ordersPath+query, http.NoBody)

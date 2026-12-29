@@ -275,3 +275,44 @@ func questionsOfOneInstant(t *testing.T) {
 		t.Errorf("the answers saw %d instants, want several", len(at))
 	}
 }
+
+// The state has the serial number of a replaced BMC by a key of its own, whether or not a resource shows it. The numbers have it
+// by that key where a row binds it, and else by the place that shows it, if one does.
+func TestQuestionsNumberOfReplacedBMC(t *testing.T) {
+	t.Parallel()
+	const own, at = "q:bmc.serial", "q:" + countedBMC + "#/SerialNumber"
+	serial := func(text string) machines.Change {
+		return machines.Replace(countedFile, strings.ToUpper(unitUUID)+", SerialNumber: N/A",
+			strings.ToUpper(unitUUID)+", SerialNumber: "+text)
+	}
+	row := machines.Replace(countedSet, "stated:\n", "stated:\n  - {at: \""+countedBMC+"#/SerialNumber\", source: \""+own+"\"}\n")
+	for name, c := range map[string]struct {
+		changes     []machines.Change
+		byOwn, byAt any
+	}{
+		"a row binds it":                {[]machines.Change{serial("SYN-BMC-0001"), row}, "SYN-BMC-0002", nil},
+		"a place shows it":              {[]machines.Change{serial("SYN-BMC-0001")}, nil, "SYN-BMC-0002"},
+		"its place holds a placeholder": {nil, nil, "N/A"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := levelRig(t, "counted", parted(c.changes...)...)
+			cfg.GraphQL = true
+			r := modelServed(t, cfg)
+			adminWant(t, r.n, 204, "POST", replaceAt, `{"component":"bmc","serial":"SYN-BMC-0002"}`)
+			value := func(v any) any {
+				if v == nil {
+					return nil
+				}
+				return map[string]any{"value": v}
+			}
+			got := answerTo(t, r.n, `{machine {state(keys: ["`+own+`"]) {value number {value}}
+				own: number(key: "`+own+`") {value} at: number(key: "`+at+`") {value}}}`).Data.Machine
+			want := map[string]any{"state": []any{map[string]any{"value": "SYN-BMC-0002", "number": value(c.byOwn)}},
+				"own": value(c.byOwn), "at": value(c.byAt)}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("the answer is %v, want %v", got, want)
+			}
+		})
+	}
+}

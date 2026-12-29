@@ -51,6 +51,13 @@
 // times that it has gone since the backend was attached, so that one which went and came back in one act, as a reseat has it, or
 // while an order waited, is seen to have gone.
 //
+// # The machine's AC
+//
+// A Mains backend is told as the machine loses its AC and as it has it again, whether or not its computer's host ran: a dark
+// comes after the kill of a host that did, and a lit ahead of the start of one that comes on then. An AC cycle gives both. Of
+// those that wait only the last dark, and the lit after it, matter: a newer dark takes the place of both, and no kill or reset
+// does.
+//
 // # A reset that was asked for from within
 //
 // A backend may ask for its computer's reset, for a device that it has in it. The reset order that serves the asking carries
@@ -98,6 +105,12 @@ type Software interface {
 type Parts interface {
 	Backend
 	Parts() []string
+}
+
+// Mains is a Backend that may have a use for the machine's AC, and says whether it does. It says the same each time.
+type Mains interface {
+	Backend
+	FollowsAC() bool
 }
 
 // Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered
@@ -168,4 +181,7 @@ const (
 	Part  Op = "part"  // what is attached changed, in the parts that work
 
 	Lapse Op = "lapse" // the reset that was asked for from within will not come
+
+	Dark Op = "dark" // the machine lost its AC, of a Mains backend alone
+	Lit  Op = "lit"  // it has it again
 )

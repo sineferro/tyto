@@ -63,7 +63,7 @@ type Machine {
   ipmi(keys: [String!]): [IPMISensor!]!
   "Every number of the hardware that 'machine-identity' can change, or those alone that are not as at first, or that are."
   numbers(changed: Boolean): [HardwareNumber!]!
-  "The number that a key of the state has."
+  "The number of 'numbers' that has a key. A replaced BMC's has 'q:bmc.serial' if a place is bound to that, else its place's."
   number(key: String!): HardwareNumber
   "Whether the baseline is settled, by the first boot or by 'machine-baseline'. Before that a number that is given is part of it."
   baselineFrozen: Boolean!

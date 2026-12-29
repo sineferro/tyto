@@ -184,11 +184,16 @@ func (v *VM) logSlot(k *fitting, what string) {
 	fmt.Fprintf(v.cfg.Log, "slot %d: %s\n", k.slot, what)
 }
 
-// tellIdentity makes the call at the unix socket at path, and gives the status that it is answered with, 0 for no answer, and the
-// start of what the answer says.
+// tellIdentity tells the program at the unix socket at path that its device is the part id, and answers as post does.
 func tellIdentity(ctx context.Context, path string, id PartIdentity) (status int, said []byte) {
 	body, _ := json.Marshal(id)
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://device"+identityPath, bytes.NewReader(body))
+	return post(ctx, path, identityPath, body)
+}
+
+// post makes a call at the unix socket at path, and gives the status that it is answered with, 0 for no answer, and the start of
+// what the answer says.
+func post(ctx context.Context, path, call string, body []byte) (status int, said []byte) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://device"+call, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil
 	}

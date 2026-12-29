@@ -159,6 +159,12 @@
 //
 // A program that is not there, goes away or answers what is no answer is asked again after a pause, and holds nothing up.
 //
+// The computer has its power from the machine, so the program is told as the machine loses its AC. That ends a hold, here and
+// there, and every order of before: the next start is from the disk. As the AC is back the program is told once more if it holds
+// the computer for what came while there was none. The two calls have a few seconds of the VM's clock, which the start waits for.
+// A program that does not answer keeps no hold here, and is told once it answers if it has the computer held still. One that
+// answers that it knows no such call is left alone, and its orders stand.
+//
 // Where Config.Console is set the guest has a console more, a virtio one, which is another program's: none of its text is the
 // machine's, and the host's console is a serial port as ever. The process that runs the host connects to that program's socket,
 // looks for one that is not there each second, and never waits for it. So are Config.Ports, which are no consoles: each is a
@@ -399,9 +405,15 @@ type VM struct {
 	powered context.Context // while the computer is on, and ended as it goes off or starts anew; nil while it is off
 	unpower context.CancelFunc
 	held    bool         // the computer is on and has no host, for an order of another program
-	holds   bool         // that program has the computer held, whoever resets it and through its power, until it says otherwise
+	holds   bool         // that program has the computer held, whoever resets or powers it, until it or a loss of AC ends that
 	want    *wantedReset // that the machine is asked for
 	asks    uint64       // how many times it was asked for one
+
+	// era is the time since the machine last lost its AC or got it back, and ends as it does so again: what the program answered
+	// in one is of no use in another.
+	era    context.Context
+	endEra context.CancelFunc
+	untold bool // the program did not answer as it was told of a loss of AC
 
 	// rtc is how far ahead of the node's time the guest of the start rtcOf last set its RTC, which the machine may not have
 	// heard yet when a reset launches a process of that start again.
@@ -514,6 +526,7 @@ func open(s Settings, c Config, goos, goarch, kvm string) (*VM, error) {
 	v := &VM{set: s, cfg: c, cards: c.Cards[:min(len(c.Cards), MaxCards)], short: len(c.Cards) > MaxCards,
 		ord: make(chan struct{}, 1), lim: defaultLimits, slots: map[string]*slot{}, deleted: map[string]chan struct{}{}}
 	v.base, v.endBase = context.WithCancel(context.Background())
+	v.era, v.endEra = context.WithCancel(v.base)
 	v.cond = sync.NewCond(&v.mu)
 	if err := v.prepare(); err != nil {
 		v.endBase()
