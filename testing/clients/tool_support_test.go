@@ -164,6 +164,12 @@ var (
 // dump runs the tool with args, which hold its dump mode, and decodes what it reports.
 func dump(t testing.TB, tool clients.Tool, c scenario.Call, args ...string) report {
 	t.Helper()
+	// The tool tells its directory with no link in it, so the one that it is made in has none either.
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
 	ran, err := tool.Run(context.Background(), c, args...)
 	if err != nil {
 		t.Fatal(err)

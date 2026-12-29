@@ -26,7 +26,7 @@ import (
 // vmFile writes text as a settings file in a directory of its own and gives its path.
 func vmFile(t *testing.T, text string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "conf")
+	dir := filepath.Join(testkit.SocketDir(t), "conf") // short, for it holds the names of sockets
 	testkit.Must(t, os.Mkdir(dir, 0o700))
 	path := filepath.Join(dir, "vm.yaml")
 	testkit.Must(t, os.WriteFile(path, []byte(text), 0o600))
