@@ -81,6 +81,7 @@ IMAGE.sdk           = TYTO_TEST_BMC_IMAGE
 IMAGE.sdk-emulated  = $(IMAGE.sdk)
 IMAGE.sdk-power     = $(IMAGE.sdk)
 IMAGE.sdk-flash     = $(IMAGE.sdk)
+IMAGE.sdk-espi      = $(IMAGE.sdk)
 IMAGE.sdk-scenarios = $(IMAGE.sdk)
 IMAGE.catalina      = TYTO_TEST_CATALINA_IMAGE
 IMAGE.romulus       = TYTO_TEST_ROMULUS_IMAGE
@@ -88,19 +89,21 @@ IMAGE.gb200nvl      = TYTO_TEST_GB200NVL_IMAGE
 IMAGE.cpld          = TYTO_TEST_CATALINA_CPLD_IMAGE
 LIVEJOURNEYS = sdk catalina romulus gb200nvl cpld
 # The parts of the journey sdk, each a JOURNEY too: together they are the whole of it, and CI runs them side by side.
-SDKPARTS     = sdk-emulated sdk-power sdk-flash sdk-scenarios
+SDKPARTS     = sdk-emulated sdk-power sdk-flash sdk-espi sdk-scenarios
 # The suites of LIVEGATES each journey runs the packages of and judges; sdk-scenarios runs no Go test.
 SUITES.sdk          = $(foreach p,$(SDKPARTS),$(SUITES.$p))
 SUITES.sdk-emulated = SDK-EMULATED
 SUITES.sdk-power    = SDK-POWER
 SUITES.sdk-flash    = SDK-FLASH
+SUITES.sdk-espi     = SDK-ESPI
 SUITES.catalina     = CATALINA
 SUITES.romulus      = ROMULUS
 SUITES.gb200nvl     = GB200NVL
 SUITES.cpld         = CPLD
-# The live tests a journey runs of its packages: all, but for the two parts whose tests boot the same image in one package.
+# The live tests a journey runs of its packages: all, but for the three parts whose tests boot the same image in one package.
 LIVERUN.sdk-power = ^TestEmulatedLive$$
 LIVERUN.sdk-flash = ^TestEmulatedLiveClockAndFlash$$
+LIVERUN.sdk-espi  = ^TestEmulatedLive(ESPI|Chipset)$$
 LIVERUN      = $(or $(LIVERUN.$(JOURNEY)),^Test(Emulated)?Live)
 LIVESUITES   = $(addprefix -suite ,$(SUITES.$(JOURNEY)))
 LIVEIMAGES   = $(if $(JOURNEY),$(IMAGE.$(JOURNEY)),$(foreach j,$(LIVEJOURNEYS),$(IMAGE.$j)))
@@ -298,8 +301,9 @@ journeys:
 
 ## emulation: the live tests of the emulated controller, which boot firmware in the ARM program TYTO_TEST_QEMU_ARM names,
 ## one package at a time, judged against testing/gates/emulated-live.txt, then the EMULATED scenarios. JOURNEY=sdk runs the
-## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, and JOURNEY=sdk-emulated, sdk-power, sdk-flash and
-## sdk-scenarios its parts: the emulator's own packages, the node's power and clock with flash, and the scenarios.
+## journeys of the SDK image (TYTO_TEST_BMC_IMAGE) and the scenarios, and JOURNEY=sdk-emulated, sdk-power, sdk-flash,
+## sdk-espi and sdk-scenarios its parts: the emulator's own packages, the node's power, clock with flash, and eSPI bus with the
+## chipset's flash, which needs an emulator that has the bus, and the scenarios.
 ## JOURNEY=catalina runs those of the second board's image (TYTO_TEST_CATALINA_IMAGE), JOURNEY=romulus the update of a
 ## host's flash (TYTO_TEST_ROMULUS_IMAGE), JOURNEY=gb200nvl that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE),
 ## JOURNEY=cpld that of a CPLD, on a later image of the second board (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all,

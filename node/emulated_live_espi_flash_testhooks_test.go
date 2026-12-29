@@ -39,13 +39,12 @@ func flashTool(t *testing.T) []byte {
 	return tool
 }
 
-// TestEmulatedLiveChipset has the image's own driver reach the flash of the host's chipset. The steps share one boot.
-func TestEmulatedLiveChipset(t *testing.T) {
+func TestEmulatedLiveChipset(t *testing.T) { t.Run("T-EMUC-206", liveChipset) }
+
+// liveChipset has the image's own driver reach the flash of the host's chipset. The steps share one boot.
+func liveChipset(t *testing.T) {
 	qemu, image := liveSettings(t, liveImage)
-	//nolint:gosec // the program that the environment names
-	if exec.CommandContext(t.Context(), qemu, "-device", "espi-extern,help").Run() != nil {
-		t.Skip("the emulator has no eSPI bus to play the host on")
-	}
+	needsESPI(t, qemu)
 	tool := flashTool(t)
 	rec, err := os.ReadFile(filepath.Join("..", "emulated", "testdata", "sdk.yaml"))
 	testkit.Must(t, err)

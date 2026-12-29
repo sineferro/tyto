@@ -28,13 +28,23 @@ const (
 	edgeRegister = "0x1e6ee11c"
 )
 
-// TestEmulatedLiveESPI has the image's own driver and its own tool meet the host on the eSPI bus. The steps share one boot.
-func TestEmulatedLiveESPI(t *testing.T) {
-	qemu, image := liveSettings(t, liveImage)
+// needsESPI leaves the test pending where the emulator lacks the device: one asked for the help of a device it does not know
+// says so and ends as well as one that knows it.
+func needsESPI(t *testing.T, qemu string) {
+	t.Helper()
 	//nolint:gosec // the program that the environment names
-	if exec.CommandContext(t.Context(), qemu, "-device", "espi-extern,help").Run() != nil {
-		t.Skip("the emulator has no eSPI bus to play the host on")
+	said, _ := exec.CommandContext(t.Context(), qemu, "-device", "espi-extern,help").Output()
+	if !strings.Contains(string(said), "espi-extern options:") {
+		t.Skipf("PENDING: the emulator that %s names has no eSPI bus to play the host on", liveQEMU)
 	}
+}
+
+func TestEmulatedLiveESPI(t *testing.T) { t.Run("T-EMUC-205", liveESPI) }
+
+// liveESPI has the image's own driver and its own tool meet the host on the eSPI bus. The steps share one boot.
+func liveESPI(t *testing.T) {
+	qemu, image := liveSettings(t, liveImage)
+	needsESPI(t, qemu)
 	rec, err := os.ReadFile(filepath.Join("..", "emulated", "testdata", "sdk.yaml"))
 	testkit.Must(t, err)
 	recipe := filepath.Join(t.TempDir(), "sdk.yaml")
