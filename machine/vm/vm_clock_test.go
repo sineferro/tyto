@@ -125,6 +125,20 @@ func TestClockSet(t *testing.T) {
 		g.Sync()
 		r.wantTold(v, clockSet(2, 8*hours+time.Minute))
 	})
+	t.Run("an RTC written back at each boot, a second late each time, is never set", func(t *testing.T) {
+		r := newRig(t)
+		v := r.clocked(&reading{at: epoch, offset: 5 * hours})
+		f := r.start(v, 1)
+		for late := range int64(5) {
+			f.Event("RTC_CHANGE", `{"offset": -`+itoa(late)+`}`)
+			f.GuestReset()
+			f.Sync()
+			r.wantTold(v, guestReset(1))
+		}
+		f.Event("RTC_CHANGE", `{"offset": 3600}`)
+		f.Sync()
+		r.wantTold(v, clockSet(1, 6*hours))
+	})
 	t.Run("an offset that is not a whole number of seconds in bounds is not told", func(t *testing.T) {
 		r := newRig(t)
 		v := r.clocked(&reading{at: epoch})
@@ -221,10 +235,10 @@ func TestClockSet(t *testing.T) {
 		r.verdict = func(machine.Act) machine.Result { <-held; return machine.Result{Outcome: machine.Applied} }
 		v := r.clocked(&reading{at: epoch})
 		f := r.start(v, 1)
-		f.Event("RTC_CHANGE", `{"offset": 0}`)
+		f.Event("RTC_CHANGE", `{"offset": -60}`)
 		<-r.told // the machine is held by the first, so that the last waits beside the reset
 		for i := range 4 * maxTold {
-			f.Event("RTC_CHANGE", `{"offset": `+itoa(int64(i))+`}`)
+			f.Event("RTC_CHANGE", `{"offset": `+itoa(int64(60*i))+`}`)
 		}
 		f.GuestReset()
 		var n int

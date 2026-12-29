@@ -208,9 +208,13 @@ func (v *VM) tell(act machine.Act) machine.Result {
 	return r
 }
 
+// setStep is the least move of an RTC that is a guest's setting it.
+const setStep = 2 * time.Second
+
 // clockSet takes an RTC_CHANGE of a process's monitor, whose data say how far the new RTC is from the one the process was
 // started with, and tells the machine how far it is from the node's time. What is not a whole number of seconds within the
-// bound is no set.
+// bound is no set, nor is a move of under setStep from where the RTC was: a firmware writes it back at each boot, up to a
+// second late, and what is lost so adds up only until the next process.
 func (v *VM) clockSet(p *proc, data json.RawMessage) {
 	var d struct{ Offset *int64 }
 	if v.cfg.RTC == nil || json.Unmarshal(data, &d) != nil || d.Offset == nil ||
@@ -222,6 +226,12 @@ func (v *VM) clockSet(p *proc, data json.RawMessage) {
 	if p.ours || p.off {
 		return
 	}
-	v.rtcOf, v.rtc = p.start, p.offset+time.Duration(*d.Offset)*time.Second
+	moved := time.Duration(*d.Offset) * time.Second
+	step := moved - p.moved
+	p.moved = moved
+	if step.Abs() < setStep {
+		return
+	}
+	v.rtcOf, v.rtc = p.start, p.offset+moved
 	v.push(told{act: machine.GuestClock{Computer: v.cfg.Computer, Start: p.start, Offset: v.rtc}, p: p})
 }

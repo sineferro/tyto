@@ -155,8 +155,11 @@ For a line between a program in the guest and one of yours, as an agent has, giv
 ## The clock
 
 The guest's RTC and the controllers' clock are one. The program starts with its RTC at the node's time, so the guest reads what
-Redfish and IPMI show, and a guest that sets its RTC moves the controllers' times after it. The node's clock runs at the real
-rate, so the operator's `clock-advance` and `clock-scale` are refused with 409, as is a schedule entry that would make either.
+Redfish and IPMI show, and a guest that sets its RTC by two seconds or more moves the controllers' times after it. A smaller
+move is not taken for a set: the firmware writes the RTC back at each boot and can lose up to a second. So after many resets the
+guest can be some seconds behind the controllers, until it sets its clock or the computer is powered off and on. The node's
+clock runs at the real rate, so the operator's `clock-advance` and `clock-scale` are refused with 409, as is a schedule entry
+that would make either.
 
 ## Network
 

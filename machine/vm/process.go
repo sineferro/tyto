@@ -36,6 +36,7 @@ type proc struct {
 	cards    []byte   // the addresses of its cards, none where it was started with nothing
 
 	offset  time.Duration // how far ahead of the node's time its RTC was started
+	moved   time.Duration // how far its RTC is from there since, as its monitor last said; VM.mu guards it
 	resets  uint64        // how many resets the machine had ordered of the start when the boot that runs began
 	ordered uint64        // the same once the reset under way has happened, if one is
 	turning chan struct{} // closed as the reset that was asked of the program happens; nil where none is under way
