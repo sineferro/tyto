@@ -25,6 +25,8 @@ import (
 
 // orderer is a program that has orders for the computer: the last of them, which it gives to who asks for one after another.
 type orderer struct {
+	began     chan struct{} // closed as the first question is answered
+	once      sync.Once     // of that
 	mu        sync.Mutex
 	changed   chan struct{}
 	number    uint64
@@ -77,6 +79,7 @@ func (o *orderer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for {
 		o.mu.Lock()
 		raw, number, held, changed := o.raw, o.number, o.held, o.changed
+		o.once.Do(func() { close(o.began) })
 		answer := map[string]any{"number": number, "order": o.order, "arguments": o.arguments}
 		o.mu.Unlock()
 		after := r.URL.Query().Get("after")
@@ -218,10 +221,19 @@ func (r *orderedRig) putsOff() {
 	r.verdict = func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} }
 }
 
+// start is the rig's, and returns once the program was asked for the first time too: an order that it has by then is over.
+func (r *orderedRig) start(v *VM, n uint64) *fake {
+	r.t.Helper()
+	f := r.rig.start(v, n)
+	within(r.t, "the first question", func() { <-r.began })
+	return f
+}
+
 func newOrderedRig(t *testing.T, more ...func(*Config)) *orderedRig {
 	t.Helper()
-	r := &orderedRig{rig: newRig(t), orderer: &orderer{changed: make(chan struct{}), number: 6, order: orderHold,
-		asked: make(chan string, 1024), outages: make(chan struct{}, 64)}, served: make(chan struct{}, 64)}
+	r := &orderedRig{rig: newRig(t), orderer: &orderer{changed: make(chan struct{}), began: make(chan struct{}),
+		number: 6, order: orderHold, asked: make(chan string, 1024), outages: make(chan struct{}, 64)},
+		served: make(chan struct{}, 64)}
 	r.path = filepath.Join(r.root, "orders")
 	r.listen(t)
 	r.serves(nil)
